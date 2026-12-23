@@ -1,24 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-type Children = (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
-const miss: Instr = { op: "br_if", depth: 0 };
-const local = (op: Instr | undefined, i: number) => op?.op === "local.get" && op.index === i;
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const local = (op: NeutralInstr | undefined, i: number) => op?.op === "local.get" && op.index === i;
 const minimumCases = 6;
 const maximumCases = 32;
 
 /** The original chain is replayable on a miss because every preceding read
  * had a non-null live data payload and every comparison was object identity.
  * Emit the same local assignments, including the module reader's scratch. */
-export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
+export function specializeModuleSwitches<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   vector: number,
@@ -28,9 +27,9 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
   candidates: ReadonlySet<number>,
   children: Children,
 ): M {
-  const calls = (op: Instr | undefined, fn: number) =>
+  const calls = (op: NeutralInstr | undefined, fn: number) =>
     op?.op === "call" && physicalFunctionIndex(mod, op.funcIdx) === fn;
-  function row(ops: Instr[], start: number) {
+  function row(ops: NeutralInstr[], start: number) {
     const source = ops[start],
       owner = ops[start + 1];
     if (source?.op !== "global.get" || owner?.op !== "local.set") return;
@@ -46,13 +45,13 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
       slot?.op !== "i32.const" ||
       slot.value < 0 ||
       slot.value >= length ||
-      cell?.op !== "array.get" ||
-      cell.typeIdx !== slots.propMap ||
-      value?.op !== "struct.get" ||
-      value.typeIdx !== slots.propEntry ||
-      value.fieldIdx !== PROP_ENTRY_FIELD.value ||
+      cell?.op !== "sequence.get" ||
+      cell.type !== slots.propMap ||
+      value?.op !== "record.get" ||
+      value.type !== slots.propEntry ||
+      value.field !== PROP_ENTRY_FIELD.value ||
       scratch?.op !== "local.tee" ||
-      nil?.op !== "ref.is_null" ||
+      nil?.op !== "object.is_null" ||
       read?.op !== "if" ||
       read.blockType.kind !== "val" ||
       read.blockType.type.kind !== "anyref" ||
@@ -92,7 +91,7 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
       hit: branch.then,
     };
   }
-  function chain(ops: Instr[], start: number) {
+  function chain(ops: NeutralInstr[], start: number) {
     const first = row(ops, start);
     if (!first) return;
     const rows = [first];
@@ -111,13 +110,13 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
     }
     if (rows.length < minimumCases) return;
     const subject = get(first.subject);
-    const object = { op: "ref.test", typeIdx: slots.object } as const;
+    const object = { op: "object.is", type: slots.object } as const;
     // Only the subject needs the object proof for strict equality. The
     // other operand must be a live payload, never the null binder sentinel.
-    const live = { op: "ref.test", typeIdx: EQ_HEAP_TYPE } as const;
-    const cast = { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE } as const;
+    const live = { op: "object.is", type: COMPARABLE_OBJECT } as const;
+    const cast = { op: "object.as", type: COMPARABLE_OBJECT, nullable: true } as const;
     const eqz = { op: "i32.eqz" } as const;
-    const fast: Instr[] = [subject, object, eqz, miss];
+    const fast: NeutralInstr[] = [subject, object, eqz, miss];
     for (const { prepare, scratch, save, hit } of rows) {
       fast.push(
         ...prepare,
@@ -129,7 +128,7 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
         cast,
         get(scratch),
         cast,
-        { op: "ref.eq" },
+        { op: "object.same" },
         ifEmpty([...hit, { op: "br", depth: 2 }]),
       );
     }
@@ -138,12 +137,12 @@ export function specializeModuleSwitches<M extends PhysicalModuleStorage>(
   }
   const functions = mod.functions.map((fn, i) => {
     if (!candidates.has(i)) return fn;
-    const memo = new WeakMap<Instr[], Instr[]>();
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     let changed = false;
-    function rewrite(ops: Instr[]): Instr[] {
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const known = memo.get(ops);
       if (known) return known;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FuncTypeDef,
   StructTypeDef,
@@ -20,14 +20,14 @@ import { scopeScanGuardTargets } from "../../../shared/contracts/scope-scan-guar
 import { CLOSURE_CAPTURE_FIELD_BASE } from "../../../runtime/wasmgc/values/closure-layouts.js";
 
 type Resources = NonNullable<InvocationContextSlots["sourceMethods"]>;
-type Allocation = Extract<Instr, { op: "struct.new" }>;
+type Allocation = Extract<NeutralInstr, { op: "record.new" }>;
 
 interface Carrier {
   readonly type: number;
   readonly field: number;
 }
-const privateTags = new WeakMap<Instr, Carrier & { tag: number }>();
-export const privateMethodTag = (allocation: Instr) => privateTags.get(allocation);
+const privateTags = new WeakMap<NeutralInstr, Carrier & { tag: number }>();
+export const privateMethodTag = (allocation: NeutralInstr) => privateTags.get(allocation);
 type MethodTarget = Resources["targets"][number];
 
 interface MethodPlan {
@@ -52,10 +52,14 @@ interface GuardedCall {
 
 /** Reserve wrappers per target, arity and actual consumer. A shared instruction
  * can feed a branch at one occurrence and an escaping value at another. */
-function methodEntries(functions: WasmFunction[], undefinedGlobal: number, append: (t: FuncTypeDef) => number) {
+function methodEntries(
+  functions: WasmFunction<NeutralInstr>[],
+  undefinedGlobal: number,
+  append: (t: FuncTypeDef) => number,
+) {
   const signatures = new Map<number, number>();
-  const pending = new Map<number, () => WasmFunction>();
-  function resolve(call: GuardedCall, before?: Instr, next?: Instr, shapedInput?: boolean) {
+  const pending = new Map<number, () => WasmFunction<NeutralInstr>>();
+  function resolve(call: GuardedCall, before?: NeutralInstr, next?: NeutralInstr, shapedInput?: boolean) {
     const { plan, index, variants, arity, abi } = call;
     const { shape } = plan;
     // The final argument can stay unboxed without moving any operands. The
@@ -116,19 +120,19 @@ function methodEntries(functions: WasmFunction[], undefinedGlobal: number, appen
  * the exact sites during planning, including shared instruction sequences. */
 export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan) {
   const allocations = new Map<string, Allocation | null>();
-  const uses = new Map<string, Set<Extract<Instr, { op: "call" }>>>();
+  const uses = new Map<string, Set<Extract<NeutralInstr, { op: "call" }>>>();
   const scopeTargets = new Set<string>();
   const profiledAllocations = new Set<Allocation>();
   const profiledTargets = new Set<string>();
-  function inspect(op: Instr) {
+  function inspect(op: NeutralInstr) {
     if (profile) {
-      if (op.op === "struct.new" && op.sourceClosure) profiledAllocations.add(op);
+      if (op.op === "record.new" && op.sourceClosure) profiledAllocations.add(op);
       if (op.op === "call" && op.callTargetProfile) {
         const { unitId, value } = op.callTargetProfile;
         for (const target of profile.get(unitId)?.get(value) ?? []) profiledTargets.add(target);
       }
     }
-    if (op.op === "struct.new" && op.sourceClosure?.method) {
+    if (op.op === "record.new" && op.sourceClosure?.method) {
       const id = op.sourceClosure.method;
       const previous = allocations.get(id);
       // A repeated visit to one site is harmless. Two distinct sites retire the hint.
@@ -146,7 +150,9 @@ export function guardedEntrySites(resources: Resources, profile?: CallTargetPlan
 
 /** Only the closed GC projection reaches here, after the three ambient invocation slots have become explicit.
  * A private immutable tag identifies the lifted code. No JavaScript closure or receiver is rooted by a cache. */
-export function guardSourceEntries<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+export function guardSourceEntries<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   mod: M,
   {
     resources,
@@ -166,10 +172,10 @@ export function guardSourceEntries<M extends PhysicalModuleStorage & { invocatio
   const types = [...mod.types],
     functions = [...mod.functions];
   const tagged = new Map<number, Carrier>();
-  const replacements = new Map<Instr, Instr[]>();
+  const replacements = new Map<NeutralInstr, NeutralInstr[]>();
   const plans = new Map<number, MethodPlan>();
   const isUndefined = predicateUndefinedSource(mod, resources.undefinedGlobal);
-  const calls = new Map<Instr, GuardedCall>();
+  const calls = new Map<NeutralInstr, GuardedCall>();
   let nextType = entries.length;
   const reserveCarrier = (allocation: number, base: StructTypeDef) => {
     let carrier = tagged.get(allocation);
@@ -192,7 +198,7 @@ export function guardSourceEntries<M extends PhysicalModuleStorage & { invocatio
   };
 
   const mark = (allocation: Allocation, carrier: Carrier, index: number) => {
-    const taggedAllocation = { ...allocation, typeIdx: carrier.type };
+    const taggedAllocation = { ...allocation, type: carrier.type };
     privateTags.set(taggedAllocation, { ...carrier, tag: index });
     replacements.set(allocation, [{ op: "i32.const", value: index }, taggedAllocation]);
   };
@@ -202,7 +208,7 @@ export function guardSourceEntries<M extends PhysicalModuleStorage & { invocatio
     const hint = allocation.sourceClosure!;
     const index = physicalFunctionIndex(mod, hint.target);
     const target = targets.get(index);
-    if (!target || target.allocation !== allocation.typeIdx) continue;
+    if (!target || target.allocation !== allocation.type) continue;
     const td = entries[target.allocation]!.definition;
     const base = td.kind === "sub" ? td.type : td;
     if (base.kind !== "struct" || (td.kind === "sub" ? td.final : base.final || base.superTypeIdx === undefined))
@@ -269,7 +275,7 @@ export function guardSourceEntries<M extends PhysicalModuleStorage & { invocatio
         !target?.unitId ||
         !profiledTargets.has(target.unitId) ||
         target.arity > 1 ||
-        target.allocation !== allocation.typeIdx
+        target.allocation !== allocation.type
       )
         continue;
       const def = entries[target.allocation]!.definition;
@@ -309,16 +315,16 @@ export function guardSourceEntries<M extends PhysicalModuleStorage & { invocatio
       for (const caller of waiting.get(plan) ?? []) pending.add(caller);
     }
   }
-  const returning = new Map<Instr, { call: GuardedCall; input: boolean }>();
+  const returning = new Map<NeutralInstr, { call: GuardedCall; input: boolean }>();
   const methods = methodEntries(functions, resources.undefinedGlobal, (type) => {
     types.push(type);
     return nextType++;
   });
-  const cache = new WeakMap<Instr[], Instr[]>();
-  function rewrite(ops: Instr[]): Instr[] {
+  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const previous = cache.get(ops);
     if (previous) return previous;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     cache.set(ops, out);
     for (let j = 0; j < ops.length; j++) {
       const op = ops[j]!;
@@ -393,9 +399,9 @@ function methodWrapper(
   typeIdx: number,
   undefinedGlobal: number,
   typed?: PredicateShape & { entry: number; consume: boolean; input: boolean },
-): WasmFunction {
-  const get = (l: number): Instr => ({ op: "local.get", index: l });
-  const fast: Instr[] = [get(1), { op: "ref.cast", typeIdx: target.self }];
+): WasmFunction<NeutralInstr> {
+  const get = (l: number): PlainInstr => ({ op: "local.get", index: l });
+  const fast: NeutralInstr[] = [get(1), { op: "object.as", type: target.self }];
   for (let i = 0; i < target.arity; i++) {
     if (!typed?.parameters.has(i + 1)) fast.push(i < arity ? get(i + 2) : { op: "global.get", index: undefinedGlobal });
     else if (typed.input && i === arity - 1) fast.push(get(i + 2));
@@ -405,7 +411,7 @@ function methodWrapper(
 
   if (mask & 1) fast.push(get(0));
   if (mask & 2) fast.push({ op: "i32.const", value: arity });
-  if (mask & 4) fast.push({ op: "ref.null.eq" });
+  if (mask & 4) fast.push({ op: "object.null", type: COMPARABLE_OBJECT });
   fast.push({ op: "call", funcIdx: typed?.entry ?? target.handle });
   if (typed?.result && !typed.consume) fast.push({ op: "call", funcIdx: typed.box });
   fast.push({ op: "return" });
@@ -421,12 +427,12 @@ function methodWrapper(
         blockType: { kind: "empty" },
         body: [
           get(1),
-          { op: "ref.test", typeIdx: carrier.type },
+          { op: "object.is", type: carrier.type },
           { op: "i32.eqz" },
           { op: "br_if", depth: 0 },
           get(1),
-          { op: "ref.cast", typeIdx: carrier.type },
-          { op: "struct.get", typeIdx: carrier.type, fieldIdx: carrier.field },
+          { op: "object.as", type: carrier.type },
+          { op: "record.get", type: carrier.type, field: carrier.field },
           { op: "i32.const", value: index },
           { op: "i32.ne" },
           { op: "br_if", depth: 0 },

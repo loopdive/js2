@@ -16,7 +16,7 @@ import {
 } from "../../../shared/contracts/ascii-word-entry.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { rewriteChildren, isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -41,23 +41,22 @@ export interface AsciiWordValueSite {
 }
 
 const i32 = { kind: "i32" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const local = (op: Instr | undefined) => (op?.op === "local.get" ? op.index : undefined);
-const integer = (op: Instr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
-const atomic = (op: Instr) => op.op === "local.get" || op.op === "global.get" || op.op === "i32.const";
-const guardedOperand = (op: Instr) =>
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
+const integer = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
+const atomic = (op: NeutralInstr) => op.op === "local.get" || op.op === "global.get" || op.op === "i32.const";
+const guardedOperand = (op: NeutralInstr) =>
   op.op === "local.get" ||
   op.op === "i32.const" ||
-  op.op === "ref.null" ||
-  op.op === "ref.null.extern" ||
-  op.op === "ref.null.eq" ||
-  op.op === "ref.null.func" ||
-  op.op === "ref.cast";
+  op.op === "object.null" ||
+  op.op === "value.null" ||
+  op.op === "function.null" ||
+  (op.op === "object.as" && !op.nullable);
 
 /** Called only after authenticating the leading native call and its ABI.
  * On a miss, the only touched local contains Wasm null, its default value. */
-export function nullableSuccessPrefix(fn: WasmFunction, sig: FuncTypeDef, nativeCall: number) {
+export function nullableSuccessPrefix(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, nativeCall: number) {
   const operands = fn.body.slice(0, nativeCall);
   if (!operands.every((op) => atomic(op) && (op.op !== "local.get" || op.index < sig.params.length))) return;
   const [save, read, nil, invert, success] = fn.body.slice(nativeCall + 1, nativeCall + 6);
@@ -65,7 +64,7 @@ export function nullableSuccessPrefix(fn: WasmFunction, sig: FuncTypeDef, native
     save?.op !== "local.set" ||
     fn.locals[save.index - sig.params.length]?.type.kind !== "anyref" ||
     local(read) !== save.index ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     invert?.op !== "i32.eqz" ||
     success?.op !== "if" ||
     success.blockType.kind !== "empty" ||
@@ -87,7 +86,7 @@ type NullableSuccess = NonNullable<ReturnType<typeof nullableSuccessPrefix>>;
  * have run a getter, even when it returns the original function.
  */
 export function forwardAsciiWordProofs(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   d: AsciiWordProofLayout,
   dispatch: number,
   wordEntry: number,
@@ -95,39 +94,40 @@ export function forwardAsciiWordProofs(
 ): AsciiWordValueSite[] {
   const { functions, globals } = mod;
   const types = indexPhysicalTypes(mod.types).entries;
-  const signature = (fn: WasmFunction) => {
+  const signature = (fn: WasmFunction<NeutralInstr>) => {
     const sig = types[fn.typeIdx]?.definition;
     return sig?.kind === "func" ? sig : undefined;
   };
-  const target = (op: Instr | undefined) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
-  const literal = (op: Instr | undefined) =>
+  const target = (op: NeutralInstr | undefined) =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
+  const literal = (op: NeutralInstr | undefined) =>
     op?.op === "global.get" && literalPropertyKey(globals[op.index], d.hashedString) ? op.index : undefined;
   const hash = (key: number) => {
     const init = globals[key]!.init;
     const value = integer(init.at(-6));
-    return init.at(-7)?.op === "array.new_fixed" && value !== 0 ? value : undefined;
+    return init.at(-7)?.op === "sequence.new_fixed" && value !== 0 ? value : undefined;
   };
-  const branch = (ops: Instr[], i: number, input: number, constant: number, test: "i32.ge_s" | "i32.ge_u") => {
+  const branch = (ops: NeutralInstr[], i: number, input: number, constant: number, test: "i32.ge_s" | "i32.ge_u") => {
     const [arg, limit, compare, cond] = ops.slice(i, i + 4);
     return local(arg) === input && integer(limit) === constant && compare?.op === test && cond?.op === "if"
       ? cond
       : undefined;
   };
-  const edge = (ops: Instr[], i: number, owner: number, view: number) => {
+  const edge = (ops: NeutralInstr[], i: number, owner: number, view: number) => {
     const [base, vector, slot, map, entry, save, nil, arm, savedView, invoke] = ops.slice(i, i + 10);
     if (
       local(base) !== owner ||
       local(vector) !== view ||
       integer(slot) === undefined ||
-      map?.op !== "array.get" ||
-      map.typeIdx !== d.propMap ||
-      entry?.op !== "struct.get" ||
-      entry.typeIdx !== d.propEntry ||
-      entry.fieldIdx !== PROP_ENTRY_FIELD.value ||
+      map?.op !== "sequence.get" ||
+      map.type !== d.propMap ||
+      entry?.op !== "record.get" ||
+      entry.type !== d.propEntry ||
+      entry.field !== PROP_ENTRY_FIELD.value ||
       save?.op !== "local.tee" ||
       save.index === owner ||
       save.index === view ||
-      nil?.op !== "ref.is_null" ||
+      nil?.op !== "object.is_null" ||
       arm?.op !== "if" ||
       arm.else?.length !== 1 ||
       local(arm.else[0]) !== save.index ||
@@ -164,7 +164,7 @@ export function forwardAsciiWordProofs(
   let nextType = types.length;
   const append = (
     index: number,
-    rewrite: (ops: Instr[], proof: number) => Instr[],
+    rewrite: (ops: NeutralInstr[], proof: number) => NeutralInstr[],
     adapter: boolean,
     split?: NullableSuccess,
   ): number => {
@@ -174,12 +174,12 @@ export function forwardAsciiWordProofs(
       sig = signature(fn)!,
       proof = sig.params.length;
     const physical = nextType++;
-    const renamed = (ops: Instr[]): Instr[] => {
-      const memo = new WeakMap<Instr[], Instr[]>();
-      const shift = (body: Instr[]): Instr[] => {
+    const renamed = (ops: NeutralInstr[]): NeutralInstr[] => {
+      const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+      const shift = (body: NeutralInstr[]): NeutralInstr[] => {
         const previous = memo.get(body);
         if (previous) return previous;
-        const out: Instr[] = [];
+        const out: NeutralInstr[] = [];
         memo.set(body, out);
         for (const op of body)
           out.push(
@@ -347,7 +347,7 @@ export function forwardAsciiWordProofs(
           get(proof),
           { op: "i32.const", value: 0 },
           get(cache),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           { op: "select" },
           { ...second.invoke, funcIdx: secondProof },
@@ -362,7 +362,7 @@ export function forwardAsciiWordProofs(
       9,
       1,
       get(first.cached),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "i32.eqz" },
       get(result.index),
       { op: "i32.const", value: ASCII_TOKEN_REGION_PUNCTUATION },
@@ -370,7 +370,7 @@ export function forwardAsciiWordProofs(
       { op: "i32.and" },
       ...(proofBits === ASCII_WORD_ENTRY_METHODS_PROVED
         ? []
-        : ([{ op: "i32.const", value: proofBits }, { op: "i32.mul" }] satisfies Instr[])),
+        : ([{ op: "i32.const", value: proofBits }, { op: "i32.mul" }] satisfies NeutralInstr[])),
       { ...first.invoke, funcIdx: firstProof },
     );
     const upper = [...admitted.then];

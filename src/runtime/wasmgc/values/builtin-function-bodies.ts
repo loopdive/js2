@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { LocalDef, FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import {
   BFN_ID_FIELD_IDX,
@@ -36,7 +37,7 @@ export interface BuiltinFunctionEntryOperands {
   readonly singleton: number;
   readonly lifted: FuncHandle;
   readonly algorithm: FuncHandle;
-  readonly initialName: readonly Instr[];
+  readonly initialName: readonly NeutralInstr[];
   readonly initialLength: number;
   readonly userFormalCount: number;
   /**
@@ -89,9 +90,9 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly defineAttributes: FuncHandle;
   readonly typeError: FuncHandle;
   readonly exceptionTag: number;
-  readonly lengthKey: readonly Instr[];
-  readonly nameKey: readonly Instr[];
-  readonly errors: readonly (readonly Instr[])[];
+  readonly lengthKey: readonly NeutralInstr[];
+  readonly nameKey: readonly NeutralInstr[];
+  readonly errors: readonly (readonly NeutralInstr[])[];
   readonly entries: readonly BuiltinFunctionEntryOperands[];
   /**
    * (#7354 O2) Where a source closure can be an accessor half: per arity (0 a getter, 1 a setter) the program's
@@ -111,7 +112,7 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    */
   readonly derivedConstructorBag?: number;
 }
-export type BuiltinFunctionDefinition = { locals: LocalDef[]; body: Instr[] };
+export type BuiltinFunctionDefinition = { locals: LocalDef[]; body: NeutralInstr[] };
 /** (#7354 P1) A writable, non-enumerable, configurable data property's descriptor word, every field present. */
 const OBJECT_PROTOTYPE_METHOD_WORD =
   flags.writable |
@@ -120,14 +121,14 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
   flags.enumerableSpecified |
   flags.configurableSpecified |
   flags.hasValue;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 export const BUILTIN_REALM_INITIALIZED = 2;
 const OBJECT_VALUE_OF_ID = realmMethodId("Object.prototype", "valueOf");
 
 /** Reentry and a previous initialization failure must still go through the initializer. */
-export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): Instr[] {
+export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): NeutralInstr[] {
   return [
     global(d.state),
     { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
@@ -139,18 +140,18 @@ export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" 
 export function readBuiltinRealmGlobal(
   d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">,
   index: number,
-): Instr[] {
+): NeutralInstr[] {
   return [...ensureBuiltinRealm(d), global(index)];
 }
-export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
-  return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
+export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): NeutralInstr[] {
+  return [global(d.undefinedGlobal), { op: "value.from_object" }];
 }
 /** ToObject of parameter 0 where it is an ordinary object; any other value is the run-time abort. */
-function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): Instr[] {
+function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): NeutralInstr[] {
   return [
     get(0),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.objectTypeIdx },
     { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
     { op: "unreachable" },
   ];
@@ -159,36 +160,36 @@ function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeId
 export function builtinThrow(
   d: Pick<BuiltinFunctionBodyOperands, "exceptionTag">,
   create: FuncHandle,
-  message: readonly Instr[],
-): Instr[] {
+  message: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [...structuredClone(message), call(create), { op: "throw", tagIdx: d.exceptionTag }];
 }
 /** {@link builtinThrow} of a TypeError. */
 export function builtinTypeError(
   d: Pick<BuiltinFunctionBodyOperands, "typeError" | "exceptionTag">,
-  message: readonly Instr[],
-): Instr[] {
+  message: readonly NeutralInstr[],
+): NeutralInstr[] {
   return builtinThrow(d, d.typeError, message);
 }
-export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Instr[] {
+export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): NeutralInstr[] {
   return builtinTypeError(d, d.errors[ordinal]!);
 }
-export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] {
-  return [get(local), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }];
+export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): NeutralInstr[] {
+  return [get(local), { op: "value.to_object" }, { op: "object.as", type: d.rootTypeIdx }];
 }
 /** The bag of the source closure an externref on the stack holds, as an anyref. */
-const closureBag = (d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx">): Instr[] => [
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.rootTypeIdx },
-  { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
-  { op: "any.convert_extern" },
+const closureBag = (d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx">): NeutralInstr[] => [
+  { op: "value.to_object" },
+  { op: "object.as", type: d.rootTypeIdx },
+  { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_BAG_FIELD_IDX },
+  { op: "value.to_object" },
 ];
 /** (#8038) Whether the source closure `closure` leaves is a generator function: its bag carries the brand. */
 export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
-  closure: readonly Instr[],
-): Instr[] {
-  const bagFlags = [...closure, ...closureBag(d), { op: "ref.cast", typeIdx: d.objectTypeIdx } as const, flagsOf(d)];
+  closure: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const bagFlags = [...closure, ...closureBag(d), { op: "object.as", type: d.objectTypeIdx } as const, flagsOf(d)];
   return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
@@ -201,14 +202,14 @@ export function sourceClosurePrototype(
     BuiltinFunctionBodyOperands,
     "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag" | "firstSlot"
   >,
-  closure: readonly Instr[],
-): Instr[] {
-  const functionPrototype: Instr[] = [
+  closure: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const functionPrototype: NeutralInstr[] = [
     global(d.entries[0]!.singleton),
-    { op: "ref.as_non_null" },
-    { op: "extern.convert_any" },
+    { op: "object.non_null" },
+    { op: "value.from_object" },
   ];
-  const implicit: Instr[] =
+  const implicit: NeutralInstr[] =
     d.generatorFunctionPrototype === undefined
       ? functionPrototype
       : [
@@ -224,7 +225,7 @@ export function sourceClosurePrototype(
   const bag = [...closure, ...closureBag(d)];
   return [
     ...bag,
-    { op: "ref.test", typeIdx: d.derivedConstructorBag },
+    { op: "object.is", type: d.derivedConstructorBag },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -234,47 +235,50 @@ export function sourceClosurePrototype(
   ];
 }
 /** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds in its field `slot`, its heritage. */
-export const derivedConstructorPrototype = (bagType: number, slot: number, bag: readonly Instr[]): Instr[] => [
-  ...bag,
-  { op: "ref.cast", typeIdx: bagType },
-  { op: "struct.get", typeIdx: bagType, fieldIdx: slot },
-];
+export const derivedConstructorPrototype = (
+  bagType: number,
+  slot: number,
+  bag: readonly NeutralInstr[],
+): NeutralInstr[] => [...bag, { op: "object.as", type: bagType }, { op: "record.get", type: bagType, field: slot }];
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
   return d.entries.length + 1;
 }
 /** Whether the matcher's authenticated ordinal for a carrier identifies a source closure layout. */
-export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
+export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): NeutralInstr[] {
   return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
 }
 /** After a closure-root proof, leave the current block for any builtin metadata layout,
  * including unauthenticated carriers. Only the fallthrough is a source closure. */
-export function branchOnBuiltinMetadata(d: Pick<BuiltinFunctionBodyOperands, "entries">, candidate: number): Instr[] {
+export function branchOnBuiltinMetadata(
+  d: Pick<BuiltinFunctionBodyOperands, "entries">,
+  candidate: number,
+): NeutralInstr[] {
   const metadataTypes = new Set(d.entries.map((entry) => entry.metadataTypeIdx));
-  return [...metadataTypes].flatMap((typeIdx): Instr[] => [
+  return [...metadataTypes].flatMap((typeIdx): NeutralInstr[] => [
     get(candidate),
-    { op: "ref.test", typeIdx },
+    { op: "object.is", type: typeIdx },
     { op: "br_if", depth: 0 },
   ]);
 }
 /** The immutable metadata id selects a bucket, never an ordinal. Keep the
  * complete identity check and original order even for colliding ids. Limit
  * branch depth independently of catalog size and the range of sparse ids. */
-function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): Instr[] {
+function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): NeutralInstr[] {
   const size = 2 ** Math.min(6, Math.ceil(Math.log2(Math.max(1, d.entries.length))));
-  const buckets = Array.from({ length: size }, (): Instr[] => []);
-  const select: Instr[] = [];
+  const buckets = Array.from({ length: size }, (): NeutralInstr[] => []);
+  const select: NeutralInstr[] = [];
   for (const typeIdx of new Set(d.entries.map((entry) => entry.metadataTypeIdx))) {
     select.push(
       get(1),
-      { op: "ref.test", typeIdx },
+      { op: "object.is", type: typeIdx },
       {
         op: "if",
         blockType: { kind: "empty" },
         then: [
           get(1),
-          { op: "ref.cast", typeIdx },
-          { op: "struct.get", typeIdx, fieldIdx: BFN_ID_FIELD_IDX },
+          { op: "object.as", type: typeIdx },
+          { op: "record.get", type: typeIdx, field: BFN_ID_FIELD_IDX },
           { op: "br", depth: 1 },
         ],
       },
@@ -282,40 +286,40 @@ function dispatchBuiltinOrdinal(d: BuiltinFunctionBodyOperands): Instr[] {
   }
   // A closure without builtin metadata is a source function.
   select.push({ op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "return" });
-  let code: Instr[] = [
+  let code: NeutralInstr[] = [
     { op: "block", blockType: { kind: "val", type: { kind: "i32" } }, body: select },
     { op: "i32.const", value: size - 1 },
     { op: "i32.and" },
     { op: "br_table", targets: buckets.map((_, i) => i), defaultDepth: size },
   ];
   for (const [index, entry] of d.entries.entries()) {
-    const checks: Instr[] = [
+    const checks: NeutralInstr[] = [
       get(1),
-      { op: "ref.test", typeIdx: entry.typeIdx },
+      { op: "object.is", type: entry.typeIdx },
       {
         op: "if",
         blockType: { kind: "empty" },
         then: [
           get(1),
-          { op: "ref.cast", typeIdx: entry.typeIdx },
-          { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: BFN_ID_FIELD_IDX },
+          { op: "object.as", type: entry.typeIdx },
+          { op: "record.get", type: entry.typeIdx, field: BFN_ID_FIELD_IDX },
           { op: "i32.const", value: entry.metadataId },
           { op: "i32.eq" },
           get(1),
-          { op: "ref.cast", typeIdx: entry.typeIdx },
-          { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: BUILTIN_FUNCTION_REALM_FIELD },
+          { op: "object.as", type: entry.typeIdx },
+          { op: "record.get", type: entry.typeIdx, field: BUILTIN_FUNCTION_REALM_FIELD },
           global(d.realm),
-          { op: "ref.eq" },
+          { op: "object.same" },
           { op: "i32.and" },
           get(1),
-          { op: "ref.cast", typeIdx: entry.typeIdx },
+          { op: "object.as", type: entry.typeIdx },
           global(entry.singleton),
-          { op: "ref.eq" },
+          { op: "object.same" },
           { op: "i32.and" },
           get(1),
-          { op: "ref.cast", typeIdx: entry.typeIdx },
-          { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_FUNC_FIELD_IDX },
-          { op: "ref.test", typeIdx: entry.liftedTypeIdx },
+          { op: "object.as", type: entry.typeIdx },
+          { op: "record.get", type: entry.typeIdx, field: CLOSURE_FUNC_FIELD_IDX },
+          { op: "object.is", type: entry.liftedTypeIdx },
           { op: "i32.and" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: index + 1 }, { op: "return" }] },
         ],
@@ -345,9 +349,9 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
     body: [
       ...ensureBuiltinRealm(d),
       get(0),
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: 1 },
-      { op: "ref.test", typeIdx: d.rootTypeIdx },
+      { op: "object.is", type: d.rootTypeIdx },
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
       ...dispatchBuiltinOrdinal(d),
@@ -364,13 +368,16 @@ const OBJECT_FLAGS_FIELD = 4;
  */
 export const NOT_CONSTRUCTOR = 0x40;
 /** The bag the externref `bag` leaves, as the realm's `$Object`. */
-function bagObject(kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">, bag: readonly Instr[]): Instr[] {
-  return [...bag, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.objectTypeIdx }];
+function bagObject(
+  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
+  bag: readonly NeutralInstr[],
+): NeutralInstr[] {
+  return [...bag, { op: "value.to_object" }, { op: "object.as", type: kernel.objectTypeIdx }];
 }
-const flagsOf = (kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): Instr => ({
-  op: "struct.get",
-  typeIdx: kernel.objectTypeIdx,
-  fieldIdx: OBJECT_FLAGS_FIELD,
+const flagsOf = (kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): NeutralInstr => ({
+  op: "record.get",
+  type: kernel.objectTypeIdx,
+  field: OBJECT_FLAGS_FIELD,
 });
 
 /**
@@ -380,16 +387,16 @@ const flagsOf = (kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): In
  */
 export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly Instr[],
-): Instr[] {
+  bag: readonly NeutralInstr[],
+): NeutralInstr[] {
   return markObjectFlag(kernel.objectTypeIdx, bag, NOT_CONSTRUCTOR);
 }
 
 /** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */
 export function isConstructorBit(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly Instr[],
-): Instr[] {
+  bag: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...bagObject(kernel, bag),
     flagsOf(kernel),
@@ -406,11 +413,11 @@ export function isConstructorBit(
  */
 export function buildFunctionLengthNameSeed(
   d: Pick<BuiltinFunctionBodyOperands, "lengthKey" | "nameKey" | "boxNumber">,
-  target: () => Instr[],
+  target: () => NeutralInstr[],
   define: FuncHandle,
-  length: readonly Instr[],
-  name: readonly Instr[],
-): Instr[] {
+  length: readonly NeutralInstr[],
+  name: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...target(),
     ...structuredClone(d.lengthKey),
@@ -431,46 +438,46 @@ export function buildFunctionLengthNameSeed(
  * An entry's [[Prototype]]: Object.prototype for %Function.prototype%, %Function.prototype% for every other one but
  * (#7354 G1) a family member linked to an earlier entry (a NativeError constructor to %Error%).
  */
-function entryPrototype(d: BuiltinFunctionBodyOperands, entry: BuiltinFunctionEntryOperands): Instr[] {
+function entryPrototype(d: BuiltinFunctionBodyOperands, entry: BuiltinFunctionEntryOperands): NeutralInstr[] {
   if (entry.behavior === "function-prototype") return [global(d.objectPrototype)];
   const linked =
     entry.prototype === "function-prototype" ? d.entries[0] : d.entries.find(({ id }) => id === entry.prototype);
-  return [global(linked!.singleton), { op: "extern.convert_any" }];
+  return [global(linked!.singleton), { op: "value.from_object" }];
 }
 export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
-  const allocate: Instr[] = [
-    { op: "struct.new", typeIdx: d.realmTypeIdx },
+  const allocate: NeutralInstr[] = [
+    { op: "record.new", type: d.realmTypeIdx },
     { op: "global.set", index: d.realm },
     call(d.createNull),
     { op: "global.set", index: d.objectPrototype },
-    ...d.entries.flatMap((entry): Instr[] => [
-      { op: "ref.func", funcIdx: entry.lifted },
+    ...d.entries.flatMap((entry): NeutralInstr[] => [
+      { op: "function.value", function: entry.lifted },
       { op: "i32.const", value: entry.userFormalCount },
       call(d.createNull),
       { op: "i32.const", value: 0 },
       { op: "i32.const", value: entry.metadataId },
       ...entryPrototype(d, entry),
       global(d.realm),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       ...structuredClone(entry.initialName),
-      { op: "struct.new", typeIdx: entry.typeIdx },
+      { op: "record.new", type: entry.typeIdx },
       { op: "global.set", index: entry.singleton },
     ]),
     // (#7354 G1) The held families' prototype objects, once every entry they hold exists.
     ...realmFamilyAllocation(d),
   ];
-  const seed: Instr[] = d.entries.flatMap((entry) => {
-    const bag = (): Instr[] => [
+  const seed: NeutralInstr[] = d.entries.flatMap((entry) => {
+    const bag = (): NeutralInstr[] => [
       global(entry.singleton),
-      { op: "ref.as_non_null" },
-      { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+      { op: "object.non_null" },
+      { op: "record.get", type: entry.typeIdx, field: CLOSURE_BAG_FIELD_IDX },
     ];
     const body = buildFunctionLengthNameSeed(
       d,
       bag,
       d.defineDataBody,
       [{ op: "f64.const", value: entry.initialLength }],
-      [...entry.initialName, { op: "extern.convert_any" }],
+      [...entry.initialName, { op: "value.from_object" }],
     );
     if (!entry.constructible) body.push(...markNotConstructor(d, bag()));
     // (#7354 P1) A method is Object.prototype's writable, non-enumerable, configurable data property, keyed by its name.
@@ -478,9 +485,9 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
       body.push(
         global(d.objectPrototype),
         ...structuredClone(entry.initialName),
-        { op: "extern.convert_any" },
+        { op: "value.from_object" },
         global(entry.singleton),
-        { op: "extern.convert_any" },
+        { op: "value.from_object" },
         { op: "f64.const", value: OBJECT_PROTOTYPE_METHOD_WORD },
         call(d.defineDataBody),
         { op: "drop" },
@@ -498,7 +505,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
         ...bag(),
         ...asOrdinaryObject(d.objectTypeIdx),
         { op: "i32.const", value: flags.nonExtensible | flags.nullPrototype },
-        { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+        { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
       );
     return body;
   });
@@ -545,7 +552,7 @@ export function buildBuiltinFunctionSingletonDefinition(
 ): BuiltinFunctionDefinition {
   return {
     locals: [],
-    body: [...ensureBuiltinRealm(d), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...ensureBuiltinRealm(d), global(entry.singleton), { op: "object.non_null" }, { op: "value.from_object" }],
   };
 }
 /** No source argc/this/extras or active-realm global is touched by this transport. */
@@ -558,7 +565,7 @@ export function buildBuiltinFunctionLiftedDefinition(
     locals: [],
     body: [
       get(0),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       call(d.match),
       { op: "i32.const", value: ordinal + 1 },
       { op: "i32.ne" },
@@ -581,7 +588,7 @@ export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
   { id, behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "id" | "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
-  const body: Instr[] =
+  const body: NeutralInstr[] =
     supplied !== undefined
       ? [get(0), call(supplied)]
       : behavior === "function-prototype"
@@ -600,7 +607,7 @@ export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperand
       get(0),
       call(d.match),
       { op: "local.set", index: 3 },
-      ...d.entries.flatMap((entry, ordinal): Instr[] => [
+      ...d.entries.flatMap((entry, ordinal): NeutralInstr[] => [
         get(3),
         { op: "i32.const", value: ordinal + 1 },
         { op: "i32.eq" },
@@ -612,9 +619,9 @@ export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperand
             get(1),
             get(2),
             ...builtinRoot(d),
-            { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_FUNC_FIELD_IDX },
-            { op: "ref.cast", typeIdx: entry.liftedTypeIdx },
-            { op: "call_ref", typeIdx: entry.liftedTypeIdx },
+            { op: "record.get", type: d.rootTypeIdx, field: CLOSURE_FUNC_FIELD_IDX },
+            { op: "object.as", type: entry.liftedTypeIdx },
+            { op: "function.call", type: entry.liftedTypeIdx },
             { op: "return" },
           ],
         },
@@ -628,11 +635,11 @@ export function buildBuiltinFunctionArgument(
   d: Pick<BuiltinFunctionBodyOperands, "vectorTypeIdx" | "vectorArrayTypeIdx" | "undefinedGlobal">,
   vectorLocal: number,
   argument: number,
-): Instr[] {
+): NeutralInstr[] {
   if (!Number.isSafeInteger(argument) || argument < 0) throw new Error("builtin argument: invalid index");
   return [
     get(vectorLocal),
-    { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: d.vectorTypeIdx, field: 0 },
     { op: "i32.const", value: argument },
     { op: "i32.gt_u" },
     {
@@ -640,18 +647,18 @@ export function buildBuiltinFunctionArgument(
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [
         get(vectorLocal),
-        { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: 1 },
+        { op: "record.get", type: d.vectorTypeIdx, field: 1 },
         { op: "i32.const", value: argument },
-        { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
+        { op: "sequence.get", type: d.vectorArrayTypeIdx },
       ],
-      else: [global(d.undefinedGlobal), { op: "extern.convert_any" }],
+      else: [global(d.undefinedGlobal), { op: "value.from_object" }],
     },
   ];
 }
 /** A call's arguments, each an instruction sequence, and the free externref local their vector is built in. */
 export interface BuiltinCallArguments {
   readonly vector: number;
-  readonly values: readonly (readonly Instr[])[];
+  readonly values: readonly (readonly NeutralInstr[])[];
 }
 /**
  * Call(callee, receiver, args) of a built-in through the kernel's `callVector`, leaving the result. Without `args` the
@@ -659,13 +666,13 @@ export interface BuiltinCallArguments {
  */
 export function buildBuiltinVectorCall(
   d: Pick<BuiltinFunctionBodyOperands, "newVector" | "push" | "vectorTypeIdx" | "callVector">,
-  callee: readonly Instr[],
-  receiver: readonly Instr[],
+  callee: readonly NeutralInstr[],
+  receiver: readonly NeutralInstr[],
   args?: BuiltinCallArguments,
-): Instr[] {
-  const tail: Instr[] = [
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.vectorTypeIdx },
+): NeutralInstr[] {
+  const tail: NeutralInstr[] = [
+    { op: "value.to_object" },
+    { op: "object.as", type: d.vectorTypeIdx },
     call(d.callVector),
   ];
   if (!args) return [...callee, ...receiver, call(d.newVector), ...tail];
@@ -673,7 +680,7 @@ export function buildBuiltinVectorCall(
   return [
     call(d.newVector),
     { op: "local.set", index: vector },
-    ...values.flatMap((value): Instr[] => [get(vector), ...value, call(d.push)]),
+    ...values.flatMap((value): NeutralInstr[] => [get(vector), ...value, call(d.push)]),
     ...callee,
     ...receiver,
     get(vector),
@@ -699,17 +706,17 @@ export function buildBuiltinFunctionSlotDefinition(
   if (slot === "prototype" || slot === "initialName") return builtinMetadataSlot(d, slot);
   // (#7354 O1) An ordinary object is its own bag, so every own-property role over `bag` is total over the objects a
   // source program holds: its ordinary objects and its function objects.
-  const ordinaryBag: Instr[] =
+  const ordinaryBag: NeutralInstr[] =
     slot === "bag"
       ? [
           get(0),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: d.objectTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.is", type: d.objectTypeIdx },
           // Match used to ensure the realm even for an ordinary owner. A poisoned realm still throws.
           { op: "if", blockType: { kind: "empty" }, then: [...ensureBuiltinRealm(d), get(0), { op: "return" }] },
         ]
       : [];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...ordinaryBag,
     get(0),
     call(d.match),
@@ -717,9 +724,9 @@ export function buildBuiltinFunctionSlotDefinition(
     { op: "if", blockType: { kind: "empty" }, then: builtinFailure(d) },
   ];
   body.push(...builtinRoot(d), {
-    op: "struct.get",
-    typeIdx: d.rootTypeIdx,
-    fieldIdx: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
+    op: "record.get",
+    type: d.rootTypeIdx,
+    field: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
   });
   return { locals: [], body };
 }
@@ -733,7 +740,7 @@ function builtinMetadataSlot(
   // Branch depths count outwards from entry zero, followed by the source and failure blocks.
   const source = d.entries.length;
   const invalid = source + 1;
-  let dispatch: Instr[] = [
+  let dispatch: NeutralInstr[] = [
     get(0),
     call(d.match),
     { op: "br_table", targets: [invalid, ...d.entries.map((_, index) => index), source], defaultDepth: invalid },
@@ -742,18 +749,19 @@ function builtinMetadataSlot(
     dispatch = [
       { op: "block", blockType: empty, body: dispatch },
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: entry.typeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: entry.typeIdx },
       {
-        op: "struct.get",
-        typeIdx: entry.typeIdx,
-        fieldIdx: slot === "prototype" ? BUILTIN_FUNCTION_PROTOTYPE_FIELD : BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
+        op: "record.get",
+        type: entry.typeIdx,
+        field: slot === "prototype" ? BUILTIN_FUNCTION_PROTOTYPE_FIELD : BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
       },
-      ...(slot === "initialName" ? [{ op: "extern.convert_any" } as Instr] : []),
+      ...(slot === "initialName" ? [{ op: "value.from_object" } as NeutralInstr] : []),
       { op: "return" },
     ];
   }
-  const sourceValue: Instr[] = slot === "prototype" ? sourceClosurePrototype(d, [get(0)]) : [{ op: "unreachable" }];
+  const sourceValue: NeutralInstr[] =
+    slot === "prototype" ? sourceClosurePrototype(d, [get(0)]) : [{ op: "unreachable" }];
   return {
     locals: [],
     body: [

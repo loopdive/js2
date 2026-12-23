@@ -8,7 +8,7 @@ import {
   i32Const as n,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
@@ -20,10 +20,10 @@ import { outline } from "./outlined-method-region.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 const empty = { kind: "empty" } as const;
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
 type Tags = NonNullable<ReturnType<typeof cursorMethodTags>>;
-function match(ops: Instr[], i: number, sites: HelperSites, slots: NativeReceiverSlots, tags: Tags, fn: number) {
+function match(ops: NeutralInstr[], i: number, sites: HelperSites, slots: NativeReceiverSlots, tags: Tags, fn: number) {
   const pair = inheritedPair(ops, i, sites, slots.object);
   if (!pair?.own.proven || !pair.inherited.proven) return;
   const use = descriptorUse([{ op: "local.set", index: pair.cell }, ...ops.slice(i + 7, i + 17)], 0, slots.propEntry);
@@ -33,9 +33,9 @@ function match(ops: Instr[], i: number, sites: HelperSites, slots: NativeReceive
     !use ||
     base?.op !== "local.get" ||
     base.index !== pair.cell ||
-    read?.op !== "struct.get" ||
-    read.typeIdx !== slots.propEntry ||
-    read.fieldIdx !== PROP_ENTRY_FIELD.value
+    read?.op !== "record.get" ||
+    read.type !== slots.propEntry ||
+    read.field !== PROP_ENTRY_FIELD.value
   )
     return;
   const proof = tags(fn, ops, i + 19);
@@ -47,10 +47,10 @@ function match(ops: Instr[], i: number, sites: HelperSites, slots: NativeReceive
 /** A later outlined miss takes scratch as an input even when its source
  * probe overwrites it before use. Keep the original value whenever a suffix
  * can read it. Inspect every parent of a shared arm and decline back edges. */
-export function deadScratch(body: Instr[], site: Instr[], end: number, local: number) {
-  const memo = new Map<Instr[], { contains: boolean; reads: boolean }>();
+export function deadScratch(body: NeutralInstr[], site: NeutralInstr[], end: number, local: number) {
+  const memo = new Map<NeutralInstr[], { contains: boolean; reads: boolean }>();
   let live = false;
-  function scan(ops: Instr[]): { contains: boolean; reads: boolean } {
+  function scan(ops: NeutralInstr[]): { contains: boolean; reads: boolean } {
     const prior = memo.get(ops);
     if (prior) return prior;
     let contains = ops === site;
@@ -77,7 +77,7 @@ export function deadScratch(body: Instr[], site: Instr[], end: number, local: nu
 }
 
 export function methodGroup(
-  ops: Instr[],
+  ops: NeutralInstr[],
   start: number,
   sites: HelperSites,
   slots: NativeReceiverSlots,
@@ -87,9 +87,9 @@ export function methodGroup(
   ready: number | undefined,
   view: number,
   temp: number,
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   locals: readonly { type: ValType }[],
-  rewrite: (ops: Instr[]) => Instr[],
+  rewrite: (ops: NeutralInstr[]) => NeutralInstr[],
   dispatch?: { owner: number; parent: number; checked: number },
 ) {
   const first = match(ops, start, sites, slots, tags, fn);
@@ -104,39 +104,43 @@ export function methodGroup(
   const sameParent = dispatch && owner === dispatch.owner && parent === dispatch.parent;
   if (ready !== undefined && rows.length < 2) return;
   const { slotOf } = lookup;
-  const load = (slot: number): Instr[] => [get(view), n(slot), { op: "array.get", typeIdx: receiverViewType(slots) }];
+  const load = (slot: number): NeutralInstr[] => [
+    get(view),
+    n(slot),
+    { op: "sequence.get", type: receiverViewType(slots) },
+  ];
   // A later region can reuse only the dispatch parent proof. Recheck
   // shadowing and the live typed payload at each site. A cold predecessor
   // leaves checked at zero, so the outlined lookup still runs in order.
-  const warm: Instr[] = [];
+  const warm: NeutralInstr[] = [];
   if (ready === undefined) {
     if (!sameParent) return;
     warm.push(get(dispatch.checked), eqz, miss);
   }
-  warm.push(get(view), { op: "ref.is_null" }, miss);
+  warm.push(get(view), { op: "object.is_null" }, miss);
   if (ready !== undefined) warm.push(...checkReceiverParent(owner, parent, slots));
   // Null in a private group slot proves every own entry was absent at once.
   // All insertions retire this vector in place, including the group slot.
-  const absent: Instr[] = rows.flatMap(({ pair }): Instr[] => [
+  const absent: NeutralInstr[] = rows.flatMap(({ pair }): NeutralInstr[] => [
     ...load(slotOf(pair.own)),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     eqz,
     { op: "br_if", depth: ready === undefined ? 0 : 1 },
   ]);
   if (ready === undefined) warm.push(...absent);
   else
-    warm.push(...load(ready), { op: "ref.is_null" }, eqz, {
+    warm.push(...load(ready), { op: "object.is_null" }, eqz, {
       op: "if",
       blockType: empty,
       then: [
         ...absent,
         get(view),
         n(ready),
-        { op: "ref.null", typeIdx: slots.propEntry },
-        { op: "array.set", typeIdx: receiverViewType(slots) },
+        { op: "object.null", type: slots.propEntry },
+        { op: "sequence.set", type: receiverViewType(slots) },
       ],
     });
-  const exit: Instr[] = [];
+  const exit: NeutralInstr[] = [];
   const initialSize = locals.length;
   for (const { pair, use, base, read, proof } of rows) {
     const { tag } = proof;
@@ -156,11 +160,11 @@ export function methodGroup(
       tee(cell),
       read,
       tee(temp),
-      { op: "ref.test", typeIdx: tag.type },
+      { op: "object.is", type: tag.type },
       eqz,
       miss,
       get(temp),
-      { op: "ref.cast", typeIdx: tag.type },
+      { op: "object.as", type: tag.type },
       field(tag.type, tag.field),
       n(tag.tag),
       { op: "i32.ne" },
@@ -178,7 +182,7 @@ export function methodGroup(
       check.body[0]?.op !== "block"
     )
       return;
-    const slow: Instr[] = [
+    const slow: NeutralInstr[] = [
       { op: "block", blockType: empty, body: fallback },
       base,
       read,
@@ -195,6 +199,10 @@ export function methodGroup(
     warm.push(get(temp), set(first.raw), ...first.proof.restore);
   warm.push({ op: "br", depth: 1 });
 
-  const op: Instr = { op: "block", blockType: empty, body: [{ op: "block", blockType: empty, body: warm }, ...exit] };
+  const op: NeutralInstr = {
+    op: "block",
+    blockType: empty,
+    body: [{ op: "block", blockType: empty, body: warm }, ...exit],
+  };
   return { op, count: rows.length * 37, parentChecked };
 }

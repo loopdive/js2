@@ -1,14 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
-import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
+import {
+  COMPARABLE_OBJECT,
+  SMALL_INTEGER,
+  type NeutralInstr,
+  type PlainInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const wide = (value: bigint): Instr => ({ op: "i64.const", value });
-const miss = (depth: number): Instr => ({ op: "br_if", depth });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const wide = (value: bigint): PlainInstr => ({ op: "i64.const", value });
+const miss = (depth: number): PlainInstr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;
 
 interface RadixCursor {
@@ -28,11 +32,11 @@ interface RadixCursor {
 /** Leave both destination locals and the JavaScript cursor untouched on a miss. */
 export function buildAsciiRadixReduction(
   f: RadixCursor,
-  readCode: readonly Instr[],
-  publish: readonly Instr[],
+  readCode: readonly NeutralInstr[],
+  publish: readonly NeutralInstr[],
   undefinedGlobal: number,
-): Instr[] {
-  const classify: Instr[] = [
+): NeutralInstr[] {
+  const classify: NeutralInstr[] = [
     get(f.character),
     n(48),
     { op: "i32.sub" },
@@ -59,7 +63,7 @@ export function buildAsciiRadixReduction(
       ],
     },
   ];
-  const step: Instr[] = [
+  const step: NeutralInstr[] = [
     get(f.cursor),
     get(f.end),
     { op: "i32.ge_u" },
@@ -99,14 +103,14 @@ export function buildAsciiRadixReduction(
   ];
   return [
     get(3),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     tee(f.raw),
-    { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+    { op: "object.is", type: SMALL_INTEGER },
     { op: "i32.eqz" },
     miss(0),
     get(f.raw),
-    { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-    { op: "i31.get_s" },
+    { op: "object.as", type: SMALL_INTEGER },
+    { op: "integer.unbox" },
     tee(f.radix),
     n(2),
     { op: "i32.sub" },
@@ -114,17 +118,17 @@ export function buildAsciiRadixReduction(
     { op: "i32.gt_u" },
     miss(0),
     get(4),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     tee(f.raw),
-    { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+    { op: "object.is", type: SMALL_INTEGER },
     tee(f.fixed),
     {
       op: "if",
       blockType: empty,
       then: [
         get(f.raw),
-        { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-        { op: "i31.get_s" },
+        { op: "object.as", type: SMALL_INTEGER },
+        { op: "integer.unbox" },
         tee(f.end),
         n(0),
         { op: "i32.le_s" },
@@ -139,13 +143,13 @@ export function buildAsciiRadixReduction(
       ],
       else: [
         get(f.raw),
-        { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+        { op: "object.is", type: COMPARABLE_OBJECT },
         { op: "i32.eqz" },
         miss(1),
         get(f.raw),
-        { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+        { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
         { op: "global.get", index: undefinedGlobal },
-        { op: "ref.eq" },
+        { op: "object.same" },
         { op: "i32.eqz" },
         miss(1),
         get(f.length),

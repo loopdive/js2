@@ -9,7 +9,7 @@ import {
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { literalPropertyKey, nativeWtf16LiteralData } from "./literal-property-key.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -26,37 +26,37 @@ import type { preparedGuardedCallHeat } from "./call-target-profile.js";
 
 type Read = ReturnType<typeof boundRead>;
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const nil: Instr = { op: "ref.null.eq" };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const isGet = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
-const anyResult = (op: Instr | undefined): op is Extract<Instr, { op: "if" }> =>
+const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const anyResult = (op: NeutralInstr | undefined): op is Extract<NeutralInstr, { op: "if" }> =>
   op?.op === "if" && op.blockType.kind === "val" && op.blockType.type.kind === "anyref";
 
-export function literalCodeUnits(mod: PhysicalModuleStorage, key: number, hashedString: number) {
+export function literalCodeUnits(mod: PhysicalModuleStorage<NeutralInstr>, key: number, hashedString: number) {
   return nativeWtf16LiteralData(mod.globals[key], hashedString)?.chars.map((op) => op.value);
 }
 
 // Match the exact bound read. Its non-null arm runs no JS, even when the
 // resolved property is inherited. A null result must use the original binder.
 export function boundDescriptorRead(
-  ops: readonly Instr[],
+  ops: readonly NeutralInstr[],
   start: number,
   slots: NativeReceiverSlots,
-  binder: (op: Instr | undefined) => boolean,
+  binder: (op: NeutralInstr | undefined) => boolean,
 ) {
   const [view, slot, cell, value, save, test, read] = ops.slice(start, start + 7);
   if (
     (view?.op !== "local.get" && view?.op !== "global.get") ||
     slot?.op !== "i32.const" ||
-    cell?.op !== "array.get" ||
-    cell.typeIdx !== (view.op === "global.get" ? slots.propMap : receiverViewType(slots)) ||
-    value?.op !== "struct.get" ||
-    value.typeIdx !== slots.propEntry ||
-    value.fieldIdx !== PROP_ENTRY_FIELD.value ||
+    cell?.op !== "sequence.get" ||
+    cell.type !== (view.op === "global.get" ? slots.propMap : receiverViewType(slots)) ||
+    value?.op !== "record.get" ||
+    value.type !== slots.propEntry ||
+    value.field !== PROP_ENTRY_FIELD.value ||
     save?.op !== "local.tee" ||
-    test?.op !== "ref.is_null" ||
+    test?.op !== "object.is_null" ||
     !anyResult(read) ||
     read.else?.length !== 1 ||
     !isGet(read.else[0], save.index) ||
@@ -77,25 +77,25 @@ export function boundDescriptorRead(
 }
 
 export function boundRead(
-  ops: readonly Instr[],
+  ops: readonly NeutralInstr[],
   start: number,
   slots: NativeReceiverSlots,
-  binder: (op: Instr | undefined) => boolean,
+  binder: (op: NeutralInstr | undefined) => boolean,
 ) {
   const read = boundDescriptorRead(ops, start, slots, binder);
   if (read?.view.op === "local.get") return { ...read, view: read.view.index };
 }
 
 export function extendValueWrapper(
-  original: WasmFunction,
+  original: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
   at: number,
   added: number,
   typeIdx: number,
   target: number,
   suffix: string,
-): WasmFunction {
-  const block = original.body[0] as Extract<Instr, { op: "block" }>;
+): WasmFunction<NeutralInstr> {
+  const block = original.body[0] as Extract<NeutralInstr, { op: "block" }>;
   const hit = [...block.body];
   const args = Array.from({ length: added }, (_, i) => get(sig.params.length + i));
   hit.splice(at, 1, ...args, call(target));
@@ -107,7 +107,7 @@ export function extendValueWrapper(
   };
 }
 
-function readPair(ops: Instr[], start: number, read: (ops: Instr[], at: number) => Read) {
+function readPair(ops: NeutralInstr[], start: number, read: (ops: NeutralInstr[], at: number) => Read) {
   const first = read(ops, start);
   if (!first) return;
   const firstSave = ops[first.end];
@@ -136,14 +136,14 @@ function readPair(ops: Instr[], start: number, read: (ops: Instr[], at: number) 
 
 type Pair = NonNullable<ReturnType<typeof readPair>>;
 const pairParams = [anyref, anyref, i32];
-const isNil: Instr = { op: "ref.is_null" };
+const isNil: NeutralInstr = { op: "object.is_null" };
 const readPairSuffix = "__read_pair";
 
 /** The pair's values are valid only when both original reads and the
  * already evaluated method lookup hit live data. A getter's result can
  * still enter the same method through its ordinary guarded bridge. */
 function passReceiverReadPairs(
-  mod: PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  mod: PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
   slots: NativeReceiverSlots,
   binder: number,
   direct: Direct,
@@ -163,7 +163,7 @@ function passReceiverReadPairs(
   const check = physicalFunctionIndex(mod, boolean.check),
     box = physicalFunctionIndex(mod, boolean.box);
   const identity = predicateUndefinedSource(mod, slots.records?.undefinedGlobal);
-  const read = (ops: Instr[], at: number) => boundRead(ops, at, slots, (op) => match(op, binder));
+  const read = (ops: NeutralInstr[], at: number) => boundRead(ops, at, slots, (op) => match(op, binder));
   const byTag = new Map(
     sourceMethods?.targets.map((source) => [physicalFunctionIndex(mod, source.handle), source.unitId]),
   );
@@ -189,9 +189,9 @@ function passReceiverReadPairs(
         .every(
           ({ op }) =>
             op === "local.get" ||
-            op === "ref.cast" ||
+            op === "object.as" ||
             op === "i32.const" ||
-            op === "ref.null.eq" ||
+            op === "object.null" ||
             op === "global.get",
         )
     )
@@ -230,7 +230,7 @@ function passReceiverReadPairs(
   type Site = {
     pair: Pair;
     method: NonNullable<Read>;
-    invoke: Extract<Instr, { op: "call" }>;
+    invoke: Extract<NeutralInstr, { op: "call" }>;
     at: number;
     wrapper: number;
   };
@@ -357,8 +357,8 @@ function passReceiverReadPairs(
         { op: "i32.eqz" },
         redirected,
       );
-      const secondProof: Instr[] = [get(pair.second.cached), isNil, get(miss), { op: "i32.or" }, set(miss)];
-      const firstProof: Instr[] = [get(pair.first.cached), isNil, set(miss)];
+      const secondProof: NeutralInstr[] = [get(pair.second.cached), isNil, get(miss), { op: "i32.or" }, set(miss)];
+      const firstProof: NeutralInstr[] = [get(pair.first.cached), isNil, set(miss)];
       body.splice(pair.end, 0, ...secondProof);
       body.splice(pair.first.end + 1, 0, ...firstProof);
       prefixProofOps = firstProof.length + secondProof.length;
@@ -401,7 +401,7 @@ function passReceiverReadPairs(
  * The pair's non-null result proves both stores happened without setters.
  * A separate validity bit preserves a written JS null. */
 export function passReceiverWrittenValues(
-  mod: PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  mod: PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
   slots: NativeReceiverSlots,
   binder: number,
   groups: ReadonlyMap<number, readonly number[]>,
@@ -415,7 +415,7 @@ export function passReceiverWrittenValues(
   passReceiverReadPairs(mod, slots, binder, direct, heat, movedReadPair, pairTransfers);
   if (!groups.size) return;
   const match = directCallMatcher(mod);
-  const read = (ops: Instr[], i: number): Read => boundRead(ops, i, slots, (op) => match(op, binder));
+  const read = (ops: NeutralInstr[], i: number): Read => boundRead(ops, i, slots, (op) => match(op, binder));
   const types = indexPhysicalTypes(mod.types).entries;
   const signature = (index: number) => {
     const type = types[mod.functions[index]?.typeIdx ?? -1]?.definition;
@@ -436,7 +436,7 @@ export function passReceiverWrittenValues(
       !match(block.body[call], entry) ||
       block.body
         .slice(10, call)
-        .some((op) => !["local.get", "global.get", "i32.const", "ref.cast", "ref.null.eq"].includes(op.op))
+        .some((op) => !["local.get", "global.get", "i32.const", "object.as", "object.null"].includes(op.op))
     )
       continue;
     const { body } = mod.functions[entry]!;
@@ -511,7 +511,7 @@ export function passReceiverWrittenValues(
         second?.op !== "local.get" ||
         save?.op !== "local.set" ||
         !isGet(prior, save.index) ||
-        test?.op !== "ref.is_null" ||
+        test?.op !== "object.is_null" ||
         !anyResult(fallback) ||
         fallback.else?.length !== 1 ||
         !isGet(fallback.else[0], save.index) ||
@@ -551,9 +551,9 @@ export function passReceiverWrittenValues(
         1,
         written === 0 ? first : second,
         get(save.index),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         get(method.cached),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         { op: "i32.or" },
         { op: "i32.eqz" },
         redirected,
@@ -581,7 +581,12 @@ export function passReceiverWrittenValues(
     mod.functions[entry] = {
       ...original,
       locals: [],
-      body: [...method.sig.params.map((_, i) => get(i)), { op: "ref.null.eq" }, n(0), fallback],
+      body: [
+        ...method.sig.params.map((_, i) => get(i)),
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        n(0),
+        fallback,
+      ],
     };
   }
   return valueEntries;

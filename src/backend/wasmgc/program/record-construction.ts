@@ -15,7 +15,8 @@ import {
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -35,19 +36,19 @@ type Sites = {
   eligible: ReadonlyMap<number, readonly number[] | undefined>;
   factory: number;
 };
-type Block = Extract<Instr, { op: "block" }>;
-const local = (op: Instr | undefined, i: number) => op?.op === "local.get" && op.index === i;
-const miss: Instr = { op: "br_if", depth: 0 };
-const nil: Instr = { op: "ref.null.eq" };
+type Block = Extract<NeutralInstr, { op: "block" }>;
+const local = (op: NeutralInstr | undefined, i: number) => op?.op === "local.get" && op.index === i;
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
 const anyref = { kind: "anyref" } as const;
 
 // A direct call may throw. Only dispense with the replacement-object test when
 // all its normal exits are the realm's undefined and there can be no fallthrough.
-function undefinedResult(mod: PhysicalModuleStorage, fn: WasmFunction, global: number) {
+function undefinedResult(mod: PhysicalModuleStorage<NeutralInstr>, fn: WasmFunction<NeutralInstr>, global: number) {
   if (fn.body.at(-1)?.op !== "return" || mod.globals[global]?.mutable !== false) return false;
   // Breadth first sees a shared arm at its shallowest nesting. Any branch that
   // can escape the function at any use is visible at that depth.
-  const seen = new WeakSet<Instr[]>();
+  const seen = new WeakSet<NeutralInstr[]>();
   const pending = [{ ops: fn.body, depth: 0 }];
   for (const { ops, depth } of pending) {
     if (seen.has(ops)) continue;
@@ -61,7 +62,6 @@ function undefinedResult(mod: PhysicalModuleStorage, fn: WasmFunction, global: n
       }
       if (
         op.op === "return_call" ||
-        op.op === "return_call_ref" ||
         op.op === "br_table" ||
         op.op === "try_table" ||
         ((op.op === "br" || op.op === "br_if") && op.depth >= depth)
@@ -84,7 +84,7 @@ function straightBridge(block: Block, undefinedGlobal: number) {
         (op) =>
           op.op === "local.get" ||
           op.op === "i32.const" ||
-          op.op === "ref.null.eq" ||
+          op.op === "object.null" ||
           (op.op === "global.get" && op.index === undefinedGlobal),
       )
   );
@@ -99,7 +99,7 @@ type Initialized = {
   readonly guard?: FoldedGuard;
 };
 
-function initializedGuard(mod: PhysicalModuleStorage, d: RecordLayout, plan: Fresh, sig: FuncTypeDef) {
+function initializedGuard(mod: PhysicalModuleStorage<NeutralInstr>, d: RecordLayout, plan: Fresh, sig: FuncTypeDef) {
   const guard = trailingFieldGuard(plan.suffix[0]);
   const closure = sig.params[0];
   if (
@@ -125,13 +125,13 @@ function initializedGuard(mod: PhysicalModuleStorage, d: RecordLayout, plan: Fre
 }
 
 function initializedEntry(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   d: RecordLayout,
-  types: PhysicalModuleStorage["types"],
-  functions: WasmFunction[],
-  suffixes: Map<number, { original: WasmFunction; suffix: number; guarded: boolean }>,
+  types: PhysicalModuleStorage<NeutralInstr>["types"],
+  functions: WasmFunction<NeutralInstr>[],
+  suffixes: Map<number, { original: WasmFunction<NeutralInstr>; suffix: number; guarded: boolean }>,
   entry: number,
-  bridge: Instr[],
+  bridge: NeutralInstr[],
   cache: ParentAbsence,
   table: ReturnType<typeof indexPhysicalTypes>["entries"],
   boxNumber: number | undefined,
@@ -190,14 +190,14 @@ function initializedEntry(
 // The bag slot and the descriptor value are reloaded on every construction.
 function buildHelper(
   s: RecordLayout,
-  wrapper: WasmFunction,
+  wrapper: WasmFunction<NeutralInstr>,
   block: Block,
   entry: number,
   factory: number,
   count: number,
   self: number,
   initialized?: Initialized,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const bag = count,
     map = count + 1,
     cell = count + 2,
@@ -213,7 +213,7 @@ function buildHelper(
     ...(initialized ? [{ name: "constructorShape", type: nullable(s.shape) }] : []),
   ];
   const local = (name: string, type: ValType) => count + locals.push({ name, type }) - 1;
-  const finish: Instr[] = [];
+  const finish: NeutralInstr[] = [];
   if (initialized?.suffix !== undefined) {
     const { plan, suffix, guard } = initialized;
     finish.push(set(0));
@@ -254,12 +254,12 @@ function buildHelper(
         body: [
           ...block.body.slice(0, 10),
           get(1),
-          { op: "ref.cast", typeIdx: self },
+          { op: "object.as", type: self },
           field(self, CLOSURE_BAG_FIELD_IDX),
           set(bag),
           ...checkedMap(s, bag, map),
           get(bag),
-          { op: "ref.cast", typeIdx: s.object },
+          { op: "object.as", type: s.object },
           field(s.object, OBJECT_FIELD.flags),
           n(NOT_CONSTRUCTOR),
           { op: "i32.and" },
@@ -268,7 +268,7 @@ function buildHelper(
           set(key),
           ...liveField(s, { map, cell }, key),
           tee(proto),
-          { op: "ref.test", typeIdx: s.object },
+          { op: "object.is", type: s.object },
           { op: "i32.eqz" },
           miss,
           ...(initialized
@@ -278,7 +278,7 @@ function buildHelper(
                   blockType: { kind: "empty" },
                   body: [
                     get(proto),
-                    { op: "ref.cast", typeIdx: s.object },
+                    { op: "object.as", type: s.object },
                     field(s.object, OBJECT_FIELD.count),
                     n(MIN_PROTOTYPE_SIZE),
                     { op: "i32.ge_u" },
@@ -288,7 +288,7 @@ function buildHelper(
                     ...finish,
                     { op: "return" },
                   ],
-                } satisfies Instr,
+                } satisfies NeutralInstr,
               ]
             : []),
           get(proto),
@@ -307,14 +307,14 @@ function buildHelper(
 
 type Records = NonNullable<NativeReceiverSlots["records"]>;
 type Guards = NonNullable<Records["construction"]>;
-type Target = (op?: Instr) => number | undefined;
-const reload = (save?: Instr, read?: Instr) => save?.op === "local.set" && local(read, save.index);
+type Target = (op?: NeutralInstr) => number | undefined;
+const reload = (save?: NeutralInstr, read?: NeutralInstr) => save?.op === "local.set" && local(read, save.index);
 
 // Prove the selected arm for the live ordinary prototype or the constructor's
 // undefined result. Only the realm's pure predicates may be skipped. Track
 // every spill so a skipped store cannot change a later operand.
 function knownKindBranch(
-  ops: Instr[],
+  ops: NeutralInstr[],
   start: number,
   value: number,
   kind: "object" | "undefined",
@@ -330,7 +330,7 @@ function knownKindBranch(
         id = target(predicate);
       if (id === checks.isUndefined) stack.push(kind === "undefined");
       else if (
-        predicate?.op === "ref.is_null" ||
+        predicate?.op === "object.is_null" ||
         id === checks.isFunction ||
         (id !== undefined && checks.primitive.has(id))
       )
@@ -356,7 +356,7 @@ function knownKindBranch(
 
 // Follow only the branch selected by a non-null ordinary object. A nested
 // result may be forwarded through a temporary before its enclosing join.
-function allocationPath(b: Instr[], proto: number, target: Target, checks: Guards, factory: number) {
+function allocationPath(b: NeutralInstr[], proto: number, target: Target, checks: Guards, factory: number) {
   const first = knownKindBranch(b, 5, proto, "object", checks, target);
   if (!first) return;
   const stored = new Set([proto, ...first.spills.keys()]);
@@ -381,7 +381,7 @@ function allocationPath(b: Instr[], proto: number, target: Target, checks: Guard
   }
 }
 
-function keepsReceiver(ops: Instr[], receiver: number, answer: number, checks: Guards, target: Target) {
+function keepsReceiver(ops: NeutralInstr[], receiver: number, answer: number, checks: Guards, target: Target) {
   if (answer === receiver) return false;
   const arm = knownKindBranch(ops, 0, answer, "undefined", checks, target);
   return (
@@ -392,7 +392,7 @@ function keepsReceiver(ops: Instr[], receiver: number, answer: number, checks: G
   );
 }
 
-function ordinaryConstruction(body: Instr[], at: number, checks: Guards, target: Target) {
+function ordinaryConstruction(body: NeutralInstr[], at: number, checks: Guards, target: Target) {
   const branch = body[at],
     loaded = body[at - 2],
     test = body[at - 1];
@@ -465,11 +465,11 @@ function invocation(
 }
 
 export function specializeConstructors(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: RecordLayout,
   getter: number,
-  types: PhysicalModuleStorage["types"],
-  functions: WasmFunction[],
+  types: PhysicalModuleStorage<NeutralInstr>["types"],
+  functions: WasmFunction<NeutralInstr>[],
   sites: Sites,
   cache: ParentAbsence | undefined,
   boxNumber: number | undefined,
@@ -484,7 +484,7 @@ export function specializeConstructors(
         : physicalFunctionIndex(mod, op.funcIdx)
       : undefined;
   const handlers = new Map<number, { helper: number; shared: boolean }>();
-  const suffixes = new Map<number, { original: WasmFunction; suffix: number; guarded: boolean }>();
+  const suffixes = new Map<number, { original: WasmFunction<NeutralInstr>; suffix: number; guarded: boolean }>();
   const returns = new Map<number, boolean>();
 
   function handler(bridge: number, argc: number, requireShared: boolean) {
@@ -508,7 +508,8 @@ export function specializeConstructors(
       entry === undefined ||
       tag?.op !== "i32.const" ||
       tag.value !== entry ||
-      self?.op !== "ref.cast" ||
+      self?.op !== "object.as" ||
+      self.nullable ||
       block.body.at(-1)?.op !== "return" ||
       !sites.eligible.get(entry)
     )
@@ -543,7 +544,7 @@ export function specializeConstructors(
     if (requireShared && !shared) return;
     const helper = functions.length;
     functions.push(
-      buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.typeIdx, initialized),
+      buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.type, initialized),
     );
     handlers.set(bridge, { helper, shared });
     return helper;
@@ -555,11 +556,11 @@ export function specializeConstructors(
     if (sig?.kind !== "func" || sig.results.length !== 1 || sig.results[0]?.kind !== "anyref") continue;
     const tmp = sig.params.length + f.locals.length;
     let changed = false;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    function rewrite(ops: Instr[]): Instr[] {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const cached = memo.get(ops);
       if (cached) return cached;
-      const body: Instr[] = [];
+      const body: NeutralInstr[] = [];
       memo.set(ops, body);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
@@ -585,7 +586,7 @@ export function specializeConstructors(
               ...edge.args,
               { op: "call", funcIdx: helper },
               tee(tmp),
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               { op: "if", blockType: { kind: "val", type: anyref }, then: fallback, else: [get(tmp)] },
             );
             changed = true;
@@ -605,11 +606,11 @@ export function specializeConstructors(
 /** A nested value may discard only its private expansion locals. A use in a
  * sibling, parent, or shared child keeps the original allocation sequence. */
 function canMoveConstruction(
-  body: Instr[],
-  region: Instr[],
+  body: NeutralInstr[],
+  region: NeutralInstr[],
   start: number,
   end: number,
-  fallback: Instr[],
+  fallback: NeutralInstr[],
   terminal: boolean,
 ) {
   let relative = false;
@@ -631,7 +632,7 @@ function canMoveConstruction(
   // skipped the stores. The cold path must initialize its own spills on
   // every incoming path, including sibling arms of a shared buffer.
   let budget = 1024;
-  function initializesSpills(ops: Instr[], defined: Set<number>): boolean {
+  function initializesSpills(ops: NeutralInstr[], defined: Set<number>): boolean {
     for (const op of ops) {
       if (--budget < 0) return false;
       if (op.op === "local.get" && stores.has(op.index) && !defined.has(op.index)) return false;
@@ -654,7 +655,7 @@ function canMoveConstruction(
     return true;
   }
   if (!initializesSpills(fallback, new Set())) return false;
-  const seen = new Set<Instr[]>([body]);
+  const seen = new Set<NeutralInstr[]>([body]);
   for (const ops of seen)
     for (const [i, op] of ops.entries()) {
       if (ops === region && i >= start && i < end) continue;

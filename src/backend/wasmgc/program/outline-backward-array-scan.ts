@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -19,18 +19,17 @@ const maskOps = new Set([
   "f64.lt",
   "f64.abs",
   "i32.trunc_sat_f64_s",
-  "ref.null.eq",
-  "ref.null",
+  "object.null",
 ]);
 
-function hitArm(ops: readonly Instr[], at: number): boolean {
+function hitArm(ops: readonly NeutralInstr[], at: number): boolean {
   const [save, read, nil, invert, success] = ops.slice(at + 1);
   return (
     ops.length === at + 6 &&
     save?.op === "local.set" &&
     read?.op === "local.get" &&
     read.index === save.index &&
-    nil?.op === "ref.is_null" &&
+    nil?.op === "object.is_null" &&
     invert?.op === "i32.eqz" &&
     success?.op === "if" &&
     success.blockType.kind === "empty" &&
@@ -42,7 +41,7 @@ function hitArm(ops: readonly Instr[], at: number): boolean {
   );
 }
 
-function splitAt(body: Instr[], isScan: (op: Instr) => boolean) {
+function splitAt(body: NeutralInstr[], isScan: (op: NeutralInstr) => boolean) {
   for (const [at, op] of body.entries()) {
     if (op.op === "if" && op.blockType.kind === "empty" && !op.else?.length) {
       const probe = op.then.findIndex(isScan);
@@ -60,14 +59,14 @@ function splitAt(body: Instr[], isScan: (op: Instr) => boolean) {
 
 /** Keep the original generic loop at function depth. Prefix scratch is private
  * to the fast attempt and the slow continuation receives only original args. */
-export function outlineBackwardArrayScans<M extends PhysicalModuleStorage>(
+export function outlineBackwardArrayScans<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   scan: number | undefined,
   projected?: number,
 ): M {
   if (scan === undefined) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
-  const isScan = (op: Instr) => {
+  const isScan = (op: NeutralInstr) => {
     if (op.op !== "call") return false;
     const target = physicalFunctionIndex(mod, op.funcIdx);
     return target === scan || target === projected;
@@ -93,7 +92,7 @@ export function outlineBackwardArrayScans<M extends PhysicalModuleStorage>(
       sharedScratch = false;
     walkInstructionDag(prefix.tail, (op) => {
       size++;
-      if ((op.op === "local.get" && writes.has(op.index)) || op.op === "return_call_ref") sharedScratch = true;
+      if ((op.op === "local.get" && writes.has(op.index)) || op.op === "function.tail_call") sharedScratch = true;
     });
     if (sharedScratch || size < 80) continue;
     const locals = [...touched];

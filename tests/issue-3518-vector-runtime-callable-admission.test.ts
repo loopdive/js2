@@ -344,7 +344,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
         dependencies: [],
         hostCapabilities: [],
         supportedTargets: ["standalone"],
-        supportedBackends: ["wasmgc"],
+        supportedBackends: ["linear", "wasmgc"],
         implementation: { kind: "runtime-callable", symbol: "__ir_vec_elem_set_f64" },
       },
       {
@@ -353,7 +353,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
         dependencies: [],
         hostCapabilities: [],
         supportedTargets: ["standalone"],
-        supportedBackends: ["wasmgc"],
+        supportedBackends: ["linear", "wasmgc"],
         implementation: { kind: "runtime-callable", symbol: SYMBOL },
       },
     ]);
@@ -367,7 +367,7 @@ describe("exact vector provider and explicit independent manifest demand", () =>
   it.each([
     { target: "host", backend: "wasmgc" },
     { target: "wasi", backend: "wasmgc" },
-    { target: "standalone", backend: "linear" },
+    { target: "host", backend: "linear" },
   ] as const)("rejects policy $target/$backend", (policy) => {
     const builder = new RuntimeManifestBuilder(policy);
     builder.requestFeature(FEATURE);

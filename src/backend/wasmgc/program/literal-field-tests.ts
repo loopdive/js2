@@ -12,10 +12,10 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -29,10 +29,14 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
-const ret: Instr = { op: "return" };
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const ret: NeutralInstr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 type CompactFields = { layout: RecordLayout; absent: number };
 
@@ -43,12 +47,12 @@ export function checkedMap(
   ordinaryOnly = false,
   realmChecked = false,
   decline = miss,
-  missingMap: Instr[] = [decline],
-): Instr[] {
-  const flagMask: Instr[] = ordinaryOnly ? [] : [n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
+  missingMap: NeutralInstr[] = [decline],
+): NeutralInstr[] {
+  const flagMask: NeutralInstr[] = ordinaryOnly ? [] : [n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }];
   return [
     get(value),
-    { op: "ref.test", typeIdx: object },
+    { op: "object.is", type: object },
     eqz,
     decline,
     ...(realmChecked
@@ -58,18 +62,18 @@ export function checkedMap(
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           decline,
-        ] satisfies Instr[])),
+        ] satisfies NeutralInstr[])),
     get(value),
-    { op: "ref.cast", typeIdx: object },
+    { op: "object.as", type: object },
     field(object, OBJECT_FIELD.flags),
     ...flagMask,
     decline,
     // A lazy record has no ordinary map until materialization.
     get(value),
-    { op: "ref.cast", typeIdx: object },
+    { op: "object.as", type: object },
     field(object, OBJECT_FIELD.props),
     tee(map),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     ...missingMap,
   ];
 }
@@ -81,13 +85,13 @@ export function hintedPropertyCell(
   at: { map: number; cell: number },
   key: number,
   decline = miss,
-): Instr[] {
+): NeutralInstr[] {
   return [
     get(at.map),
-    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "array.len" }, n(1), { op: "i32.sub" }]),
-    { op: "array.get", typeIdx: propMap },
+    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+    { op: "sequence.get", type: propMap },
     tee(at.cell),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     decline,
     ...buildExactObjectKeyMatch(propEntry, at.cell, key),
     eqz,
@@ -100,7 +104,7 @@ export function liveField(
   at: { map: number; cell: number },
   key: number,
   decline = miss,
-): Instr[] {
+): NeutralInstr[] {
   const { propEntry } = s;
   return [
     ...hintedPropertyCell(s, at, key, decline),
@@ -119,40 +123,40 @@ export function emitFalseFieldTests(
   test: FieldTest,
   at: { value: number; map: number; cell: number; key: number },
   keys: readonly number[],
-  source?: { distinctFrom: number } | { guard: Instr[]; read: (key: number) => Instr[] },
-): Instr[] {
+  source?: { distinctFrom: number } | { guard: NeutralInstr[]; read: (key: number) => NeutralInstr[] },
+): NeutralInstr[] {
   const checkedOrdinary = source && "distinctFrom" in source ? source : undefined;
   const nested = source && "guard" in source ? source : undefined;
   const out = nested?.guard ?? checkedMap(slots, at.value, at.map, !!checkedOrdinary, !!checkedOrdinary);
   if (checkedOrdinary)
     out.push(
       get(at.value),
-      { op: "ref.cast", typeIdx: slots.object },
+      { op: "object.as", type: slots.object },
       get(checkedOrdinary.distinctFrom),
-      { op: "ref.eq" },
+      { op: "object.same" },
       miss,
     );
-  const nestedMiss: Instr = { op: "br_if", depth: 1 };
-  const boxedFalse: Instr[] =
+  const nestedMiss: NeutralInstr = { op: "br_if", depth: 1 };
+  const boxedFalse: NeutralInstr[] =
     test.falseGlobal === undefined
       ? [
           get(at.value),
-          { op: "ref.test", typeIdx: test.boolean },
+          { op: "object.is", type: test.boolean },
           eqz,
           nestedMiss,
           get(at.value),
-          { op: "ref.cast", typeIdx: test.boolean },
+          { op: "object.as", type: test.boolean },
           field(test.boolean, 0),
         ]
       : [
           get(at.value),
-          { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+          { op: "object.is", type: COMPARABLE_OBJECT },
           eqz,
           nestedMiss,
           get(at.value),
-          { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+          { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
           { op: "global.get", index: test.falseGlobal },
-          { op: "ref.eq" },
+          { op: "object.same" },
           eqz,
         ];
   for (const index of keys) {
@@ -160,50 +164,50 @@ export function emitFalseFieldTests(
     else
       out.push(
         { op: "global.get", index },
-        { op: "ref.cast", typeIdx: slots.hashedString },
+        { op: "object.as", type: slots.hashedString },
         set(at.key),
         ...liveField(slots, at, at.key),
       );
-    out.push(tee(at.value), { op: "ref.is_null" }, eqz, ifEmpty([...boxedFalse, nestedMiss]));
+    out.push(tee(at.value), { op: "object.is_null" }, eqz, ifEmpty([...boxedFalse, nestedMiss]));
   }
   return out;
 }
 
-function immutableUndefined(mod: PhysicalModuleStorage, slots: NativeReceiverSlots) {
+function immutableUndefined(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
   const index = slots.records?.undefinedGlobal;
   const undef = index === undefined ? undefined : mod.globals[index];
-  return undef?.mutable === false && undef.init.at(-1)?.op === "struct.new" ? index : undefined;
+  return undef?.mutable === false && undef.init.at(-1)?.op === "record.new" ? index : undefined;
 }
 
 function fieldTruth(
   test: FieldTest,
   value: number,
   undefinedGlobal: number | undefined,
-  done: (depth: number) => Instr,
-): Instr[] {
+  done: (depth: number) => NeutralInstr,
+): NeutralInstr[] {
   // Only the realm's immutable singleton is known false by identity. A
   // foreign anyref need not belong to eq, so guard the cast before ref.eq.
-  const undefinedHit: Instr[] =
+  const undefinedHit: NeutralInstr[] =
     undefinedGlobal === undefined
       ? []
       : [
           get(value),
-          { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+          { op: "object.is", type: COMPARABLE_OBJECT },
           ifEmpty([
             get(value),
-            { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+            { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
             { op: "global.get", index: undefinedGlobal },
-            { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
-            { op: "ref.eq" },
+            { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+            { op: "object.same" },
             ifEmpty([n(0), done(2)]),
           ]),
         ];
   return [
     tee(value),
-    { op: "ref.test", typeIdx: test.boolean },
-    ifEmpty([get(value), { op: "ref.cast", typeIdx: test.boolean }, field(test.boolean, 0), done(1)]),
+    { op: "object.is", type: test.boolean },
+    ifEmpty([get(value), { op: "object.as", type: test.boolean }, field(test.boolean, 0), done(1)]),
     get(value),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     ifEmpty([n(0), done(1)]),
     ...undefinedHit,
     get(value),
@@ -221,7 +225,7 @@ function reader(
   typeIdx: number,
   compact: CompactFields | undefined,
   undefinedGlobal: number | undefined,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const { propMap, propEntry } = s;
   const { at, locals } = localSlotTable(3, {
     map: { name: "map", type: nullable(propMap) },
@@ -229,7 +233,7 @@ function reader(
   });
   const value = 3 + locals.length;
   if (test) locals.push({ name: "value", type: anyref });
-  let read: Instr[] = [...checkedMap(s, 0, at.map), ...liveField(s, at, 1)];
+  let read: NeutralInstr[] = [...checkedMap(s, 0, at.map), ...liveField(s, at, 1)];
   if (test && compact) {
     const d = compact.layout;
     const owner = 3 + locals.length;
@@ -240,21 +244,21 @@ function reader(
       { name: "length", type: i32 },
       { name: "keyHash", type: i32 },
     );
-    const slow: Instr = { op: "br_if", depth: 1 };
-    const compactSlow: Instr = { op: "br_if", depth: 2 };
+    const slow: NeutralInstr = { op: "br_if", depth: 1 };
+    const compactSlow: NeutralInstr = { op: "br_if", depth: 2 };
     const missingMap = ifEmpty([
       // The preceding prefix already checked the ordinary base and realm.
       get(0),
-      { op: "ref.test", typeIdx: d.record },
+      { op: "object.is", type: d.record },
       eqz,
       compactSlow,
       get(0),
-      { op: "ref.cast", typeIdx: d.record },
+      { op: "object.as", type: d.record },
       tee(owner),
       field(s.object, OBJECT_FIELD.flags),
       compactSlow,
       get(1),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       compactSlow,
       ...scanOwnRecordKeys(d, owner, 1, (position) => [...loadValue(d, owner, position), { op: "br", depth: 2 }]),
       ...guardCompactFieldAbsence(d, owner, 1, length, keyHash, compact.absent, 2),
@@ -269,8 +273,8 @@ function reader(
       },
     ];
   }
-  const convert: Instr[] = test ? [{ op: "call", funcIdx: test.truth }] : [];
-  const convertHit: Instr[] = test ? fieldTruth(test, value, undefinedGlobal, () => ret) : [ret];
+  const convert: NeutralInstr[] = test ? [{ op: "call", funcIdx: test.truth }] : [];
+  const convertHit: NeutralInstr[] = test ? fieldTruth(test, value, undefinedGlobal, () => ret) : [ret];
   return {
     name: test ? "__test_literal_field" : "__read_literal_field",
     typeIdx,
@@ -294,10 +298,10 @@ function reader(
 /** Preserve every store and later use of the original JS value. The consumer
  * selects a smaller reader but does not establish a type for the payload. */
 function savedConsumer(
-  ops: Instr[],
+  ops: NeutralInstr[],
   i: number,
-  valueTest: (op: Instr | undefined) => boolean,
-  undefinedTest: (op: Instr | undefined) => boolean,
+  valueTest: (op: NeutralInstr | undefined) => boolean,
+  undefinedTest: (op: NeutralInstr | undefined) => boolean,
 ): boolean {
   const save = ops[i];
   const set = save?.op === "local.tee" ? i + 1 : i;
@@ -317,15 +321,15 @@ function savedConsumer(
     undefinedTest(ops[set + 3]) &&
     alias?.op === "local.get" &&
     alias.index === use.index &&
-    ops[set + 5]?.op === "ref.is_null" &&
+    ops[set + 5]?.op === "object.is_null" &&
     ops[set + 6]?.op === "i32.or"
   );
 }
 
 // The immediately preceding set dominates its get on every iteration.
 // Count encoded reads, saturating at two visits per shared instruction array.
-function repeatedReads(body: Instr[]) {
-  const visits = new WeakMap<Instr[], number>();
+function repeatedReads(body: NeutralInstr[]) {
+  const visits = new WeakMap<NeutralInstr[], number>();
   const pending = [body];
   const seen = new Set<number>();
   const repeated = new Set<number>();
@@ -344,16 +348,16 @@ function repeatedReads(body: Instr[]) {
   return repeated;
 }
 
-export function fuseFieldTests<M extends PhysicalModuleStorage>(
+export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   test: FieldTest,
   fused: number,
-  children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
+  children: (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
   compact: CompactFields | undefined,
   publish?: (target: number, truth: boolean) => void,
 ): M {
-  const extra: WasmFunction[] = [];
+  const extra: WasmFunction<NeutralInstr>[] = [];
   const signatures: FuncTypeDef[] = [];
   let sig: number | undefined, predicate: number | undefined, value: number | undefined;
   const undefinedGlobal = immutableUndefined(mod, slots);
@@ -370,13 +374,14 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
     return target;
   };
   const match = directCallMatcher(mod);
-  const truth = (op: Instr | undefined) => match(op, test.truth);
-  const undefinedTest = (op: Instr | undefined) => test.undefinedTest !== undefined && match(op, test.undefinedTest);
-  const valueTest = (op: Instr | undefined) =>
+  const truth = (op: NeutralInstr | undefined) => match(op, test.truth);
+  const undefinedTest = (op: NeutralInstr | undefined) =>
+    test.undefinedTest !== undefined && match(op, test.undefinedTest);
+  const valueTest = (op: NeutralInstr | undefined) =>
     truth(op) ||
     undefinedTest(op) ||
-    op?.op === "ref.is_null" ||
-    (op?.op === "ref.test" && op.typeIdx === I31_HEAP_TYPE) ||
+    op?.op === "object.is_null" ||
+    (op?.op === "object.is" && op.type === SMALL_INTEGER) ||
     (test.isNumber !== undefined && match(op, test.isNumber));
   const functions = mod.functions.map((fn) => {
     let hasRead = false;
@@ -386,11 +391,11 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
     if (!hasRead) return fn;
     let changed = false;
     let repeated: Set<number> | undefined;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const cached = memo.get(ops);
       if (cached) return cached;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
@@ -411,7 +416,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
           const consume = throughLocal || truth(store);
           if (consume || valueTest(ops[i + 3]) || savedConsumer(ops, i + 3, valueTest, undefinedTest)) {
             const target = consume ? (predicate ??= add(true)) : (value ??= add(false));
-            out.push(op, { op: "ref.cast", typeIdx: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
+            out.push(op, { op: "object.as", type: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
             i += throughLocal ? 5 : consume ? 3 : 2;
             changed = true;
             continue;
@@ -433,10 +438,10 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
 // This matcher chooses the root for budgeting. The whole value expression
 // still executes as emitted, including the original read on a miss.
 function rootedFieldRead(
-  ops: Instr[],
+  ops: NeutralInstr[],
   end: number,
   slots: NativeReceiverSlots,
-  binder: (op: Instr | undefined) => boolean,
+  binder: (op: NeutralInstr | undefined) => boolean,
 ) {
   const read = end >= 7 ? boundRead(ops, end - 7, slots, binder) : undefined;
   if (read) return read;
@@ -444,7 +449,7 @@ function rootedFieldRead(
   const [value, nil, checked] = ops.slice(end - 3, end);
   if (
     value?.op !== "local.get" ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     checked?.op !== "if" ||
     checked.blockType.kind !== "val" ||
     checked.blockType.type.kind !== "anyref" ||
@@ -466,7 +471,7 @@ function rootedFieldRead(
 // Bound receivers already supply the evaluated base. Inline only the second
 // (unbound) access under a recurring root, after nested-slot selection. No
 // assumptions about the nested object's identity survive a call or a write.
-export function inlineBoundFieldTests<M extends PhysicalModuleStorage>(
+export function inlineBoundFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   binder: number,
@@ -476,7 +481,7 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage>(
   if (!test || predicate === undefined) return mod;
   const match = directCallMatcher(mod);
   const roots = new Map<number, Set<number>>();
-  const candidates = new Map<number, Map<Instr[], Map<number, number>>>();
+  const candidates = new Map<number, Map<NeutralInstr[], Map<number, number>>>();
   for (const [id, fn] of mod.functions.entries()) {
     let possible = false;
     walkInstructionDag(fn.body, (op) => {
@@ -484,7 +489,7 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage>(
     });
     if (!possible) continue;
     const pending = [fn.body],
-      seen = new Set<Instr[]>();
+      seen = new Set<NeutralInstr[]>();
     while (pending.length) {
       const ops = pending.pop()!;
       if (seen.has(ops)) continue;
@@ -501,8 +506,9 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage>(
           base.index !== save.index ||
           key?.op !== "global.get" ||
           !literalPropertyKey(mod.globals[key.index], slots.hashedString) ||
-          cast?.op !== "ref.cast" ||
-          cast.typeIdx !== slots.hashedString ||
+          cast?.op !== "object.as" ||
+          cast.nullable ||
+          cast.type !== slots.hashedString ||
           site?.op !== "i32.const"
         )
           continue;
@@ -536,11 +542,11 @@ export function inlineBoundFieldTests<M extends PhysicalModuleStorage>(
       value: { name: "testValue", type: anyref },
     });
     const before = budget;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    function rewrite(ops: Instr[]): Instr[] {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const cached = memo.get(ops);
       if (cached) return cached;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       const positions = sites.get(ops);
       for (const [i, op] of ops.entries()) {

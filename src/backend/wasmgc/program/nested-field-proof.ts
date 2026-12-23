@@ -3,9 +3,9 @@
 import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -15,14 +15,18 @@ import { projectionRewriter } from "./closed-projection.js";
 import type { NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const nil: Instr = { op: "ref.is_null" };
-const equal: Instr = { op: "ref.eq" };
-const exit: Instr = { op: "br_if", depth: 0 };
-const zero: Instr = { op: "i32.eqz" };
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const nil: NeutralInstr = { op: "object.is_null" };
+const equal: NeutralInstr = { op: "object.same" };
+const exit: NeutralInstr = { op: "br_if", depth: 0 };
+const zero: NeutralInstr = { op: "i32.eqz" };
 const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const i32 = { kind: "i32" } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 
 export interface NestedProof {
   active: number;
@@ -33,13 +37,13 @@ export interface NestedProof {
 // The original view load already requires a non-null view. A null proof always misses.
 // Keep the original empty block as the target of every failed check.
 export function checkedNestedPredicates(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   plan: NestedReceiverPlan | undefined,
   view: number,
   keys: readonly number[],
-  original: Instr[],
-): Instr[] {
+  original: NeutralInstr[],
+): NeutralInstr[] {
   if (!plan || slots.fieldTest?.falseGlobal === undefined || !keys.every((key) => plan.fields.has(key)))
     return original;
   if (!plan.proof) {
@@ -49,7 +53,7 @@ export function checkedNestedPredicates(
       name: "checkedNestedView",
       mutable: true,
       type: ref(view),
-      init: [{ op: "ref.null", typeIdx: view }],
+      init: [{ op: "object.null", type: view }],
     });
   }
   const proof = plan.proof;
@@ -67,13 +71,13 @@ export function checkedNestedPredicates(
   ];
 }
 
-export function proofHit(proof: NestedProof, view: number): Instr[] {
-  return [get(view), { op: "ref.as_non_null" }, global(proof.active), equal];
+export function proofHit(proof: NestedProof, view: number): NeutralInstr[] {
+  return [get(view), { op: "object.non_null" }, global(proof.active), equal];
 }
 
 // Activate only once projection has proved all private owner indices.
 // Until then the reserved global stays null and every original path is live.
-export function installNestedProof<M extends PhysicalModuleStorage>(
+export function installNestedProof<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   plan: NestedReceiverPlan,
@@ -102,11 +106,11 @@ export function installNestedProof<M extends PhysicalModuleStorage>(
   const cells = new Set([...watched, ...Array.from(live, (key) => plan.fields.get(key)!)]);
   const read = (index: number) => field(view, index);
   const payload = field(entry, PROP_ENTRY_FIELD.value);
-  const clear: Instr[] = [
-    { op: "ref.null", typeIdx: view },
+  const clear: NeutralInstr[] = [
+    { op: "object.null", type: view },
     { op: "global.set", index: active },
   ];
-  const check: Instr[] = [];
+  const check: NeutralInstr[] = [];
   for (const slot of cells) {
     check.push(
       get(0),
@@ -121,21 +125,21 @@ export function installNestedProof<M extends PhysicalModuleStorage>(
       exit,
     );
   }
-  const matches = (slot: number, other: Instr[], allowNull: boolean): Instr[] => [
+  const matches = (slot: number, other: NeutralInstr[], allowNull: boolean): NeutralInstr[] => [
     get(0),
     read(slot),
     payload,
-    { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+    { op: "object.is", type: COMPARABLE_OBJECT },
     zero,
-    ...(allowNull ? [get(0), read(slot), payload, nil, zero, { op: "i32.and" } as Instr] : []),
+    ...(allowNull ? [get(0), read(slot), payload, nil, zero, { op: "i32.and" } as NeutralInstr] : []),
     exit,
     get(0),
     read(slot),
     payload,
-    { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+    { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
     ...other,
     equal,
-    ...(allowNull ? [get(0), read(slot), payload, nil, { op: "i32.or" } as Instr] : []),
+    ...(allowNull ? [get(0), read(slot), payload, nil, { op: "i32.or" } as NeutralInstr] : []),
     zero,
     exit,
   ];
@@ -145,16 +149,16 @@ export function installNestedProof<M extends PhysicalModuleStorage>(
 
   const functions = [...mod.functions],
     definitions = [...mod.types];
-  const helpers = new Map<string, Instr>();
-  const write = (store: Extract<Instr, { op: "struct.set" }>, value: ValType, guard: Instr[]) => {
-    const key = store.typeIdx + "/" + store.fieldIdx;
+  const helpers = new Map<string, NeutralInstr>();
+  const write = (store: Extract<NeutralInstr, { op: "record.set" }>, value: ValType, guard: NeutralInstr[]) => {
+    const key = store.type + "/" + store.field;
     const existing = helpers.get(key);
     if (existing) return existing;
     const typeIdx = types.length + definitions.length - mod.types.length;
-    definitions.push({ kind: "func", params: [ref(store.typeIdx), value], results: [] });
-    const call: Instr = { op: "call", funcIdx: functions.length };
+    definitions.push({ kind: "func", params: [ref(store.type), value], results: [] });
+    const call: NeutralInstr = { op: "call", funcIdx: functions.length };
     functions.push({
-      name: "__write_nested_guard_" + store.typeIdx + "_" + store.fieldIdx,
+      name: "__write_nested_guard_" + store.type + "_" + store.field,
       exported: false,
       locals: [],
       typeIdx,
@@ -163,31 +167,31 @@ export function installNestedProof<M extends PhysicalModuleStorage>(
     helpers.set(key, call);
     return call;
   };
-  const ifActive = (body: Instr[]): Instr[] => [global(active), nil, zero, ifEmpty(body)];
+  const ifActive = (body: NeutralInstr[]): NeutralInstr[] => [global(active), nil, zero, ifEmpty(body)];
 
   const subclasses = objectSubclasses(types, slots.object);
   subclasses.add(slots.object);
   const exposed = new Set<number>();
   for (const { desc } of mod.exports) if (desc.kind === "func") exposed.add(physicalFunctionIndex(mod, desc.index));
-  const publish = new Set<Instr>();
-  const refillWrites = new Set<Instr>();
+  const publish = new Set<NeutralInstr>();
+  const refillWrites = new Set<NeutralInstr>();
   walkInstructionDag(mod.functions[refill]!.body, (op) => {
-    if (op.op !== "struct.set" || op.typeIdx !== view) return;
-    if (op.fieldIdx === plan.marker) publish.add(op);
+    if (op.op !== "record.set" || op.type !== view) return;
+    if (op.field === plan.marker) publish.add(op);
     refillWrites.add(op);
   });
   if (publish.size !== 1) return mod;
   const rewrite = (exported: boolean) =>
     projectionRewriter((ops, child) => {
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       for (const op of ops) {
-        if (op.op === "struct.set") {
-          const { fieldIdx: f, typeIdx: t } = op;
+        if (op.op === "record.set") {
+          const { field: f, type: t } = op;
           if (t === entry && (f === PROP_ENTRY_FIELD.flags || f === PROP_ENTRY_FIELD.value)) {
             const key = descriptorStoreKey(mod, op, slots);
             if (key === undefined || names.has(key)) {
               const group = f === PROP_ENTRY_FIELD.flags ? [...cells] : watched;
-              const guards: Instr[] = group.flatMap((slot) => [
+              const guards: NeutralInstr[] = group.flatMap((slot) => [
                 global(active),
                 read(slot),
                 get(0),
@@ -209,7 +213,7 @@ export function installNestedProof<M extends PhysicalModuleStorage>(
             continue;
           }
         }
-        if (exported && (op.op === "return" || op.op === "return_call" || op.op === "return_call_ref"))
+        if (exported && (op.op === "return" || op.op === "return_call" || op.op === "function.tail_call"))
           out.push(...clear);
         out.push(rewriteChildren(op, child));
       }

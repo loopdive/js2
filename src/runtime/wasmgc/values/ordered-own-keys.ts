@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import {
   localGet as get,
@@ -19,28 +20,28 @@ type Order = Pick<
   BuiltinFunctionPropertyOperands,
   "vectorArrayTypeIdx" | "mapTypeIdx" | "entryTypeIdx" | "keyBefore" | "push"
 >;
-const nonnull = (id: number): Instr[] => [get(id), { op: "ref.as_non_null" }];
-const inc = (id: number): Instr[] => [get(id), n(1), { op: "i32.add" }, set(id)];
-const until = (i: number, end: number, body: Instr[]) =>
-  whileLoopInstrs([get(i), get(end), { op: "i32.ge_u" }, { op: "br_if", depth: 1 }, ...body]);
+const nonnull = (id: number): NeutralInstr[] => [get(id), { op: "object.non_null" }];
+const inc = (id: number): NeutralInstr[] => [get(id), n(1), { op: "i32.add" }, set(id)];
+const until = (i: number, end: number, body: NeutralInstr[]): NeutralInstr[] =>
+  whileLoopInstrs<NeutralInstr>([get(i), get(end), { op: "i32.ge_u" }, { op: "br_if", depth: 1 }, ...body]);
 
 /** Merge adjacent sorted runs. Taking the left entry on ties preserves map scan order.
  * All indices are bounded by the number of live entries, including the final short run. */
-function mergeRuns(d: Order, a: Slots): Instr[] {
+function mergeRuns(d: Order, a: Slots): NeutralInstr[] {
   const { source, target, total, width, left, right, middle, end, out } = a;
-  const read = (index: number): Instr[] => [
+  const read = (index: number): NeutralInstr[] => [
     get(source),
     get(index),
-    { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
+    { op: "sequence.get", type: d.vectorArrayTypeIdx },
   ];
-  const advance = (index: number): Instr[] => [
+  const advance = (index: number): NeutralInstr[] => [
     get(target),
     get(out),
     ...read(index),
-    { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
+    { op: "sequence.set", type: d.vectorArrayTypeIdx },
     ...inc(index),
   ];
-  const bound = (start: number): Instr[] => [
+  const bound = (start: number): NeutralInstr[] => [
     get(start),
     get(width),
     { op: "i32.add" },
@@ -52,17 +53,17 @@ function mergeRuns(d: Order, a: Slots): Instr[] {
     { op: "i32.lt_u" },
     { op: "select" },
   ];
-  const compare: Instr[] = [
+  const compare: NeutralInstr[] = [
     ...read(right),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.entryTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.entryTypeIdx },
     ...read(left),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.entryTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.entryTypeIdx },
     { op: "call", funcIdx: d.keyBefore },
     ifEmpty(advance(right), advance(left)),
   ];
-  const pair: Instr[] = [
+  const pair: NeutralInstr[] = [
     get(out),
     set(left),
     ...bound(left),
@@ -74,7 +75,10 @@ function mergeRuns(d: Order, a: Slots): Instr[] {
       get(left),
       get(middle),
       { op: "i32.lt_u" },
-      ifEmpty([get(right), get(end), { op: "i32.lt_u" }, ifEmpty(compare, advance(left))], advance(right)),
+      ifEmpty<NeutralInstr>(
+        [get(right), get(end), { op: "i32.lt_u" }, ifEmpty(compare, advance(left))],
+        advance(right),
+      ),
       ...inc(out),
     ]),
   ];
@@ -121,11 +125,16 @@ function scratch(first: number, d: Order) {
 }
 type Slots = ReturnType<typeof scratch>["at"];
 
-function orderedEntries(d: Order, a: Slots, scan: (body: Instr[]) => Instr[], append: Instr[]): Instr[] {
+function orderedEntries(
+  d: Order,
+  a: Slots,
+  scan: (body: NeutralInstr[]) => NeutralInstr[],
+  append: NeutralInstr[],
+): NeutralInstr[] {
   const { source, target, total, out } = a;
-  const allocate = (slot: number): Instr[] => [
+  const allocate = (slot: number): NeutralInstr[] => [
     get(total),
-    { op: "array.new_default", typeIdx: d.vectorArrayTypeIdx },
+    { op: "sequence.new_default", type: d.vectorArrayTypeIdx },
     set(slot),
   ];
   // Private vector storage keeps these writes distinct from mutations of a live property map.
@@ -138,8 +147,8 @@ function orderedEntries(d: Order, a: Slots, scan: (body: Instr[]) => Instr[], ap
       get(source),
       get(out),
       get(candidate),
-      { op: "extern.convert_any" },
-      { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
+      { op: "value.from_object" },
+      { op: "sequence.set", type: d.vectorArrayTypeIdx },
       ...inc(out),
     ]),
     ...mergeRuns(d, a),
@@ -148,9 +157,9 @@ function orderedEntries(d: Order, a: Slots, scan: (body: Instr[]) => Instr[], ap
     ...until(out, total, [
       get(source),
       get(out),
-      { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.entryTypeIdx },
+      { op: "sequence.get", type: d.vectorArrayTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.entryTypeIdx },
       set(candidate),
       ...append,
       ...inc(out),
@@ -167,15 +176,15 @@ const map = 1,
   result = 6;
 export function orderedOwnKeys(d: Order, first: number) {
   const { locals, at } = scratch(first, d);
-  const scan = (body: Instr[]) =>
+  const scan = (body: NeutralInstr[]) =>
     scanLivePropertyEntries(
       { propMapTypeIdx: d.mapTypeIdx, propEntryTypeIdx: d.entryTypeIdx, tombstoneFlag: flags.tombstone },
       { map, cursor, capacity: at.capacity, entry: candidate },
       body,
     );
-  const before = (left: number, right: number, missing: number): Instr[] => [
+  const before = (left: number, right: number, missing: number): NeutralInstr[] => [
     get(missing),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
@@ -183,28 +192,28 @@ export function orderedOwnKeys(d: Order, first: number) {
       else: [...nonnull(left), ...nonnull(right), { op: "call", funcIdx: d.keyBefore }],
     },
   ];
-  const emit = (entry: number): Instr[] => [
+  const emit = (entry: number): NeutralInstr[] => [
     get(result),
     ...nonnull(entry),
-    { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
-    { op: "extern.convert_any" },
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.key },
+    { op: "value.from_object" },
     { op: "call", funcIdx: d.push },
     get(entry),
     set(previous),
   ];
   const next = () => before(previous, candidate, previous);
-  const small = whileLoopInstrs([
-    { op: "ref.null", typeIdx: d.entryTypeIdx },
+  const small: NeutralInstr[] = whileLoopInstrs<NeutralInstr>([
+    { op: "object.null", type: d.entryTypeIdx },
     set(best),
     ...scan([...next(), ifEmpty([...before(candidate, best, best), ifEmpty([get(candidate), set(best)])])]),
     get(best),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "br_if", depth: 1 },
     ...emit(best),
   ]);
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...nonnull(map),
-    { op: "array.len" },
+    { op: "sequence.length" },
     tee(at.capacity),
     n(64),
     { op: "i32.lt_u" },

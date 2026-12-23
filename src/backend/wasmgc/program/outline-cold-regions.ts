@@ -8,7 +8,8 @@ import {
   walkInstructionDag,
   walkInstructions,
 } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -18,7 +19,7 @@ import { remapReceiverLocals } from "./receiver-arguments.js";
 const minimum = 80;
 const limit = 128;
 const prefix = "__module_cold_chunk_";
-type Choice = Extract<Instr, { op: "if" }>;
+type Choice = Extract<NeutralInstr, { op: "if" }>;
 type Side = "then" | "else";
 type Site = { op: Choice; side: Side };
 
@@ -39,7 +40,7 @@ export interface ColdRegionProfile {
 
 function selectedSites(
   profile: ColdRegionProfile,
-  functions: readonly WasmFunction[],
+  functions: readonly WasmFunction<NeutralInstr>[],
   hashes: ReadonlyMap<number, string>,
 ) {
   const result = new Map<number, Map<number, Side>>();
@@ -84,10 +85,10 @@ function selectedSites(
 
 // A straight-line write initializes the rest of that instruction buffer
 // and its children. Writes in a child cannot initialize another path.
-function incomingLocals(body: Instr[]): Set<number> {
+function incomingLocals(body: NeutralInstr[]): Set<number> {
   const incoming = new Set<number>();
   const initialized = new Set<number>();
-  const frame = (ops: Instr[]) => ({ ops, offset: 0, writes: [] as number[] });
+  const frame = (ops: NeutralInstr[]) => ({ ops, offset: 0, writes: [] as number[] });
   const stack = [frame(body)];
   while (stack.length) {
     const current = stack.at(-1)!;
@@ -104,7 +105,7 @@ function incomingLocals(body: Instr[]): Set<number> {
         current.writes.push(op.index);
       }
     }
-    const children: Instr[][] = [];
+    const children: NeutralInstr[][] = [];
     walkChildren(op, (child) => children.push(child));
     for (let i = children.length - 1; i >= 0; i--) stack.push(frame(children[i]!));
   }
@@ -112,7 +113,7 @@ function incomingLocals(body: Instr[]): Set<number> {
 }
 
 /** Move an empty-stack profiled if arm to a typed private function. */
-export function outlineColdRegions<M extends PhysicalModuleStorage>(
+export function outlineColdRegions<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   profile: ColdRegionProfile,
   hashes: ReadonlyMap<number, string>,
@@ -123,7 +124,7 @@ export function outlineColdRegions<M extends PhysicalModuleStorage>(
   const entries = indexPhysicalTypes(mod.types).entries;
   type Candidate = {
     site: Site;
-    cold: Instr[];
+    cold: NeutralInstr[];
     results: ValType[];
     sig: FuncTypeDef;
     owner: number;
@@ -131,7 +132,7 @@ export function outlineColdRegions<M extends PhysicalModuleStorage>(
     terminal: boolean;
     incoming: Set<number>;
     used: Set<number>;
-    bodies: Set<Instr[]>;
+    bodies: Set<NeutralInstr[]>;
   };
   const plans: Candidate[] = [];
   for (const [owner, row] of selected) {
@@ -152,30 +153,30 @@ export function outlineColdRegions<M extends PhysicalModuleStorage>(
     });
     if (!sites.size) continue;
     const uses = new Map<number, number>();
-    const parents = new Map<Instr[], number>([[fn.body, 1]]);
+    const parents = new Map<NeutralInstr[], number>([[fn.body, 1]]);
     walkInstructionDag(fn.body, (op) => {
       if (isLocalAccess(op)) uses.set(op.index, (uses.get(op.index) ?? 0) + 1);
       walkChildren(op, (child) => parents.set(child, (parents.get(child) ?? 0) + 1));
     });
     const pending = [fn.body];
-    const visit = new Set<Instr[]>();
+    const visit = new Set<NeutralInstr[]>();
     for (const ops of pending) {
       if (visit.has(ops) || parents.get(ops) !== 1) continue;
       visit.add(ops);
       for (const op of ops) {
-        if (op.op === "try" || op.op === "try_table") continue;
+        if (op.op === "try_table") continue;
         walkChildren(op, (child) => pending.push(child));
         if (op.op !== "if" || op.blockType.kind === "type") continue;
         const side = sites.get(op);
         const cold = side && op[side];
         if (!side || !cold?.length || parents.get(cold) !== 1) continue;
         const end = cold.at(-1);
-        const terminal = end?.op === "return" || end?.op === "return_call" || end?.op === "return_call_ref";
+        const terminal = end?.op === "return" || end?.op === "return_call" || end?.op === "function.tail_call";
         const { size, used, written } = accesses(cold);
         if (size < minimum || size > (terminal ? 8000 : 2400) || used.size > (terminal ? 1024 : 64)) continue;
         if (escaped(terminal ? cold.slice(0, -1) : cold)) continue;
         const counts = new Map<number, number>();
-        const bodies = new Set<Instr[]>([cold]);
+        const bodies = new Set<NeutralInstr[]>([cold]);
         let closed = true;
         walkInstructionDag(cold, (instr) => {
           if (isLocalAccess(instr) && written.has(instr.index))
@@ -211,7 +212,7 @@ export function outlineColdRegions<M extends PhysicalModuleStorage>(
   const helpers = new Map<string, number>();
   const choices = new Map<
     number,
-    { arity: number; sites: Map<Choice, { side: Side; call: Instr[] }>; bodies: Set<Instr[]> }
+    { arity: number; sites: Map<Choice, { side: Side; call: NeutralInstr[] }>; bodies: Set<NeutralInstr[]> }
   >();
   let moved = 0;
   for (const { owner, site, cold, results, sig, used, size, bodies, terminal, incoming } of plans) {
@@ -254,11 +255,11 @@ export function outlineColdRegions<M extends PhysicalModuleStorage>(
   }
   for (const [owner, { arity, sites }] of choices) {
     const fn = mod.functions[owner]!;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const replace = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const replace = (ops: NeutralInstr[]): NeutralInstr[] => {
       const prior = memo.get(ops);
       if (prior) return prior;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (const op of ops) {
         const site = op.op === "if" && sites.get(op);

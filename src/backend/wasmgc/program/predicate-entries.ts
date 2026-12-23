@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { isLocalAccess, walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -11,13 +12,13 @@ import { STABLE_FUNC_BASE } from "../../../wasm/physical/function-handles.js";
 type Helpers = NonNullable<InvocationContextSlots["booleanDemand"]>;
 const bit: ValType = { kind: "i32" };
 
-export function predicateUndefinedSource(mod: PhysicalModuleStorage, global: number | undefined) {
+export function predicateUndefinedSource(mod: PhysicalModuleStorage<NeutralInstr>, global: number | undefined) {
   if (global === undefined || mod.globals[global]?.mutable !== false) return () => false;
   const types = indexPhysicalTypes(mod.types).entries;
   const originalCount = mod.functions.length + mod.imports.filter(({ desc }) => desc.kind === "func").length;
-  const constant = (op: Instr | undefined) => op?.op === "global.get" && op.index === global;
+  const constant = (op: NeutralInstr | undefined) => op?.op === "global.get" && op.index === global;
   const known = new Map<number, boolean>();
-  return (op: Instr | undefined) => {
+  return (op: NeutralInstr | undefined) => {
     if (constant(op)) return true;
     if (op?.op !== "call" || (op.funcIdx >= originalCount && op.funcIdx < STABLE_FUNC_BASE)) return false;
     const target = physicalFunctionIndex(mod, op.funcIdx);
@@ -38,7 +39,7 @@ export function predicateUndefinedSource(mod: PhysicalModuleStorage, global: num
   };
 }
 
-function fitsTruthProjection(body: Instr[]): boolean {
+function fitsTruthProjection(body: NeutralInstr[]): boolean {
   // Count occurrences, including shared arms that will each be encoded.
   const pending = [body];
   let budget = 512;
@@ -55,12 +56,12 @@ function fitsTruthProjection(body: Instr[]): boolean {
  * and then its live invocation context. Only inspect the source parameters.
  * A branch to the implicit function label can bypass an explicit return. */
 export function predicateShape(
-  mod: PhysicalModuleStorage,
-  body: Instr[],
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  body: NeutralInstr[],
   arity: number,
   helpers: Helpers,
-  isUndefined: (op: Instr | undefined) => boolean = () => false,
-  forwards: (op: Instr | undefined) => boolean = () => false,
+  isUndefined: (op: NeutralInstr | undefined) => boolean = () => false,
+  forwards: (op: NeutralInstr | undefined) => boolean = () => false,
 ) {
   const check = physicalFunctionIndex(mod, helpers.check);
   const box = physicalFunctionIndex(mod, helpers.box);
@@ -74,8 +75,8 @@ export function predicateShape(
     maybeUndefined = false,
     tail = false;
   let boxed = body.at(-1)?.op === "return" || body.at(-1)?.op === "unreachable";
-  const depths = new WeakMap<Instr[], number>();
-  function visit(ops: Instr[], depth: number) {
+  const depths = new WeakMap<NeutralInstr[], number>();
+  function visit(ops: NeutralInstr[], depth: number) {
     // Shared arms can reach the function label at different depths.
     if ((depths.get(ops) ?? Infinity) <= depth) return;
     depths.set(ops, depth);
@@ -94,9 +95,8 @@ export function predicateShape(
         else if (forwards(ops[j - 1])) forwardedReturns++;
         else boxed = false;
       }
-      if (op.op === "return_call" || op.op === "return_call_ref") tail = true;
-      if (op.op === "try" || op.op === "try_table" || op.op === "br_table" || ("depth" in op && op.depth >= depth))
-        boxed = false;
+      if (op.op === "return_call") tail = true;
+      if (op.op === "try_table" || op.op === "br_table" || ("depth" in op && op.depth >= depth)) boxed = false;
       walkChildren(op, (child) => visit(child, depth + 1));
     }
   }
@@ -119,11 +119,11 @@ export function predicateShape(
     isUndefined,
     // The projected body can already name wrappers appended to the output
     // table. Match the reserved box without resolving those new indices.
-    isBox: (op: Instr | undefined) => op?.op === "call" && (op.funcIdx === box || op.funcIdx === helpers.box),
+    isBox: (op: NeutralInstr | undefined) => op?.op === "call" && (op.funcIdx === box || op.funcIdx === helpers.box),
     check,
     box,
-    boxedInput: (arity: number, prev?: Instr) => parameters.has(arity) && calls(prev, box),
-    consumes: (op?: Instr) => (result || truthOnly) && calls(op, check),
+    boxedInput: (arity: number, prev?: NeutralInstr) => parameters.has(arity) && calls(prev, box),
+    consumes: (op?: NeutralInstr) => (result || truthOnly) && calls(op, check),
   };
 }
 
@@ -133,19 +133,19 @@ export type PredicateShape = NonNullable<ReturnType<typeof predicateShape>>;
  * already-rewritten body to a private entry. The interned box selects a
  * singleton from any nonzero input, so normalize the returned bit. */
 export function movePredicate(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
   shape: PredicateShape,
   index: number,
   truthOnly = false,
-  forward: (op: Instr) => Instr | undefined = () => undefined,
+  forward: (op: NeutralInstr) => NeutralInstr | undefined = () => undefined,
 ) {
   const { parameters, result, check, box } = shape;
-  const cache = new WeakMap<Instr[], Instr[]>();
-  function project(ops: Instr[]): Instr[] {
+  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function project(ops: NeutralInstr[]): NeutralInstr[] {
     const prior = cache.get(ops);
     if (prior) return prior;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     cache.set(ops, out);
     for (let j = 0; j < ops.length; j++) {
       const op = ops[j]!;
@@ -164,7 +164,7 @@ export function movePredicate(
     }
     return out;
   }
-  const adapter: Instr[] = [];
+  const adapter: NeutralInstr[] = [];
   for (const i of sig.params.keys()) {
     adapter.push({ op: "local.get", index: i });
     if (parameters.has(i)) adapter.push({ op: "call", funcIdx: check });

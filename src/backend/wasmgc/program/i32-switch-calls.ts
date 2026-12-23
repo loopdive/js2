@@ -2,7 +2,7 @@
 
 import { i32Const as bit, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -15,11 +15,11 @@ import {
 } from "./receiver-arguments.js";
 
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
-type Target = (op: Instr | undefined) => number | undefined;
+type Target = (op: NeutralInstr | undefined) => number | undefined;
 const I32 = { kind: "i32" } as const;
-const local = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 
-function switchesOn(ops: Instr[], key: number): boolean {
+function switchesOn(ops: NeutralInstr[], key: number): boolean {
   while (ops[0]?.op === "block" && ops[0].blockType.kind === "empty") ops = ops[0].body;
   if (!local(ops[0], key)) return false;
   const branch = ops[1]?.op === "i32.const" && ops[2]?.op === "i32.sub" ? ops[3] : ops[1];
@@ -27,7 +27,7 @@ function switchesOn(ops: Instr[], key: number): boolean {
 }
 
 /** Authenticate the entire Number-only selector. The body must not observe its temporary Locals. */
-function switchEntry(fn: WasmFunction, sig: FuncTypeDef, calls: Target, project: number) {
+function switchEntry(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, calls: Target, project: number) {
   const ops = fn.body;
   const [arg, save, miss, key, read, projection, payload, check, loadKey, copyKey] = ops;
   if (
@@ -95,7 +95,7 @@ function switchEntry(fn: WasmFunction, sig: FuncTypeDef, calls: Target, project:
   return { argument: arg.index, key: key.index, prefix, suffix, scratch };
 }
 
-export function forwardI32SwitchCalls<M extends PhysicalModuleStorage>(
+export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   direct: Direct | undefined,
   project: number | undefined,
@@ -127,7 +127,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage>(
       argument: number;
       sig: FuncTypeDef;
       entrySig: FuncTypeDef;
-      body: Extract<Instr, { op: "block" }>;
+      body: Extract<NeutralInstr, { op: "block" }>;
       selector: NonNullable<ReturnType<typeof switchEntry>>;
     }
   >();
@@ -159,7 +159,8 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage>(
     while (i < call) {
       const arg = body.body[i++];
       if (arg?.op !== "local.get" || arg.index >= sig.params.length) break;
-      const cast = body.body[i]?.op === "ref.cast";
+      const next = body.body[i];
+      const cast = next?.op === "object.as" && !next.nullable;
       if (cast) i++;
       operands.push(cast ? undefined : arg.index);
     }
@@ -249,7 +250,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage>(
       const box = at - (plan.sig.params.length - plan.argument);
       const source = ops[box - 1];
       if (
-        ops[box]?.op !== "ref.i31" ||
+        ops[box]?.op !== "integer.box" ||
         (source?.op !== "local.get" && source?.op !== "i32.const") ||
         !ops.slice(box + 1, at).every((op) => op.op === "local.get" || op.op === "i32.const")
       )

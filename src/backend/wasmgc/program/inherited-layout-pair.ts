@@ -8,29 +8,29 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { field } from "./compact-record-storage.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 import type { HelperSites } from "./receiver-helper-sites.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const empty = { kind: "empty" } as const;
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
-const same: Instr = { op: "ref.eq" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const same: NeutralInstr = { op: "object.same" };
 
-function reads(op: Instr | undefined, index: number) {
+function reads(op: NeutralInstr | undefined, index: number) {
   return op?.op === "local.get" && op.index === index;
 }
 
-function rejects(op: Instr | undefined) {
+function rejects(op: NeutralInstr | undefined) {
   return op?.op === "br_if" && op.depth === 1;
 }
 
 // Each probe already proves a four-instruction FindOwn with a non-null
 // base and a local key. Require the exact control flow between and around
 // the two probes. Nothing after selection of the live cell is consumed.
-export function inheritedPair(ops: Instr[], i: number, sites: HelperSites, object: number) {
+export function inheritedPair(ops: NeutralInstr[], i: number, sites: HelperSites, object: number) {
   const own = sites.get(ops)?.get(i);
   const owner = ops[i],
     key = ops[i + 2],
@@ -42,7 +42,7 @@ export function inheritedPair(ops: Instr[], i: number, sites: HelperSites, objec
     owner?.op !== "local.get" ||
     key?.op !== "local.get" ||
     saved?.op !== "local.tee" ||
-    ops[i + 5]?.op !== "ref.is_null" ||
+    ops[i + 5]?.op !== "object.is_null" ||
     arm?.op !== "if" ||
     arm.else ||
     arm.blockType.kind !== "empty" ||
@@ -55,12 +55,12 @@ export function inheritedPair(ops: Instr[], i: number, sites: HelperSites, objec
   const inherited = sites.get(arm.then)?.get(6);
   if (
     parent?.op !== "local.get" ||
-    arm.then[1]?.op !== "ref.is_null" ||
+    arm.then[1]?.op !== "object.is_null" ||
     !rejects(arm.then[2]) ||
     !reads(arm.then[3], parent.index) ||
-    attr?.op !== "struct.get" ||
-    attr.typeIdx !== object ||
-    attr.fieldIdx !== OBJECT_FIELD.flags ||
+    attr?.op !== "record.get" ||
+    attr.type !== object ||
+    attr.field !== OBJECT_FIELD.flags ||
     !rejects(arm.then[5]) ||
     !reads(arm.then[6], parent.index) ||
     inherited?.owner !== owner.index ||
@@ -79,7 +79,11 @@ type Pair = NonNullable<ReturnType<typeof inheritedPair>>;
 // A successful pair proves the current parent, its flags and the private
 // receiver vector. SameValue compares primitive contents or reference identity
 // without executing user code. No other call, store or join carries this proof.
-export function preservesPair(op: Instr, pair: Pair, pureCall: (op: Extract<Instr, { op: "call" }>) => boolean) {
+export function preservesPair(
+  op: NeutralInstr,
+  pair: Pair,
+  pureCall: (op: Extract<NeutralInstr, { op: "call" }>) => boolean,
+) {
   switch (op.op) {
     case "local.set":
     case "local.tee":
@@ -87,26 +91,26 @@ export function preservesPair(op: Instr, pair: Pair, pureCall: (op: Extract<Inst
     case "call":
       return pureCall(op);
     case "local.get":
-    case "ref.is_null":
+    case "object.is_null":
     case "br_if":
-    case "struct.get":
+    case "record.get":
     case "i32.const":
     case "i32.and":
     case "i32.ne":
     case "i32.eqz":
-    case "ref.test":
-    case "ref.cast":
-    case "any.convert_extern":
+    case "object.is":
+    case "object.as":
+    case "value.to_object":
       return true;
     default:
       return false;
   }
 }
 
-export function checkReceiverParent(owner: number, parent: number, slots: NativeReceiverSlots): Instr[] {
+export function checkReceiverParent(owner: number, parent: number, slots: NativeReceiverSlots): NeutralInstr[] {
   return [
     get(parent),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     get(parent),
     field(slots.object, OBJECT_FIELD.flags),
@@ -130,13 +134,17 @@ function warmPair(
   view: number,
   reuse: boolean,
   parentValid: number,
-  check: Instr[] | undefined,
+  check: NeutralInstr[] | undefined,
   dispatchParent: number | undefined,
-): Instr[] {
+): NeutralInstr[] {
   const { owner, parent, key, cell, own, inherited } = pair;
   const { slotOf } = lookup;
-  const load = (index: number): Instr[] => [get(view), n(index), { op: "array.get", typeIdx: receiverViewType(slots) }];
-  const checkParent: Instr[] =
+  const load = (index: number): NeutralInstr[] => [
+    get(view),
+    n(index),
+    { op: "sequence.get", type: receiverViewType(slots) },
+  ];
+  const checkParent: NeutralInstr[] =
     dispatchParent !== undefined
       ? [get(dispatchParent), eqz, miss]
       : reuse
@@ -144,31 +152,35 @@ function warmPair(
         : checkReceiverParent(owner, parent, slots);
   return [
     get(view),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...(own.proven
       ? []
       : ([
           get(key),
-          { op: "ref.test", typeIdx: slots.hashedString },
+          { op: "object.is", type: slots.hashedString },
           eqz,
           miss,
           get(key),
-          { op: "ref.cast", typeIdx: slots.hashedString },
+          { op: "object.as", type: slots.hashedString },
           { op: "global.get", index: own.key },
-          { op: "ref.cast", typeIdx: slots.hashedString },
+          { op: "object.as", type: slots.hashedString },
           same,
           eqz,
           miss,
-        ] as Instr[])),
+        ] as NeutralInstr[])),
     ...load(slotOf(own)),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     eqz,
     miss,
     ...checkParent,
     ...load(slotOf(inherited)),
     tee(cell),
-    ...(check ?? [field(slots.propEntry, PROP_ENTRY_FIELD.flags), n(flags.tombstone), { op: "i32.and" } as Instr]),
+    ...(check ?? [
+      field(slots.propEntry, PROP_ENTRY_FIELD.flags),
+      n(flags.tombstone),
+      { op: "i32.and" } as NeutralInstr,
+    ]),
     miss,
     n(1),
     set(parentValid),
@@ -176,24 +188,24 @@ function warmPair(
   ];
 }
 
-type DescriptorUse = { check: Instr[]; slow: Instr[] };
+type DescriptorUse = { check: NeutralInstr[]; slow: NeutralInstr[] };
 
 export function resolveInheritedPair(
   pair: Pair,
   lookup: HelperLookup,
-  rewrite: (ops: Instr[]) => Instr[],
+  rewrite: (ops: NeutralInstr[]) => NeutralInstr[],
   use: DescriptorUse | undefined,
-): Instr[] {
+): NeutralInstr[] {
   const { owner, key, cell, own, arm } = pair;
   // Only the two checked exits in the flat parent arm cross the new outer block.
   const then = rewrite(arm.then).map((op) => (op.op === "br_if" ? { ...op, depth: op.depth + 1 } : op));
   return [
     get(owner),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     get(key),
     ...lookup.resolve(own),
     tee(cell),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { ...arm, then },
     ...(use?.slow.slice(1) ?? []),
   ];
@@ -204,12 +216,12 @@ export function readInheritedPair(
   slots: NativeReceiverSlots,
   lookup: HelperLookup,
   view: number,
-  rewrite: (ops: Instr[]) => Instr[],
+  rewrite: (ops: NeutralInstr[]) => NeutralInstr[],
   reuse: boolean,
   use: DescriptorUse | undefined,
   parentValid: number,
   dispatchParent?: number,
-): Instr {
+): NeutralInstr {
   const fallback = resolveInheritedPair(pair, lookup, rewrite, use);
   return {
     op: "block",

@@ -5,7 +5,7 @@ import { i32Const as n, localGet as get, localTee as tee } from "../../../runtim
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -15,15 +15,19 @@ import type { HelperLookup } from "./receiver-helper-lookup.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const empty = { kind: "empty" } as const;
-const eqz: Instr = { op: "i32.eqz" };
-const local = (op: Instr | undefined) => (op?.op === "local.get" ? op.index : undefined);
-const literal = (op: Instr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
+const literal = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
 
-export const writesDescriptorFlags = (op: Instr, slots: NativeReceiverSlots) =>
-  op.op === "struct.set" && op.typeIdx === slots.propEntry && op.fieldIdx === PROP_ENTRY_FIELD.flags;
+export const writesDescriptorFlags = (op: NeutralInstr, slots: NativeReceiverSlots) =>
+  op.op === "record.set" && op.type === slots.propEntry && op.field === PROP_ENTRY_FIELD.flags;
 
-function localWrites(ops: Instr[], index: number) {
+function localWrites(ops: NeutralInstr[], index: number) {
   let count = 0;
   walkInstructionDag(ops, (op) => {
     if (isLocalAccess(op) && op.index === index && op.op !== "local.get") count++;
@@ -33,7 +37,7 @@ function localWrites(ops: Instr[], index: number) {
 
 /** Every native flags writer must either identify its own owner or prove
  * that it is operating on a native Array, which never holds this marker. */
-export function cursorDescriptorWriters(mod: PhysicalModuleStorage, slots: NativeReceiverSlots) {
+export function cursorDescriptorWriters(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots) {
   const known = slots.descriptorWriters;
   if (!known) return;
   const match = directCallMatcher(mod);
@@ -54,7 +58,7 @@ export function cursorDescriptorWriters(mod: PhysicalModuleStorage, slots: Nativ
       if (
         at < 3 ||
         owner?.op !== "local.tee" ||
-        nonNull?.op !== "ref.as_non_null" ||
+        nonNull?.op !== "object.non_null" ||
         localWrites(fn.body, owner.index) !== 1
       )
         return;
@@ -70,9 +74,9 @@ export function cursorDescriptorWriters(mod: PhysicalModuleStorage, slots: Nativ
         return (
           op.op === "i32.and" &&
           owner !== undefined &&
-          getFlags?.op === "struct.get" &&
-          getFlags.typeIdx === slots.object &&
-          getFlags.fieldIdx === OBJECT_FIELD.flags &&
+          getFlags?.op === "record.get" &&
+          getFlags.type === slots.object &&
+          getFlags.field === OBJECT_FIELD.flags &&
           literal(ops[i - 1]) === flags.arrayExotic &&
           inverse?.op === "i32.eqz" &&
           exit?.op === "br_if" &&
@@ -93,10 +97,10 @@ const pureBetween = new Set([
   "local.set",
   "local.tee",
   "i32.const",
-  "struct.get",
-  "i31.get_s",
-  "ref.test",
-  "ref.cast",
+  "record.get",
+  "integer.unbox",
+  "object.is",
+  "object.as",
   "i32.eqz",
   "i32.lt_s",
   "i32.gt_u",
@@ -109,7 +113,7 @@ type Use = Pick<NonNullable<ReturnType<typeof descriptorUse>>, "save" | "check">
 type Site = { at: number; end: number; key: number; writable: boolean; use: Use };
 type Sites = readonly Site[];
 
-function cursorDescriptorUse(ops: Instr[], start: number, entry: number) {
+function cursorDescriptorUse(ops: NeutralInstr[], start: number, entry: number) {
   const use = descriptorUse(ops, start, entry);
   const data = flags.accessor | flags.tombstone;
   if (use) {
@@ -127,13 +131,13 @@ function cursorDescriptorUse(ops: Instr[], start: number, entry: number) {
   if (
     save?.op !== "local.set" ||
     local(load) !== save.index ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     absent?.op !== "br_if" ||
     absent.depth !== 0 ||
     local(again) !== save.index ||
-    read?.op !== "struct.get" ||
-    read.typeIdx !== entry ||
-    read.fieldIdx !== PROP_ENTRY_FIELD.flags ||
+    read?.op !== "record.get" ||
+    read.type !== entry ||
+    read.field !== PROP_ENTRY_FIELD.flags ||
     mask?.op !== "i32.const" ||
     mask.value !== data ||
     and?.op !== "i32.and" ||
@@ -144,7 +148,7 @@ function cursorDescriptorUse(ops: Instr[], start: number, entry: number) {
   return { use: { save, check: [read, mask, and] }, length: 9, writable: false };
 }
 
-function pureGap(ops: Instr[], begin: number, end: number, receiver: number) {
+function pureGap(ops: NeutralInstr[], begin: number, end: number, receiver: number) {
   if (begin > end) return false;
   let pure = true;
   walkInstructionDag(ops.slice(begin, end), (op) => {
@@ -156,7 +160,7 @@ function pureGap(ops: Instr[], begin: number, end: number, receiver: number) {
 /** Dispatch retains its explicit four operands. Other registered native
  * scanners can share the longest group of own cells under one miss label. */
 export function cursorDescriptorSites(
-  ops: Instr[],
+  ops: NeutralInstr[],
   slots: NativeReceiverSlots,
   helper: HelperSites,
   receiver: number,
@@ -203,28 +207,28 @@ export function validateCursorDescriptors(
   receiver: number,
   view: number,
   cell: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     get(view),
     n(marker),
-    { op: "array.get", typeIdx: receiverViewType(slots) },
+    { op: "sequence.get", type: receiverViewType(slots) },
     { op: "global.get", index: sentinel },
-    { op: "ref.eq" },
+    { op: "object.same" },
     {
       op: "if",
       blockType: empty,
       then: [
         get(receiver),
-        { op: "ref.test", typeIdx: lookup.receiver },
+        { op: "object.is", type: lookup.receiver },
         eqz,
         { op: "br_if", depth: 1 },
-        ...plan.flatMap(({ key, use }): Instr[] => [
+        ...plan.flatMap(({ key, use }): NeutralInstr[] => [
           get(receiver),
-          { op: "ref.as_non_null" },
+          { op: "object.non_null" },
           { op: "global.get", index: key },
           ...lookup.resolve({ key, proven: true }),
           tee(cell),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "br_if", depth: 1 },
           get(cell),
           ...use.check,
@@ -234,14 +238,14 @@ export function validateCursorDescriptors(
         get(view),
         n(marker),
         get(cell),
-        { op: "array.set", typeIdx: receiverViewType(slots) },
+        { op: "sequence.set", type: receiverViewType(slots) },
       ],
     },
   ];
 }
 
 export function appendCursorDescriptorRetirement(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   lookup: HelperLookup,
   markers: readonly number[],
@@ -258,20 +262,20 @@ export function appendCursorDescriptorRetirement(
       locals: save ? [{ name: "view", type: { kind: "ref_null", typeIdx: receiverViewType(slots) } }] : [],
       body: [
         get(0),
-        { op: "ref.test", typeIdx: lookup.receiver },
+        { op: "object.is", type: lookup.receiver },
         {
           op: "if",
           blockType: empty,
           then: [
             get(0),
-            { op: "ref.cast", typeIdx: lookup.receiver },
+            { op: "object.as", type: lookup.receiver },
             field(lookup.receiver, lookup.resolved),
             ...(save ? [tee(1)] : []),
-            ...markers.flatMap((marker, index): Instr[] => [
+            ...markers.flatMap((marker, index): NeutralInstr[] => [
               ...(index > 0 ? [get(1)] : []),
               n(marker),
               { op: "global.get", index: sentinel },
-              { op: "array.set", typeIdx: receiverViewType(slots) },
+              { op: "sequence.set", type: receiverViewType(slots) },
             ]),
           ],
         },

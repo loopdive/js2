@@ -3,7 +3,7 @@
 import { buildClosureMethodCallBody } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, StructTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -20,7 +20,7 @@ import { privateMethodTag } from "./guarded-prototype-methods.js";
 import type { CallTargetPlan } from "./call-target-profile.js";
 import type { ProfiledReceiverCalls } from "./receiver-arguments.js";
 
-const isGet = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const result = { kind: "val", type: anyref } as const;
@@ -36,7 +36,11 @@ function signature(types: ReturnType<typeof indexPhysicalTypes>["entries"], type
  * argument through the lifted ABI. An earlier arm may share the same call.
  * The dispatcher stays responsible for all other closure and builtin shapes.
  */
-export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: number, undefinedGlobal: number) {
+export function planTypedContextCall(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  dispatcher: number,
+  undefinedGlobal: number,
+) {
   const fn = mod.functions[dispatcher];
   if (!fn) return;
   const types = indexPhysicalTypes(mod.types).entries;
@@ -65,7 +69,7 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
     !isGet(callee, 1) ||
     saveCallee?.op !== "local.set" ||
     !isGet(base, saveCallee.index) ||
-    test?.op !== "ref.test" ||
+    test?.op !== "object.is" ||
     extract?.op !== "if" ||
     extract.blockType.kind !== "empty" ||
     extract.then.length !== 4 ||
@@ -73,18 +77,19 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
   )
     return;
   const [closure, cast, code, saveCode] = extract.then;
-  const carrier = test.typeIdx;
+  const carrier = test.type;
   if (
     !isGet(closure, saveCallee.index) ||
-    cast?.op !== "ref.cast" ||
-    cast.typeIdx !== carrier ||
-    code?.op !== "struct.get" ||
-    code.typeIdx !== carrier ||
+    cast?.op !== "object.as" ||
+    cast.nullable ||
+    cast.type !== carrier ||
+    code?.op !== "record.get" ||
+    code.type !== carrier ||
     saveCode?.op !== "local.set"
   )
     return;
   const def = signature(types, carrier);
-  const field = def?.kind === "struct" ? def.fields[code.fieldIdx] : undefined;
+  const field = def?.kind === "struct" ? def.fields[code.field] : undefined;
   if (field?.mutable !== false || field.type.kind !== "funcref") return;
   const inputs = new Set([0, 1, 2, saveReceiver.index, saveCallee.index, saveCode.index]);
   if (
@@ -95,21 +100,22 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
   )
     return;
 
-  const arm = (ops: Instr[]) => {
+  const arm = (ops: NeutralInstr[]) => {
     if (ops.length !== 6) return;
     const [value, allocationTest, raw, codeTest, both, select] = ops;
     if (
       !isGet(value, saveCallee.index) ||
-      allocationTest?.op !== "ref.test" ||
+      allocationTest?.op !== "object.is" ||
       !isGet(raw, saveCode.index) ||
-      codeTest?.op !== "ref.test" ||
+      codeTest?.op !== "object.is" ||
+      codeTest.nullable ||
       both?.op !== "i32.and" ||
       select?.op !== "if" ||
       select.blockType.kind !== "val" ||
       select.blockType.type.kind !== "anyref"
     )
       return;
-    const type = codeTest.typeIdx;
+    const type = codeTest.type;
     const callable = signature(types, type);
     if (callable?.kind !== "func" || callable.params.length !== 3 || callable.results.length !== 1) return;
     const [self, arg, context] = callable.params;
@@ -124,18 +130,20 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
     const [selfArg, selfCast, argument, codeArg, codeCast, stash, thisArg, restore, invoke] = select.then.slice(-9);
     if (
       !isGet(selfArg, saveCallee.index) ||
-      selfCast?.op !== "ref.cast" ||
-      selfCast.typeIdx !== carrier ||
+      selfCast?.op !== "object.as" ||
+      selfCast.nullable ||
+      selfCast.type !== carrier ||
       !isGet(argument, 2) ||
       !isGet(codeArg, saveCode.index) ||
-      codeCast?.op !== "ref.cast" ||
-      codeCast.typeIdx !== type ||
+      codeCast?.op !== "object.as" ||
+      codeCast.nullable ||
+      codeCast.type !== type ||
       stash?.op !== "local.set" ||
       inputs.has(stash.index) ||
       !isGet(thisArg, saveReceiver.index) ||
       !isGet(restore, stash.index) ||
-      invoke?.op !== "call_ref" ||
-      invoke.typeIdx !== type
+      invoke?.op !== "function.call" ||
+      invoke.type !== type
     )
       return;
     let pure = true;
@@ -145,8 +153,7 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
         case "i32.const":
         case "i32.ge_s":
         case "i32.lt_s":
-        case "ref.null.eq":
-        case "ref.null":
+        case "object.null":
         case "if":
           break;
         case "local.set":
@@ -156,7 +163,7 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
           pure = false;
       }
     });
-    if (pure) return { carrier: allocationTest.typeIdx, type, next: select.else };
+    if (pure) return { carrier: allocationTest.type, type, next: select.else };
   };
   const first = arm(fn.body.slice(11));
   if (!first) return;
@@ -174,33 +181,34 @@ export function planTypedContextCall(mod: PhysicalModuleStorage, dispatcher: num
     };
 }
 
-const constI32 = (op: Instr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
+const constI32 = (op: NeutralInstr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
 type TypedPlan = NonNullable<ReturnType<typeof planTypedContextCall>>;
 
 /** Authenticate the actual generic dispatcher arm that packages one extra
  * argument for a plain, zero-formal closure after invocation-context lifting. */
-function zeroFormalArm(mod: PhysicalModuleStorage, plan: TypedPlan) {
+function zeroFormalArm(mod: PhysicalModuleStorage<NeutralInstr>, plan: TypedPlan) {
   const types = indexPhysicalTypes(mod.types).entries;
   const earlier: number[] = [];
-  let ops: Instr[] | undefined = mod.functions[plan.dispatcher]!.body.slice(11);
+  let ops: NeutralInstr[] | undefined = mod.functions[plan.dispatcher]!.body.slice(11);
   while (ops?.length === 6) {
-    const [arg, carrierTest, code, codeTest, join, branch]: readonly Instr[] = ops;
+    const [arg, carrierTest, code, codeTest, join, branch]: readonly NeutralInstr[] = ops;
     if (
       !isGet(arg, plan.callee) ||
-      carrierTest?.op !== "ref.test" ||
+      carrierTest?.op !== "object.is" ||
       !isGet(code, plan.codeLocal) ||
-      codeTest?.op !== "ref.test" ||
+      codeTest?.op !== "object.is" ||
+      codeTest.nullable ||
       join?.op !== "i32.and" ||
       branch?.op !== "if" ||
       branch.blockType.kind !== "val" ||
       branch.blockType.type.kind !== "anyref"
     )
       return;
-    const type = codeTest.typeIdx;
+    const type = codeTest.type;
     const sig = types[type]?.definition;
     if (sig?.kind !== "func") return;
     const self = sig.params[0];
-    const carrier = types[carrierTest.typeIdx]?.definition;
+    const carrier = types[carrierTest.type]?.definition;
     if (
       carrier?.kind === "struct" &&
       carrier.superTypeIdx === plan.carrier &&
@@ -220,7 +228,7 @@ function zeroFormalArm(mod: PhysicalModuleStorage, plan: TypedPlan) {
       const arity = carrier.fields[CLOSURE_ARITY_FIELD_IDX];
       const bag = carrier.fields[CLOSURE_BAG_FIELD_IDX];
       if (
-        plan.code.fieldIdx !== CLOSURE_FUNC_FIELD_IDX ||
+        plan.code.field !== CLOSURE_FUNC_FIELD_IDX ||
         field?.mutable !== false ||
         field.type.kind !== "funcref" ||
         arity?.mutable !== false ||
@@ -232,7 +240,7 @@ function zeroFormalArm(mod: PhysicalModuleStorage, plan: TypedPlan) {
       const marker: StructTypeDef = {
         ...carrier,
         fields: [{ ...field, type: { kind: "ref", typeIdx: type } }, arity, bag],
-        superTypeIdx: carrierTest.typeIdx,
+        superTypeIdx: carrierTest.type,
         final: true,
       };
       const index = types.length;
@@ -245,7 +253,7 @@ function zeroFormalArm(mod: PhysicalModuleStorage, plan: TypedPlan) {
   }
 }
 
-function preservesZeroFormalCall(ops: Instr[], p: TypedPlan, type: number): boolean {
+function preservesZeroFormalCall(ops: NeutralInstr[], p: TypedPlan, type: number): boolean {
   if (ops.length !== 20) return false;
   const [
     count,
@@ -280,23 +288,25 @@ function preservesZeroFormalCall(ops: Instr[], p: TypedPlan, type: number): bool
     storeCount.index !== p.count ||
     !constI32(one, 1) ||
     !isGet(argument, 2) ||
-    array?.op !== "array.new_fixed" ||
+    array?.op !== "sequence.new_fixed" ||
     array.length !== 1 ||
-    vector?.op !== "struct.new" ||
+    vector?.op !== "record.new" ||
     storeVector?.op !== "local.set" ||
     !isGet(self, p.callee) ||
-    selfCast?.op !== "ref.cast" ||
-    selfCast.typeIdx !== p.carrier ||
+    selfCast?.op !== "object.as" ||
+    selfCast.nullable ||
+    selfCast.type !== p.carrier ||
     !isGet(code, p.codeLocal) ||
-    cast?.op !== "ref.cast" ||
-    cast.typeIdx !== type ||
+    cast?.op !== "object.as" ||
+    cast.nullable ||
+    cast.type !== type ||
     save?.op !== "local.set" ||
     !isGet(receiver, p.receiver) ||
     !isGet(argc, p.count) ||
     !isGet(extras, storeVector.index) ||
     !isGet(reload, save.index) ||
-    invoke?.op !== "call_ref" ||
-    invoke.typeIdx !== type
+    invoke?.op !== "function.call" ||
+    invoke.type !== type
   )
     return false;
   const reserved = new Set([0, 1, 2, p.count, p.callee, p.codeLocal, p.receiver]);
@@ -319,7 +329,7 @@ function preservesZeroFormalCall(ops: Instr[], p: TypedPlan, type: number): bool
   );
 }
 
-function readsExtraArguments(body: Instr[]): boolean {
+function readsExtraArguments(body: NeutralInstr[]): boolean {
   let used = false;
   walkInstructionDag(body, (op) => {
     if (isLocalAccess(op) && (op.index === 2 || op.index === 3)) used = true;
@@ -327,28 +337,32 @@ function readsExtraArguments(body: Instr[]): boolean {
   return used;
 }
 
-function argumentFreeAllocations(mod: PhysicalModuleStorage, plan: NonNullable<ReturnType<typeof zeroFormalArm>>) {
+function argumentFreeAllocations(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  plan: NonNullable<ReturnType<typeof zeroFormalArm>>,
+) {
   const eligible = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     if (fn.typeIdx !== plan.type) continue;
     if (!readsExtraArguments(fn.body)) eligible.add(i);
   }
-  const matches = (ops: Instr[], i: number): boolean => {
+  const matches = (ops: NeutralInstr[], i: number): boolean => {
     const op = ops[i];
-    if (op?.op !== "struct.new" || op.typeIdx !== plan.marker.superTypeIdx || i < 3) return false;
+    if (op?.op !== "record.new" || op.type !== plan.marker.superTypeIdx || i < 3) return false;
     const [code, arity, bag] = ops.slice(i - 3, i);
     return (
-      code?.op === "ref.func" &&
-      eligible.has(physicalFunctionIndex(mod, code.funcIdx)) &&
+      code?.op === "function.value" &&
+      eligible.has(physicalFunctionIndex(mod, code.function)) &&
       constI32(arity, 0) &&
-      (bag?.op === "ref.null.eq" || (bag?.op === "ref.null" && bag.typeIdx === NONE_HEAP_TYPE))
+      bag?.op === "object.null" &&
+      (bag.type === COMPARABLE_OBJECT || bag.type === NONE_HEAP_TYPE)
     );
   };
   const owners = new Set<number>();
   if (eligible.size) {
     for (const [i, fn] of mod.functions.entries()) {
       inspectReceiverSites(fn, (ops, j, op) => {
-        if (op.op === "struct.new" && matches(ops, j)) owners.add(i);
+        if (op.op === "record.new" && matches(ops, j)) owners.add(i);
       });
     }
   }
@@ -357,7 +371,7 @@ function argumentFreeAllocations(mod: PhysicalModuleStorage, plan: NonNullable<R
 
 /** Reuse the already evaluated call operands only on the builtin identity hit. */
 export function specializeTypedContextCalls(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   resources: NonNullable<InvocationContextSlots["sourceMethods"]>,
   builtinIdentity: number,
   callers: Iterable<number>,
@@ -386,7 +400,7 @@ export function specializeTypedContextCalls(
     }
   >();
   const profileTypes = profile && canonicalTypes(mod.types, new Map(), { id: 0 });
-  const sites = (op: Instr | undefined) => {
+  const sites = (op: NeutralInstr | undefined) => {
     const site = op?.op === "call" ? op.callTargetProfile : undefined;
     return site && profile?.get(site.unitId)?.get(site.value);
   };
@@ -396,7 +410,7 @@ export function specializeTypedContextCalls(
     for (const [index, fn] of mod.functions.entries()) {
       walkInstructionDag(fn.body, (op) => {
         if (sites(op)) selectedCallers.add(index);
-        if (op.op !== "struct.new" || !op.sourceClosure) return;
+        if (op.op !== "record.new" || !op.sourceClosure) return;
         const tag = privateMethodTag(op);
         if (!tag) return;
         const callee = physicalFunctionIndex(mod, op.sourceClosure.target);
@@ -432,11 +446,11 @@ export function specializeTypedContextCalls(
     const savedTag = target + 1;
     let usesTagLocal = false;
     let changed = false;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const known = memo.get(ops);
       if (known) return known;
-      const body: Instr[] = [];
+      const body: NeutralInstr[] = [];
       memo.set(ops, body);
       for (const [i, op] of ops.entries()) {
         if (op.op !== "if" || !match(ops[i - 1], builtinIdentity)) {
@@ -462,20 +476,20 @@ export function specializeTypedContextCalls(
           continue;
         }
         changed = true;
-        const fallback: Instr[] = [receiver, callee, arg, invoke!];
+        const fallback: NeutralInstr[] = [receiver, callee, arg, invoke!];
         if (argless) usedArgless = true;
-        const typed: Instr[] = [
+        const typed: NeutralInstr[] = [
           callee,
-          { op: "ref.test", typeIdx: plan.carrier },
+          { op: "object.is", type: plan.carrier },
           {
             op: "if",
             blockType: { kind: "val", type: i32 },
             then: [
               callee,
-              { op: "ref.cast", typeIdx: plan.carrier },
+              { op: "object.as", type: plan.carrier },
               plan.code,
               tee(target),
-              { op: "ref.test", typeIdx: plan.type },
+              { op: "object.is", type: plan.type },
             ],
             else: [n(0)],
           },
@@ -492,20 +506,20 @@ export function specializeTypedContextCalls(
             else: argless
               ? [
                   callee,
-                  { op: "ref.test", typeIdx: argless.index },
+                  { op: "object.is", type: argless.index },
                   {
                     op: "if",
                     blockType: result,
                     then: [
                       callee,
-                      { op: "ref.cast", typeIdx: plan.carrier },
+                      { op: "object.as", type: plan.carrier },
                       receiver,
                       n(0),
-                      { op: "ref.null.eq" },
+                      { op: "object.null", type: COMPARABLE_OBJECT },
                       callee,
-                      { op: "ref.cast", typeIdx: argless.index },
-                      { ...plan.code, typeIdx: argless.index },
-                      { op: "call_ref", typeIdx: argless.type },
+                      { op: "object.as", type: argless.index },
+                      { ...plan.code, type: argless.index },
+                      { op: "function.call", type: argless.type },
                     ],
                     else: fallback,
                   },
@@ -523,16 +537,16 @@ export function specializeTypedContextCalls(
         let direct = typed;
         if (groups.size) {
           const empty = { kind: "empty" } as const;
-          const trials: Instr[] = [];
+          const trials: NeutralInstr[] = [];
           for (const matches of groups.values()) {
             const { type, field } = matches[0]!.tag;
-            const loadTag: Instr[] = [
+            const loadTag: NeutralInstr[] = [
               callee,
-              { op: "ref.cast", typeIdx: type },
-              { op: "struct.get", typeIdx: type, fieldIdx: field },
+              { op: "object.as", type: type },
+              { op: "record.get", type: type, field: field },
             ];
             const shared = matches.length > 1;
-            const compare: Instr[] = shared ? [...loadTag, { op: "local.set", index: savedTag }] : [];
+            const compare: NeutralInstr[] = shared ? [...loadTag, { op: "local.set", index: savedTag }] : [];
             usesTagLocal ||= shared;
             for (const { tag, handle, self, arity } of matches) {
               const view = layouts?.call(
@@ -553,8 +567,10 @@ export function specializeTypedContextCalls(
                   blockType: empty,
                   then: [
                     callee,
-                    { op: "ref.cast", typeIdx: self },
-                    ...(arity === 1 ? [arg, receiver] : [receiver, n(0), { op: "ref.null.eq" } as const]),
+                    { op: "object.as", type: self },
+                    ...(arity === 1
+                      ? [arg, receiver]
+                      : [receiver, n(0), { op: "object.null", type: COMPARABLE_OBJECT } as const]),
                     ...(view ? [get(view.layout)] : []),
                     invoke,
                     { op: "br", depth: 3 },
@@ -565,7 +581,7 @@ export function specializeTypedContextCalls(
             // Private tags are final. A different tag of this proven type
             // cannot belong to another (canonically distinct) group.
             compare.push({ op: "br", depth: 1 });
-            trials.push(callee, { op: "ref.test", typeIdx: type }, { op: "if", blockType: empty, then: compare });
+            trials.push(callee, { op: "object.is", type: type }, { op: "if", blockType: empty, then: compare });
           }
           direct = [
             { op: "block", blockType: result, body: [{ op: "block", blockType: empty, body: trials }, ...typed] },
@@ -596,16 +612,16 @@ export function specializeTypedContextCalls(
     mod.types.push(argless.marker);
     for (const index of allocations.owners) {
       const fn = mod.functions[index]!;
-      const memo = new WeakMap<Instr[], Instr[]>();
-      const rewrite = (ops: Instr[]): Instr[] => {
+      const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+      const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
         const cached = memo.get(ops);
         if (cached) return cached;
-        const next: Instr[] = [];
+        const next: NeutralInstr[] = [];
         memo.set(ops, next);
         for (const [i, op] of ops.entries()) {
           next.push(
-            op.op === "struct.new" && allocations.matches(ops, i)
-              ? { ...op, typeIdx: argless.index }
+            op.op === "record.new" && allocations.matches(ops, i)
+              ? { ...op, type: argless.index }
               : rewriteChildren(op, rewrite),
           );
         }

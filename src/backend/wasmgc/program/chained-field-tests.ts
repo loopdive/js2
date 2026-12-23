@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { localGet, localSet, localSlotTable } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -16,17 +17,20 @@ import { boundFieldValue, type NativeReceiverSlots } from "./receiver-layout-bod
 const CONDITION = 11;
 const MAX_GROUP = 4;
 
-type Block = Extract<Instr, { op: "block" }>;
-const guards = new WeakMap<Instr, { layout: number; scratch: readonly LocalDef[]; base: number; checks: Instr[] }>();
+type Block = Extract<NeutralInstr, { op: "block" }>;
+const guards = new WeakMap<
+  NeutralInstr,
+  { layout: number; scratch: readonly LocalDef[]; base: number; checks: NeutralInstr[] }
+>();
 
 // Physical map exposure reconstructs structured instructions even when their
 // checks are unchanged. Require all straight-line leaves and branch operands
 // to still be the original instructions.
-function sameChecks(left: Instr[] = [], right: Instr[] = []): boolean {
+function sameChecks(left: NeutralInstr[] = [], right: NeutralInstr[] = []): boolean {
   return left.length === right.length && left.every((op, i) => sameCheck(op, right[i]));
 }
 
-function sameCheck(original: Instr, current: Instr | undefined): boolean {
+function sameCheck(original: NeutralInstr, current: NeutralInstr | undefined): boolean {
   if (original === current) return true;
   if (original.op === "block" && current?.op === "block")
     return (
@@ -46,7 +50,7 @@ function sameCheck(original: Instr, current: Instr | undefined): boolean {
 /** This producer owns the entire check block and all of its scratch locals.
  * A consumer can reuse the checks with a different return value. Keep the
  * original block boundary, since failed checks target that boundary. */
-export function trailingFieldGuard(op: Instr | undefined) {
+export function trailingFieldGuard(op: NeutralInstr | undefined) {
   if (op?.op !== "block" || op.blockType.kind !== "empty" || !op.body[0]) return;
   const guard = guards.get(op.body[0]);
   if (
@@ -63,11 +67,11 @@ export function trailingFieldGuard(op: Instr | undefined) {
  * in reads. Reuse its proof only on the straight-line edge where no arm executes.
  * The only local written on that edge is the intermediate SSA value. */
 export function trailingFieldTests(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   types: readonly PhysicalTypeEntry[],
   slots: NativeReceiverSlots,
   fused: number | undefined,
-  ops: Instr[],
+  ops: NeutralInstr[],
   reads: ReadonlyMap<number, number> | undefined,
   nested?: NestedReceiverPlan,
 ) {
@@ -122,7 +126,7 @@ export function trailingFieldTests(
   }
   return {
     start,
-    guard(layout: number, slot: number, base: number, locals: LocalDef[]): Instr {
+    guard(layout: number, slot: number, base: number, locals: LocalDef[]): NeutralInstr {
       const table = localSlotTable(base, {
         value: { name: "chainValue", type: { kind: "anyref" } },
         map: { name: "chainMap", type: { kind: "ref_null", typeIdx: slots.propMap } },

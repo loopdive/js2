@@ -4,7 +4,7 @@ import * as sites from "../src/backend/wasmgc/program/compact-record-sites.js";
 import * as hints from "../src/ir/analysis/prototype-method-targets.js";
 import * as projection from "../src/ir/program/function-value-projection.js";
 import { ts } from "../src/ts-api.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
@@ -41,10 +41,10 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
     throw new Error("Missing closure registration");
   const save = ops.findIndex((op) => op.op === "local.tee" && op.index === read.index);
   const allocation = ops[save - 1];
-  if (allocation?.op !== "struct.new" || !allocation.sourceClosure) throw new Error("Missing closure origin");
+  if (allocation?.op !== "record.new" || !allocation.sourceClosure) throw new Error("Missing closure origin");
   const other = ops.find((op) => op.op === "global.set" && op.index !== store.index)!;
   // Replay only the planner on copies of the registration, leaving the compiled module intact.
-  function replay(at: number, remove: number, ...replacement: Instr[]) {
+  function replay(at: number, remove: number, ...replacement: NeutralInstr[]) {
     const body = ops.slice();
     body.splice(at, remove, ...replacement);
     const functions = mod.functions.map((fn) => (fn === init ? { ...fn, body } : fn));
@@ -59,10 +59,13 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
       children,
     );
   }
-  expect(replay(save - 1, 1, { op: "struct.new", typeIdx: allocation.typeIdx }), "unknown origin").toBeUndefined();
+  expect(replay(save - 1, 1, { op: "record.new", type: allocation.type }), "unknown origin").toBeUndefined();
   expect(replay(save, 1), "undefined local").toBeUndefined();
   expect(replay(i + 3, 0, read, { op: "local.set", index: read.index }), "ambiguous local").toBeUndefined();
-  expect(replay(i, 1, { op: "ref.func", funcIdx: call.funcIdx }), "reference without initialization").toBeUndefined();
+  expect(
+    replay(i, 1, { op: "function.value", function: call.funcIdx }),
+    "reference without initialization",
+  ).toBeUndefined();
   expect(replay(i + 3, 0, read, store), "second binding write").toBeUndefined();
   expect(
     replay(i + 3, 0, read, other)?.layouts.map((keys) => keys.length),

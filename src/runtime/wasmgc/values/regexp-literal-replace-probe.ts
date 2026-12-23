@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -16,8 +17,8 @@ export function buildRegExpLiteralReplaceProbe(
   replace: number,
   indexOf: FuncHandle,
 ): BuiltinFunctionDefinition {
-  const miss: Instr = { op: "br_if", depth: 0 };
-  const eqz: Instr = { op: "i32.eqz" };
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  const eqz: NeutralInstr = { op: "i32.eqz" };
   return {
     locals: [{ name: "method", type: { kind: "anyref" } }],
     body: [
@@ -30,33 +31,33 @@ export function buildRegExpLiteralReplaceProbe(
           { op: "i32.ne" },
           miss,
           get(1),
-          { op: "any.convert_extern" },
+          { op: "value.to_object" },
           tee(3),
-          { op: "ref.test", typeIdx: d.rootTypeIdx },
+          { op: "object.is", type: d.rootTypeIdx },
           eqz,
           miss,
           get(3),
-          { op: "ref.cast", typeIdx: d.rootTypeIdx },
+          { op: "object.as", type: d.rootTypeIdx },
           { op: "global.get", index: replace },
-          { op: "ref.eq" },
+          { op: "object.same" },
           eqz,
           miss,
           { op: "global.get", index: prototype },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+          { op: "value.to_object" },
+          { op: "object.as", type: d.objectTypeIdx },
+          { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
           n(BUILTIN_GUARDED_FLAG),
           { op: "i32.and" },
           eqz,
           miss,
           get(0),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: string },
+          { op: "value.to_object" },
+          { op: "object.is", type: string },
           eqz,
           miss,
           get(2),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: string },
+          { op: "value.to_object" },
+          { op: "object.is", type: string },
           eqz,
           miss,
           get(0),

@@ -2,7 +2,7 @@
 
 import { localSet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-profile.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -21,7 +21,7 @@ export interface InlinedGuardSite {
   /** Physical callee of an extended, profile-checked private wrapper. */
   readonly typedEntry?: number;
   readonly arity: number;
-  readonly profile: NonNullable<Extract<Instr, { op: "call" }>["callTargetProfile"]>;
+  readonly profile: NonNullable<Extract<NeutralInstr, { op: "call" }>["callTargetProfile"]>;
 }
 const MAX_USES = 4;
 const MAX_EXPANSION = 4096;
@@ -30,28 +30,31 @@ const MAX_TYPED_EXPANSION = 4 * MAX_WRAPPER_COST;
 
 // Past the two original miss branches both paths must be straight-line.
 // Reject any later fusion that introduced locals, additional exits or nested control.
-function straight(ops: Instr[]) {
+function straight(ops: NeutralInstr[]) {
   return ops.every(
     ({ op }) =>
       op === "local.get" ||
       op === "global.get" ||
-      op === "ref.cast" ||
-      op === "ref.null.eq" ||
+      op === "object.as" ||
+      op === "object.null" ||
       op === "i32.const" ||
       op === "call",
   );
 }
 
-export function inlineGuardedMethods<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+export function inlineGuardedMethods<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   mod: M,
   direct: Direct | undefined,
-  authenticated?: WeakMap<Instr, InlinedGuardSite>,
+  authenticated?: WeakMap<NeutralInstr, InlinedGuardSite>,
   typedWrappers?: ReadonlyMap<number, number>,
   heat?: ReturnType<typeof preparedGuardedCallHeat>,
 ): M {
   if (!direct?.size || mod.imports.length) return mod;
   const types = indexPhysicalTypes(mod.types).entries;
-  const target = (op: Instr | undefined) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
+  const target = (op: NeutralInstr | undefined) =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   function candidate(index: number, entry: number, call: number) {
     const fn = mod.functions[index];
     const hit = fn?.body[0];
@@ -76,7 +79,10 @@ export function inlineGuardedMethods<M extends PhysicalModuleStorage & { invocat
     if (cost > MAX_WRAPPER_COST) return;
     // The guard's br_if 0 still leaves only the inner block. Its one
     // successful return now exits the enclosing result block.
-    const body: Instr[] = [{ ...hit, body: [...hit.body.slice(0, -1), { op: "br", depth: 1 }] }, ...fn.body.slice(1)];
+    const body: NeutralInstr[] = [
+      { ...hit, body: [...hit.body.slice(0, -1), { op: "br", depth: 1 }] },
+      ...fn.body.slice(1),
+    ];
     const tag = hit.body[7];
     const dispatcher = target(fn.body.at(-1));
     const miss = dispatcher === undefined ? undefined : mod.functions[dispatcher];
@@ -112,7 +118,7 @@ export function inlineGuardedMethods<M extends PhysicalModuleStorage & { invocat
 
   // Count and emit precisely the same copies. A cold or unprofiled use of
   // a typed bridge keeps its original call and consumes no expansion budget.
-  function eligible(op: Instr) {
+  function eligible(op: NeutralInstr) {
     const id = target(op);
     if (id === undefined) return;
     const plan = plans.get(id);
@@ -129,7 +135,7 @@ export function inlineGuardedMethods<M extends PhysicalModuleStorage & { invocat
   // occurrences of each array to disqualify even exponentially shared sites.
   const callers = new Set<number>();
   for (const [index, fn] of mod.functions.entries()) {
-    const visits = new WeakMap<Instr[], number>();
+    const visits = new WeakMap<NeutralInstr[], number>();
     const pending = [fn.body];
     while (pending.length) {
       const ops = pending.pop()!;

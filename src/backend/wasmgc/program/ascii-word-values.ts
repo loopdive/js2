@@ -11,7 +11,8 @@ import {
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { NATIVE_STR_FIELD_LEN } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -22,28 +23,28 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
 
 const i32 = { kind: "i32" } as const;
-const isNull: Instr = { op: "ref.is_null" };
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const isNull: NeutralInstr = { op: "object.is_null" };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
-const local = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
-const frameLocal = (fn: WasmFunction, sig: FuncTypeDef, name: string) => {
+const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const frameLocal = (fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, name: string) => {
   const index = fn.locals.findIndex((entry) => entry.name === name);
   return index < 0 ? undefined : { index: index + sig.params.length, type: fn.locals[index]!.type };
 };
 type NullableRef = Extract<ValType, { kind: "ref_null" }>;
-const nil = (type: NullableRef): Instr => ({ op: "ref.null", typeIdx: type.typeIdx });
+const nil = (type: NullableRef): NeutralInstr => ({ op: "object.null", type: type.typeIdx });
 
 interface Transport {
   readonly flat: NullableRef;
   readonly position: NullableRef;
 }
 
-function memoRewrite(ops: Instr[], replace: (op: Instr) => Instr[] | undefined): Instr[] {
-  const cache = new WeakMap<Instr[], Instr[]>();
-  function visit(body: Instr[]): Instr[] {
+function memoRewrite(ops: NeutralInstr[], replace: (op: NeutralInstr) => NeutralInstr[] | undefined): NeutralInstr[] {
+  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function visit(body: NeutralInstr[]): NeutralInstr[] {
     const found = cache.get(body);
     if (found) return found;
-    const next: Instr[] = [];
+    const next: NeutralInstr[] = [];
     cache.set(body, next);
     for (const op of body) next.push(...(replace(op) ?? [rewriteChildren(op, visit)]));
     return next;
@@ -52,9 +53,9 @@ function memoRewrite(ops: Instr[], replace: (op: Instr) => Instr[] | undefined):
 }
 
 /** Count shared instruction arrays per incoming edge, capping at multiple. */
-function uniqueCall(ops: Instr[], matches: (op: Instr) => boolean): boolean {
-  const memo = new WeakMap<Instr[], number>();
-  function count(buf: Instr[]): number {
+function uniqueCall(ops: NeutralInstr[], matches: (op: NeutralInstr) => boolean): boolean {
+  const memo = new WeakMap<NeutralInstr[], number>();
+  function count(buf: NeutralInstr[]): number {
     const known = memo.get(buf);
     if (known !== undefined) return known;
     let hits = 0;
@@ -74,7 +75,7 @@ function uniqueCall(ops: Instr[], matches: (op: Instr) => boolean): boolean {
 
 /** Leave other returns (such as punctuation) without a word proof. The final
  * dispatch return follows the native writes, so the cursor is already visible. */
-function dispatchValues(fn: WasmFunction, sig: FuncTypeDef, { flat, position }: Transport) {
+function dispatchValues(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, { flat, position }: Transport) {
   const input = frameLocal(fn, sig, "flatString");
   const cursor = frameLocal(fn, sig, "cursor");
   const descriptor = frameLocal(fn, sig, "positionDescriptor");
@@ -114,19 +115,19 @@ function dispatchValues(fn: WasmFunction, sig: FuncTypeDef, { flat, position }: 
 
 /** Add one enclosing if without redirecting the native helper's prior miss
  * branches. Internal structured branches retain their old depths. */
-function rebase(buf: Instr[], nesting = 0): Instr[] {
-  return buf.map((op): Instr => {
+function rebase(buf: NeutralInstr[], nesting = 0): NeutralInstr[] {
+  return buf.map((op): NeutralInstr => {
     if ((op.op === "br" || op.op === "br_if") && op.depth >= nesting) return { ...op, depth: op.depth + 1 };
     return rewriteChildren(op, (body) => rebase(body, nesting + 1));
   });
 }
 
 function leafValues(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
   { flat }: Transport,
   slots: NativeReceiverSlots | undefined,
-): WasmFunction | undefined {
+): WasmFunction<NeutralInstr> | undefined {
   const [whole, ...tail] = fn.body;
   if (whole?.op !== "block" || whole.blockType.kind !== "empty") return;
   const input = frameLocal(fn, sig, "inputString"),
@@ -156,9 +157,9 @@ function leafValues(
     const next = original[index + 1];
     return (
       local(op, position.index) &&
-      next?.op === "struct.get" &&
-      next.typeIdx === entryType &&
-      next.fieldIdx === PROP_ENTRY_FIELD.value
+      next?.op === "record.get" &&
+      next.type === entryType &&
+      next.field === PROP_ENTRY_FIELD.value
     );
   });
   const positionSave = original[at - 3],
@@ -168,7 +169,7 @@ function leafValues(
     at < 3 ||
     positionSave?.op !== "local.tee" ||
     positionSave.index !== position.index ||
-    positionNull?.op !== "ref.is_null" ||
+    positionNull?.op !== "object.is_null" ||
     positionMiss?.op !== "br_if" ||
     positionMiss.depth !== 1
   )
@@ -178,7 +179,7 @@ function leafValues(
     return (
       index > guard &&
       local(op, input.index) &&
-      prefix[index + 1]?.op === "ref.as_non_null" &&
+      prefix[index + 1]?.op === "object.non_null" &&
       prefix[index + 2]?.op === "call" &&
       save?.op === "local.set" &&
       save.index === localFlat.index
@@ -189,7 +190,7 @@ function leafValues(
   // is the unchanged source body, after this private helper declines.
   let supported = true;
   walkInstructionDag(original, (op) => {
-    if (op.op === "br_table" || op.op === "try_table" || op.op === "try") supported = false;
+    if (op.op === "br_table" || op.op === "try_table") supported = false;
   });
   if (!supported) return;
   const next = remapReceiverLocals(prefix, (index) => (index >= sig.params.length ? index + 3 : index));
@@ -215,7 +216,7 @@ function leafValues(
           set(remap(position.index)),
           get(forwardedInput),
           tee(remap(localFlat.index)),
-          { op: "struct.get", typeIdx: flat.typeIdx, fieldIdx: NATIVE_STR_FIELD_LEN },
+          { op: "record.get", type: flat.typeIdx, field: NATIVE_STR_FIELD_LEN },
           set(remap(length.index)),
           get(forwardedCursor),
           tee(remap(start.index)),
@@ -259,7 +260,7 @@ interface Anchor {
 /** Carry values only along the previously verified word calls. Existing direct
  * callers get null, and an effectful method resolution clears the proof before
  * the native leaf has any opportunity to use the incoming values. */
-export function forwardAsciiWordValues<M extends PhysicalModuleStorage>(
+export function forwardAsciiWordValues<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   sites: readonly AsciiWordValueSite[] | undefined,
   dispatches: readonly (number | undefined)[],
@@ -271,10 +272,10 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage>(
     const def = table[mod.functions[index]?.typeIdx ?? -1]?.definition;
     return def?.kind === "func" ? def : undefined;
   };
-  const target = (op: Instr) =>
+  const target = (op: NeutralInstr) =>
     op.op === "call" || op.op === "return_call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   const anchors: Anchor[] = [];
-  const dispatchBodies = new Map<number, Instr[]>();
+  const dispatchBodies = new Map<number, NeutralInstr[]>();
   const leaf = sites[0]!.chain.at(-1)!;
   const leafFn = mod.functions[leaf],
     leafSig = signature(leaf);
@@ -301,7 +302,7 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage>(
       branch?.op !== "if"
     )
       continue;
-    const callsWord = (op: Instr) => target(op) === site.chain[0];
+    const callsWord = (op: NeutralInstr) => target(op) === site.chain[0];
     if (!uniqueCall(branch.then, callsWord) || !uniqueCall(caller.body, callsWord)) continue;
     const sig = signature(dispatch);
     const values = sig && (dispatchBodies.get(dispatch) ?? dispatchValues(mod.functions[dispatch]!, sig, transport));
@@ -336,7 +337,7 @@ export function forwardAsciiWordValues<M extends PhysicalModuleStorage>(
   let unsupported = false;
   for (const body of [...mod.functions.map((fn) => fn.body), ...mod.globals.map((g) => g.init)])
     walkInstructionDag(body, (op) => {
-      if (op.op === "ref.func" && entries.has(physicalFunctionIndex(mod, op.funcIdx))) unsupported = true;
+      if (op.op === "function.value" && entries.has(physicalFunctionIndex(mod, op.function))) unsupported = true;
     });
   if (unsupported) return mod;
   for (const [from, to] of links) if (!uniqueCall(mod.functions[from]!.body, (op) => target(op) === to)) return mod;

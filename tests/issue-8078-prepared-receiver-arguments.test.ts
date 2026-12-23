@@ -13,7 +13,6 @@ import { asciiClassTables } from "../src/backend/wasmgc/program/ascii-class-tabl
 import { forwardI32SwitchCalls } from "../src/backend/wasmgc/program/i32-switch-calls.js";
 import { inlineProfiledMethods } from "../src/backend/wasmgc/program/profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { buildAdvanceAsciiPrefixDefinition } from "../src/runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
@@ -21,15 +20,14 @@ import {
 } from "../src/shared/contracts/ascii-token-region.js";
 import { ASCII_WORD_ENTRY_BITMAP, ASCII_WORD_ENTRY_PARAMETERS } from "../src/shared/contracts/ascii-word-entry.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import { emitBinary } from "../src/emit/binary.js";
+import type { FuncTypeDef, ValType, WasmFunction } from "../src/ir/types.js";
 import {
-  createEmptyModule,
-  type FuncTypeDef,
-  type Instr,
-  type ValType,
-  type WasmFunction,
-  type WasmModule,
-} from "../src/ir/types.js";
+  COMPARABLE_OBJECT,
+  type NeutralInstr,
+  type PlainInstr,
+  SMALL_INTEGER,
+} from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 
 const layout: ReceiverArgumentLayout = { receiver: 0, receiverType: 1, field: 1, misses: 1, propMap: 0 };
 const { receiverType, propMap } = layout;
@@ -38,47 +36,47 @@ const bridgeName = "__guarded_method_1_0";
 const i32: ValType = { kind: "i32" };
 const anyref: ValType = { kind: "anyref" };
 const view: ValType = { kind: "ref_null", typeIdx: propMap };
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const globalGet = (index: number): Instr => ({ op: "global.get", index });
-const num = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const make = (typeIdx: number): Instr => ({ op: "struct.new", typeIdx });
-const readView: Instr = { op: "struct.get", typeIdx: receiverType, fieldIdx: layout.field };
-const vector = (n: number): Instr[] => [num(n), { op: "array.new_fixed", typeIdx: propMap, length: 1 }];
-const receiver = (n: number): Instr[] => [num(9), ...vector(n), make(receiverType)];
-const increment = (index: number): Instr[] => [
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const globalGet = (index: number): PlainInstr => ({ op: "global.get", index });
+const num = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const make = (typeIdx: number): NeutralInstr => ({ op: "record.new", type: typeIdx });
+const readView: NeutralInstr = { op: "record.get", type: receiverType, field: layout.field };
+const vector = (n: number): NeutralInstr[] => [num(n), { op: "sequence.new_fixed", type: propMap, length: 1 }];
+const receiver = (n: number): NeutralInstr[] => [num(9), ...vector(n), make(receiverType)];
+const increment = (index: number): NeutralInstr[] => [
   globalGet(index),
   num(1),
   { op: "i32.add" },
   { op: "global.set", index },
 ];
 
-function fn(name: string, typeIdx: number, body: Instr[], types: ValType[] = []): WasmFunction {
+function fn(name: string, typeIdx: number, body: NeutralInstr[], types: ValType[] = []): WasmFunction<NeutralInstr> {
   return { name, typeIdx, body, exported: false, locals: types.map((type, i) => ({ name: "l" + i, type })) };
 }
 
 // The array reference is permanent; its contents can change while an argument runs.
-function init(miss: Instr[] = [globalGet(layout.misses)]): Instr[] {
+function init(miss: NeutralInstr[] = [globalGet(layout.misses)]): NeutralInstr[] {
   return [
     get(1),
     call(layout.receiver),
     set(2),
     get(2),
-    { op: "ref.test", typeIdx: receiverType },
+    { op: "object.is", type: receiverType },
     {
       op: "if",
       blockType: { kind: "val", type: view },
-      then: [get(2), { op: "ref.cast", typeIdx: receiverType }, readView],
+      then: [get(2), { op: "object.as", type: receiverType }, readView],
       else: miss,
     },
     set(3),
   ];
 }
 
-const read: Instr[] = [get(3), num(0), { op: "array.get", typeIdx: propMap }];
+const read: NeutralInstr[] = [get(3), num(0), { op: "sequence.get", type: propMap }];
 const direct = [get(2), get(0)];
-const conditional: Instr = {
+const conditional: NeutralInstr = {
   op: "if",
   blockType: { kind: "val", type: anyref },
   then: [get(0)],
@@ -90,8 +88,8 @@ const valueBlock = { kind: "val", type: i32 } as const;
 const aliasBody = [...aliasArgs, call(2)];
 interface Probe {
   name: string;
-  args: Instr[];
-  object?: Instr[];
+  args: NeutralInstr[];
+  object?: NeutralInstr[];
   result: number | "trap";
   entries: number;
   forwards: number;
@@ -148,7 +146,14 @@ const probes: Probe[] = [
     forwards: 0,
   },
   { name: "missingLayout", object: [num(6), make(tagType)], args: direct, result: 51, entries: 1, forwards: 1 },
-  { name: "nullReceiver", object: [{ op: "ref.null.eq" }], args: direct, result: 51, entries: 1, forwards: 1 },
+  {
+    name: "nullReceiver",
+    object: [{ op: "object.null", type: COMPARABLE_OBJECT }],
+    args: direct,
+    result: 51,
+    entries: 1,
+    forwards: 1,
+  },
   { name: "mutatedDuringArgument", args: [get(2), get(2), call(3)], result: 77, entries: 1, forwards: 1, effects: 1 },
   { name: "reentrantMutation", args: [get(2), get(2), call(4)], result: 77, entries: 2, forwards: 1, effects: 1 },
   { name: "abruptArgument", args: [get(2), get(2), call(5)], result: "trap", entries: 0, forwards: 0, effects: 1 },
@@ -189,14 +194,14 @@ const probes: Probe[] = [
   { name: "conditional", args: [get(2), num(1), conditional], result: 12, entries: 1, forwards: 1 },
   {
     name: "boxedArgument",
-    args: [get(2), num(17), { op: "ref.i31" }, { op: "ref.is_null" }, { op: "i32.eqz" }, conditional],
+    args: [get(2), num(17), { op: "integer.box" }, { op: "object.is_null" }, { op: "i32.eqz" }, conditional],
     result: 12,
     entries: 1,
     forwards: 1,
   },
   {
     name: "boxedReceiver",
-    args: [num(17), { op: "ref.i31" }, get(0)],
+    args: [num(17), { op: "integer.box" }, get(0)],
     result: 51,
     entries: 1,
     forwards: 0,
@@ -211,7 +216,7 @@ const probes: Probe[] = [
 ];
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const slot = { name: "resolved", type: view, mutable: false };
   const tag = { name: "method", type: i32, mutable: false };
   const identity: FuncTypeDef = { kind: "func", params: [anyref], results: [anyref] };
@@ -240,18 +245,18 @@ function fixture() {
     mod.globals.push({ name, type: i32, mutable: true, init: [num(0)] });
     mod.exports.push({ name, desc: { kind: "global", index } });
   }
-  const miss: Instr[] = [globalGet(layout.misses)];
+  const miss: NeutralInstr[] = [globalGet(layout.misses)];
   const locals = [anyref, view, i32];
   const normalizer = fn("__closure_receiver", 3, [get(0)]);
   const leaf = fn("leaf", 4, [...init(miss), ...read, set(4), get(4)], locals);
-  const hit: Instr[] = [
+  const hit: NeutralInstr[] = [
     get(1),
-    { op: "ref.test", typeIdx: tagType },
+    { op: "object.is", type: tagType },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
     get(1),
-    { op: "ref.cast", typeIdx: tagType },
-    { op: "struct.get", typeIdx: tagType, fieldIdx: 0 },
+    { op: "object.as", type: tagType },
+    { op: "record.get", type: tagType, field: 0 },
     num(1),
     { op: "i32.ne" },
     { op: "br_if", depth: 0 },
@@ -268,11 +273,11 @@ function fixture() {
     fn("mutate", 3, [
       ...increment(2),
       get(0),
-      { op: "ref.cast", typeIdx: receiverType },
+      { op: "object.as", type: receiverType },
       readView,
       num(0),
       num(77),
-      { op: "array.set", typeIdx: propMap },
+      { op: "sequence.set", type: propMap },
       num(1),
       make(tagType),
     ]),
@@ -291,7 +296,7 @@ function fixture() {
   );
   for (const { name, args, object, complete } of probes) {
     const idx = mod.functions.length;
-    const body: Instr[] = [...init(), ...read, { op: "drop" }, ...args];
+    const body: NeutralInstr[] = [...init(), ...read, { op: "drop" }, ...args];
     if (!complete) body.push(call(2));
     mod.functions.push(
       fn("source" + idx, 4, body, [...locals, anyref]),
@@ -359,8 +364,8 @@ const reject: [string, (subject: Fixture) => void][] = [
   ],
 ];
 
-function compile(mod: WasmModule): WebAssembly.Module {
-  const wasm = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+function compile(mod: NeutralModule): WebAssembly.Module {
+  const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
   expect(WebAssembly.Module.imports(wasm)).toHaveLength(0);
   return wasm;
 }
@@ -428,7 +433,7 @@ function withClosureAdapter() {
       results: [i32],
     }) - 1;
   const adapter = mod.functions.push(fn("leaf__value", typeIdx, [get(1), get(2), call(1), { op: "return" }])) - 1;
-  hit.splice(10, 3, get(1), { op: "ref.cast", typeIdx: tagType }, get(1), get(0), call(adapter));
+  hit.splice(10, 3, get(1), { op: "object.as", type: tagType }, get(1), get(0), call(adapter));
   return { ...subject, adapter };
 }
 
@@ -445,7 +450,7 @@ it("forwards the same view through a guarded closure-value adapter after argumen
   const block = guarded?.body[0];
   expect(block?.op === "block" && block.body.slice(10)).toEqual([
     get(1),
-    { op: "ref.cast", typeIdx: tagType },
+    { op: "object.as", type: tagType },
     get(1),
     get(0),
     get(2),
@@ -490,7 +495,7 @@ it.each(reject)("leaves the module intact for %s", (_, change) => {
 it("rewrites a deeply nested shared body without flattening its branches", () => {
   const { mod, leaf } = fixture();
   const arm = leaf.body.slice(7);
-  let body: Instr[] = [num(1), { op: "if", blockType: { kind: "val", type: i32 }, then: arm, else: arm }];
+  let body: NeutralInstr[] = [num(1), { op: "if", blockType: { kind: "val", type: i32 }, then: arm, else: arm }];
   const depth = 8192;
   for (let i = 0; i < depth; i++) body = [{ op: "block", blockType: { kind: "val", type: i32 }, body }];
   leaf.body = [...leaf.body.slice(0, 7), ...body];
@@ -507,18 +512,18 @@ it("rewrites a deeply nested shared body without flattening its branches", () =>
   const op = nested?.[1];
   if (op?.op !== "if") throw new Error("Missing shared conditional");
   expect(op.then).toBe(op.else);
-  expect(op.then).toEqual([get(2), num(0), { op: "array.get", typeIdx: propMap }, set(5), get(5)]);
+  expect(op.then).toEqual([get(2), num(0), { op: "sequence.get", type: propMap }, set(5), get(5)]);
 });
 
 it("outlines only a parameter-fed native early return with a default-null miss local", () => {
   const sig: FuncTypeDef = { kind: "func", params: [anyref], results: [anyref] };
-  const branch: Instr = {
+  const branch: NeutralInstr = {
     op: "if",
     blockType: { kind: "empty" },
     then: [get(1), { op: "return" }],
   };
   const tail = [...Array.from({ length: 12 }, () => [num(1), { op: "drop" } as const]).flat(), get(1)];
-  const head: Instr[] = [get(0), call(0), set(1), get(1), { op: "ref.is_null" }, { op: "i32.eqz" }, branch];
+  const head: NeutralInstr[] = [get(0), call(0), set(1), get(1), { op: "object.is_null" }, { op: "i32.eqz" }, branch];
   const subject = fn("scanner", 0, [...head, ...tail], [anyref]);
   expect(nullableSuccessPrefix(subject, sig, 1)).toEqual({ head, tail, saved: 1 });
   for (const [index, replacement] of [
@@ -530,13 +535,13 @@ it("outlines only a parameter-fed native early return with a default-null miss l
     [6, { ...branch, then: [get(0), { op: "return" }] }],
   ] as const) {
     const body = [...subject.body];
-    body[index] = replacement as Instr;
+    body[index] = replacement as NeutralInstr;
     expect(nullableSuccessPrefix({ ...subject, body }, sig, 1)).toBeUndefined();
   }
 });
 
 it("proves cursor literals through both direct entry points, excluding changed or escaping parameters", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "func", params: [anyref, anyref, anyref, i32], results: [] },
     { kind: "func", params: [anyref, anyref, anyref, i32, view], results: [] },
@@ -550,9 +555,9 @@ it("proves cursor literals through both direct entry points, excluding changed o
   const bitmap = num(-2147483648);
   const incoming = [get(0), globalGet(0), globalGet(1), bitmap];
   mod.functions.push(
-    fn("cursor", 0, [get(0), get(1), get(2), get(3), { op: "ref.null", typeIdx: propMap }, call(1)]),
+    fn("cursor", 0, [get(0), get(1), get(2), get(3), { op: "object.null", type: propMap }, call(1)]),
     fn("cursor__views", 1, [get(2), set(2)]),
-    fn("useProjected", 0, [...incoming, { op: "ref.null", typeIdx: propMap }, call(1)]),
+    fn("useProjected", 0, [...incoming, { op: "object.null", type: propMap }, call(1)]),
     fn("useOriginal", 0, [...incoming, { op: "return_call", funcIdx: 0 }]),
   );
   const pairs = new Map([[0, 1]]);
@@ -591,7 +596,7 @@ it("proves cursor literals through both direct entry points, excluding changed o
   mod.declaredFuncRefs.push(0);
   expect(prove().size).toBe(0);
   mod.declaredFuncRefs.pop();
-  mod.functions[2]!.body.unshift({ op: "ref.func", funcIdx: 1 }, { op: "drop" });
+  mod.functions[2]!.body.unshift({ op: "function.value", function: 1 }, { op: "drop" });
   expect(prove().size).toBe(0);
 });
 
@@ -615,7 +620,7 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
     charCodeAtKey: [globalGet(12)],
     flatten: 13,
   };
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const specialize = asciiClassTables(mod);
   const modes = [
     {
@@ -673,15 +678,15 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
     expect(optimized).not.toBe(original);
     let loadCount = 0;
     walkInstructionDag(optimized.body, (op) => {
-      if (op.op === "array.get_u" && op.typeIdx === 0) loadCount++;
+      if (op.op === "sequence.get_unsigned" && op.type === 0) loadCount++;
     });
     expect(loadCount).toBe(reads);
     if (mode.kind === "word-entry") {
-      const pairs: Instr[][] = [];
+      const pairs: NeutralInstr[][] = [];
       walkInstructionDag(optimized.body, (op) => {
         if (
           op.op === "loop" &&
-          op.body.filter((instr) => instr.op === "array.get_u" && instr.typeIdx === 9).length === 2
+          op.body.filter((instr) => instr.op === "sequence.get_unsigned" && instr.type === 9).length === 2
         )
           pairs.push(op.body);
       });
@@ -691,7 +696,7 @@ it("emits and reuses a compact class table only for a complete scanner bitmap pr
     }
     const bytes = Array.from({ length: 128 }, () => num(0));
     for (const [character, value] of Object.entries(expected)) bytes[Number(character)] = num(value);
-    expect(mod.globals[typeIdx]?.init).toEqual([...bytes, { op: "array.new_fixed", typeIdx: 0, length: 128 }]);
+    expect(mod.globals[typeIdx]?.init).toEqual([...bytes, { op: "sequence.new_fixed", type: 0, length: 128 }]);
     specialize(original, arity, modeName, constants);
     expect(mod.globals).toHaveLength(typeIdx + 1);
   }
@@ -715,8 +720,8 @@ it("forwards the live view only to a profiled call with the same evaluated recei
   const projected = mod.functions[written]!;
   const alias = signature.params.length + 2;
   projected.locals = [{ name: "evaluated", type: anyref }];
-  const same: Instr[] = [get(alias), call(3), { op: "drop" }, get(0), get(alias), call(target)];
-  const other: Instr[] = [get(alias), call(getter), set(alias), get(0), get(alias), call(target)];
+  const same: NeutralInstr[] = [get(alias), call(3), { op: "drop" }, get(0), get(alias), call(target)];
+  const other: NeutralInstr[] = [get(alias), call(getter), set(alias), get(0), get(alias), call(target)];
   // Distinct local slots model independently prepared conditional arms.
   projected.locals.push({ name: "fromGetter", type: anyref });
   const copied = alias;
@@ -731,7 +736,7 @@ it("forwards the live view only to a profiled call with the same evaluated recei
         make(tagType),
         ...receiver(12),
         globalGet(layout.misses),
-        { op: "ref.null.eq" },
+        { op: "object.null", type: COMPARABLE_OBJECT },
         num(1),
         call(written),
       ]),
@@ -743,7 +748,7 @@ it("forwards the live view only to a profiled call with the same evaluated recei
         make(tagType),
         ...receiver(12),
         globalGet(layout.misses),
-        { op: "ref.null.eq" },
+        { op: "object.null", type: COMPARABLE_OBJECT },
         num(0),
         call(written),
       ]),
@@ -757,7 +762,7 @@ it("forwards the live view only to a profiled call with the same evaluated recei
     const body = mod.functions[index]!.body;
     const temp = mod.functions[index]!;
     temp.locals.push({ name: "owner", type: anyref });
-    body.splice(6, 1, { op: "local.tee", index: 0 }, get(0), { op: "ref.cast", typeIdx: receiverType }, readView);
+    body.splice(6, 1, { op: "local.tee", index: 0 }, get(0), { op: "object.as", type: receiverType }, readView);
   }
   const baseline = compile(structuredClone(mod));
   const forwarding = moved.profiledCalls(new Map([[caller, written]]));
@@ -785,10 +790,10 @@ it("forwards the live view only to a profiled call with the same evaluated recei
 });
 
 it("shares an i32 switch body across guarded scalar hits and ordinary calls", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const f64: ValType = { kind: "f64" };
   const empty = { kind: "empty" } as const;
-  const guard = (body: Instr[]): Instr => ({ op: "block", blockType: empty, body });
+  const guard = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
   mod.types.push(
     { kind: "struct", fields: [{ name: "method", type: i32, mutable: false }] },
     { kind: "func", params: [anyref], results: [i32, f64] },
@@ -801,18 +806,18 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
     mod.globals.push({ name, type: i32, mutable: true, init: [num(0)] });
     mod.exports.push({ name, desc: { kind: "global", index } });
   }
-  const i31Value: Instr[] = [{ op: "ref.cast", typeIdx: I31_HEAP_TYPE }, { op: "i31.get_s" }];
-  const project: Instr[] = [
+  const i31Value: NeutralInstr[] = [{ op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }];
+  const project: NeutralInstr[] = [
     ...increment(0),
     get(0),
-    { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+    { op: "object.is", type: SMALL_INTEGER },
     { op: "if", blockType: empty, then: [num(1), get(0), ...i31Value, { op: "f64.convert_i32_s" }, { op: "return" }] },
     num(1),
     get(0),
-    { op: "ref.cast", typeIdx: 5 },
-    { op: "struct.get", typeIdx: 5, fieldIdx: 0 },
+    { op: "object.as", type: 5 },
+    { op: "record.get", type: 5, field: 0 },
   ];
-  const selector: Instr[] = [
+  const selector: NeutralInstr[] = [
     get(1),
     set(4),
     num(-3),
@@ -842,7 +847,7 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
     get(5),
     set(9),
   ];
-  const table: Instr[] = [
+  const table: NeutralInstr[] = [
     get(9),
     num(-2),
     { op: "i32.sub" },
@@ -853,27 +858,27 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
   for (const answer of [[num(12)], [num(13)], [get(1), ...i31Value], [num(15)]]) {
     cases = guard([cases, ...answer, { op: "return" }]);
   }
-  const carrier = [{ op: "ref.null.eq" } as const];
+  const carrier = [{ op: "object.null", type: COMPARABLE_OBJECT } as const];
   const hit = guard([
     get(1),
-    { op: "ref.test", typeIdx: 0 },
+    { op: "object.is", type: 0 },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
     get(1),
-    { op: "ref.cast", typeIdx: 0 },
-    { op: "struct.get", typeIdx: 0, fieldIdx: 0 },
+    { op: "object.as", type: 0 },
+    { op: "record.get", type: 0, field: 0 },
     num(29),
     { op: "i32.ne" },
     { op: "br_if", depth: 0 },
     get(1),
-    { op: "ref.cast", typeIdx: 0 },
+    { op: "object.as", type: 0 },
     get(2),
     get(0),
     get(3),
     call(1),
     { op: "return" },
   ]);
-  const boxed: Instr[] = [...carrier, get(1), make(0), get(0), { op: "ref.i31" }, get(2), call(2)];
+  const boxed: NeutralInstr[] = [...carrier, get(1), make(0), get(0), { op: "integer.box" }, get(2), call(2)];
   mod.functions.push(
     fn("project", 1, project),
     fn("switch", 2, [...selector, cases, num(99)], [anyref, i32, f64, f64, i32, i32]),
@@ -916,9 +921,9 @@ it("shares an i32 switch body across guarded scalar hits and ordinary calls", ()
 });
 
 it("uses the trained method body without changing the existing guard or its argument evaluation", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const empty = { kind: "empty" } as const;
-  const nil: Instr = { op: "ref.null.eq" };
+  const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   mod.types.push(
     { kind: "struct", fields: [{ name: "method", type: i32, mutable: false }] },
     { kind: "func", params: [anyref, anyref, anyref], results: [i32] },
@@ -928,7 +933,7 @@ it("uses the trained method body without changing the existing guard or its argu
     mod.globals.push({ name, type: i32, mutable: true, init: [num(0)] });
     mod.exports.push({ name, desc: { kind: "global", index } });
   }
-  const method: Instr[] = [
+  const method: NeutralInstr[] = [
     ...increment(1),
     get(3),
     num(1),
@@ -940,17 +945,17 @@ it("uses the trained method body without changing the existing guard or its argu
     { op: "if", blockType: empty, then: [num(5), { op: "return" }] },
     num(6),
   ];
-  const checked: Instr = {
+  const checked: NeutralInstr = {
     op: "block",
     blockType: empty,
     body: [
       get(1),
-      { op: "ref.test", typeIdx: 0 },
+      { op: "object.is", type: 0 },
       { op: "i32.eqz" },
       { op: "br_if", depth: 0 },
       get(1),
-      { op: "ref.cast", typeIdx: 0 },
-      { op: "struct.get", typeIdx: 0, fieldIdx: 0 },
+      { op: "object.as", type: 0 },
+      { op: "record.get", type: 0, field: 0 },
       num(1),
       { op: "i32.ne" },
       { op: "br_if", depth: 0 },
@@ -961,7 +966,7 @@ it("uses the trained method body without changing the existing guard or its argu
       { op: "return" },
     ],
   };
-  const site: Instr = {
+  const site: NeutralInstr = {
     op: "call",
     funcIdx: 2,
     prototypeMethod: "method",
@@ -1018,7 +1023,7 @@ it("uses the trained method body without changing the existing guard or its argu
     ["callee", { hits: 800, inline: { irCost: 16, arity: 1, escapingParameters: 0, reusableEdgeDescriptors: 0 } }],
   ]);
   const heat = new Map([["caller", new Map([[17, rows]])]]);
-  const verified = new WeakMap<Instr, InlinedGuardSite>();
+  const verified = new WeakMap<NeutralInstr, InlinedGuardSite>();
   const small = inlineGuardedMethods(mod, direct, verified);
   const large = inlineProfiledMethods(mod, direct, heat);
   const combined = inlineProfiledMethods(small, direct, heat, verified);
@@ -1029,7 +1034,7 @@ it("uses the trained method body without changing the existing guard or its argu
   expect(inlineProfiledMethods(small, direct, readPairOnly, verified)).toBe(small);
   expect(large.functions[3]!.locals.length).toBeGreaterThan(mod.functions[3]!.locals.length);
   expect(combined.functions[3]!.locals.length).toBeGreaterThan(small.functions[3]!.locals.length);
-  function callsIn(module: WasmModule) {
+  function callsIn(module: NeutralModule) {
     const calls: number[] = [];
     walkInstructionDag(module.functions[3]!.body, (op) => {
       if (op.op === "call") calls.push(op.funcIdx);
@@ -1056,7 +1061,8 @@ it("uses the trained method body without changing the existing guard or its argu
   rows.get("callee")!.inline.arity = 1;
 
   const helper =
-    mod.functions.push(fn("largeOnce", 2, [...Array.from({ length: 90 }, (): Instr => ({ op: "nop" })), get(0)])) - 1;
+    mod.functions.push(fn("largeOnce", 2, [...Array.from({ length: 90 }, (): PlainInstr => ({ op: "nop" })), get(0)])) -
+    1;
   mod.functions[1]!.body = [...method.slice(0, -1), num(6), call(helper)];
   expect(inlineProfiledMethods(mod, direct, heat)).toBe(mod);
   // A second static use already removes Binaryen's single-use opportunity.
@@ -1065,17 +1071,17 @@ it("uses the trained method body without changing the existing guard or its argu
 });
 
 it("spends the typed-edge budget only on authenticated hot direct calls and resets re-entered locals", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [i32], results: [i32] });
   mod.globals.push({ name: "arguments", type: i32, mutable: true, init: [num(0)] });
-  const plain: Extract<Instr, { op: "call" }> = { op: "call", funcIdx: 0 };
-  const repeated: Extract<Instr, { op: "call" }> = { op: "call", funcIdx: 0 };
+  const plain: Extract<NeutralInstr, { op: "call" }> = { op: "call", funcIdx: 0 };
+  const repeated: Extract<NeutralInstr, { op: "call" }> = { op: "call", funcIdx: 0 };
   mod.functions.push(
     fn(
       "typedTarget",
       0,
       [
-        ...Array.from({ length: 1320 }, (): Instr => ({ op: "nop" })),
+        ...Array.from({ length: 1320 }, (): PlainInstr => ({ op: "nop" })),
         get(1),
         get(0),
         set(1),
@@ -1158,7 +1164,7 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
     arity: 1,
     profile: { unitId: "source", value },
   });
-  const proof = new WeakMap<Instr, InlinedGuardSite>([
+  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
     [plain, row(1)],
     [repeated, row(2)],
   ]);
@@ -1190,9 +1196,9 @@ it("spends the typed-edge budget only on authenticated hot direct calls and rese
 });
 
 it("composes only one selected typed child into a guarded hit and propagates loop resets", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const empty = { kind: "empty" } as const;
-  const nil: Instr = { op: "ref.null.eq" };
+  const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
   const [dispatch, outer, wrapper, oneShot, inner, leaf, repeated] = [0, 1, 2, 3, 4, 5, 6];
   mod.types.push(
     { kind: "struct", fields: [{ name: "method", type: i32, mutable: false }] },
@@ -1200,17 +1206,17 @@ it("composes only one selected typed child into a guarded hit and propagates loo
     { kind: "func", params: [i32], results: [i32] },
   );
   mod.globals.push({ name: "effects", type: i32, mutable: true, init: [num(0)] });
-  const guard: Instr = {
+  const guard: NeutralInstr = {
     op: "block",
     blockType: empty,
     body: [
       get(1),
-      { op: "ref.test", typeIdx: 0 },
+      { op: "object.is", type: 0 },
       { op: "i32.eqz" },
       { op: "br_if", depth: 0 },
       get(1),
-      { op: "ref.cast", typeIdx: 0 },
-      { op: "struct.get", typeIdx: 0, fieldIdx: 0 },
+      { op: "object.as", type: 0 },
+      { op: "record.get", type: 0, field: 0 },
       num(outer),
       { op: "i32.ne" },
       { op: "br_if", depth: 0 },
@@ -1221,14 +1227,14 @@ it("composes only one selected typed child into a guarded hit and propagates loo
       { op: "return" },
     ],
   };
-  const guarded = (value: number): Instr => ({
+  const guarded = (value: number): PlainInstr => ({
     op: "call",
     funcIdx: wrapper,
     prototypeMethod: "method",
     callTargetProfile: { unitId: "sites", value },
   });
-  const innerCall: Instr = { op: "call", funcIdx: inner };
-  const leafCall: Instr = { op: "call", funcIdx: leaf };
+  const innerCall: NeutralInstr = { op: "call", funcIdx: inner };
+  const leafCall: NeutralInstr = { op: "call", funcIdx: leaf };
   const operands = [nil, get(0), make(0), nil];
   mod.functions.push(
     fn("dispatch", 1, [num(-7)]),
@@ -1284,7 +1290,7 @@ it("composes only one selected typed child into a guarded hit and propagates loo
     { name: "repeated", desc: { kind: "func", index: repeated } },
     { name: "effects", desc: { kind: "global", index: 0 } },
   );
-  const proof = new WeakMap<Instr, InlinedGuardSite>([
+  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
     [innerCall, { source: inner, typedEntry: inner, arity: 1, profile: { unitId: "sites", value: 2 } }],
     [leafCall, { source: leaf, typedEntry: leaf, arity: 1, profile: { unitId: "sites", value: 3 } }],
   ]);
@@ -1326,12 +1332,12 @@ it("composes only one selected typed child into a guarded hit and propagates loo
 });
 
 it("retains private helper inlining opportunities without copying cold or external callees", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const [untyped, method, adapter, child, grandchild, cold, dead, main] = [0, 1, 2, 3, 4, 5, 6, 7];
   mod.types.push({ kind: "func", params: [i32], results: [i32] }, { kind: "func", params: [i32], results: [i32, i32] });
   mod.globals.push({ name: "effects", type: i32, mutable: true, init: [num(0)] });
-  const pad = (size: number) => Array.from({ length: size }, (): Instr => ({ op: "nop" }));
-  const site: Instr = { op: "call", funcIdx: method };
+  const pad = (size: number) => Array.from({ length: size }, (): PlainInstr => ({ op: "nop" }));
+  const site: NeutralInstr = { op: "call", funcIdx: method };
   mod.functions.push(
     fn("source", 0, [get(0)]),
     fn("method", 0, [get(0), call(adapter), { op: "i32.add" }, call(cold)]),
@@ -1374,10 +1380,10 @@ it("retains private helper inlining opportunities without copying cold or extern
       ]),
     ],
   ]);
-  const proof = new WeakMap<Instr, InlinedGuardSite>([
+  const proof = new WeakMap<NeutralInstr, InlinedGuardSite>([
     [site, { source: untyped, typedEntry: method, arity: 1, profile: { unitId: "main", value: 3 } }],
   ]);
-  const calls = (fn: WasmFunction) => {
+  const calls = (fn: WasmFunction<NeutralInstr>) => {
     const result: number[] = [];
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "call") result.push(op.funcIdx);
@@ -1497,7 +1503,12 @@ it("proves constructed entry pairs and rejects a live unknown caller or exposed 
   const wrapper = [...moved.direct.keys()][0]!;
   expect(moved.receiverPairs(mod).get(entry)).toEqual({ receiver: 1, view: 2 });
   expect(moved.receiverPairs(mod).get(wrapper)).toEqual({ receiver: 0, view: 2 });
-  const body: Instr[] = [{ op: "ref.null.eq" }, ...receiver(12), globalGet(0), call(entry)];
+  const body: NeutralInstr[] = [
+    { op: "object.null", type: COMPARABLE_OBJECT },
+    ...receiver(12),
+    globalGet(0),
+    call(entry),
+  ];
   const unknown = mod.functions.push(fn("unproved", 5, body)) - 1;
   expect(moved.receiverPairs(mod).has(entry)).toBe(true);
   mod.exports.push({ name: "unproved", desc: { kind: "func", index: unknown } });

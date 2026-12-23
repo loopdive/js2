@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { remapReceiverLocals } from "./receiver-arguments.js";
 
-export function escaped(arm: Instr[]): boolean {
-  const depths = new Map<Instr[], number>([[arm, 0]]);
+export function escaped(arm: NeutralInstr[]): boolean {
+  const depths = new Map<NeutralInstr[], number>([[arm, 0]]);
   const pending = [arm];
   while (pending.length) {
     const ops = pending.pop()!;
@@ -26,8 +26,7 @@ export function escaped(arm: Instr[]): boolean {
           break;
         case "return":
         case "return_call":
-        case "return_call_ref":
-        case "try":
+        case "function.tail_call":
         case "try_table":
         case "rethrow":
           return true;
@@ -45,7 +44,7 @@ export function escaped(arm: Instr[]): boolean {
 
 // A nested write cannot initialize a sibling or enclosing continuation here.
 // A straight-line write kills the incoming value on every following path.
-function readsIncoming(body: Instr[], local: number): boolean {
+function readsIncoming(body: NeutralInstr[], local: number): boolean {
   const pending = new Set([body]);
   for (const ops of pending) {
     for (const op of ops) {
@@ -59,7 +58,7 @@ function readsIncoming(body: Instr[], local: number): boolean {
   return false;
 }
 
-export function accesses(body: Instr[]) {
+export function accesses(body: NeutralInstr[]) {
   const used = new Set<number>();
   const written = new Set<number>();
   let size = 0;
@@ -74,7 +73,7 @@ export function accesses(body: Instr[]) {
 
 /** Move only the miss arm of the authenticated cursor operation. The hit and
  * the common suffix retain their original operand stack and evaluation order. */
-export function outlineCursorSliceMisses<M extends PhysicalModuleStorage>(
+export function outlineCursorSliceMisses<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   probe: number | undefined,
   projected?: number,
@@ -96,7 +95,7 @@ export function outlineCursorSliceMisses<M extends PhysicalModuleStorage>(
         save?.op === "local.set" &&
         read?.op === "local.get" &&
         save.index === read.index &&
-        check?.op === "ref.is_null" &&
+        check?.op === "object.is_null" &&
         branch?.op === "if" &&
         branch.blockType.kind === "val" &&
         branch.else?.length === 1 &&
@@ -153,10 +152,10 @@ export function outlineCursorSliceMisses<M extends PhysicalModuleStorage>(
  * that keep live stack operands across the new function boundary. Structured
  * operands with no block parameters can use only their own stack. */
 function emptyStack(
-  ops: readonly Instr[],
+  ops: readonly NeutralInstr[],
   end: number,
   signature: (index: number) => FuncTypeDef | undefined,
-  target: (op: Extract<Instr, { op: "call" }>) => number,
+  target: (op: Extract<NeutralInstr, { op: "call" }>) => number,
 ): boolean {
   let depth = 0;
   for (let i = 0; i < end; i++) {
@@ -168,8 +167,7 @@ function emptyStack(
       case "global.get":
       case "i32.const":
       case "f64.const":
-      case "ref.null":
-      case "ref.null.eq":
+      case "object.null":
         push = 1;
         break;
       case "local.set":
@@ -177,17 +175,17 @@ function emptyStack(
         pop = 1;
         break;
       case "local.tee":
-      case "ref.is_null":
-      case "ref.cast":
-      case "ref.as_non_null":
-      case "ref.test":
-      case "struct.get":
+      case "object.is_null":
+      case "object.as":
+      case "object.non_null":
+      case "object.is":
+      case "record.get":
       case "i32.eqz":
         pop = push = 1;
         break;
       case "i32.ge_s":
-      case "array.get":
-      case "ref.eq":
+      case "sequence.get":
+      case "object.same":
         pop = 2;
         push = 1;
         break;
@@ -216,7 +214,7 @@ function emptyStack(
 /** A dispatch miss continues after the evaluated receiver, context and
  * dispatch. The suffix stays at function depth and keeps its result and
  * exception control flow, with the original live locals as private inputs. */
-export function outlineScannerDispatchMisses<M extends PhysicalModuleStorage>(
+export function outlineScannerDispatchMisses<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   dispatches: readonly (number | undefined)[],
 ): M {
@@ -226,7 +224,7 @@ export function outlineScannerDispatchMisses<M extends PhysicalModuleStorage>(
     const sig = entries[mod.functions[index]?.typeIdx ?? -1]?.definition;
     return sig?.kind === "func" ? sig : undefined;
   };
-  const target = (op: Extract<Instr, { op: "call" }>) => physicalFunctionIndex(mod, op.funcIdx);
+  const target = (op: Extract<NeutralInstr, { op: "call" }>) => physicalFunctionIndex(mod, op.funcIdx);
   const types = [...mod.types];
   const functions = [...mod.functions];
   for (const [index, fn] of mod.functions.entries()) {
@@ -286,10 +284,10 @@ export function outlineScannerDispatchMisses<M extends PhysicalModuleStorage>(
 /** Outline the original continuation of a guarded statement region only when
  * this method is about to be copied. An empty outer block and empty guard
  * establish the stack boundary without moving the success exit or its tests. */
-export function outlineInlinedGuardMisses<M extends PhysicalModuleStorage>(
+export function outlineInlinedGuardMisses<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   selected: ReadonlySet<number>,
-  retain: (owner: number, op: Instr) => boolean,
+  retain: (owner: number, op: NeutralInstr) => boolean,
 ): M {
   if (!selected.size || mod.imports.length) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;

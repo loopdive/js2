@@ -6,10 +6,10 @@ import {
   localSet as set,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -20,7 +20,7 @@ import { MIN_TYPED_HITS, type preparedGuardedCallHeat } from "./call-target-prof
 import { boundDescriptorRead, boundRead, literalCodeUnits } from "./receiver-written-values.js";
 import { receiverViewLength, receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-type Call = (op: Instr | undefined, fn: number) => boolean;
+type Call = (op: NeutralInstr | undefined, fn: number) => boolean;
 type Bridges = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
 type Read = NonNullable<ReturnType<typeof boundDescriptorRead>>;
 type Guard = {
@@ -36,12 +36,12 @@ type Guard = {
   boxed: boolean;
 };
 type Site = {
-  ops: Instr[];
+  ops: NeutralInstr[];
   start: number;
   end: number;
   method: NonNullable<ReturnType<typeof boundRead>>;
   methodSave: number;
-  owner: Extract<Instr, { op: "global.get" }>;
+  owner: Extract<NeutralInstr, { op: "global.get" }>;
   ownerSave: number;
   arg: Read;
   guard: Guard;
@@ -55,17 +55,21 @@ const val = (type: ValType) => ({ kind: "val" as const, type });
 // the subject is an object, equality with any other eq value is identity.
 // Non-null ref.test excludes both unresolved descriptors and JS null.
 // Nullable casts just refine the Wasm stack and vanish under eqref projection.
-const eqCarrier: Instr = { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE };
-const miss: Instr = { op: "br_if", depth: 0 };
-const zero: Instr = { op: "i32.eqz" };
-const isGet = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const ret: Instr = { op: "return" };
+const eqCarrier: NeutralInstr = { op: "object.as", type: COMPARABLE_OBJECT, nullable: true };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const zero: NeutralInstr = { op: "i32.eqz" };
+const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const ret: NeutralInstr = { op: "return" };
 
-function checkMethod(method: number, guard: Guard): Instr[] {
+function checkMethod(method: number, guard: Guard): NeutralInstr[] {
   return [
     get(method),
     test(guard.tagType),
@@ -84,17 +88,23 @@ function checkMethod(method: number, guard: Guard): Instr[] {
   ];
 }
 
-function checkView(slots: NativeReceiverSlots, view: Instr, last: number): Instr[] {
-  return [view, { op: "ref.is_null" }, miss, view, ...receiverViewLength(slots), n(last), { op: "i32.le_u" }, miss];
+function checkView(slots: NativeReceiverSlots, view: NeutralInstr, last: number): NeutralInstr[] {
+  return [view, { op: "object.is_null" }, miss, view, ...receiverViewLength(slots), n(last), { op: "i32.le_u" }, miss];
 }
 
-function cachedData(slots: NativeReceiverSlots, table: Instr, slot: number, cell: number, value: number): Instr[] {
+function cachedData(
+  slots: NativeReceiverSlots,
+  table: NeutralInstr,
+  slot: number,
+  cell: number,
+  value: number,
+): NeutralInstr[] {
   return [
     table,
     n(slot),
-    { op: "array.get", typeIdx: table.op === "global.get" ? slots.propMap : receiverViewType(slots) },
+    { op: "sequence.get", type: table.op === "global.get" ? slots.propMap : receiverViewType(slots) },
     tee(cell),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     get(cell),
     field(slots.propEntry, PROP_ENTRY_FIELD.value),
@@ -103,7 +113,7 @@ function cachedData(slots: NativeReceiverSlots, table: Instr, slot: number, cell
 }
 
 function checkedWrappers(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   binder: number,
   identity: number,
@@ -112,7 +122,7 @@ function checkedWrappers(
 ) {
   const match = directCallMatcher(mod);
   const types = indexPhysicalTypes(mod.types).entries;
-  const signature = (fn: WasmFunction) => {
+  const signature = (fn: WasmFunction<NeutralInstr>) => {
     const sig = types[fn.typeIdx]?.definition;
     return sig?.kind === "func" ? sig : undefined;
   };
@@ -156,15 +166,16 @@ function checkedWrappers(
       args.length !== 3 ||
       mSig.params.length !== 4 ||
       !isGet(closure, 1) ||
-      castSelf?.op !== "ref.cast" ||
+      castSelf?.op !== "object.as" ||
+      castSelf.nullable ||
       (self?.kind !== "ref" && self?.kind !== "ref_null") ||
-      castSelf.typeIdx !== self.typeIdx ||
+      castSelf.type !== self.typeIdx ||
       !isGet(args[receiver - 1], 0) ||
       !isGet(args[plan.argument - 1], 2) ||
       !isGet(args.at(-1), 3) ||
-      !args.every((op): op is Extract<Instr, { op: "local.get" }> => op.op === "local.get") ||
-      brand?.op !== "ref.test" ||
-      load?.op !== "struct.get" ||
+      !args.every((op): op is Extract<NeutralInstr, { op: "local.get" }> => op.op === "local.get") ||
+      brand?.op !== "object.is" ||
+      load?.op !== "record.get" ||
       tag?.op !== "i32.const"
     )
       continue;
@@ -172,8 +183,8 @@ function checkedWrappers(
       wrapper,
       entry,
       inputs: args.map((op) => op.index),
-      tagType: brand.typeIdx,
-      tagField: load.fieldIdx,
+      tagType: brand.type,
+      tagField: load.field,
       tag: tag.value,
       self: self.typeIdx,
       field: plan.read.slot,
@@ -191,14 +202,14 @@ function checkedComparison(
   guard: Guard,
   method: number,
   arg: number,
-  view: Instr,
+  view: NeutralInstr,
   cell: number,
   value: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     ...checkMethod(method, guard),
     get(arg),
-    test(EQ_HEAP_TYPE),
+    test(COMPARABLE_OBJECT),
     zero,
     miss,
     ...checkView(slots, view, guard.field),
@@ -211,7 +222,7 @@ function checkedComparison(
     eqCarrier,
     get(arg),
     eqCarrier,
-    { op: "ref.eq" },
+    { op: "object.same" },
   ];
 }
 
@@ -219,18 +230,18 @@ function checkedComparison(
  * data read; a cleared cache falls back before any observable field read. */
 function recoveryWrapper(
   slots: NativeReceiverSlots,
-  original: WasmFunction,
+  original: WasmFunction<NeutralInstr>,
   guard: Guard,
   box: number,
   hit?: number,
-  registerHit?: (invoke: Instr) => void,
-): WasmFunction {
+  registerHit?: (invoke: NeutralInstr) => void,
+): WasmFunction<NeutralInstr> {
   const view = get(3);
   const cell = 4;
   const value = 5;
   const invoke = hit === undefined ? undefined : call(hit);
   if (invoke) registerHit?.(invoke);
-  const equal: Instr[] =
+  const equal: NeutralInstr[] =
     invoke === undefined
       ? [{ op: "br", depth: 1 }]
       : [
@@ -271,7 +282,7 @@ function recoveryWrapper(
   };
 }
 
-function moduleSlot(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, read: Read) {
+function moduleSlot(mod: PhysicalModuleStorage<NeutralInstr>, slots: NativeReceiverSlots, read: Read) {
   if (read.view.op !== "global.get") return false;
   const vector = mod.globals[read.view.index];
   const size = vector?.init.at(-2),
@@ -281,21 +292,21 @@ function moduleSlot(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, read
     vector.type.kind === "ref" &&
     vector.type.typeIdx === slots.propMap &&
     size?.op === "i32.const" &&
-    array?.op === "array.new" &&
-    array.typeIdx === slots.propMap &&
+    array?.op === "sequence.new" &&
+    array.type === slots.propMap &&
     read.slot >= 0 &&
     read.slot < size.value
   );
 }
 
 function readSite(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   match: Call,
   binder: number,
   moduleBinder: number,
   guards: ReadonlyMap<number, Guard>,
-  ops: Instr[],
+  ops: NeutralInstr[],
   start: number,
 ): Site | undefined {
   const method = boundRead(ops, start, slots, (op) => match(op, binder));
@@ -335,7 +346,7 @@ function readSite(
 
 type Value = { bit?: 0 | 1; local?: number };
 type Flow = { known: Map<number, 0 | 1>; stack: Value[] };
-type Sites = (ops: Instr[], i: number) => Site | undefined;
+type Sites = (ops: NeutralInstr[], i: number) => Site | undefined;
 
 function sameGroup(a: Site, b: Site) {
   return (
@@ -353,12 +364,12 @@ function sameGroup(a: Site, b: Site) {
 }
 
 function proveGroup(
-  ops: Instr[],
+  ops: NeutralInstr[],
   start: number,
   siteAt: Sites,
-  shared: ReadonlySet<Instr[]>,
-  truth: (o: Instr) => boolean,
-  box: (o: Instr) => boolean,
+  shared: ReadonlySet<NeutralInstr[]>,
+  truth: (o: NeutralInstr) => boolean,
+  box: (o: NeutralInstr) => boolean,
 ) {
   let first = siteAt(ops, start);
   let at = first?.end ?? start;
@@ -401,7 +412,7 @@ function proveGroup(
     return true;
   };
 
-  function step(input: Instr[], i: number, flow: Flow): number | undefined {
+  function step(input: NeutralInstr[], i: number, flow: Flow): number | undefined {
     if (--budget < 0) return;
     const site = siteAt(input, i);
     if (site) {
@@ -426,7 +437,7 @@ function proveGroup(
     } else if (op.op === "if" && (op.blockType.kind === "empty" || op.blockType.kind === "val")) {
       const cond = flow.stack.pop();
       if (!cond) return;
-      const run = (arm: Instr[], bit: 0 | 1) => {
+      const run = (arm: NeutralInstr[], bit: 0 | 1) => {
         if (shared.has(arm)) return;
         const part: Flow = { known: new Map(flow.known), stack: [] };
         if (cond.local !== undefined) part.known.set(cond.local, bit);
@@ -475,8 +486,8 @@ function proveGroup(
 }
 
 // A child buffer can be shared by paths not covered by the same prefix.
-function sharedBranches(body: Instr[]) {
-  const shared = new Set<Instr[]>();
+function sharedBranches(body: NeutralInstr[]) {
+  const shared = new Set<NeutralInstr[]>();
   const seen = new Set([body]);
   for (const ops of seen)
     for (const op of ops)
@@ -491,7 +502,7 @@ function sharedBranches(body: Instr[]) {
 // For a single hot predicate, preserve both evaluated values on every
 // miss. The binder may call JS, so load the subject only after the argument.
 function inlineFalseExits(
-  mod: PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  mod: PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
   slots: NativeReceiverSlots,
   guards: ReadonlyMap<number, Guard>,
   siteAt: Sites,
@@ -503,7 +514,7 @@ function inlineFalseExits(
   const types = indexPhysicalTypes(mod.types).entries;
   const candidates: { fn: number; site: Site; hits: number }[] = [];
   for (const [index, fn] of mod.functions.entries()) {
-    const hot = new Map<Instr, number>();
+    const hot = new Map<NeutralInstr, number>();
     walkInstructionDag(fn.body, (op) => {
       if (op.op !== "call" || !op.callTargetProfile) return;
       const guard = guards.get(physicalFunctionIndex(mod, op.funcIdx));
@@ -532,9 +543,9 @@ function inlineFalseExits(
     }
   }
   // Limit static expansion independently of the unprofiled top-level groups.
-  const selected = new Map<number, Map<Instr[], Map<number, Site>>>();
+  const selected = new Map<number, Map<NeutralInstr[], Map<number, Site>>>();
   for (const { fn, site } of candidates.sort((a, b) => b.hits - a.hits).slice(0, 8)) {
-    const bodies = selected.get(fn) ?? new Map<Instr[], Map<number, Site>>();
+    const bodies = selected.get(fn) ?? new Map<NeutralInstr[], Map<number, Site>>();
     const sites = bodies.get(site.ops) ?? new Map<number, Site>();
     sites.set(site.start, site);
     bodies.set(site.ops, sites);
@@ -549,11 +560,11 @@ function inlineFalseExits(
     const arg = local("exitArgument", anyref),
       cell = local("exitCell", { kind: "ref_null", typeIdx: slots.propEntry }),
       value = local("exitValue", anyref);
-    const memo = new WeakMap<Instr[], Instr[]>();
-    function rewrite(ops: Instr[]): Instr[] {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const cached = memo.get(ops);
       if (cached) return cached;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const site = bodies.get(ops)?.get(i);
@@ -596,7 +607,7 @@ function inlineFalseExits(
 /** Only checked data reads can contribute a miss. The original CFG still
  * sequences the sites and their continuations on both paths. */
 export function groupGuardedFieldMisses(
-  mod: PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  mod: PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
   slots: NativeReceiverSlots,
   binder: number,
   moduleBinder: number,
@@ -613,7 +624,7 @@ export function groupGuardedFieldMisses(
   if (!guards.size) return;
   const types = indexPhysicalTypes(mod.types).entries;
   const siteAt: Sites = (ops, start) => readSite(mod, slots, match, binder, moduleBinder, guards, ops, start);
-  const recoveries = new Map<number, { index: number; original: WasmFunction; guard: Guard }>();
+  const recoveries = new Map<number, { index: number; original: WasmFunction<NeutralInstr>; guard: Guard }>();
   const recovery = (guard: Guard) => {
     let adapter = recoveries.get(guard.wrapper);
     if (!adapter) {
@@ -627,7 +638,7 @@ export function groupGuardedFieldMisses(
     }
     return adapter.index;
   };
-  const sharedHits: { body: Instr[]; guard: Guard; method: number; inputs: number[]; subject: number }[] = [];
+  const sharedHits: { body: NeutralInstr[]; guard: Guard; method: number; inputs: number[]; subject: number }[] = [];
   for (const [index, fn] of mod.functions.slice().entries()) {
     let calls = 0;
     walkInstructionDag(fn.body, (op) => {
@@ -665,9 +676,9 @@ export function groupGuardedFieldMisses(
     const argument = local("fieldMissArgument", anyref);
     const cell = local("fieldMissCell", { kind: "ref_null", typeIdx: slots.propEntry });
     const view = get(first.method.view);
-    const cached = (table: Instr, slot: number, save: number) => cachedData(slots, table, slot, cell, save);
+    const cached = (table: NeutralInstr, slot: number, save: number) => cachedData(slots, table, slot, cell, save);
     const clear = [n(0), set(proven)];
-    const precheck: Instr = {
+    const precheck: NeutralInstr = {
       op: "block",
       blockType: empty,
       body: [
@@ -683,14 +694,14 @@ export function groupGuardedFieldMisses(
         set(proven),
       ],
     };
-    const sites = new Map<Instr[], Map<number, Site>>();
+    const sites = new Map<NeutralInstr[], Map<number, Site>>();
     for (const site of group.sites) {
       const offsets = sites.get(site.ops) ?? new Map();
       offsets.set(site.start, site);
       sites.set(site.ops, offsets);
     }
-    const rewrite = (ops: Instr[], begin = 0, end = ops.length) => {
-      const body: Instr[] = [];
+    const rewrite = (ops: NeutralInstr[], begin = 0, end = ops.length) => {
+      const body: NeutralInstr[] = [];
       for (let i = begin; i < end; i++) {
         const site = sites.get(ops)?.get(i);
         if (!site) {
@@ -722,7 +733,7 @@ export function groupGuardedFieldMisses(
                 // actual control-flow edge. Only a pure miss retains the proof.
                 ...cached(site.arg.view, site.arg.slot, argument),
                 get(argument),
-                test(EQ_HEAP_TYPE),
+                test(COMPARABLE_OBJECT),
                 zero,
                 miss,
                 get(method),
@@ -736,7 +747,7 @@ export function groupGuardedFieldMisses(
                 eqCarrier,
                 get(argument),
                 eqCarrier,
-                { op: "ref.eq" },
+                { op: "object.same" },
                 {
                   op: "if",
                   blockType: result,

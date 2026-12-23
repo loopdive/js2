@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -35,7 +35,7 @@ type Carrier = { readonly check: FuncHandle; readonly boxedBoolean: number; read
 type TruthPath = "boolean" | "ordinary" | "i31";
 type RankedSite = { readonly unitId: string; readonly value: number; readonly hits: number; readonly path: TruthPath };
 type Options = { readonly sources: Sources; readonly ranked?: readonly RankedSite[] };
-type Types = PhysicalModuleStorage["types"];
+type Types = PhysicalModuleStorage<NeutralInstr>["types"];
 
 const carriers = new WeakMap<Types, Carrier>();
 const configurations = new WeakMap<Types, Options>();
@@ -112,7 +112,7 @@ function wrapperName(site: TruthinessProfileSite): string {
 
 /** Map or specialize remaining physical calls to the authenticated native
  * ToBoolean helper. A request changes only these uses, never the SSA value. */
-export function applyTruthinessProfile<M extends PhysicalModuleStorage>(original: M, mod: M): M {
+export function applyTruthinessProfile<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, mod: M): M {
   const carrier = carriers.get(original.types);
   const options = configurations.get(original.types);
   if (!carrier || !options || options.ranked?.length === 0) return mod;
@@ -199,13 +199,13 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage>(original
   for (const [i, arity] of candidates) {
     const fn = mod.functions[i]!;
     const scratch = arity + fn.locals.length;
-    const memo = new WeakMap<Instr[], Instr[]>();
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     let needsScratch = false;
     let rewritten = false;
-    function rewrite(ops: Instr[]): Instr[] {
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const previous = memo.get(ops);
       if (previous) return previous;
-      const next: Instr[] = [];
+      const next: NeutralInstr[] = [];
       memo.set(ops, next);
       for (const op of ops) {
         if (op.op === "call" && op.truthProfile && matcher(op, check)) {
@@ -225,18 +225,18 @@ export function applyTruthinessProfile<M extends PhysicalModuleStorage>(original
                 needsScratch = true;
                 next.push({ op: "local.tee", index: scratch });
               }
-              const get: Instr = { op: "local.get", index: local };
+              const get: NeutralInstr = { op: "local.get", index: local };
               const typeIdx =
-                path === "boolean" ? carrier!.boxedBoolean : path === "ordinary" ? ordinary! : I31_HEAP_TYPE;
-              const cast: Instr[] = [get, { op: "ref.cast", typeIdx }];
-              const hit: Instr[] =
+                path === "boolean" ? carrier!.boxedBoolean : path === "ordinary" ? ordinary! : SMALL_INTEGER;
+              const cast: NeutralInstr[] = [get, { op: "object.as", type: typeIdx }];
+              const hit: NeutralInstr[] =
                 path === "ordinary"
                   ? [{ op: "i32.const", value: 1 }]
                   : path === "boolean"
-                    ? [...cast, { op: "struct.get", typeIdx, fieldIdx: 0 }]
-                    : [...cast, { op: "i31.get_s" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }];
+                    ? [...cast, { op: "record.get", type: typeIdx, field: 0 }]
+                    : [...cast, { op: "integer.unbox" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }];
               next.push(
-                { op: "ref.test", typeIdx },
+                { op: "object.is", type: typeIdx },
                 { op: "if", blockType: { kind: "val", type: i32 }, then: hit, else: [get, op] },
               );
             }

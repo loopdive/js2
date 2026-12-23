@@ -15,7 +15,7 @@ import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF } from "../../../runtime/wa
 import { ASCII_WORD_ENTRY_BITMAP } from "../../../shared/contracts/ascii-word-entry.js";
 import { hasDataPrototype } from "../../../shared/contracts/settled-verdict.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -37,8 +37,8 @@ const groups = {
   ],
 } as const;
 type Mode = keyof typeof groups;
-type WordBatch = { cursor: number; length: number; read: Instr[] };
-type Edit = { ops: Instr[]; start: number; count: number; bit?: number; batch?: WordBatch };
+type WordBatch = { cursor: number; length: number; read: NeutralInstr[] };
+type Edit = { ops: NeutralInstr[]; start: number; count: number; bit?: number; batch?: WordBatch };
 
 // The templates are finite Wasm instruction trees, including nested bitmap
 // branches. Match every immediate and reject extra fields or accessors.
@@ -58,19 +58,24 @@ function matchesTemplate(actual: unknown, pattern: unknown): boolean {
   return true;
 }
 
-function startsWith(ops: Instr[], start: number, expected: Instr[]): boolean {
+function startsWith(ops: NeutralInstr[], start: number, expected: NeutralInstr[]): boolean {
   return start >= 0 && expected.every((pattern, i) => matchesTemplate(ops[start + i], pattern));
 }
 
-function asciiRange(character: number, depth: number): Instr[] {
+function asciiRange(character: number, depth: number): NeutralInstr[] {
   return [{ op: "local.tee", index: character }, n(ASCII_LIMIT), { op: "i32.ge_u" }, { op: "br_if", depth }];
 }
 
-function editScan(loop: Instr, character: number, ascii: Instr[], tests: Instr[]): Edit | undefined {
+function editScan(
+  loop: NeutralInstr,
+  character: number,
+  ascii: NeutralInstr[],
+  tests: NeutralInstr[],
+): Edit | undefined {
   if (loop.op !== "loop") return;
   const ops = loop.body;
   const start = ops.findIndex((op) => op.op === "local.tee" && op.index === character);
-  if (ops[start - 1]?.op !== "array.get_u" || !startsWith(ops, start, [...ascii, ...tests])) return;
+  if (ops[start - 1]?.op !== "sequence.get_unsigned" || !startsWith(ops, start, [...ascii, ...tests])) return;
   // Exactly one cursor increment and one backedge follow all of the tests.
   const tail = ops.slice(start + ascii.length + tests.length);
   const [cursor, step, increment, save, repeat] = tail;
@@ -89,7 +94,7 @@ function editScan(loop: Instr, character: number, ascii: Instr[], tests: Instr[]
   return { ops, start: start + ascii.length, count: 0 };
 }
 
-function dispatchEdits(ops: Instr[], character: number): Edit[] | undefined {
+function dispatchEdits(ops: NeutralInstr[], character: number): Edit[] | undefined {
   const branch = ops.findIndex((op) => op.op === "local.get" && op.index === ASCII_TOKEN_REGION_SKIP);
   const skip = ops[branch + 1],
     punctuate = ops[branch + 2];
@@ -120,7 +125,7 @@ function dispatchEdits(ops: Instr[], character: number): Edit[] | undefined {
   const end = ops.length - word.length - 4;
   if (
     !loop ||
-    skip.else[plain - 1]?.op !== "array.get_u" ||
+    skip.else[plain - 1]?.op !== "sequence.get_unsigned" ||
     !startsWith(skip.else, plain, asciiRange(character, 1)) ||
     !startsWith(punctuate.body, 0, [...punct, { op: "i32.eqz" }, { op: "br_if", depth: 0 }]) ||
     !startsWith(ops, end - 1, [
@@ -143,7 +148,7 @@ function dispatchEdits(ops: Instr[], character: number): Edit[] | undefined {
 }
 
 /** Match the pure native UTF-16 read and its guarded cursor and length. */
-function wordBatch(ops: Instr[], at: number, loop: Edit): WordBatch | undefined {
+function wordBatch(ops: NeutralInstr[], at: number, loop: Edit): WordBatch | undefined {
   const [cursor, length, , , data, offset, , , load] = loop.ops;
   const flat = ops[at - 6],
     loadData = ops[at - 5],
@@ -153,14 +158,14 @@ function wordBatch(ops: Instr[], at: number, loop: Edit): WordBatch | undefined 
     length?.op !== "local.get" ||
     data?.op !== "local.get" ||
     offset?.op !== "local.get" ||
-    load?.op !== "array.get_u" ||
+    load?.op !== "sequence.get_unsigned" ||
     flat?.op !== "local.get" ||
-    loadData?.op !== "struct.get" ||
-    loadData.fieldIdx !== NATIVE_STR_FIELD_DATA ||
+    loadData?.op !== "record.get" ||
+    loadData.field !== NATIVE_STR_FIELD_DATA ||
     !startsWith(ops, at - 4, [
       set(data.index),
       get(flat.index),
-      { op: "struct.get", typeIdx: loadData.typeIdx, fieldIdx: NATIVE_STR_FIELD_OFF },
+      { op: "record.get", type: loadData.type, field: NATIVE_STR_FIELD_OFF },
       set(offset.index),
     ]) ||
     loop.start !== 13 ||
@@ -173,7 +178,7 @@ function wordBatch(ops: Instr[], at: number, loop: Edit): WordBatch | undefined 
       get(offset.index),
       get(cursor.index),
       { op: "i32.add" },
-      { op: "array.get_u", typeIdx: load.typeIdx },
+      { op: "sequence.get_unsigned", type: load.type },
     ]) ||
     save?.op !== "local.set" ||
     save.index !== cursor.index
@@ -187,13 +192,13 @@ function scanWordPairs(
   character: number,
   scratch: number,
   classes: { type: number; global: number },
-): Instr {
-  const advance = (): Instr[] => [
+): NeutralInstr {
+  const advance = (): NeutralInstr[] => [
     ...read.map((op) => ({ ...op })),
     ...asciiRange(character, 2),
     { op: "global.get", index: classes.global },
     get(character),
-    { op: "array.get_u", typeIdx: classes.type },
+    { op: "sequence.get_unsigned", type: classes.type },
     { op: "local.tee", index: scratch },
     n(consume),
     { op: "i32.and" },
@@ -228,7 +233,7 @@ function scanWordPairs(
   };
 }
 
-function wordEdits(ops: Instr[], character: number): Edit[] | undefined {
+function wordEdits(ops: NeutralInstr[], character: number): Edit[] | undefined {
   const at = ops.findIndex((op) => op.op === "block" && op.body.length === 1 && op.body[0]?.op === "loop");
   const scan = ops[at],
     finish = ops[at + 9];
@@ -263,7 +268,7 @@ function wordEdits(ops: Instr[], character: number): Edit[] | undefined {
 
 /** Specialize only the private native scanner whose full bitmap tuple agrees on
  * every input edge. The original range guards dominate each class lookup. */
-export function asciiClassTables(mod: PhysicalModuleStorage) {
+export function asciiClassTables(mod: PhysicalModuleStorage<NeutralInstr>) {
   const tables = new Map<string, number>();
   let tableType: number | undefined;
   function table(bytes: number[]): { type: number; global: number } {
@@ -279,13 +284,18 @@ export function asciiClassTables(mod: PhysicalModuleStorage) {
         name: "asciiCharacterClasses" + tables.size,
         type: { kind: "ref", typeIdx: tableType },
         mutable: false,
-        init: [...bytes.map(n), { op: "array.new_fixed", typeIdx: tableType, length: bytes.length }],
+        init: [...bytes.map(n), { op: "sequence.new_fixed", type: tableType, length: bytes.length }],
       });
       tables.set(key, global);
     }
     return { type: tableType, global };
   }
-  return (fn: WasmFunction, arity: number, mode: Mode, constants: ReadonlyMap<number, Instr>): WasmFunction => {
+  return (
+    fn: WasmFunction<NeutralInstr>,
+    arity: number,
+    mode: Mode,
+    constants: ReadonlyMap<number, NeutralInstr>,
+  ): WasmFunction<NeutralInstr> => {
     const words = groups[mode].map(([first, bit]) => ({
       bit,
       values: Array.from({ length: 4 }, (_, i) => constants.get(first + i)),
@@ -310,23 +320,23 @@ export function asciiClassTables(mod: PhysicalModuleStorage) {
     );
     const classes = table(bytes);
     const scratch = arity + fn.locals.length;
-    const classify: Instr[] = [
+    const classify: NeutralInstr[] = [
       { op: "global.get", index: classes.global },
       get(character),
-      { op: "array.get_u", typeIdx: classes.type },
+      { op: "sequence.get_unsigned", type: classes.type },
       set(scratch),
     ];
-    const patches = new Map<Instr[], Map<number, Edit>>();
+    const patches = new Map<NeutralInstr[], Map<number, Edit>>();
     for (const edit of edits) {
       const byIndex = patches.get(edit.ops) ?? new Map<number, Edit>();
       byIndex.set(edit.start, edit);
       patches.set(edit.ops, byIndex);
     }
-    const seen = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const seen = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const known = seen.get(ops);
       if (known) return known;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       seen.set(ops, out);
       const changes = patches.get(ops);
       let i = 0;

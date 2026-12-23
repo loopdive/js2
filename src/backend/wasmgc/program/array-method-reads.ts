@@ -13,10 +13,10 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -27,7 +27,7 @@ import { literalCodeUnits } from "./receiver-written-values.js";
 
 // The names choose profitable sites only. No builtin identity or method
 // value is assumed. The call stays at the original Get, before arguments.
-export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
+export function specializeArrayMethodReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   s: NativeReceiverSlots | undefined,
   fused: number,
@@ -49,12 +49,12 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
   // Reserve only the signatures actually used. The direct Get's third
   // argument is the JS receiver. The fused read's third argument is a site id.
   const helpers = new Map<number, number>();
-  const memo = new WeakMap<Instr[], Instr[]>();
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
 
-  function rewrite(ops: Instr[]): Instr[] {
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (const [i, op] of ops.entries()) {
       const key = ops[i - 2];
@@ -90,8 +90,8 @@ export function specializeArrayMethodReads<M extends PhysicalModuleStorage>(
   return { ...mod, functions };
 }
 
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
 
 function methodReader(
   s: NativeReceiverSlots,
@@ -100,7 +100,7 @@ function methodReader(
   original: number,
   typeIdx: number,
   direct: boolean,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
   const { at, locals } = localSlotTable(3, {
     map: { name: "properties", type: nullable(s.propMap) },
@@ -111,18 +111,18 @@ function methodReader(
   // Get ABI erases the key's static type, so recover it once for the probes.
   const key = direct ? 3 + locals.length : 1;
   if (direct) locals.push({ name: "methodKey", type: nullable(s.hashedString) });
-  const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: s.object, fieldIdx });
-  const object: Instr[] = [get(0), { op: "ref.cast", typeIdx: s.object }];
-  const chain: Instr[] = [
+  const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: s.object, field: fieldIdx });
+  const object: NeutralInstr[] = [get(0), { op: "object.as", type: s.object }];
+  const chain: NeutralInstr[] = [
     ...object,
     field(OBJECT_FIELD.proto),
     tee(at.parent),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     get(at.parent),
     { op: "global.get", index: parent },
-    { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
-    { op: "ref.eq" },
+    { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+    { op: "object.same" },
     eqz,
     miss,
     get(at.parent),
@@ -131,18 +131,18 @@ function methodReader(
     { op: "i32.and" },
     miss,
   ];
-  const result: Instr[] = [
+  const result: NeutralInstr[] = [
     get(at.parent),
     field(OBJECT_FIELD.props),
     tee(at.map),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...liveField(s, at, key),
     { op: "return" },
   ];
   // The only own keys before escape are length and numeric indices. Each
   // selected method still requires the live prototype and a data descriptor.
-  const packedMethod: Instr[] =
+  const packedMethod: NeutralInstr[] =
     packed === undefined
       ? []
       : [
@@ -157,22 +157,22 @@ function methodReader(
               // and let the original Get handle accessors and inherited cases.
               { op: "block", blockType: { kind: "empty" }, body: result },
               get(at.parent),
-              { op: "ref.as_non_null" },
+              { op: "object.non_null" },
               get(key),
               { op: "call", funcIdx: s.findOwn },
               tee(at.cell),
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               miss,
               ...maskOwnDataEntryFlags(s.propEntry, at.cell),
               miss,
               get(at.cell),
-              { op: "struct.get", typeIdx: s.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+              { op: "record.get", type: s.propEntry, field: PROP_ENTRY_FIELD.value },
               { op: "return" },
             ],
           },
         ];
   const ordinary = direct ? [] : [ordinaryMethod(s, locals, at, chain, result)];
-  const restoreKey: Instr[] = direct ? [get(1), { op: "ref.cast", typeIdx: s.hashedString }, set(key)] : [];
+  const restoreKey: NeutralInstr[] = direct ? [get(1), { op: "object.as", type: s.hashedString }, set(key)] : [];
   return {
     name: direct ? "__packed_method_get" : "__read_array_method",
     typeIdx,
@@ -195,9 +195,9 @@ function ordinaryMethod(
   s: NativeReceiverSlots,
   locals: LocalDef[],
   shared: { map: number; cell: number },
-  chain: Instr[],
-  result: Instr[],
-): Instr {
+  chain: NeutralInstr[],
+  result: NeutralInstr[],
+): NeutralInstr {
   const i32 = { kind: "i32" } as const;
   const probes = localSlotTable(3 + locals.length, {
     hash: { name: "keyHash", type: i32 },
@@ -213,8 +213,8 @@ function ordinaryMethod(
     body: [
       ...checkedMap(s, 0, at.map),
       get(0),
-      { op: "ref.cast", typeIdx: s.object },
-      { op: "struct.get", typeIdx: s.object, fieldIdx: OBJECT_FIELD.flags },
+      { op: "object.as", type: s.object },
+      { op: "record.get", type: s.object, field: OBJECT_FIELD.flags },
       n(flags.arrayExotic),
       { op: "i32.and" },
       eqz,
@@ -223,8 +223,8 @@ function ordinaryMethod(
       // Never use a slot hint as absence evidence. The bounded probe
       // starts at the real hash, and bails on every uncertain collision.
       get(1),
-      { op: "ref.cast", typeIdx: s.hashedString },
-      { op: "struct.get", typeIdx: s.hashedString, fieldIdx: HASHED_STRING_HASH_FIELD },
+      { op: "object.as", type: s.hashedString },
+      { op: "record.get", type: s.hashedString, field: HASHED_STRING_HASH_FIELD },
       tee(at.hash),
       eqz,
       miss,

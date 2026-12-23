@@ -13,11 +13,11 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { isLocalAccess, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { checkedNestedPredicates } from "./nested-field-proof.js";
 import { nestedFalseFields, type NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { emitFalseFieldTests } from "./literal-field-tests.js";
@@ -26,7 +26,11 @@ import { descriptorValueStore } from "./literal-property-key.js";
 import { boundRead, literalCodeUnits } from "./receiver-written-values.js";
 
 interface Layout {
-  storeOwner?: { active: boolean; marker: number; guards: WeakMap<Instr, { original: Instr[]; typed: Instr[] }> };
+  storeOwner?: {
+    active: boolean;
+    marker: number;
+    guards: WeakMap<NeutralInstr, { original: NeutralInstr[]; typed: NeutralInstr[] }>;
+  };
   storeMarker: number | undefined;
   nestedPlan: NestedReceiverPlan | undefined;
   receiverType: number;
@@ -39,21 +43,25 @@ interface Layout {
 }
 const empty = { kind: "empty" } as const;
 const any = { kind: "anyref" } as const;
-const miss: Instr = { op: "br_if", depth: 0 };
-const isNull: Instr = { op: "ref.is_null" };
-const eqz: Instr = { op: "i32.eqz" };
-const equal: Instr = { op: "ref.eq" };
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const local = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const equal: NeutralInstr = { op: "object.same" };
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
-function groupResult(ops: Instr[], start: number) {
+function groupResult(ops: NeutralInstr[], start: number) {
   const [save, raw, nil, fallback, finish] = ops.slice(start, start + 5);
   if (
     save?.op !== "local.set" ||
     !local(raw, save.index) ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     fallback?.op !== "if" ||
     fallback.blockType.kind !== "val" ||
     fallback.blockType.type.kind !== "anyref" ||
@@ -66,7 +74,7 @@ function groupResult(ops: Instr[], start: number) {
 
 // The original slow range may write temporaries. Values not explicitly
 // reproduced on the hit must be overwritten before the continuation reads them.
-function privateSlowLocals(prefix: Instr[], suffix: Instr[], preserve: Set<number>, stable: Set<number>) {
+function privateSlowLocals(prefix: NeutralInstr[], suffix: NeutralInstr[], preserve: Set<number>, stable: Set<number>) {
   const pending = new Set<number>();
   let unsafe = false;
   walkInstructionDag(prefix, (op) => {
@@ -74,7 +82,6 @@ function privateSlowLocals(prefix: Instr[], suffix: Instr[], preserve: Set<numbe
       op.op === "br" ||
       op.op === "br_if" ||
       op.op === "br_table" ||
-      op.op === "try" ||
       op.op === "try_table" ||
       op.op === "rethrow" ||
       op.op === "end"
@@ -101,14 +108,18 @@ function privateSlowLocals(prefix: Instr[], suffix: Instr[], preserve: Set<numbe
 /** Combine an own copy and own pair of writes across a checked false field.
  * All cached reads and descriptor checks are non-observable. Commit stores
  * only after the full proof, otherwise execute the original range exactly once. */
-export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, layout: Layout): void {
+export function combineBoundStores(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  layout: Layout,
+): void {
   if (!slots.fieldTest || !layout.copies.size || !layout.pairs.size || mod.imports.length) return;
   const test = slots.fieldTest;
   let marker = layout.storeMarker;
   const { propMap, propEntry, object } = slots;
   const types = indexPhysicalTypes(mod.types).entries;
   const matches = directCallMatcher(mod);
-  const binder = (op: Instr | undefined) => matches(op, layout.binder);
+  const binder = (op: NeutralInstr | undefined) => matches(op, layout.binder);
   for (const [index, fn] of mod.functions.entries()) {
     const sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") continue;
@@ -132,8 +143,9 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
         save?.op !== "local.set" ||
         !local(value, save.index) ||
         key?.op !== "global.get" ||
-        cast?.op !== "ref.cast" ||
-        cast.typeIdx !== slots.hashedString ||
+        cast?.op !== "object.as" ||
+        cast.nullable ||
+        cast.type !== slots.hashedString ||
         diagnostic?.op !== "i32.const" ||
         !matches(predicate, layout.predicate) ||
         branch?.op !== "if" ||
@@ -184,19 +196,19 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
         cell: add("storeFieldCell", ref(propEntry)),
         key: add("storeFieldKey", ref(slots.hashedString)),
       };
-      const checkedCell = (slot: number, cell: number): Instr[] => [
+      const checkedCell = (slot: number, cell: number): NeutralInstr[] => [
         get(view),
         n(slot),
-        { op: "array.get", typeIdx: receiverViewType(slots) },
+        { op: "sequence.get", type: receiverViewType(slots) },
         tee(cell),
         isNull,
         miss,
       ];
       const viewTypeIdx = receiverViewType(slots);
-      const load = (slot: number): Instr[] => [get(view), n(slot), { op: "array.get", typeIdx: viewTypeIdx }];
+      const load = (slot: number): NeutralInstr[] => [get(view), n(slot), { op: "sequence.get", type: viewTypeIdx }];
       // The proof belongs to one batch and one receiver view. It only
       // certifies descriptor identity and flags. Value writes do not retire it.
-      const checks = cells.flatMap((cell, i): Instr[] => [
+      const checks = cells.flatMap((cell, i): NeutralInstr[] => [
         get(cell),
         isNull,
         miss,
@@ -205,15 +217,15 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
         { op: "i32.ne" },
         miss,
       ]);
-      const validate: Instr[] = [
+      const validate: NeutralInstr[] = [
         get(receiver),
-        { op: "ref.test", typeIdx: layout.receiverType },
+        { op: "object.is", type: layout.receiverType },
         eqz,
         miss,
         get(receiver),
-        { op: "ref.cast", typeIdx: layout.receiverType },
+        { op: "object.as", type: layout.receiverType },
         tee(owner),
-        { op: "ref.cast", typeIdx: layout.receiverType },
+        { op: "object.as", type: layout.receiverType },
         field(layout.receiverType, layout.field),
         get(view),
         equal,
@@ -223,18 +235,19 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
       // Receiver flags remain live. Even on a marker hit read the actual
       // current flags on the identity-checked object before any payload store.
       const liveFlags = [get(owner), field(object, OBJECT_FIELD.flags), miss];
-      const proof: Instr[] = [];
+      const proof: NeutralInstr[] = [];
       if (marker === undefined) proof.push(...liveFlags, ...checks);
       else {
         const testOwner = [...load(marker), isNull, eqz];
-        const cold = (ops: Instr[]) => ops.map((op): Instr => (op.op === "br_if" ? { ...op, depth: 1 } : op));
-        const publish: Instr[] = [
+        const cold = (ops: NeutralInstr[]) =>
+          ops.map((op): NeutralInstr => (op.op === "br_if" ? { ...op, depth: 1 } : op));
+        const publish: NeutralInstr[] = [
           ...cold(liveFlags),
           ...cold(checks),
           get(view),
           n(marker),
-          { op: "ref.null", typeIdx: propEntry },
-          { op: "array.set", typeIdx: viewTypeIdx },
+          { op: "object.null", type: propEntry },
+          { op: "sequence.set", type: viewTypeIdx },
         ];
         proof.push(...testOwner, { op: "if", blockType: empty, then: publish, else: cold(liveFlags) });
         const plan = layout.storeOwner;
@@ -250,14 +263,15 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
           plan.active = true;
           // Preserve the array implementation. Only a private fixed field
           // can publish a checked receiver instead of the null proof bit.
-          const replace = (original: Instr[], typed: Instr[]) => plan.guards.set(original[0]!, { original, typed });
-          replace(validate, [get(receiver), { op: "ref.test", typeIdx: EQ_HEAP_TYPE }, eqz, miss]);
+          const replace = (original: NeutralInstr[], typed: NeutralInstr[]) =>
+            plan.guards.set(original[0]!, { original, typed });
+          replace(validate, [get(receiver), { op: "object.is", type: COMPARABLE_OBJECT }, eqz, miss]);
           replace(testOwner, [
             get(view),
             field(viewTypeIdx, marker),
             tee(owner),
             get(receiver),
-            { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+            { op: "object.as", type: COMPARABLE_OBJECT },
             equal,
             eqz,
           ]);
@@ -267,7 +281,7 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
             ...cold(checks),
             get(view),
             get(owner),
-            { op: "struct.set", typeIdx: viewTypeIdx, fieldIdx: marker },
+            { op: "record.set", type: viewTypeIdx, field: marker },
           ]);
         }
       }
@@ -282,13 +296,13 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
         ? [
             ...checkedNestedPredicates(mod, slots, layout.nestedPlan, view, [key.index], optionTests),
             get(option),
-            { op: "ref.cast" as const, typeIdx: object },
+            { op: "object.as" as const, type: object },
             get(owner),
             equal,
             miss,
           ]
         : optionTests;
-      const nonNull = (cell: number, value: number): Instr[] => [
+      const nonNull = (cell: number, value: number): NeutralInstr[] => [
         get(cell),
         field(propEntry, PROP_ENTRY_FIELD.value),
         tee(value),
@@ -297,16 +311,16 @@ export function combineBoundStores(mod: PhysicalModuleStorage, slots: NativeRece
       ];
       // As with boundFieldValue, a retired or accessor cell has a null
       // payload. An actual JS null must enter the original Get too.
-      const readData = (slot: number, cell: number, value: number): Instr[] => [
+      const readData = (slot: number, cell: number, value: number): NeutralInstr[] => [
         ...checkedCell(slot, cell),
         ...nonNull(cell, value),
       ];
-      const store = (i: number, value: number): Instr[] => [
+      const store = (i: number, value: number): NeutralInstr[] => [
         get(cells[i]!),
         get(value),
         descriptorValueStore(mod, slots, destinations[i]),
       ];
-      const success: Instr[] = [
+      const success: NeutralInstr[] = [
         global(slots.state),
         n(BUILTIN_REALM_INITIALIZED),
         { op: "i32.ne" },

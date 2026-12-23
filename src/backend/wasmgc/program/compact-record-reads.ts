@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   FRESH_RECORD_OPERANDS,
@@ -16,14 +16,14 @@ import { inspectReceiverSites, literalLocals } from "./receiver-helper-sites.js"
 import { guardExistingRecord } from "./compact-record-access.js";
 import { loadValue, nullable, recordSlots, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
 const width = 5;
 
 // The fused getter takes a receiver local, an immutable string global and a diagnostic index.
 // Constructor order predicts the positions. Only exact live key identities authorize direct loads.
-function readGroup(ops: Instr[], start: number, receiver: number, fused: number, layouts: readonly number[][]) {
-  const reads: { key: Extract<Instr, { op: "global.get" }>; save: Instr }[] = [];
+function readGroup(ops: NeutralInstr[], start: number, receiver: number, fused: number, layouts: readonly number[][]) {
+  const reads: { key: Extract<NeutralInstr, { op: "global.get" }>; save: NeutralInstr }[] = [];
   for (let i = start; i < ops.length && reads.length < RECORD_WIDTH; i += width) {
     const base = ops[i],
       key = ops[i + 1],
@@ -48,21 +48,21 @@ function readGroup(ops: Instr[], start: number, receiver: number, fused: number,
 }
 
 export function groupRecordReads(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   arity: number,
-  mod: Pick<PhysicalModuleStorage, "globals">,
+  mod: Pick<PhysicalModuleStorage<NeutralInstr>, "globals">,
   d: RecordLayout,
   fused: number,
   layouts: readonly number[][],
   children: Children,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const owner = arity + fn.locals.length;
-  const memo = new WeakMap<Instr[], Instr[]>();
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   let used = false;
-  function rewrite(ops: Instr[]): Instr[] {
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
@@ -99,7 +99,11 @@ export function groupRecordReads(
 
 /** Constructor and initializer order only predict the slot. Neither the
  * writes nor the local definitions used to find their keys need dominate. */
-export function compactReadPositions(mod: PhysicalModuleStorage, d: RecordLayout, layouts: readonly number[][]) {
+export function compactReadPositions(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  d: RecordLayout,
+  layouts: readonly number[][],
+) {
   const constructors = new Map<number, number[]>();
   const confirmed = new Map<number, number[]>();
   const initializers = new Map<number, number[]>();
@@ -126,7 +130,7 @@ export function compactReadPositions(mod: PhysicalModuleStorage, d: RecordLayout
         ops[i - 1]?.op !== "i32.const" ||
         !ops
           .slice(first, i - 1)
-          .every((arg) => arg.op === "local.get" || arg.op === "global.get" || arg.op === "ref.null.eq")
+          .every((arg) => arg.op === "local.get" || arg.op === "global.get" || arg.op === "object.null")
       )
         return;
       const keys: number[] = [];
@@ -172,11 +176,11 @@ export function compactReadPositions(mod: PhysicalModuleStorage, d: RecordLayout
   };
 }
 
-export function compactSlotRead(d: RecordLayout, receiver: number, owner: number, key: Instr, position: number) {
+export function compactSlotRead(d: RecordLayout, receiver: number, owner: number, key: NeutralInstr, position: number) {
   return [...guardExistingRecord(d, receiver, owner, [{ key, position }]), ...loadValue(d, owner, position)];
 }
 
-function slotReader(d: RecordLayout, fused: number, position: number, typeIdx: number): WasmFunction {
+function slotReader(d: RecordLayout, fused: number, position: number, typeIdx: number): WasmFunction<NeutralInstr> {
   const owner = 3;
   return {
     name: "__read_compact_slot_" + position,
@@ -199,7 +203,7 @@ function slotReader(d: RecordLayout, fused: number, position: number, typeIdx: n
 
 /** After other specializations, select the remaining repeated literal reads.
  * Sharing the Wasm helper by ordinal bounds code size independently of sites. */
-export function specializeSingleRecordReads<M extends PhysicalModuleStorage>(
+export function specializeSingleRecordReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: RecordLayout,
   fused: number,
@@ -208,17 +212,17 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage>(
   publish?: (target: number, position: number) => void,
 ): M {
   const match = directCallMatcher(mod);
-  const scanned = new WeakSet<Instr[]>();
-  const sites = new WeakMap<Instr[], Map<number, { key: number; position: number }>>();
+  const scanned = new WeakSet<NeutralInstr[]>();
+  const sites = new WeakMap<NeutralInstr[], Map<number, { key: number; position: number }>>();
   const counts = new Map<number, number>();
-  const grouped = (op: Instr) => {
+  const grouped = (op: NeutralInstr) => {
     const guard = op.op === "block" && op.body[0];
     const test = guard && guard.op === "block" && guard.body[1];
     // The full group already tried the same receiver. Its original slow
     // calls must remain a useful escape instead of repeating record guards.
-    return test && test.op === "ref.test" && test.typeIdx === d.record;
+    return test && test.op === "object.is" && test.type === d.record;
   };
-  const scan = (ops: Instr[]) => {
+  const scan = (ops: NeutralInstr[]) => {
     if (scanned.has(ops)) return;
     scanned.add(ops);
     for (const [i, op] of ops.entries()) {
@@ -238,7 +242,7 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage>(
   if (![...counts.values()].some((count) => count >= 2)) return mod;
 
   const helpers = new Map<number, number>();
-  const extra: WasmFunction[] = [];
+  const extra: WasmFunction<NeutralInstr>[] = [];
   const typeIdx = mod.functions[fused]!.typeIdx;
   const helper = (position: number) => {
     const existing = helpers.get(position);
@@ -249,12 +253,12 @@ export function specializeSingleRecordReads<M extends PhysicalModuleStorage>(
     publish?.(target, position);
     return target;
   };
-  const memo = new WeakMap<Instr[], Instr[]>();
-  const rewrite = (ops: Instr[]) => {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const rewrite = (ops: NeutralInstr[]) => {
     const cached = memo.get(ops);
     if (cached) return cached;
     const row = sites.get(ops);
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (const [i, op] of ops.entries()) {
       const site = row?.get(i);

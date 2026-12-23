@@ -3,24 +3,24 @@
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as descriptor } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { localGet as get, localTee as tee, i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 // Only fuse an adjacent non-null and descriptor check. No operation between
 // the raw lookup and the second check can mutate the descriptor or run JS.
-export function descriptorUse(ops: Instr[], start: number, entry: number) {
+export function descriptorUse(ops: NeutralInstr[], start: number, entry: number) {
   const [save, load, nil, absent, again, flags, mask, and, bits, ne, reject] = ops.slice(start, start + 11);
   if (
     save?.op !== "local.set" ||
     load?.op !== "local.get" ||
     load.index !== save.index ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     absent?.op !== "br_if" ||
     again?.op !== "local.get" ||
     again.index !== save.index ||
-    flags?.op !== "struct.get" ||
-    flags.typeIdx !== entry ||
-    flags.fieldIdx !== PROP_ENTRY_FIELD.flags ||
+    flags?.op !== "record.get" ||
+    flags.type !== entry ||
+    flags.field !== PROP_ENTRY_FIELD.flags ||
     mask?.op !== "i32.const" ||
     !(mask.value & descriptor.tombstone) ||
     and?.op !== "i32.and" ||
@@ -33,7 +33,7 @@ export function descriptorUse(ops: Instr[], start: number, entry: number) {
   return {
     save,
     check: [flags, mask, and, bits, ne],
-    slow: ops.slice(start, start + 11).map((o): Instr => (o.op === "br_if" ? { ...o, depth: o.depth + 1 } : o)),
+    slow: ops.slice(start, start + 11).map((o): NeutralInstr => (o.op === "br_if" ? { ...o, depth: o.depth + 1 } : o)),
   };
 }
 
@@ -43,14 +43,14 @@ export function readOwnLayout(
   slot: number,
   view: number,
   cell: number,
-  fallback: Instr[],
+  fallback: NeutralInstr[],
   use: ReturnType<typeof descriptorUse>,
   initializedView = false,
-): Instr {
+): NeutralInstr {
   const empty = { kind: "empty" } as const;
-  const miss: Instr = { op: "br_if", depth: 0 };
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
   // With no consumer guard an absent cell is a valid result. Only a tombstone needs a fresh lookup.
-  const check: Instr[] = use
+  const check: NeutralInstr[] = use
     ? [miss, get(cell), ...use.check, miss, get(cell), use.save]
     : [
         { op: "i32.eqz" },
@@ -59,7 +59,7 @@ export function readOwnLayout(
           blockType: empty,
           then: [
             get(cell),
-            { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.flags },
+            { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.flags },
             n(descriptor.tombstone),
             { op: "i32.and" },
             { op: "br_if", depth: 1 },
@@ -75,12 +75,12 @@ export function readOwnLayout(
         op: "block",
         blockType: empty,
         body: [
-          ...(initializedView ? [] : [get(view), { op: "ref.is_null" } as const, miss]),
+          ...(initializedView ? [] : [get(view), { op: "object.is_null" } as const, miss]),
           get(view),
           n(slot),
-          { op: "array.get", typeIdx: receiverViewType(slots) },
+          { op: "sequence.get", type: receiverViewType(slots) },
           tee(cell),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           ...check,
           { op: "br", depth: 1 },
         ],

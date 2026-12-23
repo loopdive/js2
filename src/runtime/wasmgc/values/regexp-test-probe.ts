@@ -5,11 +5,11 @@ import { BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-func
 import { i32Const as n, localGet as get, localSlotTable, localTee as tee } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { RE_FIELD_FLAGS, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { hasIndexedAlternativeProgram } from "./regexp-indexed-alternatives.js";
 import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_OFF, NATIVE_STR_FIELD_LEN } from "./string-layouts.js";
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 interface RegExpTestProbeOperands {
   readonly state: number;
@@ -27,12 +27,12 @@ interface RegExpTestProbeOperands {
     readonly flatString: number;
     readonly test: FuncHandle;
   };
-  readonly lastIndex: readonly Instr[];
+  readonly lastIndex: readonly NeutralInstr[];
 }
 
 /** Before the source Get, only a fully seeded, unchanged same-realm prototype
  * and a branded receiver with no extra own property prove the original test. */
-export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const { at, locals } = localSlotTable(2, {
     regexp: { name: "regexp", type: ref(d.regexpType) },
@@ -40,11 +40,15 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
     entry: { name: "lastIndexEntry", type: ref(d.entryTypeIdx) },
     index: { name: "lastIndex", type: { kind: "anyref" } },
   });
-  const external = (index: number): Instr[] => [get(index), { op: "any.convert_extern" }];
-  const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
+  const external = (index: number): NeutralInstr[] => [get(index), { op: "value.to_object" }];
+  const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+    op: "record.get",
+    type: typeIdx,
+    field: fieldIdx,
+  });
   const eqz = { op: "i32.eqz" } as const;
-  const miss: Instr = { op: "br_if", depth: 0 };
-  function indexedTest(i: NonNullable<RegExpTestProbeOperands["indexed"]>): Instr {
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  function indexedTest(i: NonNullable<RegExpTestProbeOperands["indexed"]>): NeutralInstr {
     const extra = localSlotTable(2 + locals.length, {
       matcher: { name: "matcher", type: ref(i.carrier) },
       program: { name: "program", type: ref(i.words) },
@@ -60,7 +64,7 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
       blockType: { kind: "empty" },
       body: [
         ...external(1),
-        { op: "ref.test", typeIdx: i.flatString },
+        { op: "object.is", type: i.flatString },
         eqz,
         miss,
         get(at.regexp),
@@ -75,10 +79,10 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
         eqz,
         miss,
         ...external(1),
-        { op: "ref.cast", typeIdx: i.flatString },
+        { op: "object.as", type: i.flatString },
         { op: "local.set", index: subject },
         get(program),
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         get(subject),
         field(i.flatString, NATIVE_STR_FIELD_DATA),
         get(subject),
@@ -102,15 +106,15 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
           { op: "i32.ne" },
           miss,
           ...external(0),
-          { op: "ref.test", typeIdx: d.regexpType },
+          { op: "object.is", type: d.regexpType },
           eqz,
           miss,
           ...external(1),
-          { op: "ref.test", typeIdx: d.stringType },
+          { op: "object.is", type: d.stringType },
           eqz,
           miss,
           ...external(0),
-          { op: "ref.cast", typeIdx: d.regexpType },
+          { op: "object.as", type: d.regexpType },
           tee(at.regexp),
           field(d.objectTypeIdx, OBJECT_FIELD.flags),
           n(BUILTIN_IDENTITY_ONLY_FLAG),
@@ -119,13 +123,13 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
           get(at.regexp),
           field(d.objectTypeIdx, OBJECT_FIELD.proto),
           tee(at.prototype),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           get(at.prototype),
           { op: "global.get", index: d.regexpPrototype },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "ref.eq" },
+          { op: "value.to_object" },
+          { op: "object.as", type: d.objectTypeIdx },
+          { op: "object.same" },
           eqz,
           miss,
           get(at.prototype),
@@ -140,26 +144,26 @@ export function buildRegExpTestProbe(d: RegExpTestProbeOperands): { locals: Loca
           { op: "i32.ne" },
           miss,
           get(at.regexp),
-          { op: "ref.as_non_null" },
+          { op: "object.non_null" },
           ...d.lastIndex,
           { op: "call", funcIdx: d.findOrdinary },
           tee(at.entry),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           ...maskOwnDataEntryFlags(d.entryTypeIdx, at.entry),
           miss,
           get(at.entry),
           field(d.entryTypeIdx, PROP_ENTRY_FIELD.value),
           tee(at.index),
-          { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+          { op: "object.is", type: SMALL_INTEGER },
           eqz,
           miss,
           ...(d.indexed ? [indexedTest(d.indexed)] : []),
           get(0),
           get(1),
           get(at.index),
-          { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-          { op: "i31.get_s" },
+          { op: "object.as", type: SMALL_INTEGER },
+          { op: "integer.unbox" },
           { op: "f64.convert_i32_s" },
           { op: "call", funcIdx: d.match },
           { op: "return" },

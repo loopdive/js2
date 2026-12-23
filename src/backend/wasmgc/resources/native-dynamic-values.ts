@@ -15,7 +15,6 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import { I31_DIFFERENCE_MISS } from "../../../shared/contracts/dynamic-operator-helpers.js";
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { i32Const, localGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import type { IrInstrIntrinsic } from "../../../ir/core/nodes.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
@@ -51,6 +50,7 @@ import {
   type NativeValueDependencies,
   type NativeValueReservations,
 } from "./native-values.js";
+import { SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 
 /** Which of the functions the projection's intrinsics demand. */
 export interface NativeDynamicValueSelection {
@@ -337,24 +337,24 @@ export function fillNativeDynamicValueResources(
       ],
       body: [
         localGet(0),
-        { op: "any.convert_extern" },
+        { op: "value.to_object" },
         { op: "local.tee", index: 2 },
-        { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+        { op: "object.is", type: SMALL_INTEGER },
         localGet(1),
-        { op: "any.convert_extern" },
+        { op: "value.to_object" },
         { op: "local.tee", index: 3 },
-        { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+        { op: "object.is", type: SMALL_INTEGER },
         { op: "i32.and" },
         {
           op: "if",
           blockType: { kind: "val", type: I32 },
           then: [
             localGet(2),
-            { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-            { op: "i31.get_s" },
+            { op: "object.as", type: SMALL_INTEGER },
+            { op: "integer.unbox" },
             localGet(3),
-            { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-            { op: "i31.get_s" },
+            { op: "object.as", type: SMALL_INTEGER },
+            { op: "integer.unbox" },
             { op: "i32.sub" },
           ],
           else: [i32Const(I31_DIFFERENCE_MISS)],
@@ -384,7 +384,7 @@ export function fillNativeDynamicValueResources(
   if (pack.undefinedValue)
     tx.fillFunction(pack.undefinedValue, {
       locals: [],
-      body: [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }, { op: "extern.convert_any" }],
+      body: [{ op: "global.get", index: tx.physicalIndex(values.globals.undefined) }, { op: "value.from_object" }],
     });
   if (pack.isUndefined)
     tx.fillFunction(pack.isUndefined, {
@@ -402,7 +402,7 @@ export function fillNativeDynamicValueResources(
   if (pack.asString)
     tx.fillFunction(pack.asString, {
       locals: [],
-      body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: anyStrTypeIdx }],
+      body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.as", type: anyStrTypeIdx }],
     });
   // (#7354 Fa) A function value enters the carrier as a source closure or (G1) as a built-in the realm holds, and every
   // such carrier descends from the wrapper root: the source closures', or without them the realm's own. A program with

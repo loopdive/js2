@@ -2,31 +2,33 @@
 
 import { expect, it } from "vitest";
 import { predicateFlow } from "../src/backend/wasmgc/program/predicate-flow.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../src/wasm/model/module-records.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const ref: ValType = { kind: "anyref" },
   bit: ValType = { kind: "i32" };
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const check = call(0),
   box = call(1),
   method = call(2);
-const drop: Instr = { op: "drop" },
-  zero: Instr = { op: "i32.const", value: 0 };
-const choice = (yes: Instr[], no: Instr[]): Instr => ({
+const drop: NeutralInstr = { op: "drop" },
+  zero: NeutralInstr = { op: "i32.const", value: 0 };
+const choice = (yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: { kind: "val", type: ref },
   then: yes,
   else: no,
 });
 
-function apply(body: Instr[]) {
-  const mod = createEmptyModule();
+function apply(body: NeutralInstr[]) {
+  const mod = neutralModule();
   for (const name of ["truth", "box", "method"])
     mod.functions.push({ name, typeIdx: 0, locals: [], body: [], exported: false });
-  const fn: WasmFunction = {
+  const fn: WasmFunction<NeutralInstr> = {
     name: "caller",
     typeIdx: 0,
     locals: [
@@ -56,7 +58,7 @@ it("keeps a shared arm as a JS value outside the condition and checks the other 
 });
 
 it("checks loop-carried assignments and normalizes nonzero boxed bits", () => {
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     get(1),
     check,
     drop,
@@ -85,10 +87,15 @@ it("checks loop-carried assignments and normalizes nonzero boxed bits", () => {
   });
 });
 
-it("preserves values observed by a catch, a tee or another read and never retypes parameters", () => {
-  const catchRead: Instr = { op: "try", blockType: { kind: "empty" }, body: [], catches: [], catchAll: [get(1), drop] };
-  const tee: Instr = { op: "local.tee", index: 1 };
-  for (const tail of [[catchRead], [get(0), tee, drop, get(1), check, drop], [get(1), drop]]) {
+it("preserves values observed in a guarded body, a tee or another read and never retypes parameters", () => {
+  const guarded: NeutralInstr = {
+    op: "try_table",
+    blockType: { kind: "empty" },
+    catches: [{ kind: "catch_all", depth: 0 }],
+    body: [get(1), drop],
+  };
+  const tee: NeutralInstr = { op: "local.tee", index: 1 };
+  for (const tail of [[guarded], [get(0), tee, drop, get(1), check, drop], [get(1), drop]]) {
     const ops = [method, set(1), get(1), check, drop, ...tail];
     const result = apply(ops);
     expect(result.locals[0]?.type).toEqual(ref);
@@ -99,7 +106,7 @@ it("preserves values observed by a catch, a tee or another read and never retype
 });
 
 it("does not retag an arm with control transfers or a handler", () => {
-  const controls: Instr[] = [
+  const controls: NeutralInstr[] = [
     { op: "br", depth: 0 },
     { op: "br_table", targets: [], defaultDepth: 0 },
     { op: "try_table", catches: [], body: [], blockType: { kind: "empty" } },
@@ -113,7 +120,7 @@ it("does not retag an arm with control transfers or a handler", () => {
 });
 
 it("handles deeply nested sharing once per instruction list", () => {
-  let body: Instr[] = [method, set(1), get(1), check, drop];
+  let body: NeutralInstr[] = [method, set(1), get(1), check, drop];
   for (let i = 0; i < 8192; i++) body = [zero, { op: "if", blockType: { kind: "empty" }, then: body, else: body }];
   const projected = apply(body);
   expect(projected.locals[0]?.type).toEqual(bit);
@@ -127,7 +134,7 @@ it("handles deeply nested sharing once per instruction list", () => {
 });
 
 it("propagates a transfer through every enclosing conditional", () => {
-  let arm: Instr[] = [get(0), { op: "br", depth: 0 }];
+  let arm: NeutralInstr[] = [get(0), { op: "br", depth: 0 }];
   for (let i = 0; i < 4096; i++) arm = [zero, choice([method], arm), set(1), method];
   const result = apply([...arm, drop, get(1), check]);
   expect(result.locals[0]?.type).toEqual(ref);

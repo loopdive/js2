@@ -1,20 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { isLocalAccess, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-const operand = (op: Instr) =>
-  op.op === "global.get" ||
-  op.op === "local.get" ||
-  op.op === "i32.const" ||
-  op.op === "ref.null" ||
-  op.op === "ref.null.eq";
+const operand = (op: NeutralInstr) =>
+  op.op === "global.get" || op.op === "local.get" || op.op === "i32.const" || op.op === "object.null";
 
-type Constant = Extract<Instr, { op: "global.get" | "i32.const" }>;
+type Constant = Extract<NeutralInstr, { op: "global.get" | "i32.const" }>;
 interface CursorFamily {
   readonly original: number;
   readonly projected: number;
@@ -25,7 +21,7 @@ interface CursorFamily {
 /** All entries to a projected cursor are known, including any calls through
  * its original native adapter. Keep the existing ABI and operand evaluation. */
 export function cursorLiteralArguments(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   pairs: ReadonlyMap<number, number>,
   hashedString: number,
 ): ReadonlyMap<number, ReadonlyMap<number, Constant>> {
@@ -37,8 +33,8 @@ export function cursorLiteralArguments(
     const type = fn && types[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
-  const indexOf = (op: Extract<Instr, { op: "call" | "return_call" | "ref.func" }>) =>
-    physicalFunctionIndex(mod, op.funcIdx);
+  const indexOf = (op: Extract<NeutralInstr, { op: "call" | "return_call" | "function.value" }>) =>
+    physicalFunctionIndex(mod, op.op === "function.value" ? op.function : op.funcIdx);
   const owners = new Map<number, CursorFamily>();
   for (const [original, projected] of pairs) {
     const adapter = mod.functions[original];
@@ -53,9 +49,9 @@ export function cursorLiteralArguments(
     if (
       to.params.length !== arity + 1 ||
       adapter.body.length !== arity + 2 ||
-      nullView?.op !== "ref.null" ||
+      nullView?.op !== "object.null" ||
       view?.kind !== "ref_null" ||
-      nullView.typeIdx !== view.typeIdx ||
+      nullView.type !== view.typeIdx ||
       delegate?.op !== "call" ||
       indexOf(delegate) !== projected ||
       !adapter.body.slice(0, arity).every((op, i) => op.op === "local.get" && op.index === i)
@@ -84,19 +80,19 @@ export function cursorLiteralArguments(
   if (mod.startFuncIdx !== undefined) markEscaped(physicalFunctionIndex(mod, mod.startFuncIdx));
   for (const { init } of mod.globals)
     walkInstructionDag(init, (op) => {
-      if (op.op === "ref.func") markEscaped(indexOf(op));
+      if (op.op === "function.value") markEscaped(indexOf(op));
     });
 
   for (const [caller, fn] of mod.functions.entries()) {
     const pending = [fn.body];
-    const seen = new WeakSet<Instr[]>();
+    const seen = new WeakSet<NeutralInstr[]>();
     while (pending.length) {
       const body = pending.pop()!;
       if (seen.has(body)) continue;
       seen.add(body);
       for (const [i, op] of body.entries()) {
         walkChildren(op, (child) => pending.push(child));
-        if (op.op === "ref.func") {
+        if (op.op === "function.value") {
           markEscaped(indexOf(op));
           continue;
         }

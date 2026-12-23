@@ -13,10 +13,10 @@ import {
 } from "../../../shared/contracts/ascii-token-region.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { SMALL_INDEX_KEY_COUNT } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import { isLocalAccess, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -51,22 +51,26 @@ interface Tail {
   readonly key: number;
   readonly slot: number;
 }
-const miss: Instr = { op: "br_if", depth: 0 };
-const equal: Instr = { op: "ref.eq" };
-const isNull: Instr = { op: "ref.is_null" };
-const eqz: Instr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const equal: NeutralInstr = { op: "object.same" };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const eqz: NeutralInstr = { op: "i32.eqz" };
 const any: ValType = { kind: "anyref" };
 const i32: ValType = { kind: "i32" };
 const empty = { kind: "empty" } as const;
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const local = (ins: Instr | undefined, index: number) => ins?.op === "local.get" && ins.index === index;
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const local = (ins: NeutralInstr | undefined, index: number) => ins?.op === "local.get" && ins.index === index;
 
 function sites(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   layout: Layout,
   direct: Direct,
@@ -98,18 +102,17 @@ function sites(
       tag = ops[7],
       invoke = ops[route.call];
     if (
-      firstTest?.op !== "ref.test" ||
-      guardField?.op !== "struct.get" ||
+      firstTest?.op !== "object.is" ||
+      guardField?.op !== "record.get" ||
       tag?.op !== "i32.const" ||
       !local(ops[10], 1) ||
-      ops[11]?.op !== "ref.cast" ||
+      ops[11]?.op !== "object.as" ||
+      ops[11].nullable ||
       !local(ops[11 + route.receiver], 0) ||
       !local(ops[route.call - 1], 2) ||
       !ops
         .slice(12, route.call)
-        .every(
-          (op) => op.op === "local.get" || op.op === "i32.const" || op.op === "ref.null" || op.op === "ref.null.eq",
-        ) ||
+        .every((op) => op.op === "local.get" || op.op === "i32.const" || op.op === "object.null") ||
       invoke?.op !== "call" ||
       physicalFunctionIndex(mod, invoke.funcIdx) !== route.entry ||
       ops.length !== route.call + 2 ||
@@ -133,7 +136,7 @@ function sites(
       called !== (forwardsView ? projectedTail : tail) ||
       save?.op !== "local.set" ||
       !local(result, save.index) ||
-      nil?.op !== "ref.is_null" ||
+      nil?.op !== "object.is_null" ||
       branch?.op !== "if" ||
       branch.blockType.kind !== "val" ||
       branch.blockType.type.kind !== "anyref" ||
@@ -145,8 +148,8 @@ function sites(
     const slot = layout.ownSlot(key.index);
     if (slot !== undefined)
       plans.set(wrapper, {
-        targetType: firstTest.typeIdx,
-        targetField: guardField.fieldIdx,
+        targetType: firstTest.type,
+        targetField: guardField.field,
         tag: tag.value,
         key: key.index,
         slot,
@@ -163,7 +166,7 @@ export function inlineArrayTail(
   plan: Tail,
   indexKeys: { readonly arrayType: number; readonly global: number },
   lengthKey: number,
-  fallback: Extract<Instr, { op: "call" }>,
+  fallback: Extract<NeutralInstr, { op: "call" }>,
   at: Record<
     | "receiver"
     | "method"
@@ -179,26 +182,26 @@ export function inlineArrayTail(
     number
   > & { readonly proof?: number },
   projectedMiss?: number,
-): Instr[] {
+): NeutralInstr[] {
   const { object, propEntry, propMap, hashedString } = slots;
-  const candidate = (): Instr[] => [
+  const candidate = (): NeutralInstr[] => [
     get(at.map),
     ...buildObjectHintedIndex(hashedString, at.key, [get(at.mask)]),
-    { op: "array.get", typeIdx: propMap },
+    { op: "sequence.get", type: propMap },
   ];
-  const blockDense = (packed: Packed): Instr => ({
+  const blockDense = (packed: Packed): NeutralInstr => ({
     op: "block",
     blockType: empty,
     body: [...denseTail(slots, packed, at.object), tee(at.value), isNull, miss, get(at.value), { op: "br", depth: 2 }],
   });
-  const checkedTable = (): Instr[] => [
+  const checkedTable = (): NeutralInstr[] => [
     get(at.object),
     field(object, OBJECT_FIELD.props),
     tee(at.map),
     isNull,
     miss,
     get(at.map),
-    { op: "array.len" },
+    { op: "sequence.length" },
     tee(at.mask),
     eqz,
     miss,
@@ -207,7 +210,7 @@ export function inlineArrayTail(
     { op: "i32.sub" },
     set(at.mask),
   ];
-  const hintedEntry = (): Instr[] => [
+  const hintedEntry = (): NeutralInstr[] => [
     ...candidate(),
     tee(at.entry),
     isNull,
@@ -217,7 +220,7 @@ export function inlineArrayTail(
     get(at.key),
     equal,
   ];
-  const checkedValue = (): Instr[] => [
+  const checkedValue = (): NeutralInstr[] => [
     get(at.entry),
     field(propEntry, PROP_ENTRY_FIELD.flags),
     n(flags.accessor | flags.tombstone),
@@ -228,7 +231,7 @@ export function inlineArrayTail(
   ];
   // The Array brand and live table are the native tail helper's own lookup
   // preconditions. On a hint miss, compare the already evaluated key by value.
-  const indexEntry: Instr = {
+  const indexEntry: NeutralInstr = {
     op: "block",
     blockType: empty,
     body: [
@@ -238,7 +241,7 @@ export function inlineArrayTail(
         body: [...hintedEntry(), { op: "br_if", depth: 1 }],
       },
       get(at.object),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       get(at.key),
       { op: "call", funcIdx: slots.findOwn },
       tee(at.entry),
@@ -246,7 +249,7 @@ export function inlineArrayTail(
       { op: "br_if", depth: 1 },
     ],
   };
-  const key = (idx: number): Instr[] => [global(idx), cast(hashedString), set(at.key)];
+  const key = (idx: number): NeutralInstr[] => [global(idx), cast(hashedString), set(at.key)];
   return [
     set(at.view),
     set(at.method),
@@ -304,7 +307,7 @@ export function inlineArrayTail(
             ...(at.proof === undefined ? [] : [get(at.object), set(at.proof)]),
             get(at.view),
             n(plan.slot),
-            { op: "array.get", typeIdx: receiverViewType(slots) },
+            { op: "sequence.get", type: receiverViewType(slots) },
             tee(at.entry),
             isNull,
             miss,
@@ -355,12 +358,12 @@ export function inlineArrayTail(
             miss,
             ...checkedValue(),
             tee(at.value),
-            test(I31_HEAP_TYPE),
+            test(SMALL_INTEGER),
             eqz,
             miss,
             get(at.value),
-            cast(I31_HEAP_TYPE),
-            { op: "i31.get_s" },
+            cast(SMALL_INTEGER),
+            { op: "integer.unbox" },
             n(1),
             { op: "i32.sub" },
             tee(at.index),
@@ -369,7 +372,7 @@ export function inlineArrayTail(
             miss,
             global(indexKeys.global),
             get(at.index),
-            { op: "array.get", typeIdx: indexKeys.arrayType },
+            { op: "sequence.get", type: indexKeys.arrayType },
             cast(hashedString),
             set(at.key),
             indexEntry,
@@ -381,7 +384,7 @@ export function inlineArrayTail(
             { op: "br", depth: 1 },
           ],
         },
-        ...(at.proof === undefined ? [] : [{ op: "ref.null" as const, typeIdx: object }, set(at.proof)]),
+        ...(at.proof === undefined ? [] : [{ op: "object.null" as const, type: object }, set(at.proof)]),
         get(at.receiver),
         get(at.method),
         get(at.view),
@@ -393,7 +396,7 @@ export function inlineArrayTail(
 
 /** The exact ordinary receiver and initialized realm prefix used by native
  * scanners. The first 14 instructions touch only these two scratch locals. */
-export function scannerOwnerPrefix(ops: Instr[], slots: NativeReceiverSlots) {
+export function scannerOwnerPrefix(ops: NeutralInstr[], slots: NativeReceiverSlots) {
   const [
     state,
     ready,
@@ -419,16 +422,17 @@ export function scannerOwnerPrefix(ops: Instr[], slots: NativeReceiverSlots) {
     ![realmExit, typeExit, flagsExit].every((op) => op?.op === "br_if" && op.depth === 0) ||
     !local(arg, 0) ||
     raw?.op !== "local.tee" ||
-    objectTest?.op !== "ref.test" ||
-    objectTest.typeIdx !== slots.object ||
+    objectTest?.op !== "object.is" ||
+    objectTest.type !== slots.object ||
     inverse?.op !== "i32.eqz" ||
     !local(reload, raw.index) ||
-    objectCast?.op !== "ref.cast" ||
-    objectCast.typeIdx !== slots.object ||
+    objectCast?.op !== "object.as" ||
+    objectCast.nullable ||
+    objectCast.type !== slots.object ||
     receiver?.op !== "local.tee" ||
-    flags?.op !== "struct.get" ||
-    flags.typeIdx !== slots.object ||
-    flags.fieldIdx !== OBJECT_FIELD.flags ||
+    flags?.op !== "record.get" ||
+    flags.type !== slots.object ||
+    flags.field !== OBJECT_FIELD.flags ||
     raw.index === receiver.index
   )
     return;
@@ -438,11 +442,11 @@ export function scannerOwnerPrefix(ops: Instr[], slots: NativeReceiverSlots) {
 /** Consume the successful context probe's checked receiver and its live view.
  * The alternate arm retains all original guards for any unproved caller. */
 function checkedDispatch(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
   slots: NativeReceiverSlots,
   layout: Layout,
-): Instr[] | undefined {
+): NeutralInstr[] | undefined {
   const view = sig.params.length - 1;
   const block = fn.body[0];
   if (
@@ -462,12 +466,12 @@ function checkedDispatch(
   const [parentArg, parent, saveParent, viewArg, nil, choose, saveView] = block.body.slice(prefix.end);
   if (
     !local(parentArg, receiver.index) ||
-    parent?.op !== "struct.get" ||
-    parent.typeIdx !== slots.object ||
-    parent.fieldIdx !== OBJECT_FIELD.proto ||
+    parent?.op !== "record.get" ||
+    parent.type !== slots.object ||
+    parent.field !== OBJECT_FIELD.proto ||
     saveParent?.op !== "local.set" ||
     !local(viewArg, view) ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     choose?.op !== "if" ||
     choose.blockType.kind !== "val" ||
     choose.blockType.type.kind !== "ref_null" ||
@@ -487,16 +491,17 @@ function checkedDispatch(
   if (
     choose.then.length !== 3 ||
     !local(owner, receiver.index) ||
-    layoutTest?.op !== "ref.test" ||
-    layoutTest.typeIdx !== layout.receiverType ||
+    layoutTest?.op !== "object.is" ||
+    layoutTest.type !== layout.receiverType ||
     extract?.op !== "if" ||
     extract.then.length !== 3 ||
     !local(extract.then[0], receiver.index) ||
-    extract.then[1]?.op !== "ref.cast" ||
-    extract.then[1].typeIdx !== layout.receiverType ||
-    extract.then[2]?.op !== "struct.get" ||
-    extract.then[2].typeIdx !== layout.receiverType ||
-    extract.then[2].fieldIdx !== layout.receiverField ||
+    extract.then[1]?.op !== "object.as" ||
+    extract.then[1].nullable ||
+    extract.then[1].type !== layout.receiverType ||
+    extract.then[2]?.op !== "record.get" ||
+    extract.then[2].type !== layout.receiverType ||
+    extract.then[2].field !== layout.receiverField ||
     extract.else?.length !== 1 ||
     extract.else[0]?.op !== "global.get"
   )
@@ -536,7 +541,7 @@ function checkedDispatch(
 }
 
 export function inlineGuardedArrayTails<
-  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(
   mod: M,
   slots: NativeReceiverSlots | undefined,
@@ -566,8 +571,8 @@ export function inlineGuardedArrayTails<
     return mod;
   const literalArray = mod.globals[keys.global]?.init.at(-1);
   if (
-    literalArray?.op !== "array.new_fixed" ||
-    literalArray.typeIdx !== keys.arrayType ||
+    literalArray?.op !== "sequence.new_fixed" ||
+    literalArray.type !== keys.arrayType ||
     literalArray.length !== SMALL_INDEX_KEY_COUNT
   )
     return mod;
@@ -578,7 +583,7 @@ export function inlineGuardedArrayTails<
     const sig = types[mod.functions[index]?.typeIdx ?? -1]?.definition;
     return sig?.kind === "func" ? sig : undefined;
   };
-  const target = (op: Instr) => (op.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
+  const target = (op: NeutralInstr) => (op.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
   const dispatcher = mod.functions[projectedDispatch];
   const dispatchSig = signature(projectedDispatch);
   const checkedBody = dispatcher && dispatchSig && checkedDispatch(dispatcher, dispatchSig, slots, layout);
@@ -589,7 +594,7 @@ export function inlineGuardedArrayTails<
       source.unitId,
     ]),
   );
-  const isPlannedSite = (call: Extract<Instr, { op: "call" }>, plan: Tail) => {
+  const isPlannedSite = (call: Extract<NeutralInstr, { op: "call" }>, plan: Tail) => {
     const profile = call.callTargetProfile;
     const unit = units.get(plan.tag);
     const key = unit && profile && heat?.get(profile.unitId)?.get(profile.value)?.get(unit)?.arrayTailReadKey;
@@ -608,7 +613,7 @@ export function inlineGuardedArrayTails<
     if (viewType?.kind !== "ref_null" || viewType.typeIdx !== receiverViewType(slots)) return fn;
     const writes = new Set<number>();
     let hasDispatch = false;
-    const candidates: { op: Extract<Instr, { op: "call" }>; plan: Tail; index: number }[] = [];
+    const candidates: { op: Extract<NeutralInstr, { op: "call" }>; plan: Tail; index: number }[] = [];
     const arrays = new Set([fn.body]);
     for (const ops of arrays)
       for (const [i, op] of ops.entries()) {
@@ -648,12 +653,7 @@ export function inlineGuardedArrayTails<
       local(inputs[asciiTokenRegionOperand("context")], saveContext.index) &&
       local(inputs.at(-1), view) &&
       inputs.every(
-        (op) =>
-          op.op === "local.get" ||
-          op.op === "global.get" ||
-          op.op === "i32.const" ||
-          op.op === "ref.null" ||
-          op.op === "ref.null.eq",
+        (op) => op.op === "local.get" || op.op === "global.get" || op.op === "i32.const" || op.op === "object.null",
       );
     const locals = [...fn.locals];
     const add = (name: string, type: ValType) => sig.params.length + locals.push({ name, type }) - 1;
@@ -696,7 +696,7 @@ export function inlineGuardedArrayTails<
     locals: [],
     body: [
       ...dispatchSig.params.map((_, i) => get(i)),
-      { op: "ref.null", typeIdx: slots.object },
+      { op: "object.null", type: slots.object },
       { op: "call", funcIdx: checkedIndex },
     ],
   };

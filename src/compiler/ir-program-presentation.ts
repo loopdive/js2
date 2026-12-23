@@ -46,7 +46,6 @@ import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
-import { shareLocals } from "../wasm/physical/shared-locals.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -75,12 +74,6 @@ import {
   registerCallTargetProfile,
   type GuardedCallFacts,
 } from "../backend/wasmgc/program/call-target-profile.js";
-
-import { finalizeInternalGcProgram } from "../backend/wasmgc/program/internal-gc-carriers.js";
-import { outlineColdRegions } from "../backend/wasmgc/program/outline-cold-regions.js";
-import { orderProfiledFields } from "../backend/wasmgc/program/profiled-field-order.js";
-import { emittedFunctionBodies } from "../wasm/code-immediates.js";
-import { emitBinary } from "../emit/binary.js";
 import { buildLinearOptions } from "./linear-options.js";
 
 export interface PreparedProfileOptions {
@@ -88,17 +81,17 @@ export interface PreparedProfileOptions {
   truthinessProfiling?: import("../backend/wasmgc/program/truthiness-profile.js").TruthinessProfiling;
   /** Profiled source targets for the guarded native Function.prototype.call path. */
   callTargetProfiling?: import("../backend/wasmgc/program/call-target-profile.js").CallTargetProfile;
-  /** Train or consume a profile of guarded own data reads on the Prepared standalone WasmGC path. */
+  /** Train or consume a profile of guarded own data reads of a Prepared program without WASI. */
   propertyReadProfiling?: import("../backend/wasmgc/program/property-read-profile.js").PropertyReadProfiling;
   /** Outline closed arms observed cold in every replay of an exact raw Prepared WasmGC build. */
   coldRegionProfile?: import("../backend/wasmgc/program/outline-cold-regions.js").ColdRegionProfile;
-  /** Order private fields after cold outlining in closed Prepared standalone WasmGC executables. */
+  /** Order private fields after cold outlining in closed Prepared executables without WASI. */
   fieldOrderProfile?: import("../backend/wasmgc/program/profiled-field-order.js").FieldOrderProfile;
   /** Attach an offline Wasm branch profile after async optimization. Requires `optimize`.
    * Compilation does not train the profile or instantiate the module. */
   wasmBranchProfile?: import("../emit/branch-hints.js").WasmBranchProfile;
   /**
-   * Enable the two-prototype absence cache for eligible Prepared standalone WasmGC records.
+   * Enable the two-prototype absence cache for eligible records of a Prepared program without WASI.
    * Enabled by default. Set to false to compile without the cache.
    */
   experimentalCompactRecordParentCache?: boolean;
@@ -120,42 +113,9 @@ export function preparedBackendOptions(
     moduleName: options.moduleName ?? "module",
     ...(options.truthinessProfiling && native ? { mapTruthinessSites: true as const } : {}),
     ...(options.callTargetProfiling && native ? { mapCallTargetSites: true as const } : {}),
-    ...preparedNumberFormatOptions(backend, target),
+    ...preparedNumberFormatOptions(target),
     ...(backend === "linear" ? { linear: buildLinearOptions(options, undefined) } : {}),
   };
-}
-
-export function finalizePreparedEncoding(mod: WasmModule, options: PreparedProfileOptions, relocatableObject: boolean) {
-  const request = options.propertyReadProfiling;
-  let encodingModule = finalizeInternalGcProgram(
-    mod,
-    request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(shareLocals(baseline))) },
-    options.experimentalCompactRecordParentCache !== false,
-  );
-  const profile = options.coldRegionProfile;
-  if (profile?.schema === "wasmgc-cold-if-v1" && !encodingModule.imports.length) {
-    const names = new Set(profile.functions.map(({ name }) => name));
-    const hashes = new Map<number, string>();
-    if (names.size) {
-      let index = 0;
-      for (const body of emittedFunctionBodies(emitBinary(shareLocals(encodingModule)))) {
-        if (names.has(encodingModule.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
-        index++;
-      }
-    }
-    encodingModule = outlineColdRegions(encodingModule, profile, hashes);
-  }
-  if (
-    options.fieldOrderProfile &&
-    !relocatableObject &&
-    !encodingModule.imports.length &&
-    request?.mode !== "instrument" &&
-    options.truthinessProfiling?.mode !== "map"
-  ) {
-    encodingModule = orderProfiledFields(encodingModule, options.fieldOrderProfile);
-  }
-  // (#8757) Last: a step before may add locals, or ask whether a local is written once. The profiles name this form.
-  return shareLocals(encodingModule);
 }
 
 export interface IrProgramPresentationRequest {
@@ -1267,7 +1227,6 @@ function copyModuleData(module: WasmModule): WasmModule {
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();
-  if (mod.neutral) return result;
   const add = (parent: object, key: PropertyKey, type: ValType): void => {
     if (type.kind !== "ref") return;
     const slots = result.get(parent) ?? new Map<PropertyKey, ValType>();

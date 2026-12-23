@@ -6,7 +6,7 @@
  *
  * - Host async frames keep a JS value across `await` (identity transport,
  *   physically the host's `externref`).
- * - (#7354 D1) Internal synchronous functions on standalone WasmGC take and
+ * - (#7354 D1) Internal synchronous functions on standalone take and
  *   return an explicitly annotated `any`: the dynamic-value legalization lowers
  *   it to the native `externref` carrier. An exported `any` is a host boundary
  *   and keeps its existing contract (the Boolean `any` result, or a refusal).
@@ -206,7 +206,7 @@ export const declaresMemberOf =
  * not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (policy.backend !== "wasmgc" || hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return false;
+  if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -348,9 +348,9 @@ function staticFunctionValue(
   return !preparedBindingRewritten(checker, name);
 }
 
-/** The lane has the native dynamic carrier (wasmgc standalone). */
+/** The lane has the native dynamic carrier (standalone). */
 export function nativeDynamicLane(policy: SourcePolicy): boolean {
-  return policy.backend === "wasmgc" && policy.target === "standalone";
+  return policy.target === "standalone";
 }
 
 /** (#7354 F1b) Closures are function objects: the native lane, where a function object's `name` is a native string. */

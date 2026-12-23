@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -8,12 +8,12 @@ import { guardExistingRecord } from "./compact-record-access.js";
 import { lastInline, loadValue, nullable, storeValue, type RecordLayout } from "./compact-record-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-type Children = (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr;
-type Global = Extract<Instr, { op: "global.get" }>;
+type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
+type Global = Extract<NeutralInstr, { op: "global.get" }>;
 const empty = { kind: "empty" } as const;
 const anyref = { kind: "anyref" } as const;
 
-function keySource(operand: Instr, prefix: Instr[]): Global | undefined {
+function keySource(operand: NeutralInstr, prefix: NeutralInstr[]): Global | undefined {
   if (operand.op === "global.get") return operand;
   if (operand.op !== "local.get") return;
   // The compiler saves the literal keys immediately before loading the
@@ -27,22 +27,22 @@ function keySource(operand: Instr, prefix: Instr[]): Global | undefined {
 }
 
 export function replaceCompactRecordPairs(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   arity: number,
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   d: RecordLayout,
   replace: number,
   layouts: readonly number[][],
   children: Children,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const local = arity + fn.locals.length;
   const previous = local + 1;
-  const memo = new WeakMap<Instr[], Instr[]>();
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   let used = false;
-  function rewrite(ops: Instr[]): Instr[] {
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const known = memo.get(ops);
     if (known) return known;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (const [i, op] of ops.entries()) {
       if (i < 5 || op.op !== "call" || physicalFunctionIndex(mod, op.funcIdx) !== replace) {
@@ -81,7 +81,7 @@ export function replaceCompactRecordPairs(
         ]),
         ...loadValue(d, local, positionA),
         tee(previous),
-        { op: "ref.is_null" } as const,
+        { op: "object.is_null" } as const,
         { op: "br_if", depth: 0 } as const,
         ...storeValue(d, local, positionA, first.index, "replace"),
         ...storeValue(d, local, positionB, second.index, "replace"),

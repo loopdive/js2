@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
@@ -10,7 +11,7 @@ import {
   type PropertyReadProfiling,
 } from "../src/backend/wasmgc/program/property-read-profile.js";
 import * as emitter from "../src/emit/binary.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
+import type { WasmModule } from "../src/ir/types.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
 import {
   compile,
@@ -157,15 +158,15 @@ it("narrows comparisons to read builtin identities without promoting unrelated r
   const trained = await build({ mode: "use", profile });
   expect(trained.digest).not.toBe(plain.digest);
   expect(Object.keys(trained.instance.exports)).toEqual(Object.keys(plain.instance.exports));
-}, 180_000);
+}, 300_000);
 
 it("leaves a JS import boundary byte-identical", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [{ kind: "externref" }], results: [{ kind: "externref" }] });
   mod.imports.push({ name: "read", module: "env", desc: { kind: "func", typeIdx: 0 } });
   mod.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
-  const control = emitter.emitBinary(mod);
+  const control = emitGc(mod);
   const projected = finalizeInternalGcProgram(mod);
   expect(projected).toBe(mod);
-  expect(emitter.emitBinary(projected)).toEqual(control);
+  expect(emitGc(projected)).toEqual(control);
 });

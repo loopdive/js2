@@ -2,7 +2,8 @@
 
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -10,12 +11,12 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-export type HelperSites = WeakMap<Instr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
+export type HelperSites = WeakMap<NeutralInstr[], Map<number, { key: number; owner?: number; proven?: boolean }>> & {
   readonly provenKeys: ReadonlyMap<number, number>;
-  readonly storeKey?: (ops: Instr[], at: number) => number | undefined;
+  readonly storeKey?: (ops: NeutralInstr[], at: number) => number | undefined;
 };
 interface Probe {
-  ops: Instr[];
+  ops: NeutralInstr[];
   start: number;
   parameter: number;
   owner?: number;
@@ -31,7 +32,7 @@ interface Helper {
 // loads the current receiver with no argument; the explicit form takes one
 // local. Neither ABI licenses substituting the argument for the call result.
 export function receiverPrologue(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   types = indexPhysicalTypes(mod.types).entries,
 ) {
@@ -47,7 +48,7 @@ export function receiverPrologue(
   )
     return;
   const arity = sig.params.length;
-  return ({ body }: WasmFunction) => {
+  return ({ body }: WasmFunction<NeutralInstr>) => {
     if (arity === 1 && body[0]?.op !== "local.get") return;
     const call = body[arity],
       save = body[arity + 1];
@@ -56,9 +57,12 @@ export function receiverPrologue(
   };
 }
 
-export function inspectReceiverSites(fn: WasmFunction, visit: (ops: Instr[], i: number, op: Instr) => void): void {
-  const seen = new WeakSet<Instr[]>();
-  function scan(ops: Instr[]): void {
+export function inspectReceiverSites(
+  fn: WasmFunction<NeutralInstr>,
+  visit: (ops: NeutralInstr[], i: number, op: NeutralInstr) => void,
+): void {
+  const seen = new WeakSet<NeutralInstr[]>();
+  function scan(ops: NeutralInstr[]): void {
     if (seen.has(ops)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
@@ -71,7 +75,7 @@ export function inspectReceiverSites(fn: WasmFunction, visit: (ops: Instr[], i: 
 
 /** The native cursor authenticates its ordinary receiver in its guarded
  * prologue. Only that saved local can share an always-initialized view. */
-export function nativeCursorReceiver(fn: WasmFunction, object: number): number | undefined {
+export function nativeCursorReceiver(fn: WasmFunction<NeutralInstr>, object: number): number | undefined {
   const block = fn.body[0];
   if (block?.op !== "block" || block.blockType.kind !== "empty") return;
   for (let i = 0; i + 9 < block.body.length; i++) {
@@ -80,19 +84,20 @@ export function nativeCursorReceiver(fn: WasmFunction, object: number): number |
       arg?.op !== "local.get" ||
       arg.index !== 0 ||
       raw?.op !== "local.tee" ||
-      test?.op !== "ref.test" ||
-      test.typeIdx !== object ||
+      test?.op !== "object.is" ||
+      test.type !== object ||
       inverse?.op !== "i32.eqz" ||
       exit?.op !== "br_if" ||
       exit.depth !== 0 ||
       reload?.op !== "local.get" ||
       reload.index !== raw.index ||
-      cast?.op !== "ref.cast" ||
-      cast.typeIdx !== object ||
+      cast?.op !== "object.as" ||
+      cast.nullable ||
+      cast.type !== object ||
       save?.op !== "local.tee" ||
-      flags?.op !== "struct.get" ||
-      flags.typeIdx !== object ||
-      flags.fieldIdx !== OBJECT_FIELD.flags ||
+      flags?.op !== "record.get" ||
+      flags.type !== object ||
+      flags.field !== OBJECT_FIELD.flags ||
       reject?.op !== "br_if" ||
       reject.depth !== 0
     )
@@ -105,7 +110,12 @@ export function nativeCursorReceiver(fn: WasmFunction, object: number): number |
   }
 }
 
-function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, fn: WasmFunction, params: ValType[]) {
+function collectProbes(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  fn: WasmFunction<NeutralInstr>,
+  params: ValType[],
+) {
   const probes: Probe[] = [];
   const parents = new Map<number, number>();
   const object = (local: number) => {
@@ -117,15 +127,15 @@ function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, f
       const field = ops[i - 1],
         owner = ops[i - 2];
       if (
-        field?.op === "struct.get" &&
-        field.typeIdx === slots.object &&
-        field.fieldIdx === OBJECT_FIELD.proto &&
+        field?.op === "record.get" &&
+        field.type === slots.object &&
+        field.field === OBJECT_FIELD.proto &&
         owner?.op === "local.get" &&
         object(owner.index)
       )
         parents.set(op.index, owner.index);
     }
-    if (op.op !== "call" || ops[i - 2]?.op !== "ref.as_non_null") return;
+    if (op.op !== "call" || ops[i - 2]?.op !== "object.non_null") return;
     const base = ops[i - 3],
       key = ops[i - 1];
     if (
@@ -142,7 +152,7 @@ function collectProbes(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, f
 }
 
 // A unique syntactic write need not dominate a use. It only predicts a key worth guarding.
-export function literalLocals(fn: WasmFunction) {
+export function literalLocals(fn: WasmFunction<NeutralInstr>) {
   const locals = new Map<number, number | undefined>();
   inspectReceiverSites(fn, (ops, i, op) => {
     if (op.op !== "local.set" && op.op !== "local.tee") return;
@@ -152,16 +162,19 @@ export function literalLocals(fn: WasmFunction) {
   return locals;
 }
 
-function observeCalls(mod: PhysicalModuleStorage, fn: WasmFunction, helpers: Map<number, Helper>) {
+function observeCalls(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  fn: WasmFunction<NeutralInstr>,
+  helpers: Map<number, Helper>,
+) {
   let locals: ReturnType<typeof literalLocals> | undefined;
   inspectReceiverSites(fn, (ops, i, op) => {
-    if (op.op !== "call" && op.op !== "return_call" && op.op !== "ref.func") return;
-    const target = physicalFunctionIndex(mod, op.funcIdx);
-    if (op.op === "ref.func") {
-      helpers.delete(target);
+    if (op.op === "function.value") {
+      helpers.delete(physicalFunctionIndex(mod, op.function));
       return;
     }
-    const helper = helpers.get(target);
+    if (op.op !== "call" && op.op !== "return_call") return;
+    const helper = helpers.get(physicalFunctionIndex(mod, op.funcIdx));
     if (!helper) return;
     // Decode only the suffix of unambiguous single-value pushes. An unknown
     // stack effect rules out this argument and all preceding ones.
@@ -174,7 +187,7 @@ function observeCalls(mod: PhysicalModuleStorage, fn: WasmFunction, helpers: Map
       else if (value?.op === "local.get") {
         helper.uncertain.add(k);
         if (helper.probes.some((p) => p.parameter === k)) args[k] = (locals ??= literalLocals(fn)).get(value.index);
-      } else if (value?.op !== "i32.const" && value?.op !== "ref.null") break;
+      } else if (value?.op !== "i32.const" && value?.op !== "object.null") break;
     }
     for (const { parameter } of helper.probes) {
       const key = args[parameter],
@@ -188,12 +201,12 @@ function observeCalls(mod: PhysicalModuleStorage, fn: WasmFunction, helpers: Map
 // immutable. Each definition must resolve the same proven literal through
 // the registered own lookup. The default null cannot complete a struct.set.
 function cursorStoreKeys(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   slots: NativeReceiverSlots,
   helper: Helper,
   keys: ReadonlyMap<number, number>,
 ) {
-  const sources = new WeakMap<Instr[], Map<number, number>>();
+  const sources = new WeakMap<NeutralInstr[], Map<number, number>>();
   for (const { ops, start, parameter } of helper.probes) {
     const key = keys.get(parameter);
     if (key === undefined) continue;
@@ -211,12 +224,11 @@ function cursorStoreKeys(
   });
   // Only accept the exact operand suffix in this sequence. A shared
   // instruction object may have different operands in another arm.
-  return (ops: Instr[], at: number) => {
+  return (ops: NeutralInstr[], at: number) => {
     const store = ops[at];
-    if (store?.op !== "struct.set" || store.typeIdx !== slots.propEntry || store.fieldIdx !== PROP_ENTRY_FIELD.value)
-      return;
+    if (store?.op !== "record.set" || store.type !== slots.propEntry || store.field !== PROP_ENTRY_FIELD.value) return;
     let i = at - 1;
-    if (ops[i]?.op === "ref.i31") {
+    if (ops[i]?.op === "integer.box") {
       i--;
       if (ops[i]?.op === "i32.add" && ops[i - 1]?.op === "i32.const") i -= 2;
       if (ops[i]?.op !== "local.get") return;
@@ -229,7 +241,7 @@ function cursorStoreKeys(
 /** Only hints. The emitted consumer must check the actual key, receiver,
  * and (when applicable) the exact current prototype before using a descriptor. */
 export function receiverHelperSites(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve?: (key: number, parent: boolean) => void,
@@ -255,7 +267,7 @@ export function receiverHelperSites(
     for (const h of element.funcIndices) helpers.delete(physicalFunctionIndex(mod, h));
   for (const h of mod.declaredFuncRefs) helpers.delete(physicalFunctionIndex(mod, h));
   for (const g of mod.globals) {
-    for (const op of g.init) if (op.op === "ref.func") helpers.delete(physicalFunctionIndex(mod, op.funcIdx));
+    for (const op of g.init) if (op.op === "function.value") helpers.delete(physicalFunctionIndex(mod, op.function));
   }
   if (!helpers.size) return sites;
   for (const fn of mod.functions) observeCalls(mod, fn, helpers);

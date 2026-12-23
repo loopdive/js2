@@ -11,9 +11,8 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { SMALL_INTEGER, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -23,10 +22,10 @@ import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bo
 
 type Tag = NonNullable<ReturnType<typeof privateMethodTag>>;
 const empty = { kind: "empty" } as const;
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
-const isNull: Instr = { op: "ref.is_null" };
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
 interface ScopeLayout {
   readonly receiverType: number;
@@ -50,7 +49,7 @@ export function buildScopeScanGuard(
   tags: readonly Tag[],
   elementField: number | undefined,
   cached: Cached | undefined,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const { object, propEntry, findOwn, state } = slots;
   const nullable = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const { at, locals } = localSlotTable(ARITY, {
@@ -61,9 +60,18 @@ export function buildScopeScanGuard(
     closure: { name: "closure", type: { kind: "anyref" } },
     bits: { name: "bits", type: { kind: "anyref" } },
   });
-  const read = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-  const find = (base: number, key: number): Instr[] => [get(base), { op: "ref.as_non_null" }, get(key), call(findOwn)];
-  const ordinary = (base: number): Instr[] => [
+  const read = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+    op: "record.get",
+    type: typeIdx,
+    field: fieldIdx,
+  });
+  const find = (base: number, key: number): NeutralInstr[] => [
+    get(base),
+    { op: "object.non_null" },
+    get(key),
+    call(findOwn),
+  ];
+  const ordinary = (base: number): NeutralInstr[] => [
     get(base),
     read(object, OBJECT_FIELD.flags),
     miss,
@@ -72,7 +80,7 @@ export function buildScopeScanGuard(
     isNull,
     miss,
   ];
-  function check(tag: Tag, index: number): Instr[] {
+  function check(tag: Tag, index: number): NeutralInstr[] {
     const accessor = index < 2 || index === 4;
     const key = KEYS[index]!;
     return [
@@ -80,7 +88,7 @@ export function buildScopeScanGuard(
         ? [
             get(at.view),
             n(cached.entries[index]!),
-            { op: "array.get", typeIdx: receiverViewType(slots) } as const,
+            { op: "sequence.get", type: receiverViewType(slots) } as const,
             set(at.entry),
           ]
         : [...find(at.owner, key), tee(at.entry), isNull, ifEmpty([...find(at.parent, key), set(at.entry)])]),
@@ -97,11 +105,11 @@ export function buildScopeScanGuard(
       get(at.entry),
       read(propEntry, accessor ? PROP_ENTRY_FIELD.get : PROP_ENTRY_FIELD.value),
       tee(at.closure),
-      { op: "ref.test", typeIdx: tag.type },
+      { op: "object.is", type: tag.type },
       eqz,
       miss,
       get(at.closure),
-      { op: "ref.cast", typeIdx: tag.type },
+      { op: "object.as", type: tag.type },
       read(tag.type, tag.field),
       n(tag.tag),
       { op: "i32.ne" },
@@ -109,14 +117,14 @@ export function buildScopeScanGuard(
     ];
   }
   const all = elementField !== undefined && tags.length === 5;
-  const objectGuard: Instr[] = cached
+  const objectGuard: NeutralInstr[] = cached
     ? [
         get(0),
-        { op: "ref.test", typeIdx: cached.receiverType },
+        { op: "object.is", type: cached.receiverType },
         eqz,
         miss,
         get(0),
-        { op: "ref.cast", typeIdx: cached.receiverType },
+        { op: "object.as", type: cached.receiverType },
         tee(at.owner),
         read(cached.receiverType, cached.receiverField),
         tee(at.view),
@@ -128,11 +136,11 @@ export function buildScopeScanGuard(
       ]
     : [
         get(0),
-        { op: "ref.test", typeIdx: object },
+        { op: "object.is", type: object },
         eqz,
         miss,
         get(0),
-        { op: "ref.cast", typeIdx: object },
+        { op: "object.as", type: object },
         set(at.owner),
         ...ordinary(at.owner),
         get(at.owner),
@@ -142,7 +150,7 @@ export function buildScopeScanGuard(
         miss,
         ...ordinary(at.parent),
       ];
-  const exclusion: Instr[] = all
+  const exclusion: NeutralInstr[] = all
     ? [
         tee(at.bits),
         isNull,
@@ -151,12 +159,12 @@ export function buildScopeScanGuard(
         get(8),
         call(elementField),
         tee(at.bits),
-        { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+        { op: "object.is", type: SMALL_INTEGER },
         eqz,
         miss,
         get(at.bits),
-        { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-        { op: "i31.get_s" },
+        { op: "object.as", type: SMALL_INTEGER },
+        { op: "integer.unbox" },
         get(16),
         get(17),
         isNull,
@@ -166,12 +174,12 @@ export function buildScopeScanGuard(
           then: [n(0)],
           else: [
             get(17),
-            { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+            { op: "object.is", type: SMALL_INTEGER },
             eqz,
             { op: "br_if", depth: 1 },
             get(17),
-            { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-            { op: "i31.get_s" },
+            { op: "object.as", type: SMALL_INTEGER },
+            { op: "integer.unbox" },
           ],
         },
         { op: "i32.or" },
@@ -203,11 +211,11 @@ export function buildScopeScanGuard(
           miss,
           ...(all ? [get(1), get(15), call(equal), miss] : []),
           ...objectGuard,
-          ...MASKS.slice(0, all ? 4 : 2).flatMap((mask): Instr[] => [
+          ...MASKS.slice(0, all ? 4 : 2).flatMap((mask): NeutralInstr[] => [
             get(mask),
             isNull,
             get(mask),
-            { op: "ref.test", typeIdx: I31_HEAP_TYPE },
+            { op: "object.is", type: SMALL_INTEGER },
             { op: "i32.or" },
             eqz,
             miss,
@@ -231,7 +239,7 @@ export function buildScopeScanGuard(
 
 /** A plan name can only predict a closure. The specialization checks the
  * immutable tag on the current descriptor before relying on its body. */
-export function specializeScopeScanGuards<M extends PhysicalModuleStorage>(
+export function specializeScopeScanGuards<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots?: NativeReceiverSlots,
   layout?: ScopeLayout,
@@ -243,9 +251,12 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage>(
   if (!slots || probe === undefined || scan === undefined || equal === undefined || mod.imports.length) return mod;
   const calls = directCallMatcher(mod);
   const known = new Map<string, Tag | null>();
-  const sites = new Map<Instr, { targets: readonly string[]; entries?: readonly number[]; scansSameKeys: boolean }>();
+  const sites = new Map<
+    NeutralInstr,
+    { targets: readonly string[]; entries?: readonly number[]; scansSameKeys: boolean }
+  >();
   const elementField = slots.cursor?.scopeField;
-  const visited = new WeakSet<Instr[]>();
+  const visited = new WeakSet<NeutralInstr[]>();
   for (const fn of mod.functions) {
     const lists = new Set([fn.body]);
     for (const ops of lists) {
@@ -253,7 +264,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage>(
       visited.add(ops);
       for (const [i, op] of ops.entries()) {
         walkChildren(op, (child) => lists.add(child));
-        if (op.op === "struct.new" && op.sourceClosure?.method) {
+        if (op.op === "record.new" && op.sourceClosure?.method) {
           const tag = privateMethodTag(op);
           if (!tag) continue;
           const id = op.sourceClosure.method;
@@ -267,11 +278,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage>(
           i >= ARITY &&
           operands.every(
             (arg) =>
-              arg.op === "local.get" ||
-              arg.op === "global.get" ||
-              arg.op === "i32.const" ||
-              arg.op === "ref.null" ||
-              arg.op === "ref.null.eq",
+              arg.op === "local.get" || arg.op === "global.get" || arg.op === "i32.const" || arg.op === "object.null",
           );
         const scanArg = [0, 7, 8, 9, 10];
         const scansSameKeys = [...(layout?.scanKeys ?? [])].every(([param, index]) => {
@@ -295,7 +302,7 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage>(
     }
   }
   if (!sites.size) return mod;
-  const replacements = new Map<Instr, Instr>();
+  const replacements = new Map<NeutralInstr, NeutralInstr>();
   const helpers = new Map<string, number>();
   const functions = [...mod.functions];
   for (const [site, { targets, entries, scansSameKeys }] of sites) {
@@ -324,8 +331,8 @@ export function specializeScopeScanGuards<M extends PhysicalModuleStorage>(
     replacements.set(site, { op: "call", funcIdx: helper, sourcePos: site.sourcePos });
   }
   if (!replacements.size) return mod;
-  const arrays = new Map<Instr[], Instr[]>();
-  function visit(ops: Instr[]) {
+  const arrays = new Map<NeutralInstr[], NeutralInstr[]>();
+  function visit(ops: NeutralInstr[]) {
     let rewritten = arrays.get(ops);
     if (!rewritten) arrays.set(ops, (rewritten = []));
     return rewritten;

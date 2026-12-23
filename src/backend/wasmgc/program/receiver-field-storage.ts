@@ -5,7 +5,7 @@ import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { inspectReceiverSites } from "./receiver-helper-sites.js";
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, type PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
@@ -16,12 +16,15 @@ const i32 = { kind: "i32" } as const;
 const maxFields = 384;
 const chunkBits = 5;
 const chunkSize = 1 << chunkBits;
-const block = (body: Instr[]): Instr => ({ op: "block", blockType: empty, body });
+const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
 
 /** Every arm returns from the private helper. An invalid index takes the
  * default trap, just as array.get or array.set would. */
-function select(index: Instr[], arms: Instr[][]): Instr[] {
-  let dispatch: Instr[] = [...index, { op: "br_table", targets: arms.map((_, i) => i), defaultDepth: arms.length }];
+function select(index: NeutralInstr[], arms: NeutralInstr[][]): NeutralInstr[] {
+  let dispatch: NeutralInstr[] = [
+    ...index,
+    { op: "br_table", targets: arms.map((_, i) => i), defaultDepth: arms.length },
+  ];
   for (const arm of arms) dispatch = [block(dispatch), ...arm];
   return [block(dispatch), { op: "unreachable" }];
 }
@@ -40,30 +43,35 @@ export function objectSubclasses(types: readonly PhysicalTypeEntry[], object: nu
 export interface ReceiverFieldOwner {
   marker: number;
   object: number;
-  stores: WeakMap<Instr, Instr[]>;
-  guards?: WeakMap<Instr, { original: Instr[]; typed: Instr[] }>;
+  stores: WeakMap<NeutralInstr, NeutralInstr[]>;
+  guards?: WeakMap<NeutralInstr, { original: NeutralInstr[]; typed: NeutralInstr[] }>;
 }
 
 // Dynamic binders take an index argument. Trace it through private forwarding
 // calls (including specialized setters) back to constant slots. An exported,
 // reassigned or indirectly callable parameter cannot prove disjointness.
 function privateIndices(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   view: number,
   check: (slot: number) => boolean,
-  needed: (op: "array.get" | "array.set", index: Instr | undefined, value: Instr | undefined) => boolean,
+  needed: (
+    op: "sequence.get" | "sequence.set",
+    index: NeutralInstr | undefined,
+    value: NeutralInstr | undefined,
+  ) => boolean,
 ) {
   const types = indexPhysicalTypes(mod.types).entries;
   const pending = new Map<string, [number, number]>();
-  const callers = new Map<number, { caller: number; ops: Instr[]; at: number }[]>();
+  const callers = new Map<number, { caller: number; ops: NeutralInstr[]; at: number }[]>();
   const exposed = new Set<number>();
   const resolve = (id: number) => physicalFunctionIndex(mod, id);
   if (mod.imports.some((i) => i.desc.kind === "func")) return false;
   for (const { desc } of mod.exports) if (desc.kind === "func") exposed.add(resolve(desc.index));
   for (const elem of mod.elements) for (const id of elem.funcIndices) exposed.add(resolve(id));
   for (const id of mod.declaredFuncRefs) exposed.add(resolve(id));
-  for (const g of mod.globals) for (const op of g.init) if (op.op === "ref.func") exposed.add(resolve(op.funcIdx));
-  function disjoint(fn: number, arg: Instr | undefined) {
+  for (const g of mod.globals)
+    for (const op of g.init) if (op.op === "function.value") exposed.add(resolve(op.function));
+  function disjoint(fn: number, arg: NeutralInstr | undefined) {
     if (arg?.op === "i32.const") return check(arg.value >>> 0);
     if (arg?.op !== "local.get") return false;
     pending.set(fn + "/" + arg.index, [fn, arg.index]);
@@ -72,17 +80,17 @@ function privateIndices(
   let safe = true;
   for (const [caller, fn] of mod.functions.entries()) {
     inspectReceiverSites(fn, (ops, i, op) => {
-      if (op.op === "ref.func") exposed.add(resolve(op.funcIdx));
+      if (op.op === "function.value") exposed.add(resolve(op.function));
       if (op.op === "call" || op.op === "return_call") {
         const target = resolve(op.funcIdx);
         let sites = callers.get(target);
         if (!sites) callers.set(target, (sites = []));
         sites.push({ caller, ops, at: i });
       }
-      if ((op.op === "array.get" || op.op === "array.set") && op.typeIdx === view) {
-        const write = op.op === "array.set";
+      if ((op.op === "sequence.get" || op.op === "sequence.set") && op.type === view) {
+        const write = op.op === "sequence.set";
         const value = write ? ops[i - 1] : undefined;
-        const width = value?.op === "ref.as_non_null" ? 2 : 1;
+        const width = value?.op === "object.non_null" ? 2 : 1;
         const index = ops[i - (write ? width + 1 : 1)];
         if (!needed(op.op, index, value)) return;
         if ((write && !valuePush(ops[i - width])) || !disjoint(caller, index)) safe = false;
@@ -108,8 +116,8 @@ function privateIndices(
   return true;
 }
 
-const valuePush = (op: Instr | undefined) =>
-  op?.op === "local.get" || op?.op === "global.get" || op?.op === "ref.null" || op?.op === "ref.null.eq";
+const valuePush = (op: NeutralInstr | undefined) =>
+  op?.op === "local.get" || op?.op === "global.get" || op?.op === "object.null";
 
 function access(
   typeIdx: number,
@@ -117,16 +125,16 @@ function access(
   write: boolean,
   owners: ReadonlyMap<number, ReceiverFieldOwner>,
   nonNull: (slot: number) => boolean,
-): Instr[] {
-  const chunks: Instr[][] = [];
+): NeutralInstr[] {
+  const chunks: NeutralInstr[][] = [];
   for (let first = 0; first < size; first += chunkSize) {
-    const arms = Array.from({ length: Math.min(size - first, chunkSize) }, (_, i): Instr[] =>
+    const arms = Array.from({ length: Math.min(size - first, chunkSize) }, (_, i): NeutralInstr[] =>
       owners.has(first + i)
         ? [{ op: "unreachable" }]
         : [
             get(0),
-            ...(write ? [get(2), ...(nonNull(first + i) ? [{ op: "ref.as_non_null" } as const] : [])] : []),
-            { op: write ? "struct.set" : "struct.get", typeIdx, fieldIdx: first + i },
+            ...(write ? [get(2), ...(nonNull(first + i) ? [{ op: "object.non_null" } as const] : [])] : []),
+            { op: write ? "record.set" : "record.get", type: typeIdx, field: first + i },
             { op: "return" },
           ],
     );
@@ -138,7 +146,7 @@ function access(
 /** Change only the physical type reserved for the private receiver view.
  * Method receiver fields, private argument types and locals already refer to it.
  * The ordinary property table and module binding storage have other indices. */
-export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
+export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   view: number,
   sentinel: number,
@@ -185,9 +193,9 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
     owners.clear();
   }
   const nullableSlots = new Set<number>();
-  const knownNonNull = (value: Instr | undefined) =>
-    value?.op === "ref.as_non_null" ||
-    value?.op === "struct.new" ||
+  const knownNonNull = (value: NeutralInstr | undefined) =>
+    value?.op === "object.non_null" ||
+    value?.op === "record.new" ||
     (value?.op === "global.get" && mod.globals[value.index]?.type.kind === "ref");
   const typed = privateIndices(
     planned,
@@ -196,19 +204,19 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
       nullableSlots.add(slot);
       return true;
     },
-    (op, _index, value) => op === "array.set" && !knownNonNull(value),
+    (op, _index, value) => op === "sequence.set" && !knownNonNull(value),
   );
   const nonNull = (slot: number) => typed && !nullableSlots.has(slot);
-  const initial = (i: number): Instr => {
+  const initial = (i: number): NeutralInstr => {
     const owner = owners.get(i);
-    return owner ? { op: "ref.null", typeIdx: owner.object } : seedValue;
+    return owner ? { op: "object.null", type: owner.object } : seedValue;
   };
   const helperTypes: FuncTypeDef[] = [];
-  const helpers: WasmFunction[] = [];
+  const helpers: WasmFunction<NeutralInstr>[] = [];
   const indices = new Map<string, number>();
   const reference = { kind: "ref_null", typeIdx: view } as const;
-  const seedValue: Instr = { op: "global.get", index: sentinel };
-  const helper = (kind: "get" | "set" | "clear", signature: FuncTypeDef, emit: () => Instr[]): Instr => {
+  const seedValue: NeutralInstr = { op: "global.get", index: sentinel };
+  const helper = (kind: "get" | "set" | "clear", signature: FuncTypeDef, emit: () => NeutralInstr[]): NeutralInstr => {
     let funcIdx = indices.get(kind);
     if (funcIdx === undefined) {
       const typeIdx = types.length + helperTypes.length;
@@ -227,23 +235,23 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
     );
   const clear = () =>
     helper("clear", { kind: "func", params: [reference], results: [] }, () =>
-      Array.from({ length: size }, (_, fieldIdx): Instr[] => [
+      Array.from({ length: size }, (_, fieldIdx): NeutralInstr[] => [
         get(0),
         initial(fieldIdx),
-        { op: "struct.set", typeIdx: view, fieldIdx },
+        { op: "record.set", type: view, field: fieldIdx },
       ]).flat(),
     );
 
-  const constValue = (op: Instr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
-  const isSeed = (op: Instr | undefined) => op?.op === "global.get" && op.index === sentinel;
-  const fieldIndex = (op: Instr | undefined) =>
+  const constValue = (op: NeutralInstr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
+  const isSeed = (op: NeutralInstr | undefined) => op?.op === "global.get" && op.index === sentinel;
+  const fieldIndex = (op: NeutralInstr | undefined) =>
     op?.op === "i32.const" && op.value >= 0 && op.value < size ? op.value : undefined;
   // A non-constant value always keeps its original evaluation. The helper
   // takes exactly the same receiver, index and descriptor from the stack.
   let unsafeMarker = false;
   let unsupported = false;
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function rewrite(root: Instr[]): Instr[] {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(root: NeutralInstr[]): NeutralInstr[] {
     const pending = [root];
     while (pending.length) {
       const ops = pending.at(-1)!;
@@ -251,7 +259,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
         pending.pop();
         continue;
       }
-      const missing = new Set<Instr[]>();
+      const missing = new Set<NeutralInstr[]>();
       for (const op of ops)
         walkChildren(op, (child) => {
           if (!memo.has(child)) missing.add(child);
@@ -260,7 +268,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
         for (const child of missing) pending.push(child);
         continue;
       }
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       let changed = false;
       slots: for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
@@ -272,23 +280,24 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
           changed = true;
           continue slots;
         }
-        if ("typeIdx" in op && op.typeIdx === view) {
-          if (op.op === "array.get") {
+        if ("type" in op && op.type === view) {
+          if (op.op === "sequence.get") {
             const fieldIdx = fieldIndex(ops[i - 1]);
             if (fieldIdx === undefined) out.push(fieldAccess(false));
             else {
               out.pop();
-              out.push({ op: "struct.get", typeIdx: view, fieldIdx });
+              out.push({ op: "record.get", type: view, field: fieldIdx });
               if (owners.has(fieldIdx)) {
                 const owner = owners.get(fieldIdx)!;
                 const payload = ops[i + 1],
                   cast = ops[i + 2];
                 if (
-                  payload?.op === "struct.get" &&
-                  payload.typeIdx === element.typeIdx &&
-                  payload.fieldIdx === PROP_ENTRY_FIELD.value &&
-                  cast?.op === "ref.cast_null" &&
-                  cast.typeIdx === owner.object
+                  payload?.op === "record.get" &&
+                  payload.type === element.typeIdx &&
+                  payload.field === PROP_ENTRY_FIELD.value &&
+                  cast?.op === "object.as" &&
+                  cast.nullable &&
+                  cast.type === owner.object
                 )
                   i += 2;
                 else unsafeMarker = true;
@@ -297,15 +306,15 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
             changed = true;
             continue;
           }
-          if (op.op === "array.set") {
+          if (op.op === "sequence.set") {
             const value = ops[i - 1];
-            const width = value?.op === "ref.as_non_null" ? 2 : 1;
+            const width = value?.op === "object.non_null" ? 2 : 1;
             const fieldIdx = fieldIndex(ops[i - width - 1]);
             if (fieldIdx === undefined || !valuePush(ops[i - width])) out.push(fieldAccess(true));
             else if (owners.has(fieldIdx)) {
               const owner = owners.get(fieldIdx)!;
               if (isSeed(value)) {
-                out.splice(out.length - 2, 2, initial(fieldIdx), { op: "struct.set", typeIdx: view, fieldIdx });
+                out.splice(out.length - 2, 2, initial(fieldIdx), { op: "record.set", type: view, field: fieldIdx });
                 changed = true;
                 continue;
               }
@@ -316,29 +325,29 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
                 out.push(
                   get(0),
                   get(1),
-                  { op: "ref.cast", typeIdx: owner.object },
-                  { op: "struct.set", typeIdx: view, fieldIdx },
+                  { op: "object.as", type: owner.object },
+                  { op: "record.set", type: view, field: fieldIdx },
                 );
               }
             } else {
               const assignment = ops.slice(i - width, i);
               out.splice(out.length - width - 1, width + 1, ...assignment, {
-                op: "struct.set",
-                typeIdx: view,
-                fieldIdx,
+                op: "record.set",
+                type: view,
+                field: fieldIdx,
               });
             }
             changed = true;
             continue;
           }
-          if (op.op === "array.new" && isSeed(ops[i - 2]) && constValue(ops[i - 1], size)) {
+          if (op.op === "sequence.new" && isSeed(ops[i - 2]) && constValue(ops[i - 1], size)) {
             out.length -= 2;
-            out.push(...Array.from({ length: size }, (_, i) => initial(i)), { op: "struct.new", typeIdx: view });
+            out.push(...Array.from({ length: size }, (_, i) => initial(i)), { op: "record.new", type: view });
             changed = true;
             continue;
           }
           if (
-            op.op === "array.fill" &&
+            op.op === "sequence.fill" &&
             constValue(ops[i - 3], 0) &&
             isSeed(ops[i - 2]) &&
             constValue(ops[i - 1], size)
@@ -348,9 +357,9 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
             changed = true;
             continue;
           }
-          if (op.op.startsWith("array.")) unsupported = true;
+          if (op.op.startsWith("sequence.")) unsupported = true;
         }
-        if (op.op === "array.copy" && (op.srcTypeIdx === view || op.dstTypeIdx === view)) unsupported = true;
+        if (op.op === "sequence.copy" && (op.from === view || op.to === view)) unsupported = true;
         const next = rewriteChildren(op, (child) => {
           const lowered = memo.get(child)!;
           changed ||= lowered !== child;

@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { expect, it } from "vitest";
 import { finalizeInternalGcProgram, internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
 import { readIdentityComparison } from "../src/backend/wasmgc/program/receiver-paths.js";
-import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import { createEmptyModule, type Instr, type ValType, type WasmModule } from "../src/ir/types.js";
+import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
+import type { ValType } from "../src/ir/types.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import {
   createAnyStringType,
@@ -17,6 +17,7 @@ import {
 import { buildBooleanBoxInitializer, buildBoxBooleanBody } from "../src/runtime/wasmgc/values/boolean-bodies.js";
 
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const ext: ValType = { kind: "externref" },
@@ -24,9 +25,9 @@ const ext: ValType = { kind: "externref" },
   eq: ValType = { kind: "eqref" },
   i32: ValType = { kind: "i32" };
 function example() {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push({ kind: "func", params: [], results: [i32] });
-  m.globals.push({ name: "value", type: ext, mutable: true, init: [{ op: "ref.null.extern" }] });
+  m.globals.push({ name: "value", type: ext, mutable: true, init: [{ op: "value.null" }] });
   m.functions.push({
     name: "read",
     typeIdx: 0,
@@ -34,20 +35,20 @@ function example() {
     locals: [],
     body: [
       { op: "i32.const", value: -42 },
-      { op: "ref.i31" },
-      { op: "extern.convert_any" },
+      { op: "integer.box" },
+      { op: "value.from_object" },
       { op: "global.set", index: 0 },
       { op: "global.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: -20 },
-      { op: "i31.get_s" },
+      { op: "value.to_object" },
+      { op: "object.as", type: -20 },
+      { op: "integer.unbox" },
     ],
   });
   m.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
   return m;
 }
-function read(m: WasmModule) {
-  const { read } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports;
+function read(m: NeutralModule) {
+  const { read } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports;
   return (read as () => number)();
 }
 it("keeps a native reference across global storage, removing both conversions while preserving the original model", () => {
@@ -56,12 +57,12 @@ it("keeps a native reference across global storage, removing both conversions wh
   expect(read(base)).toBe(-42);
   expect(read(projected)).toBe(-42);
   expect(projected.globals[0]!.type).toEqual(any);
-  expect(emitWat(projected)).toContain("(ref.null eq)");
+  expect(emitWat(gcProgram(projected))).toContain("(ref.null eq)");
   expect(projected.functions[0]!.body).toHaveLength(base.functions[0]!.body.length - 2);
   expect(base.globals[0]!.type).toEqual(ext);
 });
 it("folds a private Boolean box consumed directly by ToBoolean without changing escaping values", () => {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push(
     { kind: "func", params: [i32], results: [i32] },
     { kind: "func", params: [i32], results: [ext] },
@@ -93,12 +94,7 @@ it("folds a private Boolean box consumed directly by ToBoolean without changing 
       typeIdx: 2,
       exported: false,
       locals: [],
-      body: [
-        input,
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: 3 },
-        { op: "struct.get", typeIdx: 3, fieldIdx: 0 },
-      ],
+      body: [input, { op: "value.to_object" }, { op: "object.as", type: 3 }, { op: "record.get", type: 3, field: 0 }],
     },
     {
       name: "retained",
@@ -126,7 +122,7 @@ it("folds a private Boolean box consumed directly by ToBoolean without changing 
   for (const index of [3, 5]) expect(projected.functions[index]!.body).toEqual(m.functions[index]!.body);
   expect(m.functions[0]!.body).toEqual(both);
   for (const candidate of [m, projected]) {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(candidate)));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(candidate)));
     for (const name of ["roundTrip", "retained", "otherProducer"])
       for (const v of [0, 1, -1, 2, -2147483648])
         expect((exports[name] as (v: number) => number)(v)).toBe(v === 0 ? 0 : 1);
@@ -148,17 +144,17 @@ it("keeps an internal thrown value on the GC heap through its matching catch", (
           catches: [{ kind: "catch", tagIdx: 0, depth: 0 }],
           body: [
             { op: "i32.const", value: 27 },
-            { op: "ref.i31" },
-            { op: "extern.convert_any" },
+            { op: "integer.box" },
+            { op: "value.from_object" },
             { op: "throw", tagIdx: 0 },
           ],
         },
         { op: "unreachable" },
       ],
     },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: -20 },
-    { op: "i31.get_s" },
+    { op: "value.to_object" },
+    { op: "object.as", type: -20 },
+    { op: "integer.unbox" },
   ];
   expect(read(m)).toBe(27);
   const projected = internalGcCarriers(m);
@@ -196,10 +192,10 @@ it("retains runtime distinctions between structurally similar heap types", () =>
   );
   m.functions[0]!.body = [
     { op: "i32.const", value: 0 },
-    { op: "array.new_default", typeIdx: 1 },
-    { op: "extern.convert_any" },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: 2 },
+    { op: "sequence.new_default", type: 1 },
+    { op: "value.from_object" },
+    { op: "value.to_object" },
+    { op: "object.is", type: 2 },
   ];
   expect(read(m)).toBe(0);
   expect(internalGcCarriers(m)).toBe(m);
@@ -228,20 +224,20 @@ it("keeps explicitly indexed abstract value types outside the canonical group pr
 it("narrows internal storage, shared joins and casts while preserving null and traps", () => {
   const m = example();
   m.types[0] = { kind: "func", params: [i32], results: [i32] };
-  m.globals[0] = { ...m.globals[0]!, type: any, init: [{ op: "ref.null", typeIdx: -18 }] };
-  const shared: Instr[] = [
+  m.globals[0] = { ...m.globals[0]!, type: any, init: [{ op: "object.null", type: -18 }] };
+  const shared: NeutralInstr[] = [
     { op: "global.get", index: 0 },
-    { op: "ref.test", typeIdx: -19 },
+    { op: "object.is", type: -19 },
   ];
   m.functions[0]!.body = [
     { op: "local.get", index: 0 },
     {
       op: "if",
       blockType: { kind: "val", type: any },
-      then: [{ op: "i32.const", value: 3 }, { op: "ref.i31" }],
-      else: [{ op: "ref.null", typeIdx: -18 }],
+      then: [{ op: "i32.const", value: 3 }, { op: "integer.box" }],
+      else: [{ op: "object.null", type: -18 }],
     },
-    { op: "ref.cast_null", typeIdx: -19 },
+    { op: "object.as", type: -19, nullable: true },
     { op: "global.set", index: 0 },
     { op: "local.get", index: 0 },
     { op: "if", blockType: { kind: "val", type: i32 }, then: shared, else: shared },
@@ -254,11 +250,11 @@ it("narrows internal storage, shared joins and casts while preserving null and t
     locals: [{ name: "local", type: any }],
     body: [
       { op: "global.get", index: 0 },
-      { op: "ref.cast", typeIdx: -19 },
+      { op: "object.as", type: -19 },
       { op: "local.set", index: 0 },
       { op: "local.get", index: 0 },
-      { op: "ref.cast", typeIdx: -20 },
-      { op: "i31.get_s" },
+      { op: "object.as", type: -20 },
+      { op: "integer.unbox" },
     ],
   });
   m.exports.push({ name: "cast", desc: { kind: "func", index: 1 } });
@@ -271,10 +267,10 @@ it("narrows internal storage, shared joins and casts while preserving null and t
   if (oldJoin?.op !== "if" || newJoin?.op !== "if") throw new Error("Missing shared join");
   expect(oldJoin.then).toBe(shared);
   expect(newJoin.then).toBe(newJoin.else);
-  expect(newJoin.then.map(({ op }) => op)).toEqual(["global.get", "ref.is_null", "i32.eqz"]);
-  expect(projected.functions[1]!.body[1]!.op).toBe("ref.as_non_null");
+  expect(newJoin.then.map(({ op }) => op)).toEqual(["global.get", "object.is_null", "i32.eqz"]);
+  expect(projected.functions[1]!.body[1]!.op).toBe("object.non_null");
   for (const candidate of [m, projected]) {
-    const { read, cast } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(candidate))).exports;
+    const { read, cast } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(candidate))).exports;
     expect((read as (value: number) => number)(0)).toBe(0);
     expect(() => (cast as () => number)()).toThrow(WebAssembly.RuntimeError);
     expect((read as (value: number) => number)(1)).toBe(1);
@@ -294,12 +290,12 @@ it("retains potentially observable type collisions and closed-world boundary exc
   m.exports.push({ name: "hostValue", desc: { kind: "global", index: 0 } });
   expect(projectClosedEqref(m)).toBe(m);
   m.exports.pop();
-  m.functions[0]!.body.unshift({ op: "ref.null.extern" }, { op: "any.convert_extern" }, { op: "drop" });
+  m.functions[0]!.body.unshift({ op: "value.null" }, { op: "value.to_object" }, { op: "drop" });
   expect(projectClosedEqref(m)).toBe(m);
 });
 
 it("accepts null but rejects foreign anyrefs before comparing an object witness", () => {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push(
     { kind: "func", params: [], results: [any] },
     { kind: "func", params: [any, any], results: [i32] },
@@ -307,7 +303,7 @@ it("accepts null but rejects foreign anyrefs before comparing an object witness"
     { kind: "func", params: [any], results: [i32] },
   );
   m.functions.push(
-    { name: "make", typeIdx: 0, exported: true, locals: [], body: [{ op: "struct.new", typeIdx: 2 }] },
+    { name: "make", typeIdx: 0, exported: true, locals: [], body: [{ op: "record.new", type: 2 }] },
     readIdentityComparison(1, { kind: "guarded", object: 2, strictEq: 2 }),
     { name: "fallback", typeIdx: 1, exported: false, locals: [], body: [{ op: "i32.const", value: 17 }] },
     readIdentityComparison(1, { kind: "proven" }),
@@ -316,15 +312,18 @@ it("accepts null but rejects foreign anyrefs before comparing an object witness"
       typeIdx: 3,
       exported: true,
       locals: [],
-      body: [{ op: "local.get", index: 0 }, { op: "ref.test_null.eq" }],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "object.is", type: COMPARABLE_OBJECT, nullable: true },
+      ],
     },
   );
   for (const [index, name] of ["make", "guarded", "", "proven", "nullable"].entries()) {
     if (name) m.exports.push({ name, desc: { kind: "func", index } });
   }
   expect(projectClosedEqref(m)).toBe(m);
-  expect(emitWat(m)).toContain("ref.test (ref null eq)");
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m)));
+  expect(emitWat(gcProgram(m))).toContain("ref.test (ref null eq)");
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m)));
   const make = exports.make as () => unknown;
   const object = make();
   const nullable = exports.nullable as (x: unknown) => number;
@@ -342,7 +341,7 @@ it("accepts null but rejects foreign anyrefs before comparing an object witness"
 });
 
 it("projects nullable identity to ref.eq for both guarded and proven object witnesses", () => {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push(
     { kind: "func", params: [i32], results: [i32] },
     { kind: "func", params: [any, any], results: [i32] },
@@ -354,14 +353,14 @@ it("projects nullable identity to ref.eq for both guarded and proven object witn
     mutable: false,
     init: [
       { op: "i32.const", value: 0 },
-      { op: "struct.new", typeIdx: 2 },
+      { op: "record.new", type: 2 },
     ],
   });
-  const selected: Instr = {
+  const selected: NeutralInstr = {
     op: "if",
     blockType: { kind: "val", type: any },
     then: [{ op: "global.get", index: 0 }],
-    else: [{ op: "ref.null.eq" }],
+    else: [{ op: "object.null", type: COMPARABLE_OBJECT }],
   };
   m.functions.push(
     {
@@ -388,10 +387,10 @@ it("projects nullable identity to ref.eq for both guarded and proven object witn
   m.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
   const projected = projectClosedEqref(m);
   const guard = projected.functions[1]!.body[2];
-  expect(guard?.op === "if" && guard.then.map(({ op }) => op)).toEqual(["local.get", "local.get", "ref.eq"]);
-  expect(projected.functions[3]!.body.map(({ op }) => op)).toEqual(["local.get", "local.get", "ref.eq"]);
+  expect(guard?.op === "if" && guard.then.map(({ op }) => op)).toEqual(["local.get", "local.get", "object.same"]);
+  expect(projected.functions[3]!.body.map(({ op }) => op)).toEqual(["local.get", "local.get", "object.same"]);
   for (const candidate of [m, projected]) {
-    const { read } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(candidate))).exports;
+    const { read } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(candidate))).exports;
     const run = read as (x: number) => number;
     expect([0, 1, 2, 3].map(run)).toEqual([17, 17, 0, 1]);
   }
@@ -485,7 +484,7 @@ it.each(["ref", "ref_null"] as const)(
       utf8StrTypeIdx: -1,
     };
     const string = { kind: "ref_null", typeIdx: layout.anyStrTypeIdx } as const;
-    const init = neutralToGc(buildNativeWtf16LiteralInitializer(layout, "ab"));
+    const init = buildNativeWtf16LiteralInitializer(layout, "ab");
     const native = createNativeStringType(layout);
     const hashed = createHashedStringType(layout);
     if (native.kind !== "struct" || hashed.kind !== "struct") throw new Error("expected native string structs");
@@ -517,11 +516,11 @@ it.each(["ref", "ref_null"] as const)(
         exported: false,
         locals: [],
         body: [
-          ...[1, 2, 3].flatMap((global): Instr[] => [
+          ...[1, 2, 3].flatMap((global): NeutralInstr[] => [
             { op: "global.get", index: 1 },
-            { op: "extern.convert_any" },
+            { op: "value.from_object" },
             { op: "global.get", index: global },
-            { op: "extern.convert_any" },
+            { op: "value.from_object" },
             { op: "call", funcIdx: strict },
             { op: "drop" },
           ]),

@@ -3,7 +3,7 @@
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -19,7 +19,7 @@ interface Sites extends BuiltinSingletonReadSlots {
 }
 const sitesByTypes = new WeakMap<readonly TypeDef[], Sites>();
 const i32 = { kind: "i32" } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const maxSitesPerFunction = 24;
 
 export function registerBuiltinSingletonReads(types: readonly TypeDef[], slots: Sites): void {
@@ -35,8 +35,8 @@ export function copyBuiltinSingletonReads(original: readonly TypeDef[], copy: re
   if (slots) registerBuiltinSingletonReads(copy, slots);
 }
 
-const getGlobal = (op: Instr | undefined, index: number) => op?.op === "global.get" && op.index === index;
-const initialized = (op: Instr | undefined) => op?.op === "i32.const" && op.value === BUILTIN_REALM_INITIALIZED;
+const getGlobal = (op: NeutralInstr | undefined, index: number) => op?.op === "global.get" && op.index === index;
+const initialized = (op: NeutralInstr | undefined) => op?.op === "i32.const" && op.value === BUILTIN_REALM_INITIALIZED;
 const straightLine = new Set([
   "local.get",
   "local.tee",
@@ -45,14 +45,14 @@ const straightLine = new Set([
   "i32.const",
   "i64.const",
   "f64.const",
-  "ref.test",
-  "ref.cast",
-  "ref.as_non_null",
-  "ref.is_null",
-  "ref.eq",
-  "struct.get",
-  "array.get",
-  "array.len",
+  "object.is",
+  "object.as",
+  "object.non_null",
+  "object.is_null",
+  "object.same",
+  "record.get",
+  "sequence.get",
+  "sequence.length",
   "i32.eq",
   "i32.eqz",
   "i32.ne",
@@ -64,11 +64,11 @@ const straightLine = new Set([
 
 /** Retain exact source call nodes so receiver/method clones can use the proof
  * without confusing native bootstrap or JS property lookup bodies for callers. */
-export function planBuiltinSingletonReads(original: PhysicalModuleStorage) {
+export function planBuiltinSingletonReads(original: PhysicalModuleStorage<NeutralInstr>) {
   const slots = sitesByTypes.get(original.types);
   if (!slots || original.imports.length || !slots.getters.size) return;
   const { state: realmState } = slots;
-  const sourceCalls = new WeakSet<Instr>();
+  const sourceCalls = new WeakSet<NeutralInstr>();
   for (const index of slots.program) {
     const fn = original.functions[index];
     if (!fn) continue;
@@ -76,11 +76,14 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage) {
       if (op.op === "call" && slots.getters.has(physicalFunctionIndex(original, op.funcIdx))) sourceCalls.add(op);
     });
   }
-  return <M extends PhysicalModuleStorage>(mod: M): M => {
+  return <M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M => {
     const types = indexPhysicalTypes(mod.types).entries;
     const match = directCallMatcher(mod);
     if (mod.globals[slots.state]?.type.kind !== "i32") return mod;
-    const readers = new Map<number, { load: Instr[]; blockType: Extract<Instr, { op: "if" }>["blockType"] }>();
+    const readers = new Map<
+      number,
+      { load: NeutralInstr[]; blockType: Extract<NeutralInstr, { op: "if" }>["blockType"] }
+    >();
     for (const [getter, singleton] of slots.getters) {
       const fn = mod.functions[getter];
       const signature = fn && types[fn.typeIdx]?.definition;
@@ -106,8 +109,8 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage) {
         slow.then.length !== 1 ||
         !match(slow.then[0], slots.initialize) ||
         !getGlobal(load, singleton) ||
-        cast?.op !== "ref.as_non_null" ||
-        (result.kind === "externref" ? conversion?.op !== "extern.convert_any" : conversion !== undefined) ||
+        cast?.op !== "object.non_null" ||
+        (result.kind === "externref" ? conversion?.op !== "value.from_object" : conversion !== undefined) ||
         (result.kind !== "externref" && result.kind !== "anyref" && result.kind !== "eqref")
       )
         continue;
@@ -122,13 +125,13 @@ export function planBuiltinSingletonReads(original: PhysicalModuleStorage) {
       const local = signature.params.length + fn.locals.length;
       let shared = false;
       let count = 0;
-      const memo = new WeakMap<Instr[], Instr[]>();
-      function rewrite(ops: Instr[]): Instr[] {
+      const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+      function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
         const cached = memo.get(ops);
         if (cached) return cached;
         let knownReady = false;
         let priorCheck: number | undefined;
-        const out: Instr[] = [];
+        const out: NeutralInstr[] = [];
         memo.set(ops, out);
         for (const [at, op] of ops.entries()) {
           const reader =

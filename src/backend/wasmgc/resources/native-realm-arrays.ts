@@ -17,9 +17,10 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
+import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -186,16 +187,12 @@ export function fillNativeRealmArrays(
   // Only install the entry directly when the same literal is a typed hashed key.
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
   const length = requireNativeStringLiteral(tx, strings, "length");
-  const typeIdx = length.kind === "global" && length.global.object.type;
-  const make = length.kind === "global" && length.global.object.init.at(-1);
+  const [makeHashed] = tx.storedBody([{ op: "record.new", type: strings.layout.hashedStrTypeIdx }]);
   const freshLength =
     length.kind === "global" &&
     !length.global.object.mutable &&
-    typeIdx &&
-    typeIdx.kind === "ref" &&
-    make &&
-    make.op === "struct.new" &&
-    make.typeIdx === strings.layout.hashedStrTypeIdx
+    length.global.object.type.kind === "ref" &&
+    preparedIrDataMismatch(length.global.object.init.at(-1), makeHashed) === undefined
       ? {
           global: tx.physicalIndex(length.global),
           slot: nativeStringLiteralHash(length.text) & (NATIVE_OBJECT_INITIAL_CAPACITY - 1),
@@ -234,7 +231,7 @@ export function fillNativeIndexKeys(
   const lazyType = lazyIndexCache.type.typeIndex;
   tx.fillGlobal(lazyIndexCache.global, [
     { op: "i32.const", value: CACHED_INDEX_KEY_LIMIT },
-    { op: "array.new_default", typeIdx: lazyType },
+    { op: "sequence.new_default", type: lazyType },
   ]);
   tx.fillFunction(
     indexKey,
@@ -265,11 +262,11 @@ export function nativePartialOwnKeyReceivers(
     return row.abort.handle;
   };
   return [
-    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as Instr[] },
-    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as Instr[] })),
+    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as NeutralInstr[] },
+    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as NeutralInstr[] })),
     ...d.entries.map(({ id, singleton }) => ({
       id,
-      receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+      receiver: [{ op: "global.get", index: singleton }, { op: "value.from_object" }] as NeutralInstr[],
     })),
   ]
     .filter(({ id }) => ids.includes(id))
@@ -333,7 +330,7 @@ function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "fie
   return { signature: { params, results: [EXTERNREF] }, body };
 }
 
-const MISSED_ARRAY_READ: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
+const MISSED_ARRAY_READ: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
 
 const backwardArrayScanRow: Row = {
   signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, EXTERNREF], results: [EXTERNREF] },

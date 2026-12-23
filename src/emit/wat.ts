@@ -60,7 +60,7 @@ function computeInlineableTypes(mod: WasmModule): Set<number> {
     bump(f.typeIdx);
     // Scan instructions for call_indirect, call_ref, and block-type refs
     walkInstrs(f.body, (instr) => {
-      if (instr.op === "call_indirect") markNonFunc(instr.typeIdx);
+      if (instr.op === "call_indirect" || instr.op === "return_call_indirect") markNonFunc(instr.typeIdx);
       if (instr.op === "call_ref" || instr.op === "return_call_ref") markNonFunc(instr.typeIdx);
     });
     walkBlockTypes(f.body, (bt) => {
@@ -473,7 +473,8 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "return_call":
       return `return_call ${resolveFuncIdx(instr.funcIdx)}`;
     case "call_indirect":
-      return `call_indirect (type ${instr.typeIdx})`;
+    case "return_call_indirect":
+      return `${instr.op} (type ${instr.typeIdx})`;
     case "struct.new":
       return `struct.new ${instr.typeIdx}`;
     case "struct.get":

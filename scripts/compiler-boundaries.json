@@ -17946,6 +17946,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/sequence-scans.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-html-escape-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20245,6 +20250,14 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/compiler/prepared-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Calls the program passes and both backends; no frontend to split off before compiler-layer activation."
+    },
+    {
       "path": "src/compiler/prepared-pipeline-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -22121,6 +22134,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/call-memory.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/declared-types.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -22146,6 +22164,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/module-lowering.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -22167,6 +22190,11 @@
     },
     {
       "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/sequence-scans.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

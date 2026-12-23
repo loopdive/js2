@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { entryField } from "./builtin-function-property-bodies.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
 const empty = { kind: "empty" } as const;
 
 export interface HashedProbeLocals {
@@ -25,31 +25,31 @@ export function proveHashedOwnAbsence(
   { entry, map, hash, occupiedKey, occupiedHash, probe }: HashedProbeLocals,
   uncertainDepth: number,
   lastOffset = 8,
-): Instr {
+): NeutralInstr {
   const { hashedStringType } = d;
-  const localTee = (index: number): Instr => ({ op: "local.tee", index });
-  const uncertain = (depth: number): Instr => ({ op: "br_if", depth });
-  const load = (index: Instr[]): Instr[] => [
+  const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
+  const uncertain = (depth: number): PlainInstr => ({ op: "br_if", depth });
+  const load = (index: NeutralInstr[]): NeutralInstr[] => [
     get(map),
     ...index,
     get(map),
-    { op: "array.len" },
+    { op: "sequence.length" },
     n(1),
     { op: "i32.sub" },
     { op: "i32.and" },
-    { op: "array.get", typeIdx: d.mapTypeIdx },
+    { op: "sequence.get", type: d.mapTypeIdx },
     localTee(entry),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
   ];
-  const unequalHash = (depth: number): Instr[] => [
+  const unequalHash = (depth: number): NeutralInstr[] => [
     ...entryField(d, entry, PROP_ENTRY_FIELD.key),
     localTee(occupiedKey),
-    { op: "ref.test", typeIdx: hashedStringType },
+    { op: "object.is", type: hashedStringType },
     { op: "i32.eqz" },
     uncertain(depth),
     get(occupiedKey),
-    { op: "ref.cast", typeIdx: hashedStringType },
-    { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+    { op: "object.as", type: hashedStringType },
+    { op: "record.get", type: hashedStringType, field: HASHED_STRING_HASH_FIELD },
     localTee(occupiedHash),
     { op: "i32.eqz" },
     uncertain(depth),

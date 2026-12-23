@@ -19,7 +19,8 @@ import { BUILTIN_GUARDED_FLAG } from "../../../runtime/wasmgc/values/builtin-fun
 import { ifEmpty, localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -59,20 +60,25 @@ import { installArrayPushAbsence } from "./array-push-absence.js";
 // Bound the per-object vector, and skip runtime support for just a handful of reads.
 const MAX_KEYS = 384;
 const MIN_READS = 8;
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
-type CursorProof = { marker: number; plan: NonNullable<ReturnType<typeof cursorDescriptorSites>>; ops: Instr[] };
+type CursorProof = { marker: number; plan: NonNullable<ReturnType<typeof cursorDescriptorSites>>; ops: NeutralInstr[] };
 
 interface Method {
   prologueEnd: number;
   // A call instruction can be shared by sequences with different operands. Identify the
   // complete read by its instruction array and offset, never just by call identity.
-  reads: WeakMap<Instr[], Map<number, number>>;
+  reads: WeakMap<NeutralInstr[], Map<number, number>>;
 }
 
 // Limit argument specialization to repeated roots of chains. A plain leaf can
 // instead share a compact shape check or feed a typed consumer directly.
-function usedAsBase(ops: Instr[], i: number, mod: PhysicalModuleStorage, targets: ReceiverReadTargets): boolean {
+function usedAsBase(
+  ops: NeutralInstr[],
+  i: number,
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  targets: ReceiverReadTargets,
+): boolean {
   const save = ops[i + 1],
     next = ops[i + 2],
     call = ops[i + 5];
@@ -88,11 +94,11 @@ function usedAsBase(ops: Instr[], i: number, mod: PhysicalModuleStorage, targets
 }
 
 function collectMethod(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
   prologue: ReturnType<typeof receiverPrologue>,
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   params: readonly ValType[],
   frequencies: Map<number, number>,
   nested: ReturnType<typeof nestedReceiverCandidates>,
@@ -100,10 +106,10 @@ function collectMethod(
   const saved = prologue?.(fn);
   const receiverLocal = saved?.index;
   if (receiverLocal === undefined && !params.some((p) => p.kind === "anyref")) return;
-  const seen = new WeakSet<Instr[]>();
-  const reads = new WeakMap<Instr[], Map<number, number>>();
+  const seen = new WeakSet<NeutralInstr[]>();
+  const reads = new WeakMap<NeutralInstr[], Map<number, number>>();
   const candidates: {
-    ops: Instr[];
+    ops: NeutralInstr[];
     start: number;
     base: number;
     key: number;
@@ -111,7 +117,7 @@ function collectMethod(
   const counts = new Map<number, Map<number, number>>();
   const assigned = new Set<number>();
   let writes = 0;
-  function scan(ops: Instr[]): void {
+  function scan(ops: NeutralInstr[]): void {
     if (seen.has(ops)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
@@ -169,18 +175,24 @@ function collectMethod(
   if (eligible) return { prologueEnd: saved?.end ?? 0, reads };
 }
 
-function structuralWrite(op: Instr, slots: NativeReceiverSlots): op is Extract<Instr, { op: "struct.set" }> {
+function structuralWrite(
+  op: NeutralInstr,
+  slots: NativeReceiverSlots,
+): op is Extract<NeutralInstr, { op: "record.set" }> {
   return (
-    op.op === "struct.set" &&
-    op.typeIdx === slots.object &&
-    (op.fieldIdx === OBJECT_FIELD.count || op.fieldIdx === OBJECT_FIELD.proto || op.fieldIdx === OBJECT_FIELD.flags)
+    op.op === "record.set" &&
+    op.type === slots.object &&
+    (op.field === OBJECT_FIELD.count || op.field === OBJECT_FIELD.proto || op.field === OBJECT_FIELD.flags)
   );
 }
 
 /** Grow rehashes the same live entries. Insert and the fresh-record initializers publish
  * additions via count. Deletion tombstones the old cell, and accessor conversion clears
  * its value in place. A new owner that can detach a cell needs a proof. */
-function structuralWriters(mod: PhysicalModuleStorage, slots: NativeReceiverSlots): Set<number> | undefined {
+function structuralWriters(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+): Set<number> | undefined {
   const allowed = new Set([slots.insert, slots.grow, ...slots.initializers]);
   const writers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
@@ -190,13 +202,10 @@ function structuralWriters(mod: PhysicalModuleStorage, slots: NativeReceiverSlot
       if (structuralWrite(op, slots) && i !== slots.arrayCreate) writers.add(i);
       if (
         (op.op === "global.set" && op.index === slots.state && i !== slots.initialize) ||
-        (op.op === "struct.set" &&
-          op.typeIdx === slots.object &&
-          op.fieldIdx === OBJECT_FIELD.props &&
-          i !== slots.grow) ||
-        (op.op === "array.set" && op.typeIdx === slots.propMap && i !== slots.arrayCreate && !allowed.has(i)) ||
-        (op.op === "array.fill" && op.typeIdx === slots.propMap) ||
-        (op.op === "array.copy" && op.dstTypeIdx === slots.propMap)
+        (op.op === "record.set" && op.type === slots.object && op.field === OBJECT_FIELD.props && i !== slots.grow) ||
+        (op.op === "sequence.set" && op.type === slots.propMap && i !== slots.arrayCreate && !allowed.has(i)) ||
+        (op.op === "sequence.fill" && op.type === slots.propMap) ||
+        (op.op === "sequence.copy" && op.to === slots.propMap)
       )
         unknown = true;
     });
@@ -206,7 +215,7 @@ function structuralWriters(mod: PhysicalModuleStorage, slots: NativeReceiverSlot
 }
 
 function rewriteFunction(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   params: number,
   fields: readonly { type: ValType }[],
   slots: NativeReceiverSlots,
@@ -225,16 +234,16 @@ function rewriteFunction(
   cursorProof?: CursorProof,
   descriptorRetirement?: { owner: number; function: number },
   nested?: { plan: NestedReceiverPlan; refill?: number },
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const locals = [...fn.locals];
   const local = (type: ValType) => params + locals.push({ name: "rv" + locals.length, type }) - 1;
   const layouts = new Map<number, number>();
   let readValue: number | undefined;
   let dispatchParent: number | undefined;
-  const memo = new WeakMap<Instr[], Instr[]>();
-  const shared = new WeakSet<Instr[]>();
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  const shared = new WeakSet<NeutralInstr[]>();
   if (helper) {
-    const seen = new WeakSet<Instr[]>([fn.body]);
+    const seen = new WeakSet<NeutralInstr[]>([fn.body]);
     walkInstructionDag(fn.body, (op) =>
       walkChildren(op, (ops) => {
         if (seen.has(ops)) shared.add(ops);
@@ -242,10 +251,10 @@ function rewriteFunction(
       }),
     );
   }
-  const rewrite = (ops: Instr[], inherited?: ReadonlyMap<number, number>): Instr[] => {
+  const rewrite = (ops: NeutralInstr[], inherited?: ReadonlyMap<number, number>): NeutralInstr[] => {
     const existing = memo.get(ops);
     if (existing) return existing;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     const sites = method?.reads.get(ops);
     const probes = helper?.get(ops);
@@ -287,13 +296,13 @@ function rewriteFunction(
     };
     // Layout identity survives runtime calls. Writes to a local, including
     // writes inside control flow, can change which object the local denotes.
-    const invalidate = (instructions: Instr[]) =>
+    const invalidate = (instructions: NeutralInstr[]) =>
       walkInstructionDag(instructions, (op) => {
         if (op.op === "local.tee" || op.op === "local.set") views.delete(op.index);
       });
     let cell: number | undefined, pairParent: number | undefined;
     let previous: ReturnType<typeof inheritedPair>;
-    const sameValue = (op: Extract<Instr, { op: "call" }>) =>
+    const sameValue = (op: Extract<NeutralInstr, { op: "call" }>) =>
       slots.cursor !== undefined && physicalFunctionIndex(bodies.module, op.funcIdx) === slots.cursor.sameValue;
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
@@ -323,7 +332,7 @@ function rewriteFunction(
         out.push(
           { op: "local.get", index: view },
           { op: "i32.const", value: lookup.ownSlot(admitted.key)! },
-          { op: "array.get", typeIdx: receiverViewType(slots) },
+          { op: "sequence.get", type: receiverViewType(slots) },
           admitted.use.save,
         );
         layouts.delete(admitted.use.save.index);
@@ -389,7 +398,7 @@ function rewriteFunction(
       } else if (probe) {
         previous = undefined;
         // Preserve the actual base, its null check, and the evaluated key. Replace only the callee.
-        const fallback: Instr[] = [op, ops[i + 1]!, ops[i + 2]!, ...lookup.resolve(probe)];
+        const fallback: NeutralInstr[] = [op, ops[i + 1]!, ops[i + 2]!, ...lookup.resolve(probe)];
         if (probe.proven && probe.owner === undefined && op.op === "local.get") {
           const view = boundView(op.index);
           cell ??= local({ kind: "ref_null", typeIdx: slots.propEntry });
@@ -422,32 +431,32 @@ function rewriteFunction(
       } else if (structuralWrite(op, slots) && index !== slots.arrayCreate) {
         // Preserve the evaluated operands and invalidate the vector itself. A caller
         // paused inside a nested call may already have the same vector in a local.
-        const value = local(fields[op.fieldIdx]!.type);
+        const value = local(fields[op.field]!.type);
         const base = local({ kind: "ref_null", typeIdx: slots.object });
         const [current, mask, clear] = ops.slice(i - 3, i);
         const clearsGuard =
-          op.fieldIdx === OBJECT_FIELD.flags &&
-          current?.op === "struct.get" &&
-          current.typeIdx === slots.object &&
-          current.fieldIdx === OBJECT_FIELD.flags &&
+          op.field === OBJECT_FIELD.flags &&
+          current?.op === "record.get" &&
+          current.type === slots.object &&
+          current.field === OBJECT_FIELD.flags &&
           mask?.op === "i32.const" &&
           mask.value === ~BUILTIN_GUARDED_FLAG &&
           clear?.op === "i32.and";
-        const retire: Instr = { op: "call", funcIdx: bodies.retire };
+        const retire: NeutralInstr = { op: "call", funcIdx: bodies.retire };
         out.push(
           set(value),
           ...(clearsGuard
             ? [
                 set(base),
                 get(base),
-                { op: "struct.get", typeIdx: slots.object, fieldIdx: OBJECT_FIELD.flags } as const,
+                { op: "record.get", type: slots.object, field: OBJECT_FIELD.flags } as const,
                 get(value),
                 { op: "i32.ne" } as const,
                 // `beforeEffectiveWrite` also clears an already-clear bit on
                 // ordinary value writes. Keep the live view only for this no-op.
                 ifEmpty([get(base), retire]),
               ]
-            : ([{ op: "local.tee", index: base }, retire] satisfies Instr[])),
+            : ([{ op: "local.tee", index: base }, retire] satisfies NeutralInstr[])),
           get(base),
           get(value),
           op,
@@ -457,7 +466,7 @@ function rewriteFunction(
         // Consider writes in every arm before transferring a vector. This
         // covers loop backedges and throws from a try body into its catch.
         else if (views.size) walkChildren(op, invalidate);
-        const written = op.op === "struct.set" ? helper?.storeKey?.(ops, i) : undefined;
+        const written = op.op === "record.set" ? helper?.storeKey?.(ops, i) : undefined;
         out.push(
           written === undefined
             ? children(op, (body) => rewrite(body, views))
@@ -478,7 +487,7 @@ function rewriteFunction(
 
 /** Only the closed GC projection reaches this pass. No host code can obtain a descriptor
  * or supply a forged subtype. Bail out if structural type equivalence breaks that privacy. */
-function planReceiverLayout<M extends PhysicalModuleStorage>(
+function planReceiverLayout<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
@@ -492,8 +501,8 @@ function planReceiverLayout<M extends PhysicalModuleStorage>(
     object?.kind !== "struct" ||
     object.superTypeIdx !== -1 ||
     object.final ||
-    allocation?.op !== "struct.new" ||
-    allocation.typeIdx !== slots.object
+    allocation?.op !== "record.new" ||
+    allocation.type !== slots.object
   )
     return;
   const prologue = receiverPrologue(mod, slots, types);
@@ -557,9 +566,7 @@ function planReceiverLayout<M extends PhysicalModuleStorage>(
       block.blockType.kind !== "empty" ||
       // For a new scanner the common guard must leave the helper immediately.
       (!dispatch &&
-        (fn.body.length !== 2 ||
-          !miss ||
-          !["i32.const", "f64.const", "ref.null", "ref.null.eq", "ref.null.extern"].includes(miss.op)))
+        (fn.body.length !== 2 || !miss || !["i32.const", "f64.const", "object.null", "value.null"].includes(miss.op)))
     )
       continue;
     const owner = nativeCursorReceiver(fn, slots.object);
@@ -593,7 +600,7 @@ function planReceiverLayout<M extends PhysicalModuleStorage>(
   };
 }
 
-export function specializeReceiverReads<M extends PhysicalModuleStorage>(
+export function specializeReceiverReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   targets: ReceiverReadTargets,
@@ -667,8 +674,8 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
           active: false,
           marker: storeMarker,
           object: slots.object,
-          stores: new WeakMap<Instr, Instr[]>(),
-          guards: new WeakMap<Instr, { original: Instr[]; typed: Instr[] }>(),
+          stores: new WeakMap<NeutralInstr, NeutralInstr[]>(),
+          guards: new WeakMap<NeutralInstr, { original: NeutralInstr[]; typed: NeutralInstr[] }>(),
         };
   // Additional groups use private fields after the existing allocations.
   // In particular, they cannot crowd out the nested fields or store proof.
@@ -781,12 +788,12 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
       for (const fn of mod.functions)
         walkInstructionDag(fn.body, (op) => {
           if (
-            op.op === "struct.set" &&
-            subclasses.has(op.typeIdx) &&
-            (op.fieldIdx === OBJECT_FIELD.count ||
-              op.fieldIdx === OBJECT_FIELD.flags ||
-              op.fieldIdx === OBJECT_FIELD.proto ||
-              op.fieldIdx === OBJECT_FIELD.props)
+            op.op === "record.set" &&
+            subclasses.has(op.type) &&
+            (op.field === OBJECT_FIELD.count ||
+              op.field === OBJECT_FIELD.flags ||
+              op.field === OBJECT_FIELD.proto ||
+              op.field === OBJECT_FIELD.props)
           )
             retireParents = undefined;
         });

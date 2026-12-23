@@ -7,6 +7,10 @@
  * so callers don't each duplicate the recursion logic.
  */
 import type { CatchClause, Instr } from "./instructions.js";
+import type { NeutralInstr } from "./neutral-instructions.js";
+
+/** What a body is written in. Both have the same nesting. */
+export type AnyInstr = Instr | NeutralInstr;
 
 /**
  * Walk all instructions in `instrs`, calling `visitor` on each one.
@@ -20,12 +24,12 @@ import type { CatchClause, Instr } from "./instructions.js";
  * budgets. Pre-order semantics preserved: visit(instr) fires before recursion
  * into its children, and siblings are visited in source order.
  */
-function walkInstructionArrays(
-  instrs: Instr[],
-  visitor: (instr: Instr) => void,
-  visitedArrays: WeakSet<Instr[]> | undefined,
+function walkInstructionArrays<I extends AnyInstr>(
+  instrs: readonly I[],
+  visitor: (instr: I) => void,
+  visitedArrays: WeakSet<readonly I[]> | undefined,
 ): void {
-  const stack: { arr: Instr[]; i: number }[] = [{ arr: instrs, i: 0 }];
+  const stack: { arr: readonly I[]; i: number }[] = [{ arr: instrs, i: 0 }];
   visitedArrays?.add(instrs);
   while (stack.length > 0) {
     const top = stack[stack.length - 1]!;
@@ -35,7 +39,7 @@ function walkInstructionArrays(
     }
     const instr = top.arr[top.i++]!;
     visitor(instr);
-    const children: Instr[][] = [];
+    const children: I[][] = [];
     walkChildren(instr, (c) => children.push(c));
     for (let j = children.length - 1; j >= 0; j--) {
       const child = children[j]!;
@@ -46,7 +50,7 @@ function walkInstructionArrays(
   }
 }
 
-export function walkInstructions(instrs: Instr[], visitor: (instr: Instr) => void): void {
+export function walkInstructions<I extends AnyInstr>(instrs: readonly I[], visitor: (instr: I) => void): void {
   walkInstructionArrays(instrs, visitor, undefined);
 }
 
@@ -57,10 +61,10 @@ export function walkInstructions(instrs: Instr[], visitor: (instr: Instr) => voi
  * can otherwise become exponential. The ordinary tree walker remains
  * available for consumers whose result intentionally depends on occurrences.
  */
-export function walkInstructionDag(
-  instrs: Instr[],
-  visitor: (instr: Instr) => void,
-  visitedArrays = new WeakSet<Instr[]>(),
+export function walkInstructionDag<I extends AnyInstr>(
+  instrs: readonly I[],
+  visitor: (instr: I) => void,
+  visitedArrays = new WeakSet<readonly I[]>(),
 ): void {
   if (visitedArrays.has(instrs)) return;
   walkInstructionArrays(instrs, visitor, visitedArrays);
@@ -71,7 +75,7 @@ export function walkInstructionDag(
  * found on a single instruction. Does NOT recurse -- the caller is responsible for
  * driving recursion (e.g. by calling walkChildren again inside fn).
  */
-export function walkChildren(instr: Instr, fn: (children: Instr[]) => void): void {
+export function walkChildren<I extends AnyInstr>(instr: I, fn: (children: I[]) => void): void {
   const a = instr as any;
   if (a.body && Array.isArray(a.body)) fn(a.body);
   if (a.then && Array.isArray(a.then)) fn(a.then);
@@ -85,35 +89,41 @@ export function walkChildren(instr: Instr, fn: (children: Instr[]) => void): voi
 }
 
 /** local.get, local.set and local.tee: the instructions that name a local by index. */
-export function isLocalAccess(op: Instr): op is Extract<Instr, { op: "local.get" | "local.set" | "local.tee" }> {
+export function isLocalAccess<I extends AnyInstr>(
+  op: I,
+): op is Extract<I, { op: "local.get" | "local.set" | "local.tee" }> {
   return op.op === "local.get" || op.op === "local.set" || op.op === "local.tee";
 }
 
 /** The kinds of `I` that hold nested instruction lists. */
-type NestingOp<I extends Instr> = I extends Instr
-  ? [Extract<I[keyof I], Instr[] | CatchClause[]>] extends [never]
+type NestingOp<I extends AnyInstr> = I extends AnyInstr
+  ? [Extract<I[keyof I], AnyInstr[] | CatchClause[]>] extends [never]
     ? never
     : I["op"]
   : never;
 
 /** Map the immediate instruction buffers without changing the producer. */
-export function rewriteChildren(op: Instr, rewrite: (instructions: Instr[]) => Instr[]): Instr {
-  switch (op.op) {
+export function rewriteChildren<I extends AnyInstr>(op: I, rewrite: (instructions: I[]) => I[]): I {
+  const child = (body: AnyInstr[]) => rewrite(body as I[]);
+  const instr: AnyInstr = op;
+  switch (instr.op) {
     case "block":
     case "loop":
     case "try_table":
-      return { ...op, body: rewrite(op.body) };
+    case "sequence.scan":
+      return { ...op, body: child(instr.body) };
     case "if":
-      return { ...op, then: rewrite(op.then), ...(op.else && { else: rewrite(op.else) }) };
+      return { ...op, then: child(instr.then), ...(instr.else && { else: child(instr.else) }) };
     case "try":
       return {
         ...op,
-        body: rewrite(op.body),
-        catches: op.catches.map((entry) => ({ ...entry, body: rewrite(entry.body) })),
-        ...(op.catchAll && { catchAll: rewrite(op.catchAll) }),
+        body: child(instr.body),
+        catches: instr.catches.map((entry) => ({ ...entry, body: child(entry.body) })),
+        ...(instr.catchAll && { catchAll: child(instr.catchAll) }),
       };
     default:
       // A new kind with nested lists fails to type-check here; `walkChildren` must learn it too.
-      return op satisfies { op: Exclude<Instr["op"], NestingOp<Instr>> };
+      instr satisfies { op: Exclude<AnyInstr["op"], NestingOp<AnyInstr>> };
+      return op;
   }
 }

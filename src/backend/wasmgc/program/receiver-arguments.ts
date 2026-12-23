@@ -2,12 +2,14 @@
 
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import {
+  type AnyInstr,
   isLocalAccess,
   rewriteChildren,
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -111,9 +113,9 @@ export interface ReceiverPairTransfers {
   /** Appended parameters and preserved original operands. */
   inherit(original: number, entry: number): void;
   /** The new call forwards the exact source parameter pair. */
-  forward(caller: number, invoke: Instr | undefined, parameters?: readonly number[]): void;
+  forward(caller: number, invoke: NeutralInstr | undefined, parameters?: readonly number[]): void;
   /** Both already evaluated pair operands stay unchanged. */
-  redirect(original: Instr | undefined, invoke: Instr, parameters?: readonly number[]): void;
+  redirect(original: NeutralInstr | undefined, invoke: NeutralInstr, parameters?: readonly number[]): void;
 }
 
 interface ReceiverPairCall {
@@ -125,12 +127,12 @@ interface ReceiverPairCall {
 // A call keeps its proof only in the function for which it was constructed.
 // A copied call in a new context, a new caller, or an exposed entry is unknown.
 function receiverPairCensus(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   layout: ReceiverArgumentLayout,
   pairs: ReadonlyMap<number, ReceiverViewPair>,
   moved: ReadonlyMap<number, number>,
   origins: ReadonlyMap<number, number>,
-  knownCalls: WeakMap<Instr, ReceiverPairCall>,
+  knownCalls: WeakMap<NeutralInstr, ReceiverPairCall>,
 ): ReadonlyMap<number, ReceiverViewPair> {
   const roots = new Set<number>();
   const index = (id: number) => physicalFunctionIndex(mod, id);
@@ -138,13 +140,13 @@ function receiverPairCensus(
   if (mod.startFuncIdx !== undefined) roots.add(index(mod.startFuncIdx));
   for (const elem of mod.elements) for (const id of elem.funcIndices) roots.add(index(id));
   for (const id of mod.declaredFuncRefs) roots.add(index(id));
-  const expose = (op: Instr) => {
-    if (op.op === "ref.func") roots.add(index(op.funcIdx));
+  const expose = (op: NeutralInstr) => {
+    if (op.op === "function.value") roots.add(index(op.function));
   };
   for (const { init } of mod.globals) walkInstructionDag(init, expose);
   const edges = mod.functions.map((fn, owner) => {
     if (fn.exported) roots.add(owner);
-    const direct: { op: Instr; target: number }[] = [];
+    const direct: { op: NeutralInstr; target: number }[] = [];
     walkInstructionDag(fn.body, (op) => {
       expose(op);
       if (op.op === "call" || op.op === "return_call") direct.push({ op, target: index(op.funcIdx) });
@@ -198,18 +200,18 @@ function receiverPairCensus(
 }
 
 type Signature = (index: number) => FuncTypeDef | undefined;
-type Target = (o: Instr | undefined) => number | undefined;
-type Block = Extract<Instr, { op: "block" }>;
-const local = (o: Instr | undefined, i: number) => o?.op === "local.get" && o.index === i;
+type Target = (o: NeutralInstr | undefined) => number | undefined;
+type Block = Extract<NeutralInstr, { op: "block" }>;
+const local = (o: NeutralInstr | undefined, i: number) => o?.op === "local.get" && o.index === i;
 const layoutType = (type: ValType | undefined, d: ReceiverArgumentLayout) =>
   type?.kind === "ref_null" && type.typeIdx === d.propMap;
 
-function layoutLoad(ops: readonly Instr[], i: number, owner: number, d: ReceiverArgumentLayout): boolean {
+function layoutLoad(ops: readonly NeutralInstr[], i: number, owner: number, d: ReceiverArgumentLayout): boolean {
   const [base, test, branch] = ops.slice(i - 2, i + 1);
   if (
     !local(base, owner) ||
-    test?.op !== "ref.test" ||
-    test.typeIdx !== d.receiverType ||
+    test?.op !== "object.is" ||
+    test.type !== d.receiverType ||
     branch?.op !== "if" ||
     branch.blockType.kind !== "val" ||
     !layoutType(branch.blockType.type, d)
@@ -220,11 +222,12 @@ function layoutLoad(ops: readonly Instr[], i: number, owner: number, d: Receiver
   return (
     branch.then.length === 3 &&
     local(a, owner) &&
-    c?.op === "ref.cast" &&
-    c.typeIdx === d.receiverType &&
-    f?.op === "struct.get" &&
-    f.typeIdx === d.receiverType &&
-    f.fieldIdx === d.field &&
+    c?.op === "object.as" &&
+    !c.nullable &&
+    c.type === d.receiverType &&
+    f?.op === "record.get" &&
+    f.type === d.receiverType &&
+    f.field === d.field &&
     branch.else?.length === 1 &&
     miss?.op === "global.get" &&
     miss.index === d.misses
@@ -233,7 +236,7 @@ function layoutLoad(ops: readonly Instr[], i: number, owner: number, d: Receiver
 
 // Match exactly the prologue installed by receiver-layout. The immutable
 // reference points at live cells. Retiring a binding clears the same vector.
-function receiverView(fn: WasmFunction, sig: FuncTypeDef, d: ReceiverArgumentLayout, target: Target) {
+function receiverView(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, d: ReceiverArgumentLayout, target: Target) {
   const [arg, receiver, owner, , , , save] = fn.body;
   const n = sig.params.length;
   if (
@@ -251,7 +254,7 @@ function receiverView(fn: WasmFunction, sig: FuncTypeDef, d: ReceiverArgumentLay
   let unsafe = false,
     used = false;
   walkInstructionDag(rest, (op) => {
-    if (op.op === "return_call" || op.op === "return_call_ref") unsafe = true;
+    if (op.op === "return_call") unsafe = true;
     if (!isLocalAccess(op)) return;
     if (op.op !== "local.get" && (op.index === owner.index || op.index === save.index || op.index === arg.index))
       unsafe = true;
@@ -269,35 +272,36 @@ export function guardedBridge(block: Block, types: ReturnType<typeof indexPhysic
   if (
     block.blockType.kind !== "empty" ||
     !local(arg, 1) ||
-    test?.op !== "ref.test" ||
+    test?.op !== "object.is" ||
     eqz?.op !== "i32.eqz" ||
     miss?.op !== "br_if" ||
     miss.depth !== 0 ||
     !local(again, 1) ||
-    cast?.op !== "ref.cast" ||
-    cast.typeIdx !== test.typeIdx ||
-    read?.op !== "struct.get" ||
-    read.typeIdx !== test.typeIdx ||
+    cast?.op !== "object.as" ||
+    cast.nullable ||
+    cast.type !== test.type ||
+    read?.op !== "record.get" ||
+    read.type !== test.type ||
     tag?.op !== "i32.const" ||
     ne?.op !== "i32.ne" ||
     wrong?.op !== "br_if" ||
     wrong.depth !== 0
   )
     return false;
-  const def = types[test.typeIdx]?.definition;
+  const def = types[test.type]?.definition;
   const carrier = def?.kind === "sub" ? def.type : def;
-  const field = carrier?.kind === "struct" ? carrier.fields[read.fieldIdx] : undefined;
+  const field = carrier?.kind === "struct" ? carrier.fields[read.field] : undefined;
   return field?.mutable === false && field.type.kind === "i32";
 }
 
 // Walk backward over single-result expressions only. An unsupported producer
 // loses the edge. Nothing is evaluated here or moved across a call or branch.
 export function operand(
-  ops: Instr[],
+  ops: NeutralInstr[],
   at: number,
   remaining: number,
   signature: Signature,
-  target: (o: Instr) => number | undefined,
+  target: (o: NeutralInstr) => number | undefined,
 ) {
   for (let i = at - 1; i >= 0 && i >= at - 96; i--) {
     const op = ops[i]!;
@@ -308,21 +312,20 @@ export function operand(
       case "i32.const":
       case "f64.const":
       case "i64.const":
-      case "ref.null.eq":
-      case "ref.null":
+      case "object.null":
         remaining--;
         break;
-      case "struct.get":
+      case "record.get":
       case "local.tee":
-      case "ref.cast":
-      case "ref.test":
-      case "ref.is_null":
-      case "ref.as_non_null":
-      case "ref.i31":
+      case "object.as":
+      case "object.is":
+      case "object.is_null":
+      case "object.non_null":
+      case "integer.box":
       case "i32.eqz":
       case "f64.convert_i32_s":
         break;
-      case "array.get":
+      case "sequence.get":
       case "i32.and":
       case "i32.ne":
       case "i32.eq":
@@ -354,8 +357,8 @@ export function operand(
 // into it. Assignments from a child do not establish facts at its join.
 function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" | "argument">) {
   const writes = new Map<number, number>();
-  const seen = new WeakSet<Instr[]>([rest]);
-  const shared = new WeakSet<Instr[]>();
+  const seen = new WeakSet<NeutralInstr[]>([rest]);
+  const shared = new WeakSet<NeutralInstr[]>();
   walkInstructionDag(rest, (op) => {
     if (op.op === "local.set" || op.op === "local.tee") writes.set(op.index, (writes.get(op.index) ?? 0) + 1);
     walkChildren(op, (ops) => {
@@ -371,8 +374,8 @@ function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" 
     assignments: Map<number, number>;
     inherited: Alias | undefined;
   }
-  const starts = new WeakMap<Instr[], Facts>();
-  const pending: { ops: Instr[]; inherited: Alias | undefined }[] = [{ ops: rest, inherited: undefined }];
+  const starts = new WeakMap<NeutralInstr[], Facts>();
+  const pending: { ops: NeutralInstr[]; inherited: Alias | undefined }[] = [{ ops: rest, inherited: undefined }];
   while (pending.length) {
     const { ops, inherited } = pending.pop()!;
     if (starts.has(ops)) continue;
@@ -391,7 +394,7 @@ function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" 
       walkChildren(op, (child) => pending.push({ ops: child, inherited: next }));
     }
   }
-  return (ops: Instr[], source: ReturnType<typeof operand>) => {
+  return (ops: NeutralInstr[], source: ReturnType<typeof operand>) => {
     if (!source) return false;
     const { local, at } = source;
     if (local === owner || local === argument) return true;
@@ -406,12 +409,12 @@ function receiverAliases({ rest, owner, argument }: Pick<View, "rest" | "owner" 
 
 // A physical instruction list can have several parents. Rewrite each list
 // once per function, including exception handlers, without recursive descent.
-export function rewriteReceiverBody(
-  body: Instr[],
-  replace: (op: Instr, siblings: Instr[], index: number, out: Instr[]) => boolean,
-): Instr[] {
-  const result: Instr[] = [];
-  const memo = new WeakMap<Instr[], Instr[]>([[body, result]]);
+export function rewriteReceiverBody<I extends AnyInstr>(
+  body: I[],
+  replace: (op: I, siblings: I[], index: number, out: I[]) => boolean,
+): I[] {
+  const result: I[] = [];
+  const memo = new WeakMap<I[], I[]>([[body, result]]);
   const stack = [{ input: body, output: result, next: 0 }];
   while (stack.length) {
     const frame = stack[stack.length - 1]!;
@@ -427,7 +430,7 @@ export function rewriteReceiverBody(
       rewriteChildren(op, (input) => {
         const known = memo.get(input);
         if (known) return known;
-        const output: Instr[] = [];
+        const output: I[] = [];
         memo.set(input, output);
         // Process sibling arms in source order for stable function numbering.
         stack.splice(depth, 0, { input, output, next: 0 });
@@ -438,7 +441,7 @@ export function rewriteReceiverBody(
   return result;
 }
 
-export function remapReceiverLocals(ops: Instr[], map: (i: number) => number): Instr[] {
+export function remapReceiverLocals<I extends AnyInstr>(ops: I[], map: (i: number) => number): I[] {
   return rewriteReceiverBody(ops, (op, _ops, _at, out) => {
     if (!isLocalAccess(op)) return false;
     out.push({ ...op, index: map(op.index) });
@@ -450,11 +453,11 @@ export function remapReceiverLocals(ops: Instr[], map: (i: number) => number): I
  * The original entry passes null and takes the original extraction there.
  * The unresolved vector remains a sentinel for the existing cell guards. */
 function cursorProjection(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
   d: ReceiverArgumentLayout,
   owner: number,
-): Instr[] | undefined {
+): NeutralInstr[] | undefined {
   const n = sig.params.length;
   if (sig.params[0]?.kind !== "anyref" || sig.results.length !== 1) return;
   let changed = false;
@@ -469,7 +472,7 @@ function cursorProjection(
       const prefix = out.splice(out.length - 2, 2);
       out.push(
         get(n),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         {
           op: "if",
           blockType: op.blockType,
@@ -495,7 +498,7 @@ interface ReceiverAdapter {
 }
 
 function findBridges(
-  functions: WasmFunction[],
+  functions: WasmFunction<NeutralInstr>[],
   types: ReturnType<typeof indexPhysicalTypes>["entries"],
   views: ReadonlyMap<number, View>,
   signature: Signature,
@@ -568,15 +571,15 @@ function findBridges(
 export interface ProfiledReceiverCalls {
   call(
     caller: number,
-    operands: Instr[],
+    operands: NeutralInstr[],
     receiver: number,
     callee: number,
     receiverArgument: number,
-  ): { entry: number; layout: number; record?: (invoke: Extract<Instr, { op: "call" }>) => void } | undefined;
+  ): { entry: number; layout: number; record?: (invoke: Extract<NeutralInstr, { op: "call" }>) => void } | undefined;
   finish(): void;
 }
 
-function analyzeReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArgumentLayout) {
+function analyzeReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, d: ReceiverArgumentLayout) {
   const functions = mod.functions;
   const normalizer = functions[d.receiver]?.body;
   if (mod.imports.length || normalizer?.length !== 1 || !local(normalizer[0], 0)) return;
@@ -622,10 +625,10 @@ function analyzeReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArgumen
   return { functions, types, receiver, target, signature, views, bridges };
 }
 
-function receiverPairTracking(mod: PhysicalModuleStorage) {
+function receiverPairTracking(mod: PhysicalModuleStorage<NeutralInstr>) {
   const pairs = new Map<number, ReceiverViewPair>();
-  const knownCalls = new WeakMap<Instr, ReceiverPairCall>();
-  const pairCall = (op: Extract<Instr, { op: "call" }>, caller: number, kind: ReceiverPairCall["kind"]) => {
+  const knownCalls = new WeakMap<NeutralInstr, ReceiverPairCall>();
+  const pairCall = (op: Extract<NeutralInstr, { op: "call" }>, caller: number, kind: ReceiverPairCall["kind"]) => {
     knownCalls.set(op, { caller, kind, target: op.funcIdx });
     return op;
   };
@@ -668,7 +671,7 @@ function receiverPairTracking(mod: PhysicalModuleStorage) {
 
 // Each adapted method retains its public ABI. Guarded callers forward only
 // the vector belonging to the very same receiver, never a cached field value.
-export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArgumentLayout) {
+export function passReceiverArguments(mod: PhysicalModuleStorage<NeutralInstr>, d: ReceiverArgumentLayout) {
   const analysis = analyzeReceiverArguments(mod, d);
   if (!analysis) return;
   const { functions, types, receiver, target, signature, views, bridges } = analysis;
@@ -678,7 +681,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
     wrappers = new Map<number, number>(),
     adapters = new Map<number, number>(),
     cursors = new Map<number, number | undefined>();
-  const projected = new Map<number, Instr[]>();
+  const projected = new Map<number, NeutralInstr[]>();
   const extensions = new Map<FuncTypeDef, number>();
   const extend = (sig: FuncTypeDef) => {
     const prev = extensions.get(sig);
@@ -759,7 +762,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
     const v = views.get(i)!;
     functions[i] = { ...v.fn, body: [...v.fn.body.slice(0, 7), ...body] };
   }
-  const forwardCursors = (v: View, body: Instr[]) => {
+  const forwardCursors = (v: View, body: NeutralInstr[]) => {
     const base = receiver?.kind === "struct" ? receiver.superTypeIdx : undefined;
     if (!d.cursorReceivers?.size || base === undefined) return body;
     const sameReceiver = receiverAliases({ ...v, rest: body });
@@ -788,7 +791,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
             locals: [],
             body: [
               ...sig.params.map((_, i) => get(i)),
-              { op: "ref.null", typeIdx: d.propMap },
+              { op: "object.null", type: d.propMap },
               { op: "call", funcIdx: cursor },
             ],
           };
@@ -800,7 +803,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
       return true;
     });
   };
-  const installEntry = (i: number, entry: number, v: View, body: Instr[]) => {
+  const installEntry = (i: number, entry: number, v: View, body: NeutralInstr[]) => {
     const n = v.sig.params.length;
     const extra = [v.owner, v.layout];
     pairs.set(entry, { receiver: v.argument, view: n });
@@ -858,7 +861,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
         const forward = (entry: number) => ({
           entry,
           layout: source.layout,
-          record: (invoke: Extract<Instr, { op: "call" }>) => pairCall(invoke, caller, "forwarded"),
+          record: (invoke: Extract<NeutralInstr, { op: "call" }>) => pairCall(invoke, caller, "forwarded"),
         });
         let entry = entries.get(callee);
         if (entry !== undefined) {
@@ -941,7 +944,7 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
     profiledCalls,
     wordValues,
     pairTransfers,
-    receiverPairs: (physical: PhysicalModuleStorage) =>
+    receiverPairs: (physical: PhysicalModuleStorage<NeutralInstr>) =>
       receiverPairCensus(physical, d, pairs, entries, origins, knownCalls),
   };
 }
@@ -950,13 +953,13 @@ export function passReceiverArguments(mod: PhysicalModuleStorage, d: ReceiverArg
 // check, closure cast and dynamic miss. Additional wrapper locals are fresh
 // on every invocation, so no loop reset or rewriting of returns is needed.
 function inlinePredicate(
-  wrapper: WasmFunction,
+  wrapper: WasmFunction<NeutralInstr>,
   caller: FuncTypeDef,
-  method: WasmFunction,
+  method: WasmFunction<NeutralInstr>,
   callee: FuncTypeDef,
   entry: number,
   target: Target,
-): WasmFunction | undefined {
+): WasmFunction<NeutralInstr> | undefined {
   const block = wrapper.body[0];
   if (
     block?.op !== "block" ||
@@ -976,7 +979,8 @@ function inlinePredicate(
   const n = callee.params.length + 1,
     m = caller.params.length + 1;
   const args = block.body.slice(12, -2);
-  if (!local(block.body[10], 1) || block.body[11]?.op !== "ref.cast" || args.length !== n - 1) return;
+  const cast = block.body[11];
+  if (!local(block.body[10], 1) || cast?.op !== "object.as" || cast.nullable || args.length !== n - 1) return;
   const map = [-1];
   for (const arg of args) {
     if (arg.op !== "local.get" || arg.index >= m) return;
@@ -992,10 +996,8 @@ function inlinePredicate(
         --budget < 0 ||
         "depth" in op ||
         op.op === "br_table" ||
-        op.op === "try" ||
         op.op === "try_table" ||
         op.op === "return_call" ||
-        op.op === "return_call_ref" ||
         op.op === "loop"
       )
         return;
@@ -1004,6 +1006,6 @@ function inlinePredicate(
     }
   }
   const hit = remapReceiverLocals(method.body, (l) => (l < n ? map[l]! : m + l - n));
-  const body: Instr[] = [...block.body.slice(0, 12), { op: "drop" }, ...hit];
+  const body: NeutralInstr[] = [...block.body.slice(0, 12), { op: "drop" }, ...hit];
   return { ...wrapper, locals: method.locals, body: [{ ...block, body }, ...wrapper.body.slice(1)] };
 }

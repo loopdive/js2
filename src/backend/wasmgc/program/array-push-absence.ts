@@ -9,34 +9,33 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { addPrototypeRetirement } from "./compact-record-parents.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-const global = (index: number): Instr => ({ op: "global.get", index });
-const put = (index: number): Instr => ({ op: "global.set", index });
-const eq: Instr = { op: "ref.eq" };
-const isNull: Instr = { op: "ref.is_null" };
-const eqz: Instr = { op: "i32.eqz" };
-const miss: Instr = { op: "br_if", depth: 0 };
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const put = (index: number): PlainInstr => ({ op: "global.set", index });
+const eq: NeutralInstr = { op: "object.same" };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
 /** Match the exact ArrayPush prefix: the canonical index key and both live
  * links, ending at Object.prototype's null prototype. Only own probes move. */
 function pushPrefix(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   push: NonNullable<NativeReceiverSlots["arrayPush"]>,
-  ops: Instr[],
+  ops: NeutralInstr[],
 ) {
   const calls = directCallMatcher(mod);
-  const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: slots.object, fieldIdx });
-  const parent = (binding: number): Instr[] => [global(binding), { op: "ref.cast", typeIdx: slots.object }];
-  const link = (receiver: number, binding: number, scratch: number): Instr[] => [
+  const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: slots.object, field: fieldIdx });
+  const parent = (binding: number): NeutralInstr[] => [global(binding), { op: "object.as", type: slots.object }];
+  const link = (receiver: number, binding: number, scratch: number): NeutralInstr[] => [
     get(receiver),
     field(OBJECT_FIELD.proto),
     ...parent(binding),
@@ -45,7 +44,7 @@ function pushPrefix(
     eqz,
     miss,
   ];
-  const ownAbsent = (object: Instr[], key: number, fail: Instr): Instr[] => [
+  const ownAbsent = (object: NeutralInstr[], key: number, fail: NeutralInstr): NeutralInstr[] => [
     ...object,
     get(key),
     call(slots.findOwn),
@@ -70,7 +69,7 @@ function pushPrefix(
     const first = link(receiver.index, push.arrayPrototype, prototype.index);
     const second = link(prototype.index, push.objectPrototype, prototype.index);
     const root = [get(prototype.index), field(OBJECT_FIELD.proto), isNull, eqz, miss];
-    const current = [get(prototype.index), { op: "ref.as_non_null" } as const];
+    const current = [get(prototype.index), { op: "object.non_null" } as const];
     const expected = [
       ...first,
       ...ownAbsent(current, save.index, miss),
@@ -87,7 +86,7 @@ function pushPrefix(
       })
     )
       return;
-    const bail: Instr = { op: "br_if", depth: 1 };
+    const bail: NeutralInstr = { op: "br_if", depth: 1 };
     return {
       receiver: receiver.index,
       indexKey: save.index,
@@ -120,9 +119,9 @@ type PushProof = NonNullable<NativeReceiverSlots["arrayProof"]>;
 /** Both push paths check the live links. Only the ordinary path already has
  * a key. Packed arrays can defer creating it until a real probe is needed.
  * The matched sequences are flat. Emit fresh instructions for each path. */
-export function checkArrayPushIndex(proof: PushProof, index: () => Instr[], lazyKey?: number): Instr[] {
+export function checkArrayPushIndex(proof: PushProof, index: () => NeutralInstr[], lazyKey?: number): NeutralInstr[] {
   const { frontier, links, absences, normalParents } = proof;
-  const copy = (ops: readonly Instr[]) => ops.map((op) => ({ ...op }));
+  const copy = (ops: readonly NeutralInstr[]) => ops.map((op) => ({ ...op }));
   return [
     ...copy(links),
     ...index(),
@@ -143,10 +142,10 @@ export function checkArrayPushIndex(proof: PushProof, index: () => Instr[], lazy
  * intrinsic prototypes. A gap never extends the proof. Only native structural
  * writer coverage permits the cache, and each push still checks both links. */
 export function installArrayPushAbsence(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   retireParents: number,
-  children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
+  children: (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
 ): NativeReceiverSlots["arrayProof"] {
   const push = slots.arrayPush;
   if (!push || mod.imports.length) return;
@@ -193,10 +192,10 @@ export function installArrayPushAbsence(
         op: "if",
         blockType: { kind: "val", type: { kind: "i32" } },
         then: [
-          ...bindings.flatMap((binding): Instr[] => [
+          ...bindings.flatMap((binding): NeutralInstr[] => [
             get(0),
             global(binding),
-            { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+            { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
             eq,
           ]),
           { op: "i32.or" },

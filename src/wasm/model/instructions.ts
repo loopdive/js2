@@ -147,6 +147,7 @@ type InstrBase =
   | { op: "i32.shr_s" }
   | { op: "i32.shr_u" }
   | { op: "i32.clz" }
+  | { op: "i64.ctz" }
   | { op: "i32.wrap_i64" }
   | { op: "i32.trunc_f64_u" }
   | { op: "i32.trunc_sat_f64_s" }
@@ -197,7 +198,7 @@ type InstrBase =
       callTargetProfile?: { unitId: string; value: number };
     }
   | { op: "return_call"; funcIdx: FuncHandle }
-  | { op: "call_indirect"; typeIdx: TypeHandle; tableIdx: number }
+  | { op: "call_indirect" | "return_call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
   | { op: "select" }
   | { op: "unreachable" }
@@ -309,6 +310,7 @@ type InstrBase =
   | { op: "i8x16.sub" }
   | { op: "i8x16.min_u" }
   | { op: "i8x16.max_u" }
+  | { op: "i8x16.narrow_i16x8_s" }
   // i16x8
   | { op: "i16x8.splat" }
   | { op: "i16x8.extract_lane_s"; lane: number }

@@ -14,7 +14,8 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
@@ -24,26 +25,26 @@ import { inspectReceiverSites, literalLocals, receiverPrologue } from "./receive
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { HelperLookup } from "./receiver-helper-lookup.js";
 
-type Children = (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 
 // Keep the four evaluated Set arguments intact. The literal and own-only slot are
 // a prediction. A cached Get can point into a prototype and is never a write proof.
 function writeBody(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   lookup: HelperLookup,
   setter: number,
   typeIdx: number,
   fixed?: { readonly slot: number; readonly fallback: number; readonly key: number | undefined },
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const { receiver, resolved, direct } = lookup;
   const { at, locals } = localSlotTable(6, {
     owner: { name: "owner", type: nullable(receiver) },
     entry: { name: "entry", type: nullable(slots.propEntry) },
   });
-  const miss: Instr = { op: "br_if", depth: 0 };
-  const eqz: Instr = { op: "i32.eqz" };
+  const miss: NeutralInstr = { op: "br_if", depth: 0 };
+  const eqz: NeutralInstr = { op: "i32.eqz" };
   return {
     name: fixed ? "__set_layout_own_slot_" + fixed.slot : "__set_layout_own",
     typeIdx,
@@ -56,39 +57,39 @@ function writeBody(
         body: [
           // Both base and receiver came from the same local with only loads between them.
           get(0),
-          { op: "ref.test", typeIdx: receiver },
+          { op: "object.is", type: receiver },
           eqz,
           miss,
           get(0),
-          { op: "ref.cast", typeIdx: receiver },
+          { op: "object.as", type: receiver },
           tee(at.owner),
-          { op: "struct.get", typeIdx: slots.object, fieldIdx: OBJECT_FIELD.flags },
+          { op: "record.get", type: slots.object, field: OBJECT_FIELD.flags },
           miss,
           { op: "global.get", index: slots.state },
           n(BUILTIN_REALM_INITIALIZED),
           { op: "i32.ne" },
           miss,
           get(1),
-          { op: "ref.test", typeIdx: slots.hashedString },
+          { op: "object.is", type: slots.hashedString },
           eqz,
           miss,
           get(1),
-          { op: "ref.cast", typeIdx: slots.hashedString },
+          { op: "object.as", type: slots.hashedString },
           get(4),
-          { op: "ref.eq" },
+          { op: "object.same" },
           eqz,
           miss,
           // Inspect the own-only slot after all RHS effects. Retirement clears
           // the live vector in place; a null slot is a cached own miss.
           get(at.owner),
-          { op: "struct.get", typeIdx: receiver, fieldIdx: resolved },
+          { op: "record.get", type: receiver, field: resolved },
           fixed ? n(fixed.slot) : get(5),
-          { op: "array.get", typeIdx: receiverViewType(slots) },
+          { op: "sequence.get", type: receiverViewType(slots) },
           tee(at.entry),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           get(at.entry),
-          { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.flags },
+          { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.flags },
           n(flags.tombstone),
           { op: "i32.and" },
           fixed
@@ -100,7 +101,7 @@ function writeBody(
                 get(5),
                 { op: "call", funcIdx: direct },
                 tee(at.entry),
-                { op: "ref.is_null" },
+                { op: "object.is_null" },
                 { op: "br_if", depth: 1 },
               ]),
           ...maskOwnDataEntryFlags(slots.propEntry, at.entry, true),
@@ -129,13 +130,13 @@ function writeBody(
 
 export interface ReceiverOwnSetter {
   readonly target: number;
-  readonly makeSlot: (slot: number) => WasmFunction;
+  readonly makeSlot: (slot: number) => WasmFunction<NeutralInstr>;
 }
 
 /** Reserve only already selected literal keys on a saved method receiver.
  * Re-match the complete operand sequence after compact constructor selection. */
 export function planReceiverWrites(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   indices: ReadonlyMap<number, number>,
   reserve: (key: number, parent: boolean) => number,
@@ -153,12 +154,12 @@ export function planReceiverWrites(
     return;
   const prologue = receiverPrologue(mod, slots);
   const cells = new Map<number, number>();
-  const plans = new Map<number, (ops: Instr[], i: number) => number | undefined>();
+  const plans = new Map<number, (ops: NeutralInstr[], i: number) => number | undefined>();
   for (const [index, fn] of mod.functions.entries()) {
     const saved = prologue?.(fn)?.index;
     if (saved === undefined) continue;
     let literals: ReturnType<typeof literalLocals> | undefined;
-    const predict = (ops: Instr[], i: number) => {
+    const predict = (ops: NeutralInstr[], i: number) => {
       const base = ops[i - 4],
         key = ops[i - 3],
         value = ops[i - 2],
@@ -168,7 +169,7 @@ export function planReceiverWrites(
         base.index !== saved ||
         owner?.op !== "local.get" ||
         owner.index !== base.index ||
-        (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "ref.null")
+        (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "object.null")
       )
         return;
       if (key?.op === "global.get") return key.index;
@@ -184,7 +185,7 @@ export function planReceiverWrites(
     });
   }
   if (!plans.size) return;
-  return function apply<M extends PhysicalModuleStorage>(
+  return function apply<M extends PhysicalModuleStorage<NeutralInstr>>(
     complete: M,
     lookup: HelperLookup,
     children: Children,
@@ -196,11 +197,11 @@ export function planReceiverWrites(
     let used = false;
     for (const [index, predict] of plans) {
       const fn = functions[index]!;
-      const memo = new WeakMap<Instr[], Instr[]>();
-      const rewrite = (ops: Instr[]): Instr[] => {
+      const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+      const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
         const previous = memo.get(ops);
         if (previous) return previous;
-        const out: Instr[] = [];
+        const out: NeutralInstr[] = [];
         memo.set(ops, out);
         for (const [i, op] of ops.entries()) {
           if (op.op === "call" && physicalFunctionIndex(complete, op.funcIdx) === setter) {
@@ -211,7 +212,7 @@ export function planReceiverWrites(
               slot !== undefined &&
               literalPropertyKey(complete.globals[key], slots.hashedString)
             ) {
-              out.push({ op: "global.get", index: key }, { op: "ref.cast", typeIdx: slots.hashedString }, n(slot), {
+              out.push({ op: "global.get", index: key }, { op: "object.as", type: slots.hashedString }, n(slot), {
                 ...op,
                 funcIdx: write,
               });
@@ -251,12 +252,12 @@ export function planReceiverWrites(
 /** Specialize exact calls to the registered setter only after the other
  * consumers of its original ABI. The shared helper handles all cold exits
  * with the same evaluated inputs, including a tombstone that needs refill. */
-export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage>(
+export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   setter: ReceiverOwnSetter,
   size: number,
 ): M {
-  const candidate = (op: Instr, previous: Instr | undefined) => {
+  const candidate = (op: NeutralInstr, previous: NeutralInstr | undefined) => {
     if (
       op.op !== "call" ||
       previous?.op !== "i32.const" ||
@@ -285,12 +286,12 @@ export function specializeReceiverOwnWrites<M extends PhysicalModuleStorage>(
     return setter.makeSlot(field);
   });
 
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function rewrite(ops: Instr[]): Instr[] {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const known = memo.get(ops);
     if (known) return known;
     let changed = false;
-    const out = ops.map((op, i): Instr => {
+    const out = ops.map((op, i): NeutralInstr => {
       const field = candidate(op, ops[i - 1]);
       const target = field === undefined ? undefined : targets.get(field);
       if (target !== undefined && op.op === "call") {

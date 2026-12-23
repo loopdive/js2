@@ -2,7 +2,7 @@
 
 import { localGet as get, localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { inspectReceiverSites } from "./receiver-helper-sites.js";
@@ -14,14 +14,14 @@ export interface ModuleFieldStorage {
   readonly binder: number;
 }
 
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const maxFields = 128;
 const maxClearedFields = 384;
 
-function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entry: number): Instr[] {
-  let dispatch: Instr[] = [
+function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entry: number): NeutralInstr[] {
+  let dispatch: NeutralInstr[] = [
     get(index),
     { op: "br_table", targets: Array.from({ length: plan.length }, (_, i) => i), defaultDepth: plan.length },
   ];
@@ -30,7 +30,7 @@ function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entr
       { op: "block", blockType: empty, body: dispatch },
       global(plan.vector),
       get(entry),
-      { op: "struct.set", typeIdx, fieldIdx },
+      { op: "record.set", type: typeIdx, field: fieldIdx },
       { op: "br", depth: plan.length - fieldIdx },
     ];
   // An out-of-range slot still traps, as array.set did.
@@ -39,22 +39,22 @@ function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entr
   ];
 }
 
-type Edit = { readonly end: number; readonly body: Instr[] };
+type Edit = { readonly end: number; readonly body: NeutralInstr[] };
 
 // The binder must test the same saved descriptor before its only publication.
 // These intervening operations can only read its flags and branch away.
-function checkedEntry(ops: Instr[], i: number, entry: number, propEntry: number): boolean {
+function checkedEntry(ops: NeutralInstr[], i: number, entry: number, propEntry: number): boolean {
   const [save, isNull, miss, load, flags, mask, and, reject] = ops.slice(i - 8, i);
   return (
     i >= 8 &&
     save?.op === "local.tee" &&
     save.index === entry &&
-    isNull?.op === "ref.is_null" &&
+    isNull?.op === "object.is_null" &&
     miss?.op === "br_if" &&
     load?.op === "local.get" &&
     load.index === entry &&
-    flags?.op === "struct.get" &&
-    flags.typeIdx === propEntry &&
+    flags?.op === "record.get" &&
+    flags.type === propEntry &&
     mask?.op === "i32.const" &&
     and?.op === "i32.and" &&
     reject?.op === "br_if"
@@ -64,7 +64,7 @@ function checkedEntry(ops: Instr[], i: number, entry: number, propEntry: number)
 /** Finish storage only after the consumers of the original array idioms.
  * The private struct holds the exact same descriptor references. Root resets
  * mutate its fields in place and the binder still publishes before any JS call. */
-export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
+export function lowerModuleFieldStorage<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   plan: ModuleFieldStorage,
   propMap: number,
@@ -83,8 +83,8 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
     seed.index !== sentinel ||
     count?.op !== "i32.const" ||
     count.value !== length ||
-    array?.op !== "array.new" ||
-    array.typeIdx !== propMap ||
+    array?.op !== "sequence.new" ||
+    array.type !== propMap ||
     sentinel >= vector ||
     unresolved?.mutable !== false ||
     unresolved.type.kind !== "ref" ||
@@ -93,9 +93,9 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
   )
     return mod;
 
-  const uses = (op: Instr) => (op.op === "global.get" || op.op === "global.set") && op.index === vector;
+  const uses = (op: NeutralInstr) => (op.op === "global.get" || op.op === "global.set") && op.index === vector;
   let unknown = false;
-  const inspectInitializer = (body: Instr[]) =>
+  const inspectInitializer = (body: NeutralInstr[]) =>
     walkInstructionDag(body, (op) => {
       unknown ||= uses(op);
     });
@@ -105,13 +105,13 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
 
   const types = indexPhysicalTypes(mod.types).entries;
   const typeIdx = types.length;
-  const edits = new WeakMap<Instr[], Map<number, Edit>>();
+  const edits = new WeakMap<NeutralInstr[], Map<number, Edit>>();
   const affected = new Set<number>();
   let bound = false;
   let provedEntry: number | undefined;
   let cleared = 0;
   let reads = 0;
-  const valid = (slot: Instr | undefined): slot is Extract<Instr, { op: "i32.const" }> =>
+  const valid = (slot: NeutralInstr | undefined): slot is Extract<NeutralInstr, { op: "i32.const" }> =>
     slot?.op === "i32.const" && slot.value >= 0 && slot.value < length;
   for (const [index, fn] of mod.functions.entries()) {
     inspectReceiverSites(fn, (ops, i, op) => {
@@ -122,17 +122,17 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
       }
       const [slot, entry, write, fill] = ops.slice(i + 1, i + 5);
       let edit: Edit;
-      if (valid(slot) && entry?.op === "array.get" && entry.typeIdx === propMap) {
+      if (valid(slot) && entry?.op === "sequence.get" && entry.type === propMap) {
         reads++;
-        edit = { end: i + 3, body: [op, { op: "struct.get", typeIdx, fieldIdx: slot.value }] };
+        edit = { end: i + 3, body: [op, { op: "record.get", type: typeIdx, field: slot.value }] };
       } else if (
         index === binder &&
         !bound &&
         slot?.op === "local.get" &&
         slot.index === 3 &&
         entry?.op === "local.get" &&
-        write?.op === "array.set" &&
-        write.typeIdx === propMap
+        write?.op === "sequence.set" &&
+        write.type === propMap
       ) {
         bound = true;
         const sig = types[fn.typeIdx]?.definition;
@@ -142,7 +142,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
             end: i + 4,
             body: [
               get(entry.index),
-              { op: "ref.as_non_null" },
+              { op: "object.non_null" },
               set(provedEntry),
               ...bindSlot(typeIdx, plan, slot.index, provedEntry),
             ],
@@ -157,8 +157,8 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
         write?.op === "i32.const" &&
         write.value > 0 &&
         slot.value + write.value <= length &&
-        fill?.op === "array.fill" &&
-        fill.typeIdx === propMap
+        fill?.op === "sequence.fill" &&
+        fill.type === propMap
       ) {
         // Count each use, even if a shared buffer contributes to several bodies.
         cleared += write.value;
@@ -168,10 +168,10 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
         }
         edit = {
           end: i + 5,
-          body: Array.from({ length: write.value }, (_, offset): Instr[] => [
+          body: Array.from({ length: write.value }, (_, offset): NeutralInstr[] => [
             op,
             entry,
-            { op: "struct.set", typeIdx, fieldIdx: slot.value + offset },
+            { op: "record.set", type: typeIdx, field: slot.value + offset },
           ]).flat(),
         };
       } else {
@@ -187,11 +187,11 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
   if (!bound || !reads) return mod;
 
   const element = { kind: provedEntry === undefined ? "ref_null" : "ref", typeIdx: propEntry } as const;
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function rewrite(ops: Instr[]): Instr[] {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const known = memo.get(ops);
     if (known) return known;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     const row = edits.get(ops);
     for (let i = 0; i < ops.length; i++) {
@@ -225,7 +225,7 @@ export function lowerModuleFieldStorage<M extends PhysicalModuleStorage>(
         ? {
             ...root,
             type: { kind: "ref", typeIdx },
-            init: [...Array.from({ length }, () => seed), { op: "struct.new", typeIdx }],
+            init: [...Array.from({ length }, () => seed), { op: "record.new", type: typeIdx }],
           }
         : g,
     ),

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   InvocationContextSlots,
   LiteralStringEqualitySlots,
@@ -39,7 +40,7 @@ type ClosedProjection = JavaScriptReadModule & {
 };
 
 /**
- * Complete the backend-only projection before the compiler encodes its standalone module. (#8731) It is the one switch
+ * The passes over a whole program, before its backend decides how objects are stored. (#8731) It is the one switch
  * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
  */
 export function finalizeInternalGcProgram<M extends ClosedProjection>(
@@ -146,7 +147,7 @@ function prepareLiteralEquality(mod: ClosedProjection, flat: ReturnType<typeof i
       global && (global.type.kind === "ref" || global.type.kind === "ref_null") && declared.has(global.type.typeIdx)
         ? nativeWtf16LiteralData(global, hashedString)
         : undefined;
-    const length = literal?.data.typeIdx === dataType ? literal.data.length : undefined;
+    const length = literal?.data.type === dataType ? literal.data.length : undefined;
     lengths.set(index, length);
     return length;
   }
@@ -159,13 +160,16 @@ function prepareLiteralEquality(mod: ClosedProjection, flat: ReturnType<typeof i
   };
 }
 
-function literalEqualityBody(plan: NonNullable<ReturnType<typeof prepareLiteralEquality>>, empty: boolean): Instr[] {
-  const get = (index: number): Instr => ({ op: "local.get", index });
+function literalEqualityBody(
+  plan: NonNullable<ReturnType<typeof prepareLiteralEquality>>,
+  empty: boolean,
+): NeutralInstr[] {
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
   const result = { kind: "val", type: { kind: "i32" } } as const;
-  const zero: Instr = { op: "i32.const", value: 0 };
-  const typed = (local: number, argument: number): Instr[] =>
-    plan.nonNull[argument] ? [get(local), { op: "ref.as_non_null" }] : [get(local)];
-  const compare: Instr[] = empty
+  const zero: NeutralInstr = { op: "i32.const", value: 0 };
+  const typed = (local: number, argument: number): NeutralInstr[] =>
+    plan.nonNull[argument] ? [get(local), { op: "object.non_null" }] : [get(local)];
+  const compare: NeutralInstr[] = empty
     ? [{ op: "i32.eqz" }]
     : [
         get(2),
@@ -179,15 +183,15 @@ function literalEqualityBody(plan: NonNullable<ReturnType<typeof prepareLiteralE
       ];
   return [
     get(0),
-    { op: "ref.test", typeIdx: plan.string },
+    { op: "object.is", type: plan.string },
     {
       op: "if",
       blockType: result,
       then: [
         get(0),
-        { op: "ref.cast", typeIdx: plan.string },
+        { op: "object.as", type: plan.string },
         ...(empty ? [] : [{ op: "local.tee", index: 3 } as const]),
-        { op: "struct.get", typeIdx: plan.string, fieldIdx: NATIVE_STR_FIELD_LEN },
+        { op: "record.get", type: plan.string, field: NATIVE_STR_FIELD_LEN },
         ...compare,
       ],
       else: [zero],
@@ -236,7 +240,7 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
   const box = boolean && physicalFunctionIndex(mod, boolean.box);
   const literalEquality = prepareLiteralEquality(mod, flat);
   const helperTypes: FuncTypeDef[] = [];
-  const helpers: WasmFunction[] = [];
+  const helpers: WasmFunction<NeutralInstr>[] = [];
   const literalHelpers = new Map<boolean, number>();
   function literalHelper(empty: boolean) {
     const existing = literalHelpers.get(empty);
@@ -256,14 +260,14 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
     literalHelpers.set(empty, target);
     return target;
   }
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function body(ops: Instr[]): Instr[] {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function body(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (let op of ops) {
-      if (op.op === "extern.convert_any" || op.op === "any.convert_extern") {
+      if (op.op === "value.from_object" || op.op === "value.to_object") {
         conversions++;
         continue;
       }
@@ -278,31 +282,12 @@ export function internalGcCarriers<M extends ClosedProjection>(mod: M): M {
         case "if":
           op = { ...op, then: body(op.then), ...(op.else && { else: body(op.else) }) };
           break;
-        case "try":
-          op = {
-            ...op,
-            body: body(op.body),
-            catches: op.catches.map((c) => ({ ...c, body: body(c.body) })),
-            ...(op.catchAll && { catchAll: body(op.catchAll) }),
-          };
+        case "function.value":
+          addr(op.function);
           break;
-        case "ref.func":
-          addr(op.funcIdx);
-          break;
-        case "ref.null.extern":
-          // eqref is a subtype of anyref and has the same null value; the model has a
-          // dedicated ref.null.eq instruction with both binary and text encodings.
-          op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          break;
-        case "ref.null":
-          if (op.typeIdx === -17) op = { op: "ref.null.eq", sourcePos: op.sourcePos };
-          else if (op.typeIdx === -14) op = { ...op, typeIdx: -15 };
-          break;
-        case "ref.cast":
-        case "ref.cast_null":
-        case "ref.test":
-          // Signed Wasm abstract heap codes: extern -> any, noextern -> none.
-          if (op.typeIdx === -17 || op.typeIdx === -14) op = { ...op, typeIdx: op.typeIdx - 1 };
+        case "value.null":
+          // eqref is a subtype of anyref and has the same null value.
+          op = { op: "object.null", type: COMPARABLE_OBJECT };
           break;
       }
       // The interned box is only consumed here. Its i32 input can be any

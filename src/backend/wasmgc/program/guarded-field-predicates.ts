@@ -7,7 +7,7 @@ import {
   localSet as set,
   localTee as tee,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -24,14 +24,14 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
 const anyref = { kind: "anyref" } as const;
 const empty = { kind: "empty" } as const;
-const ret: Instr = { op: "return" };
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const nil: Instr = { op: "ref.null.eq" };
-const isNil: Instr = { op: "ref.is_null" };
+const ret: NeutralInstr = { op: "return" };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const isNil: NeutralInstr = { op: "object.is_null" };
 const i32 = { kind: "i32" } as const;
-const local = (op: Instr | undefined) => (op?.op === "local.get" ? op.index : undefined);
+const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
 
-type Module = PhysicalModuleStorage & { invocationContext?: InvocationContextSlots };
+type Module = PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots };
 type Predicate = NonNullable<ReturnType<typeof matchPredicate>>;
 
 /** A linked singleton getter reads only its seeded global in the ready state.
@@ -50,8 +50,8 @@ function isReadySingleton(mod: Module, index: number, state: number, sig: FuncTy
     slow.blockType.kind === "empty" &&
     !slow.else?.length &&
     slot?.op === "global.get" &&
-    nonnull?.op === "ref.as_non_null" &&
-    (!convert || convert.op === "extern.convert_any") &&
+    nonnull?.op === "object.non_null" &&
+    (!convert || convert.op === "value.from_object") &&
     !rest.length
   );
 }
@@ -77,7 +77,7 @@ function forwardPredicateSubjects(
   };
   const byTag = new Map(sources.targets.map((source) => [physicalFunctionIndex(mod, source.handle), source.unitId]));
   const match = directCallMatcher(mod);
-  const read = (ops: Instr[], start: number) => boundRead(ops, start, slots, (op) => match(op, binder));
+  const read = (ops: NeutralInstr[], start: number) => boundRead(ops, start, slots, (op) => match(op, binder));
   const entries = new Map<number, number>();
   const wrappers = new Map<number, number>();
   const suffix = "__predicate_subject";
@@ -216,7 +216,7 @@ function forwardPredicateSubjects(
     pairTransfers?.redirect(invoke, redirected);
     const saved = actual.params.length + fn.locals.length;
     const ready = saved + 1;
-    const then: Instr[] = [
+    const then: NeutralInstr[] = [
       ...ops.slice(0, lookup.end + 1),
       { op: "global.get", index: slots.state } as const,
       n(BUILTIN_REALM_INITIALIZED),
@@ -249,7 +249,7 @@ function forwardPredicateSubjects(
   }
 }
 
-function returnsBit(body: readonly Instr[], bit: number) {
+function returnsBit(body: readonly NeutralInstr[], bit: number) {
   const value = body[0];
   return (
     value?.op === "i32.const" &&
@@ -260,12 +260,12 @@ function returnsBit(body: readonly Instr[], bit: number) {
 }
 
 export function matchPredicate(
-  method: WasmFunction,
+  method: WasmFunction<NeutralInstr>,
   signature: FuncTypeDef,
   receiver: number,
   slots: NativeReceiverSlots,
-  binder: (op: Instr | undefined) => boolean,
-  identity: (op: Instr | undefined) => boolean,
+  binder: (op: NeutralInstr | undefined) => boolean,
+  identity: (op: NeutralInstr | undefined) => boolean,
 ) {
   if (signature.results.length !== 1 || signature.results[0]?.kind !== "i32") return;
   const read = boundRead(method.body, 0, slots, binder);
@@ -312,7 +312,7 @@ export function specializeGuardedFieldPredicates(
 ) {
   const match = directCallMatcher(mod);
   const types = indexPhysicalTypes(mod.types).entries;
-  const signature = (fn: WasmFunction) => {
+  const signature = (fn: WasmFunction<NeutralInstr>) => {
     const type = types[fn.typeIdx]?.definition;
     return type?.kind === "func" ? type : undefined;
   };
@@ -320,7 +320,7 @@ export function specializeGuardedFieldPredicates(
   if (comparator.locals.length || !bridges.size) return;
   const methods = new Map<
     number,
-    { plan: NonNullable<ReturnType<typeof matchPredicate>>; hit: number; read: Instr[] }
+    { plan: NonNullable<ReturnType<typeof matchPredicate>>; hit: number; read: NeutralInstr[] }
   >();
   const sites: { original: number; wrapper: number; hit: number }[] = [];
   let nextType = types.length;
@@ -350,11 +350,13 @@ export function specializeGuardedFieldPredicates(
     if (
       closure?.op !== "local.get" ||
       closure.index !== 1 ||
-      cast?.op !== "ref.cast" ||
-      cast.typeIdx !== self.typeIdx ||
+      cast?.op !== "object.as" ||
+      cast.nullable ||
+      cast.type !== self.typeIdx ||
       args.length !== mSig.params.length - 1 ||
       !args.every(
-        (op): op is Extract<Instr, { op: "local.get" }> => op.op === "local.get" && op.index < wSig.params.length,
+        (op): op is Extract<NeutralInstr, { op: "local.get" }> =>
+          op.op === "local.get" && op.index < wSig.params.length,
       )
     )
       continue;

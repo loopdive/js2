@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED, type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { i32Const as n, localGet as get, localTee as tee } from "./emit-idioms.js";
@@ -8,9 +8,9 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
 import { maskOwnDataEntryFlags } from "./ordinary-object-descriptor-common.js";
 
-const miss: Instr = { op: "br_if", depth: 0 };
-const absent: Instr = { op: "ref.is_null" };
-const eqz: Instr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const absent: NeutralInstr = { op: "object.is_null" };
+const eqz: NeutralInstr = { op: "i32.eqz" };
 
 /** A primitive String starts its method lookup on the realm's linked
  * String.prototype. A changed own data entry is still a hit. Everything
@@ -35,8 +35,8 @@ export function buildStringPrototypeDataRead(
         blockType: { kind: "empty" },
         body: [
           get(0),
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: string },
+          { op: "value.to_object" },
+          { op: "object.is", type: string },
           eqz,
           miss,
           { op: "global.get", index: d.state },
@@ -44,26 +44,26 @@ export function buildStringPrototypeDataRead(
           { op: "i32.ne" },
           miss,
           get(1),
-          { op: "any.convert_extern" },
+          { op: "value.to_object" },
           tee(key),
-          { op: "ref.test", typeIdx: hashedStringType },
+          { op: "object.is", type: hashedStringType },
           eqz,
           miss,
           { op: "global.get", index: prototype },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: objectTypeIdx },
-          { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+          { op: "value.to_object" },
+          { op: "object.as", type: objectTypeIdx },
+          { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.props },
           tee(map),
           absent,
           miss,
           get(map),
-          { op: "array.len" },
+          { op: "sequence.length" },
           tee(mask),
           eqz,
           miss,
           get(map),
           ...buildObjectHintedIndex(hashedStringType, key, [get(mask), n(1), { op: "i32.sub" }]),
-          { op: "array.get", typeIdx: mapTypeIdx },
+          { op: "sequence.get", type: mapTypeIdx },
           tee(cell),
           absent,
           miss,
@@ -73,12 +73,12 @@ export function buildStringPrototypeDataRead(
           ...maskOwnDataEntryFlags(entryTypeIdx, cell),
           miss,
           get(cell),
-          { op: "struct.get", typeIdx: entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
-          { op: "extern.convert_any" },
+          { op: "record.get", type: entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+          { op: "value.from_object" },
           { op: "return" },
         ],
       },
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   };
 }

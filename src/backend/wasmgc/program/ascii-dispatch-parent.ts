@@ -2,7 +2,7 @@
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -12,7 +12,7 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
  * scanner route. The owner and parent are never reassigned. Audit its actual calls
  * and keep the original nested checks if anything can change either object link. */
 export function asciiDispatchParent(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: Pick<NativeReceiverSlots, "state" | "initialize" | "object">,
   id: number,
   owner: number,
@@ -38,9 +38,9 @@ export function asciiDispatchParent(
     if (
       op.op === "local.get" &&
       op.index === owner &&
-      field?.op === "struct.get" &&
-      field.typeIdx === slots.object &&
-      field.fieldIdx === O.proto &&
+      field?.op === "record.get" &&
+      field.type === slots.object &&
+      field.field === O.proto &&
       save?.op === "local.set"
     ) {
       if (parent !== undefined) return;
@@ -52,7 +52,7 @@ export function asciiDispatchParent(
   const [before, failureCode, compare, failed, again, initialized] = init;
   // Builtin getters can call realm initialization. Its guarded early return is
   // effect-free at the already-verified state and no audited callee may reset it.
-  const isState = (op: Instr | undefined) => op?.op === "global.get" && op.index === slots.state;
+  const isState = (op: NeutralInstr | undefined) => op?.op === "global.get" && op.index === slots.state;
   if (
     !isState(before) ||
     failureCode?.op !== "i32.const" ||
@@ -76,14 +76,15 @@ export function asciiDispatchParent(
   }
   // Both locals are initialized in the native entry block, never in a
   // shared child array or a loop that could assign them after the proof.
-  const writes = (op: Instr, local: number) => (op.op === "local.set" || op.op === "local.tee") && op.index === local;
+  const writes = (op: NeutralInstr, local: number) =>
+    (op.op === "local.set" || op.op === "local.tee") && op.index === local;
   if (
     root.body.filter((op) => writes(op, owner)).length !== 1 ||
     root.body.filter((op) => writes(op, parent)).length !== 1
   )
     return;
   let reassigned = false;
-  function checkNested(op: Instr) {
+  function checkNested(op: NeutralInstr) {
     walkChildren(op, (child) =>
       walkInstructionDag(child, (step) => {
         if (writes(step, owner) || writes(step, parent!)) reassigned = true;
@@ -93,7 +94,7 @@ export function asciiDispatchParent(
   for (const op of root.body) checkNested(op);
   if (reassigned || mod.functions[id]!.body.slice(1).some((op) => writes(op, owner) || writes(op, parent))) return;
   const reachable = new Set([id]);
-  const seen = new WeakSet<Instr[]>();
+  const seen = new WeakSet<NeutralInstr[]>();
   let safe = true;
   for (const index of reachable) {
     if (!safe) return;
@@ -104,12 +105,12 @@ export function asciiDispatchParent(
         if (op.op === "call" || op.op === "return_call") reachable.add(physicalFunctionIndex(mod, op.funcIdx));
         if (
           op.op === "call_indirect" ||
-          op.op === "call_ref" ||
-          op.op === "return_call_ref" ||
+          op.op === "function.call" ||
+          op.op === "function.tail_call" ||
           (op.op === "global.set" && op.index === slots.state) ||
-          (op.op === "struct.set" &&
-            descendants.has(canonical[op.typeIdx]!) &&
-            (op.fieldIdx === O.proto || op.fieldIdx === O.flags))
+          (op.op === "record.set" &&
+            descendants.has(canonical[op.type]!) &&
+            (op.field === O.proto || op.field === O.flags))
         )
           safe = false;
       },

@@ -7,7 +7,8 @@ import {
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -43,19 +44,23 @@ const MAX_TREE_HELPERS = 8;
 const MAX_TREE_DEPTH = 6;
 const MAX_TREE_EXPANSION = 3200;
 const MAX_TINY_HELPER = 64;
-type DirectCall = Extract<Instr, { op: "call" | "return_call" }>;
+type DirectCall = Extract<NeutralInstr, { op: "call" | "return_call" }>;
 type Helper = {
   readonly entry: number;
-  readonly fn: WasmFunction;
+  readonly fn: WasmFunction<NeutralInstr>;
   readonly abi: FuncTypeDef;
-  readonly inline?: Instr[];
+  readonly inline?: NeutralInstr[];
   readonly repeat: boolean;
-  readonly children: ReadonlyMap<Instr, Helper>;
+  readonly children: ReadonlyMap<NeutralInstr, Helper>;
 };
-type HelperTree = { readonly children: ReadonlyMap<Instr, Helper>; readonly cost: number; readonly locals: number };
-type PhysicalTarget = (op: Instr | undefined) => number | undefined;
+type HelperTree = {
+  readonly children: ReadonlyMap<NeutralInstr, Helper>;
+  readonly cost: number;
+  readonly locals: number;
+};
+type PhysicalTarget = (op: NeutralInstr | undefined) => number | undefined;
 
-function zero(type: ValType): Instr | undefined {
+function zero(type: ValType): NeutralInstr | undefined {
   switch (type.kind) {
     case "i32":
       return { op: "i32.const", value: 0 };
@@ -66,24 +71,24 @@ function zero(type: ValType): Instr | undefined {
     case "f64":
       return { op: "f64.const", value: 0 };
     case "eqref":
-      return { op: "ref.null.eq" };
+      return { op: "object.null", type: COMPARABLE_OBJECT };
     case "anyref":
-      return { op: "ref.null", typeIdx: -18 };
+      return { op: "object.null", type: -18 };
     case "externref":
-      return { op: "ref.null.extern" };
+      return { op: "value.null" };
     case "funcref":
-      return { op: "ref.null.func" };
+      return { op: "function.null" };
     case "ref_null":
-      return { op: "ref.null", typeIdx: type.typeIdx };
+      return { op: "object.null", type: type.typeIdx };
     default:
       return;
   }
 }
 
 /** Move only function returns. Relative branches keep targeting their original labels. */
-function foldReturns(ops: Instr[], depth: number, budget: { left: number }): Instr[] | undefined {
+function foldReturns(ops: NeutralInstr[], depth: number, budget: { left: number }): NeutralInstr[] | undefined {
   if (depth > 100) return;
-  const out: Instr[] = [];
+  const out: NeutralInstr[] = [];
   for (const op of ops) {
     if (--budget.left < 0) return;
     if (op.op === "return") {
@@ -91,18 +96,17 @@ function foldReturns(ops: Instr[], depth: number, budget: { left: number }): Ins
       continue;
     }
     if (
-      op.op === "try" ||
       op.op === "try_table" ||
       op.op === "rethrow" ||
       op.op === "return_call" ||
-      op.op === "return_call_ref" ||
+      op.op === "function.tail_call" ||
       op.op === "end" ||
       ("depth" in op && op.depth >= depth) ||
       (op.op === "br_table" && [op.defaultDepth, ...op.targets].some((d) => d >= depth))
     )
       return;
     let valid = true;
-    const rewritten = rewriteChildren(op, (child) => {
+    const rewritten = rewriteChildren<NeutralInstr>(op, (child) => {
       const body = foldReturns(child, depth + 1, budget);
       if (!body) valid = false;
       return body ?? child;
@@ -115,7 +119,7 @@ function foldReturns(ops: Instr[], depth: number, budget: { left: number }): Ins
 
 /** Binaryen can erase a private one-use call, including its transitive one-use callees. */
 function singleUseRisk(
-  mod: PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  mod: PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
   target: PhysicalTarget,
 ) {
   type Edge = { owner: number; entry: number; op: DirectCall; repeat: boolean };
@@ -124,11 +128,11 @@ function singleUseRisk(
   const calls = new Uint8Array(mod.functions.length);
   const external = new Set<number>();
   const address = (handle: number) => external.add(physicalFunctionIndex(mod, handle));
-  const observeAddress = (op: Instr) => {
-    if (op.op === "ref.func") address(op.funcIdx);
+  const observeAddress = (op: NeutralInstr) => {
+    if (op.op === "function.value") address(op.function);
   };
   for (const [owner, fn] of mod.functions.entries()) {
-    const visits = new WeakMap<Instr[], number>();
+    const visits = new WeakMap<NeutralInstr[], number>();
     const pending = [{ ops: fn.body, repeat: false }];
     while (pending.length) {
       const { ops, repeat } = pending.pop()!;
@@ -179,7 +183,7 @@ function singleUseRisk(
     memo.set(entry, cost);
     return cost;
   }
-  function risk(body: Instr[]) {
+  function risk(body: NeutralInstr[]) {
     let code = 0,
       calls = 0;
     const pending = [body];
@@ -207,12 +211,12 @@ function singleUseRisk(
     for (const owner of reachable) for (const edge of outgoing[owner] ?? []) reachable.add(edge.entry);
     return reachable;
   }
-  const cold = (fn: WasmFunction) => /^__module_.*_chunk_/.test(fn.name);
+  const cold = (fn: WasmFunction<NeutralInstr>) => /^__module_.*_chunk_/.test(fn.name);
   const types = indexPhysicalTypes(mod.types).entries;
   const sourceTags = new Set(
     mod.invocationContext?.sourceMethods?.targets.map(({ handle }) => physicalFunctionIndex(mod, handle)),
   );
-  function sourceBoundary(fn: WasmFunction) {
+  function sourceBoundary(fn: WasmFunction<NeutralInstr>) {
     const guard = fn.body[0];
     const tag = guard?.op === "block" && guard.body[7];
     return (
@@ -236,8 +240,7 @@ function singleUseRisk(
           op === "drop" ||
           op === "return" ||
           op === "i32.const" ||
-          op === "ref.null" ||
-          op === "ref.null.eq",
+          op === "object.null",
       )
     );
   };
@@ -248,8 +251,8 @@ function singleUseRisk(
     let cost = 0;
     let locals = 0;
     let count = 0;
-    const sizes = new WeakMap<Instr[], number>();
-    function measure(ops: Instr[], depth = 0): number {
+    const sizes = new WeakMap<NeutralInstr[], number>();
+    function measure(ops: NeutralInstr[], depth = 0): number {
       const known = sizes.get(ops);
       if (known !== undefined) return known;
       if (depth > 100) return MAX_TREE_CODE + 1;
@@ -268,9 +271,9 @@ function singleUseRisk(
       depth: number,
       repeat: boolean,
       folded: boolean,
-    ): ReadonlyMap<Instr, Helper> | undefined {
+    ): ReadonlyMap<NeutralInstr, Helper> | undefined {
       if (depth > MAX_TREE_DEPTH) return;
-      const result = new Map<Instr, Helper>();
+      const result = new Map<NeutralInstr, Helper>();
       for (const edge of outgoing[owner]!) {
         const fn = mod.functions[edge.entry]!;
         if (fn.exported || external.has(edge.entry) || cold(fn)) continue;
@@ -310,7 +313,7 @@ function singleUseRisk(
         // The small thunk is backend scaffolding, but its source-level
         // method still needs its own independent inlining decision.
         const children = sourceBoundary(fn)
-          ? new Map<Instr, Helper>()
+          ? new Map<NeutralInstr, Helper>()
           : gather(edge.entry, depth + 1, repeats && inline !== undefined, inline !== undefined);
         if (!children) return;
         result.set(edge.op, { entry: edge.entry, fn, abi, inline, repeat: repeats, children });
@@ -323,16 +326,19 @@ function singleUseRisk(
   return { risk, tree };
 }
 
-function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+function selectProfiledMethods<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   mod: M,
   direct: Direct | undefined,
   heat: ReturnType<typeof preparedGuardedCallHeat>,
-  authenticated?: WeakMap<Instr, InlinedGuardSite>,
+  authenticated?: WeakMap<NeutralInstr, InlinedGuardSite>,
 ) {
   const sources = mod.invocationContext?.sourceMethods;
   if (!heat?.size || !sources || mod.imports.length) return;
   const entries = indexPhysicalTypes(mod.types).entries;
-  const target = (op: Instr | undefined) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
+  const target = (op: NeutralInstr | undefined) =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   const units = new Map(sources.targets.map((source) => [physicalFunctionIndex(mod, source.handle), source.unitId]));
   const { risk, tree: helperTree } = singleUseRisk(mod, (op) =>
     op?.op === "return_call" ? physicalFunctionIndex(mod, op.funcIdx) : target(op),
@@ -407,16 +413,16 @@ function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationCon
         .every(
           ({ op }) =>
             op === "local.get" ||
-            op === "ref.cast" ||
+            op === "object.as" ||
             op === "global.get" ||
-            op === "ref.null.eq" ||
+            op === "object.null" ||
             op === "i32.const",
         ) ||
       !fn.body
         .slice(1)
         .every(
           ({ op }) =>
-            op === "local.get" || op === "ref.null.eq" || op === "global.get" || op === "i32.const" || op === "call",
+            op === "local.get" || op === "object.null" || op === "global.get" || op === "i32.const" || op === "call",
         )
     )
       return;
@@ -442,7 +448,7 @@ function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationCon
   type Selected = Plan & { readonly reset: boolean; readonly uses: number; readonly cost: number };
   type Site = {
     owner: number;
-    op: Extract<Instr, { op: "call" }>;
+    op: Extract<NeutralInstr, { op: "call" }>;
     plan: Plan;
     priority: number;
     cost: number;
@@ -453,7 +459,7 @@ function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationCon
   const prospects = new Map<number, ReturnType<typeof candidate>>();
   const sites: Site[] = [];
   for (const [owner, fn] of mod.functions.entries()) {
-    const candidates = new Map<Instr, Site>();
+    const candidates = new Map<NeutralInstr, Site>();
     walkInstructionDag(fn.body, (op) => {
       if (op.op !== "call") return;
       const proven = authenticated?.get(op);
@@ -523,7 +529,7 @@ function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationCon
     });
     if (!candidates.size) continue;
     // Count physical copies, even when the input uses a DAG. Saturate to reject high-fanout sites.
-    const visits = [new WeakMap<Instr[], number>(), new WeakMap<Instr[], number>()] as const;
+    const visits = [new WeakMap<NeutralInstr[], number>(), new WeakMap<NeutralInstr[], number>()] as const;
     const pending = [{ ops: fn.body, insideLoop: false }];
     while (pending.length) {
       const { ops, insideLoop } = pending.pop()!;
@@ -552,7 +558,7 @@ function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationCon
   }
   sites.sort((a, b) => b.priority - a.priority);
   const remaining = [MAX_EXPANSION, MAX_TYPED_EXPANSION, MAX_TREE_EXPANSION];
-  const byCaller = new Map<number, Map<Instr, Selected>>();
+  const byCaller = new Map<number, Map<NeutralInstr, Selected>>();
   const costs = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>()];
   for (const { owner, op, plan, uses, cost: siteCost, growth, insideLoop } of sites) {
     const lane = plan.helpers ? 2 : plan.typed ? 1 : 0;
@@ -578,16 +584,18 @@ function selectProfiledMethods<M extends PhysicalModuleStorage & { invocationCon
 }
 
 /** Profiles rank sites; only the compiler's existing closure-tag guard authorizes the hit. */
-export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+export function inlineProfiledMethods<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   mod: M,
   direct: Direct | undefined,
   heat: ReturnType<typeof preparedGuardedCallHeat>,
-  authenticated?: WeakMap<Instr, InlinedGuardSite>,
+  authenticated?: WeakMap<NeutralInstr, InlinedGuardSite>,
 ): M {
   const selected = selectProfiledMethods(mod, direct, heat, authenticated);
   if (!selected) return mod;
   const { byCaller, signature } = selected;
-  type Selected = typeof byCaller extends Map<number, Map<Instr, infer T>> ? T : never;
+  type Selected = typeof byCaller extends Map<number, Map<NeutralInstr, infer T>> ? T : never;
   const copied = new Set<number>();
   for (const rows of byCaller.values()) for (const plan of rows.values()) copied.add(plan.method.entry);
   const outlined = outlineInlinedGuardMisses(mod, copied, (owner, op) => byCaller.get(owner)?.has(op) === true);
@@ -595,7 +603,7 @@ export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invoca
   const types = [...outlined.types];
   let nextType = indexPhysicalTypes(types).entries.length;
   const blockTypes = new Map<string, number>();
-  const blockResult = (abi: FuncTypeDef): Extract<Instr, { op: "block" }>["blockType"] => {
+  const blockResult = (abi: FuncTypeDef): Extract<NeutralInstr, { op: "block" }>["blockType"] => {
     if (!abi.results.length) return { kind: "empty" };
     if (abi.results.length === 1) return { kind: "val", type: abi.results[0]! };
     const key = JSON.stringify(abi.results);
@@ -623,7 +631,7 @@ export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invoca
     if (!sig) continue;
     const locals = [...fn.locals];
     let composedCaller = MAX_COMPOSED_PER_CALLER;
-    const paramSlots = (params: readonly ValType[], out: Instr[]) => {
+    const paramSlots = (params: readonly ValType[], out: NeutralInstr[]) => {
       const base = sig.params.length + locals.length;
       for (const type of params) locals.push({ name: "profileArg" + locals.length, type });
       for (let i = params.length - 1; i >= 0; i--) out.push(set(base + i));
@@ -631,7 +639,7 @@ export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invoca
     };
     function clone(helper: Helper): number {
       const index = functions.length;
-      const body: Instr[] = [];
+      const body: NeutralInstr[] = [];
       functions.push({ ...helper.fn, name: helper.fn.name + "__inline_copy_" + index, body });
       body.push(
         ...rewriteReceiverBody(helper.fn.body, (op, _ops, _at, out) => {
@@ -643,7 +651,7 @@ export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invoca
       );
       return index;
     }
-    function insertHelper(helper: Helper, op: Instr, out: Instr[]) {
+    function insertHelper(helper: Helper, op: NeutralInstr, out: NeutralInstr[]) {
       if (!helper.inline || op.op !== "call") {
         if (op.op === "call" || op.op === "return_call") out.push({ ...op, funcIdx: clone(helper) });
         return;
@@ -667,7 +675,7 @@ export function inlineProfiledMethods<M extends PhysicalModuleStorage & { invoca
       });
       out.push({ op: "block", blockType: blockResult(helper.abi), body });
     }
-    function insert(plan: Selected, out: Instr[], parentRepeats = false, compose = true) {
+    function insert(plan: Selected, out: NeutralInstr[], parentRepeats = false, compose = true) {
       const replacement = shortened.get(plan.method.entry);
       const method = replacement ? { ...plan.method, ...replacement } : plan.method;
       const reset = parentRepeats || plan.reset;

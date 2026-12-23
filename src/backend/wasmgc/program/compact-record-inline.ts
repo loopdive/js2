@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localSet as set } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -19,19 +20,20 @@ const value = { kind: "val", type: { kind: "anyref" } } as const;
  * helpers for remaining sites. Every read fallback receives the original three
  * operands, while a constructor's potentially effectful prototype stays on the
  * original evaluation path and is saved once before testing the layout. */
-export function inlineCompactRecordSites<M extends PhysicalModuleStorage>(
+export function inlineCompactRecordSites<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: RecordLayout,
   fused: number,
   reads: ReadonlyMap<number, number>,
   factory: number,
-  allocate: (prototype: number) => Instr[],
-  children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
+  allocate: (prototype: number) => NeutralInstr[],
+  children: (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
 ): M {
   const types = indexPhysicalTypes(mod.types).entries;
   let readBudget = maxReads;
   let createBudget = maxCreates;
-  const target = (op: Instr | undefined) => (op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined);
+  const target = (op: NeutralInstr | undefined) =>
+    op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
   const functions = mod.functions.map((fn, index) => {
     if (index === fused || index === factory || reads.has(index)) return fn;
     const type = types[fn.typeIdx]?.definition;
@@ -40,24 +42,24 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage>(
     const locals: LocalDef[] = [];
     const originalLocalCount = type.params.length + fn.locals.length;
     const local = (name: string, type: ValType) => originalLocalCount + locals.push({ name, type }) - 1;
-    const shared = new WeakSet<Instr[]>();
-    const seen = new WeakSet<Instr[]>([fn.body]);
+    const shared = new WeakSet<NeutralInstr[]>();
+    const seen = new WeakSet<NeutralInstr[]>([fn.body]);
     walkInstructionDag(fn.body, (op) =>
       walkChildren(op, (body) => {
         if (seen.has(body)) shared.add(body);
         else seen.add(body);
       }),
     );
-    const memo = new WeakMap<Instr[], Instr[]>();
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     let owner: number | undefined, prototype: number | undefined;
     let localReads = maxReadsPerFunction;
-    function rewrite(ops: Instr[]): Instr[] {
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       // The binary encoder expands a shared body at each use. Keep the helper
       // there so the size budget counts actual emitted occurrences.
       if (shared.has(ops)) return ops;
       const existing = memo.get(ops);
       if (existing) return existing;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
@@ -85,9 +87,8 @@ export function inlineCompactRecordSites<M extends PhysicalModuleStorage>(
                 op,
                 key,
                 diag,
-                { ...ops[i + 3]!, op: "call", funcIdx: fused },
+                { op: "call", funcIdx: fused, sourcePos: ops[i + 3]!.sourcePos },
               ],
-              sourcePos: ops[i + 3]!.sourcePos,
             });
             readBudget--;
             localReads--;

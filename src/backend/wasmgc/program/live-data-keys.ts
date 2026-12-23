@@ -6,57 +6,56 @@ import {
   PROP_ENTRY_FIELD as field,
 } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
 import { canonicalTypes, preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
 
 const mask = flags.accessor | flags.tombstone;
-const nil: Instr = { op: "ref.null.eq" };
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
 const eq: ValType = { kind: "eqref" };
 const i32: ValType = { kind: "i32" };
-const local = (op: Instr | undefined) => (op?.op === "local.get" ? op.index : undefined);
-const literal = (op: Instr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
-const load = (entry: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: entry, fieldIdx });
+const local = (op: NeutralInstr | undefined) => (op?.op === "local.get" ? op.index : undefined);
+const literal = (op: NeutralInstr | undefined) => (op?.op === "i32.const" ? op.value : undefined);
+const load = (entry: number, fieldIdx: number): NeutralInstr => ({ op: "record.get", type: entry, field: fieldIdx });
 
 // A prior hash load on this straight-line path proves its operand is a
 // non-null struct. Only then can a key cast move before a flags rejection.
-function knownKey(ops: Instr[], at: number, key: number, stringType: number) {
+function knownKey(ops: NeutralInstr[], at: number, key: number, stringType: number) {
   for (let i = at - 1; i >= 0; i--) {
     const op = ops[i]!;
-    if (op.op === "if" || op.op === "loop" || op.op === "block" || op.op === "try" || op.op === "try_table")
-      return false;
+    if (op.op === "if" || op.op === "loop" || op.op === "block" || op.op === "try_table") return false;
     if ((op.op === "local.tee" || op.op === "local.set") && op.index === key) {
       const def = ops[i - 1];
-      return def?.op === "ref.cast" && def.typeIdx === stringType;
+      return def?.op === "object.as" && !def.nullable && def.type === stringType;
     }
-    if (op.op === "ref.cast" && op.typeIdx === stringType && local(ops[i - 1]) === key) return true;
-    if (op.op === "struct.get" && op.typeIdx === stringType && local(ops[i - 1]) === key) return true;
+    if (op.op === "object.as" && !op.nullable && op.type === stringType && local(ops[i - 1]) === key) return true;
+    if (op.op === "record.get" && op.type === stringType && local(ops[i - 1]) === key) return true;
   }
   return false;
 }
-function descriptorGuard(ops: Instr[], at: number, entry: number) {
+function descriptorGuard(ops: NeutralInstr[], at: number, entry: number) {
   const cell = local(ops[at]);
   if (cell === undefined) return;
   let p = at + 1;
-  if (ops[p]?.op === "ref.as_non_null") p++;
+  if (ops[p]?.op === "object.non_null") p++;
   const read = ops[p++];
-  if (read?.op !== "struct.get" || read.typeIdx !== entry) return;
+  if (read?.op !== "record.get" || read.type !== entry) return;
   let key: number | undefined,
     cast = false;
-  if (read.fieldIdx === field.key) {
+  if (read.field === field.key) {
     key = local(ops[p++]);
     if (key === undefined) return;
     const c = ops[p];
-    if (c?.op === "ref.cast" && c.typeIdx === EQ_HEAP_TYPE) {
+    if (c?.op === "object.as" && !c.nullable && c.type === COMPARABLE_OBJECT) {
       p++;
       cast = true;
     }
-    if (ops[p++]?.op !== "ref.eq" || ops[p++]?.op !== "i32.eqz") return;
-  } else if (read.fieldIdx === field.flags) {
+    if (ops[p++]?.op !== "object.same" || ops[p++]?.op !== "i32.eqz") return;
+  } else if (read.field === field.flags) {
     if (literal(ops[p++]) !== mask || ops[p++]?.op !== "i32.and") return;
     if (literal(ops[p]) === 0 && ops[p + 1]?.op === "i32.ne") p += 2;
   } else return;
@@ -64,7 +63,7 @@ function descriptorGuard(ops: Instr[], at: number, entry: number) {
   if (branch?.op === "br_if") return { key, cast, cell, depth: branch.depth, read, at, end: p };
 }
 
-function guardPair(ops: Instr[], at: number, entry: number, stringType: number) {
+function guardPair(ops: NeutralInstr[], at: number, entry: number, stringType: number) {
   const first = descriptorGuard(ops, at, entry);
   const second = first && descriptorGuard(ops, first.end, entry);
   if (!first || !second || first.cell !== second.cell || first.depth !== second.depth) return;
@@ -75,7 +74,7 @@ function guardPair(ops: Instr[], at: number, entry: number, stringType: number) 
 
 function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeIdx: number) {
   const live = def.fields.length;
-  const keyFor = (flagsIndex: number, key: Instr[]): Instr[] => [
+  const keyFor = (flagsIndex: number, key: NeutralInstr[]): NeutralInstr[] => [
     get(flagsIndex),
     n(mask),
     { op: "i32.and" },
@@ -86,7 +85,7 @@ function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeI
     { kind: "func", params: def.fields.map((f) => f.type), results: [{ kind: "ref", typeIdx: entry }] },
     { kind: "func", params: [{ kind: "ref_null", typeIdx: entry }, i32], results: [] },
   );
-  const create: WasmFunction = {
+  const create: WasmFunction<NeutralInstr> = {
     name: "__create_data_entry",
     exported: false,
     locals: [],
@@ -94,10 +93,10 @@ function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeI
     body: [
       ...def.fields.map((_, i) => get(i)),
       ...keyFor(field.flags, [get(field.key)]),
-      { op: "struct.new", typeIdx: entry },
+      { op: "record.new", type: entry },
     ],
   };
-  const change: WasmFunction = {
+  const change: WasmFunction<NeutralInstr> = {
     name: "__set_entry_flags",
     exported: false,
     locals: [],
@@ -105,10 +104,10 @@ function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeI
     body: [
       get(0),
       get(1),
-      { op: "struct.set", typeIdx: entry, fieldIdx: field.flags },
+      { op: "record.set", type: entry, field: field.flags },
       get(0),
       ...keyFor(1, [get(0), load(entry, field.key)]),
-      { op: "struct.set", typeIdx: entry, fieldIdx: live },
+      { op: "record.set", type: entry, field: live },
     ],
   };
   return [create, change];
@@ -120,7 +119,11 @@ function fieldHelpers(entry: number, def: StructTypeDef, types: TypeDef[], typeI
  * A null query must never be allowed to match an invalidated identity.
  * Runs after internalGcCarriers has rejected indexed abstract heap types.
  * Refuse open modules and structural aliases before publishing any change. */
-export function liveDataKeys<M extends PhysicalModuleStorage>(m: M, entry: number, stringType: number): M {
+export function liveDataKeys<M extends PhysicalModuleStorage<NeutralInstr>>(
+  m: M,
+  entry: number,
+  stringType: number,
+): M {
   const boundary = closedScalarInterface(m);
   if (!boundary) return m;
   const { publicTypes: exposed, functionType: signature, flat } = boundary;
@@ -150,19 +153,19 @@ export function liveDataKeys<M extends PhysicalModuleStorage>(m: M, entry: numbe
   let unsafe = false;
   for (const element of m.elements)
     walkInstructionDag(element.offset, (op) => {
-      if (op.op === "struct.new" && op.typeIdx === entry) unsafe = true;
-      if (op.op === "ref.func") addressTaken.add(signature(op.funcIdx));
+      if (op.op === "record.new" && op.type === entry) unsafe = true;
+      if (op.op === "function.value") addressTaken.add(signature(op.function));
     });
   const rewrite = projectionRewriter((a, child) => {
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     for (let i = 0; i < a.length; i++) {
       const op = a[i]!;
-      if (op.op === "ref.func") addressTaken.add(signature(op.funcIdx));
-      if (op.op === "struct.new" && op.typeIdx === entry) {
+      if (op.op === "function.value") addressTaken.add(signature(op.function));
+      if (op.op === "record.new" && op.type === entry) {
         out.push({ op: "call", funcIdx: make });
         continue;
       }
-      if (op.op === "struct.set" && op.typeIdx === entry && op.fieldIdx === field.flags) {
+      if (op.op === "record.set" && op.type === entry && op.field === field.flags) {
         out.push({ op: "call", funcIdx: update });
         continue;
       }
@@ -182,21 +185,21 @@ export function liveDataKeys<M extends PhysicalModuleStorage>(m: M, entry: numbe
   if (!hits) return m;
   const globals = m.globals.map((g) => {
     const a = g.init;
-    const nullRef = (x: Instr | undefined) =>
-      x?.op === "ref.null.eq" || (x?.op === "ref.null" && x.typeIdx === flags.noneHeap);
+    const nullRef = (x: NeutralInstr | undefined) =>
+      x?.op === "object.null" && (x.type === COMPARABLE_OBJECT || x.type === flags.noneHeap);
     let creates = false;
     walkInstructionDag(a, (op) => {
-      if (op.op === "struct.new" && op.typeIdx === entry) creates = true;
-      if (op.op === "ref.func") addressTaken.add(signature(op.funcIdx));
+      if (op.op === "record.new" && op.type === entry) creates = true;
+      if (op.op === "function.value") addressTaken.add(signature(op.function));
     });
     if (!creates) return g;
     const end = a.at(-1);
     if (
       a.length !== 7 ||
-      end?.op !== "struct.new" ||
-      end.typeIdx !== entry ||
+      end?.op !== "record.new" ||
+      end.type !== entry ||
       literal(a[2]) !== mask ||
-      a[0]?.op !== "ref.null.eq" ||
+      a[0]?.op !== "object.null" ||
       !nullRef(a[1]) ||
       literal(a[3]) !== 0 ||
       !nullRef(a[4]) ||

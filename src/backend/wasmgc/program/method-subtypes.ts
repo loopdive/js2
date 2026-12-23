@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -9,9 +9,9 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { privateMethodTag } from "./guarded-prototype-methods.js";
 import { projectClosedEqref } from "./closed-eqref.js";
 
-function guard(ops: Instr[], i: number) {
+function guard(ops: NeutralInstr[], i: number) {
   const test = ops[i];
-  if (test?.op !== "ref.test") return;
+  if (test?.op !== "object.is" || test.nullable) return;
   const first = ops[i - 1],
     miss = ops[i + 2],
     again = ops[i + 3],
@@ -25,23 +25,24 @@ function guard(ops: Instr[], i: number) {
     miss?.op === "br_if" &&
     again?.op === "local.get" &&
     again.index === first.index &&
-    cast?.op === "ref.cast" &&
-    cast.typeIdx === test.typeIdx &&
-    read?.op === "struct.get" &&
-    read.typeIdx === test.typeIdx &&
+    cast?.op === "object.as" &&
+    !cast.nullable &&
+    cast.type === test.type &&
+    read?.op === "record.get" &&
+    read.type === test.type &&
     tag?.op === "i32.const" &&
     ops[i + 7]?.op === "i32.ne" &&
     wrong?.op === "br_if" &&
     wrong.depth === miss.depth
   )
-    return { type: test.typeIdx, field: read.fieldIdx, tag: tag.value, local: first.index };
+    return { type: test.type, field: read.field, tag: tag.value, local: first.index };
 }
 
 // A successful tag check proves the immediately reloaded method has the
 // carrier type. Omit its cast only when it cannot trap and the callee never
 // reads the environment. The miss path still receives the actual closure.
 function unusedEnvironment(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   entries: ReturnType<typeof indexPhysicalTypes>["entries"],
   ids: readonly number[],
 ) {
@@ -56,16 +57,22 @@ function unusedEnvironment(
     }
     return false;
   }
-  return (ops: Instr[], start: number, carrier: number, local: number) => {
+  return (ops: NeutralInstr[], start: number, carrier: number, local: number) => {
     const load = ops[start],
       cast = ops[start + 1];
-    if (load?.op !== "local.get" || load.index !== local || cast?.op !== "ref.cast" || !accepts(carrier, cast.typeIdx))
+    if (
+      load?.op !== "local.get" ||
+      load.index !== local ||
+      cast?.op !== "object.as" ||
+      cast.nullable ||
+      !accepts(carrier, cast.type)
+    )
       return;
     // Each instruction between the environment and call must push exactly
     // one argument without consuming or observing earlier stack entries.
     for (let j = start + 2; j < ops.length; j++) {
       const arg = ops[j]!;
-      if (arg.op === "local.get" || arg.op === "global.get" || arg.op === "i32.const" || arg.op === "ref.null.eq")
+      if (arg.op === "local.get" || arg.op === "global.get" || arg.op === "i32.const" || arg.op === "object.null")
         continue;
       if (arg.op !== "call") return;
       const index = physicalFunctionIndex(mod, arg.funcIdx);
@@ -73,7 +80,7 @@ function unusedEnvironment(
       const sig = entries[fn.typeIdx]?.definition;
       if (sig?.kind !== "func" || sig.params.length !== j - start - 1) return;
       const self = sig.params[0];
-      if (self?.kind !== "ref_null" || ids[self.typeIdx] !== ids[cast.typeIdx]) return;
+      if (self?.kind !== "ref_null" || ids[self.typeIdx] !== ids[cast.type]) return;
       if (!reads.has(index)) {
         let used = false;
         walkInstructionDag(fn.body, (op) => {
@@ -88,7 +95,7 @@ function unusedEnvironment(
 
 // A closed projection excludes incoming foreign references. Keep the tag for
 // polymorphic readers and only collapse adjacent guards with the same miss.
-export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M): M {
+export function projectMethodSubtypes<M extends PhysicalModuleStorage<NeutralInstr>>(input: M): M {
   const mod = projectClosedEqref(input);
   if (mod === input) return mod;
   const entries = indexPhysicalTypes(mod.types).entries;
@@ -97,11 +104,11 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M)
     ...mod.globals.map((g) => g.init),
     ...mod.elements.map((e) => e.offset),
   ];
-  const visited = new Set<Instr[]>();
+  const visited = new Set<NeutralInstr[]>();
   const children = new Map<number, Map<number, number>>();
   const allocated = new Map<number, Set<number>>();
   const unsafe = new Set<number>();
-  const inspect = (child: Instr[]) => {
+  const inspect = (child: NeutralInstr[]) => {
     if (!visited.has(child)) pending.push(child);
   };
   while (pending.length) {
@@ -110,23 +117,23 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M)
     visited.add(ops);
     for (const [i, op] of ops.entries()) {
       walkChildren(op, inspect);
-      if (op.op === "struct.new") {
+      if (op.op === "record.new") {
         const tag = privateMethodTag(op),
           value = ops[i - 1];
         if (
           !tag ||
-          tag.type !== op.typeIdx ||
+          tag.type !== op.type ||
           value?.op !== "i32.const" ||
           value.value !== tag.tag ||
-          tag.field !== lastField(op.typeIdx)
+          tag.field !== lastField(op.type)
         )
-          unsafe.add(op.typeIdx);
+          unsafe.add(op.type);
         else {
           const codes = allocated.get(tag.type) ?? new Set<number>();
           codes.add(tag.tag);
           allocated.set(tag.type, codes);
         }
-      } else if (op.op === "ref.test") {
+      } else if (op.op === "object.is") {
         const match = guard(ops, i);
         if (!match || match.field !== lastField(match.type)) continue;
         const codes = children.get(match.type) ?? new Map<number, number>();
@@ -200,27 +207,27 @@ export function projectMethodSubtypes<M extends PhysicalModuleStorage>(input: M)
   const fresh = new Set(after.slice(before.length));
   if (fresh.size !== members.length || [...fresh].some((id) => reverse.has(id))) return mod;
   const unused = unusedEnvironment(mod, entries, after);
-  const cache = new Map<Instr[], Instr[]>();
-  function rewrite(ops: Instr[]): Instr[] {
+  const cache = new Map<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const prior = cache.get(ops);
     if (prior) return prior;
-    const result: Instr[] = [];
+    const result: NeutralInstr[] = [];
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
-      if (op.op === "struct.new" || op.op === "ref.test") {
-        const checked = op.op === "ref.test" ? guard(ops, i) : undefined;
-        const match = op.op === "struct.new" ? privateMethodTag(op) : checked;
+      if (op.op === "record.new" || (op.op === "object.is" && !op.nullable)) {
+        const checked = op.op === "object.is" ? guard(ops, i) : undefined;
+        const match = op.op === "record.new" ? privateMethodTag(op) : checked;
         const child =
           match && match.field === lastField(match.type) ? children.get(match.type)?.get(match.tag) : undefined;
         if (child !== undefined && child >= 0) {
-          result.push({ ...op, typeIdx: child });
-          if (op.op === "ref.test") {
+          result.push({ ...op, type: child });
+          if (op.op === "object.is") {
             result.push(ops[i + 1]!, ops[i + 2]!);
             i += 8;
             if (checked) {
               const typeIdx = unused(ops, i + 1, checked.type, checked.local);
               if (typeIdx !== undefined) {
-                result.push({ op: "ref.null", typeIdx });
+                result.push({ op: "object.null", type: typeIdx });
                 i += 2;
               }
             }

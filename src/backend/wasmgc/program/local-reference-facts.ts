@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 
 type Proof = {
   readonly nonNull?: boolean;
@@ -131,7 +131,7 @@ function reference(type: ValType | undefined): Value | undefined {
     case "ref_extern":
       return { initial: { nonNull: true } };
     case "eqref":
-      return { initial: { type: EQ_HEAP_TYPE } };
+      return { initial: { type: COMPARABLE_OBJECT } };
     case "anyref":
     case "externref":
     case "funcref":
@@ -157,7 +157,7 @@ function rememberField(s: State, owner: Value, index: number, value: Value, muta
 
 // Undefined means no relevant struct writes. Null means arbitrary effects.
 // A specific write can affect any receiver compatible with its declared type.
-type StructWrite = Pick<Extract<Instr, { op: "struct.set" }>, "typeIdx" | "fieldIdx">;
+type StructWrite = Pick<Extract<NeutralInstr, { op: "record.set" }>, "type" | "field">;
 type StructWrites = Set<StructWrite> | null | undefined;
 const MAX_TRACKED_STRUCT_WRITES = 32;
 
@@ -170,14 +170,14 @@ function addStructWrite(writes: StructWrites, write: StructWrite): StructWrites 
 
 type Site = { readonly target: number; readonly owner: number; arguments?: readonly Argument[] };
 type Calls = {
-  readonly sites: WeakMap<Instr[], Map<number, Site>>;
+  readonly sites: WeakMap<NeutralInstr[], Map<number, Site>>;
   readonly analyzesArguments: boolean;
 };
 
 // Populations are complete before analysis. An unvisited call (e.g. in a
 // shared body or EH arm) still contributes the declared parameter floors.
 function callGraph(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   signatures: readonly (FuncTypeDef | undefined)[],
   writesReference: (write: StructWrite) => boolean,
 ) {
@@ -187,8 +187,8 @@ function callGraph(
   if (mod.startFuncIdx !== undefined) exposed.add(index(mod.startFuncIdx));
   for (const elem of mod.elements) for (const id of elem.funcIndices) exposed.add(index(id));
   for (const id of mod.declaredFuncRefs) exposed.add(index(id));
-  function expose(op: Instr) {
-    if (op.op === "ref.func") exposed.add(index(op.funcIdx));
+  function expose(op: NeutralInstr) {
+    if (op.op === "function.value") exposed.add(index(op.function));
   }
   for (const global of mod.globals) walkInstructionDag(global.init, expose);
   for (const fn of mod.functions) walkInstructionDag(fn.body, expose);
@@ -197,22 +197,22 @@ function callGraph(
   const writes: StructWrites[] = [];
   const writesByType = new Map<number, Map<number, StructWrite>>();
   function internWrite(write: StructWrite): StructWrite {
-    let row = writesByType.get(write.typeIdx);
-    if (!row) writesByType.set(write.typeIdx, (row = new Map()));
-    const known = row.get(write.fieldIdx);
+    let row = writesByType.get(write.type);
+    if (!row) writesByType.set(write.type, (row = new Map()));
+    const known = row.get(write.field);
     if (known) return known;
-    row.set(write.fieldIdx, write);
+    row.set(write.field, write);
     return write;
   }
   const argumentTypes = signatures.map((sig, id) =>
     !exposed.has(id) && !mod.functions[id]!.exported && sig?.params.some((p) => reference(p)) ? sig.params : undefined,
   );
   const functions: Calls[] = mod.functions.map((fn, owner) => {
-    const sites = new WeakMap<Instr[], Map<number, Site>>();
-    const seen = new WeakSet<Instr[]>();
+    const sites = new WeakMap<NeutralInstr[], Map<number, Site>>();
+    const seen = new WeakSet<NeutralInstr[]>();
     let analyzesArguments = false;
     let writesHere: StructWrites;
-    function visit(ops: Instr[]) {
+    function visit(ops: NeutralInstr[]) {
       if (seen.has(ops)) return;
       seen.add(ops);
       for (const [at, op] of ops.entries()) {
@@ -227,9 +227,10 @@ function callGraph(
             incoming[target]!.push(site);
             analyzesArguments = true;
           }
-        } else if (op.op === "struct.set" && writesHere !== null && writesReference(op)) {
+        } else if (op.op === "record.set" && writesHere !== null && writesReference(op)) {
           writesHere = addStructWrite(writesHere, internWrite(op));
-        } else if (op.op === "call_indirect" || op.op === "call_ref" || op.op === "return_call_ref") writesHere = null;
+        } else if (op.op === "call_indirect" || op.op === "function.call" || op.op === "function.tail_call")
+          writesHere = null;
         walkChildren(op, visit);
       }
     }
@@ -279,32 +280,29 @@ const noOperandEffect: OperandEffect = [0, 0];
 // Track just the known top suffix of the stack. Unrecognized or structured
 // instructions reset it; unknown values from modeled instructions keep their
 // positions so they cannot shift a reference to a different argument.
-function operandEffect(op: Instr): OperandEffect | undefined {
+function operandEffect(op: NeutralInstr): OperandEffect | undefined {
   switch (op.op) {
     case "local.get":
     case "global.get":
-    case "ref.func":
-    case "ref.null":
-    case "ref.null.eq":
-    case "ref.null.extern":
-    case "ref.null.func":
+    case "function.value":
+    case "object.null":
+    case "value.null":
+    case "function.null":
     case "i32.const":
     case "i64.const":
     case "f32.const":
     case "f64.const":
       return pushOperand;
-    case "ref.cast":
-    case "ref.cast_null":
-    case "ref.as_non_null":
-    case "ref.test":
-    case "ref.test_null.eq":
-    case "ref.is_null":
-    case "ref.i31":
-    case "i31.get_s":
+    case "object.as":
+    case "object.non_null":
+    case "object.is":
+    case "object.is_null":
+    case "integer.box":
+    case "integer.unbox":
     case "local.tee":
-    case "struct.get":
-    case "array.len":
-    case "array.new_default":
+    case "record.get":
+    case "sequence.length":
+    case "sequence.new_default":
     case "i32.eqz":
     case "i32.wrap_i64":
     case "i32.trunc_sat_f64_s":
@@ -312,11 +310,10 @@ function operandEffect(op: Instr): OperandEffect | undefined {
     case "f64.convert_i32_s":
     case "f64.convert_i32_u":
       return replaceOperand;
-    case "ref.eq":
-    case "array.new":
-    case "array.get":
-    case "array.get_s":
-    case "array.get_u":
+    case "object.same":
+    case "sequence.new":
+    case "sequence.get":
+    case "sequence.get_unsigned":
     case "i32.add":
     case "i32.sub":
     case "i32.mul":
@@ -328,9 +325,9 @@ function operandEffect(op: Instr): OperandEffect | undefined {
       return combineOperands;
     case "select":
       return [3, 1];
-    case "struct.set":
+    case "record.set":
       return [2, 0];
-    case "array.new_fixed":
+    case "sequence.new_fixed":
       return [op.length, 1];
     case "local.set":
     case "global.set":
@@ -341,30 +338,25 @@ function operandEffect(op: Instr): OperandEffect | undefined {
   }
 }
 
-const isTest = (op: Instr) =>
-  op.op === "ref.is_null" || op.op === "ref.test" || op.op === "ref.test_null.eq" || op.op === "ref.eq";
-const referencePush = (op: Instr | undefined) => op?.op === "local.get" || op?.op === "global.get";
-const canExit = (op: Instr) =>
+const isTest = (op: NeutralInstr) => op.op === "object.is_null" || op.op === "object.is" || op.op === "object.same";
+const referencePush = (op: NeutralInstr | undefined) => op?.op === "local.get" || op?.op === "global.get";
+const canExit = (op: NeutralInstr) =>
   op.op === "br" || op.op === "br_if" || op.op === "br_table" || op.op === "br_on_non_null" || op.op === "try_table";
-const simplePush = (op: Instr | undefined) =>
-  op?.op === "local.get" ||
-  op?.op === "global.get" ||
-  op?.op === "i32.const" ||
-  op?.op === "ref.null" ||
-  op?.op === "ref.null.eq";
+const simplePush = (op: NeutralInstr | undefined) =>
+  op?.op === "local.get" || op?.op === "global.get" || op?.op === "i32.const" || op?.op === "object.null";
 
 /** A shared instruction buffer or exception region can have incoming edges
  * other than the lexical predecessor. Its writes are still known, and any
  * external branch conservatively contributes the weakened entry state. */
-function inventory(body: Instr[], writesReference: (write: StructWrite) => boolean) {
-  const writes = new WeakMap<Instr[], Set<number>>();
-  const shared = new WeakSet<Instr[]>();
-  const escapes = new WeakSet<Instr[]>();
-  const returns = new WeakSet<Instr[]>();
-  const referenceStores = new WeakSet<Instr[]>();
+function inventory(body: NeutralInstr[], writesReference: (write: StructWrite) => boolean) {
+  const writes = new WeakMap<NeutralInstr[], Set<number>>();
+  const shared = new WeakSet<NeutralInstr[]>();
+  const escapes = new WeakSet<NeutralInstr[]>();
+  const returns = new WeakSet<NeutralInstr[]>();
+  const referenceStores = new WeakSet<NeutralInstr[]>();
   let tests = false;
   let fieldAccesses = 0;
-  function visit(ops: Instr[]) {
+  function visit(ops: NeutralInstr[]) {
     const old = writes.get(ops);
     if (old) {
       shared.add(ops);
@@ -373,11 +365,11 @@ function inventory(body: Instr[], writesReference: (write: StructWrite) => boole
     const locals = new Set<number>();
     writes.set(ops, locals);
     for (const op of ops) {
-      if (isTest(op) || ((op.op === "struct.get" || op.op === "struct.set") && ++fieldAccesses === 2)) tests = true;
-      if (op.op === "struct.set" && writesReference(op)) referenceStores.add(ops);
+      if (isTest(op) || ((op.op === "record.get" || op.op === "record.set") && ++fieldAccesses === 2)) tests = true;
+      if (op.op === "record.set" && writesReference(op)) referenceStores.add(ops);
       if (op.op === "local.set" || op.op === "local.tee") locals.add(op.index);
       if (canExit(op)) escapes.add(ops);
-      if (op.op === "return" || op.op === "return_call" || op.op === "return_call_ref") returns.add(ops);
+      if (op.op === "return" || op.op === "return_call" || op.op === "function.tail_call") returns.add(ops);
       walkChildren(op, (child) => {
         for (const index of visit(child)) locals.add(index);
         if (escapes.has(child)) escapes.add(ops);
@@ -398,7 +390,7 @@ const MAX_CONTEXT_GROWTH = 4096;
 
 // Use encoded instruction occurrences for the size cap, even when the input
 // IR physically shares a child array. Stop before traversing large bodies.
-function variantCost(fn: WasmFunction): { size: number; tests: number } | undefined {
+function variantCost(fn: WasmFunction<NeutralInstr>): { size: number; tests: number } | undefined {
   const work = [fn.body];
   let size = fn.locals.length;
   let tests = 0;
@@ -455,7 +447,7 @@ function sameVariantValue(a: unknown, b: unknown, depth = 0): boolean {
   return fields.every((field) => Object.hasOwn(b, field) && sameVariantValue(left[field], right[field], depth + 1));
 }
 
-function referenceAnalysis(mod: PhysicalModuleStorage) {
+function referenceAnalysis(mod: PhysicalModuleStorage<NeutralInstr>) {
   const types = indexPhysicalTypes(mod.types).entries;
   const definition = (index: number) => {
     const t = types[index]?.definition;
@@ -466,7 +458,7 @@ function referenceAnalysis(mod: PhysicalModuleStorage) {
     return d?.kind === "sub" ? d.superType : d?.kind === "struct" ? d.superTypeIdx : undefined;
   };
   function category(type: number | undefined) {
-    if (type === I31_HEAP_TYPE) return "i31";
+    if (type === SMALL_INTEGER) return "i31";
     if (type === STRUCT_HEAP_TYPE) return "struct";
     if (type === ARRAY_HEAP_TYPE) return "array";
     return type === undefined ? undefined : definition(type)?.kind;
@@ -475,9 +467,9 @@ function referenceAnalysis(mod: PhysicalModuleStorage) {
     if (parent === undefined) return false;
     if (parent < 0) {
       const kind = category(child);
-      if (parent === EQ_HEAP_TYPE || parent === ANY_HEAP_TYPE) {
+      if (parent === COMPARABLE_OBJECT || parent === ANY_HEAP_TYPE) {
         if (kind === "i31" || kind === "struct" || kind === "array") return true;
-        if (parent === ANY_HEAP_TYPE && child === EQ_HEAP_TYPE) return true;
+        if (parent === ANY_HEAP_TYPE && child === COMPARABLE_OBJECT) return true;
       }
       if (parent === STRUCT_HEAP_TYPE && kind === "struct") return true;
       if (parent === ARRAY_HEAP_TYPE && kind === "array") return true;
@@ -563,14 +555,14 @@ function referenceAnalysis(mod: PhysicalModuleStorage) {
     // These final constructors can only publish a non-null reference. Before
     // publication any trap belongs to module initialization, as before.
     switch (producer?.op) {
-      case "struct.new":
-      case "array.new":
-      case "array.new_fixed":
-      case "array.new_default":
-        return { global, nonNull: true, type: producer.typeIdx };
-      case "ref.i31":
-        return { global, nonNull: true, type: I31_HEAP_TYPE };
-      case "ref.func":
+      case "record.new":
+      case "sequence.new":
+      case "sequence.new_fixed":
+      case "sequence.new_default":
+        return { global, nonNull: true, type: producer.type };
+      case "integer.box":
+        return { global, nonNull: true, type: SMALL_INTEGER };
+      case "function.value":
         return { global, nonNull: true, type: floor.type };
       default:
         return { ...floor, global };
@@ -581,8 +573,8 @@ function referenceAnalysis(mod: PhysicalModuleStorage) {
     return sig?.kind === "func" ? sig : undefined;
   });
   const writesReference = (write: StructWrite) => {
-    const type = definition(write.typeIdx);
-    const field = type?.kind === "struct" ? type.fields[write.fieldIdx] : undefined;
+    const type = definition(write.type);
+    const field = type?.kind === "struct" ? type.fields[write.field] : undefined;
     switch (field?.type.kind) {
       case "i8":
       case "i16":
@@ -597,7 +589,7 @@ function referenceAnalysis(mod: PhysicalModuleStorage) {
     }
   };
   const canWrite = (state: State, write: StructWrite, owner: Value, slot: number) =>
-    slot === write.fieldIdx && !disjoint(fact(state, owner).type, write.typeIdx);
+    slot === write.field && !disjoint(fact(state, owner).type, write.type);
   const graph = callGraph(mod, signatures, writesReference);
   const controls = mod.functions.map((fn) => inventory(fn.body, writesReference));
   const entries: (Argument[] | undefined)[] = signatures.map((sig) =>
@@ -655,7 +647,7 @@ type ReferenceAnalysis = ReturnType<typeof referenceAnalysis>;
 
 function functionFacts(
   analysis: ReferenceAnalysis,
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   id: number,
   sig: FuncTypeDef,
   emit: boolean,
@@ -710,14 +702,14 @@ function functionFacts(
       pending.add(site.target);
     }
   }
-  function weakened(s: State, ops: Instr[]) {
+  function weakened(s: State, ops: NeutralInstr[]) {
     const out = copy(s);
     forgetMutable(out);
     for (const index of writes.get(ops)!) out.locals.delete(index);
     return out;
   }
   const producers = new WeakMap<Value, FieldRead>();
-  const scratch: WasmFunction["locals"] = [];
+  const scratch: WasmFunction<NeutralInstr>["locals"] = [];
   function savedField(state: State, value: Value, type: ValType): number | undefined {
     const saved = value.local;
     if (
@@ -761,12 +753,12 @@ type FunctionFacts = ReturnType<typeof functionFacts>;
 // Transfer a value-producing instruction or call. Branches and their label joins stay in scan.
 function transferReference(
   ctx: FunctionFacts,
-  ops: Instr[],
+  ops: NeutralInstr[],
   i: number,
   input: State,
   top: Value | undefined,
   operands: (Value | undefined)[] | undefined,
-  out: Instr[],
+  out: NeutralInstr[],
   frame: FieldReadFrame,
   at: Map<number, Site> | undefined | false,
 ) {
@@ -798,52 +790,50 @@ function transferReference(
       if (proof) value = { initial: proof };
       break;
     }
-    case "ref.null":
-    case "ref.null.eq":
-    case "ref.null.extern":
-    case "ref.null.func":
+    case "object.null":
+    case "value.null":
+    case "function.null":
       value = { initial: { nonNull: false } };
       break;
-    case "struct.new":
-    case "array.new":
-    case "array.new_fixed":
-    case "array.new_default":
-      value = { initial: { nonNull: true, type: op.typeIdx } };
-      if (operands && op.op === "struct.new") {
-        const type = definition(op.typeIdx);
+    case "record.new":
+    case "sequence.new":
+    case "sequence.new_fixed":
+    case "sequence.new_default":
+      value = { initial: { nonNull: true, type: op.type } };
+      if (operands && op.op === "record.new") {
+        const type = definition(op.type);
         if (type?.kind === "struct") signatureEffect = [type.fields.length, 1];
       }
       break;
-    case "ref.i31":
-      value = { initial: { nonNull: true, type: I31_HEAP_TYPE } };
+    case "integer.box":
+      value = { initial: { nonNull: true, type: SMALL_INTEGER } };
       break;
-    case "ref.func":
+    case "function.value":
       value = { initial: { nonNull: true } };
       break;
-    case "ref.cast":
-    case "ref.cast_null":
-    case "ref.as_non_null": {
+    case "object.as":
+    case "object.non_null": {
       const old = top && fact(state, top);
       const proof = {
         ...old,
-        nonNull: op.op === "ref.cast_null" ? old?.nonNull : true,
-        type: op.op === "ref.as_non_null" ? old?.type : narrow(old?.type, op.typeIdx),
+        nonNull: op.op === "object.as" && op.nullable ? old?.nonNull : true,
+        type: op.op === "object.non_null" ? old?.type : narrow(old?.type, op.type),
       };
       value = top ?? { initial: proof };
       if (top) state.proofs.set(top, proof);
       break;
     }
-    case "struct.get":
-    case "array.len":
-    case "i31.get_s": {
+    case "record.get":
+    case "sequence.length":
+    case "integer.unbox": {
       const owner = top && fact(state, top);
       if (top && owner?.nonNull !== true) state.proofs.set(top, { ...owner, nonNull: true });
-      if (op.op === "struct.get") {
-        const type = definition(op.typeIdx);
-        const field = type?.kind === "struct" ? type.fields[op.fieldIdx] : undefined;
+      if (op.op === "record.get") {
+        const type = definition(op.type);
+        const field = type?.kind === "struct" ? type.fields[op.field] : undefined;
         value = reference(field?.type);
         if (top && value && field) {
-          const cell = state.fields.get(top)?.get(op.fieldIdx);
+          const cell = state.fields.get(top)?.get(op.field);
           if (cell) {
             value = cell.value;
             const saved = emit && owner?.nonNull === true ? savedField(state, value, field.type) : undefined;
@@ -856,11 +846,11 @@ function transferReference(
               // skip this read. Only a fresh field token may certify
               // the execution of this particular scratch producer.
               value = { initial: fact(state, value) };
-              rememberField(state, top, op.fieldIdx, value, cell.mutable);
+              rememberField(state, top, op.field, value, cell.mutable);
               producers.set(value, { frame, position: out.length, type: field.type });
             }
           } else if (
-            rememberField(state, top, op.fieldIdx, value, field.mutable !== false) &&
+            rememberField(state, top, op.field, value, field.mutable !== false) &&
             emit &&
             nullableReference(field.type)
           )
@@ -869,20 +859,19 @@ function transferReference(
       }
       break;
     }
-    case "struct.set":
-    case "array.get":
-    case "array.get_u":
-    case "array.get_s": {
+    case "record.set":
+    case "sequence.get":
+    case "sequence.get_unsigned": {
       // Neither store operand is reconstructed from the current
       // local: evaluating the RHS can overwrite the receiver local.
       const receiver = operands?.at(-2);
-      if (op.op === "struct.set" && writesReference(op)) {
+      if (op.op === "record.set" && writesReference(op)) {
         const current = state;
         forgetMutable(current, (owner, slot) => canWrite(current, op, owner, slot));
         if (receiver && top) {
-          const type = definition(op.typeIdx);
-          const field = type?.kind === "struct" ? type.fields[op.fieldIdx] : undefined;
-          if (field?.mutable && reference(field.type)) rememberField(state, receiver, op.fieldIdx, top, true);
+          const type = definition(op.type);
+          const field = type?.kind === "struct" ? type.fields[op.field] : undefined;
+          if (field?.mutable && reference(field.type)) rememberField(state, receiver, op.field, top, true);
         }
       }
       // Without a tracked operand, this old adjacent pattern suffices
@@ -894,14 +883,14 @@ function transferReference(
           ? local(state, source.index)
           : undefined);
       if (owner) state.proofs.set(owner, { ...fact(state, owner), nonNull: true });
-      if (op.op === "array.get") {
-        const type = definition(op.typeIdx);
+      if (op.op === "sequence.get") {
+        const type = definition(op.type);
         if (type?.kind === "array") value = reference(type.element);
       }
       break;
     }
     case "call_indirect":
-    case "call_ref":
+    case "function.call":
       forgetMutable(state);
       break;
     case "call":
@@ -943,7 +932,10 @@ function referenceScanner(ctx: FunctionFacts) {
   const { emit, redirects, scanCalls, result, weakened } = ctx;
   const labels: Label[] = [];
   const label = (depth: number) => labels[labels.length - 1 - depth];
-  function scan(ops: Instr[], input: State | undefined): { ops: Instr[]; state: State | undefined; last?: Value } {
+  function scan(
+    ops: NeutralInstr[],
+    input: State | undefined,
+  ): { ops: NeutralInstr[]; state: State | undefined; last?: Value } {
     if (!input) return { ops, state: undefined };
     if (shared.has(ops) || labels.length > 96) {
       const state = weakened(input, ops);
@@ -956,7 +948,7 @@ function referenceScanner(ctx: FunctionFacts) {
     let beneath: Value | undefined;
     let condition: Condition | undefined;
     let dirty = false;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     const frame: FieldReadFrame = { open: true };
     const at = (!emit || redirects) && scanCalls.sites.get(ops);
     const operands: (Value | undefined)[] | undefined = referenceStores.has(ops) || (!emit && at) ? [] : undefined;
@@ -975,7 +967,7 @@ function referenceScanner(ctx: FunctionFacts) {
       let nextCondition: Condition | undefined;
       let signatureEffect: OperandEffect | undefined;
       switch (op.op) {
-        case "ref.eq": {
+        case "object.same": {
           // Only a plain RHS push leaves the prior top in second place.
           // In particular a call, tee or structured multi-result can never
           // create a penultimate operand witness in this one-value scan.
@@ -1003,10 +995,10 @@ function referenceScanner(ctx: FunctionFacts) {
             // a non-null guard still needs an independent non-null proof.
             const total =
               same &&
-              ((producer?.op === "ref.cast_null" && producer.typeIdx === EQ_HEAP_TYPE) ||
+              ((producer?.op === "object.as" && producer.nullable && producer.type === COMPARABLE_OBJECT) ||
                 (nonNull &&
-                  (producer?.op === "ref.as_non_null" ||
-                    (producer?.op === "ref.cast" && producer.typeIdx === EQ_HEAP_TYPE))));
+                  (producer?.op === "object.non_null" ||
+                    (producer?.op === "object.as" && !producer.nullable && producer.type === COMPARABLE_OBJECT))));
             if (total && out.at(-1) === producer && out.at(-2) === source && referencePush(source)) out.splice(-2);
             else out.push({ op: "drop" }); // Preserve a trap, store or call on the left.
           }
@@ -1014,13 +1006,12 @@ function referenceScanner(ctx: FunctionFacts) {
           dirty = true;
           break;
         }
-        case "ref.is_null":
-        case "ref.test":
-        case "ref.test_null.eq": {
+        case "object.is_null":
+        case "object.is": {
           if (!last) break;
           const p = fact(state, last);
-          const test = op.op === "ref.is_null" ? "null" : op.op === "ref.test" ? "type" : "nullable-type";
-          const type = op.op === "ref.test" ? op.typeIdx : op.op === "ref.test_null.eq" ? EQ_HEAP_TYPE : undefined;
+          const test = op.op === "object.is_null" ? "null" : op.nullable ? "nullable-type" : "type";
+          const type = op.op === "object.is" ? op.type : undefined;
           const known =
             test === "null"
               ? p.nonNull === undefined
@@ -1038,11 +1029,11 @@ function referenceScanner(ctx: FunctionFacts) {
           if (
             emit &&
             known !== undefined &&
-            (producer === previous || (previous?.op === "struct.get" && producer?.op === "local.get")) &&
-            (producer?.op === "local.get" || producer?.op === "local.tee" || producer?.op === "struct.get")
+            (producer === previous || (previous?.op === "record.get" && producer?.op === "local.get")) &&
+            (producer?.op === "local.get" || producer?.op === "local.tee" || producer?.op === "record.get")
           ) {
             // An unreplaced struct.get must still consume its receiver and may trap.
-            if (producer.op === "struct.get") out.push({ op: "drop" });
+            if (producer.op === "record.get") out.push({ op: "drop" });
             else {
               out.pop();
               if (producer.op === "local.tee") out.push({ ...producer, op: "local.set" });
@@ -1117,26 +1108,23 @@ function referenceScanner(ctx: FunctionFacts) {
           }
           state = undefined;
           break;
-        case "try":
         case "try_table": {
           // Catchers can observe writes preceding a throw and try_table
           // can leave an enclosing block. Do not assume normal entry facts.
           forgetMutable(state);
-          let mayExit = op.op === "try_table";
           walkChildren(op, (child) => {
             for (const index of writes.get(child)!) state!.locals.delete(index);
-            mayExit ||= escapes.has(child);
             if (returns.has(child)) result();
           });
-          if (mayExit) result();
-          if (mayExit) for (const target of labels) record(target, state);
+          result();
+          for (const target of labels) record(target, state);
           break;
         }
         case "return":
           result(last && fact(state, last));
           state = undefined;
           break;
-        case "return_call_ref":
+        case "function.tail_call":
           result();
           state = undefined;
           break;
@@ -1198,14 +1186,17 @@ function referenceScanner(ctx: FunctionFacts) {
   return scan;
 }
 
-export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M, specializeContexts = false): M {
+export function carryLocalReferenceFacts<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  specializeContexts = false,
+): M {
   if (mod.imports.length) return mod;
 
   const analysis = referenceAnalysis(mod);
   const { signatures, graph, controls, entries, results, exitFloors, pending, strengthen, strengthenArgument } =
     analysis;
   function run(
-    fn: WasmFunction,
+    fn: WasmFunction<NeutralInstr>,
     id: number,
     sig: FuncTypeDef,
     emit: boolean,
@@ -1303,7 +1294,7 @@ export function carryLocalReferenceFacts<M extends PhysicalModuleStorage>(mod: M
         ...[...byProof.values()].sort((a, b) => b.sites.length - a.sites.length).slice(0, MAX_CONTEXTS_PER_FUNCTION),
       );
     }
-    type Variant = { group: Group; fn: WasmFunction; size: number; tests: number; score: number };
+    type Variant = { group: Group; fn: WasmFunction<NeutralInstr>; size: number; tests: number; score: number };
     const candidates: Variant[] = [];
     const variantsByTarget = new Map<number, Variant[]>();
     for (const group of groups.sort((a, b) => b.sites.length - a.sites.length).slice(0, MAX_CONTEXT_TRIALS)) {

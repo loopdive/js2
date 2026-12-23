@@ -11,7 +11,7 @@ import {
   DISTINCT_RECORD_INITIALIZER,
   type FreshRecordInitializer,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -27,27 +27,27 @@ import {
 } from "./compact-record-storage.js";
 
 const cacheWidth = 256;
-const eq = { op: "ref.eq" } as const;
-const isNull = { op: "ref.is_null" } as const;
+const eq = { op: "object.same" } as const;
+const isNull = { op: "object.is_null" } as const;
 const eqz = { op: "i32.eqz" } as const;
 const and = { op: "i32.and" } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
-const put = (index: number): Instr => ({ op: "global.set", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const put = (index: number): PlainInstr => ({ op: "global.set", index });
 
 /** Tie private prototype witnesses to the same storage and realm publication barriers. */
 export function addPrototypeRetirement(
-  functions: PhysicalModuleStorage["functions"],
+  functions: PhysicalModuleStorage<NeutralInstr>["functions"],
   owner: { readonly initialize: number; readonly state: number },
   retire: number,
-  condition: Instr[],
-  clear: Instr[],
-  children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
+  condition: NeutralInstr[],
+  clear: NeutralInstr[],
+  children: (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
   extraBindings: readonly number[] = [],
 ): void {
   const fn = functions[retire]!;
   functions[retire] = { ...fn, body: [...condition, ifEmpty(clear), ...fn.body] };
   const realm = functions[owner.initialize]!;
-  function reset(ops: Instr[]): Instr[] {
+  function reset(ops: NeutralInstr[]): NeutralInstr[] {
     return ops.flatMap((op) =>
       op.op === "global.set" && (op.index === owner.state || extraBindings.includes(op.index))
         ? [...clear, op]
@@ -62,9 +62,9 @@ export function addPrototypeRetirement(
  * before structural publication; compact parents cannot enter either cache. */
 export function installParentAbsence(
   d: RecordLayout,
-  { types, globals, functions }: Pick<PhysicalModuleStorage, "types" | "globals" | "functions">,
+  { types, globals, functions }: Pick<PhysicalModuleStorage<NeutralInstr>, "types" | "globals" | "functions">,
   retire: number,
-  children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
+  children: (op: NeutralInstr, rewrite: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
 ) {
   function reserveRow(name: string) {
     const first = globals.length;
@@ -88,10 +88,10 @@ export function installParentAbsence(
     name: "recordParentAbsentKeys",
     type: { kind: "ref", typeIdx: keys },
     mutable: false,
-    init: [n(cacheWidth), { op: "array.new_default", typeIdx: keys }],
+    init: [n(cacheWidth), { op: "sequence.new_default", type: keys }],
   });
   const shared = d.initializers.some((id) => id !== d.records?.fresh) ? reserveRow("recordSharedParent") : undefined;
-  const clearRow = ({ first, last, shape }: Row): Instr[] => [
+  const clearRow = ({ first, last, shape }: Row): NeutralInstr[] => [
     nil(d.object),
     put(first),
     nil(d.object),
@@ -99,7 +99,7 @@ export function installParentAbsence(
     nil(d.shape),
     put(shape),
   ];
-  const clearDistinct: Instr[] = [
+  const clearDistinct: NeutralInstr[] = [
     ...clearRow(distinct),
     // Zero disables append witnesses permanently. A retired generation
     // must never become current again, even after i32 overflow.
@@ -109,9 +109,9 @@ export function installParentAbsence(
     n(0),
     nil(d.hashedString),
     n(cacheWidth),
-    { op: "array.fill", typeIdx: keys },
+    { op: "sequence.fill", type: keys },
   ];
-  const retireRow = ({ first, last }: Row, clear: Instr[]) =>
+  const retireRow = ({ first, last }: Row, clear: NeutralInstr[]) =>
     addPrototypeRetirement(
       functions,
       d,
@@ -152,7 +152,7 @@ export function installParentAbsence(
     return index;
   }
 
-  const current = (owner: number, first: number): Instr[] => [
+  const current = (owner: number, first: number): NeutralInstr[] => [
     get(owner),
     field(d.object, O.proto),
     global(first),
@@ -162,15 +162,15 @@ export function installParentAbsence(
     eqz,
     and,
   ];
-  const entry = (hash: number): Instr[] => [global(table), get(hash), n(cacheWidth - 1), and];
-  const remember = (key: number, hash: number): Instr[] => [
+  const entry = (hash: number): NeutralInstr[] => [global(table), get(hash), n(cacheWidth - 1), and];
+  const remember = (key: number, hash: number): NeutralInstr[] => [
     ...entry(hash),
     get(key),
-    { op: "ref.cast", typeIdx: d.hashedString },
-    { op: "array.set", typeIdx: keys },
+    { op: "object.as", type: d.hashedString },
+    { op: "sequence.set", type: keys },
   ];
   return {
-    appendProven(owner: number, shape: number, scratch: number): Instr[] {
+    appendProven(owner: number, shape: number, scratch: number): NeutralInstr[] {
       return [
         get(shape),
         field(d.shape, appendWitnessField),
@@ -188,7 +188,7 @@ export function installParentAbsence(
         and,
       ];
     },
-    rememberAppend(owner: number, shape: number): Instr[] {
+    rememberAppend(owner: number, shape: number): NeutralInstr[] {
       return [
         ...current(owner, distinct.first),
         ifEmpty([get(shape), global(generation), store(d.shape, appendWitnessField)]),
@@ -199,15 +199,15 @@ export function installParentAbsence(
       prototype: number,
       row: number,
       literals: readonly number[],
-    ): Instr[] {
+    ): NeutralInstr[] {
       const witness = initializer === DISTINCT_RECORD_INITIALIZER ? distinct : shared;
       if (!witness) throw new Error("Missing shared constructor parent cache");
       const { first, shape } = witness;
-      const miss: Instr = { op: "br_if", depth: 0 };
+      const miss: NeutralInstr = { op: "br_if", depth: 0 };
       const proof = constructorProof(literals);
       // A mismatch leaves the constructor block, including from inside the cold if.
-      const reject: Instr = { op: "br_if", depth: proof === undefined ? 0 : 1 };
-      const check: Instr[] = [
+      const reject: NeutralInstr = { op: "br_if", depth: proof === undefined ? 0 : 1 };
+      const check: NeutralInstr[] = [
         get(row),
         shapeKey(d, literals.length),
         isNull,
@@ -230,11 +230,11 @@ export function installParentAbsence(
           : [get(row), global(proof), eq, eqz, ifEmpty([...check, get(row), put(proof)])]),
       ];
     },
-    single(owner: number, key: number, hash: number, knownPair: number, guard: Instr[]): Instr[] {
+    single(owner: number, key: number, hash: number, knownPair: number, guard: NeutralInstr[]): NeutralInstr[] {
       return [
         ...current(owner, distinct.first),
         { op: "local.tee", index: knownPair },
-        ifEmpty([...entry(hash), { op: "array.get", typeIdx: keys }, get(key), eq, ifEmpty([n(1), { op: "return" }])]),
+        ifEmpty([...entry(hash), { op: "sequence.get", type: keys }, get(key), eq, ifEmpty([n(1), { op: "return" }])]),
         ...guard,
         get(knownPair),
         ifEmpty(remember(key, hash)),
@@ -246,9 +246,9 @@ export function installParentAbsence(
       group: readonly { key: number; keyHash: number }[],
       parent: { cursor: number; next: number; depth: number },
       pending: number,
-      guard: Instr[],
-      buildRow: Instr,
-    ): Instr[] {
+      guard: NeutralInstr[],
+      buildRow: NeutralInstr,
+    ): NeutralInstr[] {
       const rememberKeys = initializer === DISTINCT_RECORD_INITIALIZER;
       const row = rememberKeys ? distinct : shared;
       if (!row) throw new Error("Missing shared record parent cache");
@@ -266,11 +266,11 @@ export function installParentAbsence(
             global(shape),
             shapeKey(d, group.length),
             isNull,
-            ...group.flatMap(({ key }, i): Instr[] => [
+            ...group.flatMap(({ key }, i): NeutralInstr[] => [
               global(shape),
               shapeKey(d, i),
               get(key),
-              { op: "ref.cast", typeIdx: d.hashedString },
+              { op: "object.as", type: d.hashedString },
               eq,
               and,
             ]),
@@ -292,10 +292,10 @@ export function installParentAbsence(
               field(d.object, O.proto),
               set(parent.next),
               get(parent.next),
-              { op: "ref.test", typeIdx: d.record },
+              { op: "object.is", type: d.record },
               eqz,
               get(parent.cursor),
-              { op: "ref.test", typeIdx: d.record },
+              { op: "object.is", type: d.record },
               eqz,
               and,
               ifEmpty([

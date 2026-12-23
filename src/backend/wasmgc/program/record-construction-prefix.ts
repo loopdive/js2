@@ -9,7 +9,7 @@ import {
   type FreshRecordInitializer,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -19,18 +19,18 @@ import { literalPropertyKey } from "./literal-property-key.js";
 import { receiverViewType } from "./receiver-layout-bodies.js";
 import type { RecordLayout } from "./compact-record-storage.js";
 
-const local = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const local = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
 
-type Member = { readonly kind: "value" | "view"; readonly ops: Instr[] };
+type Member = { readonly kind: "value" | "view"; readonly ops: NeutralInstr[] };
 
 /** Recover only pure definitions in the exact entry prefix. Keep the old
  * invocation and initialization on every miss, including the original setters. */
 export function freshConstructorPrefix(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   d: RecordLayout,
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   sig: FuncTypeDef,
-  bridge: Instr[],
+  bridge: NeutralInstr[],
   types: ReturnType<typeof indexPhysicalTypes>["entries"],
   boxNumber: number | undefined,
 ) {
@@ -39,7 +39,7 @@ export function freshConstructorPrefix(
   if (inputs.length !== count || d.receiver === undefined) return;
   const normalizer = mod.functions[d.receiver]?.body;
   if (normalizer?.length !== 1 || !local(normalizer[0], 0)) return;
-  const target = (op?: Instr) =>
+  const target = (op?: NeutralInstr) =>
     op?.op === "call" && (op.funcIdx < mod.functions.length || op.funcIdx >= STABLE_FUNC_BASE)
       ? physicalFunctionIndex(mod, op.funcIdx)
       : undefined;
@@ -55,7 +55,7 @@ export function freshConstructorPrefix(
   )
     return;
   const defs = new Map<number, Member>([[save.index, { kind: "value", ops: [get(0)] }]]);
-  const read = (op?: Instr): Member | undefined => {
+  const read = (op?: NeutralInstr): Member | undefined => {
     if (op?.op === "local.get") {
       const arg = inputs[op.index];
       return arg ? { kind: "value", ops: arg } : defs.get(op.index);
@@ -89,7 +89,7 @@ export function freshConstructorPrefix(
       )
         return;
       const keys: number[] = [];
-      const values: Instr[][] = [];
+      const values: NeutralInstr[][] = [];
       for (const [pos, index] of valueSlots.entries()) {
         const key = read(operands[pos + 1])?.ops;
         const literal = key?.[0];
@@ -129,7 +129,7 @@ export function freshConstructorPrefix(
     const source = entry[i];
     let def = read(source);
     let next = i + 1;
-    if (source?.op === "i32.const" && entry[next]?.op === "ref.i31") {
+    if (source?.op === "i32.const" && entry[next]?.op === "integer.box") {
       def = { kind: "value", ops: [source, entry[next]!] };
       next++;
     } else if (
@@ -141,28 +141,29 @@ export function freshConstructorPrefix(
       source.value >= -0x40000000 &&
       source.value < 0x40000000
     ) {
-      def = { kind: "value", ops: [{ op: "i32.const", value: source.value }, { op: "ref.i31" }] };
+      def = { kind: "value", ops: [{ op: "i32.const", value: source.value }, { op: "integer.box" }] };
       next++;
-    } else if (source?.op === "local.get" && entry[next]?.op === "ref.test") {
+    } else if (source?.op === "local.get" && entry[next]?.op === "object.is") {
       const test = entry[next];
       const choose = entry[next + 1];
-      if (!test || test.op !== "ref.test" || !def || choose?.op !== "if" || choose.blockType.kind !== "val") return;
+      if (!test || test.op !== "object.is" || !def || choose?.op !== "if" || choose.blockType.kind !== "val") return;
       const viewType = choose.blockType.type;
       const [replay, cast, field] = choose.then;
-      const readField = field?.op === "struct.get" && types[field.typeIdx]?.definition;
+      const readField = field?.op === "record.get" && types[field.type]?.definition;
       const fallback = choose.else?.[0];
       if (
         viewType.kind !== "ref_null" ||
         viewType.typeIdx !== receiverViewType(d) ||
         choose.then.length !== 3 ||
         !local(replay, source.index) ||
-        cast?.op !== "ref.cast" ||
-        cast.typeIdx !== test.typeIdx ||
-        field?.op !== "struct.get" ||
-        field.typeIdx !== test.typeIdx ||
+        cast?.op !== "object.as" ||
+        cast.nullable ||
+        cast.type !== test.type ||
+        field?.op !== "record.get" ||
+        field.type !== test.type ||
         readField === false ||
         readField?.kind !== "struct" ||
-        readField.fields[field.fieldIdx]?.mutable !== false ||
+        readField.fields[field.field]?.mutable !== false ||
         choose.else?.length !== 1 ||
         fallback?.op !== "global.get" ||
         !read(fallback)

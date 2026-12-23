@@ -14,14 +14,14 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
-import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import {
   isLocalAccess,
   rewriteChildren,
   walkChildren,
   walkInstructionDag,
 } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -46,30 +46,37 @@ const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
 const val = (type: ValType) => ({ kind: "val" as const, type });
-const branch = (type: ValType, then: Instr[], alternate: Instr[]): Instr => ({
+const branch = (type: ValType, then: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: val(type),
   then,
   else: alternate,
 });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const miss: Instr = { op: "br_if", depth: 0 };
-const recheck: Instr = { op: "br_if", depth: 1 };
-const zero: Instr = { op: "i32.eqz" };
-const isGet = (op: Instr | undefined, index: number) => op?.op === "local.get" && op.index === index;
-const isIf = (op: Instr | undefined, kind: "empty" | "i32" | "anyref"): op is Extract<Instr, { op: "if" }> =>
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const recheck: NeutralInstr = { op: "br_if", depth: 1 };
+const zero: NeutralInstr = { op: "i32.eqz" };
+const isGet = (op: NeutralInstr | undefined, index: number) => op?.op === "local.get" && op.index === index;
+const isIf = (
+  op: NeutralInstr | undefined,
+  kind: "empty" | "i32" | "anyref",
+): op is Extract<NeutralInstr, { op: "if" }> =>
   op?.op === "if" &&
   (kind === "empty" ? op.blockType.kind === kind : op.blockType.kind === "val" && op.blockType.type.kind === kind);
 
-function matchContext(mod: PhysicalModuleStorage, body: Instr[], start: number, r: Resources) {
+function matchContext(mod: PhysicalModuleStorage<NeutralInstr>, body: NeutralInstr[], start: number, r: Resources) {
   const match = directCallMatcher(mod);
-  const literal = (op: Instr | undefined): op is Extract<Instr, { op: "global.get" }> =>
+  const literal = (op: NeutralInstr | undefined): op is Extract<NeutralInstr, { op: "global.get" }> =>
     op?.op === "global.get" && literalPropertyKey(mod.globals[op.index], r.slots.hashedString);
-  const checkedLiteral = (op: Instr | undefined, conversion: Instr | undefined) =>
-    literal(op) && conversion?.op === "ref.cast" && conversion.typeIdx === r.slots.hashedString;
+  const checkedLiteral = (op: NeutralInstr | undefined, conversion: NeutralInstr | undefined) =>
+    literal(op) && conversion?.op === "object.as" && !conversion.nullable && conversion.type === r.slots.hashedString;
   const [token, first, firstCast, diagnostic, predicate, save, reload, compare, outer] = body.slice(start, start + 9);
   if (
     token?.op !== "local.get" ||
@@ -95,13 +102,13 @@ function matchContext(mod: PhysicalModuleStorage, body: Instr[], start: number, 
     map?.op !== "global.get" ||
     mod.globals[map.index]?.mutable !== false ||
     slot?.op !== "i32.const" ||
-    cell?.op !== "array.get" ||
-    cell.typeIdx !== r.slots.propMap ||
-    payload?.op !== "struct.get" ||
-    payload.typeIdx !== r.slots.propEntry ||
-    payload.fieldIdx !== PROP_ENTRY_FIELD.value ||
+    cell?.op !== "sequence.get" ||
+    cell.type !== r.slots.propMap ||
+    payload?.op !== "record.get" ||
+    payload.type !== r.slots.propEntry ||
+    payload.field !== PROP_ENTRY_FIELD.value ||
     cache?.op !== "local.tee" ||
-    nil?.op !== "ref.is_null" ||
+    nil?.op !== "object.is_null" ||
     !isIf(bind, "anyref") ||
     bind.else?.length !== 1 ||
     !isGet(bind.else[0], cache.index) ||
@@ -126,8 +133,8 @@ function matchContext(mod: PhysicalModuleStorage, body: Instr[], start: number, 
   if (
     moduleVector.type.kind !== "ref" ||
     moduleVector.type.typeIdx !== r.slots.propMap ||
-    moduleArray?.op !== "array.new" ||
-    moduleArray.typeIdx !== r.slots.propMap ||
+    moduleArray?.op !== "sequence.new" ||
+    moduleArray.type !== r.slots.propMap ||
     moduleSize?.op !== "i32.const" ||
     slot.value < 0 ||
     slot.value >= moduleSize.value
@@ -180,10 +187,10 @@ function matchContext(mod: PhysicalModuleStorage, body: Instr[], start: number, 
     return;
 
   // Rewrite only an authenticated setter using the original evaluated operands.
-  let write: { ops: Instr[]; start: number; receiver: number; slot: number } | undefined;
+  let write: { ops: NeutralInstr[]; start: number; receiver: number; slot: number } | undefined;
   let ambiguous = false;
-  const seen = new WeakSet<Instr[]>();
-  const findWrite = (ops: Instr[]) => {
+  const seen = new WeakSet<NeutralInstr[]>();
+  const findWrite = (ops: NeutralInstr[]) => {
     if (seen.has(ops)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
@@ -232,12 +239,16 @@ function matchContext(mod: PhysicalModuleStorage, body: Instr[], start: number, 
 
 /** Probe the table before the original predicate. Misses execute the old
  * region untouched. Both routes continue through the same callback arm. */
-export function specializeContextFields(mod: PhysicalModuleStorage, callers: Iterable<number>, r: Resources) {
+export function specializeContextFields(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  callers: Iterable<number>,
+  r: Resources,
+) {
   const types = indexPhysicalTypes(mod.types).entries;
   const undef = mod.globals[r.undefinedGlobal];
   const s = r.slots;
   const boolean = s.fieldTest?.boolean;
-  if (boolean === undefined || undef?.mutable !== false || undef.init.at(-1)?.op !== "struct.new") return;
+  if (boolean === undefined || undef?.mutable !== false || undef.init.at(-1)?.op !== "record.new") return;
   for (const index of callers) {
     const fn = mod.functions[index]!;
     const sig = types[fn.typeIdx]?.definition;
@@ -257,9 +268,9 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
       const callable = local("contextCallback", anyref);
       const rhs = local("contextData", anyref);
       const moduleValue = local("contextModuleValue", anyref);
-      const falsy = (value: number): Instr[] => [
+      const falsy = (value: number): NeutralInstr[] => [
         get(value),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         branch(
           i32,
           [n(1)],
@@ -271,10 +282,16 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
               [get(value), cast(boolean), field(boolean, 0), zero],
               [
                 get(value),
-                test(EQ_HEAP_TYPE),
+                test(COMPARABLE_OBJECT),
                 branch(
                   i32,
-                  [get(value), cast(EQ_HEAP_TYPE), global(r.undefinedGlobal), cast(EQ_HEAP_TYPE), { op: "ref.eq" }],
+                  [
+                    get(value),
+                    cast(COMPARABLE_OBJECT),
+                    global(r.undefinedGlobal),
+                    cast(COMPARABLE_OBJECT),
+                    { op: "object.same" },
+                  ],
                   [n(0)],
                 ),
               ],
@@ -282,7 +299,7 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
           ],
         ),
       ];
-      const read = (literal: number, destination: number): Instr[] => [
+      const read = (literal: number, destination: number): NeutralInstr[] => [
         global(literal),
         cast(s.hashedString),
         set(key),
@@ -291,9 +308,9 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
         field(s.hashedString, HASHED_STRING_HASH_FIELD),
         get(mask),
         { op: "i32.and" },
-        { op: "array.get", typeIdx: s.propMap },
+        { op: "sequence.get", type: s.propMap },
         tee(entry),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         miss,
         ...maskOwnDataEntryFlags(s.propEntry, entry),
         miss,
@@ -305,13 +322,13 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
         set(destination),
       ];
       const { write } = plan;
-      const preflight: Instr = {
+      const preflight: NeutralInstr = {
         op: "block",
         blockType: empty,
         body: [
           ...checkedMap(s, plan.token, table, true),
           get(table),
-          { op: "array.len" },
+          { op: "sequence.length" },
           tee(mask),
           zero,
           miss,
@@ -328,9 +345,9 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
             then: [
               global(plan.moduleMap),
               n(plan.moduleSlot),
-              { op: "array.get", typeIdx: s.propMap },
+              { op: "sequence.get", type: s.propMap },
               tee(entry),
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               recheck,
               get(entry),
               field(s.propEntry, PROP_ENTRY_FIELD.value),
@@ -346,7 +363,7 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
               cast(s.object),
               get(plan.previous),
               cast(s.object),
-              { op: "ref.eq" },
+              { op: "object.same" },
               recheck,
             ],
           },
@@ -363,11 +380,11 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
         ],
       };
 
-      const rewrite = (ops: Instr[]): Instr[] => {
+      const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
         if (ops !== write.ops) return ops.map((op) => rewriteChildren(op, rewrite));
         const start = write.start;
         const receiver = write.receiver;
-        const hit: Instr[] = [
+        const hit: NeutralInstr[] = [
           get(mode),
           n(2),
           { op: "i32.ne" },
@@ -388,13 +405,13 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
           cast(r.owner),
           field(r.owner, r.resolved),
           tee(view),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           get(view),
           n(write.slot),
-          { op: "array.get", typeIdx: receiverViewType(s) },
+          { op: "sequence.get", type: receiverViewType(s) },
           tee(entry),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           ...maskOwnDataEntryFlags(s.propEntry, entry, true),
           n(flags.writable),
@@ -424,7 +441,7 @@ export function specializeContextFields(mod: PhysicalModuleStorage, callers: Ite
         oldStore[6]!,
         ...oldStore.slice(7).map((op) => rewriteChildren(op, rewrite)),
       ];
-      const deliver: Instr[] = [get(callable), plan.scratch, plan.callback, get(mode), n(1), { op: "i32.eq" }];
+      const deliver: NeutralInstr[] = [get(callable), plan.scratch, plan.callback, get(mode), n(1), { op: "i32.eq" }];
       const alternative = [
         get(mode),
         branch(i32, deliver, plan.outer.else!.slice(0, 9)),

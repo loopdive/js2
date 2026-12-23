@@ -6,42 +6,58 @@ import {
   maskOwnDataEntryFlags,
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
-import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import {
+  COMPARABLE_OBJECT,
+  SMALL_INTEGER,
+  type NeutralInstr,
+  type PlainInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 
-const miss: Instr = { op: "br_if", depth: 0 };
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 
 /** The substring allocates before the position write. Only failed pure guards
  * return the null miss marker. The caller evaluates the suffix after commit. */
 export function buildCursorSliceAdvance(
   d: Pick<BuiltinFunctionPrototypeOperands, "state" | "objectTypeIdx" | "entryTypeIdx" | "findOrdinary">,
   string: number,
-  sliceKey: readonly Instr[],
+  sliceKey: readonly NeutralInstr[],
   slice: FuncHandle,
   probe: FuncHandle,
   substring: FuncHandle,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { objectTypeIdx: obj, entryTypeIdx: entry } = d;
   const [raw, receiver, cell, input, start, end, result] = [4, 5, 6, 7, 8, 9, 10];
   const any: ValType = { kind: "anyref" };
   const i32: ValType = { kind: "i32" };
   const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-  const from = { op: "any.convert_extern" } as const;
-  const to = { op: "extern.convert_any" } as const;
+  const from = { op: "value.to_object" } as const;
+  const to = { op: "value.from_object" } as const;
   const eqz = { op: "i32.eqz" } as const;
-  const checkedCast = (typeIdx: number): Instr[] => [tee(raw), test(typeIdx), eqz, miss, get(raw), cast(typeIdx)];
-  const ownData = (key: number, writable: boolean): Instr[] => [
+  const checkedCast = (typeIdx: number): NeutralInstr[] => [
+    tee(raw),
+    test(typeIdx),
+    eqz,
+    miss,
+    get(raw),
+    cast(typeIdx),
+  ];
+  const ownData = (key: number, writable: boolean): NeutralInstr[] => [
     get(receiver),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     get(key),
     call(d.findOrdinary),
     tee(cell),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...maskOwnDataEntryFlags(entry, cell, writable),
     ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
@@ -49,7 +65,7 @@ export function buildCursorSliceAdvance(
     get(cell),
     field(entry, PROP_ENTRY_FIELD.value),
   ];
-  const i31: Instr = { op: "i31.get_s" };
+  const i31: NeutralInstr = { op: "integer.unbox" };
   return {
     locals: [
       { name: "value", type: any },
@@ -85,15 +101,15 @@ export function buildCursorSliceAdvance(
           ...sliceKey,
           call(probe),
           from,
-          ...checkedCast(EQ_HEAP_TYPE),
+          ...checkedCast(COMPARABLE_OBJECT),
           call(slice),
           from,
-          cast(EQ_HEAP_TYPE),
-          { op: "ref.eq" },
+          cast(COMPARABLE_OBJECT),
+          { op: "object.same" },
           eqz,
           miss,
           ...ownData(2, true),
-          ...checkedCast(I31_HEAP_TYPE),
+          ...checkedCast(SMALL_INTEGER),
           i31,
           tee(start),
           n(0),
@@ -101,7 +117,7 @@ export function buildCursorSliceAdvance(
           miss,
           get(3),
           from,
-          ...checkedCast(I31_HEAP_TYPE),
+          ...checkedCast(SMALL_INTEGER),
           i31,
           tee(end),
           n(0),
@@ -128,13 +144,13 @@ export function buildCursorSliceAdvance(
           set(result),
           get(cell),
           get(end),
-          { op: "ref.i31" },
-          { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
+          { op: "integer.box" },
+          { op: "record.set", type: entry, field: PROP_ENTRY_FIELD.value },
           get(result),
           { op: "return" },
         ],
       },
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   };
 }

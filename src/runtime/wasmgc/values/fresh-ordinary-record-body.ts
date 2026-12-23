@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
+
 import {
   FRESH_RECORD_OPERANDS,
   FRESH_RECORD_VALUES,
@@ -7,7 +7,8 @@ import {
   FRESH_RECORD_SLOT_BITS,
   NATIVE_OBJECT_INITIAL_CAPACITY,
 } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
@@ -25,20 +26,20 @@ type Bindings = Lookup & {
 const slots = FRESH_RECORD_OPERANDS + 1;
 const [object, table, cursor, next, depth] = [slots + 1, slots + 2, slots + 3, slots + 4, slots + 5];
 const empty = { kind: "empty" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const num = (value: number): Instr => ({ op: "i32.const", value });
-const failIf: Instr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
-const field = (d: Lookup, receiver: number, fieldIdx: number): Instr[] => [
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const num = (value: number): PlainInstr => ({ op: "i32.const", value });
+const failIf: NeutralInstr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
+const field = (d: Lookup, receiver: number, fieldIdx: number): NeutralInstr[] => [
   get(receiver),
-  { op: "struct.get", typeIdx: d.objectType, fieldIdx },
+  { op: "record.get", type: d.objectType, field: fieldIdx },
 ];
 
-function guardOrdinaryObject(d: Lookup, receiver: number): Instr[] {
+function guardOrdinaryObject(d: Lookup, receiver: number): NeutralInstr[] {
   return [
     ...(d.stringWrapperType === undefined
       ? []
-      : [get(receiver), { op: "ref.test", typeIdx: d.stringWrapperType } as const, failIf]),
+      : [get(receiver), { op: "object.is", type: d.stringWrapperType } as const, failIf]),
     ...field(d, receiver, OBJECT_FIELD.flags),
     num(~flags.nullPrototype),
     { op: "i32.and" },
@@ -51,16 +52,16 @@ export function guardRecordPrototypes(
   d: Lookup,
   keys: readonly number[],
   locals: { object: number; cursor: number; next: number; depth: number },
-  probe?: { map: number; checkAt: (index: number, fullLookup: Instr[]) => Instr[] },
-): Instr[] {
+  probe?: { map: number; checkAt: (index: number, fullLookup: NeutralInstr[]) => NeutralInstr[] },
+): NeutralInstr[] {
   const { object, cursor, next, depth } = locals;
-  const checkKey = (key: number, index: number): Instr[] => {
-    const fullLookup: Instr[] = [
+  const checkKey = (key: number, index: number): NeutralInstr[] => {
+    const fullLookup: NeutralInstr[] = [
       get(cursor),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       get(key),
       { op: "call", funcIdx: d.findOwn },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "i32.eqz" },
       failIf,
     ];
@@ -79,7 +80,7 @@ export function guardRecordPrototypes(
           body: [
             ...field(d, cursor, OBJECT_FIELD.proto),
             { op: "local.tee", index: next },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             {
               op: "if",
               blockType: empty,
@@ -110,7 +111,7 @@ export function guardRecordPrototypes(
               then: [
                 ...field(d, cursor, OBJECT_FIELD.props),
                 ...(probe ? [{ op: "local.tee" as const, index: probe.map }] : []),
-                { op: "ref.is_null" },
+                { op: "object.is_null" },
                 failIf,
                 ...keys.flatMap(checkKey),
               ],
@@ -126,34 +127,34 @@ export function guardRecordPrototypes(
 /** The first insertion stores the canonical key and a data value, with no accessor halves. */
 export function freshOrdinaryDataEntry(
   typeIdx: TypeHandle,
-  key: readonly Instr[],
-  value: readonly Instr[],
+  key: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
   attributes: number,
-  sequence: number | Instr,
-): Instr[] {
+  sequence: number | NeutralInstr,
+): NeutralInstr[] {
   return [
     ...key,
     ...value,
     num(attributes),
     typeof sequence === "number" ? num(sequence) : sequence,
-    { op: "ref.null", typeIdx: flags.noneHeap },
-    { op: "ref.null", typeIdx: flags.noneHeap },
-    { op: "struct.new", typeIdx },
+    { op: "object.null", type: flags.noneHeap },
+    { op: "object.null", type: flags.noneHeap },
+    { op: "record.new", type: typeIdx },
   ];
 }
 
-export function publishFreshTableCount(typeIdx: TypeHandle, receiver: number, count: number): Instr[] {
-  return [OBJECT_FIELD.count, OBJECT_FIELD.nextSeq].flatMap((fieldIdx): Instr[] => [
+export function publishFreshTableCount(typeIdx: TypeHandle, receiver: number, count: number): NeutralInstr[] {
+  return [OBJECT_FIELD.count, OBJECT_FIELD.nextSeq].flatMap((fieldIdx): NeutralInstr[] => [
     get(receiver),
     num(count),
-    { op: "struct.set", typeIdx, fieldIdx },
+    { op: "record.set", type: typeIdx, field: fieldIdx },
   ]);
 }
 
-function initializeTable(d: Bindings, keys: readonly number[], values: readonly number[]): Instr[] {
+function initializeTable(d: Bindings, keys: readonly number[], values: readonly number[]): NeutralInstr[] {
   const mask = NATIVE_OBJECT_INITIAL_CAPACITY - 1;
   return [
-    ...keys.flatMap((key, sequence): Instr[] => [
+    ...keys.flatMap((key, sequence): NeutralInstr[] => [
       get(table),
       get(slots),
       ...(sequence === 0 ? [] : [num(sequence * FRESH_RECORD_SLOT_BITS), { op: "i32.shr_u" } as const]),
@@ -161,12 +162,12 @@ function initializeTable(d: Bindings, keys: readonly number[], values: readonly 
       { op: "i32.and" },
       ...freshOrdinaryDataEntry(
         d.entryType,
-        [get(key), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: EQ_HEAP_TYPE }],
-        [get(values[sequence]!), { op: "any.convert_extern" }],
+        [get(key), { op: "value.to_object" }, { op: "object.as", type: COMPARABLE_OBJECT }],
+        [get(values[sequence]!), { op: "value.to_object" }],
         flags.writable | flags.enumerable | flags.configurable,
         sequence,
       ),
-      { op: "array.set", typeIdx: d.mapType },
+      { op: "sequence.set", type: d.mapType },
     ]),
     ...publishFreshTableCount(d.objectType, object, keys.length),
   ];
@@ -190,13 +191,13 @@ export function buildFreshOrdinaryRecordDefinition(
     ],
     body: [
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.objectType },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.objectType },
       { op: "i32.eqz" },
       failIf,
       get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.objectType },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.objectType },
       set(object),
       ...guardOrdinaryObject(d, object),
       ...field(d, object, OBJECT_FIELD.count),
@@ -207,10 +208,10 @@ export function buildFreshOrdinaryRecordDefinition(
       failIf,
       ...field(d, object, OBJECT_FIELD.props),
       { op: "local.tee", index: table },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       failIf,
       get(table),
-      { op: "array.len" },
+      { op: "sequence.length" },
       num(NATIVE_OBJECT_INITIAL_CAPACITY),
       { op: "i32.ne" },
       failIf,

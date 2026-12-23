@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { withSplitVariables } from "./checker/js-retyped-variables.js";
 import { ts } from "./ts-api.js";
-import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -41,7 +40,6 @@ import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
   preparedBackendOptions,
-  finalizePreparedEncoding,
   beginPreparedPresentationFinalization,
   completePreparedPresentationFinalization,
   preparedPresentationWitView,
@@ -90,6 +88,7 @@ import {
   rewriteEvalSuperCallWithMap,
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
+import { lowerPreparedProgram } from "./compiler/prepared-lowering.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
 import { emitObject } from "./emit/object.js";
 import {
@@ -1405,11 +1404,7 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
-      encodingModule = finalizePreparedEncoding(mod, options, relocatableObject);
-    } else if (input.preparedStartup && targetProfile.backend === "linear") {
-      encodingModule = lowerToLinearMemory(mod);
-    }
+    if (input.preparedStartup) encodingModule = lowerPreparedProgram(mod, targetProfile, options, relocatableObject);
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
     } else if (emitSourceMap) {

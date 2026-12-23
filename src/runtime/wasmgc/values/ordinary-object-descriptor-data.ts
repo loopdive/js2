@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import { buildDescriptorCurrentLookup, buildStringCompatibleDescriptorReturn } from "./string-exotic-define-body.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import {
   descriptorFlagBit,
@@ -21,17 +21,17 @@ export function buildOrdinaryObjectNewDataEntry(
     attributes,
     onGrow = [],
   }: {
-    key: readonly Instr[];
-    value: readonly Instr[];
-    attributes: readonly Instr[];
-    onGrow?: readonly Instr[];
+    key: readonly NeutralInstr[];
+    value: readonly NeutralInstr[];
+    attributes: readonly NeutralInstr[];
+    onGrow?: readonly NeutralInstr[];
   },
-): Instr[] {
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const put = (index: number): Instr => ({ op: "local.set", index });
-  const n = (value: number): Instr => ({ op: "i32.const", value });
-  const owner: Instr[] = [get(object), { op: "ref.as_non_null" }];
-  const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: objectTypeIdx, fieldIdx });
+): NeutralInstr[] {
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const put = (index: number): PlainInstr => ({ op: "local.set", index });
+  const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const owner: NeutralInstr[] = [get(object), { op: "object.non_null" }];
+  const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: objectTypeIdx, field: fieldIdx });
   return [
     ...owner,
     field(OBJECT_FIELD.count),
@@ -41,7 +41,7 @@ export function buildOrdinaryObjectNewDataEntry(
     put(load),
     ...owner,
     field(OBJECT_FIELD.props),
-    { op: "array.len" },
+    { op: "sequence.length" },
     put(capacity),
     // Include tombstones when deciding whether to rehash.
     get(load),
@@ -65,7 +65,7 @@ export function buildOrdinaryObjectNewDataEntry(
     get(sequence),
     n(1),
     { op: "i32.add" },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.nextSeq },
+    { op: "record.set", type: objectTypeIdx, field: OBJECT_FIELD.nextSeq },
     ...owner,
     ...key,
     ...value,
@@ -76,7 +76,7 @@ export function buildOrdinaryObjectNewDataEntry(
 }
 
 /** Validate before any descriptor mutation, including all non-configurable transitions. */
-function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr[] {
+function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): NeutralInstr[] {
   const { objectTypeIdx, propEntryTypeIdx } = d;
   const {
     writable: FLAG_WRITABLE,
@@ -93,7 +93,7 @@ function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr
     // e = __obj_find(o, key)  (local 11)
     ...buildDescriptorCurrentLookup(d, 4, 1, 11),
     { op: "local.tee", index: 11 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -101,8 +101,8 @@ function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr
       // object is non-extensible.
       then: [
         { op: "local.get", index: 4 },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
+        { op: "object.non_null" },
+        { op: "record.get", type: objectTypeIdx, field: 4 },
         { op: "i32.const", value: OBJ_FLAG_NONEXTENSIBLE },
         { op: "i32.and" },
         {
@@ -128,8 +128,8 @@ function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr
       else: [
         // efl = e.flags  (local 12)
         { op: "local.get", index: 11 },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+        { op: "object.non_null" },
+        { op: "record.get", type: propEntryTypeIdx, field: 2 },
         { op: "local.set", index: 12 },
         // if (efl & FLAG_CONFIGURABLE) == 0  → current is non-configurable
         ...descriptorFlagBit(12, FLAG_CONFIGURABLE),
@@ -220,9 +220,9 @@ function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr
                     // __object_is(descValue (param 2), e.value)
                     { op: "local.get", index: 2 },
                     { op: "local.get", index: 11 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
-                    { op: "extern.convert_any" },
+                    { op: "object.non_null" },
+                    { op: "record.get", type: propEntryTypeIdx, field: 1 },
+                    { op: "value.from_object" },
                     { op: "call", funcIdx: d.sameValueIdx },
                     { op: "i32.eqz" },
                     {
@@ -244,8 +244,8 @@ function buildOrdinaryObjectDataPreflight(d: OrdinaryDescriptorResources): Instr
 /** Ordinary arm only. The caller has put the real object/bag in local 5. */
 export function buildOrdinaryObjectDataDescriptorBody(
   d: OrdinaryDescriptorResources,
-  undefinedAnyValue: readonly Instr[],
-): Instr[] {
+  undefinedAnyValue: readonly NeutralInstr[],
+): NeutralInstr[] {
   const { objectTypeIdx, propEntryTypeIdx, objFindIdx } = d;
   const {
     writable: FLAG_WRITABLE,
@@ -261,7 +261,7 @@ export function buildOrdinaryObjectDataDescriptorBody(
   return [
     // o = cast<$Object>(any)
     { op: "local.get", index: 5 },
-    { op: "ref.cast", typeIdx: objectTypeIdx },
+    { op: "object.as", type: objectTypeIdx },
     { op: "local.set", index: 4 },
     // hf = trunc_s(flagsF64)  (the host encoding is a small non-negative int)
     { op: "local.get", index: 3 },
@@ -287,7 +287,7 @@ export function buildOrdinaryObjectDataDescriptorBody(
     // (15.2.3.6-4-82-*, -107, -75; the "obj.prop stays 2010" family).
     // e (local 11) and efl (local 12) were resolved by the preflight.
     { op: "local.get", index: 11 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -338,18 +338,18 @@ export function buildOrdinaryObjectDataDescriptorBody(
           then: [
             // flags-only update of an accessor: e.flags = nf | FLAG_ACCESSOR
             { op: "local.get", index: 11 },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: 8 },
             { op: "i32.const", value: FLAG_ACCESSOR },
             { op: "i32.or" },
-            { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+            { op: "record.set", type: propEntryTypeIdx, field: 2 },
           ],
           else: [
             // data result: e.flags = nf (FLAG_ACCESSOR cleared)
             { op: "local.get", index: 11 },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: 8 },
-            { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+            { op: "record.set", type: propEntryTypeIdx, field: 2 },
             // [[Value]]: specified → overwrite; converting accessor→data →
             // canonical undefined; otherwise PRESERVE the current value.
             ...descriptorFlagBit(9, HOST_HAS_VALUE),
@@ -358,10 +358,10 @@ export function buildOrdinaryObjectDataDescriptorBody(
               blockType: { kind: "empty" },
               then: [
                 { op: "local.get", index: 11 },
-                { op: "ref.as_non_null" },
+                { op: "object.non_null" },
                 { op: "local.get", index: 2 },
-                { op: "any.convert_extern" },
-                { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
+                { op: "value.to_object" },
+                { op: "record.set", type: propEntryTypeIdx, field: 1 },
               ],
               else: [
                 ...descriptorFlagBit(12, FLAG_ACCESSOR),
@@ -370,9 +370,9 @@ export function buildOrdinaryObjectDataDescriptorBody(
                   blockType: { kind: "empty" },
                   then: [
                     { op: "local.get", index: 11 },
-                    { op: "ref.as_non_null" },
+                    { op: "object.non_null" },
                     ...structuredClone(undefinedAnyValue),
-                    { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
+                    { op: "record.set", type: propEntryTypeIdx, field: 1 },
                   ],
                 },
               ],
@@ -384,13 +384,13 @@ export function buildOrdinaryObjectDataDescriptorBody(
               blockType: { kind: "empty" },
               then: [
                 { op: "local.get", index: 11 },
-                { op: "ref.as_non_null" },
-                { op: "ref.null", typeIdx: NONE_HEAP },
-                { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
+                { op: "object.non_null" },
+                { op: "object.null", type: NONE_HEAP },
+                { op: "record.set", type: propEntryTypeIdx, field: 4 },
                 { op: "local.get", index: 11 },
-                { op: "ref.as_non_null" },
-                { op: "ref.null", typeIdx: NONE_HEAP },
-                { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
+                { op: "object.non_null" },
+                { op: "object.null", type: NONE_HEAP },
+                { op: "record.set", type: propEntryTypeIdx, field: 5 },
               ],
             },
           ],
@@ -399,9 +399,13 @@ export function buildOrdinaryObjectDataDescriptorBody(
           ? [
               ...descriptorFlagBit(9, HOST_WRITABLE_SPECIFIED),
               ...descriptorFlagBit(9, FLAG_WRITABLE),
-              { op: "i32.eqz" } as Instr,
-              { op: "i32.and" } as Instr,
-              { op: "if", blockType: { kind: "empty" }, then: detachMappedArgument(propEntryTypeIdx, 11) } as Instr,
+              { op: "i32.eqz" } as NeutralInstr,
+              { op: "i32.and" } as NeutralInstr,
+              {
+                op: "if",
+                blockType: { kind: "empty" },
+                then: detachMappedArgument(propEntryTypeIdx, 11),
+              } as NeutralInstr,
             ]
           : []),
         // merged in place — return O.
@@ -414,7 +418,7 @@ export function buildOrdinaryObjectDataDescriptorBody(
       { object: 4, load: 7, capacity: 6, sequence: 10 },
       {
         key: [{ op: "local.get", index: 1 }],
-        value: [{ op: "local.get", index: 2 }, { op: "any.convert_extern" }],
+        value: [{ op: "local.get", index: 2 }, { op: "value.to_object" }],
         attributes: [{ op: "local.get", index: 8 }],
       },
     ),

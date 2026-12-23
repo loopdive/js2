@@ -9,7 +9,7 @@ import { buildStringPrototypeDataRead } from "../../../runtime/wasmgc/values/str
 import { buildCursorSliceAdvance } from "../../../runtime/wasmgc/values/cursor-slice-advance.js";
 import { nativeBuiltinFunctionOperands, nativeBuiltinFunctionSingletonBinding } from "./native-builtin-functions.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeSourceObjectDependencies, NativeSourceObjectRow } from "./native-source-objects.js";
 import { DESCRIPTOR_RECORD_LITERALS } from "../../../runtime/wasmgc/values/descriptor-record-bodies.js";
@@ -80,7 +80,7 @@ export function guardedDataRows(
   literalKey: (
     tx: PhysicalModuleReservations,
     dependencies: NativeSourceObjectDependencies,
-  ) => (text: string) => Instr[],
+  ) => (text: string) => NeutralInstr[],
 ): Record<
   | "js.object.try-read-string-prototype-data"
   | "js.object.try-cursor-slice-advance"
@@ -99,7 +99,7 @@ export function guardedDataRows(
         const prototype = operands.objects.find(({ id }) => id === "%String.prototype%");
         return prototype
           ? buildStringPrototypeDataRead(operands, flatten.stringPack.layout.anyStrTypeIdx, prototype.global)
-          : { locals: [], body: [{ op: "ref.null.extern" }] };
+          : { locals: [], body: [{ op: "value.null" }] };
       },
     },
     "js.object.try-cursor-slice-advance": {
@@ -110,20 +110,20 @@ export function guardedDataRows(
           name: "cursor-primitive-string-method",
           signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
           servedAs: "js.object.try-read-string-prototype-data",
-          body: () => ({ locals: [], body: [{ op: "ref.null.extern" }] }),
+          body: () => ({ locals: [], body: [{ op: "value.null" }] }),
         },
         {
           name: "cursor-substring",
           signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
           servedAs: "js.object.string-substring",
-          body: () => ({ locals: [], body: [{ op: "ref.null.extern" }] }),
+          body: () => ({ locals: [], body: [{ op: "value.null" }] }),
         },
       ],
       body: (dependencies, tx, _records, [probe, substring]) => {
         const { kernel, flatten } = dependencies;
         const id = realmMethodId("String.prototype", "slice");
         if (!kernel.entries.some((entry) => entry.id === id) || probe === undefined || substring === undefined)
-          return { locals: [], body: [{ op: "ref.null.extern" }] };
+          return { locals: [], body: [{ op: "value.null" }] };
         return buildCursorSliceAdvance(
           nativeBuiltinFunctionOperands(tx, kernel),
           flatten.stringPack.layout.anyStrTypeIdx,
@@ -142,9 +142,9 @@ export function guardedDataRows(
       signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
       body: (dependencies, tx) => {
         const { kernel, unheld, flatten } = dependencies;
-        if (!unheld) return { locals: [], body: [{ op: "ref.null.extern" }] };
+        if (!unheld) return { locals: [], body: [{ op: "value.null" }] };
         const literal = literalKey(tx, dependencies);
-        const excluded = new Map<number, (readonly Instr[])[]>();
+        const excluded = new Map<number, (readonly NeutralInstr[])[]>();
         for (const name of unheld.anyReceiver) {
           const keys = excluded.get(name.length) ?? [];
           keys.push(literal(name));

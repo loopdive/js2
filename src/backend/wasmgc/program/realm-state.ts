@@ -5,7 +5,7 @@ import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { closedScalarInterface } from "./closed-projection.js";
 import { rewriteChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
@@ -13,19 +13,18 @@ interface Realm {
   readonly state: number;
   readonly initialize: number;
 }
-const literal = (op: Instr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
-const reads = (op: Instr | undefined, state: number) => op?.op === "global.get" && op.index === state;
-const writes = (op: Instr | undefined, state: number) => op?.op === "global.set" && op.index === state;
+const literal = (op: NeutralInstr | undefined, value: number) => op?.op === "i32.const" && op.value === value;
+const reads = (op: NeutralInstr | undefined, state: number) => op?.op === "global.get" && op.index === state;
+const writes = (op: NeutralInstr | undefined, state: number) => op?.op === "global.set" && op.index === state;
 
 // The cache invalidations inserted between a publication constant and
 // global.set must be straight-line, stack neutral and cannot call out.
-function clears(ops: Instr[], state: number): boolean {
+function clears(ops: NeutralInstr[], state: number): boolean {
   let height = 0;
   for (const op of ops) {
     switch (op.op) {
       case "global.get":
-      case "ref.null":
-      case "ref.null.eq":
+      case "object.null":
       case "i32.const":
         height++;
         break;
@@ -37,7 +36,7 @@ function clears(ops: Instr[], state: number): boolean {
         if (height < 2) return false;
         height--;
         break;
-      case "array.fill":
+      case "sequence.fill":
         height -= 4;
         break;
       case "if":
@@ -56,7 +55,7 @@ function clears(ops: Instr[], state: number): boolean {
 // The only way into bootstrap is from zero. Reentry sees 1 and returns
 // before any effect. After publishing 2 no throwing instruction can reach
 // the failure handler. A failed initialization throws again on every retry.
-function protocol(body: Instr[], state: number) {
+function protocol(body: NeutralInstr[], state: number) {
   const [before, minus, eq, failed, again, live, one] = body;
   const join = body.at(-1);
   if (
@@ -69,7 +68,7 @@ function protocol(body: Instr[], state: number) {
     !failed.then
       .slice(0, -1)
       .every(
-        (op) => op.op === "global.get" || op.op === "i32.const" || op.op === "call" || op.op === "extern.convert_any",
+        (op) => op.op === "global.get" || op.op === "i32.const" || op.op === "call" || op.op === "value.from_object",
       ) ||
     !reads(again, state) ||
     live?.op !== "if" ||
@@ -118,34 +117,34 @@ type Factory = Realm & {
   readonly createWithPrototype: number;
   readonly view?: number;
 };
-const factories = new WeakMap<Instr, Factory>();
-export function registerRecordFactory(allocation: Instr, layout: Factory) {
+const factories = new WeakMap<NeutralInstr, Factory>();
+export function registerRecordFactory(allocation: NeutralInstr, layout: Factory) {
   factories.set(allocation, layout);
 }
 
-export function registerReceiverFactory(allocation: Instr, layout: Factory & { view: number }) {
+export function registerReceiverFactory(allocation: NeutralInstr, layout: Factory & { view: number }) {
   factories.set(allocation, layout);
 }
 
-const receiverViewGuards = new WeakMap<Instr, { receiverType: number; viewType: number; sentinel: number }>();
+const receiverViewGuards = new WeakMap<NeutralInstr, { receiverType: number; viewType: number; sentinel: number }>();
 const receiverViewGuardLength = 7;
 
 /** Only an authenticated forwarded receiver/view pair supplies this guard. */
-export function receiverViewRealmComparison(receiverType: number, viewType: number, sentinel: number): Instr {
-  const comparison: Instr = { op: "ref.eq" };
+export function receiverViewRealmComparison(receiverType: number, viewType: number, sentinel: number): NeutralInstr {
+  const comparison: NeutralInstr = { op: "object.same" };
   receiverViewGuards.set(comparison, { receiverType, viewType, sentinel });
   return comparison;
 }
 
 function readyReceiverViewGuard(
-  mod: PhysicalModuleStorage,
-  ops: readonly Instr[],
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  ops: readonly NeutralInstr[],
   start: number,
   depth: number,
   accepted: ReadonlySet<number>,
 ): boolean {
   const comparison = ops[start + 2];
-  const witness = comparison?.op === "ref.eq" && receiverViewGuards.get(comparison);
+  const witness = comparison?.op === "object.same" && receiverViewGuards.get(comparison);
   if (!witness || !accepted.has(witness.receiverType)) return false;
   const sentinel = mod.globals[witness.sentinel];
   const view = ops[start];
@@ -162,7 +161,7 @@ function readyReceiverViewGuard(
     reads(ops[start + 1], witness.sentinel) &&
     missSentinel?.op === "br_if" &&
     missSentinel.depth === depth &&
-    ops[start + 5]?.op === "ref.is_null" &&
+    ops[start + 5]?.op === "object.is_null" &&
     missNull?.op === "br_if" &&
     missNull.depth === depth
   );
@@ -171,7 +170,7 @@ function readyReceiverViewGuard(
 // Both allocation paths must execute the very same ordinary header.
 // The promoted arm may only add a private view initialized from nulls
 // and globals. A shared unresolved view is never evidence of readiness.
-function promotion(mod: PhysicalModuleStorage, d: Factory) {
+function promotion(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory) {
   const body = mod.functions[d.createWithPrototype]?.body;
   const outer = body?.[3];
   if (!body || outer?.op !== "if" || outer.else?.length || outer.blockType.kind !== "empty" || outer.then.length !== 5)
@@ -186,10 +185,10 @@ function promotion(mod: PhysicalModuleStorage, d: Factory) {
     return;
   if (
     body[0]?.op !== "local.get" ||
-    body[1]?.op !== "ref.is_null" ||
+    body[1]?.op !== "object.is_null" ||
     body[2]?.op !== "i32.eqz" ||
     outer.then[0]?.op !== "local.get" ||
-    outer.then[1]?.op !== "struct.get" ||
+    outer.then[1]?.op !== "record.get" ||
     outer.then[2]?.op !== "i32.const"
   )
     return;
@@ -198,14 +197,14 @@ function promotion(mod: PhysicalModuleStorage, d: Factory) {
     table = arm.at(-3),
     base = body.at(-1);
   if (
-    make?.op !== "struct.new" ||
-    make.typeIdx !== d.record ||
+    make?.op !== "record.new" ||
+    make.type !== d.record ||
     factories.get(make) !== d ||
     arm.at(-1)?.op !== "return" ||
-    base?.op !== "struct.new" ||
-    base.typeIdx !== d.object ||
-    table?.op !== "struct.new" ||
-    table.typeIdx !== d.view ||
+    base?.op !== "record.new" ||
+    base.type !== d.object ||
+    table?.op !== "record.new" ||
+    table.type !== d.view ||
     d.view === d.record
   )
     return;
@@ -227,23 +226,24 @@ function promotion(mod: PhysicalModuleStorage, d: Factory) {
         );
       return (
         op === other &&
-        (op.op === "local.get" || op.op === "i32.const" || op.op === "ref.is_null" || op.op === "array.new_default")
+        (op.op === "local.get" ||
+          op.op === "i32.const" ||
+          op.op === "object.is_null" ||
+          op.op === "sequence.new_default")
       );
     }) ||
-    !arm
-      .slice(header.length, -3)
-      .every((op) => op.op === "global.get" || op.op === "ref.null" || op.op === "ref.null.eq")
+    !arm.slice(header.length, -3).every((op) => op.op === "global.get" || op.op === "object.null")
   )
     return;
   return select;
 }
 
-function readyTypes(mod: PhysicalModuleStorage, candidates: ReadonlySet<Factory>) {
+function readyTypes(mod: PhysicalModuleStorage<NeutralInstr>, candidates: ReadonlySet<Factory>) {
   if (!candidates.size) return;
   const boundary = closedScalarInterface(mod);
   if (!boundary) return;
   const ids = canonicalTypes(mod.types, new Map(), { id: 0 });
-  const gates = new WeakSet<Instr>(),
+  const gates = new WeakSet<NeutralInstr>(),
     accepted = new Set<number>();
   for (const d of candidates) {
     const type = boundary.flat[d.record]?.definition;
@@ -262,13 +262,13 @@ function readyTypes(mod: PhysicalModuleStorage, candidates: ReadonlySet<Factory>
   return accepted.size ? { accepted, gates } : undefined;
 }
 
-function verifiedFactories(mod: PhysicalModuleStorage, d: Factory) {
+function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory) {
   const { record, state } = d;
-  const gates = new Set<Instr>();
+  const gates = new Set<NeutralInstr>();
   const promoted = d.view === undefined ? undefined : promotion(mod, d);
   if (d.view !== undefined && !promoted) return;
   if (promoted) {
-    const outside = new WeakSet<Instr[]>();
+    const outside = new WeakSet<NeutralInstr[]>();
     let shared = false;
     for (const [i, fn] of mod.functions.entries())
       if (i !== d.createWithPrototype)
@@ -281,7 +281,7 @@ function verifiedFactories(mod: PhysicalModuleStorage, d: Factory) {
         );
     if (shared) return;
   }
-  function factory(op: Extract<Instr, { op: "if" }>) {
+  function factory(op: Extract<NeutralInstr, { op: "if" }>) {
     const make = op.then.at(-1),
       base = op.then[0];
     const [arg, cast, call] = op.else ?? [];
@@ -289,23 +289,23 @@ function verifiedFactories(mod: PhysicalModuleStorage, d: Factory) {
     // The early ordinary path may only bypass pure, nontrapping field
     // initializers. Keep the same prototype cast and its potential trap.
     if (
-      checked?.op !== "ref.cast" ||
-      checked.typeIdx !== d.object ||
-      !op.then
-        .slice(2, -1)
-        .every((v) => v.op === "i32.const" || v.op === "ref.null" || v.op === "ref.null.eq" || v.op === "global.get")
+      checked?.op !== "object.as" ||
+      checked.nullable ||
+      checked.type !== d.object ||
+      !op.then.slice(2, -1).every((v) => v.op === "i32.const" || v.op === "object.null" || v.op === "global.get")
     )
       return false;
     return (
-      make?.op === "struct.new" &&
-      make.typeIdx === record &&
+      make?.op === "record.new" &&
+      make.type === record &&
       factories.get(make) === d &&
       op.else?.length === 3 &&
       base?.op === "local.get" &&
       arg?.op === "local.get" &&
       arg.index === base.index &&
-      cast?.op === "ref.cast" &&
-      cast.typeIdx === d.object &&
+      cast?.op === "object.as" &&
+      !cast.nullable &&
+      cast.type === d.object &&
       call?.op === "call" &&
       physicalFunctionIndex(mod, call.funcIdx) === d.createWithPrototype
     );
@@ -313,14 +313,14 @@ function verifiedFactories(mod: PhysicalModuleStorage, d: Factory) {
   // Inspect *every* context of shared arms. Only an unguarded path needs
   // inspection after a successful check (the state is absorbing).
   let valid = true;
-  const seen = new WeakSet<Instr[]>();
-  function check(ops: Instr[]) {
+  const seen = new WeakSet<NeutralInstr[]>();
+  function check(ops: NeutralInstr[]) {
     if (seen.has(ops)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
       if (reads(op, state) && literal(ops[i + 1], ready) && ops[i + 2]?.op === "i32.ne" && ops[i + 3]?.op === "br_if")
         return;
-      if ("typeIdx" in op && op.typeIdx === record && op.op.startsWith("struct.new")) valid = false;
+      if ("typeIdx" in op && op.typeIdx === record && op.op.startsWith("record.new")) valid = false;
       if (op === promoted) gates.add(op);
       else if (d.view === undefined && op.op === "if" && ops[i - 1]?.op === "i32.lt_u" && factory(op)) {
         gates.add(op);
@@ -333,7 +333,7 @@ function verifiedFactories(mod: PhysicalModuleStorage, d: Factory) {
   for (const [id, fn] of mod.functions.entries()) {
     if (id === d.initialize) {
       walkInstructionDag(fn.body, (op) => {
-        if ("typeIdx" in op && op.typeIdx === record && op.op.startsWith("struct.new")) valid = false;
+        if ("typeIdx" in op && op.typeIdx === record && op.op.startsWith("record.new")) valid = false;
       });
     } else check(fn.body);
   }
@@ -345,7 +345,10 @@ function verifiedFactories(mod: PhysicalModuleStorage, d: Factory) {
 const Unknown = 0,
   Live = 1,
   Ready = 2;
-export function carryRealmState<M extends PhysicalModuleStorage>(mod: M, { state, initialize }: Realm): M {
+export function carryRealmState<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  { state, initialize }: Realm,
+): M {
   const g = mod.globals[state],
     init = mod.functions[initialize];
   if (
@@ -374,12 +377,12 @@ export function carryRealmState<M extends PhysicalModuleStorage>(mod: M, { state
   for (const { funcIndices } of mod.elements) for (const handle of funcIndices) enter(index(handle));
   for (const handle of mod.declaredFuncRefs) enter(index(handle));
   const candidates = new Set<Factory>();
-  const expose = (op: Instr) => {
-    if (op.op === "struct.new") {
+  const expose = (op: NeutralInstr) => {
+    if (op.op === "record.new") {
       const d = factories.get(op);
       if (d && d.state === state && d.initialize === initialize) candidates.add(d);
     }
-    if (op.op === "ref.func") enter(index(op.funcIdx));
+    if (op.op === "function.value") enter(index(op.function));
   };
   for (const global of mod.globals) walkInstructionDag(global.init, expose);
   for (const [id, fn] of mod.functions.entries()) {
@@ -396,7 +399,7 @@ export function carryRealmState<M extends PhysicalModuleStorage>(mod: M, { state
   walkInstructionDag(init.body, (op) => {
     if (op.op === "call" || op.op === "return_call") enter(index(op.funcIdx));
   });
-  const ensures = (op: Instr | undefined) => {
+  const ensures = (op: NeutralInstr | undefined) => {
     if (op?.op !== "if" || op.blockType.kind !== "empty" || op.else?.length || op.then.length !== 1) return false;
     const call = op.then[0];
     return call?.op === "call" && index(call.funcIdx) === initialize;
@@ -409,21 +412,21 @@ export function carryRealmState<M extends PhysicalModuleStorage>(mod: M, { state
   // The straight-line fact survives arbitrary calls. Inside nested arms
   // only inherit the enclosing fact, never transfer a new fact back out
   // across a possible branch, loop exit or exception.
-  function visit(body: Instr[], entry: number, emit: boolean) {
-    const memo = Array.from({ length: 3 }, () => new WeakMap<Instr[], Instr[]>());
-    function scan(ops: Instr[], fact: number): Instr[] {
+  function visit(body: NeutralInstr[], entry: number, emit: boolean) {
+    const memo = Array.from({ length: 3 }, () => new WeakMap<NeutralInstr[], NeutralInstr[]>());
+    function scan(ops: NeutralInstr[], fact: number): NeutralInstr[] {
       const seen = memo[fact]!;
       const prev = seen.get(ops);
       if (prev) return prev;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       seen.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
         if (witness) {
           if (
-            (op.op === "ref.cast" ||
-              (op.op === "ref.test" && ops[i + 1]?.op === "i32.eqz" && ops[i + 2]?.op === "br_if")) &&
-            witness.accepted.has(op.typeIdx)
+            ((op.op === "object.as" && !op.nullable) ||
+              (op.op === "object.is" && ops[i + 1]?.op === "i32.eqz" && ops[i + 2]?.op === "br_if")) &&
+            witness.accepted.has(op.type)
           )
             fact = Ready;
           if (
@@ -477,8 +480,8 @@ export function carryRealmState<M extends PhysicalModuleStorage>(mod: M, { state
               if (
                 witness &&
                 ops[i + 4]?.op === "local.get" &&
-                test?.op === "ref.test" &&
-                witness.accepted.has(test.typeIdx) &&
+                test?.op === "object.is" &&
+                witness.accepted.has(test.type) &&
                 ops[i + 6]?.op === "i32.eqz" &&
                 miss?.op === "br_if" &&
                 miss.depth === next.depth

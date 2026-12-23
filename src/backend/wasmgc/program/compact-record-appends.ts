@@ -11,7 +11,7 @@ import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { DISTINCT_RECORD_INITIALIZER, FRESH_RECORD_VALUES } from "../../../shared/contracts/ordinary-record-layout.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -25,12 +25,12 @@ import { inspectReceiverSites, receiverPrologue } from "./receiver-helper-sites.
 
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
-const zero: Instr = { op: "i32.eqz" };
-const miss: Instr = { op: "br_if", depth: 0 };
-const rebindMiss: Instr = { op: "br_if", depth: 1 };
-const global = (index: number): Instr => ({ op: "global.get", index });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const zero: NeutralInstr = { op: "i32.eqz" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const rebindMiss: NeutralInstr = { op: "br_if", depth: 1 };
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
 const initialWidth = FRESH_RECORD_VALUES[DISTINCT_RECORD_INITIALIZER].length;
 const maxCachedEdges = 192;
@@ -44,7 +44,7 @@ function appendBody(
   cache: number,
   cacheType: number,
   parents: ParentAbsence | undefined,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   // Original (base, key, value, receiver), then (literal key, cache slot).
   const literals = 4;
   const slot = 5;
@@ -53,28 +53,28 @@ function appendBody(
   const next = 8;
   const scratch = 9;
   const rebind = 10;
-  const prepareHash: Instr[] = [get(literals), field(d.hashedString, HASHED_STRING_HASH_FIELD), set(scratch)];
-  const requireAbsence: Instr[] = [get(owner), get(literals), get(scratch), call(absent), zero];
-  const bind = (decline: Instr): Instr[] => [
+  const prepareHash: NeutralInstr[] = [get(literals), field(d.hashedString, HASHED_STRING_HASH_FIELD), set(scratch)];
+  const requireAbsence: NeutralInstr[] = [get(owner), get(literals), get(scratch), call(absent), zero];
+  const bind = (decline: NeutralInstr): NeutralInstr[] => [
     get(parent),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     get(literals),
     n(LOOKUP_ONLY_ORDINAL),
     get(scratch),
     call(d.transition),
     tee(next),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     decline,
     get(next),
     shapeKey(d, ordinal),
     get(literals),
-    { op: "ref.eq" },
+    { op: "object.same" },
     zero,
     decline,
     global(cache),
     get(slot),
     get(next),
-    { op: "array.set", typeIdx: cacheType },
+    { op: "sequence.set", type: cacheType },
   ];
   return {
     name: "__append_compact_record_" + ordinal,
@@ -99,13 +99,13 @@ function appendBody(
           { op: "i32.ne" },
           miss,
           get(1),
-          { op: "ref.test", typeIdx: d.hashedString },
+          { op: "object.is", type: d.hashedString },
           zero,
           miss,
           get(1),
           cast(d.hashedString),
           get(literals),
-          { op: "ref.eq" },
+          { op: "object.same" },
           zero,
           miss,
           ...(parents ? [] : prepareHash),
@@ -114,9 +114,9 @@ function appendBody(
           set(parent),
           global(cache),
           get(slot),
-          { op: "array.get", typeIdx: cacheType },
+          { op: "sequence.get", type: cacheType },
           tee(next),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           {
             op: "if",
             blockType: { kind: "val", type: i32 },
@@ -125,11 +125,11 @@ function appendBody(
               get(next),
               field(d.shape, 0),
               get(parent),
-              { op: "ref.eq" },
+              { op: "object.same" },
               get(next),
               field(d.shape, 1),
               get(literals),
-              { op: "ref.eq" },
+              { op: "object.same" },
               { op: "i32.and" },
               zero,
             ],
@@ -144,7 +144,7 @@ function appendBody(
                   blockType: { kind: "val", type: i32 },
                   then: [n(1)],
                   else: [...parents.appendProven(owner, next, scratch), zero],
-                } satisfies Instr,
+                } satisfies NeutralInstr,
                 ifEmpty([
                   ...prepareHash,
                   get(rebind),
@@ -169,10 +169,15 @@ function appendBody(
   };
 }
 
-type Site = { ops: Instr[]; at: number; key: number };
-function appendSites(mod: PhysicalModuleStorage, fn: WasmFunction, d: RecordLayout, setter: number) {
+type Site = { ops: NeutralInstr[]; at: number; key: number };
+function appendSites(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  fn: WasmFunction<NeutralInstr>,
+  d: RecordLayout,
+  setter: number,
+) {
   const match = directCallMatcher(mod);
-  const defs = new Map<number, Instr | undefined>();
+  const defs = new Map<number, NeutralInstr | undefined>();
   const literalKeys = new Map<number, number | undefined>();
   const possible: (Site & { base: number })[] = [];
   inspectReceiverSites(fn, (ops, i, op) => {
@@ -191,10 +196,7 @@ function appendSites(mod: PhysicalModuleStorage, fn: WasmFunction, d: RecordLayo
       base?.op !== "local.get" ||
       receiver?.op !== "local.get" ||
       base.index !== receiver.index ||
-      (value?.op !== "local.get" &&
-        value?.op !== "global.get" &&
-        value?.op !== "ref.null" &&
-        value?.op !== "ref.null.eq") ||
+      (value?.op !== "local.get" && value?.op !== "global.get" && value?.op !== "object.null") ||
       (key?.op !== "global.get" && key?.op !== "local.get")
     )
       return;
@@ -229,7 +231,7 @@ function appendSites(mod: PhysicalModuleStorage, fn: WasmFunction, d: RecordLayo
 
 /** Use the constructor group's width and the order of its distinct writes as
  * cost predictions. The live count and exact existing edge prove the append. */
-export function specializeCompactRecordAppends<M extends PhysicalModuleStorage>(
+export function specializeCompactRecordAppends<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   d: RecordLayout,
   setter: number,
@@ -292,7 +294,7 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage>(
     }
   }
   for (const [index, candidates] of predicted.entries()) {
-    const sites = new Map<Instr[], Map<number, { key: number; slot: number; helper: number }>>();
+    const sites = new Map<NeutralInstr[], Map<number, { key: number; slot: number; helper: number }>>();
     for (const { ops, at, key, ordinal, grouped } of candidates) {
       const slot = cacheSlots.get(edge(ordinal, key));
       const helper = helpers.get(ordinal);
@@ -304,11 +306,11 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage>(
     }
     if (!sites.size) continue;
     const fn = mod.functions[index]!;
-    const visited = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const visited = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const existing = visited.get(ops);
       if (existing) return existing;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       visited.set(ops, out);
       const at = sites.get(ops);
       for (const [i, op] of ops.entries()) {
@@ -335,7 +337,7 @@ export function specializeCompactRecordAppends<M extends PhysicalModuleStorage>(
         name: "compactAppendEdges",
         type: { kind: "ref", typeIdx: cacheType },
         mutable: false,
-        init: [n(cacheSlots.size), { op: "array.new_default", typeIdx: cacheType }],
+        init: [n(cacheSlots.size), { op: "sequence.new_default", type: cacheType }],
       },
     ],
   };

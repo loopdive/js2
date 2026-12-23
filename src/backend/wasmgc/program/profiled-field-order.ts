@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../../../wasm/physical/type-layout.js";
@@ -32,10 +32,10 @@ function sameIdentities(before: readonly number[], after: readonly number[]): bo
   return true;
 }
 
-function instructionBuffers(roots: Instr[][]): Instr[][] | undefined {
-  const completed = new Set<Instr[]>();
-  const active = new Set<Instr[]>();
-  const ordered: Instr[][] = [];
+function instructionBuffers(roots: NeutralInstr[][]): NeutralInstr[][] | undefined {
+  const completed = new Set<NeutralInstr[]>();
+  const active = new Set<NeutralInstr[]>();
+  const ordered: NeutralInstr[][] = [];
   for (const root of roots) {
     const pending = [{ ops: root, entered: false }];
     while (pending.length) {
@@ -59,30 +59,34 @@ function instructionBuffers(roots: Instr[][]): Instr[][] | undefined {
   return ordered;
 }
 
-function seed(mod: PhysicalModuleStorage, op: Instr): boolean {
+function seed(mod: PhysicalModuleStorage<NeutralInstr>, op: NeutralInstr): boolean {
   switch (op.op) {
     case "global.get":
       return mod.globals[op.index]?.mutable === false;
-    case "ref.null":
-    case "ref.null.eq":
-    case "ref.null.extern":
-    case "ref.null.func":
+    case "object.null":
+    case "value.null":
+    case "function.null":
       return true;
     default:
       return false;
   }
 }
 
-function checkedUses(mod: PhysicalModuleStorage, buffers: readonly Instr[][], type: number, width: number): boolean {
+function checkedUses(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  buffers: readonly NeutralInstr[][],
+  type: number,
+  width: number,
+): boolean {
   for (const ops of buffers) {
     for (const [i, op] of ops.entries()) {
-      if (op.op === "struct.new" && op.typeIdx === type) {
+      if (op.op === "record.new" && op.type === type) {
         // Match each constructor occurrence. A shared instruction may have
         // different operands in another buffer.
         if (i < width) return false;
         for (let j = i - width; j < i; j++) if (!seed(mod, ops[j]!)) return false;
-      } else if ((op.op === "struct.get" || op.op === "struct.set") && op.typeIdx === type) {
-        if (!Number.isInteger(op.fieldIdx) || op.fieldIdx < 0 || op.fieldIdx >= width) return false;
+      } else if ((op.op === "record.get" || op.op === "record.set") && op.type === type) {
+        if (!Number.isInteger(op.field) || op.field < 0 || op.field >= width) return false;
       }
     }
   }
@@ -90,7 +94,10 @@ function checkedUses(mod: PhysicalModuleStorage, buffers: readonly Instr[][], ty
 }
 
 /** Apply an ordering to closed, final private layout types after logical slot dispatch is lowered. */
-export function orderProfiledFields<M extends PhysicalModuleStorage>(mod: M, profile: FieldOrderProfile): M {
+export function orderProfiledFields<M extends PhysicalModuleStorage<NeutralInstr>>(
+  mod: M,
+  profile: FieldOrderProfile,
+): M {
   if (profile?.schema !== "wasmgc-field-order-v1" || !Array.isArray(profile.layouts)) return mod;
   if (!closedScalarInterface(mod)) return mod;
   const table = indexPhysicalTypes(mod.types);
@@ -143,23 +150,23 @@ export function orderProfiledFields<M extends PhysicalModuleStorage>(mod: M, pro
   }
   if (!plans.size) return mod;
 
-  const bodies = new Map<Instr[], Instr[]>();
-  const body = (ops: Instr[]) => bodies.get(ops) ?? ops;
+  const bodies = new Map<NeutralInstr[], NeutralInstr[]>();
+  const body = (ops: NeutralInstr[]) => bodies.get(ops) ?? ops;
   for (const ops of buffers) {
     let changed = false;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     for (const op of ops) {
-      if (op.op === "struct.new") {
-        const plan = plans.get(op.typeIdx);
+      if (op.op === "record.new") {
+        const plan = plans.get(op.type);
         if (plan) {
           const operands = out.splice(out.length - plan.order.length);
           for (const index of plan.order) out.push(operands[index]!);
           changed = true;
         }
-      } else if (op.op === "struct.get" || op.op === "struct.set") {
-        const fieldIdx = plans.get(op.typeIdx)?.ordinals[op.fieldIdx];
-        if (fieldIdx !== undefined && fieldIdx !== op.fieldIdx) {
-          out.push({ ...op, fieldIdx });
+      } else if (op.op === "record.get" || op.op === "record.set") {
+        const field = plans.get(op.type)?.ordinals[op.field];
+        if (field !== undefined && field !== op.field) {
+          out.push({ ...op, field });
           changed = true;
           continue;
         }

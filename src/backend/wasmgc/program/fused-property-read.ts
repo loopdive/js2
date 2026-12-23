@@ -4,7 +4,7 @@ import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -49,9 +49,9 @@ type PropertyReadSlots = ReadSlots | (ReadSlots & { readonly guard: number; read
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const local = (index: number): Instr => ({ op: "local.get", index });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const constant = (value: number): Instr => ({ op: "i32.const", value });
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** Only the finalized presentation can supply the native contracts and private normalizer. */
 export function registerPropertyReadSlots(types: readonly TypeDef[], slots: PropertyReadSlots): void {
@@ -63,7 +63,9 @@ export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readon
   if (slots) registerPropertyReadSlots(copy, slots);
 }
 
-function preparePropertyReads<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+function preparePropertyReads<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   original: M,
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
@@ -139,7 +141,7 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
   if (
     guardInput?.op !== "local.get" ||
     guardInput.index !== 0 ||
-    objectTest?.op !== "ref.test" ||
+    objectTest?.op !== "object.is" ||
     guardBody?.length !== 2 ||
     fast?.op !== "block"
   )
@@ -153,8 +155,8 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
     base?.op !== "local.get" ||
     base.index !== 0 ||
     stash?.op !== "local.tee" ||
-    test?.op !== "ref.test" ||
-    test.typeIdx !== objectTest.typeIdx ||
+    test?.op !== "object.is" ||
+    test.type !== objectTest.type ||
     invert?.op !== "i32.eqz" ||
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
@@ -162,7 +164,7 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
     return { kind: "complete", complete: withoutSites() } as const;
 
   let fastUsesReceiver = false;
-  walkInstructionDag([fast], (op) => {
+  walkInstructionDag<NeutralInstr>([fast], (op) => {
     if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
   if (fastUsesReceiver) return { kind: "complete", complete: withoutSites() } as const;
@@ -170,10 +172,10 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
   const helper = closed.functions.length;
   const tableType = entries.length;
   const table = closed.globals.length;
-  const diagnosticSlots: Instr[] = [];
+  const diagnosticSlots: NeutralInstr[] = [];
   const pairs = new Map<number, Map<number, number>>();
   const isCall = directCallMatcher(closed);
-  const isGlobal = (op: Instr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
+  const isGlobal = (op: NeutralInstr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const diagnosticSlot = (undefinedMessage: number, nullMessage: number) => {
     let second = pairs.get(undefinedMessage);
     if (!second) pairs.set(undefinedMessage, (second = new Map()));
@@ -193,11 +195,11 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
       if (isCall(op, slots.guard)) containsGuard = true;
     });
     if (!containsGuard) return fn;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const existing = memo.get(ops);
       if (existing) return existing;
-      const result: Instr[] = [];
+      const result: NeutralInstr[] = [];
       memo.set(ops, result);
       for (let cursor = 0; cursor < ops.length; cursor++) {
         const op = ops[cursor]!;
@@ -251,17 +253,17 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
     return { ...fn, body: rewrite(fn.body) };
   });
   const layout =
-    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
+    slots.receiverLayout && objectTest.type === slots.receiverLayout.object ? slots.receiverLayout : undefined;
   if (!diagnosticSlots.length) return { kind: "complete", complete: direct(layout) } as const;
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
-  const shift = (ops: Instr[]): Instr[] =>
+  const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
-  const readMessage = (offset: number): Instr[] => [
+  const readMessage = (offset: number): NeutralInstr[] => [
     global(table),
     local(2),
     ...(offset ? [constant(offset), { op: "i32.add" } as const] : []),
-    { op: "array.get", typeIdx: tableType },
+    { op: "sequence.get", type: tableType },
   ];
   functions.push({
     name: "__get_with_property_read_base",
@@ -305,7 +307,7 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
         name: "propertyReadMessages",
         type: { kind: "ref", typeIdx: tableType },
         mutable: false,
-        init: [...diagnosticSlots, { op: "array.new_fixed", typeIdx: tableType, length: diagnosticSlots.length }],
+        init: [...diagnosticSlots, { op: "sequence.new_fixed", type: tableType, length: diagnosticSlots.length }],
       },
     ],
   } satisfies M;
@@ -314,7 +316,9 @@ function preparePropertyReads<M extends PhysicalModuleStorage & { invocationCont
 }
 
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
-export function fusePropertyReads<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
+export function fusePropertyReads<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   original: M,
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
@@ -335,7 +339,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
         emitted,
         slots.numbers,
         getters,
-        objectTest.typeIdx,
+        objectTest.type,
         rewriteChildren,
         (index) => {
           identity = index;
@@ -543,7 +547,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     );
     const lowered = receivers?.lowerReads(outlined, fieldReaders) ?? outlined;
     const switches = forwardI32SwitchCalls(lowered, moved?.direct, numberProjection);
-    const proven = inlineHeat && new WeakMap<Instr, InlinedGuardSite>();
+    const proven = inlineHeat && new WeakMap<NeutralInstr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
     const resultArray = specializeArrayMethodReads(

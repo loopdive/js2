@@ -8,7 +8,8 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -21,13 +22,22 @@ import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bo
 const keyCount = 8;
 const empty = { kind: "empty" } as const;
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const isNull: Instr = { op: "ref.is_null" };
-const miss: Instr = { op: "br_if", depth: 0 };
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const isNull: NeutralInstr = { op: "object.is_null" };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
-function literalKeys(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, ops: Instr[], end: number) {
+function literalKeys(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  ops: NeutralInstr[],
+  end: number,
+) {
   const keysStart = end - keyCount;
   if (ops[keysStart - 1]?.op !== "local.get") return;
   const assigned = new Map<number, number>();
@@ -47,7 +57,7 @@ function literalKeys(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, ops
 }
 
 function copyHelper(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   lookup: HelperLookup,
   keys: readonly number[],
@@ -55,15 +65,15 @@ function copyHelper(
   typeIdx: number,
   name: string,
   marker?: number,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const owner = 1,
     view = 2,
     first = 3;
   const { object, propEntry } = slots;
   const propMap = receiverViewType(slots);
-  const loadCell = (slot: number): Instr[] => [get(view), n(slot), { op: "array.get", typeIdx: propMap }];
-  const resolve = (key: number): Instr[] => [get(owner), global(key), ...lookup.resolve({ key, proven: true })];
-  const check = (cell: number, index: number, depth: number): Instr[] => {
+  const loadCell = (slot: number): NeutralInstr[] => [get(view), n(slot), { op: "sequence.get", type: propMap }];
+  const resolve = (key: number): NeutralInstr[] => [get(owner), global(key), ...lookup.resolve({ key, proven: true })];
+  const check = (cell: number, index: number, depth: number): NeutralInstr[] => {
     const writable = index % 2 !== 0;
     return [
       isNull,
@@ -74,15 +84,15 @@ function copyHelper(
       { op: "br_if", depth },
     ];
   };
-  const checks: Instr[] =
+  const checks: NeutralInstr[] =
     marker === undefined
-      ? keys.flatMap((key, index): Instr[] => {
+      ? keys.flatMap((key, index): NeutralInstr[] => {
           const slot = lookup.ownSlot(key);
           const cell = first + index;
           if (slot === undefined)
             return [
               get(owner),
-              { op: "ref.as_non_null" },
+              { op: "object.non_null" },
               global(key),
               call(slots.findOwn),
               tee(cell),
@@ -118,12 +128,12 @@ function copyHelper(
               // retires with the cells when their identity or flags can change.
               get(view),
               n(marker),
-              { op: "ref.null", typeIdx: propEntry },
-              { op: "array.set", typeIdx: propMap },
+              { op: "object.null", type: propEntry },
+              { op: "sequence.set", type: propMap },
             ],
           },
         ];
-  const writes: Instr[] = [];
+  const writes: NeutralInstr[] = [];
   const descriptor = (index: number) =>
     marker === undefined ? [get(first + index)] : loadCell(lookup.ownSlot(keys[index]!)!);
   // Read each live value at its assignment: an earlier destination may also
@@ -157,11 +167,11 @@ function copyHelper(
           { op: "i32.ne" },
           miss,
           get(0),
-          { op: "ref.test", typeIdx: lookup.receiver },
+          { op: "object.is", type: lookup.receiver },
           { op: "i32.eqz" },
           miss,
           get(0),
-          { op: "ref.cast", typeIdx: lookup.receiver },
+          { op: "object.as", type: lookup.receiver },
           tee(owner),
           field(object, OBJECT_FIELD.flags),
           miss,
@@ -189,7 +199,7 @@ function copyHelper(
 
 /** Complete nearly full batches without widening existing receiver groups. */
 export function reserveFourCopySlots(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   layout: ReturnType<typeof helperLayout>,
 ): string[] {
@@ -219,7 +229,7 @@ export function reserveFourCopySlots(
 
 /** All key operands are immutable literals loaded from immediately preceding
  * assignments. A single receiver check covers cached and uncached own probes. */
-export function specializeBoundFourCopies<M extends PhysicalModuleStorage>(
+export function specializeBoundFourCopies<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   lookup: HelperLookup,
@@ -229,7 +239,7 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage>(
   if (target === undefined) return mod;
   const matches = directCallMatcher(mod);
   const helpers = new Map<string, number>();
-  const extra: WasmFunction[] = [];
+  const extra: WasmFunction<NeutralInstr>[] = [];
   const signature = indexPhysicalTypes(mod.types).entries.length;
 
   const helper = (keys: readonly number[]) => {
@@ -245,11 +255,11 @@ export function specializeBoundFourCopies<M extends PhysicalModuleStorage>(
   };
   const functions = mod.functions.map((fn) => {
     let changed = false;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const cached = memo.get(ops);
       if (cached) return cached;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (const [i, op] of ops.entries()) {
         const keys = matches(op, target) ? literalKeys(mod, slots, ops, i) : undefined;

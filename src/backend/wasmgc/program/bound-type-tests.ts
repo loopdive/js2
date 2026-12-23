@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 
-type Block = Extract<Instr, { op: "block" }>;
+type Block = Extract<NeutralInstr, { op: "block" }>;
 
 // Only the original five-operand binder tail may be deferred. Keep the
 // local.tee that records the raw (possibly null) value for other consumers.
@@ -13,8 +13,8 @@ function bound(block: Block) {
   const ops = block.body;
   const [field, save, skip, base, key, diagnostic, slot, call] = ops.slice(-8);
   if (
-    field?.op !== "struct.get" ||
-    field.fieldIdx !== PROP_ENTRY_FIELD.value ||
+    field?.op !== "record.get" ||
+    field.field !== PROP_ENTRY_FIELD.value ||
     save?.op !== "local.tee" ||
     skip?.op !== "br_on_non_null" ||
     skip.depth !== 0 ||
@@ -30,7 +30,7 @@ function bound(block: Block) {
     read = ops.at(-9);
   if (
     (view?.op !== "local.get" && view?.op !== "global.get") ||
-    (ops.length === 10 ? read?.op !== "struct.get" : ops[1]?.op !== "i32.const" || read?.op !== "array.get")
+    (ops.length === 10 ? read?.op !== "record.get" : ops[1]?.op !== "i32.const" || read?.op !== "sequence.get")
   )
     return;
   return ops.slice(-5);
@@ -39,7 +39,7 @@ function bound(block: Block) {
 // The inliner first pushes the remaining arguments, then pops the frame
 // in reverse order. No user operation, global read, exceptional edge or
 // observation of the method result may cross the deferred call.
-function forward(ops: Instr[], at: number, fallback: Instr[]) {
+function forward(ops: NeutralInstr[], at: number, fallback: NeutralInstr[]) {
   let pos = at + 1;
   while (ops[pos]?.op === "local.get") pos++;
   const methodAt = pos + (pos - at - 1);
@@ -64,8 +64,8 @@ function forward(ops: Instr[], at: number, fallback: Instr[]) {
   if (
     get?.op !== "local.get" ||
     get.index !== method.index ||
-    test?.op !== "ref.test" ||
-    test.typeIdx < 0 ||
+    test?.op !== "object.is" ||
+    test.type < 0 ||
     invert?.op !== "i32.eqz" ||
     fail?.op !== "br_if" ||
     fail.depth !== 0
@@ -75,7 +75,7 @@ function forward(ops: Instr[], at: number, fallback: Instr[]) {
   // A concrete ref.test succeeds only for a non-null payload. A non-null
   // mismatch uses the original miss directly. On null, bind once and rejoin
   // the same guard with the bound value in the original method local.
-  const exit: Instr = { op: "br_if", depth: 1 };
+  const exit: NeutralInstr = { op: "br_if", depth: 1 };
   const guard: Block = {
     op: "block",
     blockType: { kind: "empty" },
@@ -84,7 +84,7 @@ function forward(ops: Instr[], at: number, fallback: Instr[]) {
       test,
       { op: "br_if", depth: 0 },
       get,
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       invert,
       exit,
       ...fallback,
@@ -99,9 +99,9 @@ function forward(ops: Instr[], at: number, fallback: Instr[]) {
   return { pos, next };
 }
 
-export function fuseBoundTypeTests<M extends PhysicalModuleStorage>(mod: M): M {
-  const memo = new WeakMap<Instr[], Instr[]>();
-  function rewrite(ops: Instr[]): Instr[] {
+export function fuseBoundTypeTests<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const known = memo.get(ops);
     if (known) return known;
     const out = ops.map((op) => rewriteChildren(op, rewrite));
