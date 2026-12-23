@@ -368,7 +368,6 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
         key: d.requests.requirements.key + ":intrinsic:" + row.id,
         name: row.initialName,
         length: row.initialLength,
-        id: metadata.type.typeIndex,
       },
       "wrong metadata identity",
     );
@@ -738,7 +737,7 @@ function operands(
       properties: pack.requests.requirements.intrinsics[index]!.properties ?? [],
       typeIdx: entry.type.typeIndex,
       metadataTypeIdx: metadataTypeOf(entry),
-      metadataId: entry.metadata.metadata.id,
+      metadataId: entry.metadata.ordinal,
       liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
       singleton: tx.physicalIndex(entry.singleton),
       lifted: entry.lifted.handle,

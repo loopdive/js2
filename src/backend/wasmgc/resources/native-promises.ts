@@ -327,11 +327,7 @@ function requireSettleMetadata(
   const rows = closures.metadata.filter((row) => row.id === dependencies.settleMetadataRequestId);
   if (rows.length !== 1) fail("missing or ambiguous settle metadata request");
   const binding = rows[0]!.binding;
-  same(
-    binding.metadata,
-    { key: "promise:settle", name: "", length: 1, id: binding.type.typeIndex },
-    "invalid settle metadata",
-  );
+  same(binding.metadata, { key: "promise:settle", name: "", length: 1 }, "invalid settle metadata");
   if (!closures.signatures.some((row) => row.binding === binding.signature)) fail("foreign settle signature binding");
   same(binding.signature.info.paramTypes, [EXTERN], "invalid settle parameters");
   same(binding.signature.info.returnType, null, "invalid settle result");
