@@ -6,7 +6,6 @@
  * CreateIterResultObject of what the frame yields or returns. The frame itself throws for a running generator
  * (GeneratorValidate) and rethrows a `throw` into a completed one.
  */
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
 import type { GeneratorMethod } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -14,8 +13,8 @@ import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import { dataObject, realmCall } from "./dynamic-realm-calls.js";
+import { CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** CreateIterResultObject(`value`, `done`) (§7.4.14) into `result`; `done` is a Boolean `i32`. */
 export function iterResult(
@@ -25,17 +24,17 @@ export function iterResult(
   done: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const [word, boxed] = [b.fresh(), b.fresh()];
-  const define = (name: string, field: IrValueId): IrInstr[] => {
-    const [text, key] = [b.fresh(), b.fresh()];
-    return [b.text(name, text), carried(text, key), realmCall("js.object.define-data", [result, key, field, word])];
-  };
+  const boxed = b.fresh();
   return [
-    realmCall("js.object.create-default", [], result),
-    numberConst(FULL_DATA_DESCRIPTOR, word),
     b.intrinsic(instr, "js.boolean.box", [done], boxed),
-    ...define("value", value),
-    ...define("done", boxed),
+    ...dataObject(
+      b,
+      [
+        ["value", value],
+        ["done", boxed],
+      ],
+      result,
+    ),
   ];
 }
 
