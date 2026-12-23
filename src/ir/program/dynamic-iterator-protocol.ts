@@ -167,7 +167,7 @@ export function selfIterator(b: ObjectStaticBuilders, iterator: IrValueId): Reco
 }
 
 /** `steps`, and where they throw, `close` before the error is rethrown (IfAbruptCloseIterator, §7.4.13). */
-function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
+export function closingOnThrow(b: ObjectStaticBuilders, what: string, close: IrInstr[], steps: IrInstr[]): IrInstr {
   return attempt(b, `${what} step error`, steps, (error) => [
     ...close,
     { kind: "throw", value: error, result: null, resultType: null },
@@ -275,6 +275,23 @@ export function iteratorStep(
     readDone.get,
     b.intrinsic(instr, "js.value.to_boolean", [done], truthy),
     { kind: "unary", op: "i32.eqz", rand: truthy, result: proceed, resultType: BOOLEAN },
+  ];
+}
+
+/** {@link iteratorStep}, then `proceeds` with the `value` of its answer, or `ends` where the iterator is done. */
+export function iteratorStepValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  what: string,
+  record: IteratorRecord,
+  proceeds: (value: IrValueId) => IrInstr[],
+  ends: IrInstr[] = [],
+): IrInstr[] {
+  const [answer, proceed, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const read = getNamedOf(b, answer, "value", value);
+  return [
+    ...iteratorStep(b, instr, what, record, answer, proceed),
+    statementIf(proceed, [...read.instrs, read.get, ...proceeds(value)], ends),
   ];
 }
 

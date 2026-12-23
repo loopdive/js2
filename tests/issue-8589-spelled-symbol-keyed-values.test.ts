@@ -69,6 +69,26 @@ describe("#8589 @@hasInstance and @@unscopables held only where the source reads
     SLOW,
   );
 
+  // (#8361) The program scan takes a string literal's member of Symbol as it takes a dotted one.
+  it.each([
+    [
+      `Symbol["hasInstance"]`,
+      `function F() {} var h = Function.prototype[Symbol["hasInstance"]]; var out = [h.call(F, new F()), h.call(F, {})].join();`,
+    ],
+    [
+      `Symbol["iterator"]`,
+      `var i = [1, 2][Symbol["iterator"]](); var out = [i.next().value, i.next().value, i.next().done].join();`,
+    ],
+    [
+      `Symbol["unscopables"]`,
+      `var u = Array.prototype[Symbol["unscopables"]]; var out = [typeof u, u.values, u.concat].join();`,
+    ],
+  ])(
+    "%s, spelled by a string literal, holds what the dotted key holds",
+    (_label, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
+
   it(
     "a read of the key in a function the selector refuses still holds the value another access finds",
     () =>

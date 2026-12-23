@@ -4,17 +4,18 @@
 // string `out`, Node runs the same files for the answer, and the Prepared program asserts it, once with Node's answer
 // (must return) and once with a wrong one (must throw).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
-  compileMulti,
   requiredPreparedAbortBodies,
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
+import { ts } from "../../src/ts-api.js";
+import { compileMultiAfterRpc } from "./prepared-compile-after-rpc.js";
 import { runnerOptions } from "./prepared-node-agreement.js";
 
 const ENTRY = "entry.mjs";
@@ -30,18 +31,34 @@ const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
 });
 
 const compileModules = (files: Readonly<Record<string, string>>, entry: string = ENTRY) =>
-  compileMulti({ ...files }, entry, options(entry));
+  compileMultiAfterRpc({ ...files }, entry, options(entry));
 
-/** Node's `out` for the program, in a process of its own. */
-function nodeModulesOut(files: ModuleFiles): string {
+/** Node's `out` for the program, in a process of its own; for TypeScript modules, of what tsc emits by default. */
+function nodeModulesOut(files: Readonly<Record<string, string>>, entry: string = ENTRY): string {
   const directory = mkdtempSync(join(tmpdir(), "prepared-modules-"));
   try {
-    for (const [file, text] of Object.entries(withEntryTail(files, "process.stdout.write(String(out));")))
-      writeFileSync(join(directory, file), text);
-    return execFileSync(process.execPath, [join(directory, ENTRY)], { encoding: "utf8" });
+    const path = (file: string) => join(directory, file);
+    for (const [file, text] of Object.entries(files)) writeFileSync(path(file), text);
+    writeFileSync(path("package.json"), `{ "type": "module" }`);
+    if (entry.endsWith(".ts")) emitTypeScript(Object.keys(files).map(path));
+    const program = path(entry.replace(/\.ts$/, ".js"));
+    appendFileSync(program, "\nprocess.stdout.write(String(out));");
+    return execFileSync(process.execPath, [program], { encoding: "utf8" });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+/** Emit each file beside itself. */
+function emitTypeScript(files: readonly string[]): void {
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    rewriteRelativeImportExtensions: true,
+    noLib: true,
+  };
+  ts.createProgram(files, options).emit();
 }
 
 async function returns(files: Readonly<Record<string, string>>, entry?: string): Promise<boolean> {
@@ -69,10 +86,11 @@ export async function modulesAgreeWithNode(files: ModuleFiles): Promise<void> {
 }
 
 /**
- * The program of TypeScript modules around `entry.ts` compiles, and its `out` is `answer`. Node cannot be asked: it
- * strips types without knowing that an imported name is one.
+ * The program of TypeScript modules around `entry.ts` compiles, and its `out` is `answer`, as Node's is for what tsc
+ * emits. Node cannot run the files themselves: it strips types without knowing that an imported name is one.
  */
 export async function typedModulesAnswer(files: Readonly<Record<string, string>>, answer: string): Promise<void> {
+  expect(nodeModulesOut(files, "entry.ts")).toBe(answer);
   const { ["entry.ts"]: entry, ...others } = files;
   const asserting = `${entry}\nif (out !== ${JSON.stringify(answer)}) throw 1;`;
   expect(await returns({ ...others, "entry.ts": asserting }, "entry.ts")).toBe(true);

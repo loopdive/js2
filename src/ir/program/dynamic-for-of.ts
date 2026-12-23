@@ -250,7 +250,7 @@ const byProtocol =
  * place: any other method is called with it. Only an ordinary object carries a realm brand: a function or (#8687) a
  * proxy walks the indices by its own reads.
  */
-function iterationByMethod(
+export function iterationByMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
