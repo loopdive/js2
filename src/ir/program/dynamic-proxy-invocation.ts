@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { callWithList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import {
   whereConstructor,
@@ -12,11 +11,10 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { internalMethod } from "./dynamic-proxy.js";
+import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { internalMethod, proxyGet } from "./dynamic-proxy.js";
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
 export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
@@ -80,7 +78,7 @@ function forwardedConstruct(
     (proxy: IrValueId): Arm =>
     (r) => {
       const name = namedKey(b, "prototype");
-      return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
+      return [...name.instrs, ...proxyGet(b, instr, proxy, name.key, proxy)(r)];
     };
   const readPrototype = byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(f, fn, r), CARRIER);
   const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);

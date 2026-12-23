@@ -277,6 +277,7 @@ export function builtinFunctionFixture(
   }
   const dependencies = {
     access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,

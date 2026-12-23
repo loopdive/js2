@@ -40,6 +40,7 @@ import { fileURLToPath } from "node:url";
 import { findCategoryTestFiles, TEST_CATEGORIES } from "../tests/test262-categories.ts";
 import { classifyTest262File, editionStringToYear } from "./generate-editions.ts";
 import { ghWithRetry } from "./lib/gh-api-retry.mjs";
+import { preparedSelfCheckSummary } from "./test262-prepared-self-checks.mjs";
 import {
   type NonPassReasons,
   buildNonPassReasons,
@@ -718,6 +719,8 @@ function cmdReport(args: string[]): void {
       JSON.stringify({ watch: report.timeoutWatch, alarmed: report.diff?.confirmedRepeats ?? [] }, null, 2) + "\n",
     );
   let summary = renderSummary(report);
+  if (rows.some((row) => (row as { compilerPath?: string }).compilerPath === "ir"))
+    summary += "\n" + preparedSelfCheckSummary(rows) + "\n";
   // Informational only: building it must never change the verdict or the exit code.
   try {
     report.nonPassReasons = buildNonPassReasons(rows, paths, propertyHelperReader(test262));

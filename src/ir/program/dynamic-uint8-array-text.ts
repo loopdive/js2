@@ -21,7 +21,7 @@ import {
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { NATIVE_STRING_MAX_LENGTH } from "../core/string-runtime.js";
 import type { IrType } from "../core/types.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS } from "./builtin-prototype-keys.js";
 import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
 import { incompatibleReceiver, requireReceiverBrand } from "./dynamic-builtin-methods.js";
@@ -40,7 +40,6 @@ import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /** An option: its name, the type of what its value selects, what it selects where it is not read, and `of` a value. */
 interface OptionValue {
   readonly name: string;

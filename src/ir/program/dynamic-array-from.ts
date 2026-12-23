@@ -8,12 +8,13 @@
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeItems, getIndex, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
+import { arrayLikeItems, indexKey, lengthOfArrayLike, setLength } from "./dynamic-array-like.js";
 import { ARRAY_ID, unlessProxyMade } from "./dynamic-array-species.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -102,8 +103,12 @@ const fromArrayLike =
       numberConst(FULL_DATA_DESCRIPTOR, descriptor),
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
-        const value = b.fresh();
-        return [...getIndex(b, items, index, value), ...defineMapped(b, map, array, descriptor, index, value)];
+        const [key, value] = [b.fresh(), b.fresh()];
+        return [
+          ...indexKey(b, index, key),
+          objectOperation(b, "get", [items, key, items], value),
+          ...defineMapped(b, map, array, descriptor, index, value),
+        ];
       }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),

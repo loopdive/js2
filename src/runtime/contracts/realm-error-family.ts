@@ -38,6 +38,18 @@ export function errorParameters(name: NativeErrorConstructor): { length: number;
 }
 /** (#8353) Error's static (§20.5.2.1): whether its argument has an [[ErrorData]]. */
 export const ERROR_IS_ERROR = "isError";
+/** (#8686) The accessor property of Error.prototype (the error-stack-accessor proposal), and its functions' ids. */
+export const ERROR_STACK = "stack";
+export const ERROR_STACK_GETTER_ID = `%get Error.prototype.${ERROR_STACK}%`;
+export const ERROR_STACK_SETTER_ID = `%set Error.prototype.${ERROR_STACK}%`;
+/**
+ * (#8686) The accessor functions whose algorithms only the program can run, by half: a [[Get]] or [[Set]] of the realm
+ * calls one through the program's dispatcher, whose built-in caller answers it.
+ */
+export const PROGRAM_ACCESSOR_HALVES: Readonly<Record<string, "get" | "set">> = {
+  [ERROR_STACK_GETTER_ID]: "get",
+  [ERROR_STACK_SETTER_ID]: "set",
+};
 /**
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.

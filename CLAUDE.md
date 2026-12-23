@@ -42,6 +42,23 @@ Consequences:
   the IR replaces the legacy hacks). See
   [docs/architecture/codegen-axes.md](docs/architecture/codegen-axes.md).
 
+## ⚠ Every PR refactors the code it touches (project-lead rule, 2026-12-23)
+
+**Applies to every session, agent and PR, not only to `src/ir/`.** A PR leaves
+the code it touches slimmer and more modular than it found it, with no
+regression in functionality or performance.
+
+- **Scope: the code the PR touches.** Remove duplication and dead code there,
+  split long functions and mixed concerns, reuse existing helpers. Clean-up of
+  code the PR does not otherwise touch gets its own issue.
+- **No regression in functionality.** A pure refactor keeps the emitted Wasm
+  byte-identical; otherwise the scoped tests show that behaviour is unchanged.
+- **No regression in performance.** When a hot path changes (compiler or
+  emitted code), measure before and after.
+- **Say it in the PR body:** what was simplified and how the absence of
+  regressions was checked, or in one line why there was nothing to simplify
+  (e.g. a docs-only PR).
+
 ## ⚠ IR path: code quality comes first (project-lead rule, 2026-10-22)
 
 **Applies to every change under `src/ir/` and to the codegen seams the IR
@@ -84,9 +101,8 @@ How it is enforced:
    duplication, misplaced code, oversized units, inconsistent structure,
    needless branches. Every finding is fixed or rebutted in the PR before
    release. Record the review verdict in the PR body.
-3. **Leave it better.** When a change touches duplicated or tangled IR code,
-   fold the duplicate into the shared helper in the same PR, or file the
-   cleanup as its own issue and link it.
+3. **Leave it better.** The rule above (every PR refactors the code it touches)
+   applies: fold a duplicate you touch into the shared helper in the same PR.
 
 ## ⚠ IR migration: foundations first (project-lead decisions, 2026-11-15 and 2026-11-16)
 

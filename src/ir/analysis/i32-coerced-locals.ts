@@ -19,8 +19,19 @@
  * different question "may this be evaluated in i32 GIVEN an enclosing ToInt32?"
  */
 import { forEachChild, ts } from "../../ts-api.js";
+import { isBindingSiteName } from "../../shared/binding-writes.js";
+import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+
+/** A variable of a `let` or `const` statement: not of a loop head, a pattern or a catch clause. */
+function isLetOrConstStatementVariable(node: ts.Node): node is ts.VariableDeclaration {
+  return (
+    ts.isVariableDeclaration(node) &&
+    ts.isVariableStatement(node.parent.parent) &&
+    isLetOrConstDeclarationList(node.parent.parent.declarationList)
+  );
+}
 
 /**
  * #1120: Detect locals that should be allocated as `i32` instead of `f64`
@@ -79,7 +90,9 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
   // (e.g. an outer `let y = 2` and a block-scoped `let y`) breaks our
   // by-name candidate model: the hoisting pre-pass and the per-scope
   // codegen would see different types for the same name. Drop these
-  // names entirely to keep correctness.
+  // names entirely to keep correctness. (#8639) So does any other
+  // declaration of the name: a parameter, a `var`, a loop head, a
+  // pattern, a catch clause, a function or a class.
   const shadowedNames = new Set<string>();
 
   // Pass 1: collect declarations
@@ -94,25 +107,20 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checke
         ts.isAccessor(node) ||
         ts.isConstructorDeclaration(node))
     ) {
+      if (ts.isFunctionDeclaration(node) && node.name) shadowedNames.add(node.name.text);
       return;
     }
-    if (ts.isVariableStatement(node)) {
-      const isLetConst = (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      if (isLetConst) {
-        for (const v of node.declarationList.declarations) {
-          if (ts.isIdentifier(v.name)) {
-            const nm = v.name.text;
-            if (candidates.has(nm)) {
-              shadowedNames.add(nm);
-            } else {
-              recordCandidate(nm, { kind: "init", expr: v.initializer });
-            }
-          }
-        }
+    if (ts.isIdentifier(node) && isBindingSiteName(node)) {
+      const { text, parent } = node;
+      if (isLetOrConstStatementVariable(parent) && !candidates.has(text)) {
+        recordCandidate(text, { kind: "init", expr: parent.initializer });
+      } else {
+        shadowedNames.add(text);
       }
     }
     forEachChild(node, collectDecls);
   }
+  decl.parameters.forEach(collectDecls);
   forEachChild(region, collectDecls);
 
   // Drop shadowed names — they are not safe to promote because the

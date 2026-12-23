@@ -39,7 +39,7 @@ export const OBJECT_OPERATION_FUNCTIONS = (Object.keys(PARAMETERS) as ObjectOper
       {
         name: `__object_${operation}`,
         parameters: PARAMETERS[operation],
-        resultType: objectOperationType(operation),
+        result: objectOperationType(operation),
       },
     ] as const,
 );

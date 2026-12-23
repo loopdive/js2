@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { orderedOwnKeys } from "./ordered-own-keys.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
@@ -742,7 +743,7 @@ export function buildBuiltinFunctionOwnKeys(
   stringKeys?: { readonly wrapperTypeIdx: number; readonly anyStrTypeIdx: number; readonly indexKey: FuncHandle },
   keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
-  const order = (left: number, right: number): Instr[] => [...nonnull(left), ...nonnull(right), call(d.keyBefore)];
+  const stored = orderedOwnKeys(d, stringKeys ? 8 : 7);
   const virtualPrefix: Instr[] =
     stringKeys === undefined
       ? []
@@ -795,6 +796,7 @@ export function buildBuiltinFunctionOwnKeys(
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
       ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
+      ...stored.locals,
     ],
     body: [
       ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
@@ -804,99 +806,7 @@ export function buildBuiltinFunctionOwnKeys(
       call(d.newVector),
       set(6),
       ...virtualPrefix,
-      {
-        op: "block",
-        blockType: empty,
-        body: [
-          {
-            op: "loop",
-            blockType: empty,
-            body: [
-              { op: "ref.null", typeIdx: d.entryTypeIdx },
-              set(4),
-              n(0),
-              set(5),
-              {
-                op: "block",
-                blockType: empty,
-                body: [
-                  {
-                    op: "loop",
-                    blockType: empty,
-                    body: [
-                      get(5),
-                      ...nonnull(1),
-                      { op: "array.len" },
-                      { op: "i32.ge_u" },
-                      { op: "br_if", depth: 1 },
-                      ...nonnull(1),
-                      get(5),
-                      { op: "array.get", typeIdx: d.mapTypeIdx },
-                      { op: "local.tee", index: 3 },
-                      { op: "ref.is_null" },
-                      { op: "i32.eqz" },
-                      {
-                        op: "if",
-                        blockType: empty,
-                        then: [
-                          ...entryField(d, 3, 2),
-                          n(flags.tombstone),
-                          { op: "i32.and" },
-                          { op: "i32.eqz" },
-                          {
-                            op: "if",
-                            blockType: empty,
-                            then: [
-                              get(2),
-                              { op: "ref.is_null" },
-                              {
-                                op: "if",
-                                blockType: { kind: "val", type: { kind: "i32" } },
-                                then: [n(1)],
-                                else: order(2, 3),
-                              },
-                              {
-                                op: "if",
-                                blockType: empty,
-                                then: [
-                                  get(4),
-                                  { op: "ref.is_null" },
-                                  {
-                                    op: "if",
-                                    blockType: { kind: "val", type: { kind: "i32" } },
-                                    then: [n(1)],
-                                    else: order(3, 4),
-                                  },
-                                  { op: "if", blockType: empty, then: [get(3), set(4)] },
-                                ],
-                              },
-                            ],
-                          },
-                        ],
-                      },
-                      get(5),
-                      n(1),
-                      { op: "i32.add" },
-                      set(5),
-                      { op: "br", depth: 0 },
-                    ],
-                  },
-                ],
-              },
-              get(4),
-              { op: "ref.is_null" },
-              { op: "br_if", depth: 1 },
-              get(6),
-              ...entryField(d, 4, 0),
-              { op: "extern.convert_any" },
-              call(d.push),
-              get(4),
-              set(2),
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
+      ...stored.body,
       get(6),
     ],
   };

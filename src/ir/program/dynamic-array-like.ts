@@ -294,10 +294,17 @@ export function defineIndex(
   return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
 }
 
-/** (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}. */
-export function emptyArray(b: ObjectStaticBuilders, array: IrValueId): IrInstr[] {
+/**
+ * (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}, or with
+ * {@link appendAt} at the index slot `count`, which starts at 0.
+ */
+export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: number): IrInstr[] {
   const length = b.fresh();
-  return [numberConst(0, length), realmCall("js.object.create-array", [length], array)];
+  return [
+    numberConst(0, length),
+    realmCall("js.object.create-array", [length], array),
+    ...(count === undefined ? [] : [writeSlot(count, length)]),
+  ];
 }
 
 /**

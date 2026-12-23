@@ -17,6 +17,7 @@ public/benchmarks/results/
 website/public/benchmarks/results/test262-report.json
 website/public/benchmarks/results/test262-standalone-report.json
 .test262-cache/
+.test-src/
 scripts/compiler-bundle.mjs
 scripts/runtime-bundle.mjs
 scripts/compiler-fork-worker.mjs

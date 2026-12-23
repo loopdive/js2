@@ -75,10 +75,29 @@ export const closureCall = (
   resultType,
 });
 
+/** Call(`fn`, `thisArg`, the dispatcher's argument `list`) into `result`. */
+export const callWithList =
+  (fn: IrValueId, thisArg: IrValueId) =>
+  (list: IrValueId): Arm =>
+  (r) => [closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [fn, thisArg, list], r)];
+
 /**
- * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
- * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ * A built-in method's callback `call`, in a program with function values. One without has no closure dispatcher, so
+ * the callback can only be a built-in: `method`'s abort.
  */
+function dispatchedCallback(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  result: IrValueId,
+  call: Arm,
+): IrInstr[] {
+  return b.program.objects.functions
+    ? call(result)
+    : b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+}
+
+/** (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result` ({@link dispatchedCallback}). */
 export function callbackCall(
   b: Pick<ObjectStaticBuilders, "program" | "abort">,
   instr: IrInstr,
@@ -88,10 +107,29 @@ export function callbackCall(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!b.program.objects.functions)
-    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
   const target = irClosureMethodReference(args.length);
-  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+  return dispatchedCallback(b, instr, method, result, (r) => [
+    { kind: "call", target, args: [self, callee, ...args], result: r, resultType: CARRIER },
+  ]);
+}
+
+/**
+ * (#8347) {@link callbackCall} over the dispatcher's argument list `listOf` builds: a callback taking a run-time
+ * number of arguments. The list is the dispatcher's, so it is built only where the dispatcher runs.
+ */
+export function callbackCallWithList(
+  b: Pick<ObjectStaticBuilders, "program" | "abort" | "fresh">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  listOf: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  return dispatchedCallback(b, instr, method, result, (r) => {
+    const list = b.fresh();
+    return [...listOf(list), ...callWithList(callee, self)(list)(r)];
+  });
 }
 
 /** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
@@ -175,7 +213,7 @@ export function callSpliced(
   return [
     numberConst(from, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
-    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+    ...callWithList(callee, thisArg)(list)(result),
   ];
 }
 
@@ -194,16 +232,18 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
+ * object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
   properties: readonly (readonly [name: string, value: IrValueId])[],
   result: IrValueId,
+  create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall("js.object.create-default", [], result),
+    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
@@ -268,6 +308,9 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr?.kind === "call" &&
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
+
+/** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
+export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
 
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
@@ -352,9 +395,7 @@ export const builtinOfHelper = (symbol: string): string | undefined =>
 
 export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
   const key = builtinOfHelper(symbol);
-  return key === undefined
-    ? undefined
-    : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS, resultType: CARRIER };
+  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
 };
 
 /**

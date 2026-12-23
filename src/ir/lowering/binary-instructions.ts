@@ -5,7 +5,7 @@
 import type { BackendEmitter, BackendI32BitwiseOp } from "../backend/emitter.js";
 import { emitWasmInt32Coercion, type WasmInt32CoercionScratch } from "../backend/wasm-int32-coercion.js";
 import { type IrInstr, asVal } from "../nodes.js";
-import type { Instr } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
 /**
@@ -78,7 +78,7 @@ function emitJsToInt32<S>(
   allocI64Scratch: () => WasmInt32CoercionScratch,
 ): void {
   if (Array.isArray(out)) {
-    const wasmOut = out as Instr[];
+    const wasmOut = out as LoweredInstr[];
     emitWasmInt32Coercion(wasmOut, allocI64Scratch());
     return;
   }

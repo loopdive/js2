@@ -61,6 +61,7 @@
  *      simply NOT promoted, so the function still compiles exactly as today (no
  *      new legacy fallback, no fallback-budget growth).
  */
+import { assignedIdentifier, updatedIdentifier } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import type { IrBinop } from "../nodes.js";
@@ -409,7 +410,7 @@ function writeShapesAreLowerable(
   let ok = true;
   walkBindingScope(scope, excluded, (node) => {
     if (!ok) return;
-    if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && node.left.text === name) {
+    if (ts.isBinaryExpression(node) && assignedIdentifier(node)?.text === name) {
       const k = node.operatorToken.kind;
       // (#5163 S3) This write is a link in a chained assignment `a = b = e`.
       // The chain lowering stores ONE shared value into every target, so a
@@ -447,9 +448,7 @@ function writeShapesAreLowerable(
       }
     } else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isIdentifier(node.operand) &&
-      node.operand.text === name
+      updatedIdentifier(node)?.text === name
     ) {
       // `x++` / `--x` lower to `i32.add`/`i32.sub` of 1 — the same wrap legacy
       // has emitted for promoted locals since #1120. from-ast only lowers these

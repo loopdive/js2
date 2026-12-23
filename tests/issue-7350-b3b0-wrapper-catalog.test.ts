@@ -117,6 +117,9 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
               "%String.prototype.toLowerCase%",
             ]
           : []),
+        ...(name === "Number"
+          ? ["%Number.isFinite%", "%Number.isInteger%", "%Number.isNaN%", "%Number.isSafeInteger%"]
+          : []),
         // (#7007, #8588) the decimal formats
         ...(name === "Number"
           ? ["%Number.prototype.toExponential%", "%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"]
@@ -173,6 +176,10 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "EPSILON",
       "MAX_SAFE_INTEGER",
       "MIN_SAFE_INTEGER",
+      "isFinite",
+      "isInteger",
+      "isNaN",
+      "isSafeInteger",
       "prototype",
     ]);
     expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);
