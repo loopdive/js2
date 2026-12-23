@@ -57,12 +57,9 @@ describe("#7446 — Prepared path refuses class static initialization by name", 
     expect(result.success).toBe(false);
   });
 
-  // The inventory's other select-stage refusal: an anonymous class has no stable class identity.
-  it("refuses an anonymous default-exported class by the inventory's code", async () => {
-    expect(await refusal("export default class { m() { return 1; } }", "refuse")).toEqual({
-      success: false,
-      codes: ["anonymous-class"],
-    });
+  // (#8825) Where classes are values, an anonymous default-exported one is identified by its declaration.
+  it("compiles an anonymous default-exported class", { timeout: 120_000 }, async () => {
+    expect(await refusal("export default class { m() { return 1; } }", "refuse")).toEqual({ success: true, codes: [] });
   });
 
   // A class whose definition only installs members runs no code, so the program still compiles and runs.

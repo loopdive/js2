@@ -128,7 +128,7 @@ export function functionInstanceName(decl: ts.Node): string | undefined {
   }
   if (ts.isClassExpression(decl) && decl.name !== undefined) return decl.name.text;
   if (
-    ts.isFunctionDeclaration(decl) &&
+    (ts.isFunctionDeclaration(decl) || ts.isClassDeclaration(decl)) &&
     decl.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)
   ) {
     return "default";

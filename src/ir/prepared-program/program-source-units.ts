@@ -214,7 +214,7 @@ function lowerUnitOnce(
         declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
       return global && unitBinding(global);
     },
-    defaultExportHome: (statement) => {
+    declarationHome: (statement) => {
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },

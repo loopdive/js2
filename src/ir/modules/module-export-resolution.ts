@@ -46,6 +46,11 @@ export interface ModuleExports {
    * counts too, although one on a cycle may import it: this path evaluates it before every module that does (#8616).
    */
   initializesBeforeItsReaders(module: ts.SourceFile): boolean;
+  /**
+   * The modules for which `mayRunBeforeItsImports` holds, in the order `entry`'s evaluation runs them (§16.2.1.6.1.3.1
+   * InnerModuleEvaluation: depth first, each after the modules it requests, in request order).
+   */
+  earlyModulesInRequestOrder(entry: ts.SourceFile): readonly ts.SourceFile[];
   /** Whether `module` imports itself, so that code of it may read its bindings under other names. */
   importsItself(module: ts.SourceFile): boolean;
 }
@@ -104,6 +109,18 @@ export function createModuleExports(
     initializesBeforeItsReaders: (module) =>
       ts.isExternalModule(module) &&
       (!mayRunBeforeItsImports(module) || importsOf(module).every((other) => other === module)),
+    earlyModulesInRequestOrder(entry) {
+      const visited = new Set<ts.SourceFile>();
+      const order: ts.SourceFile[] = [];
+      const evaluate = (module: ts.SourceFile): void => {
+        if (visited.has(module)) return;
+        visited.add(module);
+        importsOf(module).forEach(evaluate);
+        order.push(module);
+      };
+      evaluate(entry);
+      return order.filter(mayRunBeforeItsImports);
+    },
     importsItself: (module) => importsOf(module).includes(module),
   };
 }

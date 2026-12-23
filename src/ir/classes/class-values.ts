@@ -22,7 +22,9 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import type { IrFunctionBuilder } from "../builder.js";
 import { propertyKeyFunctionName } from "../../shared/named-evaluation.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
+import type { ModuleInitResolver } from "../modules/module-init-chunk-lowering.js";
+import { initializeModuleBinding } from "../realm/throw-reference-error.js";
 import { newTargetContract } from "../functions/this-binding.js";
 import { isClassGeneratorMethod } from "../async/generator-selection.js";
 import {
@@ -112,9 +114,8 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
   bindCell(name: string, cell: IrValueId): void;
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
-    LaneResolver & {
-      resolveModuleBinding?(node: ts.Identifier): ModuleBindingGlobal | undefined;
-    };
+    LaneResolver &
+    Pick<ModuleInitResolver, "declarationHome">;
 }
 
 /**
@@ -289,7 +290,7 @@ export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassV
     return true;
   }
   const value = emitClassValue(cx, statement);
-  const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
-  if (home) cx.builder.emitGlobalSet(home.globalRef, value);
+  const home = cx.resolver!.declarationHome?.(statement);
+  if (home) initializeModuleBinding(cx.builder, home, value);
   return true;
 }

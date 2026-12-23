@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
-import { irVal, type IrGlobalRef } from "../nodes.js";
+import { irVal, type IrGlobalRef, type IrValueId } from "../nodes.js";
 
 /** Throw through the selected lane's ReferenceError constructor when a lexical binding is still uninitialized. */
 export function emitBindingReferenceError(builder: IrFunctionBuilder, name: string, prepared: boolean): void {
@@ -40,4 +41,15 @@ export function emitInitializedCheck(
   const cond = builder.emitUnary("i32.eqz", initialized, irVal({ kind: "i32" }));
   const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, prepared));
   builder.emitIfStmt({ cond, then, else: [] });
+}
+
+/** InitializeBinding (§9.1.1.1.4): store the value, then end the binding's TDZ, if it has a slot for one. */
+export function initializeModuleBinding(
+  builder: IrFunctionBuilder,
+  binding: Pick<ModuleBindingGlobal, "globalRef" | "tdzGlobalRef">,
+  value: IrValueId,
+): void {
+  builder.emitGlobalSet(binding.globalRef, value);
+  if (!binding.tdzGlobalRef) return;
+  builder.emitGlobalSet(binding.tdzGlobalRef, builder.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" })));
 }

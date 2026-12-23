@@ -48,8 +48,11 @@ export interface ModuleInitResolver {
   realmBuiltinCaller?(): boolean;
   /** (#8071) The program may enqueue promise jobs: the initializer ends with their drain. */
   realmJobs?(): boolean;
-  /** (#8093) The `*default*` home an importer reads an `export default <expression>`'s value from, if one does. */
-  defaultExportHome?(statement: ts.ExportAssignment): ModuleBindingGlobal | undefined;
+  /**
+   * The home a read of the binding `statement` initializes reads, if there is one: (#8093) the `*default*` binding of an
+   * `export default <expression>`, (#7840) a class declaration's.
+   */
+  declarationHome?(statement: ts.ExportAssignment | ts.ClassDeclaration): ModuleBindingGlobal | undefined;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */

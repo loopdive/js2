@@ -173,7 +173,7 @@ if (r === 7) throw 1;
     "refuses a class in a program with %s, whose text may read it",
     async (_label, source) => {
       expect(await refusal(source)).toContain(
-        "class C is in a program of more than one source, where another source may read it (#7842)",
+        "class C is in a program with dynamic code, whose text may read it (#7842)",
       );
     },
     SLOW,
@@ -185,7 +185,12 @@ if (r === 7) throw 1;
     ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],
     ["a private method", "class C { #m() {} }\nnew C();", "has a private name"],
-    ["a read before the class statement", "var c = new C();\nclass C { m() {} }", "is read before its definition"],
+    // (#8825) A top-level class's home has a TDZ slot for such a read; a nested class's binding has none.
+    [
+      "a read before a nested class's statement",
+      "function f() { var c = new C(); class C { m() {} } }\nf();",
+      "is read before its definition",
+    ],
     ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
   ])(
     "refuses %s at select",
@@ -201,7 +206,6 @@ if (r === 7) throw 1;
       "class C extends Function { m() {} }\nnew C();",
       "extends the realm global `Function`",
     ],
-    ["an exported class", "export class C { m() {} }", "is exported"],
   ])(
     "keeps refusing %s",
     async (_label, source, detail) => {

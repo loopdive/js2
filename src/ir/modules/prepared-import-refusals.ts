@@ -17,9 +17,13 @@
  *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
  *   named import of such a binding is not refused: this path evaluates the owner first, where the order of
  *   §16.2.1.6.1.3 may put the reader first (#8616).
+ * - (#8825) Such a read of a class, by its imported name too.
+ * - (#8825) A class of a module on an import cycle, or reached from one, where startup does not run those modules in the
+ *   order of their requests: a read §16.2.1.6.1.3 puts before the class's definition would answer the class (#8828).
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
- *   follows its later writes (#8163). Or whose identifier is a namespace import, which has no home (#8162).
+ *   follows its later writes (#8163). Or whose identifier is a namespace import, which has no home (#8162). (#8825) Or
+ *   whose identifier is a class, where the reader may run between the class's statement and its default export.
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`): there is no namespace object yet (#8162).
  */
@@ -95,6 +99,28 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
   }
 }
 
+/** Refuse the first class whose module's place among the modules of an import cycle is not its evaluation's. */
+function refuseMisorderedCycleClass(context: RefusalContext): void {
+  const { identity, input, moduleExports } = context;
+  const { sources } = identity.inventory;
+  const entryId = sources.find(({ kind }) => kind === "entry")?.id;
+  const entry = input.sourceFiles.find((source) => identity.sourceIdBySourceFile.get(source) === entryId);
+  if (!entry) return;
+  const requested = moduleExports.earlyModulesInRequestOrder(entry);
+  const startup = new Map(sources.map(({ id }, index) => [id, index]));
+  const place = (source: ts.SourceFile): number => startup.get(identity.sourceIdBySourceFile.get(source)!)!;
+  if (requested.every((source, index) => index === 0 || place(requested[index - 1]!) < place(source))) return;
+  for (const source of requested) {
+    const node = source.statements.find(ts.isClassDeclaration);
+    if (node)
+      refuse(
+        context,
+        node,
+        `class ${node.name?.text ?? "default"} is in an import cycle whose modules startup runs in another order (#8828)`,
+      );
+  }
+}
+
 function awaits(node: ts.Node): boolean {
   if (ts.isAwaitExpression(node)) return true;
   return !ts.isFunctionLike(node) && ts.forEachChild(node, (child) => awaits(child) || undefined) === true;
@@ -132,7 +158,12 @@ function initializedName(input: RefusalContext, name: ts.Identifier, statement: 
   if (ts.isNamespaceImport(declaration)) return true;
   if (ts.isImportClause(declaration) || ts.isImportSpecifier(declaration)) {
     const imported = input.moduleExports.importBinding(declaration);
-    return imported !== undefined && isResolvedBinding(imported) && ts.isFunctionDeclaration(imported);
+    if (imported === undefined || !isResolvedBinding(imported)) return false;
+    // (#8825) A class is initialized once its module has run, which a module off every import cycle can rely on.
+    return (
+      ts.isFunctionDeclaration(imported) ||
+      (ts.isClassDeclaration(imported) && !input.moduleExports.mayRunBeforeItsImports(statement.getSourceFile()))
+    );
   }
   return (
     declaration.getSourceFile() === statement.getSourceFile() &&
@@ -140,6 +171,20 @@ function initializedName(input: RefusalContext, name: ts.Identifier, statement: 
       (ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0) ||
       declaration.getEnd() <= statement.getStart())
   );
+}
+
+/** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
+function runsBetween(declared: ts.ClassDeclaration, exported: ts.ExportAssignment): boolean {
+  return exported
+    .getSourceFile()
+    .statements.some(
+      (statement) =>
+        statement.pos >= declared.end &&
+        statement.end <= exported.pos &&
+        !ts.isFunctionDeclaration(statement) &&
+        !ts.isImportDeclaration(statement) &&
+        !ts.isExportDeclaration(statement),
+    );
 }
 
 /** Refuse an import or a re-export of a name that `ModuleExports` finds no binding for, or more than one. */
@@ -161,6 +206,7 @@ function refuseUnlinkedName(input: RefusalContext, node: ts.Node): void {
 export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrPlanningDiagnosticOwner): void {
   const input: RefusalContext = { ...plan, diagnostic };
   refuseDroppedDefaultExport(input);
+  refuseMisorderedCycleClass(input);
   const { moduleExports, globalByDeclaration, directCalls } = input;
   const { checker, sourceFiles } = input.input;
   const readsHome = (node: ts.Expression, declaration: ts.Declaration): void => {
@@ -173,6 +219,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     )
       refuse(input, node, `${name} is read in code that may run before its export is initialized (an import cycle)`);
   };
+  const importedEarly = (node: ts.Node): boolean => moduleExports.mayRunBeforeItsImports(node.getSourceFile());
   const evaluated = new Set([...input.moduleInitStatements.values()].flat());
   /** `ns` other than as `ns.name`'s object, or as the expression of an `export default` the module-init leaves out. */
   const namespaceValue = (node: ts.Identifier, namespace: ts.NamespaceImport): void => {
@@ -199,7 +246,9 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (!resolution) return;
     if (occurrenceIsWriteTarget(node, false))
       refuse(input, node, `${node.text} writes an import binding, which is not writable`);
-    if (!isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
+    if (!isResolvedBinding(resolution)) return;
+    if (ts.isClassDeclaration(resolution)) return void readsHome(node, resolution);
+    if (!ts.isExportAssignment(resolution)) return;
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
     const exported = checker.getSymbolAtLocation(resolution.expression);
     if (exported?.declarations?.some(ts.isNamespaceImport))
@@ -207,6 +256,13 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         input,
         node,
         `${node.text} reads \`export default ${resolution.expression.text}\`, a namespace import, and there is no namespace object (#8162)`,
+      );
+    const declared = exported?.valueDeclaration;
+    if (declared && ts.isClassDeclaration(declared) && runsBetween(declared, resolution) && importedEarly(resolution))
+      refuse(
+        input,
+        node,
+        `${node.text} may be read after \`${exported.name}\` is defined and before its default export`,
       );
     const writes = exported ? bindingWrites(checker, sourceFiles, exported) : [];
     if (writes.some(({ target }) => !ts.isVariableDeclaration(target.parent) || target.parent.name !== target))
