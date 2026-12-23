@@ -567,7 +567,8 @@ export function programObjects(
   if (namesRegExpStringMethod && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
   if (holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts }))
     reserveExecResults(realmFamilies, needsMatchArray, memberNames.has("matchAll") || !!symbolMethods?.has("matchAll"));
-  // (#8411) A RegExp String iterator's `next` read as a value: only the lines above reserve its family.
+  // (#8411) Again, for a RegExp String iterator's `next` read as a value. The first call cannot wait until its family is
+  // reserved: a `valueOf` it adds holds the String wrapper, which may reserve the RegExp family above.
   if (realmFamilies.has("regexpStringIterator"))
     methods.reserve(methodValues, realmFamilies, computedRead || withEnvironment);
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
@@ -673,19 +674,6 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
 function reserveExecResults(realmFamilies: Set<RealmFamily>, needsMatchArray: boolean, matchesAll: boolean): void {
   if (needsMatchArray || matchesAll) realmFamilies.add("array");
   if (matchesAll) realmFamilies.add("regexpStringIterator");
-}
-
-/**
- * (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
- * Indirect Object(value) takes an arbitrary primitive too.
- */
-function reserveToObjectWrappers(
-  realmFamilies: ReadonlySet<RealmFamily>,
-  wrappers: Set<NativeWrapperConstructor>,
-  methodValues: ReadonlySet<string>,
-): void {
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
-    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
 }
 
 function reserveArrayWrappers(
