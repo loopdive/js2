@@ -256,7 +256,7 @@ export function forwardI32SwitchCalls<M extends PhysicalModuleStorage<NeutralIns
       )
         return false;
       // These trailing operands never write Locals. Read the same scalar again
-      // and sign-extend the low 31 bits exactly as i31.get_s would.
+      // and sign-extend the low 31 bits exactly as integer.unbox would.
       out.push(
         source,
         bit(1),

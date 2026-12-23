@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
@@ -15,7 +15,6 @@ import {
   recordSet,
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { guardRecordPrototypes } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import { proveHashedOwnAbsence } from "../../../runtime/wasmgc/values/hashed-own-absence.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
@@ -301,7 +300,7 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
   const write = pending !== undefined;
   const count = [get(owner), recordGet(d.object, O.count), set(length)];
   const scanDepth = write ? 1 : 0;
-  // ref.eq is sufficient for a hit. Equal strings may have different identities. On a
+  // object.same is sufficient for a hit. Equal strings may have different identities. On a
   // miss require a distinct computed hash for every occupied slot or use full lookup.
   const scan: NeutralInstr[] = [
     ...scanOwnRecordKeys(d, owner, key, (position) =>
@@ -378,7 +377,7 @@ function readOrSet(d: RecordLayout, a: RecordAccess): NeutralInstr[] {
 // Find both current own fields before committing either store. A miss returns the
 // existing null sentinel, preserving the inline representation for ordered fallback.
 function replacePair(d: RecordLayout, owner: number, position: number, previous: number): NeutralInstr[] {
-  const decline: NeutralInstr[] = [{ op: "object.null", type: flags.noneHeap }, ret];
+  const decline: NeutralInstr[] = [{ op: "object.null", type: ANY_OBJECT }, ret];
   const match = (key: number, hit: (i: number) => NeutralInstr[]): NeutralInstr => ({
     op: "block",
     blockType: { kind: "empty" },

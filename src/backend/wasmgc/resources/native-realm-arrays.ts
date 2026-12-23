@@ -5,7 +5,7 @@
  * before the descriptor pack, whose boundary defines call the latter, and filled once the kernel they read exists. A
  * realm that holds no Array family reserves neither, and its pack's defines are what they were.
  */
-import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import { buildArrayTail, buildBackwardArrayScan } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import {
   buildForInKeysDefinition,
   type PartialOwnKeyReceiver,
@@ -346,11 +346,7 @@ const backwardArrayScanRow: Row = {
   ],
   body: ({ kernel, arrays }, tx, _records, [indexRead, fieldRead]) => {
     if (!arrays || indexRead === undefined || fieldRead === undefined) return MISSED_ARRAY_READ;
-    return buildArrayTail(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle, {
-      kind: "scan",
-      indexRead,
-      fieldRead,
-    });
+    return buildBackwardArrayScan(nativeBuiltinFunctionOperands(tx, kernel), { indexRead, fieldRead });
   },
 };
 

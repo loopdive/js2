@@ -127,8 +127,8 @@ export function readIdentityComparison(
   };
 }
 
-// A non-null object witness is unequal to null by ref.eq itself. Only
-// foreign references outside eq need a separate false path. Both operands
+// A non-null object witness is unequal to null by object.same itself. Only
+// foreign references that are not comparable need a separate false path. Both operands
 // are already evaluated and are read from locals without further effects.
 export function sameObject(other: NeutralInstr, witness: NeutralInstr): NeutralInstr[] {
   return [

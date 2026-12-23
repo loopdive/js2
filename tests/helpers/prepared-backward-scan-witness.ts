@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../src/ir/types.js";
-import { buildArrayTail } from "../../src/runtime/wasmgc/values/array-tail-read-body.js";
+import { buildBackwardArrayScan } from "../../src/runtime/wasmgc/values/array-tail-read-body.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../src/wasm/model/neutral-instructions.js";
@@ -83,7 +83,7 @@ export function defineArrayScanWitness(): (mode: number) => number {
       name: "scan",
       typeIdx: 2,
       exported: false,
-      ...buildArrayTail(
+      ...buildBackwardArrayScan(
         {
           state: 0,
           objectTypeIdx: object,
@@ -92,8 +92,7 @@ export function defineArrayScanWitness(): (mode: number) => number {
           findOrdinary: 1,
           lengthKey: [externalNull],
         },
-        2,
-        { kind: "scan", indexRead: 2, fieldRead: 3 },
+        { indexRead: 2, fieldRead: 3 },
       ),
     },
     fn("find", 3, [

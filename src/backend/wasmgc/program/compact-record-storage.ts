@@ -16,8 +16,7 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
@@ -106,7 +105,7 @@ export function storeValue(
       get(owner),
       ...inlineValue(d, owner, lastInline),
       get(value),
-      ...tailSlots.slice(2).map(() => objectNull(flags.noneHeap)),
+      ...tailSlots.slice(2).map(() => objectNull(ANY_OBJECT)),
       { op: "record.new", type: d.tail },
       recordSet(d.record, valueSlot(d, lastInline)),
     ];
@@ -163,7 +162,7 @@ export function allocateRecord(
     ...(initial
       ? [get(initial.shape), { op: "object.non_null" } as const]
       : [{ op: "global.get", index: d.emptyShape } as const]),
-    ...inlineSlots.flatMap((i) => initial?.values[i] ?? [objectNull(flags.noneHeap)]),
+    ...inlineSlots.flatMap((i) => initial?.values[i] ?? [objectNull(ANY_OBJECT)]),
     { op: "record.new", type: d.record },
   ];
 }
@@ -187,8 +186,8 @@ function copySlot(d: RecordLayout, i: number): NeutralInstr[] {
     ...loadValue(d, 0, i),
     n(data),
     n(i),
-    objectNull(flags.noneHeap),
-    objectNull(flags.noneHeap),
+    objectNull(ANY_OBJECT),
+    objectNull(ANY_OBJECT),
     { op: "record.new", type: propEntry },
     { op: "sequence.set", type: propMap },
   ];
@@ -218,7 +217,7 @@ export function materializer(d: RecordLayout, typeIdx: number): WasmFunction<Neu
       ]),
       // Copy the entire logical row before dropping the shared last slot.
       // No tail ever escapes so unlinking it releases all spilled references.
-      ...inlineSlots.flatMap((i) => [get(0), objectNull(flags.noneHeap), recordSet(d.record, valueSlot(d, i))]),
+      ...inlineSlots.flatMap((i) => [get(0), objectNull(ANY_OBJECT), recordSet(d.record, valueSlot(d, i))]),
       get(0),
       { op: "global.get", index: d.emptyShape },
       recordSet(d.record, d.offset),

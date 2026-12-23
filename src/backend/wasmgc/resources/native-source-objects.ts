@@ -102,8 +102,10 @@ import {
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import {
+  asciiCursorMiss,
   buildAdvanceAsciiPrefixDefinition,
   buildScannerLookaheadDefinition,
+  type CursorMode,
 } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
@@ -429,18 +431,15 @@ function asciiCursorBody(
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
     const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
-    const mode = (() => {
-      if (kind === "switch") return { kind: "switch" } as const;
-      if (kind === "terminator") return { kind: "terminator" } as const;
-      if (kind === "lookahead") return { kind: "lookahead" } as const;
-      if (kind === "radix")
-        return { kind: "radix", undefinedGlobal: tx.physicalIndex(dependencies.values.globals.undefined) } as const;
+    const mode = ((): CursorMode | { kind: "lookahead" } | undefined => {
+      if (kind === "switch" || kind === "terminator" || kind === "lookahead") return { kind };
+      if (kind === "radix") return { kind, undefinedGlobal: tx.physicalIndex(dependencies.values.globals.undefined) };
       if (methodBag === undefined) return;
-      if (kind === "methods") return { kind, methodBag } as const;
+      if (kind === "methods") return { kind, methodBag };
       if (kind === "dispatch")
         return (
           toBoolean && {
-            kind: "dispatch" as const,
+            kind,
             methodBag,
             toBoolean: toBoolean.handle,
             boxedBoolean: dependencies.values.types.boxedBoolean.typeIndex,
@@ -463,7 +462,7 @@ function asciiCursorBody(
               { op: "call", funcIdx: boxBoolean.handle },
               { op: "value.to_object" },
             ];
-        if (falseValue) return { kind, methodBag, slice: getter, sliceKey: key, falseValue } as const;
+        if (falseValue) return { kind, methodBag, slice: getter, sliceKey: key, falseValue };
         return;
       }
       return kind === "word"
@@ -477,16 +476,7 @@ function asciiCursorBody(
           };
     })();
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
-      return {
-        locals: [],
-        body: [
-          kind === "word" || kind === "word-entry"
-            ? { op: "value.null" }
-            : kind === "radix"
-              ? { op: "f64.const", value: -1 }
-              : { op: "i32.const", value: kind === "dispatch" || kind === "lookahead" ? -1 : 0 },
-        ],
-      };
+      return { locals: [], body: [asciiCursorMiss(kind)] };
     const requiredMethods =
       mode.kind === "word" || mode.kind === "word-entry"
         ? ["charCodeAt", "slice"]

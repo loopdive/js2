@@ -539,11 +539,7 @@ export function specializeTypedContextCalls(
           const trials: NeutralInstr[] = [];
           for (const matches of groups.values()) {
             const { type, field } = matches[0]!.tag;
-            const loadTag: NeutralInstr[] = [
-              callee,
-              { op: "object.as", type: type },
-              { op: "record.get", type: type, field: field },
-            ];
+            const loadTag: NeutralInstr[] = [callee, { op: "object.as", type }, { op: "record.get", type, field }];
             const shared = matches.length > 1;
             const compare: NeutralInstr[] = shared ? [...loadTag, { op: "local.set", index: savedTag }] : [];
             usesTagLocal ||= shared;
@@ -580,7 +576,7 @@ export function specializeTypedContextCalls(
             // Private tags are final. A different tag of this proven type
             // cannot belong to another (canonically distinct) group.
             compare.push({ op: "br", depth: 1 });
-            trials.push(callee, { op: "object.is", type: type }, { op: "if", blockType: empty, then: compare });
+            trials.push(callee, { op: "object.is", type }, { op: "if", blockType: empty, then: compare });
           }
           direct = [
             { op: "block", blockType: result, body: [{ op: "block", blockType: empty, body: trials }, ...typed] },

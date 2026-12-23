@@ -199,7 +199,7 @@ function observeCalls(
 
 // A scanner keeps its resolved PropEntry in a nullable local. Its key is
 // immutable. Each definition must resolve the same proven literal through
-// the registered own lookup. The default null cannot complete a struct.set.
+// the registered own lookup. The default null cannot complete a record.set.
 function cursorStoreKeys(
   fn: WasmFunction<NeutralInstr>,
   slots: NativeReceiverSlots,

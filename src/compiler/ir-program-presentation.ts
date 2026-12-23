@@ -37,13 +37,12 @@ import {
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
-import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
+import type { PhysicalSetupPlan } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
 import { hasStartupWork, runsAtStartup } from "../ir/program/startup.js";
 import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
-import { preparedCallPlan } from "../ir/analysis/prepared-call-plan.js";
 import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
@@ -73,8 +72,8 @@ import { copyTruthinessProfile, registerTruthinessProfile } from "../backend/was
 import { bundleArtifactHash } from "../bundle-manifest.js";
 import {
   copyCallTargetProfile,
+  guardedCallFacts,
   registerCallTargetProfile,
-  type GuardedCallFacts,
 } from "../backend/wasmgc/program/call-target-profile.js";
 import { buildLinearOptions } from "./linear-options.js";
 
@@ -960,61 +959,8 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       }),
     );
     if (truthiness && capture.backend.mapTruthinessSites) registerTruthinessProfile(mod.types, truthiness, sites);
-    if (callTargets && capture.backend.mapCallTargetSites) {
-      const guards = new Map<string, Map<number, Map<string, GuardedCallFacts>>>();
-      if (callTargets.sites.some((site) => site.kind === "guarded")) {
-        for (const edge of preparedCallPlan(program.ir.functions).edges.values()) {
-          if (edge.kind !== "guarded") continue;
-          const transferred = edge.carry?.sharedFields;
-          const pair =
-            transferred?.length === 2 &&
-            transferred.every(
-              ({ source, use, value }) => source.kind === "read" && use.kind === "read" && value !== undefined,
-            )
-              ? ([transferred[0]!.use.key, transferred[1]!.use.key] as const)
-              : undefined;
-          const conditionalReadKey = edge.conditionalRead?.key;
-          const exit = edge.guardedExits.find(
-            ({ result, reads }) =>
-              result.kind === "boolean" && !result.value && reads.length === 1 && reads[0]!.isReceiver,
-          );
-          const falseExitReadKey = exit?.reads[0]?.key;
-          const arrayTailReadKey = edge.arrayTailRead?.key;
-          if (
-            edge.recursive &&
-            !pair &&
-            conditionalReadKey === undefined &&
-            arrayTailReadKey === undefined &&
-            falseExitReadKey === undefined
-          )
-            continue;
-          const values = guards.get(edge.caller.unitId) ?? new Map<number, Map<string, GuardedCallFacts>>();
-          const value = edge.call.args[1]!;
-          const targets = values.get(value) ?? new Map<string, GuardedCallFacts>();
-          targets.set(edge.target.unitId, {
-            ...(edge.recursive
-              ? {}
-              : {
-                  inline: {
-                    irCost: edge.cost,
-                    arity: edge.actualArity,
-                    escapingParameters: edge.summary.escapes.size,
-                    reusableEdgeDescriptors: edge.trialCost.reusedDescriptorReads,
-                  },
-                }),
-            readPairKeys: pair,
-            conditionalReadKey,
-            falseExitReadKey,
-            arrayTailReadKey,
-          });
-          values.set(value, targets);
-          guards.set(edge.caller.unitId, values);
-        }
-      }
-      registerCallTargetProfile(mod.types, callTargets, sites, (caller, value, target) =>
-        guards.get(caller)?.get(value)?.get(target),
-      );
-    }
+    if (callTargets && capture.backend.mapCallTargetSites)
+      registerCallTargetProfile(mod.types, callTargets, sites, guardedCallFacts(callTargets, program.ir.functions));
   }
   const physical = emittedPhysicalSetupPlan(emission);
   if (physical.backend !== capture.backend.backend || physical.target !== capture.backend.target)

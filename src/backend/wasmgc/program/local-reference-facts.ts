@@ -844,7 +844,7 @@ function transferReference(
             if (saved !== undefined) {
               if (referencePush(previous) && out.at(-1) === previous) out.pop();
               else out.push({ op: "drop" }); // Keep a call, cast or tee on the owner.
-              output = { op: "local.get", index: saved, sourcePos: op.sourcePos };
+              output = { op: "local.get", index: saved };
             } else if (emit && nullableReference(field.type) && !producers.has(value)) {
               // The stored value can already be known on paths that
               // skip this read. Only a fresh field token may certify
@@ -994,8 +994,8 @@ function referenceScanner(ctx: FunctionFacts) {
           else {
             const source = ops[i - 3];
             const nonNull = left.global !== undefined && globals[left.global]?.nonNull === true;
-            // ref.eq's RHS is already a valid eq reference, and we know
-            // the two operands are identical. A nullable EQ cast is total;
+            // The right operand is already comparable, and we know the two
+            // are identical. A nullable COMPARABLE_OBJECT cast is total;
             // a non-null guard still needs an independent non-null proof.
             const total =
               same &&
@@ -1006,7 +1006,7 @@ function referenceScanner(ctx: FunctionFacts) {
             if (total && out.at(-1) === producer && out.at(-2) === source && referencePush(source)) out.splice(-2);
             else out.push({ op: "drop" }); // Preserve a trap, store or call on the left.
           }
-          output = { op: "i32.const", value: Number(same), sourcePos: op.sourcePos };
+          output = { op: "i32.const", value: Number(same) };
           dirty = true;
           break;
         }
@@ -1036,13 +1036,13 @@ function referenceScanner(ctx: FunctionFacts) {
             (producer === previous || (previous?.op === "record.get" && producer?.op === "local.get")) &&
             (producer?.op === "local.get" || producer?.op === "local.tee" || producer?.op === "record.get")
           ) {
-            // An unreplaced struct.get must still consume its receiver and may trap.
+            // An unreplaced record.get must still consume its receiver and may trap.
             if (producer.op === "record.get") out.push({ op: "drop" });
             else {
               out.pop();
               if (producer.op === "local.tee") out.push({ ...producer, op: "local.set" });
             }
-            output = { op: "i32.const", value: Number(known), sourcePos: op.sourcePos };
+            output = { op: "i32.const", value: Number(known) };
             dirty = true;
           }
           break;
