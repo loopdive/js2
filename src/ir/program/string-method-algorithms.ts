@@ -9,10 +9,15 @@
  * protocol, `split`'s, and `concat`'s variadic arguments.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  STRING_HTML_METHOD_NAMES,
+  type NativeStringPrototypeAlgorithm,
+  type StringHtmlMethod,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { stringConcat } from "./dynamic-string-concat.js";
+import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
 import { replace } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
@@ -68,6 +73,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   toLocaleLowerCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-lower", answer: "string" },
   toLocaleUpperCase: { defaultLocaleOnly: true, args: [], native: "js.object.string-to-upper", answer: "string" },
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
+  trimStart: { args: [], native: "js.object.string-trim-start", answer: "string" },
+  trimEnd: { args: [], native: "js.object.string-trim-end", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
@@ -121,6 +128,13 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat },
+  // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
+  ...(Object.fromEntries(
+    STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [
+      name,
+      { algorithm: (b, call, result) => createHtml(b, call, name, result) },
+    ]),
+  ) as Record<StringHtmlMethod, AlgorithmStringMethod>),
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */

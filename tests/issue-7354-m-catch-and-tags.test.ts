@@ -6,7 +6,7 @@
 // (tests/helpers/prepared-node-agreement.ts). A sub-check whose receiver may be nullish runs in a `catch` that does
 // not read its binding: such a catch catches the synthesized TypeError (one exception tag).
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -62,6 +62,12 @@ var out = g(o) ? "yes" : "no";`,
 var out = String(isPrimitive({})) + String(isPrimitive(1)) + String(isNegativeZero(-0)) + String(isNegativeZero(0));`,
   ],
   [
+    "D35: assert.js's formatIdentityFreeValue verbatim",
+    `${D35_HELPERS}
+var out = String(formatIdentityFreeValue(1)) + formatIdentityFreeValue("a") + formatIdentityFreeValue(null)
+  + formatIdentityFreeValue({});`,
+  ],
+  [
     "E37, C1: Object.prototype.toString.call of each kind, String(v) beside a primitive member read",
     `function f(v){ return Object.prototype.toString.call(v); }
 function nm(v){ return v.name; }
@@ -86,12 +92,4 @@ out = out + String(o.m) + String(o.w);`,
 
 describe("#7354 M1 — nullish receivers, catches, tags and positions", () => {
   it.each(PROGRAMS)("%s", async (_name, body) => agreesWithNode(body), 300_000);
-
-  // (#7354 T) `typeof JSON` refuses by name (JSON is a standard global this path does not provide), so
-  // formatIdentityFreeValue's body is the abort: a call of it ends the run where node returns.
-  it(
-    "D35: assert.js's formatIdentityFreeValue verbatim is the abort",
-    async () => abortsAtRunTime(`${D35_HELPERS}\nvar out = String(formatIdentityFreeValue(1));`),
-    300_000,
-  );
 });

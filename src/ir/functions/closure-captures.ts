@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { LITERAL_HOME, usesLiteralHome } from "../objects/literal-super.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  identifierValueSymbol,
-  isLexicalBindingWrite,
-  isNonReferenceName,
-  varDeclaratorWrittenNames,
-} from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -37,6 +34,25 @@ function refCellInnerType(type: IrType, cx: CaptureCellContext): IrType | undefi
   const scalar = asVal(type);
   if (scalar) return irVal(scalar);
   return type.kind === "dynamic" && onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
+}
+
+/** What declaring a slot needs: the function's builder, and the resolver that names the carrier's storage. */
+export type SlotContext = Pick<CaptureCellContext, "builder" | "resolver" | "funcName">;
+
+/**
+ * A slot of the dynamic value for `name`, the storage of a binding no function captures. A `bodyVar` marks it as that
+ * body's own `var`, which a `var` declaration of the name writes. The caller emits its first write.
+ */
+export function declareDynamicSlot(
+  name: string,
+  bodyVar: ts.Block | undefined,
+  cx: SlotContext,
+): Extract<ScopeBinding, { kind: "slot" }> {
+  const storage = cx.resolver?.resolveDynamic?.();
+  if (!storage)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
+  const slotIndex = cx.builder.declareSlot(name, storage);
+  return { kind: "slot", slotIndex, type: irVal(storage), asType: irDynamic(), ...(bodyVar ? { bodyVar } : {}) };
 }
 
 /** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
@@ -86,7 +102,8 @@ type CapturingFunction =
   | ts.FunctionExpression
   | ts.MethodDeclaration
   | ts.GetAccessorDeclaration
-  | ts.SetAccessorDeclaration;
+  | ts.SetAccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 /** Conservatively collect writes in the function-like enclosing a lifted closure. */
 function collectOuterWrites(fn: CapturingFunction): Set<string> {
@@ -116,7 +133,7 @@ function collectOuterWrites(fn: CapturingFunction): Set<string> {
   }
   const visit = (node: ts.Node): void => {
     if (node === fn) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) writes.add(node.text);
+    if (ts.isIdentifier(node) && storesBinding(node)) writes.add(node.text);
     for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
     if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
     forEachChild(node, visit);
@@ -181,7 +198,7 @@ export function collectFreeBindings(
       if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
       referenced.add(node.text);
-      if (isLexicalBindingWrite(node)) written.add(node.text);
+      if (storesBinding(node)) written.add(node.text);
     }
     const descendant =
       nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
@@ -261,6 +278,10 @@ export function analyseClosureCaptures(
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
   if (ts.isArrowFunction(fn)) for (const name of arrowInheritedBindings(fn)) referenced.add(name);
+  if (host.scope.has(LITERAL_HOME) && usesLiteralHome(fn)) {
+    referenced.add(LITERAL_HOME);
+    if (ts.isArrowFunction(fn)) referenced.add("this");
+  }
   // (#8135) A closure in a `with` body carries the records' binding objects, and reads a name they answer past them.
   for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 

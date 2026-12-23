@@ -6,13 +6,15 @@
  * chains (`dynamic-function-operations.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { IR_CLOSURE_APPLY_ARGUMENTS, IR_CLOSURE_PUBLISH_CONSTRUCT } from "../core/closure-invocation-callables.js";
-import { closureCall, realmCall } from "./dynamic-realm-calls.js";
+import { callWithList, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
+import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
+import { unwrapConstructor } from "./dynamic-bound-construction.js";
+import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-super.js";
 import {
   getPrototype,
+  ordinaryConstruct,
   throwing,
   whereConstructor,
   whereFunction,
@@ -20,11 +22,10 @@ import {
   type FunctionOperationBuilders,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { SUPER_BUILTIN_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
-
-/** The realm's `Object`, the one built-in parent whose [[Construct]] for a derived new.target is the new object. */
-const OBJECT_ID = "%Object%";
 
 const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrValueId) =>
   b.intrinsic(instr, "js.value.undefined", [], r);
@@ -35,14 +36,15 @@ const undefinedInto = (b: FunctionOperationBuilders, instr: IrInstr) => (r: IrVa
  * `null` links the prototype to null and leaves the constructor's [[Prototype]] Function.prototype; otherwise
  * IsConstructor(heritage), else a TypeError, and its `prototype` must be an object or null, else a TypeError, and the
  * constructor links to the heritage. A protoParent that is an object but no ordinary one (a function, an exotic object)
- * is the run-time abort: the realm links an ordinary object only.
+ * is the run-time abort: the realm links an ordinary object only. So is a proxy of a constructor: Get of its `prototype`
+ * may run a trap, and the realm links a constructor to a function only.
  */
 export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
   const [heritage, prototype, classConstructor] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
   const linked = (parent: IrValueId, constructorParent?: IrValueId) => (r: IrValueId) => [
     realmCall("js.object.set-prototype-link", [prototype, parent]),
-    ...(constructorParent
+    ...(constructorParent !== undefined
       ? [realmCall("js.object.link-constructor-heritage", [classConstructor, constructorParent])]
       : []),
     undefinedInto(f, instr)(r),
@@ -57,57 +59,102 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
     return [...getPrototype(f, heritage, parent), ...f.kindChain(instr, parent, r, link(parent), f.admitted, CARRIER)];
   };
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
-  return f.kindChain(
+  /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
+  const proxyOfConstructor: Arm = (r) => f.abort(instr, "a class heritage that is a proxy of a constructor", r);
+  const ofProxy = whereBaseConstructs(b, instr, heritage, proxyOfConstructor, notConstructor);
+  const evaluated = (kind: CarrierKind): Arm => {
+    switch (kind) {
+      case "null":
+        return linked(heritage);
+      case "function":
+        return whereConstructor(f, instr, heritage, isConstructor, notConstructor);
+      case "proxy":
+        return ofProxy;
+      default:
+        return notConstructor;
+    }
+  };
+  return b.answeringProxies.kindChain(
     instr,
     heritage,
     instr.result!,
-    (kind, r) =>
-      kind === "null"
-        ? linked(heritage)(r)
-        : kind === "function"
-          ? whereConstructor(f, instr, heritage, isConstructor, notConstructor)(r)
-          : notConstructor(r),
+    (kind, r) => evaluated(kind)(r),
     f.kinds.kindsOf(heritage),
     CARRIER,
   );
 }
 
+/** The new object of a `super(…)` whose parent is a built-in the program names as a heritage; any other is the abort. */
+function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
+  const f = b.functionOperations;
+  const unnamed = "super() of a realm built-in constructor no class names as its heritage";
+  const otherwise: Arm = (r) => f.abort(operands.instr, unnamed, r);
+  return builtinMethodChain(f, builtinSuperTests(b, operands), otherwise, CARRIER);
+}
+
 /**
- * `__ir_super_construct(parent, receiver, arguments)`: Construct(parent, arguments, new.target) of a derived
- * constructor's `super(…)`, whose new object is `receiver`, the one its own [[Construct]] made from new.target's
- * `prototype` (OrdinaryCreateFromConstructor reads only that, and a class's `prototype` is fixed). A source parent's
- * body runs with `receiver` as `this` (after the record its class trampoline takes), and an object result replaces it;
- * `Object` answers `receiver` itself; any other built-in parent is the run-time abort. A parent that is no function
- * (a class that `extends null`) is a TypeError.
+ * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
+ * writes it once, as a shared function (`objects/shared-functions.ts`). Two conditions keep it in place: no class names a
+ * built-in as its heritage, which leaves no such construction to share; or the program reads a `Symbol` that is not the
+ * realm's (`namesUnheldSymbol`), where a construction that converts refuses, and has to refuse at its site.
+ */
+function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
+  if (b.program.objects.builtinHeritages === undefined || !sharesConverting(b.program))
+    return builtinSuper(b, operands);
+  const { instr, parent, prototype, list } = operands;
+  return (r) => [sharedConversionCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
+}
+
+/** The body of the shared function a call of `SUPER_BUILTIN_HELPER` stands for. */
+export function superBuiltinFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
+  const [parent, prototype, list] = call.args as readonly [IrValueId, IrValueId, IrValueId];
+  return builtinSuper(b, { instr: call, parent, prototype, list })(call.result!);
+}
+
+/**
+ * `__ir_super_construct(parent, receiver, newTarget, arguments)`: Construct(parent, arguments, newTarget) of a derived
+ * constructor's `super(…)`. `receiver` is the object its own [[Construct]] made from newTarget's `prototype`, and no
+ * program code sees it: (#8471) each `super(…)` makes a new object with its [[Prototype]]. (#8470) A bound parent's
+ * construction is its target's, which also takes the place of a newTarget that is the bound parent (§10.4.1.2). A
+ * source parent's is `new`'s (`ordinaryConstruct`); a built-in the program names as a heritage makes its object
+ * (`dynamic-builtin-super.ts`), and any other built-in parent is the run-time abort. A parent that is no function (a
+ * class that `extends null`) is a TypeError.
  */
 export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const f = b.functionOperations;
-  const [parent, receiver, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId];
+  const [parent, receiver, newTarget, list] = instr.args as readonly [IrValueId, IrValueId, IrValueId, IrValueId];
   f.kinds.learn(instr.result!, f.objects);
-  const source: Arm = (r) => {
-    const answer = f.fresh();
-    const isObject = f.holds(instr, answer, f.objects);
+  const own = f.fresh();
+  f.kinds.learn(own, ["object"]);
+  const construct = (fn: IrValueId, args: IrValueId, target: IrValueId, prototype: IrValueId): Arm => {
+    const invoke = (callee: IrValueId, object: IrValueId, answer: IrValueId) =>
+      callWithList(callee, object)(args)(answer);
+    const source = ordinaryConstruct(f, instr, fn, invoke, target, (r) => [carried(prototype, r)]);
+    return whereSourceClosure(f, fn, source, superOfBuiltin(b, { instr, parent: fn, prototype, list: args }));
+  };
+  const constructed: Arm = (r) => {
+    if (!bindsFunctions(b.program)) return construct(parent, list, newTarget, own)(r);
+    const walk = unwrapConstructor(f, instr, parent, { list, newTarget });
+    const args = walk.args!;
+    const [same, prototype] = [f.fresh(), f.fresh()];
     return [
-      closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [parent], null),
-      closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [parent, receiver, list], answer),
-      ...isObject.instrs,
+      ...walk.instrs,
+      f.intrinsic(instr, "js.value.strict_eq", [args.newTarget, newTarget], same),
       f.branch(
-        isObject.cond,
-        (s) => [carried(answer, s)],
-        (s) => [carried(receiver, s)],
-        r,
+        same,
+        (s) => [carried(own, s)],
+        (s) => getPrototype(f, args.newTarget, s),
+        prototype,
         CARRIER,
       ),
+      ...construct(walk.target, args.list, args.newTarget, prototype)(r),
     ];
   };
-  const builtin = builtinMethodChain(
-    f,
-    [() => identityTest(f, instr, OBJECT_ID, parent, (s) => [carried(receiver, s)])],
-    (s) => f.abort(instr, "super() of a realm built-in constructor other than Object", s),
-    CARRIER,
-  );
   const notConstructor = throwing(f, "Super constructor is not a constructor", undefinedInto(f, instr));
-  return whereFunction(f, instr, parent, whereSourceClosure(f, parent, source, builtin), notConstructor)(instr.result!);
+  return [
+    realmCall("js.object.get-prototype-of", [receiver], own),
+    ...whereFunction(f, instr, parent, constructed, notConstructor)(instr.result!),
+  ];
 }
 
 /**

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { clampToLength, counterLoopInstrs, i32Const, localGet, localSet, localTee } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import {
   NATIVE_STR_FIELD_DATA,
   NATIVE_STR_FIELD_LEN,
   NATIVE_STR_FIELD_OFF,
-  nativeStrField,
+  flatStringField,
   type NativeStringLayout,
 } from "./string-layouts.js";
 
@@ -21,7 +22,7 @@ export function buildStringAffixDefinition(
   layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx" | "anyStrTypeIdx">,
   flattenHandle: number,
   affix: StringAffix,
-): { locals: LocalDef[]; body: Instr[] } {
+): NeutralFunction {
   const { nativeStrTypeIdx: flat, nativeStrDataTypeIdx: dataType } = layout;
   const data: ValType = { kind: "ref", typeIdx: dataType };
   const params = flatStringParams(
@@ -45,16 +46,16 @@ export function buildStringAffixDefinition(
   );
   const [source, search] = params.sources;
   const { position, length, searchLength, start, i, sourceData, searchData, sourceOff, searchOff } = params.slots;
-  const field = (string: number, fieldIdx: number): Instr[] => nativeStrField(string, flat, fieldIdx);
-  const unit = (array: number, offset: number): Instr[] => [
+  const field = (string: number, fieldIdx: number): NeutralInstr[] => flatStringField(string, flat, fieldIdx);
+  const unit = (array: number, offset: number): NeutralInstr[] => [
     localGet(array),
     localGet(offset),
     localGet(i),
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: dataType },
+    { op: "sequence.get_unsigned", type: dataType },
   ];
-  const answer = (value: number): Instr[] => [i32Const(value), { op: "return" }];
-  const body: Instr[] = [
+  const answer = (value: number): NeutralInstr[] => [i32Const(value), { op: "return" }];
+  const body: NeutralInstr[] = [
     ...field(source!, NATIVE_STR_FIELD_LEN),
     localSet(length),
     ...field(search!, NATIVE_STR_FIELD_LEN),

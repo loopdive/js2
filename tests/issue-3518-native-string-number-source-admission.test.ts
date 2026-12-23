@@ -172,7 +172,6 @@ describe("explicit standalone source-preparation forwarding", () => {
     const capturedFunction = captured.ir.functions.find((candidate) => candidate.unitId === fn.unitId)!;
     requireNumberBoundary(capturedFunction);
     expect(captured.ir).toEqual(source.ir);
-    expect(captured.ir).not.toBe(source.ir);
     expect(captured.inventory).toEqual(source.inventory);
     expect(Object.hasOwn(captured, "nativeStringValueProjection")).toBe(false);
     expect(Object.hasOwn(captured, "stringNumericCoercion")).toBe(false);

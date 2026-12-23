@@ -72,7 +72,7 @@ import {
   type NativeNumberFormatPhysicalPlan,
 } from "../../backend/wasmgc/program/native-number-format.js";
 import { nativeStringTypeKeys } from "../../backend/wasmgc/resources/native-string-literals.js";
-import { collectNativeStringValueDemands } from "../program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { numberFormatRadixSupportDeclarations, numberFormatSetupAssociations } from "../program/formatter-support.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import type { IrFunction, IrType, IrInstrIntrinsic } from "../nodes.js";
@@ -81,6 +81,7 @@ import {
   freezePreparedIrValue,
   locatedFailure,
   PreparedIrProgramInvariantError,
+  type IntrinsicGap,
   type PreparedIrAbiEntry,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
@@ -251,15 +252,7 @@ export function planNativeVectorResources(
       "native vector resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native vector resources: missing entry-source anchor",
-    );
-  }
   return deriveNativeVectorResourcePlan({
-    anchor: entry.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -545,13 +538,8 @@ function nativeStringSetup(
   projection: PreparedIrProgramRuntimeProjection,
   input: NativeStringValueReservationInput,
 ): PhysicalNativeStringSetup {
-  if (
-    options.backend !== "wasmgc" ||
-    options.target !== "standalone" ||
-    input.demands.program !== program ||
-    input.demands.projection !== projection
-  )
-    nativeInvalid("native input does not belong to the selected standalone program/projection");
+  if (!ownsNativeStrings(options) || input.demands.program !== program || input.demands.projection !== projection)
+    nativeInvalid("native input does not belong to the selected program/projection");
   assertNativeStringValuePlanIssued(input, options);
   if (input.plan.mode !== "literals") {
     if (!input.valueRequirements) nativeInvalid("missing exact issued native value plan");
@@ -1178,6 +1166,16 @@ function missingIntrinsicMaterialization(
 }
 
 /**
+ * (#8381) What a program with strings in linear memory cannot have yet: the lowering has no arm for a second string
+ * storage or an exception, and an import would have to exchange strings with a host.
+ */
+function addLinearStringGaps(options: PreparedIrBackendOptions, imports: number, exceptionTag: boolean, gaps: Gaps) {
+  if (options.utf8Storage) gaps.add("linear memory strings have no UTF-8 storage");
+  if (imports > 0) gaps.add(`linear memory strings with ${imports} import(s) are not materializable`);
+  if (exceptionTag) gaps.add("linear memory strings with an exception tag are not materializable");
+}
+
+/**
  * Derive the physical setup for one projection, or the first located gap.
  * Only scalar carriers, unit/import callables, source/import globals, export
  * aliases onto functions or globals, wasm-start / deferred-export startup and
@@ -1312,9 +1310,8 @@ export function planPhysicalSetup(
         });
         continue;
       }
-      if (vectors.helper?.bindingId === plan.id && vectors.helper.referenceKey === irCallableBindingKey(binding)) {
-        continue;
-      }
+      const vectorKey = irCallableBindingKey(binding);
+      if (vectors.helpers.some((helper) => helper.bindingId === plan.id && helper.referenceKey === vectorKey)) continue;
       gaps.add(`${binding.kind} callable ${contract.ref.name} needs runtime function materialization`);
       continue;
     }
@@ -1352,6 +1349,8 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
+  if (options.exceptionKindExport)
+    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
@@ -1360,7 +1359,7 @@ export function planPhysicalSetup(
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
-    ...(vectors.helper ? [vectors.helper.referenceKey] : []),
+    ...vectors.helpers.map((helper) => helper.referenceKey),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
     ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
@@ -1369,6 +1368,7 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
+  const intrinsicGaps: IntrinsicGap[] = [];
   let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
@@ -1396,10 +1396,9 @@ export function planPhysicalSetup(
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
-          gaps.add(
-            `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
-            diagnosticUnit,
-          );
+          const detail = `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`;
+          gaps.add(detail, diagnosticUnit);
+          intrinsicGaps.push({ unitId: fn.unitId, intrinsic: instruction.id, detail });
         }
       } else if (instruction.kind === "throw" || instruction.kind === "try") {
         exceptionRequired = true;
@@ -1408,10 +1407,19 @@ export function planPhysicalSetup(
   }
 
   const startup = planPhysicalStartup(program, bodies, exportNames, gaps);
+  const exceptionTag: PhysicalExceptionTag = {
+    required: exceptionRequired || options.sharedExceptionTag,
+    shared: options.sharedExceptionTag,
+  };
 
-  // 5. Linear physical needs beyond scalar bodies.
-  if (options.backend === "linear" && program.allocations.size > 0) {
-    gaps.add(`linear memory plan for ${program.allocations.size} allocation site(s) is not materializable`);
+  // 5. Linear physical needs beyond scalar and string bodies.
+  if (options.backend === "linear") {
+    const sites = program.allocations.entries.filter(
+      (row) => row.state === "live" && row.site.kind !== "string",
+    ).length;
+    if (sites > 0) gaps.add(`linear memory plan for ${sites} allocation site(s) is not materializable`);
+    if (nativeStrings)
+      addLinearStringGaps(options, importedFunctions.length + importedGlobals.length, exceptionTag.required, gaps);
   }
 
   // Preserve the existing first refusal while making missing inventory evidence
@@ -1437,13 +1445,13 @@ export function planPhysicalSetup(
         gaps.rows.length === 1 ? "" : "s"
       }): ${gaps.rows.map((row) => row.detail).join("; ")}`,
     };
-    return locatedFailure(program, unitId, failure);
+    return Object.freeze({ ...locatedFailure(program, unitId, failure), intrinsicGaps });
   }
 
   const plan: PhysicalSetupPlan = {
     backend: options.backend,
     target: options.target,
-    exceptionTag: { required: exceptionRequired || options.sharedExceptionTag, shared: options.sharedExceptionTag },
+    exceptionTag,
     vectors,
     f64Leaves,
     ...(sourceClosures ? { sourceClosures: sourceClosureDescription(sourceClosures) } : {}),

@@ -16,6 +16,7 @@ import {
   fillNativeStringFlattenResources,
   requireCompletedNativeStringFlatten,
 } from "../src/backend/wasmgc/resources/native-string-flatten.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { buildStringUtf8ToFlatDefinition } from "../src/runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
@@ -74,7 +75,8 @@ function buildIssuedModule() {
   const utf8Type = module.types[layout.utf8StrTypeIdx]!;
   if (utf8Type.kind !== "struct") throw Error("issued UTF-8 layout is not a struct");
   expect(utf8Type.fields.map((field) => field.name)).toEqual(["len", "byteLen", "off", "data"]);
-  const definition = buildStringUtf8ToFlatDefinition(layout);
+  const { locals, body } = buildStringUtf8ToFlatDefinition(layout);
+  const definition = { locals, body: neutralToGc(body) };
   expect(pack.utf8Decoder.object.locals).toEqual(definition.locals);
   expect(pack.utf8Decoder.object.body).toEqual(definition.body);
   expect(definition.locals).toHaveLength(8);

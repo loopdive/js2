@@ -90,3 +90,9 @@ classifying it after the fact. That is a workflow-level change with its own
 validation needs, so it is intentionally left out here — this change makes the
 failure *legible and non-parking*, which is the part that was costing manual
 investigations.
+
+## 2026-12-22 follow-up
+
+A cancelled queue run can contain a failed compiler check. Inspect individual
+steps and only park a current PR head tested against a landed base. Run the
+compiler inventory and import-cycle checks in the required PR gate as well.

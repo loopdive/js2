@@ -19,7 +19,15 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callWithList, closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
+import {
+  argumentOf,
+  callbackCall,
+  callWithList,
+  closureCall,
+  realmCall,
+  typeErrorThen,
+  vectorOf,
+} from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -27,6 +35,7 @@ import {
   article,
   holdsFamily,
   isOrdinaryObject,
+  readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -35,6 +44,7 @@ import {
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
+  HAS_INSTANCE_ID,
   OBJECT_PROTOTYPE_ID,
   holdsGeneratorFunction,
   isCatalogConstructor,
@@ -48,7 +58,8 @@ import {
 } from "./dynamic-builtin-methods.js";
 
 import { toObjectOf } from "./dynamic-object-constructors.js";
-import { unlessSymbolProtocol } from "./dynamic-symbol.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
+import { getMethod } from "./dynamic-symbol.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 /** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
@@ -133,26 +144,20 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
 }
 
 /**
- * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands): IsConstructor(C), else a TypeError; then [[Construct]]
- * (§10.2.2): OrdinaryCreateFromConstructor reads C's `prototype` once and links the new object to it if it is an
- * ordinary object (`isOrdinaryObject`; another object kind is the run-time abort) or else to the realm's
- * Object.prototype; the body runs with the new object as `this` (the dispatcher); an object result (`IS_OBJECT`)
- * replaces the new object.
+ * `new C(…args)` (§13.3.5.1.1 EvaluateNew, after its operands), and (#8098) Construct(C, args) (§7.3.15):
+ * IsConstructor(C), else a TypeError; then [[Construct]] (§10.2.2): OrdinaryCreateFromConstructor reads C's
+ * `prototype` once and links the new object to it if it is an ordinary object (`isOrdinaryObject`; another object kind
+ * is the run-time abort) or else to the realm's Object.prototype; the body runs with the new object as `this` (the
+ * dispatcher); an object result (`IS_OBJECT`) replaces the new object.
  *
  * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
- * recorded (`js.closure.publish-construct`): the callee's entry takes the record as its new.target, and a class's
+ * recorded (`js.closure.publish-construct`): the callee's entry takes the saved newTarget, and a class's
  * [[Call]] without one throws (`function-declaration-values.ts`).
  *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
  * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
-export function dynamicConstruct(b: Builders, instr: Construct, prototypeMethod?: string): IrInstr[] {
-  b.kinds.learn(instr.result!, b.objects);
-  return constructValue(b, instr, instr.callee, instr.args, prototypeMethod)(instr.result!);
-}
-
-/** (#8098) Construct(`callee`, `args`) (§7.3.15) behind IsConstructor's TypeError: `new`'s steps after operands. */
 export function constructValue(
   b: Builders,
   instr: IrInstr,
@@ -172,7 +177,7 @@ export function constructValue(
 export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
   const chain: Arm = (r) => {
     const walk = bindsFunctions(b.program) ? unwrapConstructor(b, instr, value) : undefined;
-    return [...(walk?.instrs ?? []), ...constructorBit(b, walk?.target ?? value, then, otherwise)(r)];
+    return [...(walk?.instrs ?? []), ...constructorBit(b, instr, walk?.target ?? value, then, otherwise)(r)];
   };
   return whereFunction(b, instr, value, chain, otherwise);
 };
@@ -239,7 +244,13 @@ export const whereFunction =
  * has that layout too.
  */
 export const whereSourceClosure =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
+  (
+    b: Pick<Builders, "fresh" | "branch">,
+    value: IrValueId,
+    then: Arm,
+    otherwise: Arm,
+    resultType: IrType = CARRIER,
+  ): Arm =>
   (r) => {
     const layout = b.fresh();
     return [
@@ -282,7 +293,7 @@ export function ordinaryConstruct(
         CARRIER,
         b.admitted,
       ),
-      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
+      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee, newTarget], null)] : []),
       ...invoke(callee, object, answer),
       ...isObject.instrs,
       b.branch(
@@ -334,7 +345,7 @@ function constructChain(
       };
     });
   }
-  const source = constructorBit(b, callee, construct, nonConstructor);
+  const source = constructorBit(b, instr, callee, construct, nonConstructor);
   return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
 }
 
@@ -342,19 +353,31 @@ function constructChain(
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
   bindsFunctions(b.program) ? [() => boundFunctionTest(b, value, bound)] : [];
 
-/** `then` where the function object `value` carries the realm's IsConstructor bit, else `otherwise`. */
+/**
+ * `then` where `value`, a function object or what a bound one ends at, carries the realm's IsConstructor bit, else
+ * `otherwise`. (#8602) A bound function may end at a proxy, whose [[Construct]] is not written through it.
+ */
 const constructorBit =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     const test = b.fresh();
-    return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
+    const bit: Arm = (s) => [
+      realmCall("js.object.is-constructor", [value], test),
+      b.branch(test, then, otherwise, s, CARRIER),
+    ];
+    if (!bindsFunctions(b.program) || !b.admitted.includes("proxy")) return bit(r);
+    const isProxy = b.fresh();
+    return [
+      realmCall("js.object.is-proxy", [value], isProxy),
+      b.branch(isProxy, (s) => b.abort(instr, "[[Construct]] of a bound proxy", s), bit, r, CARRIER),
+    ];
   };
 
 /**
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * Keep the existing refusal for built-in targets and distinct observable newTarget values.
+ * Keep the existing refusal for built-in targets.
  */
 export function reflectConstruct(
   b: Builders,
@@ -373,15 +396,22 @@ export function reflectConstruct(
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
 
-/** Apply bound arguments only after validating both constructors and reading the argument list. */
-function constructList(
+/**
+ * [[Construct]] of `target` with the arguments `list`, after the checks of both constructors. For a bound function its
+ * target runs, the bound arguments first, and is the new.target where the bound function was (§10.4.1.2).
+ * `readPrototype` replaces the Get of `prototype` for a new.target that may be a proxy.
+ */
+export function constructList(
   b: Builders,
   instr: IrInstr,
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
   reason: string,
-  nonConstructor?: Arm,
+  {
+    nonConstructor,
+    readPrototype,
+  }: { readonly nonConstructor?: Arm; readonly readPrototype?: (newTarget: IrValueId) => Arm } = {},
 ): Arm {
   return (r) => {
     const walk = bindsFunctions(b.program) ? unwrapConstructor(b, instr, target, { list, newTarget }) : undefined;
@@ -394,25 +424,10 @@ function constructList(
       fn,
       (callee, object, answer) => callWithList(callee, object)(args)(answer),
       nt,
+      readPrototype?.(nt),
     );
-    const checked: Arm =
-      !b.program.observesNewTarget || nt === fn
-        ? construct
-        : (s) => {
-            const same = b.fresh();
-            return [
-              b.intrinsic(instr, "js.value.strict_eq", [nt, fn], same),
-              b.branch(
-                same,
-                construct,
-                (t) => b.abort(instr, "Reflect.construct with a newTarget other than the target", t),
-                s,
-                CARRIER,
-              ),
-            ];
-          };
-    const invoke = whereSourceClosure(b, fn, checked, (s) => b.abort(instr, reason, s));
-    const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
+    const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
+    const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
 }
@@ -428,7 +443,7 @@ function boundConstruct(
     const site = b.fresh();
     return [
       ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", nonConstructor)(r),
+      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", { nonConstructor })(r),
     ];
   };
 }
@@ -439,32 +454,137 @@ function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId):
 }
 
 /**
- * `v instanceof C` (§13.10.2 InstanceofOperator). `@@hasInstance` is reachable only by naming `Symbol`: (#7934) where
- * the realm holds `Symbol`, an object C with such a method ends at the run-time abort (`unlessSymbolProtocol`;
- * Function.prototype's own is OrdinaryHasInstance, which the realm leaves out), and any other naming of `Symbol`
- * refuses by name. Then IsCallable(C), else a TypeError; then OrdinaryHasInstance (§7.3.21): a non-object `v` is not an
- * instance (before `prototype` is read); C's `prototype` must be an object, else a TypeError; and an ordinary
+ * `v instanceof C` (§13.10.2 InstanceofOperator). `@@hasInstance` is reachable only by naming `Symbol`, which refuses
+ * by name unless the realm holds `Symbol` (#7934).
+ */
+export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
+  if (b.program.objects.namesSymbol && !b.admitted.includes("symbol"))
+    gap("instanceof in a program that names 'Symbol'");
+  return instanceofOperator(b, instr, instr.value, instr.target, true)(instr.result!);
+}
+
+const unread = (r: IrValueId) => booleanConst(false, r);
+const notInstance: Arm = (r) => [unread(r)];
+
+/**
+ * InstanceofOperator(`value`, `target`) as a boolean arm. Where the realm holds `Symbol`, a non-object `target` is a
+ * TypeError and (#8589) GetMethod(`target`, @@hasInstance) decides: a method other than the realm's own is called, its
+ * answer converted by ToBoolean; else OrdinaryHasInstance, whose non-callable `target` is a TypeError only where there
+ * is no method (the realm's own, §20.2.3.6, answers false).
+ */
+function instanceofOperator(
+  b: Builders,
+  instr: IrInstr,
+  value: IrValueId,
+  target: IrValueId,
+  unwrapsBound: boolean,
+): Arm {
+  const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
+  if (!b.admitted.includes("symbol")) return hasInstanceSteps(b, instr, value, target, notCallable, unwrapsBound);
+  const called =
+    (method: IrValueId): Arm =>
+    (r) => {
+      const answer = b.fresh();
+      return [
+        ...callbackCall(b, instr, "instanceof", method, target, [value], answer),
+        b.intrinsic(instr, "js.value.to_boolean", [answer], r),
+      ];
+    };
+  const byMethod: Arm = (r) => {
+    const [method, absent] = [b.fresh(), b.fresh()];
+    const absentNotCallable: Arm = (s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)];
+    const ordinary = ordinaryHasInstanceTest(b, instr, method, absent);
+    return [
+      ...getMethod(b, instr, target, "hasInstance", method, absent),
+      ...ordinary.instrs,
+      b.branch(
+        ordinary.cond,
+        hasInstanceSteps(b, instr, value, target, absentNotCallable, unwrapsBound),
+        called(method),
+        r,
+        BOOLEAN,
+      ),
+    ];
+  };
+  return (r) => {
+    const object = b.holds(instr, target, b.objects);
+    return [
+      ...object.instrs,
+      b.branch(
+        object.cond,
+        byMethod,
+        throwing(b, "Right-hand side of 'instanceof' is not an object", unread),
+        r,
+        BOOLEAN,
+      ),
+    ];
+  };
+}
+
+/**
+ * Whether InstanceofOperator takes OrdinaryHasInstance: `method` is `absent` or the realm's own. (#8589) The realm holds
+ * its own where the source reads `Symbol.hasInstance`, and (#8541) may hold it in a program with proxies, whose shared
+ * [[Get]] reads any key; elsewhere only a complete Function.prototype row (an own-key list's) does, and a call of
+ * it is the run-time abort of a built-in the realm cannot call.
+ */
+function ordinaryHasInstanceTest(
+  b: Builders,
+  instr: IrInstr,
+  method: IrValueId,
+  absent: IrValueId,
+): { readonly instrs: readonly IrInstr[]; readonly cond: IrValueId } {
+  if (!readsSymbolKey(b.program.objects, "hasInstance") && !b.admitted.includes("proxy"))
+    return { instrs: [], cond: absent };
+  const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
+  const cond = b.fresh();
+  return {
+    instrs: [
+      ...realms.instrs,
+      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: cond, resultType: BOOLEAN },
+    ],
+    cond,
+  };
+}
+
+/** (#8589) §7.3.21 OrdinaryHasInstance(`target`, `value`) as a boolean arm, `notCallable` where `target` is not callable. */
+export const ordinaryHasInstance = (
+  b: Builders,
+  instr: IrInstr,
+  value: IrValueId,
+  target: IrValueId,
+  notCallable: Arm,
+): Arm => hasInstanceSteps(b, instr, value, target, notCallable, true);
+
+/**
+ * OrdinaryHasInstance's steps: `notCallable` where `target` is not callable ((#8602) a proxy of a function is);
+ * (#8589) a bound function's InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound
+ * is the run-time abort, which ends the program before the arm's own unread answer); a non-object `value` is not an
+ * instance (before `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and an ordinary
  * object's chain is walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in
  * prototypes alone, which no Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no
  * `prototype` is on it, but (G1) %Error% (`functionChainAnswer`).
  */
-export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
-  const symbols = b.admitted.includes("symbol");
-  if (b.program.objects.namesSymbol && !symbols) gap("instanceof in a program that names 'Symbol'");
-  const { value, target } = instr;
-  const result = instr.result!;
-  const unread = (r: IrValueId) => booleanConst(false, r);
-  const hasInstance = (r: IrValueId): IrInstr[] => {
+function hasInstanceSteps(
+  b: Builders,
+  instr: IrInstr,
+  value: IrValueId,
+  target: IrValueId,
+  notCallable: Arm,
+  unwrapsBound: boolean,
+): Arm {
+  const instance = (r: IrValueId): IrInstr[] => {
     const valueObjects = b.kinds.kindsOf(value).filter((kind) => IS_OBJECT[kind]);
     const prototype = b.fresh();
+    const read = getNamedOf(b, target, "prototype", prototype);
     const objectValue = b.holds(instr, value, b.objects);
     const prototypeObject = b.holds(instr, prototype, b.objects);
     const walk = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
       isOrdinaryObject(kind)
         ? [realmCall("js.object.inherits", [value, prototype], s)]
-        : functionChainAnswer(b, instr, b.program, value, prototype, (t) => [unread(t)], s, BOOLEAN);
+        : functionChainAnswer(b, instr, b.program, value, prototype, notInstance, s, BOOLEAN);
     const ordinary = (s: IrValueId): IrInstr[] => [
-      ...getPrototype(b, target, prototype),
+      ...read.instrs,
+      read.get,
       ...prototypeObject.instrs,
       b.branch(
         prototypeObject.cond,
@@ -474,39 +594,23 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
         BOOLEAN,
       ),
     ];
-    return [...objectValue.instrs, b.branch(objectValue.cond, ordinary, (s) => [unread(s)], r, BOOLEAN)];
+    return [...objectValue.instrs, b.branch(objectValue.cond, ordinary, notInstance, r, BOOLEAN)];
   };
-  // (#7560) A bound function's [[HasInstance]] is its target's (§7.3.21 step 2), which this walk does not follow: the
-  // run-time abort, which ends the program before the arm's own (unread) answer.
-  const bound = bindsFunctions(b.program)
-    ? [
-        () =>
-          boundFunctionTest(b, target, () => (r) => [
-            ...b.abort(instr, "instanceof a bound function", b.fresh()),
-            unread(r),
-          ]),
-      ]
-    : [];
-  const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
-  const withoutMethod: Arm = (r) => {
-    const callable = b.holds(instr, target, ["function"]);
+  const boundTarget = (record: IrValueId): Arm =>
+    unwrapsBound
+      ? (r) => {
+          const next = argumentOf(b, record, 0);
+          return [...next.instrs, ...instanceofOperator(b, instr, value, next.value, false)(r)];
+        }
+      : (r) => [...b.abort(instr, "instanceof a function bound twice", b.fresh()), unread(r)];
+  const bound = bindsFunctions(b.program) ? [() => boundFunctionTest(b, target, boundTarget)] : [];
+  return (r) => {
+    const callable = b.callable(instr, target);
     return [
       ...callable.instrs,
-      b.branch(callable.cond, builtinMethodChain(b, bound, hasInstance, BOOLEAN), notCallable, r, BOOLEAN),
+      b.branch(callable.cond, builtinMethodChain(b, bound, instance, BOOLEAN), notCallable, r, BOOLEAN),
     ];
   };
-  if (!symbols) return withoutMethod(result);
-  const object = b.holds(instr, target, b.objects);
-  return [
-    ...object.instrs,
-    b.branch(
-      object.cond,
-      (r) => unlessSymbolProtocol(b, instr, target, "hasInstance", withoutMethod, r, BOOLEAN, (s) => [unread(s)]),
-      throwing(b, "Right-hand side of 'instanceof' is not an object", unread),
-      result,
-      BOOLEAN,
-    ),
-  ];
 }
 
 /** (#7486) The reason of the walk's run-time abort. */

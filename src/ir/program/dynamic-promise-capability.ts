@@ -10,13 +10,12 @@
  * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
  * constructor other than %Promise% is.
  */
-import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmConstructorId } from "./builtin-prototype-keys.js";
+import { REGEXP_ID, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructOr } from "./dynamic-function-operations.js";
-import { primitiveBase } from "./dynamic-member-reads.js";
+import { primitiveRead } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
 import {
@@ -24,13 +23,14 @@ import {
   argumentOf,
   callbackCall,
   getNamed,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   vectorOf,
 } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { readSpecies } from "./dynamic-symbol.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -64,7 +64,7 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
   const [absent, record, executor, promise] = Array.from({ length: 4 }, b.fresh);
   const [resolve, reject] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const callable = (fn: IrValueId, then: Arm): Arm => {
-    const test = b.holds(instr, fn, ["function"]);
+    const test = b.callable(instr, fn);
     return (r) => [
       ...test.instrs,
       b.branch(
@@ -142,18 +142,9 @@ export function capabilityExecutor(
 }
 
 /**
- * Whether no primitive's `then` can be set in this program: it obtains no realm object a primitive reads through
- * (`primitiveBase`), and pristine Object.prototype and wrapper prototypes own no `then`.
- */
-const primitivesLackThen = (b: ObjectStaticBuilders): boolean =>
-  Object.entries(MEMBER_ACCESS_ARM).every(
-    ([kind, arm]) => arm !== "primitive" || primitiveBase(b.memberAccess, kind as CarrierKind) === undefined,
-  );
-
-/**
- * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV's ToObject throws for `undefined` and
- * `null`; another primitive's `then` is `undefined`, Call's TypeError, where the program cannot set one
- * ({@link primitivesLackThen}), else the run-time abort.
+ * Invoke(`receiver`, "then", `args`) (§7.3.20) into `result`, for `method`. GetV reads a primitive's `then` off the realm
+ * object it reads through ({@link primitiveRead}) and throws for `undefined` and `null`; Call throws for a `then` that is
+ * no function.
  */
 export function invokeThen(
   b: ObjectStaticBuilders,
@@ -164,18 +155,25 @@ export function invokeThen(
   result: IrValueId,
 ): IrInstr[] {
   const then = b.fresh();
-  const read = getNamed(b, receiver, "then", then);
+  const { key, instrs } = namedKey(b, "then");
   const object = holdsObject(b, instr, receiver);
-  const nullish = b.holds(instr, receiver, ["undefined", "null"]);
-  const invoke: Arm = (r) => [...read.instrs, read.get, ...callbackCall(b, instr, method, then, receiver, args, r)];
-  const primitiveThen: Arm = primitivesLackThen(b)
-    ? (s) => typeErrorAnswer(b, instr, `${method}: the value's then is not a function`, s)
-    : (s) => b.abort(instr, `${method} on a primitive`, s);
-  const primitive: Arm = (r) => [
-    ...nullish.instrs,
-    b.branch(nullish.cond, (s) => typeErrorAnswer(b, instr, TO_OBJECT, s), primitiveThen, r, CARRIER),
+  const primitive = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    MEMBER_ACCESS_ARM[kind] === "type-error"
+      ? typeErrorAnswer(b, instr, TO_OBJECT, r)
+      : primitiveRead(b.memberAccess, instr, { recv: receiver, key, kind, name: "then" }, r);
+  const primitives = b.admitted.filter((kind) => !IS_OBJECT[kind]);
+  return [
+    ...instrs,
+    ...object.instrs,
+    b.branch(
+      object.cond,
+      (r) => [realmCall("js.object.get", [receiver, key, receiver], r)],
+      (r) => b.kindChain(instr, receiver, r, primitive, primitives, CARRIER),
+      then,
+      CARRIER,
+    ),
+    ...callbackCall(b, instr, method, then, receiver, args, result),
   ];
-  return [...object.instrs, b.branch(object.cond, invoke, primitive, result, CARRIER)];
 }
 
 /** The capability's `field` function called with `argument` for its effects (`Call(capability.[[field]], undefined, «argument»)`). */
@@ -207,18 +205,11 @@ export function speciesConstructor(
   result: IrValueId,
   defaultId: string = PROMISE_ID,
 ): IrInstr[] {
-  const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
+  const ctor = b.fresh();
   const read = getNamed(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
-    const test = b.holds(instr, value, kinds);
-    return (r) => [...test.instrs, b.branch(test.cond, intrinsic, otherwise, r, CARRIER)];
-  };
-  const fromSpecies: Arm = (r) => [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    ...unset(species, ["undefined", "null"], (s) => [carried(species, s)])(r),
-  ];
+  const fromSpecies = readSpecies(b, instr, ctor, intrinsic, (species) => (r) => [carried(species, r)]);
+  const absent = b.holds(instr, ctor, ["undefined"]);
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [
     ...object.instrs,
@@ -245,5 +236,5 @@ export function speciesConstructor(
       CARRIER,
     ),
   ];
-  return [...read.instrs, read.get, ...unset(ctor, ["undefined"], defined)(result)];
+  return [...read.instrs, read.get, ...absent.instrs, b.branch(absent.cond, intrinsic, defined, result, CARRIER)];
 }

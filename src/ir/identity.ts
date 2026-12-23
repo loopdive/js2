@@ -28,7 +28,6 @@ import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import {
   createDerivedIrUnitId,
-  createIrBindingId,
   canonicalIrIdentityNumber as canonicalNumber,
   irIdentityComponent as identityComponent,
 } from "./identity-values.js";
@@ -47,8 +46,15 @@ import {
   moduleInitExportAssignment,
   MODULE_INIT_UNIT_NAME,
 } from "./modules/module-init.js";
-import { literalComputedInstanceMethodKey } from "./classes/class-method-names.js";
-import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
+import {
+  memberBaseName,
+  classMemberLegacyName,
+  functionDisplayName,
+  objectMemberDisplayName,
+} from "./classes/class-method-names.js";
+export { privateMemberMangledName } from "./classes/class-method-names.js";
+import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
   IrSourceKind,
@@ -161,10 +167,10 @@ export interface BuildIrUnitInventoryOptions {
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
-   * Every constructor and method of a class directly inside a unit is a terminal unit, whatever the class's shape:
-   * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
+   * (#8329) No member of a nested class is a terminal unit: the function-object lane's class value lowers each as a
+   * closure of the code that evaluates the class (`class-values.ts`).
    */
-  readonly nestedClassMemberUnits?: boolean;
+  readonly nestedClassMemberClosures?: boolean;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -311,7 +317,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
   }
   if (sourceFile.isDeclarationFile) return "library";
   if (isSyntheticFileName(sourceFile.fileName)) return "synthetic";
-  return "source";
+  return isLibrarySource(sourceFile) ? "realm-library" : "source";
 }
 
 function sourceKeys(
@@ -482,68 +488,15 @@ function hasStaticModifier(node: ts.Node): boolean {
   return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
 }
 
-/**
- * (#3522 W1-A) The single spelling for a `PrivateIdentifier`-named class member,
- * on every naming path: `#secret` → `__priv_secret`.
- *
- * This is deliberately NOT a new convention. `resolveClassMemberName`
- * (`src/codegen/class-bodies.ts`) and the AST field re-derivation in
- * `buildIrClassShapes` (`src/codegen/index.ts`) already mint exactly this
- * string, and the legacy `ctx.funcMap` key a selected member has to match is
- * built from it. The helper exists so the naming sites that must agree — the
- * display / legacy-match name (`memberBaseName` below), the Phase-1 predicate
- * (`select.ts::phase1MemberName`) and the method-descriptor loop in
- * `buildIrClassShapes` — cannot drift apart; a mismatch between any two of them
- * surfaces as a preparation invariant rather than a clean demote.
- *
- * It lives HERE rather than beside `phase1MemberName` purely for the module
- * graph: `select.ts` already imports `identity.js`, while the reverse edge
- * would close a cycle through `dom-capability` / `propagate` / `type-evidence`.
- *
- * Minting it also closes a pre-existing collision the 2026-09-03 class census
- * recorded: `memberBaseName` returned `<computed>` for EVERY private member, so
- * two private methods in one class shared one legacy match name and one entry
- * in the selection set. Inert while both were refused; a silently lost body the
- * moment either is admitted.
- */
-export function privateMemberMangledName(name: ts.PrivateIdentifier): string {
-  return "__priv_" + name.text.slice(1);
-}
-
-function memberBaseName(name: ts.PropertyName | undefined): string {
-  if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name))) return name.text;
-  if (name && ts.isPrivateIdentifier(name)) return privateMemberMangledName(name);
-  return "<computed>";
-}
-
-function classMemberLegacyName(className: string, member: ts.ClassElement): string | null {
-  if (ts.isConstructorDeclaration(member)) return `${className}_new`;
-  if (!ts.isMethodDeclaration(member) && !ts.isGetAccessorDeclaration(member) && !ts.isSetAccessorDeclaration(member)) {
-    return null;
-  }
-  const base = ts.isMethodDeclaration(member)
-    ? (literalComputedInstanceMethodKey(member) ?? memberBaseName(member.name))
-    : memberBaseName(member.name);
-  if (ts.isGetAccessorDeclaration(member)) return `${className}_get_${base}`;
-  if (ts.isSetAccessorDeclaration(member)) return `${className}_set_${base}`;
-  return `${className}_${base}`;
-}
-
-function functionDisplayName(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction): string {
-  if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) return node.name?.text ?? "<anonymous-function>";
-  const parent = node.parent;
-  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
-  if (ts.isPropertyAssignment(parent)) return memberBaseName(parent.name);
-  return "<arrow>";
-}
-
-function objectMemberDisplayName(
-  node: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
-): string {
-  const base = memberBaseName(node.name);
-  if (ts.isGetAccessorDeclaration(node)) return `get ${base}`;
-  if (ts.isSetAccessorDeclaration(node)) return `set ${base}`;
-  return base;
+/** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
+function classMemberUnitKind(
+  member: ts.ConstructorDeclaration | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
+): IrUnitKind {
+  const placement = hasStaticModifier(member) ? "static" : "instance";
+  if (ts.isConstructorDeclaration(member)) return placement === "static" ? "class-static-method" : "class-constructor";
+  if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
+  if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
+  return `class-${placement}-method`;
 }
 
 const compilerUnitRole = (origin: CompilerSourceOrigin): IrSyntheticUnitRole =>
@@ -775,7 +728,14 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isClassDeclaration(statement)) {
-        const result = this.processClass(statement, null, null, true, this.compilerOrigin(statement));
+        const result = this.processClass(
+          statement,
+          null,
+          null,
+          true,
+          this.compilerOrigin(statement),
+          modulePopulation.length > 0,
+        );
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
@@ -1024,21 +984,13 @@ class SourceInventoryBuilder {
     return record;
   }
 
-  private classMemberKind(
-    member: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
-  ): IrUnitKind {
-    const placement = hasStaticModifier(member) ? "static" : "instance";
-    if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
-    if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
-    return `class-${placement}-method`;
-  }
-
   private processClass(
     node: ts.ClassDeclaration | ts.ClassExpression,
     lexicalOwnerId: IrLexicalOwnerId | null,
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
     compilerOrigin?: CompilerSourceOrigin,
+    hasStartup = false,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1059,15 +1011,23 @@ class SourceInventoryBuilder {
     const liftMethods = liftClassMethods(
       node,
       directNestedClass,
-      inheritedTerminalOwnerId !== null,
-      this.options.nestedClassMemberUnits,
+      this.options.nestedClassMemberClosures,
       fieldCallInventoryCandidate,
     );
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
-      for (const expression of definitionExpressions) this.scanNode(expression, classRecord.id, terminalOwnerId);
+      for (const expression of definitionExpressions) {
+        if (
+          this.options.nestedClassMemberClosures &&
+          (hasStartup || terminalOwnerId !== null) &&
+          directFunctionKey(expression)
+        ) {
+          if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
+          else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
+        } else this.scanNode(expression, classRecord.id, terminalOwnerId);
+      }
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);
     else scanDefinitionExpressions(inheritedTerminalOwnerId);
@@ -1149,16 +1109,16 @@ class SourceInventoryBuilder {
       // ("no consistent exact class-implicit-constructor inventory owner").
       const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
       if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
-      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
+      const promoteNestedMember = promoteClassMember(
+        functionalMember,
+        directNestedClass && !this.options.nestedClassMemberClosures,
+        liftMethods,
+      );
 
       const unit =
         topLevelDeclaration || promoteNestedMember
           ? this.addTerminalUnit(
-              ts.isConstructorDeclaration(functionalMember)
-                ? staticCtorMethod
-                  ? "class-static-method"
-                  : "class-constructor"
-                : this.classMemberKind(functionalMember),
+              classMemberUnitKind(functionalMember),
               classRecord.id,
               member,
               promoteNestedMember
@@ -1172,11 +1132,7 @@ class SourceInventoryBuilder {
               promoteNestedMember ? (inheritedTerminalOwnerId ?? undefined) : undefined,
             )
           : this.addSupportUnit(
-              ts.isConstructorDeclaration(functionalMember)
-                ? staticCtorMethod
-                  ? "class-static-method"
-                  : "class-constructor"
-                : this.classMemberKind(functionalMember),
+              classMemberUnitKind(functionalMember),
               classRecord.id,
               inheritedTerminalOwnerId,
               member,

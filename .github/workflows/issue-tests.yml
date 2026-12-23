@@ -8,9 +8,9 @@
 # every PR — so the wiring is two-layered (decision recorded in
 # plan/issues/3008-issue-tests-not-in-required-ci.md):
 #
-#   1. THIS workflow: post-merge (push:main, burst-deduped) + 6-hourly cron +
-#      manual dispatch. Sharded single-fork run of the whole root suite,
-#      gated against a known-failures baseline stored in
+#   1. THIS workflow: 6-hourly cron + manual dispatch. (#8546) Not on push:
+#      ci.yml's `root-suite` runs the same files after merges.
+#      Sharded single-fork run of the whole root suite, gated against a known-failures baseline stored in
 #      loopdive/js2wasm-baselines (workflows cannot push to main — GH013).
 #      Only NEW failures fail the run (the pre-existing rot backlog, ~40% of
 #      files sampled, is baselined and tracked for triage); newly-fixed tests
@@ -21,13 +21,10 @@
 #      automatically inside this workflow's glob (no wiring step to forget).
 #
 # Concurrency: latest-wins, no per-SHA groups — unlike promote-baseline this
-# is a cumulative detector (the newest run covers all earlier merges), so
-# collapsing a merge burst to one run is correct and caps runner usage.
+# is a cumulative detector: the newest run covers all earlier merges.
 name: issue-tests
 
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:

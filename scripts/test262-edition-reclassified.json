@@ -1,4 +1,173 @@
 {
   "note": "#7551: tests DELIBERATELY moved out of the current edition (a classifier or category change). A baseline-passing test that leaves the edition list otherwise fails the merge-queue gate as `missing`. Add {file, reason} in the PR that reclassifies; once that PR's edition measurement is on main, later merges no longer see the test and the entry can be removed.",
-  "files": []
+  "files": [
+    {
+      "file": "test/harness/asyncHelpers-asyncTest-rejects-non-callable.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (const in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-asyncTest-return-not-thenable.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (const in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-asyncTest-returns-undefined.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-asyncTest-then-rejects.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-asyncTest-then-resolves.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-asyncTest-without-async-flag.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (shorthand methods in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-custom-typeerror.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-custom.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-func-never-settles.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-func-throws-sync.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-incorrect-ctor.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-invalid-func.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-native.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-no-arg.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-no-error.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-null.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-primitive.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-resolved-error.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-same-realm.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/asyncHelpers-throwsAsync-single-arg.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2017 (async functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-arguments.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (const, template literals, arrow functions, spread in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-arraylike.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, const, arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-different-elements.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-different-length.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-falsy-arguments.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-same-elements-different-order.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-samevalue.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/compare-array-sparse.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/deepEqual-array.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, let, arrow functions, rest parameters, shorthand methods in deepEqual.js)"
+    },
+    {
+      "file": "test/harness/deepEqual-circular.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, let, arrow functions, rest parameters, shorthand methods in deepEqual.js)"
+    },
+    {
+      "file": "test/harness/deepEqual-deep.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, let, arrow functions, rest parameters, shorthand methods in deepEqual.js)"
+    },
+    {
+      "file": "test/harness/deepEqual-mapset.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, let, arrow functions, rest parameters, shorthand methods in deepEqual.js)"
+    },
+    {
+      "file": "test/harness/deepEqual-object.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, let, arrow functions, rest parameters, shorthand methods in deepEqual.js)"
+    },
+    {
+      "file": "test/harness/deepEqual-primitives.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, let, arrow functions, rest parameters, shorthand methods in deepEqual.js)"
+    },
+    {
+      "file": "test/harness/detachArrayBuffer-host-detachArrayBuffer.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (shorthand methods, template literals in the test)"
+    },
+    {
+      "file": "test/harness/nativeFunctionMatcher.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (template literals, arrow functions, let in the test; const, arrow functions, let in nativeFunctionMatcher.js)"
+    },
+    {
+      "file": "test/harness/promiseHelper.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (const, template literals, arrow functions in promiseHelper.js)"
+    },
+    {
+      "file": "test/harness/verifyProperty-arguments.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/verifyProperty-noproperty.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/verifyProperty-restore-accessor.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (shorthand methods in the test)"
+    },
+    {
+      "file": "test/harness/verifyProperty-undefined-desc.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (arrow functions in the test)"
+    },
+    {
+      "file": "test/harness/wellKnownIntrinsicObjects.js",
+      "reason": "#8270: harness self-test with no edition marker, classified by its syntax as ES2015 (const, arrow functions in wellKnownIntrinsicObjects.js)"
+    }
+  ]
 }

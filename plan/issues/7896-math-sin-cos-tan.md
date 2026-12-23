@@ -1,9 +1,10 @@
 ---
 id: 7896
 title: "Math library slice 3: Math.sin, cos, tan from V8's own algorithms (rem_pio2 storage design)"
-status: blocked
+status: done
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-22
+completed: 2026-12-22
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -14,14 +15,16 @@ sprint: current
 horizon: l
 es_edition: ES5
 assignee: ttraenkler/T-main-red
-related: [7566, 7895, 7897, 7666, 7674]
-blocked_by: "owner OK on the gc byte change (as #7895), lead recommends #7897 first"
+related: [7566, 7895, 7897, 7666, 7674, 8402]
 ---
 
 # #7896 — `Math.sin`, `cos`, `tan` in the math library
 
 #7566 open question 2 (how `__ieee754_rem_pio2` returns its two doubles and where `__kernel_rem_pio2` keeps its arrays)
-is decided: **B′ (lead, 2026-12-07)**. The issue stays `blocked` only on the owner's OK for the gc byte change.
+is decided: **B′ (lead, 2026-12-07)**.
+
+**Owner approval, 2026-12-22:** the project owner approved the output change of the JS-environment lane that this
+issue causes. The approval covers #7896 only, not #7897. The issue is therefore no longer blocked.
 
 ## Problem
 
@@ -139,9 +142,9 @@ and has the same resource.
 
 ## Decision: B′ (lead, 2026-12-07)
 
-Exact by construction, cheapest on the medium path, no new dialect capability. The issue stays `blocked`: its
-implementation changes gc output (about +6 to +7 KB on every Math-embedding program), so it waits for the owner together with
-#7895, and the lead recommends #7897 (embed only reachable Math members) first.
+Exact by construction, cheapest on the medium path, no new dialect capability. The implementation changes the output
+of every program that embeds the `Math` namespace; the lead recommended #7897 (embed only reachable Math members)
+first. The owner approved the change on 2026-12-22 without #7897, which stays open.
 
 ## Implementation Plan
 
@@ -163,3 +166,65 @@ implementation changes gc output (about +6 to +7 KB on every Math-embedding prog
   - gc A/B with every changed binary explained (owner OK, as for #7895);
   - prepared bytes, acorn, node 25;
   - fresh review.
+
+## Result (2026-12-22)
+
+Base: edf82fe4a3, the branch of PR 8454 (#8402), on which this branch is stacked. Node 22.23.5 unless stated.
+
+### Where the code moved since the plan
+
+- **The JS-environment lane is gone.** `--target gc` was removed from main by #8057 and refuses to compile, so there
+  is no JS-lane binary to compare. The comparison below covers standalone (now the default target), WASI, linear and
+  Prepared.
+- **Exactness is a contract mark** (#8402): `sin`, `cos`, `tan` are `library: "exact"` in
+  `src/shared/contracts/math-methods.ts`. Every table that treated them as legacy follows from it: the f64 leaves, the
+  realm's callable members and its catalog.
+- **`exactUnaryBoundary`** (`src/ir/realm/realm-static-call.ts`) held special values of the three members for the
+  legacy bodies. The arms are deleted; the library body answers.
+
+### Where the implementation differs from the plan
+
+- `__math_kernel_rem_pio2` has its own module, `src/stdlib/math/kernel-rem-pio2.ts`, split into one function per step
+  of Payne and Hanek's algorithm; one file for both reductions would have been over 400 lines.
+- The reduction runs on |x| and mirrors the result for a negative x, instead of the reference's two copies.
+- One array type serves the scratch and the constants. Both array globals are immutable; the constant one is never
+  written because no accessor writes it.
+- `src/wasm/physical/trig-storage.ts` describes the globals and accessors once. The ordinary pipeline adds them in
+  `emitInlineMathFunctions`; a Prepared module reserves them when a planned leaf addresses them.
+- `math.reduce-trig` is gone from the features, providers and signatures, and the dependencies of the three members
+  with it (#7674).
+
+### Measurements
+
+All on 2026-12-22, base against branch. The result files named here are local and not committed.
+
+- **Accuracy.** `Object.is` agreement with node for `sin`, `cos` and `tan` in `tests/math-library.test.ts`: the plan's
+  unary set, the reduction's thresholds, the neighbours of the first 4,000 multiples of pi/2 and of multiples up to
+  2^1023, ±1e22, ±2^1023, the largest doubles, and 1,000,000 arguments above 1.6e6 in magnitude, half of them negative.
+  Standalone (one module per member) and WASI. The port, run as plain JavaScript on 3,304,204 arguments, had no
+  disagreement with node 22.23.5, 24.22.3 or 25.9.0.
+- **Shared state.** `tests/issue-7896-math-trig.test.ts`: nested, mixed and repeated calls and calls from an argument's
+  `valueOf`, on standalone, WASI and the Prepared path.
+- **Prepared test262** (`TEST262_COMPILER_PATH=ir`, standalone, real harness; runs `trig-base` and `trig`): 460 files,
+  made of all of `built-ins/Math`, every other file that calls one of the three members, and a neighbour sample.
+  425 → 430 pass, `compile_error` 25 → 22, `fail` 10 → 8, no pass lost. The five: `Math/cos/S15.8.2.7_A2`,
+  `cos/S15.8.2.7_A3`, `function/S13.2.1_A5_T2`, `function/S13_A18`, `return/S12.9_A4`. So the 7-file cluster of #8402
+  passes in full, and so do all files under `Math/sin`, `Math/cos` and `Math/tan`; the other 12 of the 14 ES5 files
+  already passed on the base: they pass constant boundary arguments (NaN, ±0, ±Infinity), which `exactUnaryBoundary`
+  answered without a call.
+- **Standalone and WASI bytes** (`scripts/byte-diff-corpus.mts`, examples plus every 200th test262 file): 255 of 320
+  compile on both sides; 142 change. A binary changes exactly when its module holds `Math_sin`, `Math_cos` or
+  `Math_tan` (checked on all 255, no exception), mostly through the `Math` namespace of the global object, which
+  embeds every member (#7897). Size: +5,235 B least, +6,008 B median, +9,548 B most. The 65 refusals are the same.
+- **Size of one function**, plain and with `-O3`: `sin` 11,683 → 17,132 B and 238 → 4,406 B; all three 11,920 →
+  18,057 B and 483 → 5,222 B. A program that calls `exp` alone is unchanged.
+- **Prepared bytes** (`scripts/prepared-byte-identity.mts`, 805 programs): one changes, `var g = Math.max;`. A program
+  that takes a `Math` member as a value holds every exact member (#8402), and three more are exact now (+2 KB).
+- **Linear**: 15 one-member programs and the examples compile to the same bytes or the same refusal. `Math.sin` stays
+  refused there, as every library member is.
+- **Red before this change, corrected here** because this change edits the files: stale lists in
+  `issue-3518-provider-verification-ownership`, `issue-3518-semantic-verification-ownership` and
+  `issue-3520-compiler-support-abi`.
+- **Review** (fresh context, 2026-12-22, of `ce72843d43`): no blocking finding; 8.9 million arguments agree with node
+  bit for bit. Three minor findings, fixed in `041d4bdba8`: the third-party notice, a bound that never holds, and a
+  library test that listed every disagreement.

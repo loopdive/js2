@@ -74,6 +74,7 @@ import {
   asValueId,
   forEachInstrDeep,
   forEachNestedBuffer,
+  mapDirectUses,
   mapNestedBuffers,
   type IrBlock,
   type IrBranch,
@@ -85,6 +86,7 @@ import {
   type IrTerminator,
   type IrValueId,
 } from "../nodes.js";
+import { suspendsFunction } from "../core/node-questions.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import type { IrUnitId } from "../identity.js";
 import { forkAllocInInstr, retireAllocsIn } from "./alloc-discipline.js";
@@ -426,11 +428,9 @@ function inlineBodySize(
     callee.blocks.length !== 1 ||
     provenanceBearingUnitIds.has(callee.unitId) ||
     recursiveSet.has(callee.unitId) ||
-    callee.generatorBufferSlot !== undefined ||
     callee.closureSubtype !== undefined ||
-    callee.asyncPlan !== undefined ||
     callee.asyncRuntime !== undefined ||
-    (callee.funcKind ?? "regular") !== "regular"
+    suspendsFunction(callee)
   )
     return;
   // Import/capability boundaries stay shared across multiple local call sites.
@@ -599,272 +599,7 @@ export function renameInstrOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId
 
 /** For passes which already descend into buffers under their own scopes. */
 export function renameDirectOperands(inst: IrInstr, rename: ReadonlyMap<IrValueId, IrValueId>): IrInstr {
-  if (rename.size === 0) return inst;
-  switch (inst.kind) {
-    case "const":
-    case "global.get":
-    case "raw.wasm":
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-    case "dyn.publish_argc":
-    case "string.const":
-    case "dyn.undefined":
-    case "slot.read":
-    case "gen.epilogue":
-    case "try":
-    case "labeled.block":
-    case "extern.regex":
-    case "br.label":
-      return inst;
-    case "global.set":
-    case "dyn.instanceof_fn":
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier":
-    case "dyn.to_number":
-    case "string.len":
-    case "fnctor.get":
-    case "object.get":
-    case "refcell.new":
-    case "class.get":
-    case "class.instanceof":
-    case "slot.write":
-    case "coerce.to_externref":
-    case "gen.push":
-    case "gen.setReturn":
-    case "throw":
-    case "async.return": {
-      const value = mapId(rename, inst.value);
-      return value === inst.value ? inst : { ...inst, value };
-    }
-    case "call":
-    case "intrinsic":
-    case "class.new":
-    case "class.static_call":
-    case "extern.new": {
-      const args = mapIds(rename, inst.args);
-      return args === inst.args ? inst : { ...inst, args };
-    }
-    case "binary":
-    case "dyn.eq":
-    case "string.concat":
-    case "string.eq": {
-      const lhs = mapId(rename, inst.lhs);
-      const rhs = mapId(rename, inst.rhs);
-      return lhs === inst.lhs && rhs === inst.rhs ? inst : { ...inst, lhs, rhs };
-    }
-    case "unary": {
-      const rand = mapId(rename, inst.rand);
-      return rand === inst.rand ? inst : { ...inst, rand };
-    }
-    case "select": {
-      const condition = mapId(rename, inst.condition);
-      const whenTrue = mapId(rename, inst.whenTrue);
-      const whenFalse = mapId(rename, inst.whenFalse);
-      return condition === inst.condition && whenTrue === inst.whenTrue && whenFalse === inst.whenFalse
-        ? inst
-        : { ...inst, condition, whenTrue, whenFalse };
-    }
-    case "if": {
-      const cond = mapId(rename, inst.cond);
-      const thenValue = mapId(rename, inst.thenValue);
-      const elseValue = mapId(rename, inst.elseValue);
-      return cond === inst.cond && thenValue === inst.thenValue && elseValue === inst.elseValue
-        ? inst
-        : { ...inst, cond, thenValue, elseValue };
-    }
-    case "if.stmt": {
-      const cond = mapId(rename, inst.cond);
-      return cond === inst.cond ? inst : { ...inst, cond };
-    }
-    case "while.loop":
-    case "for.loop": {
-      const condValue = mapId(rename, inst.condValue);
-      return condValue === inst.condValue ? inst : { ...inst, condValue };
-    }
-    case "switch": {
-      const disc = mapId(rename, inst.disc);
-      return disc === inst.disc ? inst : { ...inst, disc };
-    }
-    case "dyn.instanceof": {
-      const value = mapId(rename, inst.value);
-      const target = mapId(rename, inst.target);
-      return value === inst.value && target === inst.target ? inst : { ...inst, value, target };
-    }
-    case "dyn.own_property": {
-      const receiver = mapId(rename, inst.receiver);
-      const key = mapId(rename, inst.key);
-      return receiver === inst.receiver && key === inst.key ? inst : { ...inst, receiver, key };
-    }
-    case "string.repeat": {
-      const value = mapId(rename, inst.value);
-      const count = mapId(rename, inst.count);
-      return value === inst.value && count === inst.count ? inst : { ...inst, value, count };
-    }
-    case "dyn.member_get": {
-      const recv = mapId(rename, inst.recv);
-      const key = mapId(rename, inst.key);
-      return recv === inst.recv && key === inst.key ? inst : { ...inst, recv, key };
-    }
-    case "dyn.member_set": {
-      const recv = mapId(rename, inst.recv);
-      const key = mapId(rename, inst.key);
-      const value = mapId(rename, inst.value);
-      return recv === inst.recv && key === inst.key && value === inst.value ? inst : { ...inst, recv, key, value };
-    }
-    case "string.char_at":
-    case "string.char_code_at": {
-      const value = mapId(rename, inst.value);
-      const index = mapId(rename, inst.index);
-      return value === inst.value && index === inst.index ? inst : { ...inst, value, index };
-    }
-    case "dyn.construct":
-    case "closure.call": {
-      const callee = mapId(rename, inst.callee);
-      const args = mapIds(rename, inst.args);
-      return callee === inst.callee && args === inst.args ? inst : { ...inst, callee, args };
-    }
-    case "fnctor.new": {
-      const captureArgs = mapIds(rename, inst.captureArgs);
-      const args = mapIds(rename, inst.args);
-      const constructorIdentity = inst.constructorIdentity === null ? null : mapId(rename, inst.constructorIdentity);
-      return captureArgs === inst.captureArgs && args === inst.args && constructorIdentity === inst.constructorIdentity
-        ? inst
-        : { ...inst, captureArgs, args, constructorIdentity };
-    }
-    case "object.new": {
-      const values = mapIds(rename, inst.values);
-      return values === inst.values ? inst : { ...inst, values };
-    }
-    case "object.set":
-    case "class.set": {
-      const value = mapId(rename, inst.value);
-      const newValue = mapId(rename, inst.newValue);
-      return value === inst.value && newValue === inst.newValue ? inst : { ...inst, value, newValue };
-    }
-    case "closure.new": {
-      const captures = mapIds(rename, inst.captures);
-      return captures === inst.captures ? inst : { ...inst, captures };
-    }
-    case "closure.cap": {
-      const self = mapId(rename, inst.self);
-      return self === inst.self ? inst : { ...inst, self };
-    }
-    case "refcell.get": {
-      const cell = mapId(rename, inst.cell);
-      return cell === inst.cell ? inst : { ...inst, cell };
-    }
-    case "refcell.set": {
-      const cell = mapId(rename, inst.cell);
-      const value = mapId(rename, inst.value);
-      return cell === inst.cell && value === inst.value ? inst : { ...inst, cell, value };
-    }
-    case "class.call":
-    case "class.super_call":
-    case "extern.call": {
-      const receiver = mapId(rename, inst.receiver);
-      const args = mapIds(rename, inst.args);
-      return receiver === inst.receiver && args === inst.args ? inst : { ...inst, receiver, args };
-    }
-    case "class.super_init": {
-      const self = mapId(rename, inst.self);
-      const args = mapIds(rename, inst.args);
-      return self === inst.self && args === inst.args ? inst : { ...inst, self, args };
-    }
-    case "vec.len":
-    case "forof.vec": {
-      const vec = mapId(rename, inst.vec);
-      return vec === inst.vec ? inst : { ...inst, vec };
-    }
-    case "vec.get": {
-      const vec = mapId(rename, inst.vec);
-      const index = mapId(rename, inst.index);
-      return vec === inst.vec && index === inst.index ? inst : { ...inst, vec, index };
-    }
-    case "vec.set": {
-      const vec = mapId(rename, inst.vec);
-      const index = mapId(rename, inst.index);
-      const newValue = mapId(rename, inst.newValue);
-      return vec === inst.vec && index === inst.index && newValue === inst.newValue
-        ? inst
-        : { ...inst, vec, index, newValue };
-    }
-    case "vec.set_length": {
-      const vec = mapId(rename, inst.vec);
-      const length = mapId(rename, inst.length);
-      return vec === inst.vec && length === inst.length ? inst : { ...inst, vec, length };
-    }
-    case "vec.new_fixed": {
-      const elements = mapIds(rename, inst.elements);
-      return elements === inst.elements ? inst : { ...inst, elements };
-    }
-    case "iter.new":
-    case "forof.iter": {
-      const iterable = mapId(rename, inst.iterable);
-      return iterable === inst.iterable ? inst : { ...inst, iterable };
-    }
-    case "iter.next":
-    case "iter.return": {
-      const iter = mapId(rename, inst.iter);
-      return iter === inst.iter ? inst : { ...inst, iter };
-    }
-    case "iter.done":
-    case "iter.value": {
-      const resultObj = mapId(rename, inst.resultObj);
-      return resultObj === inst.resultObj ? inst : { ...inst, resultObj };
-    }
-    case "gen.yieldStar": {
-      const inner = mapId(rename, inst.inner);
-      return inner === inst.inner ? inst : { ...inst, inner };
-    }
-    case "forof.string": {
-      const str = mapId(rename, inst.str);
-      return str === inst.str ? inst : { ...inst, str };
-    }
-    case "extern.prop": {
-      const receiver = mapId(rename, inst.receiver);
-      return receiver === inst.receiver ? inst : { ...inst, receiver };
-    }
-    case "extern.propSet": {
-      const receiver = mapId(rename, inst.receiver);
-      const value = mapId(rename, inst.value);
-      return receiver === inst.receiver && value === inst.value ? inst : { ...inst, receiver, value };
-    }
-    case "await":
-    case "gen.start":
-    case "gen.yield": {
-      const operand = mapId(rename, inst.operand);
-      return operand === inst.operand ? inst : { ...inst, operand };
-    }
-    case "async.throw": {
-      const reason = mapId(rename, inst.reason);
-      return reason === inst.reason ? inst : { ...inst, reason };
-    }
-    case "early.return": {
-      if (inst.value === null) return inst;
-      const value = mapId(rename, inst.value);
-      return value === inst.value ? inst : { ...inst, value };
-    }
-    // (#4070) Exhaustiveness gate. The runtime arm throws rather than
-    // returning `inst` unchanged: skipping the rename for an unknown kind
-    // would splice callee-scope SSA ids into the caller, which is a silent
-    // miscompile rather than a missed optimisation.
-    default: {
-      const _exhaustive: never = inst;
-      void _exhaustive;
-      // invariant (producer-promise): union/switch agreement, per #4035/#4502.
-      throw new Error(
-        `ir/inline-small: renameInstrOperands has no case for IR instruction kind ${(inst as { readonly kind: string }).kind}`,
-      );
-    }
-  }
+  return rename.size === 0 ? inst : mapDirectUses(inst, (use) => mapId(rename, use));
 }
 
 export function renameTerminatorOperands(t: IrTerminator, rename: ReadonlyMap<IrValueId, IrValueId>): IrTerminator {

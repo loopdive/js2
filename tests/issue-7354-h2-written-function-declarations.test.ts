@@ -3,8 +3,8 @@
 // #7354 H2 — a script-level function declaration is a writable binding (§9.1.1.4.18). Where an identifier writes it,
 // its home is mutable and every read and call reads the home; elsewhere the home and the direct call stay. Each
 // accepted program agrees with node and a wrong twin throws; a refusal is asserted by its text.
-import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -94,44 +94,41 @@ describe("#7354 H2 — a written function declaration", () => {
   ])("reads %s from the home", (_label, body) => agreesWithNode(body), SLOW);
 
   it(
-    "a sloppy function called through the home ends at the abort where `this` would be the global object",
-    () => abortsAtRunTime("function f(){ return typeof this; } var h = f; f = h; var out = f();"),
+    "a sloppy function called through the home has the global object as its `this`",
+    () =>
+      agreesWithNode("function f(){ return typeof this + (this === globalThis); } var h = f; f = h; var out = f();"),
     SLOW,
   );
 
-  it.each([
-    [
-      "a second function declaration",
-      "function f(){ return 1; } function f(){ return 2; } var g = f;",
-      "function declaration 'f' read as a value has a second declaration",
-    ],
-    [
-      "a var beside it",
-      "function f(){ return 1; } var f = 2;",
-      "script var f shares its binding with a function declaration",
-    ],
-  ])("refuses %s by name", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
-  });
+  // (#8300) A second function declaration and a `var` of the name share the one binding:
+  // tests/issue-8300-script-function-bindings.test.ts.
 
-  // (#7354 L0c) Compound and update writes reach the home too: `f++` is ToNumeric of the function (NaN), and `f += ''`
-  // ends at the run-time abort where the function's source text would be its string.
+  // (#7354 L0c) Compound and update writes reach the home too: `f++` is ToNumeric of the function (NaN), and (#8327)
+  // `f += ''` is the function's source text.
   it(
     "increments the home as node does",
     () => agreesWithNode("function f(){ return 1; } f++; var out = typeof f + f;"),
     SLOW,
   );
   it(
-    "ends a compound string assignment of the home at the run-time abort",
-    () => abortsAtRunTime("function f(){ return 1; } f += '';"),
+    "stores the function's source text in the home by a compound string assignment",
+    () => agreesWithNode("function f(){ return 1; } f += ''; var out = typeof f + f;"),
     SLOW,
   );
 
-  // Write forms the module-binding write path does not lower refuse at the write.
-  it.each([
-    ["logical assignment", "function f(){ return 1; } f ||= 0;", "unsupported body ExpressionStatement shape"],
-    ["destructuring", "function f(){ return 1; } [f] = [3];", "unsupported body ExpressionStatement shape"],
-  ])("refuses a %s of the name at the write", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
-  });
+  // (#8505) A destructuring writes the home; a function read before it keeps its value.
+  it(
+    "destructures into the home as node does",
+    () =>
+      agreesWithNode(
+        "function f(){ return 1; } var g = f; [f] = [function(){ return 2; }]; var out = String(f()) + g(); [f] = [3]; out += f;",
+      ),
+    SLOW,
+  );
+
+  it(
+    "assigns the home by a logical assignment as node does (#8468)",
+    () => agreesWithNode("function f(){ return 1; } f ||= 0; var out = typeof f; f &&= 2; out += f;"),
+    SLOW,
+  );
 });

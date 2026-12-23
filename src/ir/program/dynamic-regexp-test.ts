@@ -16,17 +16,17 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { getNamed, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeErrorAnswer, unlessUndefined, whereInherits } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { unlessProxy } from "./dynamic-proxy.js";
-import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
+import { unlessProxy } from "./proxy-target-checks.js";
 import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
@@ -36,7 +36,8 @@ type MatchContract = (typeof REGEXP_MATCH_CONTRACTS)[number];
 type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-replace"
   ? readonly [template: IrValueId]
   : readonly [];
-const OBJECT_KINDS = ["object", "function"] as const;
+/** What RegExpExec takes from a program's `exec`. */
+const EXEC_ANSWERS: readonly CarrierKind[] = ["null", "object", "function"];
 type MatchOrSearch = "match" | "search";
 /** The abort where the program's RegExps do not make the realm's exec result, which the method reads. */
 export const NO_EXEC_RESULT = "in a program whose RegExp literals may need indices";
@@ -97,6 +98,9 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
 /** An abort of the calling method, `detail` naming the unsupported case. */
 export type Unsupported = (detail: string) => Arm;
 
+/** The case of {@link unlessSubclassMade} in a method that aborts for it. */
+export const OTHER_PROTOTYPE = "on a RegExp whose prototype is not RegExp.prototype";
+
 /** The run-time aborts of the built-in `method` called at `instr`. */
 export const methodAbort =
   (b: ObjectStaticBuilders, instr: IrInstr, method: string): Unsupported =>
@@ -108,8 +112,9 @@ export const methodAbort =
  * (#7826) The RegExp protocol of a realm RegExp `regexp` is %RegExp.prototype%'s while no write has changed that
  * object ((#8150) the realm's answer reads its guard mark: `NativeRealmIntrinsic.guarded`) and `regexp`'s only own
  * property is `lastIndex`: so its `exec`, `constructor` and flags are the realm's and the realm's matcher answers for
- * them. Then `then` with the realm's i32 `js.object.regexp-global` answer, else `shadowed`: any other own property, or
- * a changed prototype, may shadow one of them.
+ * them, given that %RegExp.prototype% is its [[Prototype]] ({@link unlessSubclassMade}). Then `then` with the realm's
+ * i32 `js.object.regexp-global` answer, else `shadowed`: any other own property, or a changed prototype, may shadow
+ * one of them.
  */
 export function byProtocol(
   b: ObjectStaticBuilders,
@@ -134,6 +139,32 @@ export const ownProtocol = (
   then: (flags: IrValueId, result: IrValueId) => IrInstr[],
   result: IrValueId,
 ): IrInstr[] => byProtocol(b, regexp, unsupported("on a RegExp with an own property besides lastIndex"), then, result);
+
+/**
+ * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else `otherPrototype`: one that a class
+ * that extends RegExp made, or (#8211) `setPrototypeOf` gave another prototype, inherits an `exec`, `constructor` and
+ * flags that {@link byProtocol} does not see.
+ */
+export function unlessSubclassMade(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  regexp: IrValueId,
+  otherPrototype: Arm,
+  then: Arm,
+): Arm {
+  const { builtinHeritages, setsPrototypeOf } = b.program.objects;
+  const subclassed = [...(builtinHeritages ?? [])].some(({ family }) => family === "regexp");
+  if (!subclassed && !setsPrototypeOf) return then;
+  return (r) => {
+    const prototype = b.fresh();
+    const own = identityTest(b, instr, REGEXP_PROTOTYPE_ID, prototype, then);
+    return [
+      realmCall("js.object.get-prototype-of", [regexp], prototype),
+      ...own.instrs,
+      b.branch(own.cond, own.answer, otherPrototype, r, CARRIER),
+    ];
+  };
+}
 
 /** The continuation of {@link ownProtocol} that takes `global` or `nonGlobal` by the realm's answer for the flag. */
 export function byGlobal(b: ObjectStaticBuilders, global: Arm, nonGlobal: Arm) {
@@ -166,20 +197,8 @@ export function unlessRegExpHeir(
   protocol: string,
   plain: Arm,
 ): Arm {
-  return (r) => {
-    const [prototype, inherits] = [b.fresh(), b.fresh()];
-    return [
-      ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
-      realmCall("js.object.inherits", [value, prototype], inherits),
-      b.branch(
-        inherits,
-        unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`),
-        plain,
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  const heir = unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`);
+  return whereInherits(b, value, (r) => b.realmIntrinsic(REGEXP_PROTOTYPE_ID, r), heir, plain, CARRIER);
 }
 
 /**
@@ -195,14 +214,8 @@ function execDispatch(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, exec, callable, different, override] = [
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-  ];
+  const [name, key, exec, different, override] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.callable(instr, exec);
   const native = identityTest(b, instr, REGEXP_EXEC_ID, exec, builtin);
   const call: Arm = (r) => [
     {
@@ -213,34 +226,15 @@ function execDispatch(
       resultType: CARRIER,
     },
   ];
-  const unproxied: Arm = (r) => [
-    ...native.instrs,
-    ...b.anyKind(instr, ["function"], exec, callable),
-    { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: callable, rhs: different, result: override, resultType: BOOLEAN },
-    b.branch(override, programExec(b, instr, call, answer), native.answer, r, CARRIER),
-  ];
-  const proxied: Arm = (r) =>
-    whereCallableProxy(
-      b,
-      instr,
-      exec,
-      programExec(b, instr, proxyInvoke(b, instr, exec, [subject], regexp), answer),
-      builtin,
-    )(r);
   return [
     b.text("exec", name),
     carried(name, key),
     realmCall("js.object.get", [regexp, key, regexp], exec),
-    ...b.answeringProxies.splitKinds(
-      instr,
-      exec,
-      (kind) => kind === "proxy",
-      proxied,
-      () => unproxied,
-      result,
-      CARRIER,
-    ),
+    ...native.instrs,
+    ...callable.instrs,
+    { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
+    { kind: "binary", op: "i32.and", lhs: callable.cond, rhs: different, result: override, resultType: BOOLEAN },
+    b.branch(override, programExec(b, instr, call, answer), native.answer, result, CARRIER),
   ];
 }
 
@@ -256,19 +250,16 @@ function programExec(
 ): Arm {
   if (!b.program.objects.functions) return (r) => b.abort(instr, "RegExpExec through an unsupported builtin", r);
   const value = b.fresh();
-  const checked: Arm = (r) => {
-    const valid = b.fresh();
-    return [
-      ...b.anyKind(instr, ["null", ...OBJECT_KINDS], value, valid),
-      b.branch(
-        valid,
-        (s) => answer(value, s),
-        (s) => typeErrorAnswer(b, instr, "RegExp exec method must return an object or null", s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  const checked: Arm = (r) =>
+    b.splitKinds(
+      instr,
+      value,
+      (kind) => EXEC_ANSWERS.includes(kind),
+      (s) => answer(value, s),
+      () => (s) => typeErrorAnswer(b, instr, "RegExp exec method must return an object or null", s),
+      r,
+      CARRIER,
+    );
   return (r) => [
     ...call(value),
     ...unlessProxy(b, instr, value, "RegExpExec with a Proxy as its result", () => checked, CARRIER)(r),

@@ -17,13 +17,7 @@ import { prepareConversionResolvers } from "../src/frontend/builtins/prepare-num
 import { pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -170,8 +164,8 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
   it(
     "still refuses an actual omitted own property",
     async () => {
-      expect(await refusal("var out = String.fromCodePoint;", runnerOptions())).toContain(
-        "String.fromCodePoint is not reachable on this path yet",
+      expect(await refusal("var out = Number.parseFloat;", runnerOptions())).toContain(
+        "Number.parseFloat is not reachable on this path yet",
       );
     },
     SLOW,
@@ -179,11 +173,20 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
 });
 
 describe("#7350 B3a — what the identity rows lack refuses by name or aborts", () => {
+  it(
+    "observes the same predicate through an alias and a replacement through the original",
+    () =>
+      agreesWithNode(
+        "var N=Number, p=Number.isNaN; var out=String(p===N.isNaN); Number.isNaN=1; out+=N.isNaN;" + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
-    ["a static's read", "var p = Number.isNaN;", "Number.isNaN is not reachable on this path yet (#7350 B3bc)"],
-    ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
-    ["a write of a key it lacks", "Number.isNaN = 1;", "Number.isNaN is not reachable on this path yet"],
+    ["a static's call", 'var p = Number.parseFloat("1");', "Number.parseFloat is not reachable on this path yet"],
     // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
     [
       "Object.defineProperty(Number, 'zz', …)",
@@ -241,41 +244,19 @@ var out = String(present && owns.call(p, "valueOf") && owns.call(described, "val
     SLOW,
   );
 
-  // A dynamic query of a key the realm lacks (through a variable) aborts, inside `try` / `catch` and inside an
-  // `assert.throws`-shaped function alike: never caught, never `undefined`.
-  const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\nvar S = String;\n`;
+  // The realm holds wrapper prototypes and their constructors. Compare both
+  // caught errors and successful results, including the original alias.
   it.each([
-    ["S.prototype", "return S.prototype;"],
-    ["Object.getOwnPropertyDescriptor(S, 'prototype')", 'return Object.getOwnPropertyDescriptor(S, "prototype");'],
-    ["S.prototype = 1", "S.prototype = 1;"],
-    ["Object.defineProperty(S, 'prototype', …)", 'Object.defineProperty(S, "prototype", {value: 1});'],
-    ["({}) instanceof S", "return ({}) instanceof S;"],
-    ["a static of Number through a variable", "var N = Number; return N.isNaN;"],
+    "var S=String;var out=String(S.prototype===String.prototype);",
+    "var S=String;var d=Object.getOwnPropertyDescriptor(S,'prototype');var out=String(d.value===S.prototype)+d.writable+d.configurable;",
+    "var S=String;var p=S.prototype;S.prototype=1;var out=String(S.prototype===p);",
+    "var S=String;var out='none';try{Object.defineProperty(S,'prototype',{value:1})}catch(e){out=e.name}",
+    "var S=String;var out=String(({}) instanceof S);",
+    "var B=Boolean;var out=String(B(1));",
+    "var S=String;var x=new S('a');var out=String(x instanceof S)+x.valueOf();",
   ])(
-    "aborts %s",
-    async (_label, statement) => {
-      await abortsAtRunTime(`${CHECK}var out = check(function () { ${statement} });${CALLS}`, runnerOptions());
-      await abortsAtRunTime(
-        `${CHECK}var out; try { (function () { ${statement} })(); } catch (e) { out = e; }${CALLS}`,
-        runnerOptions(),
-      );
-    },
-    SLOW,
-  );
-
-  // A call through a variable reaches the dispatcher, whose built-in arm is the run-time abort (as G1).
-  it(
-    "aborts a call and a construct through a variable",
-    async () => {
-      await abortsAtRunTime(
-        `var B = Boolean; var out; try { out = B(1); } catch (e) { out = e; }${CALLS}`,
-        runnerOptions(),
-      );
-      await abortsAtRunTime(
-        `var S = String; var out; try { out = new S("a"); } catch (e) { out = e; }${CALLS}`,
-        runnerOptions(),
-      );
-    },
+    "matches wrapper aliases in %s",
+    (source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
     SLOW,
   );
 });

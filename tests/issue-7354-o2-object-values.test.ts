@@ -166,8 +166,29 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
     });
   };
 
+  it("distinguishes function names from reads of a built-in method with the same name", () => {
+    for (const name of ["probe", "test", "exec"]) {
+      expect(objects(`export function ${name}() { return /x/.test("x"); }`).methodValues).toEqual(new Set());
+    }
+    expect(objects('export const f = function test() { return /x/.test("x"); };').methodValues).toEqual(new Set());
+    expect(objects("export function test() { return /x/.test; }").methodValues).toContain("test");
+    expect(objects("export const { test } = /x/;").methodValues).toContain("test");
+    expect(objects("const { [key]: f } = /x/; function test() {}").methodValues).toContain("test");
+    expect(objects("function test() {} Reflect.get(/x/, key);").methodValues).toContain("test");
+  });
+
+  it("keeps a detached method reachable through a computed key", async () => {
+    await agreesWithNode(
+      `function test() {}
+       var re = /x/, k = "te", f = re[k + "st"];
+       var out = String(f.call(re, "x"));`,
+      true,
+      runnerOptions(),
+    );
+  }, 180_000);
+
   it("answers no objects, and objects", () => {
-    expect(objects("export const n = 1;")).toEqual({
+    const empty = {
       present: false,
       functions: false,
       namesSymbol: false,
@@ -181,27 +202,13 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       staticValues: new Set(),
       regexpUnbuiltMatchParts: new Set(),
       mayHoldStringObjects: false,
-      familyPrototypes: new Set(),
       mathOwnProperties: false,
       mutableObjectStatics: false,
-    });
+    };
+    expect(objects("export const n = 1;")).toEqual(empty);
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
+      ...empty,
       present: true,
-      functions: false,
-      namesSymbol: false,
-      globalObject: false,
-      realmFamilies: new Set(),
-      wrappers: new Set(),
-      createsFromPrototype: false,
-      deletes: false,
-      methodValues: new Set(),
-      prototypeMethodNames: new Set(),
-      staticValues: new Set(),
-      regexpUnbuiltMatchParts: new Set(),
-      mayHoldStringObjects: false,
-      familyPrototypes: new Set(),
-      mathOwnProperties: false,
-      mutableObjectStatics: false,
     });
   });
 

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -8,7 +9,7 @@ export function buildStringLastIndexOfDefinition(
   layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">,
   flattenHandle: number,
   carrierStringType?: number,
-): { locals: LocalDef[]; body: Instr[] } {
+): NeutralFunction {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
   const params = flatStringParams(
@@ -32,12 +33,12 @@ export function buildStringLastIndexOfDefinition(
   );
   const [haystack, needle] = params.sources;
   const { fromIndex, hLen, nLen, i, j, hData, nData, hOff, nOff } = params.slots;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: haystack },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     { op: "local.set", index: hLen },
     { op: "local.get", index: needle },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     { op: "local.set", index: nLen },
     // (#2875) §22.1.3.9 step 8: start candidates are bounded by
     // min(max(pos, 0), …) — clamp fromIndex to ≥ 0 ONCE here so both the
@@ -71,17 +72,17 @@ export function buildStringLastIndexOfDefinition(
     },
     // hOff, nOff
     { op: "local.get", index: haystack },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: hOff },
     { op: "local.get", index: needle },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: nOff },
     // hData, nData
     { op: "local.get", index: haystack },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: hData },
     { op: "local.get", index: needle },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: nData },
     // i = min(fromIndex, hLen - nLen)
     { op: "local.get", index: fromIndex },
@@ -132,13 +133,13 @@ export function buildStringLastIndexOfDefinition(
                     { op: "i32.add" },
                     { op: "local.get", index: j },
                     { op: "i32.add" },
-                    { op: "array.get_u", typeIdx: strDataTypeIdx },
+                    { op: "sequence.get_unsigned", type: strDataTypeIdx },
                     // nData[nOff + j]
                     { op: "local.get", index: nData },
                     { op: "local.get", index: nOff },
                     { op: "local.get", index: j },
                     { op: "i32.add" },
-                    { op: "array.get_u", typeIdx: strDataTypeIdx },
+                    { op: "sequence.get_unsigned", type: strDataTypeIdx },
                     { op: "i32.ne" },
                     { op: "br_if", depth: 1 },
                     { op: "local.get", index: j },

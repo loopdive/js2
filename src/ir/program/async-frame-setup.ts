@@ -69,17 +69,17 @@ export function planAsyncFrameSetup(
   const generators: AsyncFrameSetup["generators"][number][] = [];
   for (const fn of projection.prepared.functions) {
     if (!fn.asyncPlan && !fn.asyncRuntime) continue;
+    // Past the rows of every source: a frame adds rows to its function's source and, for host imports, the anchor's.
     let order = 0;
-    for (const row of entries.values())
-      if (row.order.sourceOrder === anchor.order) order = Math.max(order, row.order.declarationOrder + 1);
-    const input = {
+    for (const row of entries.values()) order = Math.max(order, row.order.declarationOrder + 1);
+    const input = Object.freeze({
       fn,
       backend: options.backend,
       target: options.target,
       abiEntries: program.abi.entries,
       anchor,
       declarationOrderStart: order,
-    };
+    });
     if (fn.asyncPlan?.kind === "generator") {
       const outcome = planPreparedNativeGeneratorFrame(input);
       if (outcome.kind !== "planned") return outcome;

@@ -9,7 +9,8 @@
  *   1. `es5id:` in frontmatter → ES5
  *   2. `es6id:` in frontmatter → ES2015
  *   3. `features: [...]` in frontmatter → look up edition by feature tag (highest wins)
- *   4. Directory path heuristics (annexB → ES5, built-ins/es6/ → ES2015, etc.)
+ *   4. Directory path heuristics (annexB → ES5, built-ins/Promise/ → ES2015, etc.);
+ *      a harness self-test (test/harness/) by the first edition whose grammar accepts it and its includes
  *   5. Fall-through → "Other"
  *
  * Usage:
@@ -19,9 +20,11 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
+import { createRequire } from "module";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { editionBucket } from "./lib/test262-edition-bucket.mjs";
+import { frontmatterList } from "./test262-frontmatter.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -411,6 +414,8 @@ interface Frontmatter {
   es6id?: string;
   esid?: string;
   features?: string[];
+  /** Harness files the test loads (`includes:`), by file name. */
+  includes?: string[];
   /** true when the file was readable but had no YAML frontmatter (legacy ES3/ES5 test) */
   noFrontmatter?: boolean;
 }
@@ -460,33 +465,10 @@ export function parseFrontmatter(filePath: string): Frontmatter {
   const esid = yaml.match(/^\s*esid:\s*(.+)$/m);
   if (esid) result.esid = esid[1]!.trim();
 
-  // features: [feat1, feat2] or multi-line list
-  const featLine = yaml.match(/^\s*features:\s*(.+)$/m);
-  if (featLine) {
-    const raw = featLine[1]!.trim();
-    if (raw.startsWith("[")) {
-      // Inline: features: [Array.prototype.includes, exponentiation]
-      const inner = raw.replace(/^\[|\]$/g, "");
-      result.features = inner
-        .split(",")
-        .map((f) => f.trim())
-        .filter(Boolean);
-    } else {
-      // Multi-line YAML list: find following lines starting with "  - "
-      const featIdx = yaml.indexOf("features:");
-      const afterFeatures = yaml.slice(featIdx + "features:".length);
-      const items: string[] = [];
-      for (const line of afterFeatures.split("\n")) {
-        const m = line.match(/^\s*-\s*(.+)$/);
-        if (m) {
-          items.push(m[1]!.trim());
-        } else if (items.length > 0 && line.trim() !== "" && !line.match(/^\s*-/)) {
-          break; // end of list
-        }
-      }
-      if (items.length > 0) result.features = items;
-    }
-  }
+  const features = frontmatterList(yaml, "features");
+  if (features) result.features = features;
+  const includes = frontmatterList(yaml, "includes");
+  if (includes) result.includes = includes;
 
   return result;
 }
@@ -494,6 +476,7 @@ export function parseFrontmatter(filePath: string): Frontmatter {
 /**
  * Determine the ES edition year for a test file based on frontmatter.
  * Returns 5 for ES5, 2015..2025 for ES2015+, 0 for unknown.
+ * `filePath` is the test's path on disk: a harness self-test is read (#8270).
  */
 export function classifyEdition(fm: Frontmatter, filePath: string): number {
   // Priority 1: explicit es5id → ES5
@@ -520,7 +503,8 @@ export function classifyEdition(fm: Frontmatter, filePath: string): number {
 
   // Annex B tests are mostly ES5/ES3 material
   if (norm.includes("/annexB/")) return 5;
-  if (norm.includes("/harness/")) return 5;
+  const selfTest = HARNESS_SELF_TEST.exec(norm);
+  if (selfTest) return harnessSelfTestEdition(fm, norm, selfTest[1] ?? "");
 
   // Tests in built-ins paths with known ES2015+ names
   if (norm.includes("/built-ins/Promise/")) return 2015;
@@ -569,6 +553,60 @@ export function classifyEdition(fm: Frontmatter, filePath: string): number {
   // are ES3 §15.1.2.1 / §12.10 / §15.3 and sit at ~37% combined, so "≤ ES3
   // 84%" was never a claim about ES3 support.
   return UNCLASSIFIED_LEGACY;
+}
+
+// ---------------------------------------------------------------------------
+// (#8270) Syntax as the edition evidence of a harness self-test
+// ---------------------------------------------------------------------------
+
+/** A harness self-test, `<root>/test/harness/<file>`; group 1 is `<root>/`. */
+const HARNESS_SELF_TEST = /^(.*\/)?test\/harness\/[^/]+$/;
+
+/** The editions acorn's grammar knows, oldest first. */
+const SYNTAX_EDITIONS = [5, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026] as const;
+
+/**
+ * Test262 puts no `features:` line on its harness self-tests, and many are
+ * written in ES2015+ (most `asyncHelpers-*` tests are async functions). The
+ * evidence is the first edition whose script grammar accepts the test and
+ * every harness file it includes (the code under test). Built-ins
+ * (`globalThis`, `Map`) are not inferred: harness code guards most of them
+ * with `typeof`.
+ */
+function harnessSelfTestEdition(fm: Frontmatter, testPath: string, root: string): number {
+  let test: string;
+  try {
+    test = readFileSync(testPath, "utf-8");
+  } catch {
+    // A results row can name a file this checkout lacks: no evidence, as in parseFrontmatter.
+    return 5;
+  }
+  // An include the test names but the checkout lacks is a broken checkout: let the read throw.
+  const includes = (fm.includes ?? []).map((name) => readFileSync(join(root, "harness", name), "utf-8"));
+  return Math.max(...[test, ...includes].map(syntaxEdition));
+}
+
+/** The first edition whose script grammar accepts `source`; the current draft when none does. */
+function syntaxEdition(source: string): number {
+  const { parse } = acorn();
+  const accepts = (ecmaVersion: (typeof SYNTAX_EDITIONS)[number]): boolean => {
+    try {
+      parse(source, { ecmaVersion, sourceType: "script" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return SYNTAX_EDITIONS.find(accepts) ?? CURRENT_DRAFT_EDITION;
+}
+
+/**
+ * acorn, loaded on first use: baseline-summary-sync runs this script without
+ * node_modules or a test262 checkout, so it never reads a self-test.
+ */
+let acornModule: typeof import("acorn") | undefined;
+function acorn(): typeof import("acorn") {
+  return (acornModule ??= createRequire(import.meta.url)("acorn") as typeof import("acorn"));
 }
 
 /**
@@ -967,7 +1005,7 @@ async function main() {
     const fullPath = join(test262Root, file);
     const fm = parseFrontmatter(fullPath);
 
-    const edition = classifyEdition(fm, file);
+    const edition = classifyEdition(fm, fullPath);
     const key = editionBucket(record, hostFree);
 
     // Every non-proposal standard test, indexed by file path (all editions),
@@ -1164,8 +1202,9 @@ async function main() {
     let fromWalk = 0;
     for (const file of walkTestFiles(join(test262Root, "test"))) {
       if (fileEditions[file] !== undefined) continue;
-      const fm = parseFrontmatter(join(test262Root, "test", file));
-      const edition = isProposalScopeByPath(file, fm.features) ? -1 : classifyEdition(fm, `test/${file}`);
+      const path = join(test262Root, "test", file);
+      const fm = parseFrontmatter(path);
+      const edition = isProposalScopeByPath(file, fm.features) ? -1 : classifyEdition(fm, path);
       fileEditions[file] = EDITION_NAMES[edition] ?? `ES${edition}`;
       fromWalk++;
     }

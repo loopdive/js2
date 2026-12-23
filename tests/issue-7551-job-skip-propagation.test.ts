@@ -67,7 +67,12 @@ function parseJobs(text: string): Job[] {
     for (let k = 0; k < block.length; k++) {
       const line = block[k]!;
       const display = /^ {4}name:\s*(.*)$/.exec(line);
-      if (display) job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+      if (display) {
+        job.display = display[1]!.trim().replace(/^"(.*)"$/, "$1");
+        // This graph models a normal run (no deferred successor output).
+        if (job.display.startsWith("merge shard reports${{") && job.display.endsWith("|| '' }}"))
+          job.display = "merge shard reports";
+      }
       const needs = /^ {4}needs:\s*(.*)$/.exec(line);
       if (needs) {
         let value = needs[1]!.trim();
@@ -262,6 +267,10 @@ describe("#7551 skip propagation in test262-sharded.yml", () => {
       expect(states.get(job), job).not.toBe("skipped");
   });
 
+  it("the queue's IR shards do not wait for the cheap gate (#8796)", () => {
+    expect(ancestors(jobs, "test262-ir-measurement-shard")).not.toContain("gate");
+  });
+
   it("the model has teeth: the pre-fix IR conditions are flagged on schedule", () => {
     const preFix = "needs.compiler-path-measurement-plan.outputs.run == 'true'";
     const broken = jobs.map((j) =>
@@ -452,6 +461,14 @@ describe("#7563 quality: parallel lanes behind one required context", () => {
     expect(runStates(jobs, "merge_group", new Set(["quality-lane"])).get("quality")).toBe("run");
     const pr = runStates(jobs, "pull_request");
     expect([pr.get("quality-lane"), pr.get("quality")]).toEqual(["skipped", "skipped"]);
+  });
+
+  it("queue quality failures prevent the long root suite without suppressing main diagnostics", () => {
+    const failed = new Set(["quality-lane"]);
+    expect(runStates(jobs, "merge_group", failed).get("root-suite")).toBe("skipped");
+    expect(runStates(jobs, "push", failed).get("root-suite")).not.toBe("skipped");
+    // "maybe": in the queue it waits for the seeded baseline (#8546).
+    expect(runStates(jobs, "merge_group").get("root-suite")).toBe("maybe");
   });
 
   it("the model has teeth: quality without always() is skipped when a lane fails", () => {

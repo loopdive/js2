@@ -16,8 +16,8 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 
 /**
  * How a direct call supplies its argument count, or `null` when this lowering cannot build it. The exact callee
- * declaration must be known (no rest; (#7926) a default is taken from the padded `undefined` in the callee's entry), so
- * the argc decision is the callee's, not a guess.
+ * declaration must be known ((#7926) a default is taken from the padded `undefined` in the callee's entry), so the argc
+ * decision is the callee's, not a guess.
  *
  * - Under arity (no spread argument): legacy pads each missing formal with the canonical `undefined` and publishes
  *   `__argc = actual` when the callee reads its own `arguments`. Admitted only when every missing formal is the dynamic
@@ -27,6 +27,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the actual count is published. A callee
  *   that observes extra positions (by a literal or, #7717, a run-time key) or (#8151) builds its arguments object also
  *   receives the extra values.
+ * - (#8383) A callee with a rest parameter makes its Array of the count and the extras, so it receives both.
  */
 interface DirectCallArityPlan {
   readonly publishArgc: boolean;
@@ -53,18 +54,18 @@ export function directCallArityPlan(
   if (
     declaration === undefined ||
     !ts.isFunctionDeclaration(declaration) ||
-    declaration.parameters.length !== params.length ||
-    declaration.parameters.some((parameter) => parameter.dotDotDotToken)
+    declaration.parameters.length !== params.length
   ) {
     return null;
   }
   const { use, extras, computedReads } = argumentsUsePlan(declaration);
   // (#8151) An entry that builds its arguments object takes every extra into it.
   const objectArguments = materializesStableArguments(declaration, true);
+  const rest = declaration.parameters.some((parameter) => parameter.dotDotDotToken);
   if (over && use === "other" && !objectArguments) return null;
-  const publishExtras = over && (objectArguments || (use === "indexed" && (extras.size > 0 || computedReads)));
+  const publishExtras = over && (objectArguments || rest || (use === "indexed" && (extras.size > 0 || computedReads)));
   if (publishExtras && !cx.unselected) return null;
-  return { publishArgc: use !== "none", publishExtras };
+  return { publishArgc: rest || use !== "none", publishExtras };
 }
 
 /** Expand dense literal spread arguments before applying the caller's arity check. */

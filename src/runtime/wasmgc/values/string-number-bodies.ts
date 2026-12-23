@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import { trimStringBounds } from "./string-whitespace.js";
 import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
@@ -57,7 +58,7 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
   ];
   return [
     // flat = flatten(s); data = flat.data; i = flat.off; end = off + len
-    ...flattenStringParam(layout.anyStrTypeIdx, flattenHandle),
+    ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flattenHandle)),
     { op: "local.set", index: L_FLAT },
     ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, L_FLAT, L_DATA, L_I, L_END),
 

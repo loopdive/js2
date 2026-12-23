@@ -5,8 +5,7 @@
  * ordinary object in the closure's `$bag`, which this body creates, so the kernel's [[Get]] / [[Set]] answer for a
  * source function as for a builtin one.
  */
-import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, markBrand } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
@@ -14,7 +13,6 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   buildFunctionLengthNameSeed,
   isConstructorBit,
-  markBagFlag,
   markNotConstructor,
   readBuiltinRealmGlobal,
 } from "./builtin-function-bodies.js";
@@ -26,9 +24,40 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
+/** (#8327) Whether a function has a source text (`check`), or the text. */
+export function sourceTextBody(
+  k: BuiltinFunctionPrototypeOperands,
+  bag: number,
+  check: boolean,
+): SourceObjectDefinition {
+  const object: Instr[] = [
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: k.rootTypeIdx },
+    { op: "struct.get", typeIdx: k.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "any.convert_extern" },
+  ];
+  if (check)
+    return {
+      locals: [],
+      body: [
+        get(0),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: k.rootTypeIdx },
+        {
+          op: "if",
+          blockType: { kind: "val", type: { kind: "i32" } },
+          then: [...object, { op: "ref.test", typeIdx: bag }],
+          else: [{ op: "i32.const", value: 0 }],
+        },
+      ],
+    };
+  return {
+    locals: [],
+    body: [...object, { op: "ref.cast", typeIdx: bag }, { op: "struct.get", typeIdx: bag, fieldIdx: k.firstSlot }],
+  };
+}
 const get = (index: number): Instr => ({ op: "local.get", index });
-/** Immutable internal identity for methods selected by the ASCII loop proof. */
-export const ASCII_METHOD_IDENTITY_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 /**
  * Descriptor words: `constructor` writable and configurable (0xbd); (#7489) `caller` none of the three (0xb8); (#7840)
@@ -156,7 +185,7 @@ function generatorOr(
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        ...markBagFlag(kernel, [get(bag)], REALM_BRAND.generatorFunction),
+        ...markBrand(kernel.objectTypeIdx, [get(bag)], REALM_BRAND.generatorFunction),
         ...readBuiltinRealmGlobal(kernel, d.generatorPrototype),
         { op: "any.convert_extern" },
         { op: "ref.cast", typeIdx: kernel.objectTypeIdx },
@@ -190,7 +219,7 @@ export function buildLinkConstructorHeritageDefinition(
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: kernel.objectTypeIdx },
       { op: "local.set", index: bag },
-      ...Object.values(OBJECT_FIELD).flatMap((fieldIdx): Instr[] => [
+      ...Array.from({ length: kernel.firstSlot }).flatMap((_, fieldIdx): Instr[] => [
         get(bag),
         { op: "struct.get", typeIdx: kernel.objectTypeIdx, fieldIdx },
       ]),

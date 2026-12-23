@@ -9,9 +9,10 @@
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-export interface DescriptorRecordOperands {
+export interface DescriptorRecordOperands extends ProxyOperand {
   readonly objectTypeIdx: TypeHandle;
   readonly errorTypeIdx: TypeHandle;
   readonly anyValueTypeIdx: TypeHandle;
@@ -83,12 +84,13 @@ export const DESCRIPTOR_RECORD_LITERALS: readonly string[] = [
 /**
  * ToPropertyDescriptor(attributes) -> (word, value, get, set). A non-object is a TypeError; the realm's error object
  * (whose properties the kernel does not serve) is the run-time abort. Each present field is read once (HasProperty,
- * then Get); a flag is its value's ToBoolean (`toBoolean`); `get` / `set` must be callable or `undefined`; accessor and
- * data fields together are a TypeError.
+ * then Get); a flag is its value's ToBoolean (`toBoolean`); `get` / `set` must be callable (`isCallable`) or
+ * `undefined`; accessor and data fields together are a TypeError.
  */
 export function buildToPropertyDescriptorDefinition(
   d: DescriptorRecordOperands,
   toBoolean: FuncHandle,
+  isCallable: FuncHandle,
 ): SourceObjectDefinition {
   const record = descriptorRecordLocals(1);
   const [word, value, getter, setter] = record.slots as [number, number, number, number];
@@ -102,7 +104,7 @@ export function buildToPropertyDescriptorDefinition(
         : "accessor" in row
           ? [
               get(field),
-              call(d.match),
+              call(isCallable),
               ...buildClosureUndefinedTest(field, d.anyValueTypeIdx),
               { op: "i32.or" },
               { op: "i32.eqz" },
@@ -131,6 +133,7 @@ export function buildToPropertyDescriptorDefinition(
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.errorTypeIdx },
         when([{ op: "unreachable" }]),
+        ...abortOnProxy(d, 0),
         ...d.typeError(DESCRIPTOR_RECORD_MESSAGES.notObject),
       ]),
       ...FIELDS.flatMap(readField),

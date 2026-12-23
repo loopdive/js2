@@ -21,10 +21,11 @@ import { effectsArePure, effectsOf } from "../analysis/effects.js";
 import { generatorAbi, generatorRuntimeIntents } from "../analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "../analysis/promise-plan-abi.js";
 import { PLAN_FUNC_KIND, type IrAsyncHandler, type IrAsyncPlan } from "../core/async-plan.js";
+import { frameFieldType, isNativeFrameValue } from "../core/frame-forms.js";
+import { overFrameFields } from "../core/frame-held-values.js";
 import { irUnitFuncRef } from "../callable-bindings.js";
 import { forkAllocInInstr } from "../passes/alloc-discipline.js";
 import { inCarrierTypes } from "../program/dynamic-carrier-types.js";
-import { isNativeFrameValue } from "../program/prepared-async-frame-layout.js";
 import {
   buildStateGraph,
   STATE_GRAPH_CONTROL,
@@ -41,6 +42,7 @@ import {
   forEachInstrDeep,
   irTypeEquals,
   irVal,
+  mapDirectUses,
   type IrConst,
   type IrFunction,
   type IrInstr,
@@ -67,6 +69,9 @@ interface DerivedHelper {
 /** The plan header of each kind; the default profile's contract is the union of both headers. */
 type PlanContracts = { [P in IrAsyncPlan as P["kind"]]: Pick<P, "kind" | "abi" | "runtimeIntents"> };
 
+/** (#8595) The type of the frame's field for a value of `type`: `type` itself where the frame holds none such. */
+type FieldType = (type: IrType) => IrType;
+
 /** What distinguishes an async function's plan from a generator's: everything else is shared. */
 export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["kind"]> {
   readonly kind: K;
@@ -77,14 +82,15 @@ export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["
   /**
    * Whether the producer takes the shapes only the native generator frame needs: (#8038) an `if` that does not suspend
    * is one ordinary instruction ({@link rewriteSuspendFreeIf}), and (#8125) so is a `throw` inside it, which leaves
-   * through its helper's call; (#8137) any other `throw` ends its state in the reject of its value. As the frame holds
-   * scalars only (`isNativeFrameValue`), a string constant is no plan value but is rematerialized in each helper that
-   * reads it ({@link inlinedPrefix}), and so is a value of another type whose one reader is the next instruction, in
-   * that instruction's helper. (#8128) So is every other constant, which also stays a plan value for the plan's own
-   * reads: a helper that reads a constant holds its definition (a RegExp literal's selector must,
-   * `regexp-literal-support.ts`). The body may be a graph of blocks, and the control instructions the frame cannot take
-   * whole are taken apart into states ({@link buildStateGraph}). An async function's plan takes none: the host lane
-   * prepares its plans, whose output this producer must not change.
+   * through its helper's call; (#8137) any other `throw` ends its state in the reject of its value. A value that is no
+   * frame scalar moves into its one reader's helper where that can run it ({@link fuseInstructions}), and any other
+   * one crosses in the form its field has (`core/frame-forms.ts`). A string constant is rematerialized in each helper
+   * that reads it ({@link inlinedPrefix}), and is a plan value only where the plan reads it. (#8128) Every other
+   * constant is rematerialized too and also stays a plan value for the plan's own reads: a helper that reads a
+   * constant holds its definition (a RegExp literal's selector must, `regexp-literal-support.ts`). The body may be a
+   * graph of blocks, and the control instructions the frame cannot take whole are taken apart into states
+   * ({@link buildStateGraph}). An async function's plan takes none: the host lane prepares its plans, whose output this
+   * producer must not change.
    */
   readonly nativeFrameShapes: boolean;
   /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
@@ -162,179 +168,18 @@ function isUnsupportedControl(instr: IrInstr): boolean {
     case "gen.epilogue":
     case "gen.yieldStar":
     case "gen.setReturn":
+    case "gen.start":
+    case "gen.yield":
+    case "await":
       return true;
     default:
       return false;
   }
 }
 
-function mapIds(ids: readonly IrValueId[], resolve: Resolve): readonly IrValueId[] {
-  return ids.map(resolve);
-}
-
-/**
- * Rewrite only SSA operands.  Every buffer-bearing instruction is rejected by
- * `isUnsupportedControl`; the explicit switch keeps slot indices, field
- * indices, labels, and other non-SSA numeric data untouched.
- */
+/** `instr` with its operands resolved, or null where it suspends or is control the plan has to take apart. */
 function rewriteInstruction(instr: IrInstr, resolve: Resolve): IrInstr | null {
-  if (isUnsupportedControl(instr)) return null;
-  switch (instr.kind) {
-    case "const":
-    case "global.get":
-    case "raw.wasm":
-    case "string.const":
-    case "slot.read":
-    case "extern.regex":
-      return instr;
-    case "call":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "intrinsic":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "global.set":
-      return { ...instr, value: resolve(instr.value) };
-    case "binary":
-      return { ...instr, lhs: resolve(instr.lhs), rhs: resolve(instr.rhs) };
-    case "unary":
-      return { ...instr, rand: resolve(instr.rand) };
-    case "select":
-      return {
-        ...instr,
-        condition: resolve(instr.condition),
-        whenTrue: resolve(instr.whenTrue),
-        whenFalse: resolve(instr.whenFalse),
-      };
-    case "dyn.undefined":
-      return instr;
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-      return instr; // no operands (#7106 S1e/S3c)
-    case "dyn.instanceof_fn":
-      return { ...instr, value: resolve(instr.value) };
-    case "dyn.instanceof":
-      return { ...instr, value: resolve(instr.value), target: resolve(instr.target) };
-    case "dyn.publish_argc":
-      return instr; // no operands (#7106 S1e/S1i)
-    case "dyn.own_property":
-      return { ...instr, receiver: resolve(instr.receiver), key: resolve(instr.key) };
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier":
-    case "dyn.to_number":
-      return { ...instr, value: resolve(instr.value) };
-    case "dyn.construct":
-      return { ...instr, callee: resolve(instr.callee), args: mapIds(instr.args, resolve) };
-    case "dyn.eq":
-    case "string.concat":
-    case "string.eq":
-      return { ...instr, lhs: resolve(instr.lhs), rhs: resolve(instr.rhs) };
-    case "string.repeat":
-      return { ...instr, value: resolve(instr.value), count: resolve(instr.count) };
-    case "dyn.member_get":
-      return { ...instr, recv: resolve(instr.recv), key: resolve(instr.key) };
-    case "dyn.member_set":
-      return {
-        ...instr,
-        recv: resolve(instr.recv),
-        key: resolve(instr.key),
-        value: resolve(instr.value),
-      };
-    case "string.len":
-      return { ...instr, value: resolve(instr.value) };
-    case "string.char_at":
-    case "string.char_code_at":
-      return { ...instr, value: resolve(instr.value), index: resolve(instr.index) };
-    case "fnctor.new":
-      return {
-        ...instr,
-        captureArgs: mapIds(instr.captureArgs, resolve),
-        args: mapIds(instr.args, resolve),
-        constructorIdentity: instr.constructorIdentity === null ? null : resolve(instr.constructorIdentity),
-      };
-    case "fnctor.get":
-      return { ...instr, value: resolve(instr.value) };
-    case "object.new":
-      return { ...instr, values: mapIds(instr.values, resolve) };
-    case "object.get":
-      return { ...instr, value: resolve(instr.value) };
-    case "object.set":
-      return { ...instr, value: resolve(instr.value), newValue: resolve(instr.newValue) };
-    case "closure.new":
-      return { ...instr, captures: mapIds(instr.captures, resolve) };
-    case "closure.cap":
-      return { ...instr, self: resolve(instr.self) };
-    case "closure.call":
-      return { ...instr, callee: resolve(instr.callee), args: mapIds(instr.args, resolve) };
-    case "refcell.new":
-      return { ...instr, value: resolve(instr.value) };
-    case "refcell.get":
-      return { ...instr, cell: resolve(instr.cell) };
-    case "refcell.set":
-      return { ...instr, cell: resolve(instr.cell), value: resolve(instr.value) };
-    case "class.new":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "class.get":
-      return { ...instr, value: resolve(instr.value) };
-    case "class.set":
-      return { ...instr, value: resolve(instr.value), newValue: resolve(instr.newValue) };
-    case "class.call":
-      return { ...instr, receiver: resolve(instr.receiver), args: mapIds(instr.args, resolve) };
-    case "class.super_init":
-      return { ...instr, self: resolve(instr.self), args: mapIds(instr.args, resolve) };
-    case "class.super_call":
-      return { ...instr, receiver: resolve(instr.receiver), args: mapIds(instr.args, resolve) };
-    case "class.instanceof":
-      return { ...instr, value: resolve(instr.value) };
-    case "class.static_call":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "slot.write":
-      return { ...instr, value: resolve(instr.value) };
-    case "vec.len":
-      return { ...instr, vec: resolve(instr.vec) };
-    case "vec.get":
-      return { ...instr, vec: resolve(instr.vec), index: resolve(instr.index) };
-    case "vec.set":
-      return {
-        ...instr,
-        vec: resolve(instr.vec),
-        index: resolve(instr.index),
-        newValue: resolve(instr.newValue),
-      };
-    case "vec.set_length":
-      return { ...instr, vec: resolve(instr.vec), length: resolve(instr.length) };
-    case "vec.new_fixed":
-      return { ...instr, elements: mapIds(instr.elements, resolve) };
-    case "coerce.to_externref":
-      return { ...instr, value: resolve(instr.value) };
-    case "iter.new":
-      return { ...instr, iterable: resolve(instr.iterable) };
-    case "iter.next":
-      return { ...instr, iter: resolve(instr.iter) };
-    case "iter.done":
-    case "iter.value":
-      return { ...instr, resultObj: resolve(instr.resultObj) };
-    case "iter.return":
-      return { ...instr, iter: resolve(instr.iter) };
-    case "extern.new":
-      return { ...instr, args: mapIds(instr.args, resolve) };
-    case "extern.call":
-      return { ...instr, receiver: resolve(instr.receiver), args: mapIds(instr.args, resolve) };
-    case "extern.prop":
-      return { ...instr, receiver: resolve(instr.receiver) };
-    case "extern.propSet":
-      return { ...instr, receiver: resolve(instr.receiver), value: resolve(instr.value) };
-    case "await":
-      return null;
-    default:
-      return null;
-  }
+  return isUnsupportedControl(instr) ? null : mapDirectUses(instr, resolve);
 }
 
 /**
@@ -419,7 +264,7 @@ function isResumeCarrier(type: IrType): boolean {
  * The instructions of `inlined` that `instr`'s helper runs before it, in block order, so that the helper defines their
  * values instead of receiving them ({@link SuspensionProfile}).
  */
-function inlinedPrefix(instrs: readonly IrInstr[], inlined: ReadonlyMap<IrValueId, IrInstr>): IrInstr[] {
+function inlinedPrefix(instr: IrInstr, inlined: ReadonlyMap<IrValueId, IrInstr>): IrInstr[] {
   const reached = new Set<IrInstr>();
   const visit = (value: IrValueId): void => {
     const source = inlined.get(value);
@@ -427,7 +272,7 @@ function inlinedPrefix(instrs: readonly IrInstr[], inlined: ReadonlyMap<IrValueI
     reached.add(source);
     freeUses(source).forEach(visit);
   };
-  for (const instr of instrs) freeUses(instr).forEach(visit);
+  freeUses(instr).forEach(visit);
   return [...inlined.values()].filter((source) => reached.has(source));
 }
 
@@ -448,6 +293,7 @@ function makeHelper(
   prefix: readonly IrInstr[],
   instr: IrInstr,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
+  fieldType: FieldType,
 ): DerivedHelper | null {
   const defined = new Set(prefix.map(({ result }) => result));
   const uses = [...new Set([...prefix, instr].flatMap(freeUses))].filter((value) => !defined.has(value));
@@ -488,7 +334,7 @@ function makeHelper(
     target: irUnitFuncRef({ unitId, name }),
     args: uses,
     result: instr.result,
-    resultType,
+    resultType: resultType && fieldType(resultType),
     ...(instr.site ? { site: instr.site } : {}),
   };
   return {
@@ -500,14 +346,15 @@ function makeHelper(
 
 /**
  * Add to `fused` the instructions of `instrs` (one buffer the state graph walks, whose tail reads `tailUses`) whose
- * value the native frame cannot hold ({@link SuspensionProfile}) and whose one reader runs it in its own helper
- * ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, and (#8128)
+ * value the native frame does not hold as it is ({@link SuspensionProfile}) and whose one reader runs it in its own
+ * helper ({@link inlinedPrefix}). The plan reads a `slot.write`'s, a suspension's and a `throw`'s operand itself, and (#8128)
  * the state graph takes a decomposed instruction apart, so none of those is such a reader.
  *
  * Fusing moves an instruction past those between it and its reader, so each of them must be deferrable: it runs in
- * the reader's helper too (it is fused, or a string constant), or it has no observable effect (`effectsOf`) and a
- * value the frame holds, so that it keeps its own helper or plan entry and the moved instruction cannot be observed
- * crossing it. A suspension is never pure, so no fused instruction crosses one.
+ * the reader's helper too (it is fused, a string constant, or (#8348) a reference derived from its frame view), or
+ * it has no observable effect (`effectsOf`) and a value the frame holds, so that it keeps its own helper or plan
+ * entry and the moved instruction cannot be observed crossing it. A suspension is never pure, so no fused
+ * instruction crosses one.
  */
 function fuseInstructions(
   instrs: readonly IrInstr[],
@@ -529,9 +376,10 @@ function fuseInstructions(
     instr.kind === "slot.read" ||
     (ordinary(instr) &&
       instr.resultType !== null &&
-      isNativeFrameValue(instr.resultType) &&
+      frameFieldType(instr.resultType) !== undefined &&
       effectsArePure(effectsOf(instr))) ||
-    instr.kind === "string.const";
+    instr.kind === "string.const" ||
+    instr.kind === "coerce.from_externref";
   for (let index = instrs.length - 1; index >= 0; index--) {
     const { result, resultType } = instrs[index]!;
     const reading = result === null ? undefined : readers.get(result);
@@ -543,68 +391,6 @@ function fuseInstructions(
 }
 
 /**
- * A closure may be packed once for initialization and again for publication. Neither the closure nor the packed
- * callable fits a native frame. Keep the whole straight-line construction in one helper with a single scalar exit.
- * Count every use, including other blocks and terminators. A private intermediate must have no reader outside this
- * region. Never move a call, duplicate an allocation or cross a slot access, control boundary or suspension.
- */
-function closureRegions(fn: IrFunction) {
-  const regions = new Map<IrInstr, readonly IrInstr[] | null>();
-  let uses: Map<IrValueId, number> | undefined;
-  function countUses() {
-    const counts = new Map<IrValueId, number>();
-    const count = (id: IrValueId) => counts.set(id, (counts.get(id) ?? 0) + 1);
-    for (const block of fn.blocks) {
-      for (const op of block.instrs) collectUses(op, { deep: true }).forEach(count);
-      collectTerminatorUses(block).forEach(count);
-    }
-    return counts;
-  }
-  function find(ops: readonly IrInstr[], fused: ReadonlySet<IrInstr>) {
-    for (let i = 0; i < ops.length; i++) {
-      const start = ops[i]!;
-      // Computed method names are strings used only by the following closure's
-      // initialization. Keep the producer in the same helper, in source order.
-      const named = (start.kind === "call" || start.kind === "intrinsic") && start.resultType?.kind === "string";
-      const closure = named ? ops[i + 1] : start;
-      if (closure?.kind !== "closure.new" || closure.result === null || fused.has(closure) || fused.has(start))
-        continue;
-      uses ??= countUses();
-      if ((uses.get(closure.result) ?? 0) < 2) continue;
-      if (named && (start.result === null || uses.get(start.result) !== 1)) continue;
-      const pending = new Map<IrValueId, number>();
-      for (let j = i; j < ops.length; j++) {
-        const op = ops[j]!;
-        if (
-          op.kind !== "coerce.to_externref" &&
-          op.kind !== "call" &&
-          op.kind !== "const" &&
-          op.kind !== "string.const" &&
-          op !== closure &&
-          !(named && op.kind === "string.concat") &&
-          j !== i
-        )
-          break;
-        for (const id of collectUses(op)) {
-          const left = pending.get(id);
-          if (left === 1) pending.delete(id);
-          else if (left !== undefined) pending.set(id, left - 1);
-        }
-        if (j > i && pending.size === 0 && op.resultType && isNativeFrameValue(op.resultType) && !fused.has(op)) {
-          const prefix = ops.slice(i, j);
-          for (const part of prefix) regions.set(part, null);
-          regions.set(op, prefix);
-          i = j;
-          break;
-        }
-        if (op.result !== null && uses.has(op.result)) pending.set(op.result, uses.get(op.result)!);
-      }
-    }
-  }
-  return { find, regions };
-}
-
-/**
  * The producer's half of the state graph ({@link StateBodyEmitter}): `profile`'s suspensions, and each ordinary
  * instruction lifted into a derived helper of `fn` (`helpers`), a plan constant, or (native frame shapes) a value
  * rematerialized or fused into its reader's helper.
@@ -613,6 +399,7 @@ function helperEmitter(
   fn: IrFunction,
   profile: SuspensionProfile,
   valueTypes: ReadonlyMap<IrValueId, IrType>,
+  fieldType: FieldType,
   allocations: AllocSiteRegistry | undefined,
 ): StateBodyEmitter & { readonly helpers: readonly DerivedHelper[] } {
   const helpers: DerivedHelper[] = [];
@@ -625,7 +412,8 @@ function helperEmitter(
     return source;
   };
   const fused = new Set<IrInstr>();
-  const closures = closureRegions(fn);
+  /** (#8595) The values a buffer's end passes on: the plan reads them, so each has a definition of its own. */
+  const tails = new Set<IrValueId>();
   const decomposes = (instr: IrInstr): boolean =>
     profile.nativeFrameShapes &&
     STATE_GRAPH_CONTROL.has(instr.kind) &&
@@ -637,41 +425,28 @@ function helperEmitter(
     resumes: profile.resumeCarrier,
     decomposes,
     buffer(instrs, tailUses) {
-      if (profile.nativeFrameShapes) {
-        fuseInstructions(instrs, tailUses, ordinary, fused);
-        closures.find(instrs, fused);
-      }
+      if (profile.nativeFrameShapes) fuseInstructions(instrs, tailUses, ordinary, fused);
+      tailUses.forEach((value) => tails.add(value));
     },
     instruction(sourceInstr, resolve, body) {
-      const region = closures.regions.get(sourceInstr);
-      if (region === null) return true;
-      if (profile.nativeFrameShapes && (sourceInstr.kind === "const" || sourceInstr.kind === "string.const")) {
-        inlined.set(sourceInstr.result!, sourceInstr);
-        if (sourceInstr.kind === "string.const") return true;
-      }
       const rewritten =
         rewriteInstruction(sourceInstr, resolve) ??
         (profile.nativeFrameShapes ? rewriteNativeControl(sourceInstr, resolve) : null);
       if (!rewritten || rewritten.kind === "slot.read" || rewritten.kind === "slot.write") return false;
       if (rewritten.result !== null && rewritten.resultType === null) return false;
+      if (profile.nativeFrameShapes && rewritten.result !== null) {
+        const derived = rewritten.kind === "string.const" || rewritten.kind === "coerce.from_externref";
+        const joined = fused.has(sourceInstr);
+        if (derived || joined || rewritten.kind === "const" || rematerializes(rewritten, inlined))
+          inlined.set(rewritten.result, rewritten);
+        if (joined || (derived && !tails.has(rewritten.result))) return true;
+      }
       if (rewritten.kind === "const" && isPlanData(rewritten.value)) {
         body.push(rewritten);
         return true;
       }
-      if (fused.has(sourceInstr) && rewritten.result !== null) {
-        inlined.set(rewritten.result, rewritten);
-        return true;
-      }
-      if (profile.nativeFrameShapes && rematerializes(rewritten, inlined)) inlined.set(rewritten.result!, rewritten);
-      const local: IrInstr[] = [];
-      for (const part of region ?? []) {
-        const op = rewriteInstruction(part, resolve);
-        if (!op) return false;
-        local.push(op);
-      }
-      const prefix = inlinedPrefix([...local, rewritten], inlined).map(place);
-      prefix.push(...local);
-      const helper = makeHelper(fn, helperOrdinal++, prefix, rewritten, valueTypes);
+      const prefix = inlinedPrefix(rewritten, inlined).map(place);
+      const helper = makeHelper(fn, helperOrdinal++, prefix, place(rewritten), valueTypes, fieldType);
       if (!helper) return false;
       helpers.push(helper);
       body.push(helper.call);
@@ -714,7 +489,8 @@ export function prepareLinearSuspendingIrFunction(
     slotDefs.set(slot.index, slot);
   }
 
-  const emitter = helperEmitter(fn, profile, valueTypes, allocations);
+  const fieldType: FieldType = profile.nativeFrameShapes ? (type) => frameFieldType(type) ?? type : (type) => type;
+  const emitter = helperEmitter(fn, profile, valueTypes, fieldType, allocations);
   const graph = buildStateGraph(fn, emitter, valueTypes, slotDefs);
   if (!graph || !graph.states.some((state) => state.terminator?.kind === "suspend")) return null;
   const { states, phis } = graph;
@@ -747,7 +523,11 @@ export function prepareLinearSuspendingIrFunction(
   const spills = sortedValues(requiredSpills).map((value) => {
     const type = valueTypes.get(value);
     if (!type) throw new Error(`IR async function ${fn.name} lost live value ${value}`);
-    return { value, type, storage: graph.slotValues.has(value) ? ("slot" as const) : ("ssa" as const) };
+    return {
+      value,
+      type: fieldType(type),
+      storage: graph.slotValues.has(value) ? ("slot" as const) : ("ssa" as const),
+    };
   });
 
   const defined = new Set([
@@ -758,9 +538,11 @@ export function prepareLinearSuspendingIrFunction(
       ...state.body.flatMap(({ result }) => (result === null ? [] : [result])),
     ]),
   ]);
+  // A parameter has the type its caller passes.
+  const parameters = new Set(params.map(({ value }) => value));
   const values = [...valueTypes.entries()]
     .filter(([value]) => defined.has(value))
-    .map(([value, type]) => ({ value, type }));
+    .map(([value, type]) => ({ value, type: parameters.has(value) ? type : fieldType(type) }));
   const completionType = fn.resultTypes.length === 0 ? null : fn.resultTypes[0]!;
   const asyncPlan = createIrAsyncPlan({
     schemaVersion: 1,
@@ -790,7 +572,9 @@ export function prepareLinearSuspendingIrFunction(
       slots: undefined,
       asyncPlan,
     },
-    stateFunctions: emitter.helpers.map((helper) => ({ ...helper.fn, valueCount: graph.valueCount })),
+    stateFunctions: emitter.helpers.map((helper) =>
+      overFrameFields({ ...helper.fn, valueCount: graph.valueCount }, fieldType),
+    ),
     provenance: emitter.helpers.map((helper) => helper.provenance),
   };
 }

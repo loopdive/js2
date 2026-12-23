@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withSplitVariables } from "./checker/js-retyped-variables.js";
 import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
+import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -1196,6 +1199,9 @@ export function runPreparedIrPipelinePresentation(
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
   const backendOptions: PreparedIrBackendOptions = {
+    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
+      ? { exceptionKindExport: true }
+      : {}),
     backend: targetProfile.backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
@@ -1207,9 +1213,11 @@ export function runPreparedIrPipelinePresentation(
   };
   const prepared = prepareIrProgramPresentation({
     preparation: {
-      // (#7363, #7487) A single-source program is its entry and the sources of its literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names and the sources of its
+      // literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
+        ...snapshot.userSourceFiles.filter(isLibrarySource),
         ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
       entrySource: entryAst.sourceFile,
@@ -1411,6 +1419,8 @@ function finalizePipelineModule(
         mod,
         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
       );
+    } else if (input.preparedStartup && targetProfile.backend === "linear") {
+      encodingModule = lowerToLinearMemory(mod);
     }
     if (relocatableObject) {
       binary = profilePhase("emit-object", () => emitObject(encodingModule));
@@ -1889,6 +1899,10 @@ function compileSingleSource(
         });
       }
     }
+  }
+
+  if (singleSourceHasHardTypeErrors(ast)) {
+    ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
   }
 
   // In JS mode, check for untyped parameters and add helpful warnings

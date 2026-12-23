@@ -1751,6 +1751,9 @@ function whyNotIrClaimable(
       if (returnResolved === null) return "return-type-not-resolvable";
       isVoidReturn = returnResolved === "void";
       isDynamicReturn = returnResolved === "dynamic";
+    } else if (!ts.isFunctionDeclaration(fn) && currentSelectionOptions?.resultWidensToDynamic?.(fn) === true) {
+      // (#8524) A widened method has no override-map entry that could give it the carrier.
+      return "return-type-not-resolvable";
     } else {
       const returnResolved =
         preAbiEvidence?.returnType ??
@@ -13054,8 +13057,8 @@ export function extendsParentName(stmt: ts.ClassDeclaration | ts.ClassExpression
 // asserts against. "claim-partial" is selector-accepted (the builder owns the
 // documented residual fallback); "defer" is selector-rejected up-front. The
 // former slice-11 "shape-only acceptance" block (`%` / `**` / `in` /
-// `instanceof` accepted here while the lowerer threw) is retired: those ops
-// are table-deferred, so the claim can no longer disagree with the builder.
+// `instanceof` accepted here while the lowerer threw) is retired: the table
+// answers for them, so the claim can no longer disagree with the builder.
 function isPhase1PrefixOp(op: ts.PrefixUnaryOperator): boolean {
   return prefixOpCapability(op) !== "defer";
 }

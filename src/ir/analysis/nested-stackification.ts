@@ -21,6 +21,7 @@ export interface NestedStackificationInput {
   readonly definitionPoints: ReadonlyMap<IrValueId, LexicalPoint>;
   readonly usePoints: ReadonlyMap<IrValueId, readonly LexicalUsePoint[]>;
   readonly instructionsByRegion: ReadonlyMap<number, readonly IrInstr[]>;
+  readonly effects: Map<IrInstr, IrEffects>;
 }
 
 export interface NestedPlacementInput {
@@ -69,6 +70,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
     definitionPoints,
     usePoints,
     instructionsByRegion,
+    effects,
   } = input;
   for (const value of [...crossBlock]) {
     const defPoint = definitionPoints.get(value);
@@ -80,7 +82,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
       !defPoint ||
       defPoint.region >= 0 ||
       !def ||
-      effectsArePure(effectsOf(def)) ||
+      effectsArePure(effectsOf(def, effects)) ||
       !usePoint ||
       usePoint.region !== defPoint.region ||
       usePoint.index <= defPoint.index ||
@@ -94,9 +96,13 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
     let terminalIndex = usePoint.index;
     const movableStringSlotRead = def.kind === "slot.read" && def.resultType?.kind === "string";
     const blocksMotion = (between: IrInstr): boolean => {
-      const betweenEffects = effectsOf(between);
+      const betweenEffects = effectsOf(between, effects);
       if (effectsArePure(betweenEffects)) return false;
-      return !movableStringSlotRead || between.kind !== "slot.read" || effectsConflict(effectsOf(def), betweenEffects);
+      return (
+        !movableStringSlotRead ||
+        between.kind !== "slot.read" ||
+        effectsConflict(effectsOf(def, effects), betweenEffects)
+      );
     };
     let terminalAtRegionEnd = false;
     const isInPlace = (candidate: IrInstr): boolean =>
@@ -105,7 +111,7 @@ export function stackifyMovableNestedValues(input: NestedStackificationInput): v
       anchorEager.has(candidate.result) ||
       ((totalUses.get(candidate.result) ?? 0) === 0 && isSideEffecting(candidate));
     while (!isInPlace(terminalConsumer)) {
-      if (terminalConsumer.result === null || !effectsArePure(effectsOf(terminalConsumer))) break;
+      if (terminalConsumer.result === null || !effectsArePure(effectsOf(terminalConsumer, effects))) break;
       const nextUses = usePoints.get(terminalConsumer.result);
       const next = nextUses?.length === 1 ? nextUses[0] : undefined;
       if (

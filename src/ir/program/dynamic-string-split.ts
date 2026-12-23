@@ -5,7 +5,13 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
+import {
+  OTHER_PROTOTYPE,
+  methodAbort,
+  ownProtocol,
+  unlessRegExpHeir,
+  unlessSubclassMade,
+} from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -96,7 +102,13 @@ function regExpSplit(
     (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
     (r) =>
       ownProtocol(b, separator, unsupported, then, r);
-  const branded = protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]);
+  const branded = unlessSubclassMade(
+    b,
+    instr,
+    separator,
+    unsupported(OTHER_PROTOTYPE),
+    protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]),
+  );
   // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
   const intrinsic = identityTest(
     b,
