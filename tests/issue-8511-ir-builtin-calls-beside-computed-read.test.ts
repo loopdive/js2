@@ -5,11 +5,10 @@
  * built-in the program cannot call that way ends in an abort with a name (#8501).
  */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { MATH_EXTREMA_NAMES } from "../src/shared/contracts/math-extrema.js";
 import {
   MATH_METHOD_LENGTHS,
+  MATH_METHODS_CALLED_AS_VALUES,
   NUMERIC_MATH_METHODS,
-  WRITTEN_FIXED_MATH_METHODS,
 } from "../src/shared/contracts/math-methods.js";
 import { EXACT_MATH_LIBRARY, mathLibraryMember } from "../src/stdlib/math/index.js";
 import {
@@ -98,10 +97,9 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
   });
 
   it("leaves out the Math methods without a form this path can write", () => {
-    const answered: readonly string[] = [...WRITTEN_FIXED_MATH_METHODS, ...MATH_EXTREMA_NAMES];
-    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !answered.includes(name));
+    const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !MATH_METHODS_CALLED_AS_VALUES.includes(name));
     expect(without.sort().join(" ")).toBe(
-      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 random sin sinh sumPrecise tan tanh",
+      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 random sin sinh tan tanh",
     );
   });
 });

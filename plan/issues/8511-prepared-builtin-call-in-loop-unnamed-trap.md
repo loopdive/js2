@@ -66,8 +66,8 @@ Math methods, no new branch in the dispatcher.
 
 - `asinh`, `acosh`, `atanh`, `cbrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, `expm1`, `log10`, `log1p` and `log2`
   have no exact library body yet (#7566). A direct call is refused by name (a few constant inputs are folded); a call through the realm is the named abort.
-  `hypot`, `f16round`, `random` and `sumPrecise` have no numeric intrinsic: likewise, refused by name or the named
-  abort. A test pins the list of all 18.
+  `hypot`, `f16round` and `random` have no numeric intrinsic: likewise, refused by name or the named abort. A test pins
+  the list of all 17. (`sumPrecise` was the 18th until #8359 gave it an algorithm on main.)
 - A method whose name the source does not spell is not callable through a value, though this path can write it:
   `Math["flo" + "or"](1.5)` and `[1.5].map(Math["ce" + "il"])` are the named abort. With `var h = Math.floor;` anywhere
   in the program the first one runs. That was so before; #8543 is the plan to lift it. Two rows pin it.

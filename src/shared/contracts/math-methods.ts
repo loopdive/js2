@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { MathExtrema } from "./math-extrema.js";
+import { MATH_EXTREMA_NAMES, type MathExtrema } from "./math-extrema.js";
 
 /**
  * Parameter counts and lowering plans of the numeric Math intrinsics. A plan names the backend's own form, or a library
@@ -54,11 +54,30 @@ export const WRITTEN_FIXED_MATH_METHODS: readonly FixedMathMethod[] = Object.ent
   },
 );
 
+/** (#8359) §21.3.2.34: the one Math function whose argument is an iterable, not Numbers. */
+export const MATH_SUM_PRECISE = "sumPrecise";
+
+/** The Math functions a call through their function value runs. */
+export const MATH_METHODS_CALLED_AS_VALUES: readonly string[] = [
+  ...WRITTEN_FIXED_MATH_METHODS,
+  ...MATH_EXTREMA_NAMES,
+  MATH_SUM_PRECISE,
+];
+
 /** ECMAScript Math function lengths (§21.3.2), including methods without a numeric intrinsic. */
 export const MATH_METHOD_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
   ...Object.fromEntries(Object.entries(NUMERIC_MATH_METHODS).map(([name, plan]) => [name, plan.arity])),
   f16round: 1,
   hypot: 2,
   random: 0,
-  sumPrecise: 1,
+  [MATH_SUM_PRECISE]: 1,
 });
+
+/**
+ * The Math functions whose direct call the Prepared front end does not refuse when the realm's numeric plan gives no
+ * value, each for its own reason: `pow` has a second arm in the front end (the exponentiation operator's, which takes
+ * the operands the plan declines), and (#8359) `sumPrecise` has no numeric plan at all, because its argument is an
+ * iterable: its call goes through the realm's function object. A name joins only with such a reason, not because it
+ * is a Math function.
+ */
+export const realmAnswersMathCall = (method: string): boolean => method === "pow" || method === MATH_SUM_PRECISE;
