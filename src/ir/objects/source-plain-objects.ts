@@ -128,7 +128,8 @@ function methodValueSurvey() {
 
 /**
  * How a read of a realm constructor obtains an object of it: (#7561) `new X(…)` and `X.prototype` do at the read
- * (`site`); (#8142) `X` read as a value (`[].map(String)`) is called or constructed through that value.
+ * (`site`); (#8142) `X` read as a value (`[].map(String)`) is called or constructed through that value. (#8659) Either
+ * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
  */
 function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
@@ -451,16 +452,15 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    if (ctor !== undefined && VALUE_CONSTRUCTORS.includes(ctor)) {
-      const use = constructorUse(node as ts.Identifier, read?.member);
-      if (use !== undefined && ctor.family === "wrapper") wrappers.add(ctor.name);
-      if (use === "value") {
+    const use = ctor && constructorUse(node as ts.Identifier, read?.member);
+    if (ctor !== undefined && use !== undefined) {
+      if (ctor.family === "wrapper") wrappers.add(ctor.name);
+      if (isFamilyPrimitive(ctor.family)) familyPrototypes.add(ctor.family);
+      if (use === "value" && VALUE_CONSTRUCTORS.includes(ctor)) {
         methodValues.add(ctor.name);
         iterates ||= iteratesArgument(ctor);
       }
     }
-    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
-      familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
