@@ -8,6 +8,7 @@
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
   accessor,
+  accessorFunction,
   callable,
   data,
   legacyProperty,
@@ -49,7 +50,7 @@ const getter =
     const id = `%get ${owner}.${name}%`;
     return {
       properties: [accessor(name, id)],
-      rows: [heldAlone(callable(id, `get ${name}`, 0, `get ${owner}.${name}`, ["RequireInternalSlot"]))],
+      rows: [heldAlone(accessorFunction("get", id, name, `${owner}.${name}`, ["RequireInternalSlot"]))],
     };
   };
 /** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
@@ -93,7 +94,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     buffer.method(["transfer", 0, ["ArrayBufferCopyAndDetach"]]),
     buffer.method(["transferToFixedLength", 0, ["ArrayBufferCopyAndDetach"]]),
   ],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
+  "%DataView.prototype%": ["BigInt64", "BigUint64"].flatMap((element) => [
     dataView([`get${element}`, 1, ["GetViewValue"]]),
     dataView([`set${element}`, 2, ["SetViewValue"]]),
   ]),

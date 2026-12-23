@@ -195,10 +195,9 @@ function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, st
   const [offset, position, handler, fulfilled, isFulfilled, absent] = Array.from({ length: 6 }, b.fresh);
   const settle = settlement(b, instr, resolve.value, reject.value);
   const unhandled = b.holds(instr, handler, ["undefined"]);
-  // (#8333) Only an Await's reaction has no capability, so only a program with an async function asks.
-  const withoutCapability = holdsFamily(b.program, "asyncFunction")
-    ? b.holds(instr, resolve.value, ["undefined"])
-    : undefined;
+  // (#8333) Only an Await's reaction has no capability, so only a program with an async function or generator asks.
+  const awaits = holdsFamily(b.program, "asyncFunction") || holdsFamily(b.program, "asyncGenerator");
+  const withoutCapability = awaits ? b.holds(instr, resolve.value, ["undefined"]) : undefined;
   return [
     ...reaction.instrs,
     ...argument.instrs,

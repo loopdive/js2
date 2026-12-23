@@ -235,6 +235,8 @@ export interface ProgramObjects {
   readonly namesSymbol: boolean;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
+  readonly holdsIterators?: true;
   /** (#8139) A sync generator delegates (`yield*`): a generator's `next` may answer its inner iterator's result. */
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
@@ -247,16 +249,20 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly argumentsObjects?: true;
   /**
-   * (#7979) The program may call Reflect.apply or Reflect.construct (it reads either, or Reflect as a value), whose
-   * CreateListFromArrayLike the built-in caller's element read serves (`withArgumentList`).
+   * The program may build a dispatcher argument list from an array-like, which the built-in caller's element read
+   * serves (`listElementTest`): (#7979) it may call Reflect.apply or Reflect.construct (it reads either, or Reflect as
+   * a value), whose CreateListFromArrayLike that is (`withArgumentList`); (#8316) it spreads arguments; (#8347) it holds the RegExp family and
+   * spells a `replace` member whose call may pass a function replacement, whose captures are such a list
+   * (`regexp-function-replace.ts`).
    */
-  readonly reflectLists?: true;
+  readonly argumentLists?: true;
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
   /**
-   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, called,
-   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
-   * getter as a value.
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
+   * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
+   * the realm's ones that answers an accessor's getter as a value. (#8651) `Object.getOwnPropertyDescriptors` lists
+   * every own key too (`listsOwnKeys`); through an escaping `Object` alone, a list the realm may lack a key of aborts.
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
@@ -321,7 +327,8 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * built-in's name as a value, names `Function`, whose prototype is callable, or (#7979) names `Reflect`: a call of one
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
- * without `new` is the caller's named abort.
+ * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
+ * (`argumentLists`), which the dispatcher's list loop reads through the caller.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -329,7 +336,8 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
-  objects.realmFamilies.has("intl");
+  objects.realmFamilies.has("intl") ||
+  objects.argumentLists === true;
 
 /** Whether `families` hold iterator objects of any kind. */
 const holdsIteratorObjects = (families: ReadonlySet<RealmFamily>): boolean =>
@@ -409,6 +417,12 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 /** (#8119) Whether the program holds %IteratorPrototype%, which is on every iterator family's chain. */
 export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "generator") || holdsIteratorObjects(program.objects.realmFamilies);
+/**
+ * (#8358) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
+ * for the iterators the realm makes and drops itself (`new Set([1])`).
+ */
+export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
+  program.objects.holdsIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.
