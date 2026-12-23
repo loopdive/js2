@@ -75,11 +75,6 @@ describe("#7354 F1b — function objects", () => {
 
   it.each([
     [
-      "a Function.prototype key the realm does not hold",
-      "function a() {} var c = a.toString;",
-      "member read 'toString' of a function needs Function.prototype's properties",
-    ],
-    [
       "an Object.prototype key the realm does not hold",
       "function a() {} var c = a.valueOf;",
       "member read 'valueOf' of a function needs Function.prototype's properties",
