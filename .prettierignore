@@ -40,6 +40,7 @@ tests/fixtures/prepared-proving-programs.json
 # (#8838) Small programs with their IR as comments behind each line: the compiler writes them, and prettier would move
 # the comments.
 tests/fixtures/ir-text/
+tests/fixtures/type-view/
 
 # Acorn differential-corpus parse inputs (#1712) — deliberate, sometimes
 # non-idiomatic JS (e.g. `new Bar` without parens, octal/hex string escapes)
