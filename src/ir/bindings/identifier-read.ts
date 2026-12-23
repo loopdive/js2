@@ -57,7 +57,7 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "unresolvable-read" }
   | { readonly kind: "unresolved" };
 
-interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
+export interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
   readonly scope: ReadonlyMap<string, Binding>;
   readonly resolver?: IrFromAstResolver;
   readonly oracle?: TypeOracle;
