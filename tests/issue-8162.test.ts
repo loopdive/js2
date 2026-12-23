@@ -144,4 +144,14 @@ describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
         out += message(function () { Infinity = 1; });`,
     });
   });
+
+  it("answers has-own for an export and for a key the global object has without storing it (#8414)", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; var has = Object.prototype.hasOwnProperty;
+        var shown = Object.prototype.propertyIsEnumerable; var out = "";
+        for (var key of ["z", "nope"]) out += has.call(ns, key) + "," + shown.call(ns, key) + " ";
+        out += has.call(globalThis, "NaN") + "," + shown.call(globalThis, "NaN");`,
+    });
+  });
 });
