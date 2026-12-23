@@ -7,6 +7,7 @@
 // harness's sloppy constructor, whose `this` makes the program hold the wrapper prototypes.
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   refusal,
@@ -17,6 +18,7 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 300_000;
+const CALLS = "\nvar k = function(){ return 1; }; k();";
 const HARNESS = 'function T(m) { this.m = m; } new T("x");\nvar k = function(){ return 1; }; k();\n';
 const agrees = (body: string) => agreesWithNode(HARNESS + body, true, runnerOptions(), freshRealmOut);
 
@@ -62,15 +64,25 @@ it(
   SLOW,
 );
 
-it.each([
-  // The realm's String.prototype.toLocaleLowerCase answers only the default mapping.
-  ['var out = "I".toLocaleLowerCase("tr");', "method call .toLocaleLowerCase(...) on string not in slice 4"],
-  // Without a sloppy `this` or a wrapper constructor the program holds no Boolean.prototype.
-  ["var out = true.toString();", "member read 'toString' of a boolean needs Boolean.prototype's properties"],
-])(
-  "refuses %s by name",
-  async (body, reason) => {
-    expect(await refusal(body + "\nvar k = function(){ return 1; }; k();", runnerOptions())).toContain(reason);
+it(
+  "refuses a tailored toLocaleLowerCase by name",
+  async () => {
+    // The realm's String.prototype.toLocaleLowerCase answers only the default mapping.
+    expect(await refusal('var out = "I".toLocaleLowerCase("tr");' + CALLS, runnerOptions())).toContain(
+      "method call .toLocaleLowerCase(...) on string not in slice 4",
+    );
   },
+  SLOW,
+);
+
+// (#8474) Without a sloppy `this` or a wrapper constructor the program holds no Boolean.prototype: it stops at the read.
+it(
+  "aborts at a Boolean literal's method without Boolean.prototype",
+  () =>
+    abortsAtRunTime(
+      "var out = true.toString();" + CALLS,
+      runnerOptions(),
+      "member read 'toString' of a boolean needs Boolean.prototype's properties",
+    ),
   SLOW,
 );

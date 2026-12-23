@@ -2,7 +2,7 @@
 //
 // (#7354 Perf2) Every Prepared census (string demands, formatter support, ref cells, source closures) resolves
 // allocation sites through a registry restored from the program's snapshot, and a compile runs these censuses dozens
-// of times. Restoring is a validated deep copy, a pure function of the snapshot, so it runs once per snapshot that
+// of times. Restoring validates every row, a pure function of the snapshot, so it runs once per snapshot that
 // can no longer change.
 import type { AllocSiteId } from "../core/nodes.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -17,5 +17,5 @@ export interface PreparedAllocationSites {
 const restored = settledChecks<AllocRegistrySnapshot, PreparedAllocationSites>();
 
 export function preparedAllocationSites(snapshot: AllocRegistrySnapshot): PreparedAllocationSites {
-  return restored.check(snapshot, () => AllocSiteRegistry.fromSnapshot(snapshot));
+  return restored.check(snapshot, () => AllocSiteRegistry.overSnapshot(snapshot));
 }
