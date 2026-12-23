@@ -13,6 +13,8 @@ import type { MathSourceFunction } from "../stdlib/math/index.js";
 import type { WasmFunction } from "../wasm/model/module-records.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import type { IrFromAstResolver } from "./from-ast.js";
+import { deadCode } from "./passes/dead-code.js";
+import { forwardInt32Words } from "./passes/forward-int32-words.js";
 import { createDerivedIrUnitId, createIrSourceId, type IrSyntheticUnitRole, type IrUnitId } from "./identity.js";
 import { prepareIrRuntimeManifest } from "./intrinsic-support.js";
 import { lowerIrFunctionToWasm } from "./lower.js";
@@ -311,7 +313,8 @@ export function providerAttachedIr(
       hostCallbackWrap: HOST_CALLBACK_WRAP_POLICY_DISABLED,
     },
   });
-  const attached = prepared?.functions[0] ?? ir;
+  // The program's passes do not see a library function, and its integer steps are written as int32.
+  const attached = deadCode(forwardInt32Words(prepared?.functions[0] ?? ir));
   if (key !== undefined) attachedCache.set(key, attached);
   return attached;
 }
