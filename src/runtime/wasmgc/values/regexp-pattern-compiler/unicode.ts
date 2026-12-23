@@ -118,7 +118,7 @@ function propertyNameTable(): number[] {
 
 const fixedArray = (E: RxEnv, values: readonly number[]): X => [
   ...values.map((value): X[number] => ({ op: "i32.const", value: value | 0 })),
-  { op: "array.new_fixed", typeIdx: E.arr, length: values.length },
+  { op: "sequence.new_fixed", type: E.arr, length: values.length },
 ];
 
 export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
@@ -190,7 +190,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     };
     return [
       ...set(TAB, fixedArray(E, propertyNameTable())),
-      ...set(N, [...get(TAB), { op: "array.len" }]),
+      ...set(N, [...get(TAB), { op: "sequence.length" }]),
       ...set(EQ_AT, c(-1)),
       ...whileLoop("findEq", lt(get(I), get(LEN)), [
         ...if_(eq(src(E, add(get(START), get(I))), c(0x3d)), [...set(EQ_AT, get(I)), ...brk("findEq")]),
@@ -241,7 +241,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     return [
       ...if_(ge(get(MASK), c(ASCII_BIT)), [...call(fn.range, ST, c(0), c(0x7f)), ...ret()]),
       ...set(TAB, call(fn.gcSpans, ST)),
-      ...set(N, [...get(TAB), { op: "array.len" }]),
+      ...set(N, [...get(TAB), { op: "sequence.length" }]),
       ...set(S, sg(E, F_RLEN)),
       ...whileLoop("spans", lt(get(I), get(N)), [
         ...set(E_, ag(E, get(TAB), get(I))),
@@ -300,7 +300,7 @@ function defineIsIdentifier(E: RxEnv): void {
       ...if_(allOf(eqz(get(FIRST)), inRanges(OTHER_PART)), ret(c(1))),
       ...set(TAB, call(fn.gcSpans, ST)),
       // The span that holds `cp` is the last that does not start after it.
-      ...set(HIGH, [...get(TAB), { op: "array.len" }]),
+      ...set(HIGH, [...get(TAB), { op: "sequence.length" }]),
       ...whileLoop("search", gt(sub(get(HIGH), get(LOW)), c(1)), [
         ...set(MIDDLE, shrU(add(get(LOW), get(HIGH)), c(1))),
         ...if_(gt(shrU(span(get(MIDDLE)), c(5)), get(CP)), set(HIGH, get(MIDDLE)), set(LOW, get(MIDDLE))),

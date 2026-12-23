@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -13,7 +13,7 @@ import { freeName } from "./function-names.js";
  * the host's next entry. The reset stands at the start, since a throw skips the end of an entry, and beside the
  * function, since a call from the program keeps its state.
  */
-export function cleanEntries<M extends PhysicalModuleStorage>(mod: M, slots: InvocationContextSlots): M {
+export function cleanEntries<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M, slots: InvocationContextSlots): M {
   const state = new Set([...slots.globals, ...slots.constructRecord]);
   const written = new Set<number>();
   for (const fn of mod.functions)
@@ -21,7 +21,10 @@ export function cleanEntries<M extends PhysicalModuleStorage>(mod: M, slots: Inv
       if (op.op === "global.set" && state.has(op.index)) written.add(op.index);
     });
   if (written.size === 0) return mod;
-  const reset = [...written].flatMap((index): Instr[] => [...mod.globals[index]!.init, { op: "global.set", index }]);
+  const reset = [...written].flatMap((index): NeutralInstr[] => [
+    ...mod.globals[index]!.init,
+    { op: "global.set", index },
+  ]);
   const functions = [...mod.functions];
   const signatures = indexPhysicalTypes(mod.types).entries;
   const names = new Set(functions.map((fn) => fn.name));
@@ -42,7 +45,7 @@ export function cleanEntries<M extends PhysicalModuleStorage>(mod: M, slots: Inv
         locals: [],
         body: [
           ...reset,
-          ...type.params.map((_, param): Instr => ({ op: "local.get", index: param })),
+          ...type.params.map((_, param): PlainInstr => ({ op: "local.get", index: param })),
           { op: "call", funcIdx: handle },
         ],
       }) - 1;

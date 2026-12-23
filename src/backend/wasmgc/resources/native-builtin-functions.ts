@@ -2,7 +2,8 @@
 import { absentSymbolIds } from "../../../runtime/contracts/absent-symbols.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
@@ -669,12 +670,15 @@ function completedDependencies(
   const vector = input.arguments;
   same(
     { locals: vector.newVector.object.locals, body: vector.newVector.object.body },
-    { locals: [], body: buildArgumentVectorNewBody(vector.layout) },
+    { locals: [], body: tx.storedBody(buildArgumentVectorNewBody(vector.layout)) },
     "noncanonical argument-vector new definition",
   );
   same(
     { locals: vector.push.object.locals, body: vector.push.object.body },
-    { locals: buildArgumentVectorPushLocals(vector.layout), body: buildArgumentVectorPushBody(vector.layout) },
+    {
+      locals: buildArgumentVectorPushLocals(vector.layout),
+      body: tx.storedBody(buildArgumentVectorPushBody(vector.layout)),
+    },
     "noncanonical argument-vector push definition",
   );
   const tag = tx.physicalIndex(pack.exception);
@@ -713,9 +717,9 @@ function operands(
     if (!metadataTypes.has(key)) metadataTypes.set(key, type.typeIndex);
     return metadataTypes.get(key)!;
   };
-  const literal = (text: string, external = true): Instr[] => [
+  const literal = (text: string, external = true): NeutralInstr[] => [
     ...nativeStringLiteralInstrs(tx, input.strings, text),
-    ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
+    ...(external ? [{ op: "value.from_object" } as NeutralInstr] : []),
   ];
   return {
     rootTypeIdx: owner.dependencies.closures.root.typeIndex,
@@ -901,11 +905,11 @@ export function fillNativeBuiltinFunctionResources(
   completedDependencies(tx, pack, owner);
   const d = operands(tx, pack, owner),
     lookup = owner.dependencies.descriptorDependencies.storageDependencies.lookupDependencies;
-  tx.fillGlobal(pack.globals.realm, [{ op: "ref.null", typeIdx: pack.realmType.typeIndex }]);
-  tx.fillGlobal(pack.globals.objectPrototype, [{ op: "ref.null.extern" }]);
+  tx.fillGlobal(pack.globals.realm, [{ op: "object.null", type: pack.realmType.typeIndex }]);
+  tx.fillGlobal(pack.globals.objectPrototype, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
-  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
+  for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "value.null" }]);
   for (const { abort } of pack.unmodelled?.rows ?? [])
     tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.globalKeys) fillGlobalKeys(tx, pack, pack.globalKeys, d);
@@ -923,7 +927,7 @@ export function fillNativeBuiltinFunctionResources(
     (owner.dependencies.accessorCalls ?? fail("an accessor function the program runs without its dispatchers"))[half]
       .handle;
   pack.entries.forEach((entry, index) => {
-    tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
+    tx.fillGlobal(entry.singleton, [{ op: "object.null", type: entry.type.typeIndex }]);
     const half = PROGRAM_ACCESSOR_HALVES[entry.id];
     const wrapper = kinds.find((row) => entry.id === realmMethodId(row.kind + ".prototype", "valueOf"));
     tx.fillFunction(
@@ -961,7 +965,7 @@ export function fillNativeBuiltinFunctionResources(
   });
   fill("realmIdentity", {
     locals: [],
-    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...readBuiltinRealmGlobal(d, d.realm), { op: "object.non_null" }, { op: "value.from_object" }],
   });
   if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));

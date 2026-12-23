@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Bound physical handles supplied by the owner after reservation, never allocated here. */
 export interface PreparedNativeQueueHandle<Kind extends "type" | "global" | "function"> {
@@ -40,7 +41,7 @@ export function buildGrowLocals(resources: PreparedNativeMicrotaskReservations):
   ];
 }
 
-export function buildGrowBody(resources: PreparedNativeMicrotaskReservations): Instr[] {
+export function buildGrowBody(resources: PreparedNativeMicrotaskReservations): NeutralInstr[] {
   const newCapLocal = 0;
   const oldFuncs = 1;
   const oldCaps = 2;
@@ -65,25 +66,25 @@ export function buildGrowBody(resources: PreparedNativeMicrotaskReservations): I
 
     // Allocate the new arrays with init = ref.null.
     // funcs: array.new (default=null funcref) of $newCap.
-    { op: "ref.null.func" },
+    { op: "function.null" },
     { op: "local.get", index: newCapLocal },
-    { op: "array.new", typeIdx: resources.types.functions.index },
+    { op: "sequence.new", type: resources.types.functions.index },
     { op: "global.set", index: resources.globals.functions.index },
 
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "local.get", index: newCapLocal },
-    { op: "array.new", typeIdx: resources.types.arguments.index },
+    { op: "sequence.new", type: resources.types.arguments.index },
     { op: "global.set", index: resources.globals.captures.index },
 
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "local.get", index: newCapLocal },
-    { op: "array.new", typeIdx: resources.types.arguments.index },
+    { op: "sequence.new", type: resources.types.arguments.index },
     { op: "global.set", index: resources.globals.arguments.index },
 
     // If oldFuncs is null, no live entries to copy. Just reset head/tail
     // pointers and capacity, then return.
     { op: "local.get", index: oldFuncs },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -121,28 +122,28 @@ export function buildGrowBody(resources: PreparedNativeMicrotaskReservations): I
             { op: "global.get", index: resources.globals.functions.index },
             { op: "local.get", index: dst },
             { op: "local.get", index: oldFuncs },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: i },
-            { op: "array.get", typeIdx: resources.types.functions.index },
-            { op: "array.set", typeIdx: resources.types.functions.index },
+            { op: "sequence.get", type: resources.types.functions.index },
+            { op: "sequence.set", type: resources.types.functions.index },
 
             // caps[dst] = oldCaps[i]
             { op: "global.get", index: resources.globals.captures.index },
             { op: "local.get", index: dst },
             { op: "local.get", index: oldCaps },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: i },
-            { op: "array.get", typeIdx: resources.types.arguments.index },
-            { op: "array.set", typeIdx: resources.types.arguments.index },
+            { op: "sequence.get", type: resources.types.arguments.index },
+            { op: "sequence.set", type: resources.types.arguments.index },
 
             // args[dst] = oldArgs[i]
             { op: "global.get", index: resources.globals.arguments.index },
             { op: "local.get", index: dst },
             { op: "local.get", index: oldArgs },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "local.get", index: i },
-            { op: "array.get", typeIdx: resources.types.arguments.index },
-            { op: "array.set", typeIdx: resources.types.arguments.index },
+            { op: "sequence.get", type: resources.types.arguments.index },
+            { op: "sequence.set", type: resources.types.arguments.index },
 
             // i++, dst++
             { op: "local.get", index: i },
@@ -170,7 +171,7 @@ export function buildGrowBody(resources: PreparedNativeMicrotaskReservations): I
   ];
 }
 
-export function buildEnqueueBody(resources: PreparedNativeMicrotaskReservations): Instr[] {
+export function buildEnqueueBody(resources: PreparedNativeMicrotaskReservations): NeutralInstr[] {
   const fnLocal = 0;
   const capsLocal = 1;
   const argLocal = 2;
@@ -178,7 +179,7 @@ export function buildEnqueueBody(resources: PreparedNativeMicrotaskReservations)
   return [
     // Lazy first-allocate. Test `funcs` against null.
     { op: "global.get", index: resources.globals.functions.index },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -205,22 +206,22 @@ export function buildEnqueueBody(resources: PreparedNativeMicrotaskReservations)
 
     // Store fn, caps, arg at index `tail`.
     { op: "global.get", index: resources.globals.functions.index },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "global.get", index: resources.globals.tail.index },
     { op: "local.get", index: fnLocal },
-    { op: "array.set", typeIdx: resources.types.functions.index },
+    { op: "sequence.set", type: resources.types.functions.index },
 
     { op: "global.get", index: resources.globals.captures.index },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "global.get", index: resources.globals.tail.index },
     { op: "local.get", index: capsLocal },
-    { op: "array.set", typeIdx: resources.types.arguments.index },
+    { op: "sequence.set", type: resources.types.arguments.index },
 
     { op: "global.get", index: resources.globals.arguments.index },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "global.get", index: resources.globals.tail.index },
     { op: "local.get", index: argLocal },
-    { op: "array.set", typeIdx: resources.types.arguments.index },
+    { op: "sequence.set", type: resources.types.arguments.index },
 
     // tail++
     { op: "global.get", index: resources.globals.tail.index },
@@ -238,7 +239,7 @@ export function buildDrainLocals(): LocalDef[] {
   ];
 }
 
-export function buildDrainBody(resources: PreparedNativeMicrotaskReservations, single = false): Instr[] {
+export function buildDrainBody(resources: PreparedNativeMicrotaskReservations, single = false): NeutralInstr[] {
   const fnLocal = 0;
   const capsLocal = 1;
   const argLocal = 2;
@@ -247,7 +248,7 @@ export function buildDrainBody(resources: PreparedNativeMicrotaskReservations, s
     // If the queue was never used (`funcs` global null), there's nothing
     // to drain. Early-return to avoid `ref.as_non_null` on a null ref.
     { op: "global.get", index: resources.globals.functions.index },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -271,21 +272,21 @@ export function buildDrainBody(resources: PreparedNativeMicrotaskReservations, s
 
             // Read fn, caps, arg at head.
             { op: "global.get", index: resources.globals.functions.index },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "global.get", index: resources.globals.head.index },
-            { op: "array.get", typeIdx: resources.types.functions.index },
+            { op: "sequence.get", type: resources.types.functions.index },
             { op: "local.set", index: fnLocal },
 
             { op: "global.get", index: resources.globals.captures.index },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "global.get", index: resources.globals.head.index },
-            { op: "array.get", typeIdx: resources.types.arguments.index },
+            { op: "sequence.get", type: resources.types.arguments.index },
             { op: "local.set", index: capsLocal },
 
             { op: "global.get", index: resources.globals.arguments.index },
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             { op: "global.get", index: resources.globals.head.index },
-            { op: "array.get", typeIdx: resources.types.arguments.index },
+            { op: "sequence.get", type: resources.types.arguments.index },
             { op: "local.set", index: argLocal },
 
             // head++ (advance BEFORE the call so a callback that enqueues
@@ -301,12 +302,12 @@ export function buildDrainBody(resources: PreparedNativeMicrotaskReservations, s
             { op: "local.get", index: capsLocal },
             { op: "local.get", index: argLocal },
             { op: "local.get", index: fnLocal },
-            { op: "ref.cast", typeIdx: resources.types.callback.index },
-            { op: "call_ref", typeIdx: resources.types.callback.index },
+            { op: "object.as", type: resources.types.callback.index },
+            { op: "function.call", type: resources.types.callback.index },
             { op: "drop" },
 
             // depth 0: re-enter the loop label.
-            ...(single ? [{ op: "return" } as Instr] : [{ op: "br", depth: 0 } as Instr]),
+            ...(single ? [{ op: "return" } as NeutralInstr] : [{ op: "br", depth: 0 } as NeutralInstr]),
           ],
         },
       ],

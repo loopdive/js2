@@ -27,6 +27,7 @@ import { emitWat } from "../src/emit/wat.js";
 import { createJavaScriptAdapterManifest } from "../src/adapter-manifest.js";
 import { resolveCompileTargetProfile } from "../src/target-profile.js";
 import { generateImportsHelper } from "../src/compiler/output.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 // These origins/catalogs are explicit DATA attachments, not Package B minted provenance.
 const NUMERIC = `export function calculate(value:number):number {
@@ -214,8 +215,8 @@ async function artifact(
   const emitted = emitAcceptedIrProgram(accepted);
   expect(emitted.emittedUnitIds).toEqual(accepted.runtime.prepared.functions.map((body) => body.unitId));
   expect(emitted.module.imports).toEqual([]);
-  const binary = emitBinary(emitted.module),
-    wat = emitWat(emitted.module);
+  const binary = emitBinary(gcModule(emitted.module)),
+    wat = emitWat(gcModule(emitted.module));
   const { instance } = await WebAssembly.instantiate(new Uint8Array(binary));
   const callable = instance.exports[name];
   if (typeof callable !== "function") throw new Error("real numeric export absent");

@@ -92,7 +92,7 @@ global or imported name                                          0           31
 - A review with about 100 small attack programs found twelve more faults, among them names that are declared twice and a
   bare `return`. They are fixed, with their programs as tests, or are the compiler answers below.
 - Found on the way, not changed here, each a type the compiler itself takes for certain: `JSON.stringify(undefined)` as
-  `string`; a script function as unchanged after `this.f = other`; and `-t` or `t * t` counts as `number` for an untyped `t`, because the compiler
+  `string`, and `-t` or `t * t` counts as `number` for an untyped `t`, because the compiler
   converts with ToNumber. With a BigInt from a property the program then traps, where JavaScript gives a BigInt.
 
 Limits: the file counts as the whole program; a variable's type is one for its whole life, so `undefined` before the

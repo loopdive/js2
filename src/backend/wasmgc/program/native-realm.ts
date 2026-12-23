@@ -41,7 +41,7 @@ import {
   builtinUndefined,
   sourceClosureOrdinal,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedIrProgram,
   PreparedIrProgramRuntimeProjection,
@@ -227,6 +227,7 @@ import {
   requireCompletedNativeSourceObjects,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
+import type { LowerLibraryFunction } from "../resources/native-library-rows.js";
 
 function fail(detail: string): never {
   throw Error("native realm composition: " + detail);
@@ -1073,7 +1074,7 @@ function fillRealmRegExp(
   const prototype = k.kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID);
   if (!prototype) fail("missing RegExp prototype");
   const kernel = nativeBuiltinFunctionOperands(tx, k.kernel);
-  const realmThrow = (name: RaisedErrorName, message: string): Instr[] => {
+  const realmThrow = (name: RaisedErrorName, message: string): NeutralInstr[] => {
     const error = pack.substrate.errors.raised[name];
     if (!error) fail(`missing RegExp ${name}`);
     return builtinThrow(kernel, error.handle, kernel.text(message));
@@ -1084,7 +1085,7 @@ function fillRealmRegExp(
     construction: { throwSyntax },
     prototype: prototype.global,
     initialize: k.kernel.functions.initialize,
-    lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "extern.convert_any" }],
+    lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "value.from_object" }],
     boxNumber: pack.strings.number!.values.functions.boxNumber,
     defineData: k.descriptors.defineData,
   });
@@ -1098,7 +1099,8 @@ function fillRealmRegExp(
 export function fillNativeRealmResources(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
-): ReadonlyMap<number, readonly Instr[]> {
+  lowerLibrary: LowerLibraryFunction,
+): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = current(tx, pack),
     k = owner.kernel;
   if (tx.state !== "filling" || owner.phase !== "reserved" || !k) fail("invalid or duplicate canonical realm fill");
@@ -1149,7 +1151,7 @@ export function fillNativeRealmResources(
     });
     k.species?.fill();
     k.sumPrecise?.fill();
-    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
+    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects, lowerLibrary);
     owner.phase = "complete";
     return realmValues;
   } catch (error) {

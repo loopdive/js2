@@ -17,6 +17,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -41,11 +42,9 @@ import {
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
-  PhysicalFunctionDefinition,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 import type { reserveNativeRealmSumPrecise } from "./native-realm-sum-precise.js";
@@ -63,7 +62,8 @@ import type { NativeBigIntReservations } from "./native-bigint.js";
 import { BIGINT_OPERATOR_ROWS, bigIntCarriers } from "./native-bigint-operator-rows.js";
 import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
-import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
@@ -259,13 +259,20 @@ function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependen
 /** The externref of a realm string literal. */
 function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-  return (text: string): Instr[] => [...nativeStringLiteralInstrs(tx, strings, text), { op: "extern.convert_any" }];
+  return (text: string): NeutralInstr[] => [
+    ...nativeStringLiteralInstrs(tx, strings, text),
+    { op: "value.from_object" },
+  ];
 }
 /**
  * The held realm object `id`, once the realm is initialized: (#7574) the root, (#7561) a family's ordinary object, or a
  * built-in function object (the bootstrap's Function.prototype included) through its entry's getter.
  */
-function heldObject(tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctionReservations, id: string): Instr[] {
+function heldObject(
+  tx: PhysicalModuleReservations,
+  kernel: NativeBuiltinFunctionReservations,
+  id: string,
+): NeutralInstr[] {
   if (id === OBJECT_PROTOTYPE_ID) return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const object = d.objects.find((row) => row.id === id);
@@ -287,7 +294,7 @@ const wrapperKinds = (d: NativeSourceObjectDependencies, tx: PhysicalModuleReser
 /** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
 function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-  const flat = neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle));
+  const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
   return {
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
     nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
@@ -300,18 +307,19 @@ interface RecordHelpers {
   readonly toPropertyDescriptor: FuncHandle;
 }
 /** `own`: the row's own helpers (`OwnHelper`), in its order. */
-type IntrinsicValue = { readonly selector: number; readonly value: readonly Instr[] };
+type IntrinsicValue = { readonly selector: number; readonly value: readonly NeutralInstr[] };
 type Body = (
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   helpers: RecordHelpers | undefined,
   own: readonly FuncHandle[],
-) => PhysicalFunctionDefinition & Readonly<{ intrinsicValues?: readonly IntrinsicValue[]; ordinaryHits?: number }>;
+  lowerLibrary: LowerLibraryFunction,
+) => NeutralFunction & Readonly<{ intrinsicValues?: readonly IntrinsicValue[]; ordinaryHits?: number }>;
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
  * no helper is reserved. (#8297) A helper is reserved once however many rows list it (Date's calendar conversions),
- * and `needs` names the helpers its own body calls (the formatter's civil-from-days): its body gets their functions,
+ * and `needs` names the helpers its own body calls (the formatter's civil date): its body gets their functions,
  * in that order.
  */
 interface OwnHelper {
@@ -322,7 +330,8 @@ interface OwnHelper {
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
     needs: readonly FuncHandle[],
-  ) => PhysicalFunctionDefinition;
+    lowerLibrary: LowerLibraryFunction,
+  ) => NeutralFunction;
   readonly servedAs?: string;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
@@ -352,7 +361,7 @@ function objectStaticOperands(
     push: d.push,
     vectorTypeIdx: d.vectorTypeIdx,
     vectorArrayTypeIdx: d.vectorArrayTypeIdx,
-    undefinedValue: [{ op: "global.get", index: d.undefinedGlobal }, { op: "extern.convert_any" }],
+    undefinedValue: [{ op: "global.get", index: d.undefinedGlobal }, { op: "value.from_object" }],
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
   };
@@ -391,7 +400,7 @@ const RECORD_SIGNATURES = {
 function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "field"): Row {
   const params = kind === "pop" || kind === "shift" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
   const body: Body = ({ kernel, arrays }, tx) => {
-    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
+    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
     if (!arrays) return miss;
     const operands = nativeBuiltinFunctionOperands(tx, kernel);
     if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
@@ -435,7 +444,7 @@ function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "ter
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
       return {
         locals: [],
-        body: [kind === "word" ? { op: "ref.null.extern" } : { op: "i32.const", value: kind === "dispatch" ? -1 : 0 }],
+        body: [kind === "word" ? { op: "value.null" } : { op: "i32.const", value: kind === "dispatch" ? -1 : 0 }],
       };
     return buildAdvanceAsciiPrefixDefinition(
       {
@@ -500,13 +509,13 @@ const stringCaseRow: Row = {
     locals: [],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       {
-        op: "ref.cast",
-        typeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        op: "object.as",
+        type: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
       },
       { op: "call", funcIdx: fn! },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ],
   }),
 };
@@ -853,7 +862,7 @@ const ROWS = {
           flattenIdx: flatten.flatten.handle,
           indexIdx: kernel.functions.arrayIndex.handle,
         },
-        [{ op: "global.get", index: undefinedGlobal }, { op: "extern.convert_any" }],
+        [{ op: "global.get", index: undefinedGlobal }, { op: "value.from_object" }],
       );
     },
   },
@@ -1052,8 +1061,8 @@ const ROWS = {
       locals: [],
       body: [
         { op: "local.get", index: 0 },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: layouts.object.typeIndex },
+        { op: "value.to_object" },
+        { op: "object.is", type: layouts.object.typeIndex },
       ],
     }),
   },
@@ -1182,7 +1191,7 @@ const ROWS = {
       // program value where the realm seeds it with a function value it holds (its `constructor`, `call`).
       const { root, intrinsics } = kernel.requests.requirements;
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
-      const value = (id: string): readonly Instr[] | undefined => {
+      const value = (id: string): readonly NeutralInstr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
         // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
@@ -1247,7 +1256,9 @@ const ROWS = {
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const methods = (kind: string) =>
         WRAPPER_METHODS.map((name) => ({
-          value: [{ op: "call", funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle } as Instr],
+          value: [
+            { op: "call", funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle } as NeutralInstr,
+          ],
           throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
         }));
       return buildWrapperDataDefinition({
@@ -1524,7 +1535,8 @@ export function nativeSourceObjectReservationInventory(
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
-): ReadonlyMap<number, readonly Instr[]> {
+  lowerLibrary: LowerLibraryFunction,
+): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
   const { toPropertyDescriptor } = owner;
@@ -1543,15 +1555,15 @@ export function fillNativeSourceObjectResources(
   if (owner.random) fillMathRandom(tx, owner.random);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
-    tx.fillFunction(token, helper.body(owner.dependencies, tx, needs));
+    tx.fillFunction(token, helper.body(owner.dependencies, tx, needs, lowerLibrary));
   }
-  const realmValues = new Map<number, readonly Instr[]>();
+  const realmValues = new Map<number, readonly NeutralInstr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
-    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body: neutralToGc(body) }));
+    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
+    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

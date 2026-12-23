@@ -102,8 +102,8 @@ describe("#7354 F1 — the function kind", () => {
   it.each([
     [
       "a member read of a Function.prototype key the realm does not hold",
-      "function g() {} var k = g.toString;",
-      "member read 'toString' of a function needs Function.prototype's properties",
+      "function g() {} var k = g.valueOf;",
+      "member read 'valueOf' of a function needs Function.prototype's properties",
     ],
     // (#7354 H2) The write of the inherited accessor stops at its own site.
     [

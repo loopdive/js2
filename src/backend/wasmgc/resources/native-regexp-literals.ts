@@ -13,7 +13,7 @@ import {
   RE_FLAG_D,
   type NativeRegExpLiteralProgram,
 } from "../../../runtime/contracts/regexp-bytecode.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import {
   executeNativeResourceRecipe,
@@ -122,11 +122,11 @@ export function reserveNativeRegExpLiteralResources(
     ]),
   );
 
-  function fill(emitSource: (source: string) => readonly Instr[]) {
+  function fill(emitSource: (source: string) => readonly NeutralInstr[]) {
     for (const [slot, values] of slots) tx.fillGlobal(slot, regExpI32ArrayInstrs(words.typeIndex, values));
-    const body: Instr[] = [];
+    const body: NeutralInstr[] = [];
     for (const [index, row] of rows.entries()) {
-      const arm: Instr[] = [];
+      const arm: NeutralInstr[] = [];
       emitNativeRegExpCreation(carrier.typeIndex, row.program, {
         emit: (...instructions) => arm.push(...instructions),
         words: (field) => arm.push({ op: "global.get", index: tx.physicalIndex(row[field]) }),

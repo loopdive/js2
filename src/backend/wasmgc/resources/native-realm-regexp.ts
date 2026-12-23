@@ -27,7 +27,8 @@ import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compiler.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -139,7 +140,7 @@ export function reserveNativeRealmRegExpResources(
   function fill(dependencies: {
     readonly initialize: FunctionReservation;
     readonly prototype: GlobalReservation;
-    readonly lastIndexKey: readonly Instr[];
+    readonly lastIndexKey: readonly NeutralInstr[];
     readonly boxNumber: FunctionReservation;
     readonly defineData: FunctionReservation;
     /** (#7699) What a construct body throws: its SyntaxError. */
@@ -155,8 +156,8 @@ export function reserveNativeRealmRegExpResources(
         ...asOrdinaryObject(object.typeIndex),
         ...ordinaryObjectStorageFields(propMap.typeIndex, NATIVE_OBJECT_INITIAL_CAPACITY, REALM_BRAND.regexp),
         { op: "local.get", index: 0 },
-        { op: "struct.new", typeIdx: carrier.typeIndex },
-        { op: "extern.convert_any" },
+        { op: "record.new", type: carrier.typeIndex },
+        { op: "value.from_object" },
         { op: "local.tee", index: 1 },
         ...structuredClone(lastIndexKey),
         { op: "f64.const", value: 0 },
@@ -181,11 +182,7 @@ export function reserveNativeRealmRegExpResources(
       );
     tx.fillFunction(isRegExp, {
       locals: [],
-      body: [
-        { op: "local.get", index: 0 },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: carrier.typeIndex },
-      ],
+      body: [{ op: "local.get", index: 0 }, { op: "value.to_object" }, { op: "object.is", type: carrier.typeIndex }],
     });
   }
   return Object.freeze({
@@ -202,7 +199,7 @@ export function reserveNativeRealmRegExpResources(
 }
 
 export interface NativeRealmRegExpConstruction {
-  readonly throwSyntax: () => Instr[];
+  readonly throwSyntax: () => NeutralInstr[];
 }
 
 /**
@@ -215,49 +212,49 @@ function constructBody(
   d: NativeRealmRegExpConstruction,
   { carrier, matcherField }: { readonly carrier: TypeReservation; readonly matcherField: number },
   wrap: FunctionReservation,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const [bits, pattern, matcher] = [2, 3, 4];
-  const wrapped: Instr[] = [
+  const wrapped: NeutralInstr[] = [
     { op: "local.get", index: matcher },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "call", funcIdx: wrap.handle },
   ];
-  const flat = (param: number): Instr[] => [
+  const flat = (param: number): NeutralInstr[] => [
     { op: "local.get", index: param },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: compiler.layout.anyStrTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: compiler.layout.anyStrTypeIdx },
     { op: "call", funcIdx: compiler.flatten.handle },
   ];
-  const answerIf = (cond: Instr[], answer: Instr[]): Instr[] => [
+  const answerIf = (cond: NeutralInstr[], answer: NeutralInstr[]): NeutralInstr[] => [
     ...cond,
     { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }], else: [] },
   ];
   // The matcher program is immutable after publication. Each wrapper owns its
   // own observable lastIndex and properties, even when it shares that program.
-  const sourcePattern: Instr[] = [
+  const sourcePattern: NeutralInstr[] = [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: carrier.typeIndex },
+    { op: "value.to_object" },
+    { op: "object.is", type: carrier.typeIndex },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 0 },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: carrier.typeIndex },
-        { op: "struct.get", typeIdx: carrier.typeIndex, fieldIdx: matcherField },
+        { op: "value.to_object" },
+        { op: "object.as", type: carrier.typeIndex },
+        { op: "record.get", type: carrier.typeIndex, field: matcherField },
         { op: "local.set", index: matcher },
         ...answerIf(
           [
             { op: "local.get", index: 1 },
-            { op: "any.convert_extern" },
-            { op: "ref.test", typeIdx: compiler.layout.anyStrTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.is", type: compiler.layout.anyStrTypeIdx },
             { op: "i32.eqz" },
           ],
           wrapped,
         ),
         { op: "local.get", index: matcher },
-        { op: "struct.get", typeIdx: compiler.carrier.typeIndex, fieldIdx: REGEXP_ORIGINAL_SOURCE_FIELD },
+        { op: "record.get", type: compiler.carrier.typeIndex, field: REGEXP_ORIGINAL_SOURCE_FIELD },
         { op: "call", funcIdx: compiler.flatten.handle },
         { op: "local.set", index: pattern },
       ],
@@ -282,7 +279,7 @@ function constructBody(
       { op: "local.get", index: bits },
       { op: "call", funcIdx: compiler.driver.handle },
       { op: "local.tee", index: matcher },
-      ...answerIf([{ op: "ref.is_null" }], [{ op: "ref.null.extern" }]),
+      ...answerIf([{ op: "object.is_null" }], [{ op: "value.null" }]),
       ...structuredClone(wrapped),
     ],
   };
@@ -349,7 +346,7 @@ export function reserveNativeRealmRegExpMatch(
         "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal" | "createNull"
       >;
     readonly arrays?: NativeRealmArrays;
-    readonly stepCapThrow: readonly Instr[];
+    readonly stepCapThrow: readonly NeutralInstr[];
   }): void {
     const { kernel, arrays, stepCapThrow } = dependencies;
     const indexedWords = regexp.construct !== undefined;
@@ -445,11 +442,11 @@ export function reserveNativeRealmRegExpMatch(
       );
   }
   /** The flat string of the string parameter `index`. */
-  function flat(index: number): Instr[] {
+  function flat(index: number): NeutralInstr[] {
     return [
       { op: "local.get", index },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: layout.anyStrTypeIdx },
       { op: "call", funcIdx: flatten.flatten.handle },
     ];
   }
@@ -461,22 +458,22 @@ export function reserveNativeRealmRegExpMatch(
     kernel: Parameters<typeof fill>[0]["kernel"],
     parameters: number,
     tail: (
-      exec: { readonly core: readonly Instr[]; readonly match: RegExpBuiltinMatch },
+      exec: { readonly core: readonly NeutralInstr[]; readonly match: RegExpBuiltinMatch },
       operands: Omit<RegExpBuiltinExecOperands, "search">,
       allocate: (name: string, type: ValType) => number,
-    ) => Instr[],
+    ) => NeutralInstr[],
     allowEmptyIndexedCaptures = false,
-  ): { locals: LocalDef[]; body: Instr[] } {
+  ): { locals: LocalDef[]; body: NeutralInstr[] } {
     const locals: LocalDef[] = [];
-    const core: Instr[] = [];
+    const core: NeutralInstr[] = [];
     const allocate = (name: string, type: ValType) => locals.push({ name, type }) + parameters - 1;
     const matcher = allocate("matcher", { kind: "ref", typeIdx: literals.carrier.typeIndex });
     const subject = allocate("subject", { kind: "ref", typeIdx: layout.nativeStrTypeIdx });
-    const body: Instr[] = [
+    const body: NeutralInstr[] = [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: regexp.carrier.typeIndex },
-      { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: regexp.matcherField },
+      { op: "value.to_object" },
+      { op: "object.as", type: regexp.carrier.typeIndex },
+      { op: "record.get", type: regexp.carrier.typeIndex, field: regexp.matcherField },
       { op: "local.set", index: matcher },
       ...flat(1),
       { op: "local.set", index: subject },
@@ -495,10 +492,10 @@ export function reserveNativeRealmRegExpMatch(
         local: allocate,
         acquireCaptures: (slots) => {
           const captures = allocate("captures", { kind: "ref", typeIdx: words.typeIndex });
-          const ordinary: Instr[] = [
+          const ordinary: NeutralInstr[] = [
             { op: "i32.const", value: -1 },
             { op: "local.get", index: slots },
-            { op: "array.new", typeIdx: words.typeIndex },
+            { op: "sequence.new", type: words.typeIndex },
           ];
           const captureArray = allowEmptyIndexedCaptures
             ? indexedBooleanCaptureArray(

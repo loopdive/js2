@@ -21,7 +21,7 @@ import {
   type RxFnBody,
   type RxFnName,
 } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/env.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -76,7 +76,7 @@ export function reserveNativeRegExpPatternCompiler(
     results: [matcher],
   });
 
-  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => Instr[] }): void {
+  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => NeutralInstr[] }): void {
     tag = dependencies.exceptionTag;
     for (const { token, body } of helpers) tx.fillFunction(token, body());
     tx.fillFunction(

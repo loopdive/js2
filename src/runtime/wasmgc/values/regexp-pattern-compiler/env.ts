@@ -18,7 +18,8 @@
  * helper through {@link RxEnv.define}, so the legacy emitter and a Prepared
  * realm register the same functions.
  */
-import type { FuncHandle, Instr, LocalDef, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef } from "../../../../wasm/model/module-records.js";
 import { Locals, add, c, get, mul, resolveLabels, type X } from "./dsl.js";
 
@@ -174,7 +175,7 @@ export interface RxFnSignature {
 /** A helper's built body. */
 export interface RxFnBody {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 export interface RxEnv {
@@ -242,7 +243,7 @@ export function defineRxFn(
     // inlined copy inside a caller's loop would otherwise see the previous
     // iteration's values.
     const zeroInit: X = L.defs.flatMap((def, i) =>
-      def.type.kind === "i32" ? [...c(0), { op: "local.set", index: params.length + i } as Instr] : [],
+      def.type.kind === "i32" ? [...c(0), { op: "local.set", index: params.length + i } as NeutralInstr] : [],
     );
     return { locals: L.defs, body: resolveLabels([...zeroInit, ...built]) };
   });
@@ -252,26 +253,26 @@ export function defineRxFn(
 /** Read a state field (state is local 0). */
 export const sg = (E: RxEnv, field: number): X => [
   { op: "local.get", index: 0 },
-  { op: "struct.get", typeIdx: E.st, fieldIdx: field },
+  { op: "record.get", type: E.st, field: field },
 ];
 /** Write a state field. */
 export const ss = (E: RxEnv, field: number, value: X): X => [
   { op: "local.get", index: 0 },
   ...value,
-  { op: "struct.set", typeIdx: E.st, fieldIdx: field },
+  { op: "record.set", type: E.st, field: field },
 ];
-export const ag = (E: RxEnv, array: X, index: X): X => [...array, ...index, { op: "array.get", typeIdx: E.arr }];
+export const ag = (E: RxEnv, array: X, index: X): X => [...array, ...index, { op: "sequence.get", type: E.arr }];
 export const as = (E: RxEnv, array: X, index: X, value: X): X => [
   ...array,
   ...index,
   ...value,
-  { op: "array.set", typeIdx: E.arr },
+  { op: "sequence.set", type: E.arr },
 ];
 /** Pattern code unit at absolute index `index`. */
 export const src = (E: RxEnv, index: X): X => [
   ...sg(E, F_SRC),
   ...add(sg(E, F_SOFF), index),
-  { op: "array.get_u", typeIdx: E.sdata },
+  { op: "sequence.get_unsigned", type: E.sdata },
 ];
 /** Node field read. */
 export const nf = (E: RxEnv, node: X, field: number): X => ag(E, sg(E, F_NODES), add(mul(node, c(NODE_W)), c(field)));
@@ -281,7 +282,7 @@ export const nset = (E: RxEnv, node: X, field: number, value: X): X =>
 /** Record the bail reason and unwind to the driver's catch. */
 export const bail = (E: RxEnv, reason: number): X => [
   ...ss(E, F_ERR, c(reason)),
-  { op: "ref.null.extern" },
+  { op: "value.null" },
   { op: "throw", tagIdx: E.tag },
 ];
 /** `state` local for passing along. */
@@ -289,4 +290,4 @@ export const ST: X = get(0);
 /** Advance the parse cursor by `n`. */
 export const advance = (E: RxEnv, n = 1): X => ss(E, F_POS, add(sg(E, F_POS), c(n)));
 
-export type { Instr };
+export type { NeutralInstr };
