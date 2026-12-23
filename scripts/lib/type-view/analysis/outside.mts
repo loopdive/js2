@@ -2,27 +2,32 @@
 //
 // (#8869) What code outside the file, and built-ins that no table describes, do with the values they get.
 //
-// Code outside the file calls the functions it is handed, with values of any type, and may return the objects it is
-// handed. It stores nothing in them, and does not keep them for a later call.
+// Code outside the file calls the functions it is handed, and the methods of the objects it is handed, with values of
+// any type and with whatever else it was handed. It may return those objects too, but it stores nothing in them.
+//
+// So an open value can be any object that was handed out. One object stands for all of them: what the file does to an
+// open value happens to it, and each object that was handed out has its properties too.
 import type ts from "typescript";
-import { join, type Known, NONE, objectsOf, only, open, type Type } from "./known.mts";
-import { type AbstractObject, ANY, type Cell, SYMBOL } from "./objects.mts";
+import { join, type Known, NONE, OBJECT, objectsOf, only, open } from "./known.mts";
+import { AbstractObject, ANY, type Cell, SYMBOL } from "./objects.mts";
 import type { ProgramFlow } from "./program-flow.mts";
 
-export const fromOutside = (at: ts.Node): Known => open("value from outside the file", at);
+const fromOutside = (at: ts.Node): Known => open("value from outside the file", at);
 
 export class Outside {
   readonly anything: Known;
-  /** With what `this` is, besides the objects that a function is stored in. */
+  /** With what `this` is in a call, besides the objects that the function is stored in. */
   readonly #handedOut = new Map<AbstractObject, Cell>();
-  readonly #inBuiltIns = new Set<AbstractObject>();
+  readonly #anyHandedOut: AbstractObject;
   readonly #touched = new Set<AbstractObject>();
+  readonly #unseen = new Set<AbstractObject>();
 
   constructor(
     private readonly flow: ProgramFlow,
     private readonly source: ts.SourceFile,
   ) {
     this.anything = fromOutside(source);
+    this.#anyHandedOut = new AbstractObject("outside", { name: OBJECT, isIterable: true }, flow.growth);
   }
 
   /** Code that gets an object may read and write its properties, which runs the accessors. */
@@ -34,47 +39,61 @@ export class Outside {
     }
   }
 
-  /** A built-in that no table describes gets the values, and may call their methods. */
-  giveToBuiltIn(values: Known): void {
-    this.touch(values);
-    this.handOut(values, this.anything);
-    for (const object of objectsOf(values)) if (!object.isBuiltIn) this.#inBuiltIns.add(object);
+  /** The objects that a store into one of the values can change. */
+  changed(values: Known): AbstractObject[] {
+    return values.open ? [...objectsOf(values), this.#anyHandedOut] : objectsOf(values);
   }
 
-  /** Code outside the file, or one that does not spell it, may call every function among the values. */
+  /** The values go where they may be called on any `this`, as in a built-in that no table describes. */
+  handOutLoose(values: Known): void {
+    this.handOut(values, this.anything);
+  }
+
+  /** Code outside the file, or one that does not spell it, gets the values. */
   handOut(values: Known, self: Known = NONE): void {
+    this.touch(values);
     for (const object of objectsOf(values)) {
-      if (object.isBuiltIn || !object.code) continue;
+      if (object.isBuiltIn) continue;
       if (!this.#handedOut.has(object)) {
         this.#handedOut.set(object, this.flow.cell());
+        object.release(this.#anyHandedOut);
         this.flow.growth.count++;
       }
       this.#handedOut.get(object)!.add(self);
     }
   }
 
+  /** The language itself may call the functions, as it does `toString`; what they give stays in the file. */
+  callUnseen(functions: Known): void {
+    for (const object of objectsOf(functions)) {
+      if (object.isBuiltIn || !object.code || this.#unseen.has(object)) continue;
+      this.#unseen.add(object);
+      this.flow.growth.count++;
+    }
+  }
+
   /** Runs what was handed out: a constructor with `new`, and a method on the objects that have it. */
   callFromOutside(): void {
-    for (const object of this.#inBuiltIns)
-      for (const key of [ANY, SYMBOL] as const)
-        this.handOut(this.flow.read(only(object), key, this.source), this.anything);
     for (const object of this.#touched)
       for (const each of object.chain()) {
         this.handOut(this.flow.call(each.accessors("get"), only(object), { listed: [] }, this.source));
         this.flow.call(each.accessors("set"), only(object), { listed: [this.anything] }, this.source);
       }
+    const holdersOf = this.#holders();
+    for (const object of this.#unseen) {
+      const self = holdersOf(object) ?? this.anything;
+      this.touch(object.code!.call(self, { listed: [], more: this.anything }, this.source));
+    }
     for (const [object, self] of this.#handedOut) {
+      for (const key of [ANY, SYMBOL] as const) this.handOut(this.flow.read(only(object), key, this.source), self);
       const { at, code } = object;
+      if (!code) continue;
       const any = fromOutside(typeof at === "string" ? this.source : at);
       const args = { listed: [], more: any };
-      const result = this.#isConstructor(object)
-        ? this.flow.construct(only(object), args, this.source)
-        : code!.call(join(self, this.#holdersOf(object) ?? any), args, this.source);
-      if (self.open) this.giveToBuiltIn(result);
-      else {
-        this.touch(result);
-        this.handOut(result);
-      }
+      const isConstructor = this.#isConstructor(object);
+      if (isConstructor) this.handOut(this.flow.construct(only(object), args, this.source), self);
+      if (!isConstructor || self.open)
+        this.handOut(code.call(join(self, holdersOf(object) ?? any), args, this.source), self);
     }
   }
 
@@ -84,18 +103,27 @@ export class Outside {
     return code?.isClass === true || this.flow.madeAt(at, "instance") !== undefined || methods.length > 1;
   }
 
-  /** The objects that a function is stored in, and those that inherit from them. */
-  #holdersOf(fn: AbstractObject): Known | undefined {
-    const holders = new Set<Type>();
-    const all = [...this.flow.objects()];
-    // Its own `prototype.constructor` is no place to call it from.
-    const own = this.flow.madeAt(fn.at, "prototype");
-    for (const object of all) if (object !== own && object.holds(fn)) holders.add(object);
-    for (let size = 0; size !== holders.size; ) {
-      size = holders.size;
-      for (const object of all)
-        if (objectsOf(object.prototypes).some((above) => holders.has(above))) holders.add(object);
+  /** Gives the objects that a function is stored in, and those that inherit from them. */
+  #holders(): (fn: AbstractObject) => Known | undefined {
+    const holders = new Map<AbstractObject, AbstractObject[]>();
+    const heirs = new Map<AbstractObject, AbstractObject[]>();
+    const push = (map: typeof heirs, key: AbstractObject, value: AbstractObject): void => {
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(value);
+    };
+    for (const object of this.flow.objects()) {
+      for (const held of objectsOf(object.held())) push(holders, held, object);
+      for (const above of objectsOf(object.prototypes)) push(heirs, above, object);
     }
-    return holders.size > 0 ? { types: holders } : undefined;
+    const unknown = new Set(objectsOf(this.#anyHandedOut.held()));
+    return (fn) => {
+      // Its own `prototype.constructor` is no place to call it from.
+      const own = this.flow.madeAt(fn.at, "prototype");
+      const found = new Set((holders.get(fn) ?? []).filter((object) => object !== own));
+      for (const object of found) for (const heir of heirs.get(object) ?? []) found.add(heir);
+      // Stored in an open value, it can be called on anything.
+      if (found.size > 0) return { types: found, open: unknown.has(fn) ? this.anything.open : undefined };
+      return undefined;
+    };
   }
 }

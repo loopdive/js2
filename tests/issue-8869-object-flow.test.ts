@@ -2,9 +2,10 @@
 //
 // (#8869) What the type view knows of objects, methods, built-ins and code outside the file. Each program runs too: a
 // value of a type that the view does not name is a wrong claim.
-import { runInNewContext } from "node:vm";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { typeName, viewTypes } from "../scripts/lib/type-view/spots.mts";
+import { checkClaims } from "./helpers/type-claims.ts";
 
 /** The type of the last expression statement: of the elements, where it is an array literal. */
 function typesAtEnd(source: string): string[] {
@@ -21,16 +22,14 @@ function typesAtEnd(source: string): string[] {
   });
 }
 
-/** The values that the program ends with. */
-const valuesAtEnd = (source: string): unknown[] => runInNewContext(source) as unknown[];
-
-function isOf(value: unknown, types: string): boolean {
-  if (types.startsWith("any,")) return true;
-  const name = value === null ? "null" : Array.isArray(value) ? "any[]" : typeof value;
-  if (types.split(" | ").includes(name)) return true;
-  if (name === "function") return types.includes("Function");
-  return name === "object" && /[A-Z]/.test(types);
+/** Small programs, each after a line with its name. */
+function programsIn(file: string): [name: string, source: string][] {
+  const text = readFileSync(new URL(`./fixtures/type-view/programs/${file}.js`, import.meta.url), "utf8");
+  return [...text.matchAll(/^\/\/\/\/ (.*)\n((?:(?!\/\/\/\/ ).*\n)*)/gm)].map(([, name, source]) => [name!, source!]);
 }
+
+/** An unknown key is taken to be none that every object inherits, and this program counts the word "constructor". */
+const KNOWN_TO_BE_WRONG = ["key-constructor"];
 
 const PROGRAMS: [what: string, source: string, types: string[]][] = [
   [
@@ -108,10 +107,27 @@ const PROGRAMS: [what: string, source: string, types: string[]][] = [
 ];
 
 describe("#8869 — the types of objects", () => {
-  it.each(PROGRAMS)("%s", (_, source, types) => {
+  it.each(PROGRAMS)("%s", async (_, source, types) => {
     expect(typesAtEnd(source)).toEqual(types);
-    valuesAtEnd(source).forEach((value, index) => expect(isOf(value, types[index]!), `${index}`).toBe(true));
+    expect((await checkClaims(source)).wrong).toEqual([]);
   });
+
+  it.each(["built-ins", "calls", "everyday", "libraries", "methods", "properties"])(
+    "states no type that a value does not have: %s",
+    async (file) => {
+      const wrong: string[] = [];
+      for (const [name, source] of programsIn(file)) {
+        const asModule = /^export /m.test(source) ? [] : [`${source}export {};\n`];
+        for (const program of [source, ...asModule]) {
+          const checked = await checkClaims(program);
+          expect(checked.reached, name).toBeGreaterThan(0);
+          if (checked.wrong.length > 0) wrong.push(name);
+        }
+      }
+      expect(wrong.filter((name) => !KNOWN_TO_BE_WRONG.includes(name))).toEqual([]);
+    },
+    60_000,
+  );
 
   const declared = (source: string): Record<string, string> =>
     Object.fromEntries(

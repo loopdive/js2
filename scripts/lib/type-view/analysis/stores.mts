@@ -6,9 +6,7 @@ import { skipOuterExpressions } from "../../../../src/shared/binding-writes.ts";
 import { ts as api } from "../../../../src/ts-api.ts";
 import type { Evaluation } from "./evaluation.mts";
 import { join, keep, type Known, only, UNDEFINED } from "./known.mts";
-import type { Names } from "./names.mts";
 import { Cell } from "./objects.mts";
-import type { ProgramFlow } from "./program-flow.mts";
 
 export class Stores {
   /** The objects of every `with`. */
@@ -16,17 +14,8 @@ export class Stores {
 
   constructor(
     private readonly evaluation: Evaluation,
-    private readonly checker: ts.TypeChecker,
     private readonly source: ts.SourceFile,
   ) {}
-
-  private get flow(): ProgramFlow {
-    return this.evaluation.flow;
-  }
-
-  private get names(): Names {
-    return this.evaluation.names;
-  }
 
   assign(target: ts.Expression | ts.BindingName, value: Known): void {
     if (api.isObjectBindingPattern(target) || api.isArrayBindingPattern(target))
@@ -34,10 +23,11 @@ export class Stores {
     if (!api.isExpression(target)) return;
     const node = skipOuterExpressions(target);
     if (api.isIdentifier(node)) this.bind(this.evaluation.symbolOf(node), node, value);
-    else if (api.isPropertyAccessExpression(node)) this.flow.store(this.#storedIn(node), node.name.text, value);
+    else if (api.isPropertyAccessExpression(node))
+      this.evaluation.flow.store(this.#storedIn(node), node.name.text, value);
     else if (api.isElementAccessExpression(node)) {
       const object = this.#storedIn(node);
-      for (const key of this.evaluation.keysOf(node.argumentExpression)) this.flow.store(object, key, value);
+      for (const key of this.evaluation.keysOf(node.argumentExpression)) this.evaluation.flow.store(object, key, value);
     } else if (api.isObjectLiteralExpression(node)) this.#assignObject(node, value);
     else if (api.isArrayLiteralExpression(node)) this.#assignArray(node, value);
     else if (api.isBinaryExpression(node)) this.assign(node.left, this.orDefault(value, node.right));
@@ -51,15 +41,15 @@ export class Stores {
   }
 
   bind(symbol: ts.Symbol | undefined, { text }: ts.Identifier, value: Known): void {
-    this.names.bind(symbol, value);
-    if (!symbol || !this.evaluation.isOwn(symbol)) this.names.writeGlobal(text, value);
+    this.evaluation.names.bind(symbol, value);
+    if (!symbol || !this.evaluation.isOwn(symbol)) this.evaluation.names.writeGlobal(text, value);
     // Inside `with`, the name may be a property.
-    this.flow.store(this.scopeObjects, text, value);
+    this.evaluation.flow.store(this.scopeObjects, text, value);
   }
 
   #bindPattern(pattern: ts.BindingPattern, value: Known): void {
     if (api.isArrayBindingPattern(pattern) && pattern.elements.every(api.isOmittedExpression))
-      this.flow.iterate(value, pattern);
+      this.evaluation.flow.iterate(value, pattern);
     for (const element of pattern.elements) {
       if (!api.isBindingElement(element)) continue;
       const { propertyName, name, dotDotDotToken, initializer } = element;
@@ -71,7 +61,7 @@ export class Stores {
   }
 
   #assignArray({ elements }: ts.ArrayLiteralExpression, value: Known): void {
-    if (elements.every(api.isOmittedExpression)) this.flow.iterate(value, this.source);
+    if (elements.every(api.isOmittedExpression)) this.evaluation.flow.iterate(value, this.source);
     for (const element of elements) {
       if (api.isOmittedExpression(element)) continue;
       const isRest = api.isSpreadElement(element);
@@ -83,8 +73,11 @@ export class Stores {
     for (const property of properties) {
       if (api.isShorthandPropertyAssignment(property)) {
         const part = this.#propertyPart(value, property.name, property, false);
-        const symbol = this.checker.getShorthandAssignmentValueSymbol(property);
-        this.bind(symbol, property.name, this.orDefault(part, property.objectAssignmentInitializer));
+        this.bind(
+          this.evaluation.symbolOf(property.name),
+          property.name,
+          this.orDefault(part, property.objectAssignmentInitializer),
+        );
       } else if (api.isPropertyAssignment(property))
         this.assign(property.initializer, this.#propertyPart(value, property.name, property, false));
       else if (api.isSpreadAssignment(property))
@@ -93,15 +86,15 @@ export class Stores {
   }
 
   #elementPart(value: Known, at: ts.Node, isRest: boolean): Known {
-    const elements = this.flow.iterate(value, at);
+    const elements = this.evaluation.flow.iterate(value, at);
     // A pattern may ask for more elements than there are.
-    return isRest ? this.flow.builtIns.array(at, elements) : join(elements, UNDEFINED);
+    return isRest ? this.evaluation.flow.builtIns.array(at, elements) : join(elements, UNDEFINED);
   }
 
   #propertyPart(value: Known, name: ts.PropertyName | undefined, at: ts.Node, isRest: boolean): Known {
     if (isRest) {
       const rest = only(this.evaluation.newObject(at));
-      this.flow.builtIns.copy(value, rest, at);
+      this.evaluation.flow.builtIns.copy(value, rest, at);
       return rest;
     }
     return this.evaluation.read(value, this.evaluation.nameKeys(name!), at);

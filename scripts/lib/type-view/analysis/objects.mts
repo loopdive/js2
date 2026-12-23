@@ -9,19 +9,24 @@ export class Growth {
   count = 0;
 }
 
-/** A place that holds values. It only grows. */
+/** An open value can be any object that code outside the file has, so it does not list them. */
+const isListed = (type: Type): boolean => typeof type === "string" || !type.isHandedOut;
+
+/** A place that holds values. What it can hold only grows. */
 export class Cell implements Known {
   readonly types = new Set<Type>();
   open?: Open;
   constructor(private readonly growth = new Growth()) {}
 
   add(value: Known): void {
+    if (!this.open && value.open) {
+      this.open = value.open;
+      this.growth.count++;
+      for (const type of this.types) if (!isListed(type)) this.types.delete(type);
+    }
     const before = this.types.size;
-    for (const type of value.types) this.types.add(type);
+    for (const type of value.types) if (!this.open || isListed(type)) this.types.add(type);
     this.growth.count += this.types.size - before;
-    if (this.open || !value.open) return;
-    this.open = value.open;
-    this.growth.count++;
   }
 }
 
@@ -33,7 +38,9 @@ export const ANY: unique symbol = Symbol("any key");
 /** Symbols are not told apart. */
 export const SYMBOL = "@@symbol";
 
-export const isIndexName = (name: string): boolean => /^\d+$/.test(name);
+/** The name of a property that a number spells. */
+export const isIndexName = (name: string): boolean => String(Number(name)) === name;
+const isIndex = (key: Key): boolean => typeof key !== "string" || isIndexName(key);
 /** Whether code that spells `key` can mean the property `name`. */
 const spells = (key: Key, name: string): boolean =>
   key === ANY ? !name.startsWith("@@") : key === INDEX ? isIndexName(name) : key === name;
@@ -67,7 +74,7 @@ export interface Code {
 }
 
 /** The property that the language gives an object, by name. */
-export type Inherent = (name: string) => Known | undefined;
+type Inherent = (name: string) => Known | undefined;
 
 /** How an object starts out. */
 export interface Shape {
@@ -76,6 +83,8 @@ export interface Shape {
   readonly prototype?: Known;
   readonly code?: Code;
   readonly inherent?: Inherent;
+  /** What a key that the file does not spell can give of those properties. */
+  readonly unspelled?: Known;
   /** An array, or another object that the language iterates by itself. */
   readonly isIterable?: boolean;
   readonly isBuiltIn?: boolean;
@@ -88,11 +97,12 @@ export class AbstractObject {
   readonly elements: Cell;
   readonly #others: Cell;
   readonly prototypes: Cell;
-  /** What iterating it gives besides its elements. */
-  readonly iterated: Cell;
+  readonly #iterated: Cell;
   /** Properties that every such object has before anything can read them. */
   readonly #always = new Set<string>();
   readonly #removed = new Set<Key>();
+  /** Stands for every object that code outside the file has, once this is one of them. */
+  #anyHandedOut?: AbstractObject;
 
   constructor(
     /** The code that creates it, or the path of a built-in. */
@@ -103,7 +113,7 @@ export class AbstractObject {
     this.elements = new Cell(growth);
     this.#others = new Cell(growth);
     this.prototypes = new Cell(growth);
-    this.iterated = new Cell(growth);
+    this.#iterated = new Cell(growth);
   }
 
   get name(): string {
@@ -118,13 +128,23 @@ export class AbstractObject {
     return this.shape.isIterable === true;
   }
 
+  /** Its built-in methods change what it holds. */
+  get isContainer(): boolean {
+    return this.isIterable || /Map|Set/.test(this.name);
+  }
+
   get isBuiltIn(): boolean {
     return this.shape.isBuiltIn === true;
   }
 
+  /** What iterating it gives besides its elements. */
+  get iterated(): Known {
+    return this.#anyHandedOut ? join(this.#iterated, this.#anyHandedOut.iterated) : this.#iterated;
+  }
+
   store(key: Key, value: Known, run: Run): void {
     // An index past the end leaves a hole.
-    if (this.isIterable && spells(key, "0")) this.iterated.add(UNDEFINED);
+    if (this.isIterable && (isIndex(key) || key === "length")) this.#iterated.add(UNDEFINED);
     this.#cellFor(key).add(value);
     for (const each of this.chain()) for (const setter of each.#found(each.#accessors.set, key)) run(setter);
   }
@@ -142,11 +162,32 @@ export class AbstractObject {
   remove(key: Key): void {
     if (this.#removed.has(key)) return;
     this.#removed.add(key);
+    if (this.isIterable && isIndex(key)) this.#iterated.add(UNDEFINED);
     this.growth.count++;
   }
 
+  /** Code outside the file has it, so what happens to `anyHandedOut` can happen to it. */
+  release(anyHandedOut: AbstractObject): void {
+    this.#anyHandedOut = anyHandedOut;
+  }
+
+  get isHandedOut(): boolean {
+    return this.#anyHandedOut !== undefined;
+  }
+
   #isAlways(name: string): boolean {
-    return this.#always.has(name) && ![...this.#removed].some((key) => spells(key, name));
+    if (!this.#always.has(name) || this.isRemoved(name) || this.#anyHandedOut?.isRemoved(name)) return false;
+    // A store runs an inherited accessor instead of creating the property.
+    return ![...this.chain()].some((above) => above !== this && above.#hasAccessor(name));
+  }
+
+  isRemoved(name: string): boolean {
+    return [...this.#removed].some((key) => spells(key, name));
+  }
+
+  #hasAccessor(name: string): boolean {
+    const { get, set } = this.#accessors;
+    return this.#found(get, name).length > 0 || this.#found(set, name).length > 0;
   }
 
   /** Adds to `found` the values a read can give, from the object or its prototypes, or `absent`. */
@@ -158,7 +199,9 @@ export class AbstractObject {
     for (const getter of getters) found.add(run(getter));
     if (setters.length > getters.length) found.add(UNDEFINED);
     found.add(this.#others);
-    if (key === INDEX || key === ANY || isIndexName(key)) found.add(this.elements);
+    if (isIndex(key)) found.add(this.elements);
+    if (key === ANY && this.shape.unspelled) found.add(this.shape.unspelled);
+    this.#anyHandedOut?.read(key, run, found, NONE, seen);
     if (typeof key === "string" && this.#isAlways(key)) return;
     const inherent = typeof key === "string" ? this.shape.inherent?.(key) : undefined;
     if (inherent) return found.add(inherent);
@@ -171,6 +214,7 @@ export class AbstractObject {
   chain(found = new Set<AbstractObject>()): ReadonlySet<AbstractObject> {
     if (found.has(this)) return found;
     found.add(this);
+    this.#anyHandedOut?.chain(found);
     for (const prototype of objectsOf(this.prototypes)) prototype.chain(found);
     return found;
   }
@@ -179,17 +223,19 @@ export class AbstractObject {
     return join(...this.#accessors[accessor].values());
   }
 
-  /** The file stores `value` in a property. */
-  holds(value: Type): boolean {
-    const cells = [...this.#properties.values(), ...this.#accessors.get.values(), this.#others, this.elements];
-    return cells.some(({ types }) => types.has(value));
+  /** All that is stored in its properties. */
+  held(): Known {
+    return join(...this.#properties.values(), ...this.#accessors.get.values(), this.#others, this.elements);
   }
 
   /** The names of the properties the file stores, or undefined where it does not spell them all. */
   names(): string[] | undefined {
     const isSpelled = [this.#others, this.elements].every(({ types, open }) => types.size === 0 && !open);
     const names = [...this.#properties.keys(), ...this.#accessors.get.keys()];
-    return isSpelled && !names.includes("") ? names.filter((name) => !name.startsWith("@@")) : undefined;
+    const others = this.#anyHandedOut ? this.#anyHandedOut.names() : [];
+    return isSpelled && others && !names.includes("")
+      ? [...names, ...others].filter((name) => name === SYMBOL || !name.startsWith("@@"))
+      : undefined;
   }
 
   #cellFor(key: Key): Cell {

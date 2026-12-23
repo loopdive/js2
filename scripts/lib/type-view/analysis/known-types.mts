@@ -11,19 +11,24 @@ import { Names } from "./names.mts";
 import { type Observation, typeIn } from "../observe.mts";
 import { indexSource, isBinding, isFunction, type Solved } from "./source-index.mts";
 
-export interface KnownTypes {
+interface KnownTypes {
   expression(node: ts.Expression): Known;
   /** What a name is bound to, or what a function returns. */
   declared(node: Solved): Known;
 }
 
+/** The compiler holds the value as such a type for a reason of its own where the file shows another one. */
+export const contradicts = (type: string, { types, open }: Known): boolean =>
+  !open && types.size > 0 && isPrimitive(type) && !types.has(type);
+
 /** `proven`: what the compiler proves without TypeScript's types and without annotations. */
-export function knownTypes(source: ts.SourceFile, checker: ts.TypeChecker, proven: Observation): KnownTypes {
+export function knownTypes(source: ts.SourceFile, checker: ts.TypeChecker, proven?: Observation): KnownTypes {
   const index = indexSource(source, checker);
   const refine = (node: ts.Node, value: Known): Known => {
-    const type = typeIn(proven, node);
+    const type = proven && typeIn(proven, node);
     if (type === undefined) return value;
     const held = type === "void" ? "undefined" : type;
+    if (contradicts(held, value)) return value;
     if (isPrimitive(held)) return only(held);
     return value.open ? { types: new Set([...value.types, held]) } : value;
   };
@@ -41,11 +46,14 @@ export function knownTypes(source: ts.SourceFile, checker: ts.TypeChecker, prove
     settle();
     before = flow.growth.count;
     flow.outside.callFromOutside();
-    // What a library never calls itself is there for others to call, and `with` or `eval` can call anything.
-    if ((isLibrary || index.isDynamic) && before === flow.growth.count)
-      for (const fn of functions)
-        if (!flow.functions.activation(fn).isReached)
-          flow.outside.handOut(only(...[flow.madeAt(fn, "function")].filter((made) => made !== undefined)));
+    if (before !== flow.growth.count) continue;
+    for (const fn of functions) {
+      const object = flow.madeAt(fn, "function");
+      if (!object) continue;
+      // `with` or `eval` can call anything, and what a library never calls itself is there for others to call.
+      if (index.isDynamic) flow.outside.handOutLoose(only(object));
+      else if (isLibrary && !flow.functions.activation(fn).isReached) flow.outside.handOut(only(object));
+    }
   }
   return {
     expression: (node) => evaluation.valueOf(node),

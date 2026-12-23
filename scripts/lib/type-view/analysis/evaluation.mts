@@ -14,7 +14,6 @@ import {
   NONE,
   NUMBER,
   numeric,
-  OBJECT,
   only,
   open,
   STRING,
@@ -42,6 +41,16 @@ export interface Place {
   readonly home?: AbstractObject;
 }
 
+type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+
+/** A property access: the object, the keys it can spell, and what it gives. */
+interface Reached {
+  readonly self: Known;
+  readonly keys: readonly Key[];
+  readonly isSuper: boolean;
+  readonly value: Known;
+}
+
 export class Evaluation {
   readonly flow: ProgramFlow;
   readonly names: Names;
@@ -67,7 +76,7 @@ export class Evaluation {
     this.names = names(this.flow);
     this.definitions = new Definitions(this, checker);
     this.statements = new Statements(this, checker);
-    this.stores = new Stores(this, checker, source);
+    this.stores = new Stores(this, source);
   }
 
   /** What the walked code gave `node`: nothing where no value reaches it. */
@@ -91,7 +100,12 @@ export class Evaluation {
     return result;
   }
 
-  readonly symbolOf = (node: ts.Identifier): ts.Symbol | undefined =>
+  readonly symbolOf = (node: ts.Identifier): ts.Symbol | undefined => {
+    const symbol = this.#resolved(node);
+    return symbol && this.isOwn(symbol) ? symbol : (this.names.atTop(node.text) ?? symbol);
+  };
+
+  readonly #resolved = (node: ts.Identifier): ts.Symbol | undefined =>
     node.parent && api.isVariableDeclaration(node.parent)
       ? this.checker.getSymbolAtLocation(node)
       : (identifierValueSymbol(this.checker, node) ?? this.checker.getSymbolAtLocation(node));
@@ -107,6 +121,8 @@ export class Evaluation {
     const symbol = node && api.isIdentifier(node) ? this.symbolOf(node) : undefined;
     const constant = symbol && this.constants.get(symbol);
     if (constant !== undefined) return [constant];
+    const text = symbol && textOfConstant(symbol);
+    if (text !== undefined) return [text];
     return unknown ? [ANY] : [...new Set([...types].flatMap(keysOfType))];
   }
 
@@ -117,7 +133,11 @@ export class Evaluation {
 
   expression(outer: ts.Expression): Known {
     const node = skipOuterExpressions(outer);
-    const value = this.refine(node, this.#evaluate(node));
+    return this.#record(node, this.#evaluate(node));
+  }
+
+  #record(node: ts.Expression, given: Known): Known {
+    const value = this.refine(node, given);
     if (!this.#values.has(node)) this.#values.set(node, this.flow.cell());
     this.#values.get(node)!.add(value);
     return value;
@@ -133,7 +153,7 @@ export class Evaluation {
       return join(this.expression(node.whenTrue), this.expression(node.whenFalse));
     }
     if (api.isPrefixUnaryExpression(node) || api.isPostfixUnaryExpression(node)) return this.#unary(node);
-    if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) return this.#access(node);
+    if (api.isPropertyAccessExpression(node) || api.isElementAccessExpression(node)) return this.#access(node).value;
     if (api.isCallExpression(node)) return this.#call(node);
     if (api.isNewExpression(node))
       return this.flow.construct(this.expression(node.expression), this.#arguments(node.arguments), node);
@@ -146,21 +166,9 @@ export class Evaluation {
       for (const { expression } of node.templateSpans) this.expression(expression);
       return STRING;
     }
-    if (api.isTaggedTemplateExpression(node)) {
-      const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
-      this.flow.store(parts, "raw", parts);
-      const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
-      const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
-      return this.#invoke(node.tag, { listed }, node);
-    }
+    if (api.isTaggedTemplateExpression(node)) return this.#taggedTemplate(node);
     if (api.isAwaitExpression(node)) return this.flow.settled(this.expression(node.expression), node);
-    if (api.isYieldExpression(node)) {
-      const value = node.expression ? this.expression(node.expression) : UNDEFINED;
-      this.place.fn?.yielded.add(node.asteriskToken ? this.flow.iterate(value, node, "delegate") : value);
-      return node.asteriskToken
-        ? open("result of the generator behind yield*", node)
-        : join(this.place.fn?.sent ?? NONE, UNDEFINED);
-    }
+    if (api.isYieldExpression(node)) return this.#yield(node);
     if (api.isTypeOfExpression(node)) {
       this.expression(node.expression);
       return STRING;
@@ -187,6 +195,21 @@ export class Evaluation {
         api.forEachChild(node, this.statements.statement);
         return open("other expression", node);
     }
+  }
+
+  #taggedTemplate(node: ts.TaggedTemplateExpression): Known {
+    const parts = this.flow.builtIns.array(node.template, STRING, UNDEFINED);
+    this.flow.store(parts, "raw", parts);
+    const spans = api.isTemplateExpression(node.template) ? node.template.templateSpans : [];
+    const listed = [parts, ...spans.map(({ expression }) => this.expression(expression))];
+    return this.#invoke(node.tag, { listed }, node);
+  }
+
+  #yield(node: ts.YieldExpression): Known {
+    const value = node.expression ? this.expression(node.expression) : UNDEFINED;
+    const sent = join(this.place.fn?.sent ?? NONE, UNDEFINED);
+    this.place.fn?.yielded.add(node.asteriskToken ? this.flow.iterate(value, node, { delegate: { sent } }) : value);
+    return node.asteriskToken ? open("result of the generator behind yield*", node) : sent;
   }
 
   self(node: ts.Node): Known {
@@ -252,23 +275,21 @@ export class Evaluation {
     return result;
   }
 
-  #access(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): Known {
+  #access(node: Access): Reached {
     const isSuper = node.expression.kind === api.SyntaxKind.SuperKeyword;
+    const self = isSuper ? this.self(node) : this.expression(node.expression);
+    const keys = this.#accessKeys(node);
     const value = isSuper
-      ? this.read(this.#superObject(), this.#accessKeys(node), node, this.self(node))
-      : this.read(this.expression(node.expression), this.#accessKeys(node), node);
-    return api.isOptionalChain(node) ? join(value, UNDEFINED) : value;
+      ? this.read(this.place.home?.prototypes ?? NONE, keys, node, self)
+      : this.read(self, keys, node);
+    return { self, keys, isSuper, value: api.isOptionalChain(node) ? join(value, UNDEFINED) : value };
   }
 
-  readonly #accessKeys = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression): readonly Key[] =>
+  readonly #accessKeys = (node: Access): readonly Key[] =>
     api.isPropertyAccessExpression(node) ? [node.name.text] : this.keysOf(node.argumentExpression);
 
   read(of: Known, keys: readonly Key[], at: ts.Node, self?: Known): Known {
     return join(...keys.map((key) => this.flow.read(of, key, at, self)));
-  }
-
-  #superObject(): Known {
-    return this.place.home?.prototypes ?? NONE;
   }
 
   #call(node: ts.CallExpression): Known {
@@ -288,10 +309,10 @@ export class Evaluation {
     const node = skipOuterExpressions(callee);
     if (!api.isPropertyAccessExpression(node) && !api.isElementAccessExpression(node))
       return this.flow.call(this.expression(node), UNDEFINED, args, at);
-    const value = this.expression(node);
-    if (node.expression.kind === api.SyntaxKind.SuperKeyword) return this.flow.call(value, this.self(node), args, at);
-    const self = this.expression(node.expression);
-    return join(...this.#accessKeys(node).map((key) => this.flow.callMethod(self, key, args, at)));
+    const { self, keys, isSuper, value } = this.#access(node);
+    this.#record(node, value);
+    if (isSuper) return this.flow.call(value, self, args, at);
+    return join(...keys.map((key) => this.flow.callMethod(self, key, args, at)));
   }
 
   #arguments(nodes: readonly ts.Expression[] = []): Arguments {
@@ -308,7 +329,7 @@ export class Evaluation {
   }
 
   newObject(at: ts.Node): AbstractObject {
-    return this.flow.objectAt(at, "literal", { name: OBJECT, prototype: this.flow.builtIns.prototype("Object") });
+    return this.flow.builtIns.object(at, "literal");
   }
 
   #objectLiteral(node: ts.ObjectLiteralExpression): Known {
@@ -339,6 +360,14 @@ export class Evaluation {
     } else this.expression(node);
     return BOOLEAN;
   }
+}
+
+/** The text of `const NAME = "text"`. */
+function textOfConstant({ valueDeclaration: declaration }: ts.Symbol): string | undefined {
+  if (!declaration || !api.isVariableDeclaration(declaration) || !api.isIdentifier(declaration.name)) return undefined;
+  const { initializer, parent } = declaration;
+  const isConstant = (parent.flags & api.NodeFlags.Const) !== 0;
+  return isConstant && initializer && api.isStringLiteralLike(initializer) ? initializer.text : undefined;
 }
 
 /** What a value of `type` spells as a key. */

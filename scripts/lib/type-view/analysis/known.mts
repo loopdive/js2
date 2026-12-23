@@ -42,6 +42,9 @@ export const open = (reason: string, at: ts.Node): Known => ({ types: NONE.types
 
 export const objectsOf = ({ types }: Known): AbstractObject[] => [...types].filter((type) => typeof type !== "string");
 
+/** The objects that the file creates. */
+export const ownObjects = (known: Known): AbstractObject[] => objectsOf(known).filter(({ isBuiltIn }) => !isBuiltIn);
+
 /** The value where it is an object. */
 export const objectPart = (known: Known): Known => ({ types: new Set(objectsOf(known)), open: known.open });
 

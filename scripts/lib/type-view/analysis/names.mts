@@ -13,6 +13,7 @@ export class Names {
   readonly #globalWrites = new Set<string>();
   /** Names whose value code can take without spelling them. */
   readonly #hidden = new Set<ts.Symbol>();
+  readonly #atTop = new Map<string, ts.Symbol>();
 
   constructor(
     private readonly flow: ProgramFlow,
@@ -24,6 +25,7 @@ export class Names {
       const { name } = declaration;
       const symbol = name && api.isIdentifier(name) ? checker.getSymbolAtLocation(name) : undefined;
       if (!symbol) continue;
+      if (index.isAtTop(declaration)) this.#atTop.set(symbol.name, symbol);
       const hidden = index.hiddenName(declaration);
       if (hidden) {
         this.#hidden.add(symbol);
@@ -31,6 +33,11 @@ export class Names {
       } else if (index.isReachedOutside(declaration)) this.#hidden.add(symbol);
       if (api.isVariableDeclaration(declaration) && index.startsUndefined(declaration)) this.bind(symbol, UNDEFINED);
     }
+  }
+
+  /** The declaration of a script, where the checker takes a class or a function for the one of the browser. */
+  atTop(name: string): ts.Symbol | undefined {
+    return this.#atTop.get(name);
   }
 
   bind(symbol: ts.Symbol | undefined, value: Known): void {

@@ -3,7 +3,8 @@
 // (#8869) Where the values of a file can go: into properties, and through calls into parameters and results.
 // `evaluation.mts` walks the code and reports each value here.
 import type ts from "typescript";
-import { BuiltIns, type Machine, PROMISE, prototypeOwner } from "./built-ins.mts";
+import { BuiltIns, type Machine, PROTOTYPE_OWNERS } from "./built-ins.mts";
+import { PROMISE } from "./built-ins/calls.mts";
 import { Functions } from "./functions.mts";
 import {
   isPrimitive,
@@ -16,7 +17,9 @@ import {
   only,
   open,
   openPart,
+  ownObjects,
   STRING,
+  type Type,
   UNDEFINED,
 } from "./known.mts";
 import {
@@ -35,7 +38,24 @@ import {
 import { Outside } from "./outside.mts";
 
 /** Methods that operators and built-ins call without the file spelling it. */
-const CALLED_UNSEEN: ReadonlySet<Key> = new Set(["toString", "valueOf", "toJSON", "then", "exec", SYMBOL]);
+const CALLED_UNSEEN: ReadonlySet<Key> = new Set([
+  "toString",
+  "toLocaleString",
+  "valueOf",
+  "toJSON",
+  "then",
+  "exec",
+  SYMBOL,
+]);
+
+const CONTAINERS = ["Array", "Map", "Set", "WeakMap", "WeakSet"] as const;
+
+/** What an iteration does besides asking for each value. */
+interface Iteration {
+  readonly isAwaited?: boolean;
+  /** `yield*` hands on what its generator is sent. */
+  readonly delegate?: { readonly sent: Known };
+}
 
 /** Calls of it run a function that the file does not create. */
 const isElsewhere = (callee: Known): boolean => callee.open !== undefined || callee.types.has("Function");
@@ -46,6 +66,7 @@ export class ProgramFlow implements Machine {
   readonly functions = new Functions(this);
   readonly outside: Outside;
   readonly thrown = new Cell(this.growth);
+  readonly #cells = new Map<ts.Node, Map<string, Cell>>();
   readonly #objects = new Map<ts.Node | string, Map<string, AbstractObject>>();
 
   constructor(
@@ -57,6 +78,13 @@ export class ProgramFlow implements Machine {
   }
 
   cell = (): Cell => new Cell(this.growth);
+
+  cellAt(at: ts.Node, role: string): Cell {
+    if (!this.#cells.has(at)) this.#cells.set(at, new Map());
+    const roles = this.#cells.get(at)!;
+    if (!roles.has(role)) roles.set(role, this.cell());
+    return roles.get(role)!;
+  }
 
   objectAt(at: ts.Node | string, role: string, shape: Shape): AbstractObject {
     if (!this.#objects.has(at)) this.#objects.set(at, new Map());
@@ -81,8 +109,12 @@ export class ProgramFlow implements Machine {
     return this.#lookUp(of, key, at, UNDEFINED, self);
   }
 
+  stored(of: Known, key: Key, at: ts.Node): Known {
+    return this.#lookUp(of, key, at, NONE);
+  }
+
   elements(of: Known, at: ts.Node): Known {
-    return join(this.#lookUp(of, INDEX, at, NONE), ...objectsOf(of).map(({ iterated }) => iterated));
+    return join(this.#lookUp(of, INDEX, at, NONE), ...objectsOf(of).map((object) => object.iterated));
   }
 
   #lookUp(of: Known, key: Key, at: ts.Node, absent: Known, self?: Known): Known {
@@ -90,6 +122,10 @@ export class ProgramFlow implements Machine {
     found.add(openPart(of));
     for (const type of of.types) {
       if (type === "undefined" || type === "null") continue;
+      if (key === "__proto__") {
+        found.add(this.#above(type, at));
+        continue;
+      }
       const run = (getter: Known): Known => this.call(getter, self ?? only(type), { listed: [] }, at);
       if (typeof type !== "string") type.read(key, run, found, absent);
       else if (!isPrimitive(type)) found.add(open("property of an object that the file does not create", at));
@@ -98,31 +134,41 @@ export class ProgramFlow implements Machine {
         found.add(join(STRING, absent));
       else {
         if (type === "string" && key === ANY) found.add(STRING);
-        for (const prototype of objectsOf(this.builtIns.prototype(prototypeOwner(type)!)))
+        for (const prototype of objectsOf(this.builtIns.prototype(PROTOTYPE_OWNERS[type]!)))
           prototype.read(key, run, found, absent);
       }
     }
     return found;
   }
 
+  #above(type: Type, at: ts.Node): Known {
+    if (typeof type !== "string") return join(type.prototypes, only("null"));
+    const owner = PROTOTYPE_OWNERS[type];
+    return owner ? this.builtIns.prototype(owner) : open("prototype of an object that the file does not create", at);
+  }
+
   store(into: Known, key: Key, value: Known): void {
-    if (into.open || CALLED_UNSEEN.has(key)) this.outside.handOut(value);
-    for (const object of objectsOf(into)) {
+    if (into.open) this.outside.handOut(value);
+    if (CALLED_UNSEEN.has(key)) this.outside.callUnseen(value);
+    for (const object of this.outside.changed(into)) {
+      const self = into.types.has(object) ? only(object) : openPart(into);
       if (key === "__proto__") object.prototypes.add(objectPart(value));
-      else object.store(key, value, (setter) => this.call(setter, only(object), { listed: [value] }, this.source));
-      if (CALLED_UNSEEN.has(key)) this.outside.touch(only(object));
+      else object.store(key, value, (setter) => this.call(setter, self, { listed: [value] }, this.source));
+      if (CALLED_UNSEEN.has(key)) this.outside.touch(self);
       if (object.isBuiltIn) this.outside.handOut(value, this.outside.anything);
     }
   }
 
   remove(from: Known, key: Key): void {
-    for (const object of objectsOf(from)) object.remove(key);
+    for (const object of this.outside.changed(from)) object.remove(key);
   }
 
   /** What `for (… of value)` and a spread give; `await` and `yield*` ask more of the iterator. */
-  iterate(value: Known, at: ts.Node, by?: "await" | "delegate"): Known {
+  iterate(value: Known, at: ts.Node, { isAwaited, delegate }: Iteration = {}): Known {
     // An async generator awaits what `yield*` gets, and another does not.
-    const awaited = (step: Known): Known => (by ? join(this.settled(step, at), by === "delegate" ? step : NONE) : step);
+    const awaited = (step: Known): Known =>
+      isAwaited || delegate ? join(this.settled(step, at), delegate ? step : NONE) : step;
+    const sent = { listed: delegate ? [delegate.sent] : [] };
     const values = [openPart(value)];
     for (const type of value.types) {
       if (type === "string") values.push(STRING);
@@ -132,12 +178,15 @@ export class ProgramFlow implements Machine {
         const iterable = only(type);
         if (type.isIterable) values.push(awaited(this.elements(iterable, at)));
         const method = this.read(iterable, SYMBOL, at);
-        const isOwn = objectsOf(method).some(({ isBuiltIn }) => !isBuiltIn);
-        if (type.isIterable && !isOwn) continue;
-        const iterator = this.call(method, iterable, { listed: [] }, at);
-        const step = awaited(this.call(this.read(iterator, "next", at), iterator, { listed: [] }, at));
+        const known = objectsOf(method);
+        const isOwn = ownObjects(method).length > 0;
+        if (type.isIterable && !isOwn && !delegate) continue;
+        // Next to the method that iterates a built-in, the open part stands for other symbols.
+        const isBuiltIn = known.length > 0 && !isOwn;
+        const iterator = this.call(isBuiltIn ? only(...known) : method, iterable, { listed: [] }, at);
+        const step = awaited(this.callMethod(iterator, "next", sent, at));
         this.outside.touch(join(step, awaited(this.callMethod(iterator, "return", { listed: [] }, at))));
-        if (by === "delegate")
+        if (delegate)
           this.outside.touch(awaited(this.callMethod(iterator, "throw", { listed: [this.outside.anything] }, at)));
         values.push(this.read(step, "value", at));
       }
@@ -151,15 +200,25 @@ export class ProgramFlow implements Machine {
     const results = objectsOf(callee).map(({ code }) => code?.call(self, args, at) ?? NONE);
     if (isElsewhere(callee)) {
       const unknown = callee.open ? openPart(callee) : open("result of a function that the file does not create", at);
-      results.push(unknown, this.callOutside(self, args));
+      results.push(unknown);
+      this.callOutside(self, args);
     }
     return join(...results);
   }
 
   /** Each object that `of` can be runs the method it has itself. */
   callMethod(of: Known, key: Key, args: Arguments, at: ts.Node): Known {
+    // It may be a method that fills an array or a Map.
+    if (key === ANY)
+      for (const object of objectsOf(of))
+        if (object.isContainer) this.store(only(object), ANY, join(this.outside.anything, argumentsFrom(args, 0)));
     const results = [...of.types].map((type) => this.call(this.read(only(type), key, at), only(type), args, at));
-    if (of.open) results.push(this.call(openPart(of), NONE, args, at));
+    if (of.open) {
+      results.push(this.call(openPart(of), NONE, args, at));
+      // It may be an array, a Map or a Set that was handed out.
+      for (const owner of CONTAINERS)
+        this.call(this.read(this.builtIns.prototype(owner), key, at), openPart(of), args, at);
+    }
     return join(...results);
   }
 
@@ -169,23 +228,21 @@ export class ProgramFlow implements Machine {
       const made = code.create ? only(code.create(at)) : NONE;
       return join(made, objectPart(code.construct(made, args, at)));
     });
-    if (isElsewhere(callee))
-      results.push(open("object that a function outside the file makes", at), this.callOutside(NONE, args));
+    if (isElsewhere(callee)) {
+      results.push(open("object that a function outside the file makes", at));
+      this.callOutside(NONE, args);
+    }
     return join(...results);
   }
 
-  /** Gives what the called code can hand back. */
-  callOutside(self: Known, args: Arguments): Known {
-    const given = join(self, argumentsFrom(args, 0));
-    this.outside.touch(given);
-    this.outside.handOut(given);
+  callOutside(self: Known, args: Arguments): void {
+    this.outside.handOut(join(self, argumentsFrom(args, 0)));
     this.thrown.add(open("error from outside the file", this.source));
-    return only(...objectsOf(given));
   }
 
   /** What a `then` of the file hands on. */
   #settledBy(then: Known, self: Known, at: ts.Node): Known {
-    const { elements } = this.objectAt(at, "settled", { name: "" });
+    const elements = this.cellAt(at, "settled");
     const listed = this.builtIns.settlers(at, "then", (value) => elements.add(value));
     this.call(then, self, { listed }, at);
     return then.open ? join(elements, open("awaited value", at)) : elements;
@@ -195,7 +252,7 @@ export class ProgramFlow implements Machine {
     const values = [...value.types].map((type): Known => {
       if (typeof type === "string") return isPrimitive(type) ? only(type) : open("awaited value", at);
       const then = this.read(only(type), "then", at);
-      const isOwn = then.open !== undefined || objectsOf(then).some(({ isBuiltIn }) => !isBuiltIn);
+      const isOwn = then.open !== undefined || ownObjects(then).length > 0;
       const held = type.name === PROMISE ? type.elements : NONE;
       return isOwn ? join(held, this.#settledBy(then, only(type), at)) : held === NONE ? only(type) : held;
     });

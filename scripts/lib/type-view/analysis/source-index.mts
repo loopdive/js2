@@ -112,8 +112,13 @@ function collect(source: ts.SourceFile, checker: ts.TypeChecker) {
   return { nodes, declarations, stores, members, ambiguous, aliased, hasExports };
 }
 
-const isExported = (node: ts.Node): boolean =>
-  api.canHaveModifiers(node) && (api.getCombinedModifierFlags(node as ts.Declaration) & api.ModifierFlags.Export) !== 0;
+export const hasModifier = (node: ts.Node, flag: ts.ModifierFlags): boolean =>
+  api.canHaveModifiers(node) && (api.getCombinedModifierFlags(node as ts.Declaration) & flag) !== 0;
+
+const isExported = (node: ts.Node): boolean => hasModifier(node, api.ModifierFlags.Export);
+
+const isScope = (node: ts.Node): boolean =>
+  api.isBlock(node) || api.isCaseBlock(node) || api.isFunctionLike(node) || api.isIterationStatement(node, false);
 
 /** Anything but a read of `arguments`, or passing it on with `call` or `apply`. */
 function mayWriteArguments(node: ts.Identifier): boolean {
@@ -165,5 +170,8 @@ export function indexSource(source: ts.SourceFile, checker: ts.TypeChecker) {
       varScopeOf(declaration) === source &&
       index.members.has((declaration as ts.NamedDeclaration).name!.getText()));
 
-  return { ...index, isDynamic, hiddenName, startsUndefined, isReachedOutside };
+  const isAtTop = (declaration: ts.Declaration): boolean =>
+    varScopeOf(declaration) === source || !api.findAncestor(declaration.parent, isScope);
+
+  return { ...index, isAtTop, isDynamic, hiddenName, startsUndefined, isReachedOutside };
 }
