@@ -27,9 +27,9 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { entryOf, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
 import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachEntry as forEachIteratedEntry } from "./dynamic-iterated-objects.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   callbackCall,
   getNamed,
@@ -307,11 +307,12 @@ function addEntries(
   result: IrValueId,
 ): IrInstr[] {
   const name = adderName(collection);
+  const what = `${collection.name} entries`;
   const adder = b.fresh();
   const read = getNamed(b, target, name, adder);
   const callable = b.callable(instr, adder);
   const [builtin, pristine] = [b.fresh(), b.fresh()];
-  const add = (args: readonly IrValueId[]): IrInstr[] => [
+  const add = (...args: readonly IrValueId[]): IrInstr[] => [
     b.branch(
       pristine,
       (r) => put(b, collection, { instr, receiver: target, args }, r),
@@ -320,26 +321,12 @@ function addEntries(
       CARRIER,
     ),
   ];
-  const entry = (item: IrValueId): IrInstr[] => {
-    if (!collection.keyed) return add([item]);
-    const [key, value] = [b.fresh(), b.fresh()];
-    const [readKey, readValue] = [getNamedOf(b, item, "0", key), getNamedOf(b, item, "1", value)];
-    const object = holdsObject(b, instr, item);
-    const fields: Arm = (r) => [
-      ...readKey.instrs,
-      readKey.get,
-      ...readValue.instrs,
-      readValue.get,
-      ...add([key, value]),
-      carried(item, r),
-    ];
-    const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Iterator value is not an entry object", r);
-    return [...object.instrs, b.branch(object.cond, fields, invalid, b.fresh(), CARRIER)];
-  };
   const fill: Arm = (r) => [
     ...b.realmIntrinsic(realmMethodId(`${collection.name}.prototype`, name), builtin),
     b.intrinsic(instr, "js.value.strict_eq", [adder, builtin], pristine),
-    ...forEachIterated(b, instr, iterable, `${collection.name} entries`, entry),
+    ...(collection.keyed
+      ? forEachIteratedEntry(b, instr, iterable, what, add)
+      : forEachIterated(b, instr, iterable, what, (item) => add(item))),
     carried(target, r),
   ];
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, `'${name}' of the new ${collection.name} is not a function`, r);

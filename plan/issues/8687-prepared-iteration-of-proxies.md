@@ -40,8 +40,8 @@ Issue 8541 left the iteration of a proxy out by name. `built-ins/Array/fromAsync
   Array.prototype's `values` walks the indices, whose `length` and elements the shared array-like steps already read by
   trap; any other method but String.prototype's is called and runs by the protocol.
 - **The protocol.** `next`, `return`, `throw`, `done` and `value` are read by `getNamedOf`
-  (`dynamic-iterator-protocol.ts`, `dynamic-iterator-record.ts`), and so are `0` and `1` of a Map's entry
-  (`dynamic-collections.ts`).
+  (`dynamic-iterator-protocol.ts`, `dynamic-iterator-record.ts`), and so are `0` and `1` of an entry of
+  a Map or of `Object.fromEntries` (`dynamic-iterated-objects.ts`).
 - **TypedArray constructors** (`dynamic-typed-array.ts`) send every object to `fromObject`; one that is no ordinary
   object has no brand to test.
 
@@ -65,13 +65,9 @@ well: an array's element is not read, and `value` of an iterator's skipped resul
 
 ## Result (2026-12-23)
 
-Gained: `for-of/iterator-as-proxy.js` and `for-of/iterator-next-result-type.js`.
-
-
-Measured with issues 8684, 8687 and 8690 together against a5d2dd89b0 (PR 8584), standalone, Prepared path:
+`9df628b67f` against main `ff23559ea2`, standalone, Prepared path, one run per side:
 
 - The 805 proving programs give the same bytes.
 - 1,505 test262 files (`Promise`, `Proxy`, `Array/{from,of}`, `TypedArrayConstructors/{from,of}`, `ArrayBuffer/slice`,
-  `RegExp/Symbol.split`, `Map`, `Set`, `for-of` without its folders), one run per side: 1,039 → 1,046 pass. Four files are
-  gained by these issues, none is lost. The other differences are files at the time limit, 60 before and 54 after; the
-  three that passed only before pass on both sides when run alone.
+  `RegExp/Symbol.split`, `Map`, `Set`, `for-of` without its folders): 1,229 → 1,231 pass. Gained:
+  `for-of/iterator-as-proxy.js` and `for-of/iterator-next-result-type.js`. No other file changes its status or message.

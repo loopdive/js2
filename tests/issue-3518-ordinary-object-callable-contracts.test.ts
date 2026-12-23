@@ -19,13 +19,13 @@ const CONTRACTS = [
   ["js.object.define-attributes", [REF, REF, FLAGS], []],
   ["js.object.get", [REF, REF, REF], [REF]],
   ["js.object.has", [REF, REF], [BOOL]],
-  ["js.object.has-resolved", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError
   ["js.object.create-type-error", [REF], [REF]],
   // (#7350 B3e) its RangeError twin, Number.prototype.toString's radix outside 2–36
   ["js.object.create-range-error", [REF], [REF]],
   // (#7354 O3) OrdinarySet, its original receiver beside the object, as Get's
   ["js.object.set", [REF, REF, REF, REF], [BOOL]],
+  ["js.object.set-primitive", [REF, REF, REF, REF], [BOOL]],
   // (#7354 G1, #7352) a realm brand of an object ([[ErrorData]], an array), an error's creation (message, constructor selector), and
   // Error.prototype.toString; a built-in function object by its selector
   ["js.object.has-brand", [REF, { kind: "val", val: { kind: "i32" } }], [BOOL]],

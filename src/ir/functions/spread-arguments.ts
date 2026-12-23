@@ -15,8 +15,6 @@ import { irVal, type IrValueId } from "../nodes.js";
 /** The dynamic value of an argument, or of the expression a spread argument iterates. */
 type LowerArgument = (expression: ts.Expression) => IrValueId;
 
-export const hasSpread = (args: readonly ts.Expression[]): boolean => args.some(ts.isSpreadElement);
-
 /** The arguments as an Array and, read after it, their count. */
 export function spreadArguments(builder: IrFunctionBuilder, args: readonly ts.Expression[], lower: LowerArgument) {
   const { array, append, consume, length } = iterationArray(builder);

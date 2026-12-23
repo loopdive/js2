@@ -45,11 +45,12 @@ iterable[Symbol.iterator] = function () { return traced("iterator", iterator); }
 for (var v of iterable) { print(v); if (v === 1) break; }
 `));
 
-  it("fills a Map and a Set from a proxy, and a Map from entries that are proxies", () =>
+  it("fills a Map and a Set from a proxy, and a Map and an object from entries that are proxies", () =>
     printsAsNode(`${TRACED}
 var entry = traced("entry", [1, 2]);
 var entries = [entry];
 print(new Map(traced("map", entries)).get(1));
+print(Object.fromEntries(entries)[1]);
 var values = [1, 1, 2];
 print(new Set(traced("set", values)).size);
 `));

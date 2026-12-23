@@ -23,6 +23,7 @@ import type { InPlaceCall } from "./builtin-method-algorithms.js";
 import { arrayIteratorNext } from "./dynamic-array-iterators.js";
 import { collectionIteratorNext } from "./dynamic-collection-iterators.js";
 import { stringIteratorNext } from "./dynamic-string-iterators.js";
+import { regexpStringIteratorNext } from "./regexp-string-iterator.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { doneResult, generatorMethod } from "./dynamic-generators.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
@@ -60,6 +61,7 @@ const ITERATOR_NEXTS: Readonly<Record<IteratorObjectKind, NextAlgorithm>> = {
   Map: (b, call, r) => collectionIteratorNext(b, "Map", call, r),
   Set: (b, call, r) => collectionIteratorNext(b, "Set", call, r),
   String: stringIteratorNext,
+  RegExpString: regexpStringIteratorNext,
 };
 
 /** The `next` of each iterator object family the program holds. */
