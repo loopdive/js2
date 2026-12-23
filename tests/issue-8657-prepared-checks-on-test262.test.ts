@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8657 — The Test262 workers compile with the Prepared self-checks off (scripts/compiler-pool.ts). This is the merge
-// queue's run of them on real Test262 files: four files with their assembled harness, as the runner hands them to the
-// strict Prepared entry. They are stored because the guard suite runs without the test262 submodule.
+// queue's run of them on real Test262 files: three files with their assembled harness, as the runner hands them to the
+// strict Prepared entry. They are stored because the guard suite runs without the test262 submodule: written on
+// 2026-12-23 by assembleOriginalHarness (tests/test262-original-harness.ts), with the goal flags of the runner.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";

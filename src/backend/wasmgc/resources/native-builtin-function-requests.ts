@@ -401,7 +401,7 @@ export function requireNativeBuiltinFunctionRequests(
   if (preparedValidationEnabled()) assertUnalteredRequestOwner(tx, pack, owner);
   return pack;
 }
-/** The declaration checked all of this once; the pack is reused in every phase of the compile. */
+/** Self-check (#7380): no compiler module altered what this owner was issued with. */
 function assertUnalteredRequestOwner(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionRequests,
@@ -513,6 +513,11 @@ export function requireNativePublicBuiltinFunctionRequests(
   const owner = publicOwners.get(pack);
   if (!owner || owner.tx !== tx || (expectedRealm !== undefined && owner.realm !== expectedRealm))
     fail("foreign or copied public request issuer");
+  if (preparedValidationEnabled()) assertUnalteredPublicRequestOwner(tx, owner);
+  return pack;
+}
+/** Self-check (#7380), as for the bootstrap requests above. */
+function assertUnalteredPublicRequestOwner(tx: PhysicalModuleReservations, owner: PublicOwner): void {
   assertNativeRealmRequirementsIssued(owner.realm);
   authenticate(tx, owner.dependencies);
   for (const role of ["arguments", "argumentPlan", "strings"] as const)
@@ -520,7 +525,6 @@ export function requireNativePublicBuiltinFunctionRequests(
   const literals = publicLiterals(tx, owner);
   if (literals.length !== owner.literals.length || literals.some((binding, index) => binding !== owner.literals[index]))
     fail("changed public literal tokens");
-  return pack;
 }
 /** The two private issuers share transport, never their implementation or completion authority. */
 export function requireNativeBuiltinFunctionRequestIssuer(

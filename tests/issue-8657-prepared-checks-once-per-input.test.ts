@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8657 — Two Prepared checks that catch real planner errors run once per distinct input instead of once per
-// operation. A planted error in a later input is still refused, with the self-checks on and off.
+// #8657 — Two Prepared checks that catch real planner errors no longer repeat all their work per operation: a region
+// is compared once per pair of buffers, a call route's ABI entry once per route. These tests guard the refusals, with
+// the self-checks on and off; they do not count comparisons.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nativeCallAbiBindings } from "../src/backend/wasmgc/program/native-invocation-abi.js";
 import { irCallableBindingKey } from "../src/ir/core/callable-bindings.js";
@@ -40,13 +41,15 @@ const program = requireProgram(
 );
 const projection = program.runtime[0]!;
 const demands = demandCensus.collectNativeStringValueDemands(program, projection);
-const projectedCalls = demands.occurrences.flatMap((row, occurrence) => {
-  const buffer = demands.buffers[row.bufferIndex]!;
-  if (row.instruction.kind !== "call" || buffer.view !== "projection") return [];
-  const { target } = row.instruction;
-  if (target.binding.kind !== "intrinsic" || !target.binding.symbol.startsWith("js.object.")) return [];
-  return [{ occurrence, call: row.instruction, bufferIndex: row.bufferIndex, ownerUnitId: buffer.ownerUnitId }];
-});
+const objectCalls = (view: "program" | "projection") =>
+  demands.occurrences.flatMap((row, occurrence) => {
+    const buffer = demands.buffers[row.bufferIndex]!;
+    if (row.instruction.kind !== "call" || buffer.view !== view) return [];
+    const { target } = row.instruction;
+    if (target.binding.kind !== "intrinsic" || !target.binding.symbol.startsWith("js.object.")) return [];
+    return [{ occurrence, call: row.instruction, bufferIndex: row.bufferIndex, ownerUnitId: buffer.ownerUnitId }];
+  });
+const projectedCalls = objectCalls("projection");
 
 describe.each([true, false])("#8657 — checks that stay on, self-checks %s", (on) => {
   it("refuses a later buffer whose region changed across the projection", () => {
@@ -58,6 +61,22 @@ describe.each([true, false])("#8657 — checks that stay on, self-checks %s", (o
       index === last ? { ...row, path: [...row.path, ...row.path, 7] as unknown as typeof row.path } : row,
     );
     vi.spyOn(demandCensus, "collectNativeStringValueDemands").mockReturnValue({ ...demands, buffers });
+    expect(() => deriveNativeObjectAccessRequirements(program, projection)).toThrow(
+      "property operation region changed across projection",
+    );
+  });
+
+  it("refuses a later operation of a compared buffer that pairs with another region", () => {
+    setPreparedValidation(on);
+    // The projected operation stays in its buffer; its semantic original moves to the other one.
+    const semantic = objectCalls("program");
+    const moved = semantic.findLast((row) => row.bufferIndex === semantic.at(-1)!.bufferIndex)!;
+    const other = semantic.find((row) => row.bufferIndex !== moved.bufferIndex)!;
+    const occurrences = demands.occurrences.map((row, index) =>
+      index === moved.occurrence ? { ...row, bufferIndex: other.bufferIndex } : row,
+    );
+    expect(semantic.filter((row) => row.bufferIndex === moved.bufferIndex).length).toBeGreaterThan(1);
+    vi.spyOn(demandCensus, "collectNativeStringValueDemands").mockReturnValue({ ...demands, occurrences });
     expect(() => deriveNativeObjectAccessRequirements(program, projection)).toThrow(
       "property operation region changed across projection",
     );

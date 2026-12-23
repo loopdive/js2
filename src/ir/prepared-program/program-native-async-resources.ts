@@ -114,7 +114,7 @@ export function planNativePromiseInventoryPreflight(
     );
   }
   const source = collectNativePromiseSourceCensus(program, projection, options);
-  // Descriptive census checks do not authenticate the whole prepared program; the no-demand return path needs it too.
+  // Self-check (#7380): the census does not validate the whole program. Before the early return, so both paths run it.
   if (preparedValidationEnabled()) assertPreparedIrProgram(program);
   if (!source.required) return { kind: "not-required" };
   const observations = nativeStrings ? [observeNativeStringValueProducer(source, nativeStrings)] : [];

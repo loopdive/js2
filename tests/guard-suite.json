@@ -138,7 +138,7 @@
     {
       "path": "tests/issue-8657-prepared-checks-on-test262.test.ts",
       "guards": "the Prepared self-checks (JS2WASM_VALIDATE_PREPARED=1) hold on real Test262 files: every Test262 worker of the queue compiles with them off, so this is the queue's only run of all of them on such programs",
-      "broken_by": "nothing yet: added with #8657, which moved checks that until then also ran in the Test262 workers behind the switch"
+      "broken_by": "nothing yet, a stated exception to criterion 1: #8657 moved checks behind the switch that until then also ran in the Test262 workers. About 15 s per file, 45 s in all (2026-12-23, 4 cores)"
     }
   ]
 }

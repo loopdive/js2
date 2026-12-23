@@ -8,7 +8,7 @@
 //   emitAcceptedIrProgram(accepted)            →  EmittedPreparedIrProgram
 //
 // Acceptance decides everything that can be known before emission, in order:
-// A's complete validator; exact backend/target runtime projection selection;
+// A's complete validator (a self-check, #7380); exact backend/target runtime projection selection;
 // in-program body closure of every unit call on the PHYSICAL functions of that
 // projection; the backend's own legality verdict per body; and the complete
 // source-free physical setup plan (imports, globals, slots, exports with their

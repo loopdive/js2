@@ -1,7 +1,7 @@
 ---
 id: 8657
 title: "Prepared path: five self-checks ignore the switch and cost 19 to 31 % of the compile time"
-status: ready
+status: in-progress
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -89,6 +89,29 @@ together, and the reason is not known. The step is to be judged by all of it tog
 
 These files are also changed by open PRs (8503, 8560, 8588, 8595, 8599, 8605, 8606, 8610 on 2026-12-22), so the edits
 stay local to the named functions.
+
+## Decisions while implementing
+
+- **B leaves a compile with the switch off without any validation of the whole program.** The "prepared program" stage
+  is behind the switch too, so the preflight was its only run there, not a repeat. #7380 allows this. The checks that
+  no longer run there: one selected provider per intrinsic, stale allocation or encoding metadata, a call against the
+  declared signatures, the runtime projection. The engine catches those that give an invalid module; it cannot catch a
+  wrong provider or a stale encoding.
+- **F** covers both issuers of builtin requests in the file (bootstrap and public), not only the measured one.
+- **D** does not remember a signature: the first call of a route settles the ABI entry, a later call compares its
+  signature with it. That is one comparison per call instead of up to four.
+- **C is not done** unless its gain is clear, because after B it is the only check of the IR left with the switch off.
+
+## Where CI runs the checks
+
+| Run                                             | Switch |
+| ----------------------------------------------- | ------ |
+| Test262 workers (`scripts/compiler-pool.ts`)    | off    |
+| every vitest process, unless a test turns it off | on     |
+| required guard suite, three real Test262 files  | on     |
+
+Before this issue no required run had every check on for a real Test262 file. The three files are stored with their
+assembled harness, because the guard suite runs without the test262 submodule.
 
 ## Acceptance criteria
 
