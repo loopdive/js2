@@ -46,3 +46,16 @@ Both build an object from what an iterable yields. New module `src/ir/program/dy
 - Quality: one entry step and one grouping loop, no second iteration.
 
 Not here: `Map.groupBy`, which needs a function object the realm does not have yet.
+
+## Result
+
+Measured 2026-12-22 on main 3639247a26 with this change, real harness. "Before" is the full run of main e5731fa4c2 of
+the same day.
+
+- The 39 test262 files of the two directories: 5 pass before, 38 after; none loses it. The other one,
+  `Object/groupBy/string.js`, groups the characters of a string, which the shared iteration aborts by name.
+- Control, 69 files of `Map`, `WeakMap`, `Set`, `Object.assign` and `Object.entries`: no pass is lost.
+- `tests/issue-8582.test.ts` agrees with node.
+- Bytes: nine programs without the two names (among them the constructors of `Map`, `Set` and `WeakMap`) are identical.
+- Found on the way, not from this change: `["x", "y"].map(function (key, i) { return [key, i * 2]; })` traps on main
+  too. The literal of mixed element types gets a typed carrier that the callback's dynamic values do not convert to.
