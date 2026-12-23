@@ -6,8 +6,10 @@
  * is no program value), so an entry's index never changes and an iteration in progress passes over it; the vectors
  * only grow. Keys are compared by SameValue: the caller canonicalizes -0.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -131,7 +133,7 @@ const newVector = (d: CollectionOperands): Instr[] => [
  * A new, empty collection whose [[Prototype]] `prototype` pushes (an ordinary object's externref) and whose brand is
  * `brand`, as an externref.
  */
-export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: number): Instr[] {
+export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: RealmBrand): Instr[] {
   return [
     ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
     ...newVector(d),
@@ -277,24 +279,19 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
  */
 export function buildCollectionSize(
   d: Pick<CollectionOperands, "collectionTypeIdx" | "firstSlot">,
-  brand: number,
+  brand: RealmBrand,
   boxNumber: FuncHandle,
   incompatible: readonly Instr[],
 ): SourceObjectDefinition {
   const typed: Instr[] = [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.collectionTypeIdx }];
-  const branded: Instr[] = [
-    ...typed,
-    { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags },
-    i32(brand),
-    { op: "i32.and" },
-  ];
+  const flags: Instr[] = [...typed, { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags }];
   return {
     locals: [],
     body: [
       get(0),
       { op: "any.convert_extern" },
       { op: "ref.test", typeIdx: d.collectionTypeIdx },
-      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: branded, else: [i32(0)] },
+      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: testBrand(flags, brand), else: [i32(0)] },
       { op: "i32.eqz" },
       { op: "if", blockType: EMPTY, then: [...incompatible] },
       ...typed,
