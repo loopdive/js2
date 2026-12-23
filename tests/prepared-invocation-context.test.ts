@@ -22,7 +22,7 @@ function example(partial = false) {
     { name: "argc", type: i32, mutable: true, init: [{ op: "i32.const", value: -1 }] },
     { name: "extras", type: { kind: "ref_null", typeIdx: 2 }, mutable: true, init: [{ op: "ref.null", typeIdx: 2 }] },
   );
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2] };
   m.types.push({ kind: "func", params: [], results: [] });
   m.tags.push({ name: "private", typeIdx: 3 });
   const fields = partial ? [0] : [0, 1, 2];
@@ -209,15 +209,61 @@ it("leaves the module alone where the signature to keep distinct is an exception
       body: [{ op: "global.get", index: 0 }, { op: "drop" }],
     },
   ];
-  base.invocationContext = { globals: [0, 1, 2], adapters: [] };
+  base.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [] };
   base.exports = [];
   base.tags[0]!.typeIdx = 4;
   expect(liftInvocationContext(base)).toBe(base);
 });
 
+/** (#8782) `dispatch` records a constructor in the globals 3 and 4 and throws; `scope` clears them on its way out. */
+function constructScope(constructRecord: readonly number[]) {
+  const m = example();
+  const eq: ValType = { kind: "eqref" };
+  for (const name of ["target", "callee"])
+    m.globals.push({ name, type: eq, mutable: true, init: [{ op: "ref.null.eq" }] });
+  const read = m.functions[1]!.body;
+  m.functions[1]!.body = [
+    ...[3, 4].flatMap((index): Instr[] => [
+      { op: "i32.const", value: 1 },
+      { op: "ref.i31" },
+      { op: "global.set", index },
+    ]),
+    ...read.slice(0, -1).map((op): Instr => (op.op === "ref.func" ? { op: "call", funcIdx: 0 } : op)),
+    { op: "drop" },
+    { op: "throw", tagIdx: 0 },
+  ];
+  const guard = m.functions[2]!.body.find((op) => op.op === "block")!;
+  if (guard.op !== "block") throw new Error("the adapter's boundary is a block");
+  guard.body.splice(-2, 0, ...[3, 4].flatMap((index): Instr[] => [{ op: "ref.null.eq" }, { op: "global.set", index }]));
+  m.functions[3]!.body = [3, 4].flatMap((index, i): Instr[] => [
+    { op: "global.get", index },
+    { op: "ref.is_null" },
+    ...(i ? [{ op: "i32.add" } as const] : []),
+  ]);
+  m.invocationContext = { ...m.invocationContext!, constructRecord };
+  return m;
+}
+it("lifts an adapter that clears the construct record on a throw, and keeps that clearing", () => {
+  const cleared = (m: WasmModule) => {
+    const { scope, read } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports as Record<
+      string,
+      (x: number) => number
+    >;
+    expect(() => scope!(20)).toThrow(WebAssembly.Exception);
+    return read!(0);
+  };
+  const base = constructScope([3, 4]);
+  const changed = liftInvocationContext(base);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, any] });
+  expect([cleared(base), cleared(changed)]).toEqual([2, 2]);
+});
+it("leaves an adapter alone whose throw clears globals that the runtime did not state", () => {
+  for (const base of [constructScope([]), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);
+});
+
 function argumentScope(observe: boolean) {
   const m = example();
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2], argumentHelpers: [4] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2], argumentHelpers: [4] };
   m.functions[4] = {
     name: "consume",
     typeIdx: 1,
