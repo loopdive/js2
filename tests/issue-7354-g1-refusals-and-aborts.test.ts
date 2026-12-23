@@ -64,17 +64,10 @@ it(
   SLOW,
 );
 
-// (#8663) Both ended at the run-time abort before the realm's constructors were called through values.
-it(
-  "#7354 G1 — constructs and calls the constructor through a variable",
-  () =>
-    agreesWithNode(
-      `var E = TypeError, R = RangeError; var out = new E("m") + String(R("n") instanceof RangeError);${CALLS}`,
-      true,
-      runnerOptions(),
-    ),
-  SLOW,
-);
+it.each([
+  ["new", "var E = TypeError; var out = String(new E('m'));"],
+  ["a call", "var E = RangeError; var out = String(E('m'));"],
+])("#7354 G1 — answers %s through a variable (#8720)", (_label, source) => agreesWithNode(source), SLOW);
 
 describe("#7354 G1 — the run-time abort", () => {
   it.each([

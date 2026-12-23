@@ -41,10 +41,11 @@ export function lowerPreparedTemplate(
   const substitutions = ts.isTemplateExpression(t) ? t.templateSpans.map((span) => span.expression) : [];
   const boxed = (e: ts.Expression) => functionObjectDynamicValue(host.lowerExpression(e), e, host);
   const string = (s: string) => b.emitCoerceToExternref(b.emitStringConst(s));
+  const number = (value: number) => b.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
   const array = (values: (string | undefined)[]) => {
-    const length = b.emitConst({ kind: "f64", value: values.length }, irVal({ kind: "f64" }));
+    const length = number(values.length);
     const entries = values.flatMap((s, i) => [
-      string(String(i)),
+      number(i),
       s === undefined ? b.emitCoerceToExternref(b.emitDynUndefined()) : string(s),
     ]);
     return b.emitCoerceToExternref(

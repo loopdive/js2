@@ -7,8 +7,9 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { createArrayIterator } from "./dynamic-array-iterators.js";
-import { appendAt, elementAt, emptyArray } from "./dynamic-array-like.js";
+import { appendAt, emptyArray } from "./dynamic-array-like.js";
 import { iterationByMethod, symbolMethodOf, type Iterated } from "./dynamic-for-of.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { INDEX, callArguments, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { helperObject, pairOf, type HelperStep } from "./dynamic-iterator-helper-object.js";
 import { recordOf } from "./dynamic-iterator-protocol.js";
@@ -90,9 +91,9 @@ export function openNext({ b, instr, count, inner, finish }: HelperStep, list: I
     statementIf(
       more,
       [
-        ...elementAt(b, list, position, method),
+        ...getIndex(b, list, position, method),
         ...successor(b, position, second),
-        ...elementAt(b, list, second, iterable),
+        ...getIndex(b, list, second, iterable),
         ...successor(b, second, following),
         writeSlot(count, following),
         ...openIterator(b, instr, iterable, method, record),

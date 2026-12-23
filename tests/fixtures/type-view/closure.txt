@@ -1,7 +1,7 @@
-             all  proven  TypeScript  annotation  known, unused  partly known  open  any in source
-parameters     0       0           0           0              0             0     0              0
-results        2       0           0           0              2             0     0              0
-variables      1       0           1           0              0             0     0              0
-expressions    4       2           1           0              1             0     0              0
+             all  proven  TypeScript  annotation  known, unused  partly known  open  never reached  any in source
+parameters     0       0           0           0              0             0     0              0              0
+results        2       0           0           0              2             0     0              0              0
+variables      1       0           1           0              0             0     0              0              0
+expressions    4       2           1           0              1             0     0              0              0
 
 2 of the types from TypeScript also follow from the file, without TypeScript.

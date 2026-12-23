@@ -20,7 +20,7 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "../dynamic/source-dynamic-contracts.js";
-import { generatorLoweringOption } from "../async/generator-selection.js";
+import { generatorLoweringOption, suspendsAtAwait } from "../async/generator-selection.js";
 import type { IrVecLowering } from "../backend/handles.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
@@ -36,6 +36,7 @@ import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.j
 import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { makeModuleInitSynthetic, makeUnitSynthetic } from "../modules/module-init.js";
+import { moduleNamespaceObject } from "../modules/module-namespace-objects.js";
 import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
 import {
   bigIntOperandOption,
@@ -115,6 +116,7 @@ export interface SourceUnitLowering {
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
   readonly literalCode: Pick<
     LiteralDynamicCodeReceipt,
+    | "sources"
     | "typeErrorEvalSites"
     | "evalCalls"
     | "localEvalVars"
@@ -134,6 +136,12 @@ type LoweredSourceUnit = {
   readonly lowered: ReturnType<typeof lowerFunctionAstToIr>;
   readonly functions: readonly IrFunction[];
 };
+
+/** (#8722) The sources that run code at startup, in order, without the texts an `eval` or a `Function` call runs. */
+const startupSourcesOf = ({ identity, literalCode }: SourceUnitLowering): readonly ts.SourceFile[] =>
+  identity.inventory.sources
+    .map(({ id }) => identity.sourceFileBySourceId.get(id)!)
+    .filter((source) => identity.moduleInitUnitIdBySourceFile.has(source) && !literalCode.sources.has(source));
 
 /** `unit`'s body lowered from its AST, and its functions legalized. */
 export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
@@ -239,6 +247,11 @@ function lowerUnitOnce(
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
       lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
+    moduleInitNamespaceObject: () =>
+      moduleNamespaceObject(source, lowering.moduleExports, (declaration) => {
+        const global = lowering.globalByDeclaration.get(declaration);
+        return global && unitBinding(global);
+      }),
     isLexicalEvalBlockFunction: (fn) =>
       lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
       lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
@@ -312,6 +325,10 @@ function lowerUnitOnce(
     },
     ...family?.resolver,
     ...dynamicContracts.resolver,
+    endsStartup: () => source === startupSourcesOf(lowering).at(-1),
+    // A source that awaits is a module, also without an import or export: a Script that does is refused.
+    errorEndsStartup: () =>
+      (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
   };
   const moduleInit = unit.kind === "module-init";

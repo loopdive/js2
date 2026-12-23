@@ -118,5 +118,5 @@ it("refuses an object RegExp pattern in a program that names Symbol before emiss
   const source = `var Symbol = 1; var y = Symbol + 1; function f(x) { return new RegExp(x).test("a"); }
     var out = String(f("a")) + f({toString: function () { return "a"; }}) + y;`;
   expect(freshRealmOut(source)).toBe("truetrue2");
-  expect(await refusal(source, runnerOptions())).toContain("RegExp construction with a possible Symbol.match override");
+  expect(await refusal(source, runnerOptions())).toContain("ToPrimitive of an object in a program that names 'Symbol'");
 }, 300_000);
