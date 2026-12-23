@@ -5,7 +5,8 @@
 // node runs the same source, and the lines (so the order of the jobs) must agree. A sync declaration whose inferred
 // result is a Promise is a function value too: only a host export presents a Promise slot.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortBodies, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { laneOptions } from "./helpers/backend-parity.js";
+import { abortBodies, preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -92,5 +93,23 @@ it(
 var g = async (...r) => { await null; return r.length; };
 function outer() { async function h(...r) { r.push(await 9); return r.join(); } return h(7, 8); }
 f(1, 2, 3).then(print); f(1).then(print); g(4, 5).then(print); outer().then(print);`),
+  SLOW,
+);
+
+it(
+  "an async generator declaration is no sync generator, also with a sync generator's prototype",
+  async () =>
+    printsAsNode(`async function* g() { yield 1; } print(typeof g.prototype);
+function* sync() {} g.prototype = sync.prototype;
+try { print(g().next().value); } catch (e) { print(e.name); }`),
+  SLOW,
+);
+
+it(
+  "linear memory, which has no coroutine, refuses an async declaration by name",
+  async () =>
+    expect(
+      await refusal("async function f(a) { return a; } f(1);", { ...preparedOptions(), ...laneOptions("linear") }),
+    ).toBe("complete synchronous numeric or Boolean function declarations are required"),
   SLOW,
 );
