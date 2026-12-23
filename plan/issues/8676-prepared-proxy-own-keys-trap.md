@@ -60,9 +60,12 @@ Stacked on #8651 (PR 8617).
 
 ## Result (2026-12-23)
 
-Base: the head of #8651 (`23bd998e`). 122 test262 files that name `ownKeys` (without staging, Temporal and
-`import defer`), `TEST262_COMPILER_PATH=ir`, standalone, both runs with the same runner: 17 pass before, 55 after, none
-lost. Of the 25 files of `built-ins/Proxy/ownKeys` in the list 23 pass; the other two need a second realm.
+122 test262 files that name `ownKeys` (without staging, Temporal and `import defer`), `TEST262_COMPILER_PATH=ir`,
+standalone. On the old base (`23bd998e`): 17 pass before, 55 after, none lost. After the merge with main `a70f8de8`: 54.
+The one file less, `Reflect/ownKeys/return-abrupt-from-result`, stops at `instanceof` in the harness: since #8547 a program
+with a Proxy and `Reflect.ownKeys` holds `Function.prototype[@@hasInstance]`, which `instanceof` takes for a method of the
+program. #8589 (PR 8588) tells the two apart. Of the 25 files of `built-ins/Proxy/ownKeys` in the list 23 pass; the other
+two need a second realm.
 
 Still stopped by name: a trap's answer about a target that is a Proxy, a handler that is a Proxy (the
 `observable-operations` files), and the operations the plan leaves out. A typed array as the target stops in the realm, as
