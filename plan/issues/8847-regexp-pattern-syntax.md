@@ -100,8 +100,9 @@ Refused by name ("RegExp pattern outside the run-time compiler"), at run time on
 Script_Extensions and the other binary properties, any `\p` under `i`, `\q{…}` and the properties of strings, a
 backreference under `u` with `i`, the folding of a non-ASCII class, repeats over 1000.
 
-The branch holds main b3cc71b150; on it the 114 files of `escape`, `match-indices`, `named-groups` and
-`prototype/unicodeSets` answer as in the table.
+The branch holds main 029d99cb34 (merge a6d211f793), which writes the runtime in neutral object operations (#8417). On
+it the 721 files, the 150 of the other RegExp directories and the 30 of `property-escapes/generated` give the same
+numbers as above; the ES5/ES2015 sample has 132, two more from main. The syntax of the plan also runs on linear memory.
 
 Follow-up: link the tables of those properties only where the program's text holds `p{`; and once the PRs on the RegExp
 methods have landed, remove the `NO_EXEC_RESULT` guards of `dynamic-regexp-test.ts` and `dynamic-string-replace.ts`,
