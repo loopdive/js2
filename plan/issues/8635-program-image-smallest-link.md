@@ -3,7 +3,7 @@ id: 8635
 title: "Program image: compile a library once and append a consumer to it, smallest case from end to end"
 status: in-progress
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 horizon: l
 feasibility: hard
@@ -31,15 +31,17 @@ All numbers are from 2026-12-22 with the prototype compilers of issue 8374, not 
 
 ## Implementation Plan
 
-Second version, 2026-12-22, after a review by a fresh agent (first version: not ready). Its findings are answered at the end.
+Third version, 2026-12-23, after two reviews by fresh agents (both: not ready). Their findings are answered at the end.
 
-Base: PR 8560 (8584, keys from content) and PR 8570 (8606, record of facts, on PR 8536). Issue 8509 is not a condition: until
-its shared operations exist, a consumer writes such an operation in place, as every program does today.
+**Start condition.** On main, or merged into the branch in this order: PR 8560 (8584, keys from content; on main since
+2026-12-22), PR 8536, PR 8570 (8606, record of facts), then PRs 8595, 8607, 8615, 8627 and work e. This branch holds only the
+plan. The places named here are read again on that base before code. Issue 8509 is not a condition: until its shared
+operations exist, a consumer writes such an operation in place, as every program does today.
 
 ### Work before the link, one issue and one PR each
 
 Each is useful to ordinary programs or changes no output, and none leaves an export without a user. State 2026-12-23: a is
-issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 8670 (PR 8627).
+issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 8670 (PR 8627). e has no issue yet.
 
 | | Work | Why the link needs it |
 |---|---|---|
@@ -47,6 +49,7 @@ issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 86
 | b | A dispatcher arm tests the wrapper type of a closure, not its capture struct (`native-invocation.ts`, `allocationTypeIdx: row.shape.type.typeIndex`) | An arm in the image can then serve closures of a consumer. Ordinary programs get fewer arms. |
 | c | `new` on a Proxy without a `construct` trap, which aborts where `observesNewTarget` is set. `catches` needs nothing: what it refuses is a named compile error, and test262 files compile with it already. | Both facts are always set in an image |
 | d | What the realm holds becomes one input record of `native-realm-requirements.ts`; today it is derived from the uses in the program's IR (`heldFamilies`, `calculate`). Byte-identical. | An image holds more than its text uses, and a consumer's realm is the image's |
+| e | What (d) does not cover becomes input too, in one closed record: arities and signatures of the dispatchers, calls of accessors, the reviver call (`native-invocation-requirements.ts`), value resources and RegExp carrier (`planNativeStringValuePhysical`). Derived from the program where nobody states it, as today. Byte-identical. | Library and consumer are planned from the same statement. The issue has to show a user of the record besides the image, or the record lands with the link. |
 
 ### The link, this issue
 
@@ -56,16 +59,29 @@ issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 86
   compile until someone decides;
 - dispatchers for every arity up to 15, and arms for the reserved wrapper signatures (8374, "Storage and cache");
 - the complete list of shared operations of issue 8509, once it exists;
-- the value resources (numbers, Booleans, strings, BigInts, dynamic values). `planNativeStringValuePhysical` selects them from
-  the program's demands, not from the realm of (d), so the generator states them too;
-- calls of accessors, and with them the method dispatchers: a program without an accessor and without an array whose `length`
-  it writes has none, and its realm then holds `unreachable` in their place. Also the RegExp carrier and extensible object
-  layouts without a literal in the library, and the reviver call of `JSON.parse` (issue 8670, "Not covered");
+- the record of work e: value resources, calls of accessors, RegExp carrier, extensible object layouts, reviver call. A program
+  without an accessor and without an array whose `length` it writes has `unreachable` in the place of accessor calls;
 - `costs` of the facts record. Of `held`, not `regexpUnbuiltMatchParts` and `namesSymbol`: there a consumer answers for
   itself, so the two leave `held`.
 
+**Each text has its own namespace.** Two programs share keys today, measured on two scripts named `test.js`: the startup adapter,
+the binding of `<module-init>` and the first closure. The consumer's initialization would count as held and never run, without
+an error. So:
+
+- The source keys of an image's texts carry the image's name (`sourceKeys` in `src/ir/identity.ts`). Units, bindings, frames and
+  closures derive from them. The startup adapter and the f64 leaves take their key from the entry's source identity.
+- Functions of the library's text that every program needs are the exception and get fixed keys. That is the shared
+  ToPrimitive (`sharedToPrimitive`). The caller of source closures (`builtinCaller`) is installed by the image. A consumer
+  neither builds nor installs one.
+- The linked start function is the consumer's. It calls the image's initialization, then its own, then drains the jobs once.
+  An image's initialization is a function with a fixed key and is not its start function.
+
 **A missing key is a named compile error**, `image lacks <key>`: never an abort at run time, never another result. A closure
 of a signature without an arm and a realm part the image lacks are such keys. The sample counts the files that hit it.
+
+**Arms are a record.** An arm is code in a dispatcher and has no key, so a dropped fill would lose a consumer's arm without an
+error. The image records the arm signatures of each arity. They are compared when the dispatchers are reserved, and a signature
+that is not there is the error `image lacks an arm for <signature>`.
 
 **The ledger** (`src/wasm/physical/module-reservations.ts`) opened on an image:
 
@@ -76,8 +92,15 @@ of a signature without an arm and a realm part the image lacks are such keys. Th
   `image holds another <key>`. Names are not compared: some contain a number of the program, for example
   `__regexp_prog_0`, and an image has no name section.
 - **A held token counts as completed, and a fill of it is dropped.** There are more than 200 fill calls in over 50 files, so
-  this is decided in the ledger and not at the producers. Checks that compare bodies ask the ledger whether the token is held.
-  What a fill returns besides the body moves to the reservation. Skipping whole packs to save time comes later, by measurement.
+  this is decided in the ledger and not at the producers. Fills still run, so what they return stays as it is. Skipping whole
+  packs to save time comes later, by measurement.
+- **A dropped body is compared before it is dropped.** The image stores a digest of each body and each initializer as they were
+  filled. A difference is the error `image holds another body of <key>`. This finds every fact nobody listed. Only the
+  dispatchers are exempt, their arms are compared above. Whether equal bodies give equal digests is not tested. It is the first
+  thing to measure, before the linker is written; a body that differs for a good reason is then named here.
+- Checks that read bodies must not pass because a held body is empty. They ask one query of the ledger instead:
+  `native-builtin-functions.ts` (exception tag), `native-invocation-substrate.ts`, `native-mixed-object-access.ts`,
+  `native-primitive-wrapper-storage.ts`, `native-string-create.ts`, `native-realm-object-layouts.ts` (also reads `init`).
 - The audits compare the prefix with what was loaded. The partition of `module.functions` in `program-consumer.ts` gets the
   class `held`.
 
@@ -85,8 +108,11 @@ of a signature without an arm and a realm part the image lacks are such keys. Th
 
 - The internal finalizer (`finalizeInternalGcProgram`, called in `src/compiler.ts`) adds and rewrites functions, types and
   globals. It is off for an image and for a consumer, on one explicit path.
-- The stored descriptors are those after `widenNonDefaultableTypes`, the last change of types before encoding.
+- The descriptors in the records are those the ledger sealed, brands included. `widenNonDefaultableTypes` runs later and turns
+  `ref` into `ref null`. With widened descriptors a valid key would be refused. Only the bytes of the sections are from after it.
 - The encoder writes the entries from the end of the prefix on. The linker puts the image's bytes before them.
+- Tables, active elements, memories, data segments and a canonical runtime group of types are refused by name in an image. No
+  case of them is known on this path. The declared function references of each side are a segment of their own.
 - An image has no name section and no exports. A linked module exports what the consumer exports.
 
 **Consumers in this step are modules.** The global properties of a script (`scriptProperties`, `createdProperties`,
@@ -99,10 +125,12 @@ before `Temporal` can use an image.
 | `src/wasm/image/format.ts` (new) | Sections as bytes, records, start function, and one opaque part for the compiler |
 | `src/wasm/image/link.ts` (new) | Appends. Knows sections and counts, no key and no name. |
 | `src/emit/binary.ts` | Encoders of section entries take the first entry to write |
+| `src/ir/identity.ts` | The namespace of an image's texts |
+| `src/compiler.ts` | The one explicit path without the finalizer |
 | `src/compiler/program-image.ts` (new) | Text in, image out; image and consumer in, module out. Owns the facts in the opaque part. |
 | `src/compiler/ir-program-presentation.ts` | The census joins held resources to the image instead of a receipt |
 | `src/ir/prepared-program/program-consumer.ts` | Takes the image. The reservation of the foundation moves out of `materializePhysicalProgram`, so that it does not grow. |
-| `scripts/compiler-boundaries.json` | Row for `src/wasm/image` |
+| `scripts/compiler-boundaries.json` | Row for `src/wasm/image`. It does not import `src/emit`, which is not migrated: `program-image.ts` hands it the encoded sections. |
 
 A library's name has no type in the prototype's consumer, and `"" + Temporal.x()` was then refused. The image's top-level
 names are therefore declared to the checker with their types, and read from the image's binding by key. Which text declares
@@ -118,9 +146,11 @@ Correctness
     Boolean and returning a number (one Wasm type, two meanings);
   - an object of a kind the consumer never names, and a realm family the library never uses;
   - a throw across the border in both directions, `instanceof`, a getter of the library;
+  - library and consumer with the same file name, and a consumer whose only effect is a throw at the top level;
+  - an array's `length` set to an object with `valueOf`;
   - two different regular expressions, each the first of its text, and equal string literals.
 - Each consumer has a copy with a wrong expectation, and that copy fails.
-- One program for each refusal: missing key, other descriptor under the same key, import the image lacks, unreserved signature,
+- One program for each refusal: missing key, other descriptor and other body under the same key, import the image lacks, unreserved signature,
   script as consumer.
 - The entries of the type, function, global, tag and code sections of the image are, byte for byte, the first entries of the
   linked module's.
@@ -150,3 +180,17 @@ Quality
 | Section acceptance inexact | Accepted: entries of five sections |
 | Not one PR | Accepted: four before this one |
 | Missing acceptance criteria | Accepted |
+
+### Answers to the second review, 2026-12-23
+
+| Finding | Answer |
+|---|---|
+| Keys of the two texts collide, the consumer never runs | Accepted: section on namespaces, two consumers in the acceptance |
+| Widened descriptors refuse valid keys | Accepted: descriptors as sealed |
+| A dropped fill loses an arm, or any difference of a body | Accepted: record of arms, digests of bodies |
+| Functions of the library's initialization have no key | Accepted: fixed key, no second installation |
+| The generator's statement has no place in the code | Accepted: work e |
+| Base described wrongly | Accepted: start condition |
+| Checks that read bodies | Accepted: listed, one query |
+| Refusals for other module contents | Accepted |
+| `src/emit` is not migrated | Accepted: the linker gets encoded sections |
