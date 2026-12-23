@@ -466,6 +466,7 @@
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
         "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/raw-json-body.ts",
         "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-string.ts",
         "src/runtime/wasmgc/values/json-reviver-bodies.ts",
@@ -557,6 +558,7 @@
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
         "src/runtime/wasmgc/values/object-static-bodies.ts",
+        "src/runtime/wasmgc/values/global-key-bodies.ts",
         "src/runtime/wasmgc/values/own-key-walk-bodies.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-accessor.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts",
@@ -3110,6 +3112,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/raw-json-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -13892,14 +13899,6 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/control-flow/counting-loop.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "8334",
-      "nextBoundary": "Frontend emit helper for a counted loop the lowering writes itself (CopyDataProperties, an array pattern's rest element); moves with from-ast's frontend half."
-    },
-    {
       "path": "src/ir/control-flow/fixed-literal-loop-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15356,12 +15355,28 @@
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/early-global-var-read.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8718",
+      "nextBoundary": "A Script's read of its var of a realm global before the var holds a value, a named refusal (#8718); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/global-object-escape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8143",
       "nextBoundary": "Source predicate of the uses through which the global object escapes, which make every Script var its property (#8143); moves with script-var-properties.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/declared-global-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8718",
+      "nextBoundary": "The keys a source declares on the global object, as data for the realm (#8718); moves with script-var-properties.ts under frontend/ts."
     },
     {
       "path": "src/ir/realm/script-var-properties.ts",
@@ -17716,6 +17731,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/object-static-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/global-key-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20121,6 +20141,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-raw-json.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-concat.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20235,6 +20260,11 @@
       "destination": "ir-core",
       "owner": "7579",
       "nextBoundary": "Source lowering of an array literal on the Prepared path through the function-object host; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/program/dynamic-copy-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-object-constructors.ts",
