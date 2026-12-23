@@ -43,7 +43,8 @@ Agrees with node: `=`, compound assignment, `++`, array and object patterns; in 
 methods, constructors and generators; in a pattern's key or default; with a body `var` of the same name, with `arguments`.
 
 Refused by name, as before: a parameter that a closure in the list or the body shares and that is written in the list; a body
-`var` with an initializer that redeclares the parameter; `??=`, `||=` and `&&=`.
+`var` with an initializer that redeclares the parameter. `**=`, `??=`, `||=`, `&&=` and a list with a rest parameter
+agree with node since main a1c72ef6b3 (#8468, #8383).
 
 No test262 file changes: of 24,153 non-passing files (2026-12-21) none ends with this message. It is a correctness fix for
 programs.
