@@ -5,7 +5,7 @@
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
 import { ts } from "../../ts-api.js";
-import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
@@ -188,7 +188,7 @@ export function programFacts({
           functions,
           present: true,
           globalObject: true,
-          wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+          wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
           mayHoldStringObjects: true,
         }
       : { ...spelled, functions },
