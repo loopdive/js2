@@ -116,6 +116,7 @@ classify_test262_path() {
 
     # ── Shared paths (`both`) ────────────────────────────────────────
     .github/actions/setup-node-pnpm/action.yml) echo both ;;
+    .github/workflows/test262-legacy-shards.yml) echo both ;;
     .github/workflows/test262-sharded.yml) echo both ;;
     package.json) echo both ;;
     pnpm-lock.yaml) echo both ;;

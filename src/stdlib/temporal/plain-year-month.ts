@@ -23,7 +23,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   compareISODate,
@@ -48,9 +48,7 @@ import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalYearMonth]]). */
 function requirePlainYearMonth(value: object): PlainDateSlots {
-  const slots = getSlots(plainYearMonthSlots, value);
-  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainYearMonth");
-  return slots;
+  return requireSlots(plainYearMonthSlots, value, "PlainYearMonth");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */
