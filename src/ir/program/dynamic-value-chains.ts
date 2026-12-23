@@ -411,7 +411,6 @@ const SOURCE_TEXT = {
   order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
-const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const FUNCTION_WITHOUT_TO_STRING =
   "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
@@ -459,7 +458,6 @@ export function conversionBuilders(
       // ToNumber reads the root's "[object Function]" as NaN too.
       functionWithoutToString: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
-      unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) => [
         // (#8338) Function.prototype.toString, which the realm holds wherever a conversion reads the key.
         ...(name === "toString" && variant.receiver === "function"
@@ -652,16 +650,18 @@ export function conversionBuilders(
     }
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
+  /** (#7934) A Symbol's `@@toPrimitive` and (#8297) a Date tell the default hint from the numeric one. */
+  const hintsDefault = admitted.includes("symbol") || holdsFamily(program, "date");
   /**
-   * (#7354 F2) The ToPrimitive with `hint` of the once-evaluated `value`: a carrier of a primitive
+   * (#7354 F2) The ToPrimitive with `hint` of the once-evaluated `value` of `held`: a carrier of a primitive
    * kind, which `learn` records for the addition's roles. A value that may hold no object is its own primitive.
    */
   const primitiveOf = (
     instr: IrInstr,
     value: IrValueId,
     hint: ToPrimitiveHint,
+    held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
-    const held = kinds.kindsOf(value);
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
     const result = fresh();
     const instrs = kindChain(
@@ -670,7 +670,7 @@ export function conversionBuilders(
       result,
       (kind, r) =>
         ADD_ROLE[kind] === "to-primitive"
-          ? toPrimitive(instr, value, toPrimitiveVariant(kind, hint, admitted.includes("symbol")), r)
+          ? toPrimitive(instr, value, toPrimitiveVariant(kind, hint, hintsDefault), r)
           : [carried(value, r)],
       held,
       CARRIER,
@@ -699,5 +699,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyTextOf, toNumber, primitivesOf, sharedConversion };
+  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
 }

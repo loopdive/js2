@@ -50,7 +50,6 @@ import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/s
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 import type { reserveNativeRealmSumPrecise } from "./native-realm-sum-precise.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
-import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
   buildWideBigIntToStringRadixDefinition,
@@ -62,19 +61,7 @@ import {
 } from "../../../runtime/wasmgc/values/bigint-realm-bodies.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import { BIGINT_OPERATOR_ROWS, bigIntCarriers } from "./native-bigint-operator-rows.js";
-import {
-  buildDateCivilFromDays,
-  buildDateDaysFromCivil,
-  buildDateUTC,
-} from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
-import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
-import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
 import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
-import {
-  createRealmDate,
-  readRealmDateTime,
-  writeRealmDateTime,
-} from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
@@ -158,8 +145,6 @@ import {
 } from "./native-builtin-functions.js";
 import {
   BUFFER_FAMILY_CONTRACTS,
-  DATE_PROTOTYPE_ID,
-  NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   realmIntrinsicSelector,
   NATIVE_INTRINSIC_SELECTORS,
@@ -200,6 +185,7 @@ import {
 } from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
+import { DATE_ROWS } from "./native-realm-dates.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
@@ -215,7 +201,6 @@ import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
-import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeSourceObjectDependencies
   extends
@@ -327,22 +312,22 @@ type Body = (
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
- * no helper is reserved.
+ * no helper is reserved. (#8297) A helper is reserved once however many rows list it (Date's calendar conversions),
+ * and `needs` names the helpers its own body calls (the formatter's civil-from-days): its body gets their functions,
+ * in that order.
  */
 interface OwnHelper {
   readonly name: string;
   readonly signature: Signature;
+  readonly needs?: readonly OwnHelper[];
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
+    needs: readonly FuncHandle[],
   ) => PhysicalFunctionDefinition;
   readonly servedAs?: string;
 }
-/** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
-interface OwnReservation {
-  readonly token: FunctionReservation;
-  readonly filled: boolean;
-}
+export type NativeSourceObjectOwnHelper = OwnHelper;
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
   dependencies: NativeSourceObjectDependencies,
@@ -658,33 +643,6 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
   },
-  "js.object.date-utc": {
-    signature: { params: [...DATE_UTC_DEFAULTS.map(() => F64), I32], results: [F64] },
-    own: [
-      {
-        name: "days-from-civil",
-        signature: { params: [I64, I64, I64], results: [I64] },
-        body: (): SourceObjectDefinition => buildDateDaysFromCivil(),
-      },
-    ],
-    body: (_dependencies, _tx, _helpers, [daysFromCivil]): SourceObjectDefinition => buildDateUTC(daysFromCivil!),
-  },
-  "js.object.date-component": {
-    signature: { params: [F64, I32], results: [F64] },
-    own: [
-      {
-        name: "civil-from-days",
-        signature: { params: [I64], results: [I64] },
-        body: (): SourceObjectDefinition => buildDateCivilFromDays(),
-      },
-    ],
-    body: (_dependencies, _tx, _helpers, [civilFromDays]): SourceObjectDefinition => buildDateComponent(civilFromDays!),
-  },
-  "js.object.date-iso-string": {
-    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildDateIsoString(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
-  },
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -722,38 +680,7 @@ const ROWS = {
     body: ({ bigints }, _tx, _helpers, [narrow, wide]) =>
       buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },
-  "js.object.create-date": {
-    signature: { params: [F64], results: [EXTERNREF] },
-    body: ({ kernel, layouts, date }, tx) => {
-      const d = nativeBuiltinFunctionOperands(tx, kernel);
-      const prototype = d.objects.find(({ id }) => id === DATE_PROTOTYPE_ID);
-      if (!date || !prototype) fail("missing Date storage or prototype");
-      return {
-        locals: [],
-        body: createRealmDate(
-          tx.physicalIndex(date),
-          layouts.object.typeIndex,
-          layouts.propMap.typeIndex,
-          prototype.global,
-          d.initializer,
-        ),
-      };
-    },
-  },
-  "js.object.date-time": {
-    signature: { params: [EXTERNREF], results: [F64] },
-    body: ({ date, layouts }, tx) => {
-      if (!date) fail("missing Date storage");
-      return readRealmDateTime(tx.physicalIndex(date), firstSlot(layouts.object));
-    },
-  },
-  "js.object.set-date-time": {
-    signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: ({ date, layouts }, tx) => {
-      if (!date) fail("missing Date storage");
-      return writeRealmDateTime(tx.physicalIndex(date), firstSlot(layouts.object));
-    },
-  },
+  ...DATE_ROWS,
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
@@ -1464,8 +1391,10 @@ export interface NativeSourceObjectReservations {
 }
 interface Owner {
   readonly tx: PhysicalModuleReservations;
-  /** Each served adapter's own helpers (`OwnHelper`), in its order. */
-  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly OwnReservation[]>;
+  /** Each served adapter's own helpers' functions (`OwnHelper`, a served row's or a pack's), in its order. */
+  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly FunctionReservation[]>;
+  /** The own helpers this pack reserves and fills, each once, a helper's `needs` before it. */
+  readonly helpers: ReadonlyMap<OwnHelper, FunctionReservation>;
   /** ToPropertyDescriptor, when a served adapter reads descriptors. */
   readonly toPropertyDescriptor?: FunctionReservation;
   /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
@@ -1516,33 +1445,41 @@ export function reserveNativeSourceObjectResources(
   const readsDescriptors = features.some(nativeSourceObjectReadsDescriptor);
   if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
   const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
+  const helpers = new Map<OwnHelper, FunctionReservation>();
+  const reserveOwn = (helper: OwnHelper): FunctionReservation => {
+    const listed = helpers.get(helper);
+    if (listed !== undefined) return listed;
+    helper.needs?.forEach(reserveOwn);
+    const key = realmKey + ":source-objects:helper:" + helper.name;
+    const { params, results } = helper.signature;
+    const token = tx.reserveFunction(key, key, { params: [...params], results: [...results] });
+    helpers.set(helper, token);
+    return token;
+  };
   const own = new Map(
     served.flatMap(({ feature }) => {
       const rows = adapterOf(feature)?.own;
       if (rows === undefined) return [];
-      const reserved = rows.map(({ name, signature, servedAs }): OwnReservation => {
-        const row = served.find((candidate) => candidate.feature === servedAs);
-        if (row !== undefined) return { token: row.token, filled: false };
-        const key = realmKey + ":source-objects:helper:" + name;
-        const params = { params: [...signature.params], results: [...signature.results] };
-        return { token: tx.reserveFunction(key, key, params), filled: true };
-      });
+      const reserved = rows.map(
+        (helper) => served.find((candidate) => candidate.feature === helper.servedAs)?.token ?? reserveOwn(helper),
+      );
       return [[feature, reserved] as const];
     }),
   );
   // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
   // filled with the pack.
   const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
-  if (json) own.set("js.object.json-parse", [{ token: json.reviver.f.parse, filled: false }]);
+  if (json) own.set("js.object.json-parse", [json.reviver.f.parse]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
-  for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [{ token: fn, filled: false }]);
+  for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [fn]);
   const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
-  if (random) own.set("js.object.math-random", [{ token: random.next, filled: false }]);
+  if (random) own.set("js.object.math-random", [random.next]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     toPropertyDescriptor,
     own,
+    helpers,
     json,
     casing,
     random,
@@ -1557,8 +1494,14 @@ export function reserveNativeSourceObjectResources(
  * The helpers this pack reserved and fills beside its served rows: the rows' own (a served row's function is the
  * row's), the whole of each requested sub-pack, and ToPropertyDescriptor.
  */
-const ownedHelpers = ({ own, json, casing, random, toPropertyDescriptor }: Owner): readonly FunctionReservation[] => [
-  ...[...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : [])),
+const ownedHelpers = ({
+  helpers,
+  json,
+  casing,
+  random,
+  toPropertyDescriptor,
+}: Owner): readonly FunctionReservation[] => [
+  ...helpers.values(),
   ...(json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : []),
   ...(casing?.functions ?? []),
   ...(random ? [random.next] : []),
@@ -1602,15 +1545,15 @@ export function fillNativeSourceObjectResources(
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   if (owner.random) fillMathRandom(tx, owner.random);
-  for (const [feature, reserved] of owner.own)
-    reserved.forEach(({ token, filled }, index) => {
-      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
-    });
+  for (const [helper, token] of owner.helpers) {
+    const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
+    tx.fillFunction(token, helper.body(owner.dependencies, tx, needs));
+  }
   const realmValues = new Map<number, readonly Instr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
     if (!adapter) continue;
-    const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
+    const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
     const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
     tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body: neutralToGc(body) }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
