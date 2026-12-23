@@ -247,6 +247,7 @@ function fixture(program = original, offset = false) {
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const descriptorDependencies = {
     access: input.access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,
