@@ -6,8 +6,10 @@
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { ts as api } from "../../../src/ts-api.ts";
-import { type Binding, type FunctionNode, isBinding, isFunction, type Known, knownTypes } from "./known-types.mts";
+import type { Known } from "./known.mts";
+import { knownTypes } from "./known-types.mts";
 import { typeIn, observeTypes } from "./observe.mts";
+import { type Binding, type FunctionNode, isBinding, isFunction } from "./source-index.mts";
 import { withoutTypeScriptTypes } from "./without-typescript.mts";
 
 export type Evidence =

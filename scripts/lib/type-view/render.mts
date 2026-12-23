@@ -5,8 +5,8 @@
 import type ts from "typescript";
 import { annotateSource } from "../../../src/ir/text/annotate-source.ts";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Open } from "./known-types.mts";
-import { isFunction } from "./known-types.mts";
+import type { Open } from "./known.mts";
+import { isFunction } from "./source-index.mts";
 import { isShownByFile, type Spot, typeName, type TypeView } from "./spots.mts";
 
 const LEGEND = "//| A type without a note is proven by the compiler alone.\n";
@@ -35,7 +35,9 @@ export function renderTypes(text: string, { spots, refused }: TypeView): string 
   let typed = text;
   for (const { at, text: insert } of inserts.sort((a, b) => b.at - a.at))
     typed = typed.slice(0, at) + insert + typed.slice(at);
-  return LEGEND + annotateSource(typed, notes);
+  const annotated = annotateSource(typed, notes);
+  const shebang = /^#!.*\n/.exec(annotated)?.[0] ?? "";
+  return shebang + LEGEND + annotated.slice(shebang.length);
 }
 
 function remarkOn(spot: Spot): string | undefined {

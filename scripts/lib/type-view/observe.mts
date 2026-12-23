@@ -7,48 +7,15 @@ import { AbortBodies } from "../../../src/ir/control-flow/abort-bodies.ts";
 import type { IrType } from "../../../src/ir/core/nodes.ts";
 import { loweringTrace } from "../../../src/ir/lowering/lowering-trace.ts";
 import type { PreparedIrProgram } from "../../../src/ir/program/prepared-contracts.ts";
-import { skipOuterExpressions } from "../../../src/shared/binding-writes.ts";
 import { ts as api } from "../../../src/ts-api.ts";
+import { type CheckerView, prepareProgram } from "../prepare-program.mts";
+import { isTruth, valueSources } from "./operators.mts";
 
 /** An object whose properties are not told apart. */
 export const OBJECT = "Record<string, any>";
-import { type CheckerView, prepareProgram } from "../prepare-program.mts";
-
-const { SyntaxKind } = api;
-
-const LOGICAL = new Set<ts.SyntaxKind>([
-  SyntaxKind.AmpersandAmpersandToken,
-  SyntaxKind.AmpersandAmpersandEqualsToken,
-  SyntaxKind.BarBarToken,
-  SyntaxKind.BarBarEqualsToken,
-  SyntaxKind.QuestionQuestionToken,
-  SyntaxKind.QuestionQuestionEqualsToken,
-]);
-
-const COMPARISONS = new Set<ts.SyntaxKind>([
-  SyntaxKind.EqualsEqualsToken,
-  SyntaxKind.EqualsEqualsEqualsToken,
-  SyntaxKind.ExclamationEqualsToken,
-  SyntaxKind.ExclamationEqualsEqualsToken,
-  SyntaxKind.LessThanToken,
-  SyntaxKind.LessThanEqualsToken,
-  SyntaxKind.GreaterThanToken,
-  SyntaxKind.GreaterThanEqualsToken,
-  SyntaxKind.InKeyword,
-  SyntaxKind.InstanceOfKeyword,
-]);
-
-/** `a && b`, `a ||= b`, …: its value is one of its operands. */
-export const isLogical = (node: ts.Node): node is ts.BinaryExpression =>
-  api.isBinaryExpression(node) && LOGICAL.has(node.operatorToken.kind);
-
-/** An operator whose result is true or false whatever its operands are. */
-export const isTruth = (node: ts.Node): boolean =>
-  (api.isBinaryExpression(node) && COMPARISONS.has(node.operatorToken.kind)) ||
-  (api.isPrefixUnaryExpression(node) && node.operator === SyntaxKind.ExclamationToken);
 
 /** A type name, or undefined where the IR holds the value as the general JavaScript value. */
-export type HeldType = string | undefined;
+type HeldType = string | undefined;
 
 export function heldType(type: IrType): HeldType {
   switch (type.kind) {
@@ -128,9 +95,8 @@ export function observeTypes(fileName: string, text: string, view?: CheckerView)
   const valueType = (node: ts.Node): HeldType => {
     const type = nodes.get(keyOf(node))?.[1];
     if (type !== undefined && isTruth(node)) return "boolean";
-    if (type !== "boolean" || !isLogical(node)) return type;
-    const operands = [node.left, node.right].map((operand) => valueType(skipOuterExpressions(operand)));
-    return operands.every((operand) => operand === "boolean") ? type : undefined;
+    const sources = type === "boolean" ? valueSources(node) : undefined;
+    return sources?.every((source) => valueType(source) === "boolean") === false ? undefined : type;
   };
   const isRefused = (node: ts.Node): boolean => api.isFunctionLike(node) && refused.has(node.getStart());
   // A refused body was lowered up to the refusal, and its types went with it.

@@ -19,7 +19,13 @@ export function annotateTypes(fileName: string, source: string): { source: strin
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const file = process.argv[2];
   if (!file) throw new Error("usage: pnpm run annotate:types <file>");
-  const { source, statistic } = annotateTypes(basename(file), readFileSync(file, "utf8"));
-  process.stdout.write(source);
-  process.stderr.write(statistic);
+  try {
+    const { source, statistic } = annotateTypes(basename(file), readFileSync(file, "utf8"));
+    process.stdout.write(source);
+    process.stderr.write(statistic);
+  } catch (error) {
+    // The compiler refuses the program, or it has TypeScript that cannot be erased.
+    console.error((error as Error).message);
+    process.exitCode = 1;
+  }
 }

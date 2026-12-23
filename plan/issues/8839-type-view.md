@@ -51,7 +51,7 @@ possible (`number | string`); an `any` from the source is told apart from ours, 
 - **Tell the sources of a type apart by preparing the same text up to three times** (`scripts/lib/type-view/`): as
   written; with annotations erased (Node's `stripTypeScriptTypes` keeps positions); and with every type answer from
   the in-house analysis (`without-typescript.mts`).
-- **What the file shows** (`known-types.mts`): a least fixpoint over all stores (`identifierWritesOf`), all calls of
+- **What the file shows** (`known-types.mts`; `source-index.mts` has the names of the file, `known.mts` the operators): a least fixpoint over all stores (`identifierWritesOf`), all calls of
   functions whose callers are all in sight, and all returned values. It lives in the tool, not in the compiler: it is
   the measure for the shared flow analysis of 8837, not that analysis.
 - **Reuse:** `annotateSource` for the notes, `AbortBodies` for functions the compiler refuses. `annotate-ir.mts` and
@@ -63,18 +63,18 @@ possible (`number | string`); an `any` from the source is told apart from ours, 
 Acorn 8 (`acorn.mjs`), 2026-12-23, this branch on main 6e143a4f4e:
 
 ```
-all  proven  TypeScript  annotation  known, unused  partly known  open  any in source
+               all  proven  TypeScript  annotation  known, unused  partly known  open  any in source
 parameters     464       0           0           0              6             2   456              0
 results        354       1          20           0            160             8   165              0
 variables      660      74          31           0             74            46   435              0
-expressions  15509    4830         337           0           1117           275  8950              0
+expressions  15509    4828         337           0           1117           275  8952              0
 
 373 of the types from TypeScript also follow from the file, without TypeScript.
 
 why open                                         names and results  expressions
 parameter of a method                                          388         1434
 result of a method call                                        360         1972
-value of a property                                            210         2913
+value of a property                                            210         2915
 parameter of a function that is used as a value                 50          129
 element of an array or object                                   40          193
 this                                                             4         2262
@@ -89,8 +89,12 @@ global or imported name                                          0           31
 - **Checked by running it:** every expression with a stated type (6,485, of which 5,111 are reached) was wrapped in a
   check, and the instrumented Acorn parsed itself, `prettier/index.mjs` and seven small programs. No value had another
   type. The first version had 46 wrong ones, all conditions: the IR holds `a && b` in a condition as a truth value.
-- Found on the way, not changed here: `-t` or `t * t` counts as `number` for an untyped `t`, because the compiler
+- A review with about 100 small attack programs found twelve more faults, among them names that are declared twice and a
+  bare `return`. They are fixed, with their programs as tests, or are the compiler answers below.
+- Found on the way, not changed here, each a type the compiler itself takes for certain: `JSON.stringify(undefined)` as
+  `string`; a script function as unchanged after `this.f = other`; and `-t` or `t * t` counts as `number` for an untyped `t`, because the compiler
   converts with ToNumber. With a BigInt from a property the program then traps, where JavaScript gives a BigInt.
 
 Limits: the file counts as the whole program; a variable's type is one for its whole life, so `undefined` before the
-first store stays in it; class fields get no annotation.
+first store stays in it; class fields get no annotation. A program the compiler refuses as a whole has no view, nor has
+TypeScript that Node cannot erase (`enum`, `<T>x`).

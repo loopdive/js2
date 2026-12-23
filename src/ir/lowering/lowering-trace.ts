@@ -8,7 +8,7 @@
 import type { IrSiteId, IrType } from "../core/nodes.js";
 
 /** What a trace reads of a syntax node; the builder, which asks for positions, does not depend on TypeScript. */
-export interface SourceNode {
+interface SourceNode {
   /** Negative for a node the compiler made up, which has no place in the source. */
   readonly pos: number;
   getStart(): number;
