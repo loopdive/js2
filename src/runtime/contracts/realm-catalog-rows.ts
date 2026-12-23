@@ -40,7 +40,7 @@ export interface NativeRealmIntrinsic {
    * (#7350 B3a) The realm models only this row's identity and the own properties named here (`length`, `name`,
    * Number's eight constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
    * holds yet (`modelledRow`). A query that misses the modelled properties is unknown unless the full
-   * constructor row proves its absence (see `provesConstructorOwnMiss`).
+   * constructor row proves its absence (see `lacksOwnKey`).
    */
   readonly identityOnly?: readonly string[];
   /** Complete initial string-key set for ordinary reads of a partially materialized singleton. */

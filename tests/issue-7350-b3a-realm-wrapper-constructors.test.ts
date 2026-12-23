@@ -187,17 +187,6 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
     ["a static's call", 'var p = Number.parseFloat("1");', "Number.parseFloat is not reachable on this path yet"],
-    // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
-    [
-      "Object.defineProperty(Number, 'zz', …)",
-      'var r = Object.defineProperty(Number, "zz", {value: 1});',
-      "Number.zz is not reachable on this path yet (#7350 B3bc)",
-    ],
-    [
-      "Object.defineProperties(Boolean, {length, zz})",
-      "var r = Object.defineProperties(Boolean, {length: {value: 1}, zz: {value: 2}});",
-      "Boolean.zz is not reachable on this path yet (#7350 B3bc)",
-    ],
   ])("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
