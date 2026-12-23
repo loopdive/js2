@@ -53,6 +53,8 @@ What the merges themselves changed, beyond a plain union of both sides:
 - **What lowers to the dynamic value** (#8378, #8532 with #8856 of main): main asks the whole program, so the train's own
   question for programs with BigInts is gone; `resultCarries` answers a call of the program's code, `callsDispatcher`
   any other (`source-dynamic-provenance.ts`).
+- **One question whether a program shares a converting function** (`sharesConverting`, #8585) for operators too, and one
+  `numbersOrShared` for `+`, the numeric operators and `==` (#8474, #8378, #8835 of main).
 - **What the checker proves of a member name** (#8361 of main with #8600) is one function, `memberOwnersOf`
   (`source-member-owners.ts`); the facts of `programObjects` that hold are written by `whereTrue`.
 - **Rows that expected an abort or a refusal** of what the train now runs compare with node instead (#7354, #7580, #7603,

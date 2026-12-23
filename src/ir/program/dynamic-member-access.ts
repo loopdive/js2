@@ -22,7 +22,6 @@ import {
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   OBJECT_PROTOTYPE_ID,
   nativeObjectPrototypeMethod,
-  provesConstructorOwnMiss,
   UNHELD_ACCESS,
   V8_ERROR_KEYS,
   isFamilyPrimitive,
@@ -76,7 +75,7 @@ import {
 import {
   heldPrototype,
   objectRead,
-  readOwnBeforeAccessor,
+  readOwnBeforeInherited,
   readsWithoutPrototype,
   primitiveBase,
   primitiveRead,
@@ -282,8 +281,7 @@ function boxedOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrV
  * The access's constant key, if it has one: a once-boxed string, or (#7352) a once-boxed number constant as its
  * canonical string (Number::toString, the compiler's own, as the program's ToString of a computed number key), which
  * is then the key the access reads. (#7350 B3a) A key the receiver, a pristine realm constructor the catalog models
- * only as an identity, has not modelled refuses by name unless the catalog proves that a read can walk past its own
- * properties.
+ * only as an identity, may own without modelling it refuses by name.
  */
 function constantKey(
   b: MemberAccessBuilders,
@@ -295,10 +293,8 @@ function constantKey(
   const name = constantKeyOf(b.definitions, site.key) ?? canonical;
   if (name === undefined) return undefined;
   const ctor = realmConstructorOf(site.recv, b.definitions);
-  if (ctor !== undefined && !(site.mode.kind === "read" && provesConstructorOwnMiss(ctor.id, name))) {
-    const miss = identityOnlyKeyRefusal(ctor, name);
-    if (miss !== undefined) gap(miss);
-  }
+  const refused = ctor && identityOnlyKeyRefusal(ctor, name);
+  if (refused !== undefined) gap(refused);
   if (canonical === undefined) return { name, prelude: [], key: site.key };
   const [text, key] = [b.fresh(), b.fresh()];
   return { name, prelude: [b.text(name, text), carried(text, key)], key };
@@ -440,7 +436,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     },
   };
   const site = memberSite(instr);
-  const kinds = b.kindsOf(instr.recv);
+  const kinds: readonly CarrierKind[] = ctor === undefined ? b.kindsOf(instr.recv) : ["function"];
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) a Symbol's
   // `description`. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
@@ -476,22 +472,22 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       realmCall("js.object.get", [base, instr.key, instr.recv], result),
     ];
   }
-  // On a mixed site an own descriptor shadows the absent root accessor, including for a getter.
-  if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k))) {
-    return memberAccess(
-      b,
-      site,
-      {
-        ...access,
-        missing: (kind) => (kind === "object" ? undefined : access.missing(kind)),
-        object: (r, abort) =>
-          readOwnBeforeAccessor(b, instr.recv, instr.key, r, (s) => abort(refusal(access, ["object"]), s)),
-      },
-      result,
-      kinds,
-    );
-  }
-  return memberAccess(b, site, access, result);
+  // An own property shadows an inherited one the realm lacks: on a mixed site the absent root accessor, including for a
+  // getter, and (#8812) on a named constructor Function.prototype's (`Array.valueOf = f`).
+  const ownFirst = (kind: "object" | "function"): Access => {
+    const read = (r: IrValueId, abort: Abort) =>
+      readOwnBeforeInherited(b, instr.recv, instr.key, r, (s) => abort(refusal(access, [kind]), s));
+    return {
+      ...access,
+      missing: (other) => (other === kind ? undefined : access.missing(other)),
+      ...(kind === "object" ? { object: read } : { function: (r, _throwTypeError, abort) => read(r, abort) }),
+    };
+  };
+  if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) && kinds.includes("object") && kinds.some((k) => !access.missing(k)))
+    return memberAccess(b, site, ownFirst("object"), result, kinds);
+  if (ctor !== undefined && access.missing("function"))
+    return memberAccess(b, site, ownFirst("function"), result, kinds);
+  return memberAccess(b, site, access, result, kinds);
 }
 
 /**
