@@ -6,7 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLength } from "./dynamic-array-like.js";
+import { arrayLength, requireInBounds } from "./dynamic-array-like.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -21,7 +21,7 @@ export function withinLength(b: ObjectStaticBuilders, instr: IrInstr, object: Ir
 
 /**
  * copyWithin's move (§23.2.3.6 steps 12-14) of the elements from `from` up to `last` of `object` to `to` by `move`:
- * the elements whose source and target both lie within the length it has now.
+ * the TypeError where it is out of bounds, else the elements whose source and target both lie within its length now.
  */
 export function moveWithin(
   b: ObjectStaticBuilders,
@@ -34,6 +34,7 @@ export function moveWithin(
   const [length, room, targetEnd, end, some] = Array.from({ length: 5 }, b.fresh);
   const source = withinLength(b, instr, object, last);
   return [
+    ...requireInBounds(b, object),
     ...source.instrs,
     arrayLength(object, length),
     { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },

@@ -2,8 +2,8 @@
 //
 // (#8571) ArrayBuffer.prototype's `transfer`, `transferToFixedLength`, `detached`, `maxByteLength` and `resizable`
 // (§25.1.6) on the Prepared path, for the fixed-length buffers it makes, each against node.
-import { afterEach, describe, it } from "vitest";
-import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, expect, it } from "vitest";
+import { agreesWithNode, runPrepared, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterEach(yieldToRpc);
 
@@ -119,5 +119,43 @@ note("ordinary", function () {
 note("detached", function () { var b = filled(3), a = b.detached; b.transfer(); return a + "," + b.detached; });
 note("maxByteLength", function () { var b = filled(3), a = b.maxByteLength; b.transfer(); return a + "," + b.maxByteLength; });
 note("resizable", function () { return filled(3).resizable; });
+`));
+
+  // The programs neither create an ArrayBuffer nor print, which each hold ArrayBuffer.prototype by themselves.
+  it.each([
+    [
+      "a TypedArray",
+      `var b = new Uint8Array(2).buffer, { resizable } = b;
+if (b.detached || resizable || b.maxByteLength !== 2 || !("detached" in b)) throw 1;
+b.transfer();
+if (!b.detached) throw 2;`,
+    ],
+    ["fromHex", `if (Uint8Array.fromHex("0a").buffer.resizable !== false) throw 1;`],
+    ["a DataView", `if (new DataView(new Uint8Array(3).buffer).buffer.detached !== false) throw 1;`],
+    ["a TypedArray, by Reflect.get", `if (Reflect.get(new Uint8Array(2).buffer, "resizable") !== false) throw 1;`],
+    [
+      "a TypedArray, by a computed key",
+      `function read(o, k) { return o[k]; }
+if (read(new Uint8Array(2), "buf" + "fer").detached !== false) throw 1;`,
+    ],
+  ])("answers the members of the buffer of %s where the program makes none itself", async (_whose, source) => {
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
+
+  it("copyWithin throws for a buffer detached while its arguments convert only where an element is left to copy", () =>
+    agrees(`
+function moved(length, at, to) {
+  var u = new Uint8Array(length), b = u.buffer, args = [0, 0, length];
+  args[at] = { valueOf: function () { b.transfer(); return to; } };
+  return u.copyWithin(args[0], args[1], args[2]) === u;
+}
+note("target at the end", function () { return moved(4, 0, 4); });
+note("start at the end", function () { return moved(4, 1, 4); });
+note("end at the start", function () { return moved(4, 2, 0); });
+note("empty", function () { return moved(0, 1, 0); });
+note("target", function () { return moved(4, 0, 1); });
+note("start", function () { return moved(4, 1, 1); });
+note("end", function () { return moved(4, 2, 3); });
+note("not detached", function () { return new Uint8Array([1, 2, 3, 4]).copyWithin(1, 0) + "|" + new Uint8Array([1, 2]).copyWithin(0, 1, 0); });
 `));
 });

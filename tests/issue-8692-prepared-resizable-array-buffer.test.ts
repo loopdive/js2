@@ -65,6 +65,9 @@ note("typed array of a tracking one", function () { var b = make(3, 8), v = new 
 note("subarray", function () { var b = make(4, 8), s = new Uint8Array(b).subarray(1), u = new Uint8Array(b).subarray(1, 3); b.resize(8); return s.length + "," + u.length; });
 note("slice shrinks", function () { var b = make(4, 8), v = new Float32Array(make(16, 16)), c = v.buffer; v.fill(3); return Array.prototype.join.call(v.slice(0, { valueOf: function () { c.resize(8); return 4; } })); });
 note("copyWithin shrinks", function () { var b = make(6, 8), v = new Uint8Array(b); for (var i = 0; i < 6; i++) v[i] = i; v.copyWithin({ valueOf: function () { b.resize(4); return 0; } }, 2); return v.join(); });
+note("copyWithin detached", function () { var b = make(4, 8), v = new Uint8Array(b); return v.copyWithin(0, { valueOf: function () { b.transfer(); return 1; } }); });
+note("copyWithin detached, none left", function () { var b = make(4, 8), v = new Uint8Array(b); return v.copyWithin(0, { valueOf: function () { b.transfer(); return 4; } }) === v; });
+note("copyWithin out of bounds", function () { var b = make(4, 8), v = new Uint8Array(b, 0, 4); return v.copyWithin(0, { valueOf: function () { b.resize(2); return 1; } }); });
 note("fill shrinks", function () { var b = make(6, 8), v = new Uint8Array(b); v.fill({ valueOf: function () { b.resize(3); return 5; } }); return v.join(); });
 note("oob method", function () { var b = make(6, 8), v = new Uint8Array(b, 2, 4); b.resize(3); return v.join(); });
 note("iterate", function () { var b = make(3, 8), v = new Uint8Array(b), s = "", n = 0; for (var x of v) { s += x; if (n++ === 1) b.resize(5); } return s; });
