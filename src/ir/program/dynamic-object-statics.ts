@@ -15,6 +15,7 @@ import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { ownPropertyDescriptors } from "./own-key-loop.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import {
@@ -722,6 +723,14 @@ function ordinaryObjectStatic(
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
+        result,
+      );
+    case "getOwnPropertyDescriptors":
+      return byConverted(
+        first,
+        (object) => (r) => ownPropertyDescriptors(b, instr, object, r),
+        (kind, r) =>
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
     case "getPrototypeOf":
