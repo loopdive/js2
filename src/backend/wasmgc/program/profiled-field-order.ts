@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes, planPhysicalTypeSection } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { closedScalarInterface } from "./closed-projection.js";
 
 export interface FieldOrderProfile {
   readonly schema: "wasmgc-field-order-v1";
@@ -13,25 +13,10 @@ export interface FieldOrderProfile {
 }
 
 const layoutNames = ["$ReceiverFields", "$ModuleFieldStorage"];
-const isScalar = (type: ValType) => ["i32", "i64", "f32", "f64"].includes(type.kind);
 
 interface Permutation {
   readonly order: readonly number[];
   readonly ordinals: readonly number[];
-}
-
-function closedModule(mod: PhysicalModuleStorage, table: ReturnType<typeof indexPhysicalTypes>): boolean {
-  if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
-    return false;
-  return mod.exports.every(({ desc }) => {
-    if (desc.kind === "memory") return true;
-    if (desc.kind === "global") return isScalar(mod.globals[desc.index]!.type);
-    if (desc.kind !== "func") return false;
-    const fn = mod.functions[physicalFunctionIndex(mod, desc.index)]!;
-    const def = table.entries[fn.typeIdx]?.definition;
-    const signature = def?.kind === "sub" ? def.type : def;
-    return signature?.kind === "func" && signature.params.every(isScalar) && signature.results.every(isScalar);
-  });
 }
 
 /** Preserve identity partitions even for signatures and other types referencing the layout. */
@@ -107,8 +92,8 @@ function checkedUses(mod: PhysicalModuleStorage, buffers: readonly Instr[][], ty
 /** Apply an ordering to closed, final private layout types after logical slot dispatch is lowered. */
 export function orderProfiledFields<M extends PhysicalModuleStorage>(mod: M, profile: FieldOrderProfile): M {
   if (profile?.schema !== "wasmgc-field-order-v1" || !Array.isArray(profile.layouts)) return mod;
+  if (!closedScalarInterface(mod)) return mod;
   const table = indexPhysicalTypes(mod.types);
-  if (!closedModule(mod, table)) return mod;
   const groups = planPhysicalTypeSection(table).groups;
   const buffers = instructionBuffers([
     ...mod.functions.map((f) => f.body),

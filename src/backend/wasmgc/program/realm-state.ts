@@ -2,10 +2,10 @@
 
 import { BUILTIN_REALM_INITIALIZED as ready } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { i32Const as n } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { closedScalarInterface } from "./closed-projection.js";
 import { rewriteChildren, walkInstructionDag, walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
@@ -240,19 +240,13 @@ function promotion(mod: PhysicalModuleStorage, d: Factory) {
 
 function readyTypes(mod: PhysicalModuleStorage, candidates: ReadonlySet<Factory>) {
   if (!candidates.size) return;
-  const types = indexPhysicalTypes(mod.types).entries;
+  const boundary = closedScalarInterface(mod);
+  if (!boundary) return;
   const ids = canonicalTypes(mod.types, new Map(), { id: 0 });
-  const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
-  for (const { desc } of mod.exports) {
-    if (desc.kind === "memory" || (desc.kind === "global" && scalar(mod.globals[desc.index]!.type))) continue;
-    if (desc.kind !== "func") return;
-    const sig = types[mod.functions[physicalFunctionIndex(mod, desc.index)]!.typeIdx]!.definition;
-    if (sig?.kind !== "func" || !sig.params.every(scalar) || !sig.results.every(scalar)) return;
-  }
   const gates = new WeakSet<Instr>(),
     accepted = new Set<number>();
   for (const d of candidates) {
-    const type = types[d.record]?.definition;
+    const type = boundary.flat[d.record]?.definition;
     if (
       type?.kind !== "struct" ||
       !type.final ||
