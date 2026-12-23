@@ -26,6 +26,7 @@ import { buildThrowJsErrorInstrs } from "./js-errors.js";
 import { buildAnyTag5ExternProjection } from "./any-to-extern-projection.js";
 import { buildFastStrictEqDispatch } from "./extern-eq-fast.js";
 import { bigIntCarrierEqInstrs } from "./bigint-wide.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 export const NATIVE_PROMISE_NUMBER_BOUNDARY_HELPERS = ["__typeof_number", "__unbox_number"] as const;
 /**
  * Register the $AnyValue struct type for boxing `any` typed values.
@@ -59,7 +60,7 @@ export function ensureAnyValueType(ctx: CodegenContext): void {
       name: "__undefined",
       type: { kind: "ref", typeIdx: anyTypeIdx },
       mutable: false,
-      init: buildUndefinedInitializer(anyTypeIdx),
+      init: neutralToGc(buildUndefinedInitializer(anyTypeIdx)),
     });
     ctx.undefinedGlobalIdx = globalIdx;
   }
@@ -104,7 +105,7 @@ export function emitUndefinedSingleton(ctx: CodegenContext, fctx: FunctionContex
 export function undefinedAnyValueInstrs(ctx: CodegenContext): Instr[] {
   ensureAnyValueType(ctx);
   if (ctx.undefinedGlobalIdx !== undefined) return [{ op: "global.get", index: ctx.undefinedGlobalIdx }];
-  return buildUndefinedInitializer(ctx.anyValueTypeIdx);
+  return neutralToGc(buildUndefinedInitializer(ctx.anyValueTypeIdx));
 }
 
 /**
@@ -193,11 +194,13 @@ export function buildIsUndefinedExternBody(
   if (!undefinedSingletonActive(ctx)) return undefined;
   if (ctx.anyValueTypeIdx < 0) ensureAnyValueType(ctx);
   if (ctx.anyValueTypeIdx < 0) return undefined;
-  return buildIsUndefinedBody(
-    ctx.anyValueTypeIdx,
-    ctx.nativeBoxNumberTypeIdx >= 0 ? ctx.nativeBoxNumberTypeIdx : undefined,
-    scratchAnyLocal,
-    undefF64Bits,
+  return neutralToGc(
+    buildIsUndefinedBody(
+      ctx.anyValueTypeIdx,
+      ctx.nativeBoxNumberTypeIdx >= 0 ? ctx.nativeBoxNumberTypeIdx : undefined,
+      scratchAnyLocal,
+      undefF64Bits,
+    ),
   );
 }
 

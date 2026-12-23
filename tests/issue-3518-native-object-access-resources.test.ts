@@ -343,7 +343,7 @@ describe("emitted lookup owner and Get body with controlled invocation", () => {
     expect(Object.is(observed[0], receiver)).toBe(true);
     const wrongReceiver = (body: Instr[]): Instr[] =>
       body.map((instruction): Instr => {
-        if (instruction.op === "local.get" && instruction.index === 2) return { op: "ref.null.extern" };
+        if (instruction.op === "local.get" && instruction.index === 2) return { op: "value.null" };
         if (instruction.op === "if")
           return {
             ...instruction,
@@ -369,7 +369,7 @@ describe("emitted lookup owner and Get body with controlled invocation", () => {
     expect(Object.is(run()[1], marker)).toBe(true);
     const corrupt = run((body) =>
       body.map((instruction) =>
-        instruction.op === "struct.get" && instruction.fieldIdx === 1 ? { ...instruction, fieldIdx: 4 } : instruction,
+        instruction.op === "record.get" && instruction.field === 1 ? { ...instruction, field: 4 } : instruction,
       ),
     );
     expect(corrupt[0]).toBe(1);
