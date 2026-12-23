@@ -127,3 +127,8 @@ column is the base against a copy of itself, which is the noise.
 
 `%Reflect.construct%` does not shrink. It has its own form, which it writes twice, with and without a newTarget. That is
 an issue of its own.
+
+**2026-12-23, merge with main 277c559c33 (PR 8536 landed).** One conflict, in the imports and the split of
+`dynamic-array-join.ts`: main's functions with this branch's names. A module behind an entry without top-level code now
+shares functions too, so in `tests/issue-8013-prepared-construct-bindings.test.ts` a shadowed constructor reaches the
+dispatcher through `__construct:2`; the row asks for that chain. Its results are unchanged.

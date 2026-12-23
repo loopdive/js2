@@ -6,11 +6,16 @@
  *
  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
- * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method or (#7961)
- * accessor is one over its own unit, defined on that prototype or, when static, on the constructor (§15.4.5
- * MethodDefinitionEvaluation). Every member unit has the all-dynamic contract, since only the dispatcher calls it,
- * which also installs its receiver (`this`): no call is planned to a member unit directly
- * (`program-source-direct-calls.ts` plans calls of function declarations only).
+ * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor's code, and each method or (#7961)
+ * accessor is one over its own, defined on that prototype or, when static, on the constructor (§15.4.5
+ * MethodDefinitionEvaluation). A member's code has the all-dynamic contract ({@link classMemberContract}), since only
+ * its function object's trampoline calls it, under the receiver (`this`) the dispatcher installed.
+ *
+ * (#8329) That code is a unit of the inventory for a top-level class declaration alone, whose bindings are all module
+ * globals. Any other class's is a closure of the code that evaluates the definition (`ClassValueHost.memberClosure`),
+ * so a member reads the bindings around its class as a function expression does, and each evaluation of the
+ * definition makes its own. The class's name (§15.7.14 steps 2–4) is then a binding its members capture, initialized
+ * last.
  */
 import { ts } from "../../ts-api.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
@@ -26,13 +31,19 @@ import {
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import type { DynamicPatternHost } from "../dynamic/dynamic-binding-pattern.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { CLASS_HERITAGE_HELPER } from "../program/dynamic-realm-calls.js";
 import { irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { emitComputedElementKey } from "../objects/element-key.js";
-import { classHeritage, derivedConstructorContract, isDerivedConstructor } from "./derived-constructors.js";
+import {
+  classHeritage,
+  DERIVED_FRAME,
+  derivedConstructorContract,
+  isDerivedConstructor,
+} from "./derived-constructors.js";
+import { findConstructorImplementation } from "../../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNAL = irVal({ kind: "externref" });
@@ -52,6 +63,14 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
     node.body !== undefined &&
     ts.isClassLike(node.parent)
   );
+}
+
+/**
+ * (#8329) A member whose code is a closure of the code that evaluates its class: any but a top-level class
+ * declaration's, which is a unit (the inventory's rule, `liftClassMethods`).
+ */
+export function isMemberClosure(node: ts.Node): node is ClassMemberDeclaration {
+  return isClassMemberDeclaration(node) && !(ts.isClassDeclaration(node.parent) && ts.isSourceFile(node.parent.parent));
 }
 
 /**
@@ -85,6 +104,12 @@ export interface ClassValueResolver {
 
 /** The slice of the lowering context a class value is made in: (#8159) its computed keys lower in the class's scope. */
 export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHost<unknown>, "lowerDynamic"> {
+  /** (#8329) A closure of `member`'s code over the bindings in scope, with `signature`. */
+  memberClosure(member: ClassMemberDeclaration, signature: IrClosureSignature): IrValueId;
+  /** (#8329) A host over a scope of its own, inside this one. */
+  classScope(): ClassValueHost;
+  /** (#8329) Binds `name` in scope to `cell`, a cell of a dynamic value. */
+  bindCell(name: string, cell: IrValueId): void;
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
     ClassValueResolver &
     LaneResolver & {
@@ -93,18 +118,69 @@ export interface ClassValueHost extends FunctionValueHost, Pick<DynamicPatternHo
 }
 
 /**
- * The class's value: (#8167) its heritage first, then its constructor's function object (holding the heritage, which a
+ * A class's or an element's callable and what its trampoline holds: (#8329) where its code is no unit, the closure of
+ * that code, which has the contract a unit would have and always a result (a closure that returns none answers
+ * `undefined`).
+ */
+function sourceCallable(
+  cx: ClassValueHost,
+  declaration: ts.ClassLikeDeclaration | ClassElementDeclaration,
+  heritage?: IrValueId,
+) {
+  const callable = cx.resolver!.sourceCallableUnit!(declaration);
+  const member = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
+  if (callable.unit || !isClassMemberDeclaration(member)) return { callable, captures: { heritage } };
+  const contract = { ...classMemberContract(member, true), returnType: DYNAMIC };
+  const signature = { params: closureParameters(contract), returnType: DYNAMIC };
+  // A trampoline's captures are carriers: the closure is held as the callable it is.
+  const code = cx.builder.emitCallablePack(cx.memberClosure(member, signature), signature);
+  return { callable: { ...callable, contract }, captures: { heritage, code } };
+}
+
+/** The parameters of a member closure: its contract's leading ones, in `leadingEnvironment`'s order, then its own. */
+function closureParameters(contract: IrDirectCallSignature): IrType[] {
+  return [
+    ...(contract.leadingNewTarget ? [DYNAMIC] : []),
+    ...(contract.leadingDerivedFrame ? DERIVED_FRAME : []),
+    ...(contract.leadingFunctionObject ? [DYNAMIC] : []),
+    ...contract.params,
+  ];
+}
+
+/**
+ * The class's value (ClassDefinitionEvaluation, §15.7.14). (#8329) A class expression's name is bound in a scope of
+ * the class's own (steps 2–4), initialized with the value.
+ */
+export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+  if (!ts.isClassExpression(node) || !node.name) return defineClass(cx, node, name);
+  return defineNamedClass(cx.classScope(), node, name);
+}
+
+/**
+ * (#8329) The value of a class whose name is a binding of `cx`'s scope: a cell its member closures capture before
+ * the definition, which then initializes it.
+ */
+function defineNamedClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), DYNAMIC);
+  cx.bindCell(node.name!.text, cell);
+  const value = defineClass(cx, node, name);
+  cx.builder.emitRefCellSet(cell, value);
+  return value;
+}
+
+/**
+ * (#8167) The class's heritage first, then its constructor's function object (holding the heritage, which a
  * derived constructor's `super` reads) and the checks and links of its heritage (`__ir_class_heritage`): its
  * `prototype`'s and its constructor's [[Prototype]]; then each method and accessor in source order, on its
  * `prototype` or, when static, on the constructor itself (§15.7.14 steps 8, 13 and 29, ClassElementEvaluation of each
  * element).
  */
-export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
-  const unitOf = cx.resolver!.sourceCallableUnit!;
+function defineClass(cx: ClassValueHost, node: ts.ClassLikeDeclaration, name?: IrValueId): IrValueId {
   const b = cx.builder;
   const heritageExpression = classHeritage(node);
   const heritage = heritageExpression && cx.lowerDynamic(heritageExpression);
-  const classValue = emitSourceCallableObject(cx, unitOf(node), name, heritage);
+  const own = sourceCallable(cx, node, heritage);
+  const classValue = emitSourceCallableObject(cx, own.callable, name, own.captures);
   const elements = node.members.filter(
     (member): member is ClassElementDeclaration =>
       isClassMemberDeclaration(member) && !ts.isConstructorDeclaration(member),
@@ -125,7 +201,14 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;
     const field = ts.isGetAccessor(member) ? "get" : ts.isSetAccessor(member) ? "set" : "value";
     const key = elementKey(cx, member);
-    defineElement(b, home, key.value, field, emitSourceCallableObject(cx, unitOf(member), key.functionName));
+    const element = sourceCallable(cx, member);
+    defineElement(
+      b,
+      home,
+      key.value,
+      field,
+      emitSourceCallableObject(cx, element.callable, key.functionName, element.captures),
+    );
   }
   return classValue;
 }
@@ -194,13 +277,17 @@ function defineElement(
 }
 
 /**
- * A top-level class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value,
- * then the initialization of its binding's home, where a read of the binding has one (`declarationsReadAsValues`).
- * Any other class statement keeps its lowering: off the lane the ordinary pipeline's class arms, on it the refusal of
- * a nested class that takes part in the value path (`prepared-class-refusals.ts`).
+ * A class statement on the Prepared lane (BindingClassDeclarationEvaluation, §15.7.15): the class's value, then the
+ * initialization of its binding. A top-level statement's is its home, where a read of the binding has one
+ * (`declarationsReadAsValues`); (#8329) a nested statement's is the binding of its block. Off the lane the ordinary
+ * pipeline's class arms keep the statement.
  */
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
-  if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
+  if (!onPreparedDynamicLane(cx.resolver)) return false;
+  if (!ts.isSourceFile(statement.parent)) {
+    defineNamedClass(cx, statement);
+    return true;
+  }
   const value = emitClassValue(cx, statement);
   const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
   if (home) cx.builder.emitGlobalSet(home.globalRef, value);
