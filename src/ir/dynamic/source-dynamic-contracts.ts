@@ -90,7 +90,7 @@ import { isNonReferenceName, storesRightOperand, stripParens } from "../../share
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { earlyGlobalVarReads } from "../realm/early-global-var-read.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
-import { globalKeyPlan } from "../realm/declared-global-keys.js";
+import { globalKeyPlans } from "../realm/declared-global-keys.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
@@ -401,10 +401,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** (#8718) What a source's startup plan says of the global object's keys. */
-  readonly globalKeyPlan: (
-    source: ts.SourceFile,
-    receiverMayEscape: boolean,
-  ) => ReturnType<typeof globalKeyPlan> | undefined;
+  readonly globalKeyPlan: ReturnType<typeof globalKeyPlans>;
   /** (#7672) The entry's `var`s that repeat a global of the realm (`valuelessGlobalVars`). */
   readonly repeatedGlobals: RepeatedGlobals;
   /** Whether the binding of `node` is a property of the global object, so it has no storage of its own. */
@@ -741,8 +738,7 @@ export function programDynamicContracts(
     (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
       ? sharedFunctionFallback
       : undefined);
-  const startupScripts = startupSources.filter((source) => sourceGoal(source) !== "module");
-  const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(startupScripts, sourceFiles, repeatedGlobals);
+  const refuseVarOfRealmGlobal = varOfRealmGlobalRefusal(startupSources, sourceGoal, sourceFiles, repeatedGlobals);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -760,10 +756,7 @@ export function programDynamicContracts(
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
-    globalKeyPlan: (source, receiverMayEscape) =>
-      nativeDynamicLane(policy) && startupSources.includes(source)
-        ? globalKeyPlan(source, sourceGoal(source), propertyVars, receiverMayEscape)
-        : undefined,
+    globalKeyPlan: globalKeyPlans(nativeDynamicLane(policy) ? startupSources : [], sourceGoal, propertyVars),
     repeatedGlobals,
     declaresGlobalProperty: (node) => propertyVars?.owns(node) === true || repeatedGlobals.has(node),
     declarationValues,
@@ -1181,8 +1174,12 @@ function landsInCarrier(
  * the top level owns, or (#8718) the early read of any, which its function owns.
  */
 function varOfRealmGlobalRefusal(
-  ...[scripts, sources, repeated]: Parameters<typeof earlyGlobalVarReads>
+  startupSources: readonly ts.SourceFile[],
+  goalOf: SourceGoalPlan,
+  sources: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
+  const scripts = startupSources.filter((source) => goalOf(source) !== "module");
   const earlyRead = earlyGlobalVarReads(scripts, sources, repeated);
   return (declaration, aborted) => {
     const bare = declaration ? undefined : scriptVarOfRealmGlobal(sources, repeated)?.name;

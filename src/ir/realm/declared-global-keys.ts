@@ -26,13 +26,20 @@ function declaredGlobalKeys(
   ].map((name) => ({ name, state: !known ? "undetermined" : stored?.has(name) ? "stored" : "declared" }));
 }
 
-/** What the plan of the startup source `source` says of the global object's keys; `vars`: the program's stored ones. */
-export const globalKeyPlan = (
-  source: ts.SourceFile,
-  goal: ReturnType<SourceGoalPlan>,
-  vars: ReturnType<typeof scriptVarProperties> | undefined,
-  receiverMayEscape: boolean,
-): { readonly globalKeys: IrModuleInitPlan["globalKeys"]; readonly readsUnstoredGlobalKey: boolean } => ({
-  globalKeys: declaredGlobalKeys(source, goal, vars?.names),
-  readsUnstoredGlobalKey: vars?.readsUnstoredKey(receiverMayEscape) === true,
-});
+/** What the plan of one of the `startupSources` says of the global object's keys; `vars`: the program's stored ones. */
+export const globalKeyPlans =
+  (
+    startupSources: readonly ts.SourceFile[],
+    goalOf: SourceGoalPlan,
+    vars: ReturnType<typeof scriptVarProperties> | undefined,
+  ) =>
+  (
+    source: ts.SourceFile,
+    receiverMayEscape: boolean,
+  ): { readonly globalKeys: IrModuleInitPlan["globalKeys"]; readonly readsUnstoredGlobalKey: boolean } | undefined =>
+    startupSources.includes(source)
+      ? {
+          globalKeys: declaredGlobalKeys(source, goalOf(source), vars?.names),
+          readsUnstoredGlobalKey: vars?.readsUnstoredKey(receiverMayEscape) === true,
+        }
+      : undefined;
