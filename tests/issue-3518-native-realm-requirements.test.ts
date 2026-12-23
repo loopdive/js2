@@ -69,6 +69,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object%",
       "%Function%",
       // (#7354 O1) the Object statics whose call form the Prepared path lowers
+      "%Object.assign%",
       "%Object.create%",
       "%Object.defineProperties%",
       "%Object.defineProperty%",
@@ -125,6 +126,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String%",
       "%String.fromCharCode%",
       "%String.fromCodePoint%",
+      "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.concat%",
@@ -252,6 +254,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -390,6 +395,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Set.prototype.forEach%",
       "%Set.prototype.values%",
       "%Set.prototype.add%",
+      // (#8407) the Set methods
+      "%Set.prototype.difference%",
+      "%Set.prototype.intersection%",
+      "%Set.prototype.isDisjointFrom%",
+      "%Set.prototype.isSubsetOf%",
+      "%Set.prototype.isSupersetOf%",
+      "%Set.prototype.symmetricDifference%",
+      "%Set.prototype.union%",
       "%get Set.prototype.size%",
       "%WeakMap%",
       "%WeakMap.prototype.delete%",
@@ -402,6 +415,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakSet.prototype.delete%",
       "%WeakSet.prototype.has%",
       "%WeakSet.prototype.add%",
+      // (#8358) Iterator.prototype's eager helpers and its two accessors' getters
+      "%IteratorPrototype.every%",
+      "%IteratorPrototype.find%",
+      "%IteratorPrototype.forEach%",
+      "%IteratorPrototype.reduce%",
+      "%IteratorPrototype.some%",
+      "%IteratorPrototype.toArray%",
+      "%get IteratorPrototype.constructor%",
+      "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
       "%GeneratorFunction%",
       // (#8038) %GeneratorPrototype%'s methods, each a resume of the receiver's frame
@@ -449,6 +471,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%DataView.prototype.setFloat32%",
       "%DataView.prototype.getFloat64%",
       "%DataView.prototype.setFloat64%",
+      // (#8419) binary16
+      "%DataView.prototype.getFloat16%",
+      "%DataView.prototype.setFloat16%",
+      // (#8734) the BigInt elements
       "%DataView.prototype.getBigInt64%",
       "%DataView.prototype.setBigInt64%",
       "%DataView.prototype.getBigUint64%",
@@ -512,6 +538,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Uint8ClampedArray%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
+      // (#8386) the async generators
+      "%AsyncIteratorPrototype[@@asyncIterator]%",
+      "%AsyncGeneratorFunction%",
+      "%AsyncGeneratorPrototype.next%",
+      "%AsyncGeneratorPrototype.return%",
+      "%AsyncGeneratorPrototype.throw%",
+      "%AsyncGeneratorResumeFunctions%",
+      "%AsyncGeneratorSettleFunctions%",
+      "%AsyncGeneratorServeFunctions%",
       // (#8572) the URI functions
       "%decodeURI%",
       "%decodeURIComponent%",

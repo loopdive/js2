@@ -10,14 +10,18 @@ import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
-const PROXY_FIELD = { target: 0, handler: 1 } as const;
+/** `elements`, in a program with private elements alone: the ordinary object that holds the proxy's own (#8385). */
+export const PROXY_FIELD = { target: 0, handler: 1, elements: 2 } as const;
 
-export const createProxyCarrierType = (): StructTypeDef => ({
+export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
+    ...(holdsPrivateElements
+      ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
+      : []),
   ],
 });
 
@@ -52,19 +56,66 @@ export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   body: isProxy(proxyTypeIdx, 0),
 });
 
-/** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
-export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => ({
+/**
+ * (#8602) Widens the i32 test on the stack by "or the externref `local` holds a proxy", where the realm holds proxies:
+ * a function's place takes a proxy too, whose [[Call]] the realm's built-in caller runs.
+ */
+export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): Instr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [
+        { op: "local.get", index: local },
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: proxyTypeIdx },
+        { op: "i32.or" },
+      ];
+
+/**
+ * `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1, whose
+ * private elements, where the carrier holds them, are those of the new object `elements` pushes.
+ */
+export const buildProxyCreateDefinition = (proxyTypeIdx: number, elements: readonly Instr[]): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
+    ...elements,
     { op: "struct.new", typeIdx: proxyTypeIdx },
     { op: "extern.convert_any" },
   ],
 });
 
 /** `(externref) -> externref`: the proxy param 0's [[ProxyTarget]] or [[ProxyHandler]] (`field`). */
-export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
+export const buildProxySlotDefinition = (proxyTypeIdx: number, field: "target" | "handler"): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD[field] }],
+});
+
+/**
+ * (#8602) `(externref) -> i32`: IsCallable(param 0). `isFunction` answers for a value that is no proxy; a proxy has
+ * [[Call]] where its target has it (§10.5.14 step 7), so param 0 walks to the innermost target first. The realm's own
+ * functions (ToPropertyDescriptor) ask it, which cannot call the program's walk (`proxyBase`).
+ */
+export const buildProxyCallableDefinition = (proxyTypeIdx: number, isFunction: readonly Instr[]): Definition => ({
+  locals: [],
+  body: [
+    {
+      op: "loop",
+      blockType: { kind: "empty" },
+      body: [
+        ...buildIsProxyDefinition(proxyTypeIdx).body,
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...buildProxySlotDefinition(proxyTypeIdx, "target").body,
+            { op: "local.set", index: 0 },
+            { op: "br", depth: 1 },
+          ],
+        },
+      ],
+    },
+    { op: "local.get", index: 0 },
+    ...isFunction,
+  ],
 });

@@ -42,11 +42,11 @@ import {
 import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   GLOBAL_OBJECT_ID,
   HAS_INSTANCE_ID,
   OBJECT_PROTOTYPE_ID,
-  holdsGeneratorFunction,
+  heldGeneratorFunctions,
   isCatalogConstructor,
 } from "./builtin-prototype-keys.js";
 import {
@@ -58,6 +58,7 @@ import {
 } from "./dynamic-builtin-methods.js";
 
 import { toObjectOf } from "./dynamic-object-constructors.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { getMethod } from "./dynamic-symbol.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
@@ -176,7 +177,7 @@ export function constructValue(
 export const whereConstructor = (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm => {
   const chain: Arm = (r) => {
     const walk = bindsFunctions(b.program) ? unwrapConstructor(b, instr, value) : undefined;
-    return [...(walk?.instrs ?? []), ...constructorBit(b, walk?.target ?? value, then, otherwise)(r)];
+    return [...(walk?.instrs ?? []), ...constructorBit(b, instr, walk?.target ?? value, then, otherwise)(r)];
   };
   return whereFunction(b, instr, value, chain, otherwise);
 };
@@ -344,7 +345,7 @@ function constructChain(
       };
     });
   }
-  const source = constructorBit(b, callee, construct, nonConstructor);
+  const source = constructorBit(b, instr, callee, construct, nonConstructor);
   return builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER);
 }
 
@@ -352,12 +353,24 @@ function constructChain(
 const boundTests = (b: Builders, value: IrValueId, bound: (record: IrValueId) => Arm): (() => BuiltinMethodTest)[] =>
   bindsFunctions(b.program) ? [() => boundFunctionTest(b, value, bound)] : [];
 
-/** `then` where the function object `value` carries the realm's IsConstructor bit, else `otherwise`. */
+/**
+ * `then` where `value`, a function object or what a bound one ends at, carries the realm's IsConstructor bit, else
+ * `otherwise`. (#8602) A bound function may end at a proxy, whose [[Construct]] is not written through it.
+ */
 const constructorBit =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     const test = b.fresh();
-    return [realmCall("js.object.is-constructor", [value], test), b.branch(test, then, otherwise, r, CARRIER)];
+    const bit: Arm = (s) => [
+      realmCall("js.object.is-constructor", [value], test),
+      b.branch(test, then, otherwise, s, CARRIER),
+    ];
+    if (!bindsFunctions(b.program) || !b.admitted.includes("proxy")) return bit(r);
+    const isProxy = b.fresh();
+    return [
+      realmCall("js.object.is-proxy", [value], isProxy),
+      b.branch(isProxy, (s) => b.abort(instr, "[[Construct]] of a bound proxy", s), bit, r, CARRIER),
+    ];
   };
 
 /**
@@ -406,7 +419,7 @@ function constructList(
       nt,
     );
     const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
-    const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
+    const valid = nonConstructor ? constructorBit(b, instr, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
 }
@@ -525,7 +538,7 @@ function ordinaryHasInstanceTest(
   };
 }
 
-/** (#8589) §7.3.21 OrdinaryHasInstance(`target`, `value`) as a boolean arm, `notCallable` where `target` is no function. */
+/** (#8589) §7.3.21 OrdinaryHasInstance(`target`, `value`) as a boolean arm, `notCallable` where `target` is not callable. */
 export const ordinaryHasInstance = (
   b: Builders,
   instr: IrInstr,
@@ -535,13 +548,13 @@ export const ordinaryHasInstance = (
 ): Arm => hasInstanceSteps(b, instr, value, target, notCallable, true);
 
 /**
- * OrdinaryHasInstance's steps: `notCallable` where `target` is no function; (#8589) a bound function's
- * InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound is the run-time abort,
- * which ends the program before the arm's own unread answer); a non-object `value` is not an instance (before
- * `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and an ordinary object's chain is
- * walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in prototypes alone, which no
- * Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no `prototype` is on it, but
- * (G1) %Error% (`functionChainAnswer`).
+ * OrdinaryHasInstance's steps: `notCallable` where `target` is not callable ((#8602) a proxy of a function is);
+ * (#8589) a bound function's InstanceofOperator over its target, where `unwrapsBound` (a target that is itself bound
+ * is the run-time abort, which ends the program before the arm's own unread answer); a non-object `value` is not an
+ * instance (before `prototype` is read); `target`'s `prototype` must be an object, else a TypeError; and an ordinary
+ * object's chain is walked (`isOrdinaryObject`, (#7354 G1) an error's included): a function's holds built-in
+ * prototypes alone, which no Prepared program obtains (M1, C1; tests/issue-7354-m-prototype-premise.test.ts), so no
+ * `prototype` is on it, but (G1) %Error% (`functionChainAnswer`).
  */
 function hasInstanceSteps(
   b: Builders,
@@ -554,6 +567,7 @@ function hasInstanceSteps(
   const instance = (r: IrValueId): IrInstr[] => {
     const valueObjects = b.kinds.kindsOf(value).filter((kind) => IS_OBJECT[kind]);
     const prototype = b.fresh();
+    const read = getNamedOf(b, target, "prototype", prototype);
     const objectValue = b.holds(instr, value, b.objects);
     const prototypeObject = b.holds(instr, prototype, b.objects);
     const walk = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
@@ -561,7 +575,8 @@ function hasInstanceSteps(
         ? [realmCall("js.object.inherits", [value, prototype], s)]
         : functionChainAnswer(b, instr, b.program, value, prototype, notInstance, s, BOOLEAN);
     const ordinary = (s: IrValueId): IrInstr[] => [
-      ...getPrototype(b, target, prototype),
+      ...read.instrs,
+      read.get,
       ...prototypeObject.instrs,
       b.branch(
         prototypeObject.cond,
@@ -582,7 +597,7 @@ function hasInstanceSteps(
       : (r) => [...b.abort(instr, "instanceof a function bound twice", b.fresh()), unread(r)];
   const bound = bindsFunctions(b.program) ? [() => boundFunctionTest(b, target, boundTarget)] : [];
   return (r) => {
-    const callable = b.holds(instr, target, ["function"]);
+    const callable = b.callable(instr, target);
     return [
       ...callable.instrs,
       b.branch(callable.cond, builtinMethodChain(b, bound, instance, BOOLEAN), notCallable, r, BOOLEAN),
@@ -610,8 +625,8 @@ function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId
  * The answer of a walk over the function `fn`'s [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
  * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
  * is the realm's root, which ends every function's chain, (#7557) where it holds the Function family and `prototype`
- * is %Function.prototype%, on every function's chain but its own, (#8130) where it holds the generator family and
- * `prototype` is %GeneratorFunction.prototype%, whether that is `fn`'s [[Prototype]] (a generator function's), (#8138)
+ * is %Function.prototype%, on every function's chain but its own, (#8130, #8386) where it holds a generator family and
+ * `prototype` is the [[Prototype]] of its functions, whether that is `fn`'s, (#8138)
  * where it holds both and `prototype` is %Function%, whether that is `fn`'s (%GeneratorFunction%'s), and where
  * the program holds the Error family and `prototype` is `%Error%` the run-time abort, which ends the program before the
  * arm's own (unread) answer (`dynamic-error-constructors.ts`), as (#8167) where `prototype` is a function in a program
@@ -634,7 +649,7 @@ export function functionChainAnswer(
     return [...own.instrs, b.branch(own.cond, own.answer, yes, s, resultType)];
   };
   // `prototype` is the realm's `id`, on `fn`'s chain only as its [[Prototype]]: only the immediate one is read. That is
-  // exact while no function's chain reaches %GeneratorFunction.prototype% or %Function% further up: (#8167) a class
+  // exact while no function's chain reaches one of `GENERATOR_FUNCTIONS`' prototypes or %Function% further up: (#8167) a class
   // whose heritage is a generator function throws (no constructor), one whose heritage is %GeneratorFunction% or
   // `Function` is refused at select (its `extends` clause), and Object.setPrototypeOf of a function aborts
   // (tests/issue-8138-ir-generator-function-constructor.test.ts).
@@ -649,8 +664,10 @@ export function functionChainAnswer(
     });
   const tests = [
     ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
-    ...(holdsFamily(program, "generator") ? [parentTest(GENERATOR_FUNCTION_PROTOTYPE_ID)] : []),
-    ...(holdsGeneratorFunction((family) => holdsFamily(program, family)) ? [parentTest("%Function%")] : []),
+    ...GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family)).map(({ prototype: id }) =>
+      parentTest(id),
+    ),
+    ...(heldGeneratorFunctions((family) => holdsFamily(program, family)).length ? [parentTest("%Function%")] : []),
     ...(holdsFamily(program, "function")
       ? [() => identityTest(b, instr, FUNCTION_PROTOTYPE_ID, prototype, functionPrototype)]
       : []),

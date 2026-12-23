@@ -47,16 +47,11 @@ const globalFunction = (name: string, length: number): UnlistedMembers => ({
   rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
 });
 
-const dataView = method("DataView.prototype");
 const regexpSymbol = symbolMethod("RegExp.prototype");
 const compile = method("RegExp.prototype")(["compile", 2, ["RegExpInitialize"]]);
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
   "%ArrayBuffer.prototype%": [method("ArrayBuffer.prototype")(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]])],
-  "%DataView.prototype%": [
-    dataView(["getFloat16", 1, ["GetViewValue"]]),
-    dataView(["setFloat16", 2, ["SetViewValue"]]),
-  ],
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],

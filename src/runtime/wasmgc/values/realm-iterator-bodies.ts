@@ -43,7 +43,7 @@ export function buildIteratorCreate(d: IteratorCreateOperands): SourceObjectDefi
     locals: [],
     body: [
       { op: "call", funcIdx: d.initializer },
-      ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, [{ op: "global.get", index: d.prototype }], d.brand),
+      ...nativeObjectHeader(d, [{ op: "global.get", index: d.prototype }], d.brand),
       get(0),
       { op: "f64.const", value: 0 },
       get(1),

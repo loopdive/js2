@@ -4,14 +4,17 @@ import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { EAGER_ITERATOR_HELPERS, ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
 import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
+import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
+import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
@@ -55,6 +58,7 @@ import {
   BUFFER_TRANSFER_METHODS,
   NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
@@ -71,6 +75,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   functionHasInstance,
+  isRawJson,
   isError,
   isView,
   heldStringFunction,
@@ -113,13 +118,13 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
   holdsFamily,
   mayReplaceSymbolMethod,
   holdsIteratorPrototype,
+  reachesIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
   readsSymbolKey,
@@ -135,6 +140,7 @@ import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
+import { rawJson } from "./dynamic-raw-json.js";
 import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
@@ -193,14 +199,16 @@ const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
 };
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
- * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the
- * console's output methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without
- * one has no rung: a call of it is the run-time abort.
+ * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` and (#8360) the raw JSON functions (`JSON.stringify` has
+ * a rung of its own), (#7709) the console's output methods, (#7979) the native Reflect functions and (#8540) the
+ * Atomics functions. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
+  [realmMethodId("JSON", "rawJSON"), rawJson],
+  [realmMethodId("JSON", "isRawJSON"), isRawJson],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
   ...Object.entries({ Reflect: REFLECT_ALGORITHMS, Atomics: ATOMICS_ALGORITHMS }).flatMap(([owner, algorithms]) =>
     Object.entries(algorithms).map(([name, algorithm]): [string, Algorithm] => [realmMethodId(owner, name), algorithm]),
@@ -244,9 +252,13 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
  * it: one membership test, one call.
  */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
-  const ids = NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held);
-  if (holdsFamily(program, "buffer"))
-    ids.push(...NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id));
+  const ids = [
+    ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
+    ...(holdsFamily(program, "buffer")
+      ? NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id)
+      : []),
+    ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
+  ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
   // through the concrete constructors, not through a global of its own.
   if (holdsFamily(program, "symbol")) {
@@ -539,7 +551,30 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         )
       : []),
+    // (#8386) %AsyncGeneratorPrototype%'s methods, the @@asyncIterator it inherits, which answers its `this`, and the
+    // drivers of a generator's queue.
+    ...(holdsFamily(program, "asyncGenerator")
+      ? [
+          ...GENERATOR_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("AsyncGeneratorPrototype", name),
+              (b, call, r) => asyncGeneratorMethod(b, name, call, r),
+              { name },
+            ),
+          ),
+          identityRung(ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {}),
+          ...ASYNC_GENERATOR_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {})),
+        ]
+      : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
+    // (#8358) %IteratorPrototype%'s helpers.
+    ...(reachesIteratorPrototype(program)
+      ? EAGER_ITERATOR_HELPERS.map((name) =>
+          identityRung(realmMethodId("IteratorPrototype", name), (b, call, r) => iteratorHelper(b, name, call, r), {
+            name,
+          }),
+        )
+      : []),
     // (#8119) %IteratorPrototype%[@@iterator], which answers its `this`, where the source spells its key.
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
@@ -579,7 +614,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name: native,
               thisless: true,
               ids: [objectStaticId(native)],
-              test: (b, call) => objectStaticTest(b, call.instr, native, call.callee, call.args),
+              test: (b, call) => objectStaticTest(b, call, native),
             },
           ];
     }),
@@ -620,42 +655,21 @@ export function dynamicPrototypeMethodCall(
     .map((rung) => () => rung.test(b, call));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
-  if (
-    name === "call" &&
-    (args.length > 0 || b.admitted.includes("proxy")) &&
-    b.program.sharedBuiltinCaller &&
-    b.program.objects.functions
-  ) {
-    const thisArg = operand(b, instr, args[0]);
-    const forwarded = args.slice(1);
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args as [IrValueId, ...IrValueId[]];
     tests.push(() =>
-      functionMethodTest(b, instr, "call", callee, (result) => {
-        const ordinary = (r: IrValueId): IrInstr[] => [
-          {
-            ...instr,
-            target: irClosureMethodReference(forwarded.length),
-            args: [thisArg.value, receiver, ...forwarded],
-            prototypeMethod: guardSourceEntries
-              ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
-              : undefined,
-            result: r,
-            resultType: CARRIER,
-          },
-        ];
-        if (!b.kinds.kindsOf(receiver).includes("proxy")) return [...thisArg.instrs, ...ordinary(result)];
-        return [
-          ...thisArg.instrs,
-          ...b.answeringProxies.splitKinds(
-            instr,
-            receiver,
-            (kind) => kind === "proxy",
-            proxyInvoke(b, instr, receiver, forwarded, thisArg.value),
-            () => ordinary,
-            result,
-            CARRIER,
-          ),
-        ];
-      }),
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg, receiver, ...forwarded],
+          prototypeMethod: guardSourceEntries
+            ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
+            : undefined,
+          result,
+          resultType: CARRIER,
+        },
+      ]),
     );
   }
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
@@ -668,11 +682,11 @@ export function dynamicPrototypeMethodCall(
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
-    const callable = b.fresh();
+    const callable = b.callable(instr, callee);
     return [
-      ...b.anyKind(instr, ["function"], callee, callable),
+      ...callable.instrs,
       b.branch(
-        callable,
+        callable.cond,
         (s) => b.abort(instr, "call of a different builtin through a method value", s),
         (s) => typeErrorAnswer(b, instr, "Value is not callable", s),
         r,

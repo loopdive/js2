@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
@@ -321,12 +322,9 @@ function sourceMapStartupOccurrences(
           : [];
       if (ts.isClassDeclaration(statement)) {
         const nodes = statement.members.flatMap((member) => {
-          const isStatic =
-            ts.canHaveModifiers(member) &&
-            (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
           if (ts.isClassStaticBlockDeclaration(member))
             return [{ node: member as ts.Node, kind: "class-static-block" }];
-          return isStatic && ts.isPropertyDeclaration(member) && member.initializer
+          return ts.isPropertyDeclaration(member) && isStaticElement(member) && identity.unitIdByDeclaration.has(member)
             ? [{ node: member.initializer as ts.Node, kind: "class-static-field" }]
             : [];
         });
@@ -606,16 +604,14 @@ function sourceMapDeclarationKindMatches(kind: IrUnitInventory["allUnits"][numbe
     case "class-constructor":
       return ts.isConstructorDeclaration(node);
     case "class-implicit-constructor":
+    case "class-instance-initializer":
+    case "class-static-initializer":
       return ts.isClassDeclaration(node) || ts.isClassExpression(node);
     case "class-instance-method":
     case "object-method":
       return ts.isMethodDeclaration(node);
     case "class-static-method":
-      return (
-        ts.isMethodDeclaration(node) ||
-        (ts.isConstructorDeclaration(node) &&
-          !!node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword))
-      );
+      return ts.isMethodDeclaration(node) || (ts.isConstructorDeclaration(node) && isStaticElement(node));
     case "class-instance-getter":
     case "class-static-getter":
     case "object-getter":
@@ -686,8 +682,7 @@ function sourceMapVerifyLexicalOwners(identity: ReturnType<typeof buildIrPlannin
   for (const [unitId, declaration] of identity.declarationByUnitId) {
     const unit = identity.unitByUnitId.get(unitId)!;
     let actual: typeof unit.lexicalOwnerId = null;
-    if (unit.kind === "class-implicit-constructor")
-      actual = identity.classIdByDeclaration.get(declaration as ts.ClassDeclaration | ts.ClassExpression) ?? null;
+    if (ts.isClassLike(declaration)) actual = identity.classIdByDeclaration.get(declaration) ?? null;
     else
       for (let parent = declaration.parent; parent; parent = parent.parent) {
         const classId = identity.classIdByDeclaration.get(parent as ts.ClassDeclaration | ts.ClassExpression);
@@ -752,8 +747,9 @@ function createSourceMapProjector(
           seenClasses.add(node);
         }
       }
-      const indexed = identity.unitIdByDeclaration.get(node);
-      if (indexed !== undefined) {
+      const { instance, static: ofClass } = identity.classInitializersByDeclaration.get(node) ?? {};
+      for (const indexed of [identity.unitIdByDeclaration.get(node), instance, ofClass]) {
+        if (indexed === undefined) continue;
         const unit = identity.unitByUnitId.get(indexed);
         if (
           !unit ||
@@ -1305,7 +1301,7 @@ function sourceInventoryOptions(
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
-    nestedClassMemberClosures: createsFunctionObjects(input.policy),
+    classValues: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
 }
@@ -1413,8 +1409,8 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
-          ...scriptVarProperties?.declaredIn(sourceFile),
+          repeatedGlobals: dynamicContracts.repeatedGlobals,
+          ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );

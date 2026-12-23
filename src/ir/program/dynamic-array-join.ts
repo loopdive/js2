@@ -76,7 +76,8 @@ export const elementsToLocaleString =
 
 /** Invoke(`receiver`, "toLocaleString") of one present element, whose String is `text`. */
 function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: IrValueId, text: IrValueId): IrInstr[] {
-  const [wrapper, callee, callable, returned] = Array.from({ length: 4 }, b.fresh);
+  const [wrapper, callee, returned] = Array.from({ length: 3 }, b.fresh);
+  const callable = b.callable(instr, callee);
   const key = namedKey(b, "toLocaleString");
   const elementCall = { instr, callee, receiver, detached: false, args: [] };
   const invoke = builtinMethodChain(
@@ -99,9 +100,9 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
     ...arrayLikeObject(b, instr, receiver, b.kinds.kindsOf(receiver), "toLocaleString element", undefined, wrapper),
     ...key.instrs,
     objectOperation(b, "get", [wrapper, key.key, receiver], callee),
-    b.intrinsic(instr, "js.value.is_function", [callee], callable),
+    ...callable.instrs,
     b.branch(
-      callable,
+      callable.cond,
       invoke,
       (r) => typeErrorAnswer(b, instr, "toLocaleString is not callable", r),
       returned,
@@ -196,7 +197,8 @@ function joinOrTag(
   objects: readonly CarrierKind[],
   result: IrValueId,
 ): IrInstr[] {
-  const [join, callable] = [b.fresh(), b.fresh()];
+  const join = b.fresh();
+  const callable = b.callable(instr, join);
   const read = getNamedOf(b, object, METHOD, join);
   // The method identity selects the algorithm, even for borrowed or replaced joins.
   const call = { instr, receiver: object, args: [], detached: true };
@@ -217,7 +219,7 @@ function joinOrTag(
   return [
     ...read.instrs,
     read.get,
-    b.intrinsic(instr, "js.value.is_function", [join], callable),
-    b.branch(callable, called, receiverTagAnswer(b, b.program, instr, object, objects), result, CARRIER),
+    ...callable.instrs,
+    b.branch(callable.cond, called, receiverTagAnswer(b, b.program, instr, object, objects), result, CARRIER),
   ];
 }

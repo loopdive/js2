@@ -24,6 +24,39 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
+/** (#8327) Whether a function has a source text (`check`), or the text. */
+export function sourceTextBody(
+  k: BuiltinFunctionPrototypeOperands,
+  bag: number,
+  check: boolean,
+): SourceObjectDefinition {
+  const object: Instr[] = [
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: k.rootTypeIdx },
+    { op: "struct.get", typeIdx: k.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "any.convert_extern" },
+  ];
+  if (check)
+    return {
+      locals: [],
+      body: [
+        get(0),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: k.rootTypeIdx },
+        {
+          op: "if",
+          blockType: { kind: "val", type: { kind: "i32" } },
+          then: [...object, { op: "ref.test", typeIdx: bag }],
+          else: [{ op: "i32.const", value: 0 }],
+        },
+      ],
+    };
+  return {
+    locals: [],
+    body: [...object, { op: "ref.cast", typeIdx: bag }, { op: "struct.get", typeIdx: bag, fieldIdx: k.firstSlot }],
+  };
+}
 const get = (index: number): Instr => ({ op: "local.get", index });
 
 /**
@@ -87,6 +120,7 @@ export function buildSourceFunctionInitDefinition(d: {
           ...ordinaryObjectStorageFields(
             kernel.mapTypeIdx,
             NATIVE_OBJECT_INITIAL_CAPACITY,
+            kernel.firstSlot,
             ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype,
           ),
           get(5),

@@ -24,6 +24,7 @@
  */
 import { ts } from "../../ts-api.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
@@ -291,7 +292,7 @@ function blockHomeName(name: string, index: number): string {
 function boundInEnclosingFunction(node: ts.Identifier): boolean {
   for (let scope = node.parent; !ts.isSourceFile(scope); scope = scope.parent) {
     if (
-      ts.isFunctionLike(scope) &&
+      opensVarScope(scope) &&
       (scopeBindsName(scope, node.text) ||
         annexBBlockFunctions(scope).some((entry) => entry.declaration.name.text === node.text))
     )

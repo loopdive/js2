@@ -210,6 +210,12 @@ export function chainBuilders(
     const instrs = known === undefined ? anyKind(instr, tested, value, cond) : [booleanConst(known, cond)];
     return { instrs, cond, known };
   };
+  /** (#8602) IsCallable(`value`): a function value, or a proxy whose innermost target is one. */
+  const callable = (instr: IrInstr, value: IrValueId): ReturnType<typeof holds> => {
+    if (!kinds.kindsOf(value).includes("proxy")) return holds(instr, value, ["function"]);
+    const cond = fresh();
+    return { instrs: [realmCall("js.object.proxy-callable", [value], cond)], cond, known: undefined };
+  };
   const text = (value: string, result: IrValueId): IrInstr => ({
     kind: "string.const",
     value,
@@ -374,6 +380,7 @@ export function chainBuilders(
     anyKind,
     kindTest,
     holds,
+    callable,
     splitKinds,
     text,
     branch,
@@ -412,7 +419,6 @@ const SOURCE_TEXT = {
   order: "ordering or ToBigInt of a function: its source text, which the closure does not carry",
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
-const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
@@ -447,14 +453,12 @@ export function conversionBuilders(
       fresh,
       text,
       branch,
-      isCallable: admitted.includes("function")
-        ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
-        : undefined,
+      isCallable: admitted.includes("function") ? (method: IrValueId) => builders.callable(instr, method) : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text
-      // itself. (#8631) A built-in's is the
-      // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
-      // realm lacks it, so cannot tell.
+      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text itself: (#8327)
+      // the one a source function keeps, (#8631) a built-in's NativeFunction text, else the abort (a bound function, a
+      // class). Where the program may delete Function.prototype's `toString` (Reflect's too) the realm lacks it, so
+      // cannot tell.
       sourceText: (r: IrValueId) => {
         if (hint === "number") return boxedNaN(instr, r);
         const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
@@ -463,9 +467,13 @@ export function conversionBuilders(
           const string = fresh();
           return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
         };
-        return whereSourceClosure({ fresh, branch }, value, unknown, native)(r);
+        const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+        const hasText = fresh();
+        return [
+          realmCall("js.object.has-source-text", [value], hasText),
+          branch(hasText, kept, whereSourceClosure({ fresh, branch }, value, unknown, native), r, CARRIER),
+        ];
       },
-      unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {
           instr,
@@ -656,16 +664,18 @@ export function conversionBuilders(
     }
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
+  /** (#7934) A Symbol's `@@toPrimitive` and (#8297) a Date tell the default hint from the numeric one. */
+  const hintsDefault = admitted.includes("symbol") || holdsFamily(program, "date");
   /**
-   * (#7354 F2) The ToPrimitive with `hint` of the once-evaluated `value`: a carrier of a primitive
+   * (#7354 F2) The ToPrimitive with `hint` of the once-evaluated `value` of `held`: a carrier of a primitive
    * kind, which `learn` records for the addition's roles. A value that may hold no object is its own primitive.
    */
   const primitiveOf = (
     instr: IrInstr,
     value: IrValueId,
     hint: ToPrimitiveHint,
+    held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
-    const held = kinds.kindsOf(value);
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
     const result = fresh();
     const instrs = kindChain(
@@ -674,7 +684,7 @@ export function conversionBuilders(
       result,
       (kind, r) =>
         ADD_ROLE[kind] === "to-primitive"
-          ? toPrimitive(instr, value, toPrimitiveVariant(kind, hint, admitted.includes("symbol")), r)
+          ? toPrimitive(instr, value, toPrimitiveVariant(kind, hint, hintsDefault), r)
           : [carried(value, r)],
       held,
       CARRIER,
@@ -703,5 +713,5 @@ export function conversionBuilders(
     const variant = toPrimitiveVariantOfHelper(symbol);
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
-  return { stringOf, keyTextOf, toNumber, primitivesOf, sharedConversion };
+  return { stringOf, keyTextOf, toNumber, primitiveOf, primitivesOf, sharedConversion };
 }

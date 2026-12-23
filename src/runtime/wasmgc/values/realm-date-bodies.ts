@@ -8,14 +8,13 @@ import type { SourceObjectDefinition } from "./source-object-bodies.js";
 /** Allocate an ordinary Date object with an inaccessible, clipped millisecond slot. */
 export function createRealmDate(
   dateType: number,
-  objectType: number,
-  mapType: number,
+  header: Parameters<typeof nativeObjectHeader>[0],
   prototype: number,
   initialize: FuncHandle,
 ): Instr[] {
   return [
     { op: "call", funcIdx: initialize },
-    ...nativeObjectHeader(objectType, mapType, [{ op: "global.get", index: prototype }], REALM_BRAND.date),
+    ...nativeObjectHeader(header, [{ op: "global.get", index: prototype }], REALM_BRAND.date),
     { op: "local.get", index: 0 },
     ...dateTimeClip(0),
     { op: "struct.new", typeIdx: dateType },

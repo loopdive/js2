@@ -21,7 +21,7 @@ type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | R
 function ambientConversionCalls(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   name: ConversionName,
   binding: Pristine | "unaliased",
 ): (call: ts.CallExpression) => boolean {
@@ -88,7 +88,7 @@ function ambientConversionCalls(
 export function prepareNumberConversionResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ): { readonly preparedNumberCall: (call: ts.CallExpression) => boolean } {
   return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
 }
@@ -106,20 +106,26 @@ export function prepareNumberConversionResolver(
 export function prepareConversionResolvers(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   pristine: Pristine,
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
   const stringFunctionCalls = REALM_STRING_FUNCTION_NAMES.map((name) => [name, plan(name)] as const);
-  return {
-    preparedStringFunctionCall: (call: ts.CallExpression): RealmStringFunctionName | undefined =>
-      stringFunctionCalls.find(([, admits]) => admits(call))?.[0],
+  const calls = {
     preparedNumberCall: plan("Number"),
     preparedBooleanCall: plan("Boolean"),
-    isAmbientStringBinding: (node: ts.Identifier): boolean =>
-      ts.isCallExpression(node.parent) && node.parent.expression === node && stringCall(node.parent),
     preparedIsNaNCall: plan("isNaN"),
     preparedIsFiniteCall: plan("isFinite"),
+  };
+  const conversions = [stringCall, ...Object.values(calls), ...stringFunctionCalls.map(([, admits]) => admits)];
+  return {
+    ...calls,
+    /** Any of the conversions: the call converts its arguments itself and answers a primitive. */
+    preparedConversionCall: (call: ts.CallExpression): boolean => conversions.some((admits) => admits(call)),
+    preparedStringFunctionCall: (call: ts.CallExpression): RealmStringFunctionName | undefined =>
+      stringFunctionCalls.find(([, admits]) => admits(call))?.[0],
+    isAmbientStringBinding: (node: ts.Identifier): boolean =>
+      ts.isCallExpression(node.parent) && node.parent.expression === node && stringCall(node.parent),
   };
 }
