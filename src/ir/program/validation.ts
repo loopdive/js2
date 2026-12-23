@@ -3,7 +3,13 @@
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
+import {
+  bindsRealm,
+  moduleInitPlanFields,
+  startupScripts,
+  type IrModuleInitPlan,
+  type IrModuleInitBindingIntent,
+} from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -416,7 +422,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
+  const scripts = startupScripts(program.startup);
   const realmPlans = program.startup.filter(bindsRealm);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
@@ -447,7 +453,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          (startupScripts.length !== 1 && !ownsOnlyRealm)
+          (scripts.length !== 1 && !ownsOnlyRealm)
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -474,7 +480,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (invalidRealmKeys(created, scriptProperties, program.startup))
       invalid(`startup source ${source.id} has an invalid created Script property`);
     if (
-      invalidRealmKeys(declared, new Set(), startupScripts) ||
+      invalidRealmKeys(declared, new Set(), scripts) ||
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
