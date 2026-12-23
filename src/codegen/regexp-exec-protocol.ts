@@ -72,6 +72,7 @@ import { ensureObjectRuntime, reserveApplyClosure } from "./object-runtime.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { prepareStandaloneExternrefToNumberProviders } from "./tonumber-fast-paths.js";
 import { ensureSpecExternrefToStringProvider } from "./coercion-engine.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
@@ -689,7 +690,7 @@ function buildMatchGlobalArm(
       else: [],
     },
     ...buildSetInstrs(ctx, deps, rxLocal, "lastIndex", [
-      ...advanceStringIndexInstrs(loop, flatSLocal, idxLocal, uLocal),
+      ...neutralToGc(advanceStringIndexInstrs(loop, flatSLocal, idxLocal, uLocal)),
       { op: "f64.convert_i32_s" },
       { op: "call", funcIdx: deps.boxNumber },
     ]),

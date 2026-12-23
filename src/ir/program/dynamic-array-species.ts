@@ -9,7 +9,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { liveProxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
@@ -19,11 +19,14 @@ import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.j
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
 
-/** §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's. */
+/**
+ * §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's;
+ * (#8254) a revoked proxy on the way there throws.
+ */
 export function isArrayValue(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId): IrInstr[] {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind !== "proxy") return arrayBrandOfKind(b, value, kind)(r);
-    const { base, instrs } = proxyBase(b, instr, value);
+    const { base, instrs } = liveProxyBase(b, instr, value, "IsArray");
     return [...instrs, ...isArrayValue(b, instr, base, r)];
   };
   return b.answeringProxies.kindChain(instr, value, answer, arm, b.kinds.kindsOf(value), BOOLEAN);

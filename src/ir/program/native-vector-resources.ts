@@ -92,7 +92,7 @@ function vectorHelperPlan(element: VectorCallableElement, input: NativeVectorRes
 export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput): NativeVectorResourcePlan {
   const demands = collectVectorCallableDemands(input.functions);
   const layouts = new Set<VectorCallableElement>();
-  const supported = input.backend === "wasmgc" && input.target === "standalone";
+  const supported = input.target === "standalone";
   const note = (type: IrType): void => {
     if (!supported || type.kind !== "vec" || type.layout || type.elementType.kind !== "val" || type.elementType.typeRef)
       return;

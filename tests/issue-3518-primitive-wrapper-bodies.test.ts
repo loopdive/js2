@@ -44,7 +44,7 @@ import {
   type PrimitiveWrapperBodyBindings,
 } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildOrdinaryObjectCreateDefinition } from "../src/runtime/wasmgc/values/ordinary-object-storage-definitions.js";
-import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
+import { OBJECT_FIELD, OBJECT_FIELD_COUNT } from "../src/runtime/wasmgc/values/object-layouts.js";
 
 /** The wrapper's payload follows the ordinary object's fields. */
 const WRAPPER_DATA_FIELD = OBJECT_FIELD.nextSeq + 1;
@@ -161,7 +161,12 @@ function runtime(offset: boolean) {
   tx.fillFunction(
     prototype,
     buildOrdinaryObjectCreateDefinition(
-      { objectTypeIdx: objects.object.typeIndex, propMapTypeIdx: objects.propMap.typeIndex, initialCapacity },
+      {
+        objectTypeIdx: objects.object.typeIndex,
+        propMapTypeIdx: objects.propMap.typeIndex,
+        initialCapacity,
+        fieldCount: OBJECT_FIELD_COUNT,
+      },
       "null",
     ),
   );

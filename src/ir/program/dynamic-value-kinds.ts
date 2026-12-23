@@ -244,6 +244,8 @@ export interface ProgramObjects {
   readonly regexpSymbolMethods?: ReadonlySet<string>;
   /** (#8109) The source spells `Symbol.iterator`, also where `namesSymbol` leaves out its isolated primordial use. */
   readonly iteratorKey?: true;
+  /** (#8358) The source may hold an iterator object: it has a generator, or names what answers one. */
+  readonly holdsIterators?: true;
   /**
    * (#8589) The well-known symbols the source reads by name: each `Symbol.<name>` it spells, and @@unscopables where a
    * `with` statement's HasBinding reads it (§9.1.1.2.1).
@@ -255,8 +257,11 @@ export interface ProgramObjects {
   readonly derivedClasses?: true;
   /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
   readonly rawJson?: true;
-  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
-  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
+  /**
+   * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
+   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   */
+  readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
@@ -344,7 +349,7 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObject
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
  * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
  * (`argumentLists`), which the dispatcher's list loop reads through the caller, or (#8602) names `Proxy`: the caller
- * runs a proxy's [[Call]].
+ * runs a proxy's [[Call]] and (#8254) a revocation function.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -443,6 +448,12 @@ export const mayReplaceSymbolMethod = (
 export const readsSymbolKey = (objects: Pick<ProgramObjects, "symbolKeys">, name: WellKnownSymbolName): boolean =>
   objects.symbolKeys?.has(name) === true;
 
+/**
+ * (#8358) Whether a call of the program may reach %IteratorPrototype%'s own functions: it holds the object, and not only
+ * for the iterators the realm makes and drops itself (`new Set([1])`).
+ */
+export const reachesIteratorPrototype = (program: LegalizationProgram): boolean =>
+  program.objects.holdsIterators === true && holdsIteratorPrototype(program);
 /**
  * (#8037) Whether the program names `Symbol` without holding the realm's (a binding of its own): it may still hold a
  * protocol key the realm leaves unread, so ToPrimitive and the tag of an object refuse.

@@ -63,6 +63,9 @@ export type RuntimeFeature =
 
 export type HostCapabilityId = RuntimeHostCapabilityId;
 
+/** (#8427) A native provider serves both: its body is neutral, and the backend is chosen below it. */
+export const RUNTIME_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
+
 export const RUNTIME_BACKEND_REQUIREMENTS = Object.freeze([
   "async.native.drive",
   "async.native.number-boundary",
@@ -469,6 +472,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.global-binding-object",
   "js.object.create-type-error",
   "js.object.set",
+  "js.object.set-primitive",
   "js.object.try-initialize-fresh",
   "js.object.try-initialize-fresh-three",
   "js.object.has-brand",
@@ -614,6 +618,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.generator-resume",
   "js.object.generator-done",
   "js.object.generator-delegated",
+  "js.object.generator-awaited",
+  "js.object.create-async-generator",
+  "js.object.async-generator-record",
   "js.object.create-array-iterator",
   "js.object.create-map-iterator",
   "js.object.create-set-iterator",
@@ -627,6 +634,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.proxy-target",
   "js.object.proxy-handler",
   "js.object.proxy-callable",
+  "js.object.proxy-revoke",
   "js.object.create-promise",
   "js.object.promise-state",
   "js.object.promise-result",
@@ -637,6 +645,12 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.private-elements-find",
+  "js.object.private-elements-add",
+  "js.object.private-field-find",
+  "js.object.private-field-add",
+  "js.object.private-field-read",
+  "js.object.private-field-write",
   "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -696,6 +710,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.global-binding-object",
   "native.js.object.create-type-error",
   "native.js.object.set",
+  "native.js.object.set-primitive",
   "native.js.object.try-initialize-fresh",
   "native.js.object.try-initialize-fresh-three",
   "native.js.object.has-brand",
@@ -841,6 +856,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.generator-resume",
   "native.js.object.generator-done",
   "native.js.object.generator-delegated",
+  "native.js.object.generator-awaited",
+  "native.js.object.create-async-generator",
+  "native.js.object.async-generator-record",
   "native.js.object.create-array-iterator",
   "native.js.object.create-map-iterator",
   "native.js.object.create-set-iterator",
@@ -854,6 +872,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-target",
   "native.js.object.proxy-handler",
   "native.js.object.proxy-callable",
+  "native.js.object.proxy-revoke",
   "native.js.object.create-promise",
   "native.js.object.promise-state",
   "native.js.object.promise-result",
@@ -864,6 +883,12 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.private-elements-find",
+  "native.js.object.private-elements-add",
+  "native.js.object.private-field-find",
+  "native.js.object.private-field-add",
+  "native.js.object.private-field-read",
+  "native.js.object.private-field-write",
   "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

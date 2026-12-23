@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { RESUME_MODE, STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   PreparedFrameFunction,
   PreparedFramePlan,
@@ -63,12 +63,13 @@ function generatorFrameKind(
   undefinedValue: PreparedFrameFunction,
 ): FrameKind<PreparedFrameYield> {
   const { call, field, store } = bound;
-  const throwTag: Instr = { op: "throw", tagIdx: bound.tag };
-  const enter = (state: number): Instr[] => [get(0), constant(state), store(0)];
-  const when = (local: number, value: number, then: Instr[]): Instr[] => whenEquals([get(local)], value, then);
-  const done = (value: Instr): Instr[] => [value, constant(STEP_COMPLETION.completed), { op: "return" }];
+  const throwTag: NeutralInstr = { op: "throw", tagIdx: bound.tag };
+  const enter = (state: number): NeutralInstr[] => [get(0), constant(state), store(0)];
+  const when = (local: number, value: number, then: NeutralInstr[]): NeutralInstr[] =>
+    whenEquals([get(local)], value, then);
+  const done = (value: NeutralInstr): NeutralInstr[] => [value, constant(STEP_COMPLETION.completed), { op: "return" }];
   const returns = plan.states.filter((state) => state.returnTo !== undefined);
-  const returning = (at: number, completes: Instr[]): Instr[] =>
+  const returning = (at: number, completes: NeutralInstr[]): NeutralInstr[] =>
     returns.length
       ? [
           {
@@ -110,8 +111,7 @@ function generatorFrameKind(
         catches: [],
         suspend(term, e, park) {
           term.yielded(e);
-          const completion = term.delegated ? STEP_COMPLETION.delegated : STEP_COMPLETION.yielded;
-          e.body.push(...park, constant(completion), { op: "return" });
+          e.body.push(...park, constant(STEP_COMPLETION[term.mark ?? "yielded"]), { op: "return" });
         },
         resolve(value, e) {
           e.body.push(...enter(COMPLETED));
@@ -146,12 +146,12 @@ export function emitPreparedGeneratorFrame(
         set(frame),
         get(frame),
         constant(NEXT),
-        { op: "ref.null.extern" },
+        { op: "value.null" },
         call(r.resume),
         // The start suspend hands out the generator's function object.
         { op: "drop" },
         get(frame),
-        { op: "ref.func", funcIdx: functionIndex(r.step) },
+        { op: "function.value", function: functionIndex(r.step) },
         call(r.createGenerator),
       ],
     },
@@ -161,7 +161,7 @@ export function emitPreparedGeneratorFrame(
     },
     step: {
       locals: [],
-      body: [get(0), { op: "ref.cast", typeIdx: bound.frame }, get(1), get(2), call(r.resume)],
+      body: [get(0), { op: "object.as", type: bound.frame }, get(1), get(2), call(r.resume)],
     },
   };
   assertEmissionUnchanged(r, bound, () => {

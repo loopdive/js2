@@ -4,7 +4,7 @@ import type {
   PreparedNativeFrameInput,
   PreparedNativeGeneratorFramePlan,
 } from "../../../ir/program/prepared-async-frame-contracts.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, FunctionReservation } from "../../../wasm/physical/module-reservations.js";
 import { emitPreparedIrGeneratorFrame } from "../async/prepared-async-frame-adapter.js";
 import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
@@ -22,7 +22,7 @@ const ANY = { kind: "anyref" } as const;
 export type PreparedGeneratorFrameReservations = PreparedFrameReservations<"generator">;
 export interface NativeGeneratorFrameDependencies extends NativeFrameCommonDependencies {
   /** `construct (externref) → externref` builds the re-entrancy TypeError; `message` pushes its message. */
-  readonly typeError: { readonly construct: FunctionReservation; readonly message: readonly Instr[] };
+  readonly typeError: { readonly construct: FunctionReservation; readonly message: readonly NeutralInstr[] };
   /** (#8038) The realm's generator objects: their creation over a frame and the step type it takes. */
   readonly generators: Pick<NativeRealmGenerators, "create" | "stepTypeIdx">;
 }

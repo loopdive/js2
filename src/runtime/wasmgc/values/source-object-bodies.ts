@@ -3,7 +3,8 @@
  * (#7354 O1) Bodies of the public source-object functions: each puts one `js.object.*` contract's signature in front
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
-import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -35,7 +36,7 @@ import {
 
 export interface SourceObjectDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 /**
@@ -53,11 +54,11 @@ export interface SourceObjectCreateOperands {
 }
 
 /** The `create-default` instructions, leaving the new object's externref; (#7354 F1b) also a function's prototype. */
-export function sourceObjectCreate(d: SourceObjectCreateOperands): Instr[] {
+export function sourceObjectCreate(d: SourceObjectCreateOperands): NeutralInstr[] {
   return [
     { op: "call", funcIdx: d.objectPrototype },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
     { op: "call", funcIdx: d.createWithPrototype },
   ];
 }
@@ -72,8 +73,8 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
     locals: [],
     body: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.as", type: d.objectTypeIdx },
       { op: "call", funcIdx: d.createWithPrototype },
     ],
   };
@@ -85,39 +86,39 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
  * this realm, whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
  */
 export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreateOperands): SourceObjectDefinition {
-  const object: Instr[] = [
+  const object: NeutralInstr[] = [
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
   ];
-  const prototype: Instr[] = [{ op: "local.get", index: 1 }, { op: "any.convert_extern" }];
-  const linkFlags = (update: Instr[]): Instr[] => [
+  const prototype: NeutralInstr[] = [{ op: "local.get", index: 1 }, { op: "value.to_object" }];
+  const linkFlags = (update: NeutralInstr[]): NeutralInstr[] => [
     ...object,
     ...object,
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
     ...update,
-    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
   ];
   const { nullPrototype } = flags;
   return {
     locals: [],
     body: [
       ...prototype,
-      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      { op: "object.is", type: d.objectTypeIdx },
       {
         op: "if",
         blockType: { kind: "empty" },
         then: [
           ...object,
           ...prototype,
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+          { op: "object.as", type: d.objectTypeIdx },
+          { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
           ...linkFlags([{ op: "i32.const", value: ~nullPrototype }, { op: "i32.and" }]),
         ],
         else: [
           ...object,
-          { op: "ref.null", typeIdx: d.objectTypeIdx },
-          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+          { op: "object.null", type: d.objectTypeIdx },
+          { op: "record.set", type: d.objectTypeIdx, field: OBJECT_FIELD.proto },
           ...linkFlags([{ op: "i32.const", value: nullPrototype }, { op: "i32.or" }]),
         ],
       },
@@ -134,20 +135,20 @@ export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreat
  */
 export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const cursor = 2;
-  const ordinaryLink: Instr[] = [
+  const ordinaryLink: NeutralInstr[] = [
     { op: "local.get", index: cursor },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-    { op: "extern.convert_any" },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
+    { op: "record.get", type: d.objectTypeIdx, field: 0 },
+    { op: "value.from_object" },
   ];
-  const link: Instr[] =
+  const link: NeutralInstr[] =
     entryLinkedObjects(d).length === 0
       ? ordinaryLink
       : [
           { op: "local.get", index: cursor },
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: d.objectTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.is", type: d.objectTypeIdx },
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "externref" } },
@@ -169,7 +170,7 @@ export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeO
         body: [
           ...link,
           { op: "local.tee", index: cursor },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
           { op: "local.get", index: cursor },
           { op: "local.get", index: 1 },
@@ -189,7 +190,7 @@ export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeO
  * wrong object: an unmodelled carrier, or a null link not marked as a known null (the global object's, JSON's).
  */
 export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
-  const abort: Instr[] = [{ op: "unreachable" }];
+  const abort: NeutralInstr[] = [{ op: "unreachable" }];
   return {
     locals: [{ name: "next", type: { kind: "externref" } }],
     body: [...buildBuiltinFunctionParentStep(d, 0, 1, abort, abort), { op: "local.get", index: 1 }],
@@ -202,19 +203,19 @@ export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionProt
  * unknown. No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
 export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const [cursor, prototype, key, write, next] = [0, 1, 2, 3, 4];
-  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
-  const storage: Instr[] = [
+  const answer = (value: number): NeutralInstr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const storage: NeutralInstr[] = [
     { op: "local.get", index: cursor },
     { op: "call", funcIdx: d.bag },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
   ];
   const marked = (flag: number, onMarked = answer(1)) => abortWhereMarked(d.objectTypeIdx, storage, flag, onMarked);
-  const ownOrUnknown: Instr[] = [
+  const ownOrUnknown: NeutralInstr[] = [
     ...storage,
     { op: "local.get", index: key },
     { op: "call", funcIdx: d.findOrdinary },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "if", blockType: { kind: "empty" }, then: answer(1) },
     ...answer(0),
   ];
@@ -235,7 +236,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },
           { op: "call", funcIdx: d.findOwn },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           { op: "local.get", index: cursor },
@@ -245,7 +246,7 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
           ...buildBuiltinFunctionParentStep(d, cursor, next, [{ op: "unreachable" }], []),
           { op: "local.get", index: next },
           { op: "local.tee", index: cursor },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           { op: "br", depth: 0 },
         ],
@@ -281,6 +282,76 @@ type SourceObjectSetOperands = Pick<
   StorageLookupOperands &
   AccessorCallOperands;
 /**
+ * A found property of an OrdinarySet whose value is local 2 and whose receiver is local 3: (#7354 O1) an accessor
+ * without a setter answers false, (#7354 O2) one with a setter calls it and answers true; a read-only data property
+ * answers false, and a writable one goes on.
+ */
+function refuseUnlessWritable(
+  d: Pick<SourceObjectSetOperands, "entryTypeIdx"> & AccessorCallOperands,
+  entry: number,
+  setter: number,
+  vector: number,
+): NeutralInstr[] {
+  const entryFlag = (flag: number): NeutralInstr[] => [
+    { op: "local.get", index: entry },
+    { op: "object.non_null" },
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
+    { op: "i32.const", value: flag },
+    { op: "i32.and" },
+  ];
+  return [
+    ...entryFlag(flags.accessor),
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        { op: "local.get", index: entry },
+        { op: "object.non_null" },
+        { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.set },
+        { op: "value.from_object" },
+        { op: "local.tee", index: setter },
+        { op: "object.is_null" },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+        ...buildAccessorCall(d, setter, 3, { vector, values: [[{ op: "local.get", index: 2 }]] }),
+        { op: "drop" },
+        { op: "i32.const", value: 1 },
+        { op: "return" },
+      ],
+    },
+    ...entryFlag(flags.writable),
+    { op: "i32.eqz" },
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+  ];
+}
+
+/** `requireWritable` of the property the chain from local 0 holds under the key in local 1, if any. */
+const lookupWritable = (
+  d: Pick<SourceObjectSetOperands, "lookup">,
+  status: number,
+  entry: number,
+  requireWritable: NeutralInstr[],
+): NeutralInstr[] => [
+  { op: "local.get", index: 0 },
+  { op: "local.get", index: 1 },
+  { op: "call", funcIdx: d.lookup },
+  { op: "local.set", index: entry },
+  { op: "local.tee", index: status },
+  { op: "i32.const", value: 1 },
+  { op: "i32.eq" },
+  {
+    op: "if",
+    blockType: { kind: "empty" },
+    then: requireWritable,
+    else: [
+      { op: "local.get", index: status },
+      { op: "i32.const", value: 2 },
+      { op: "i32.gt_u" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+    ],
+  },
+];
+
+/**
  * (#7354 O3) `js.object.set(object, key, value, receiver)`: OrdinarySet (§10.1.9.2) over the kernel's own-property find
  * and lookup, the walk `get` takes. (#7354 F1b) An own writable data property of the receiver is updated with
  * `{ [[Value]] }` alone, so its attributes stay (a function's non-enumerable `prototype`, a prototype's
@@ -300,41 +371,10 @@ export function buildSourceObjectSetDefinition(
   stringWrapperType?: TypeHandle,
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
-  const entryFlag = (flag: number): Instr[] => [
-    { op: "local.get", index: entry },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
-    { op: "i32.const", value: flag },
-    { op: "i32.and" },
-  ];
-  // A found property: (#7354 O1) an accessor without a setter answers false, (#7354 O2) one with a setter calls it
-  // and answers true; a read-only data property answers false.
-  const requireWritable: Instr[] = [
-    ...entryFlag(flags.accessor),
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "local.get", index: entry },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.set },
-        { op: "extern.convert_any" },
-        { op: "local.tee", index: setter },
-        { op: "ref.is_null" },
-        { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
-        ...buildAccessorCall(d, setter, 3, { vector, values: [[{ op: "local.get", index: 2 }]] }),
-        { op: "drop" },
-        { op: "i32.const", value: 1 },
-        { op: "return" },
-      ],
-    },
-    ...entryFlag(flags.writable),
-    { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
-  ];
+  const requireWritable = refuseUnlessWritable(d, entry, setter, vector);
   // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
   // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
-  const ordinaryDefine = (word: number): Instr[] => [
+  const ordinaryDefine = (word: number): NeutralInstr[] => [
     { op: "local.get", index: storage },
     { op: "local.get", index: 1 },
     { op: "local.get", index: 2 },
@@ -342,7 +382,7 @@ export function buildSourceObjectSetDefinition(
     { op: "call", funcIdx: d.defineData },
     { op: "i32.const", value: 1 },
   ];
-  const define = (word: number, ordinary = ordinaryDefine(word)): Instr[] =>
+  const define = (word: number, ordinary = ordinaryDefine(word)): NeutralInstr[] =>
     arrayDefine === undefined
       ? ordinary
       : ifArrayBrand(
@@ -353,8 +393,8 @@ export function buildSourceObjectSetDefinition(
             { op: "local.get", index: storage },
             { op: "local.get", index: 1 },
             { op: "local.get", index: 2 },
-            { op: "ref.null.extern" },
-            { op: "ref.null.extern" },
+            { op: "value.null" },
+            { op: "value.null" },
             { op: "f64.const", value: word },
             { op: "i32.const", value: 0 },
             { op: "call", funcIdx: arrayDefine },
@@ -363,13 +403,13 @@ export function buildSourceObjectSetDefinition(
         );
   const store = storeOwnDataValue(d.entryTypeIdx, entry, 2);
   // The String definer may check virtual indices before consulting the ordinary table.
-  const ownDataStore: Instr[] =
+  const ownDataStore: NeutralInstr[] =
     stringWrapperType === undefined
       ? store
       : [
           { op: "local.get", index: storage },
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: stringWrapperType },
+          { op: "value.to_object" },
+          { op: "object.is", type: stringWrapperType },
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "i32" } },
@@ -377,31 +417,19 @@ export function buildSourceObjectSetDefinition(
             else: store,
           },
         ];
-  const storageObject: Instr[] = [
+  const storageObject: NeutralInstr[] = [
     { op: "local.get", index: storage },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: d.objectTypeIdx },
   ];
-  const inherited = inheritedSetCheck(d, stringWrapperType ?? d.stringWrapperType, storage, entry, vector + 1, [
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: d.lookup },
-    { op: "local.set", index: entry },
-    { op: "local.tee", index: status },
-    { op: "i32.const", value: 1 },
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: requireWritable,
-      else: [
-        { op: "local.get", index: status },
-        { op: "i32.const", value: 2 },
-        { op: "i32.gt_u" },
-        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      ],
-    },
-  ]);
+  const inherited = inheritedSetCheck(
+    d,
+    stringWrapperType ?? d.stringWrapperType,
+    storage,
+    entry,
+    vector + 1,
+    lookupWritable(d, status, entry, requireWritable),
+  );
   return {
     locals: [
       { name: "status", type: { kind: "i32" } },
@@ -418,7 +446,7 @@ export function buildSourceObjectSetDefinition(
       { op: "local.set", index: storage },
       ...findInStorage(d, storage, 1, 3),
       { op: "local.tee", index: entry },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "i32.eqz" },
       {
         op: "if",
@@ -437,12 +465,34 @@ export function buildSourceObjectSetDefinition(
             { op: "call", funcIdx: d.isExtensible },
             { op: "i32.eqz" },
             { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
-          ] as Instr[])
+          ] as NeutralInstr[])
         : []),
       ...define(CREATE_DATA_PROPERTY),
     ],
   };
 }
+
+/**
+ * (#8860) `js.object.set-primitive(object, key, value, receiver)`: OrdinarySet of a primitive receiver, whose chain
+ * starts at its wrapper prototype `object`. A setter on the chain is called with the primitive; every other property,
+ * and none, answers false, since only an object can get the value (§10.1.9.2 step 2.b).
+ */
+export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceObjectDefinition {
+  const [status, entry, setter, vector] = [4, 5, 6, 7];
+  return {
+    locals: [
+      { name: "status", type: { kind: "i32" } },
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      { name: "setter", type: { kind: "externref" } },
+      { name: "vector", type: { kind: "externref" } },
+    ],
+    body: [
+      ...lookupWritable(d, status, entry, refuseUnlessWritable(d, entry, setter, vector)),
+      { op: "i32.const", value: 0 },
+    ],
+  };
+}
+
 /**
  * Read the kernel's HasProperty status. The probe contract allows an incomplete root so its caller can supply a
  * fallback. A resolved property observation requires a definite answer. Both trap on an unavailable receiver.
@@ -479,20 +529,20 @@ export function buildSourceObjectHasDefinition(d: {
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
-  unheld: UnheldKeys<readonly Instr[], readonly Instr[]>,
+  unheld: UnheldKeys<readonly NeutralInstr[], readonly NeutralInstr[]>,
 ): SourceObjectDefinition {
   const [selector, cursor, next, allKeys] = [2, 3, 4, 5];
-  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
-  const tests = (keys: readonly (readonly Instr[])[]): Instr[] =>
+  const answer = (value: number): NeutralInstr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const tests = (keys: readonly (readonly NeutralInstr[])[]): NeutralInstr[] =>
     testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
-  const testsWhere = (cond: readonly Instr[], keys: readonly (readonly Instr[])[]): Instr[] =>
+  const testsWhere = (cond: readonly NeutralInstr[], keys: readonly (readonly NeutralInstr[])[]): NeutralInstr[] =>
     keys.length === 0 ? [] : [...cond, { op: "if", blockType: { kind: "empty" }, then: tests(keys) }];
-  const compareAccess = (op: "i32.eq" | "i32.ne" | "i32.ge_u", access: number): Instr[] => [
+  const compareAccess = (op: "i32.eq" | "i32.ne" | "i32.ge_u", access: number): NeutralInstr[] => [
     { op: "local.get", index: selector },
     { op: "i32.const", value: access },
     { op },
   ];
-  const abort: Instr[] = [{ op: "unreachable" }];
+  const abort: NeutralInstr[] = [{ op: "unreachable" }];
   return {
     locals: [
       { name: "cursor", type: { kind: "externref" } },
@@ -512,7 +562,7 @@ export function buildSourceObjectUnheldDefinition(
           { op: "local.get", index: cursor },
           { op: "local.get", index: 1 },
           { op: "call", funcIdx: d.findOwn },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "i32.eqz" },
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
@@ -527,7 +577,7 @@ export function buildSourceObjectUnheldDefinition(
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           { op: "local.get", index: next },
           { op: "local.set", index: cursor },
@@ -548,7 +598,7 @@ export function buildSourceObjectUnheldDefinition(
  * the caller passes only selectors the realm holds (it holds what is named).
  */
 export function buildSourceObjectIntrinsicDefinition(d: {
-  readonly values: readonly { readonly selector: number; readonly value: readonly Instr[] }[];
+  readonly values: readonly { readonly selector: number; readonly value: readonly NeutralInstr[] }[];
 }): SourceObjectDefinition {
   const values = d.values;
   // A table costs one label per slot and one nested block per held value.
@@ -561,7 +611,7 @@ export function buildSourceObjectIntrinsicDefinition(d: {
       const miss = values.length;
       const targets = new Array<number>(span).fill(miss);
       const empty = { kind: "empty" } as const;
-      let body: Instr[] = [{ op: "local.get", index: 0 }];
+      let body: NeutralInstr[] = [{ op: "local.get", index: 0 }];
       if (first !== 0) body.push({ op: "i32.const", value: first }, { op: "i32.sub" });
       body.push({ op: "br_table", targets, defaultDepth: miss });
       for (const [depth, { selector, value }] of values.entries()) {
@@ -576,7 +626,7 @@ export function buildSourceObjectIntrinsicDefinition(d: {
   return {
     locals: [],
     body: [
-      ...d.values.flatMap(({ value, selector }): Instr[] => [
+      ...d.values.flatMap(({ value, selector }): NeutralInstr[] => [
         { op: "local.get", index: 0 },
         { op: "i32.const", value: selector },
         { op: "i32.eq" },
@@ -612,7 +662,7 @@ export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOpe
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.findOwn },
       { op: "local.tee", index: entry },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
       { op: "local.get", index: 2 },
       {
@@ -620,8 +670,8 @@ export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOpe
         blockType: { kind: "val", type: { kind: "i32" } },
         then: [
           { op: "local.get", index: entry },
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.flags },
+          { op: "object.non_null" },
+          { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.flags },
           { op: "i32.const", value: flags.enumerable },
           { op: "i32.and" },
           { op: "i32.const", value: 0 },
