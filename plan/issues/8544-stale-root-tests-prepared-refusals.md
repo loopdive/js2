@@ -3,7 +3,7 @@ id: 8544
 title: "35 root tests on main fail: their expectations predate later Prepared-path work"
 status: ready
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: medium
 feasibility: easy
 reasoning_effort: low
@@ -73,6 +73,15 @@ object at run time instead of being proven absent. The rows, by their second scr
 - `{ let missingOperand = 1; }`
 - `{ let missingOperand; {function missingOperand(){}} } {function missingOperand(){}}`
 - `{ let missingOperand; {function missingOperand(){}} }`
+
+## Two more files (2026-12-23)
+
+They fail on main as well. The cause was not looked into, so whether they are out of date is open.
+
+| File | Test | What happens now |
+| --- | --- | --- |
+| `issue-3527-prepared-async-any-carrier` | all 24 rows | "unsupported type in Phase 1 (suspend)" for each; #7853 left 8 of them red on purpose |
+| `issue-3518-native-realm-source-integration` | `restores source invocation state while rethrowing the actual captured source payload/tag` | refused: "a dynamic value flows into number without a conversion (ReturnStatement)" |
 
 ## Implementation Plan
 
