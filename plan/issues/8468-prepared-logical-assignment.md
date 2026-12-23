@@ -64,7 +64,7 @@ main `4d55a254a3` with this change (2026-12-23).
 | Files | Before | After |
 |---|---|---|
 | 133 files with a logical assignment, 32 of them negative tests the census skips, so 101 | 0 pass | 56 pass |
-| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries |
+| 707 control programs over all editions, on main `059edb3e54`; 118 of them again on `4d55a254a3` | | the same binaries |
 
 First cause of the 45 that remain:
 
