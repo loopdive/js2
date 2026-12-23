@@ -606,33 +606,36 @@ export function anchorArm(operands: Operands, eol: boolean): Instr[] {
   ];
 }
 
-/** Push i32 1/0: is the line-boundary neighbour a line terminator? For EOL
- *  the neighbour is the unit at sp (needs sp<slen); for BOL it is the unit at
- *  sp-1 (needs sp>0). Reads are guarded so they never trap out of bounds. */
-function multilineAnchorMatch(operands: Operands, eol: boolean): Instr[] {
+/**
+ * Push the unit next to sp on one side, or -1 past that end of the input: the unit at sp (`after`) or at sp-1. An
+ * assertion reads its neighbours by side, not by the run's direction: CH is the unit a consuming op reads, which
+ * in a lookbehind (dir -1) is the one before sp.
+ */
+function neighbourUnit(operands: Operands, after: boolean): Instr[] {
   const { strDataTypeIdx: strDataIdx } = operands;
   return [
-    // inBounds = eol ? (sp < slen) : (sp > 0)
     { op: "local.get", index: SP },
-    eol ? { op: "local.get", index: SLEN } : { op: "i32.const", value: 0 },
-    eol ? { op: "i32.lt_s" } : { op: "i32.gt_s" },
+    after ? { op: "local.get", index: SLEN } : { op: "i32.const", value: 0 },
+    after ? { op: "i32.lt_s" } : { op: "i32.gt_s" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
-        // ch = strData[soff + (eol ? sp : sp-1)]
         { op: "local.get", index: SDATA },
         { op: "local.get", index: SOFF },
         { op: "local.get", index: SP },
         { op: "i32.add" },
-        ...((eol ? [] : [{ op: "i32.const", value: 1 }, { op: "i32.sub" }]) satisfies Instr[]),
+        ...((after ? [] : [{ op: "i32.const", value: 1 }, { op: "i32.sub" }]) satisfies Instr[]),
         { op: "array.get_u", typeIdx: strDataIdx },
-        { op: "local.set", index: CH },
-        ...isLineTerm(CH),
       ],
-      else: [{ op: "i32.const", value: 0 }],
+      else: [{ op: "i32.const", value: -1 }],
     },
   ];
+}
+
+/** Push i32 1/0: is the line-boundary neighbour (the unit at sp for EOL, at sp-1 for BOL) a line terminator? */
+function multilineAnchorMatch(operands: Operands, eol: boolean): Instr[] {
+  return [...neighbourUnit(operands, eol), { op: "local.set", index: CH }, ...isLineTerm(CH)];
 }
 
 /** Push i32 1/0: is the unit in `local` a word char (`[0-9A-Za-z_]`,
@@ -669,32 +672,14 @@ function isWordInstrs(local: number): Instr[] {
   ];
 }
 
-/** WBOUND (#1912): operand a = negated (`\B`). Mirrors the WBOUND arm in
- *  regex/vm.ts. CH already holds the "after" unit ((sp<slen) ? data[soff+sp]
- *  : -1, computed at dispatch entry); the "before" unit is loaded into TMPI.
- *  matched = (isWord(before) != isWord(after)) ^ negated. */
+/** WBOUND (#1912): operand a = negated (`\B`). Mirrors `assertionHolds` in regex/match-units.ts:
+ *  matched = (isWord(unit before sp) != isWord(unit at sp)) ^ negated, in either direction (#8345). */
 export function wboundArm(operands: Operands): Instr[] {
-  const { strDataTypeIdx: strDataIdx } = operands;
   return [
-    // TMPI = sp>0 ? data[soff+sp-1] : -1
-    { op: "local.get", index: SP },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [
-        { op: "local.get", index: SDATA },
-        { op: "local.get", index: SOFF },
-        { op: "local.get", index: SP },
-        { op: "i32.add" },
-        { op: "i32.const", value: 1 },
-        { op: "i32.sub" },
-        { op: "array.get_u", typeIdx: strDataIdx },
-      ],
-      else: [{ op: "i32.const", value: -1 }],
-    },
+    ...neighbourUnit(operands, false),
     { op: "local.set", index: TMPI },
+    ...neighbourUnit(operands, true),
+    { op: "local.set", index: CH },
     ...isWordInstrs(TMPI),
     ...isWordInstrs(CH),
     { op: "i32.ne" },

@@ -142,6 +142,15 @@ var j = new C().m(8); on("cm1", j.next()); on("cm2", j.next()); on("cs", C.s().n
 ticks(20);`,
 );
 
+agrees(
+  "a nested declaration is hoisted and closes over its scope, and a rest parameter ends the parameters",
+  `function f(x) { var i = g(2, 3, 4); async function* g(y, ...r) { yield x + y; yield r.length; } return i; }
+var i = f(1); on("a", i.next()); on("b", i.next()); on("c", i.next());
+var e = async function* (...[a, b]) { yield a; yield b; };
+var j = e("d", "e"); on("d", j.next()); on("e", j.next());
+ticks(20);`,
+);
+
 // The program calls the generator while its answer is read: a `then` getter on Object.prototype runs `reenter` once.
 const reentrant = (body: string, reenter: string, rest = "") => `${TICKS}var never = new Promise(function () {});
 var reads = 0, i;

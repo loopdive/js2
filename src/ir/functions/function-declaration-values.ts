@@ -43,8 +43,13 @@ import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/sta
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irTypeIsBoolean } from "../core/types.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
-import { annexBDeclaringRange, annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
+import {
+  callReadsBinding,
+  declarationsStoreInto,
+  preparedBindingRewritten,
+} from "../modules/module-binding-script-var.js";
+import { liveFunctionDeclaration } from "../modules/script-function-bindings.js";
+import { annexBDeclaringRange } from "../../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../../shared/class-syntax.js";
 import { functionInstanceName } from "../../shared/named-evaluation.js";
@@ -140,7 +145,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
  * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does a leaf's
  * `export default <expression>` that an importer reads. Its home has no TDZ slot: a read that may run before the
- * statement refuses (`prepared-import-refusals.ts`).
+ * statement refuses (`prepared-import-refusals.ts`). (#8300) A Script's name reads its live declaration (the last of
+ * the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -179,10 +185,12 @@ export function declarationsReadAsValues(
         // (#8135) Under a `with`, a name is resolved when it runs, and a call gets its callee's value from the
         // Reference: no direct call.
         const withSymbol = withBodyReferenceSymbol(node, checker);
-        let symbol = withSymbol ?? (modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node));
+        let symbol = withSymbol ?? identifierValueSymbol(checker, node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        const declaration = symbol?.valueDeclaration;
-        const callee = isCallee(node) && withSymbol === undefined;
+        const value = symbol?.valueDeclaration;
+        const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
+        const declaration = fn ?? value;
+        const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
         if (declaration && callee) calledByName.add(declaration);
         if (declaration && startup) (callee ? called : read).add(declaration);
       }
@@ -196,7 +204,8 @@ export function declarationsReadAsValues(
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
   for (const file of modules ? startupSources : sourceFiles) visit(file, startupSources.includes(file));
-  // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
+  // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
+  // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
   // one: a class has no direct call, and its value's [[Call]] throws.
   return owners.flatMap((source) =>
@@ -205,13 +214,14 @@ export function declarationsReadAsValues(
         (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
         (multiple && isModuleInitDefaultExport(statement) && read.has(statement)) ||
         (ts.isFunctionDeclaration(statement) &&
+          liveFunctionDeclaration(statement) === statement &&
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
+              declarationsStoreInto(statement.name) ||
               isGeneratorDeclaration(statement) ||
               buildsArgumentsWithHome(statement) ||
-              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
-              annexBWritesScriptBinding(source, statement.name.text))) ||
+              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );
@@ -232,8 +242,9 @@ function readsValue(identifier: ts.Identifier): boolean {
   );
 }
 
+/** (#8587) The callee of `f?.()` is read as a value first, to be tested. */
 const isCallee = (callee: ts.Expression): boolean =>
-  ts.isCallExpression(callee.parent) && callee.parent.expression === callee;
+  ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
@@ -317,8 +328,9 @@ export function isFunctionDeclarationValue(
 type UnitContracts = ReadonlyMap<IrUnitId, UnitContract>;
 
 /**
- * The callable's unit: a declaration's or a method's own, a class's its constructor's. A function declaration's
- * contract the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
+ * The callable's unit: a declaration's or a method's own, a class's its constructor's; (#8329) none for a member of a
+ * nested class, which is no unit of its own (`class-values.ts` makes its closure). A function declaration's contract
+ * the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
  */
 export function sourceCallableUnit(
   identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
@@ -326,14 +338,17 @@ export function sourceCallableUnit(
   declaration: SourceCallableUnit["declaration"],
 ): SourceCallableUnit {
   const code = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
+  // A member closure's code has no unit (`isMemberClosure`).
   const unitId = code && identity.unitIdByDeclaration.get(code);
-  const unit = unitId && { id: unitId, name: identity.terminalByUnitId.get(unitId)!.displayName };
+  const terminal = unitId === undefined ? undefined : identity.terminalByUnitId.get(unitId);
+  const unit = terminal && { id: terminal.id, name: terminal.displayName };
   const contract = unit ? signatures.get(unit.id)! : NO_UNIT;
   if (ts.isFunctionDeclaration(declaration) && contract.params.some((type) => type.kind !== "dynamic"))
     refuse(declaration, "has a typed parameter");
+  const own = declaration.name?.getText() ?? "class";
   const label = ts.isFunctionDeclaration(declaration)
     ? valueBindingName(declaration)
-    : (unit?.name ?? `${declaration.name?.getText() ?? "class"}_new`);
+    : (unit?.name ?? (ts.isClassLike(declaration) ? `${own}_new` : own));
   return { declaration, unit, contract, label };
 }
 
@@ -350,10 +365,11 @@ export interface FunctionValueGlobal {
 
 /**
  * Each declaration's home on the startup binding its script's plan holds for it, and a function declaration's value.
- * A function name with a second declaration (whose last-wins and Annex B semantics are not modelled), or a unit whose
- * contract the trampoline cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#7840) A
- * class binding no identifier writes (select refuses a write) holds its function object from its statement on, and
- * (#8093) a `*default*` binding the value of its `export default` expression.
+ * A function name with a second declaration (an ES module's, an early error), or a unit whose contract the trampoline
+ * cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#8300) A Script's redeclared name
+ * has one home, its live declaration's. (#7840) A class binding no identifier writes (select refuses a write) holds
+ * its function object from its statement on, and (#8093) a `*default*` binding the value of its `export default`
+ * expression.
  */
 export function declarationValues(
   checker: ts.TypeChecker,
@@ -399,13 +415,16 @@ export function declarationValues(
  * Another function declaration shares this one's binding, so its home has no single body. A JS symbol also lists the
  * member stores of its function (`f.x = 1`), which declare no binding. (#7372 2a-3) An Annex B block function the
  * checker binds to the file is no second declaration: it has its own block binding and writes this home
- * (`annexb-block-function-values.ts`). (#7833) An anonymous `export default function` is its binding's only
- * declaration, and no identifier writes the binding.
+ * (`annexb-block-function-values.ts`). (#8300) Nor is a Script declaration its live one supersedes. (#7833) An
+ * anonymous `export default function` is its binding's only declaration, and no identifier writes the binding.
  */
 function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
   if (!declaration.name) return false;
   const declarations = checker.getSymbolAtLocation(declaration.name)!.declarations!.filter(ts.isFunctionDeclaration);
-  return declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1;
+  return (
+    declarations.filter((other) => annexBDeclaringRange(other) === null && liveFunctionDeclaration(other) === other)
+      .length > 1
+  );
 }
 
 /**
@@ -454,26 +473,31 @@ export function emitFunctionDeclarationValues(
 }
 
 /**
+ * What a function object's trampoline holds, in this order: (#8167) a derived class's heritage, and (#8329) the
+ * closure of the callable's code where that is no unit, which has the contract a unit would have.
+ */
+export interface SourceCallableCaptures {
+  readonly heritage?: IrValueId;
+  readonly code?: IrValueId;
+}
+
+/**
  * A fresh function object of the callable, as a dynamic value: a closure of its trampoline, made a function object
  * (`emitFunctionObjectInit`, named `name` when given). (#7487) A literal `Function` site makes one per evaluation;
- * (#7840) a class definition one for its constructor and one per method. (#8167) A derived class's holds its
- * `heritage` as its one capture.
+ * (#7840) a class definition one for its constructor and one per method.
  */
 export function emitSourceCallableObject(
   cx: FunctionValueHost,
   unit: SourceCallableUnit,
   name?: FunctionObjectName,
-  heritage?: IrValueId,
+  { heritage, code }: SourceCallableCaptures = {},
 ): IrValueId {
   const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
-  const captures = heritage === undefined ? [] : [heritage];
-  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined);
-  const closure = cx.builder.emitClosureNew(
-    trampoline,
-    signature,
-    captures.map(() => DYNAMIC),
-    captures,
-  );
+  const captures = [heritage, code].filter((capture) => capture !== undefined);
+  const captureTypes = captures.map((capture) => cx.builder.typeOf(capture));
+  const codeType = code === undefined ? undefined : captureTypes.at(-1);
+  const trampoline = liftTrampoline(cx, unit, signature, heritage !== undefined, codeType);
+  const closure = cx.builder.emitClosureNew(trampoline, signature, captureTypes, captures);
   emitFunctionObjectInit(cx.builder, closure, unit.declaration, cx.resolver, name);
   return dynamicFunctionObject(cx.builder, closure, signature);
 }
@@ -489,30 +513,42 @@ export function dynamicFunctionObject(
 }
 
 /**
- * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's trampoline,
- * and an observer declaration's, first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one
- * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it. (#8124) A unit that leads with its
- * function object (a generator method) receives `__self`. (#8167) A derived class's runs its [[Construct]] over the
- * heritage it holds (`derived-constructors.ts`).
+ * `(__self, ...args) => carrier(code(...args))`: a derived function of the lowering unit, whose `code` is the
+ * callable's unit or (#8329) the closure it holds last. (#7844) A class's trampoline, and an observer declaration's,
+ * first takes [[Construct]]'s record (`takeNewTarget`): a class throws without one (`throwUnlessConstructed`), and
+ * code that leads with `new.target` receives it. (#8124) Code that leads with its function object (a generator method)
+ * receives `__self`. (#8167) A derived class's runs its [[Construct]] over the heritage it holds first
+ * (`derived-constructors.ts`).
  */
 function liftTrampoline(
   cx: FunctionValueHost,
   value: SourceCallableUnit,
   signature: IrClosureSignature,
   derived: boolean,
+  closureType: IrType | undefined,
 ) {
   const { declaration, contract } = value;
   const parameters = contract.params.map((type, index) => [`a${index}`, type] as const);
+  const captureTypes = [...(derived ? [DYNAMIC] : []), ...(closureType ? [closureType] : [])];
   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => {
     const newTarget =
       ts.isClassLike(declaration) || contract.leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
     const heritage = derived ? builder.emitClosureCap(self!, 0, DYNAMIC) : undefined;
-    if (!value.unit) return [heritage ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
-    const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
+    if (!value.unit && !closureType)
+      return [heritage !== undefined ? defaultDerivedConstruction(builder, heritage) : builder.emitDynUndefined()];
+    const { unit } = value;
+    const run = (operands: readonly IrValueId[]) =>
+      unit
+        ? builder.emitCall(irUnitFuncRef({ unitId: unit.id, name: unit.name }), operands, contract.returnType)
+        : builder.emitClosureCall(
+            builder.emitClosureCap(self!, captureTypes.length - 1, closureType!),
+            operands,
+            contract.returnType,
+          );
     const call = (leading: readonly IrValueId[]) =>
-      intoCarrier(builder, builder.emitCall(target, [...leading, ...args], contract.returnType), contract.returnType);
-    if (heritage) return [derivedConstruction(builder, heritage, call)];
+      intoCarrier(builder, run([...leading, ...args]), contract.returnType);
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
     const leading = contract.leadingNewTarget
       ? [newTarget!]
       : contract.leadingFunctionObject
@@ -520,7 +556,7 @@ function liftTrampoline(
         : [];
     return [call(leading)];
   };
-  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, derived ? [DYNAMIC] : []);
+  return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, captureTypes);
 }
 
 /**

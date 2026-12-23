@@ -269,12 +269,17 @@ export class AllocSiteRegistry {
     readonly allocations: AllocSiteRegistry;
   } {
     const captured = copyIrPreparationData({ snapshot, data });
-    assertAllocRegistrySnapshot(captured.snapshot);
+    return { data: captured.data, allocations: AllocSiteRegistry.fromOwnedSnapshot(captured.snapshot) };
+  }
+
+  /** `snapshot` must be the caller's own copy: its rows become the registry's rows. */
+  static fromOwnedSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
+    assertAllocRegistrySnapshot(snapshot);
     const allocations = new AllocSiteRegistry();
-    for (const entry of captured.snapshot.entries) allocations.sites.push(entry);
-    allocations.metadataOrder = captured.snapshot.metadata.map((row) => row.id);
-    for (const row of captured.snapshot.metadata) allocations.meta[row.id] = new Map(row.entries);
-    return { data: captured.data, allocations };
+    for (const entry of snapshot.entries) allocations.sites.push(entry);
+    allocations.metadataOrder = snapshot.metadata.map((row) => row.id);
+    for (const row of snapshot.metadata) allocations.meta[row.id] = new Map(row.entries);
+    return allocations;
   }
 
   static fromSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
