@@ -381,6 +381,7 @@
         "src/backend/wasmgc/program/cursor-descriptor-proof.ts",
         "src/backend/wasmgc/program/source-closure-call-proof.ts",
         "src/backend/wasmgc/program/builtin-singleton-reads.ts",
+        "src/backend/wasmgc/program/realm-feature-groups.ts",
         "src/backend/wasmgc/program/realm-state.ts",
         "src/backend/wasmgc/program/local-reference-facts.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
@@ -3004,6 +3005,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/builtin-singleton-reads.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/realm-feature-groups.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -12957,7 +12963,27 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/index-resolution.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/index-validation.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/instr-encoding.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/object.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/opcode-tables.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -12976,6 +13002,11 @@
     },
     {
       "path": "src/emit/sourcemap.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/type-encoding.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -15302,6 +15333,14 @@
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
     },
     {
+      "path": "src/ir/passes/forward-int32-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8851",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-bitwise-results.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17336,6 +17375,11 @@
       "path": "src/wasm/model/module-records.ts",
       "state": "clean",
       "layer": "wasm-model"
+    },
+    {
+      "path": "src/wasm/physical/shared-locals.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
     },
     {
       "path": "src/wasm/physical/type-layout.ts",

@@ -70,7 +70,7 @@ export function planInvocationContext(
   }
   if (mod.startFuncIdx !== undefined) external.add(physicalFunctionIndex(mod, mod.startFuncIdx));
   for (const [f, fn] of mod.functions.entries()) {
-    const expr = scoped.has(f) ? invocationExpression(fn.body, slots.globals) : undefined;
+    const expr = scoped.has(f) ? invocationExpression(fn.body, slots.globals, slots.constructRecord) : undefined;
     if (scoped.has(f) && !expr) return;
     if (expr) {
       ownedBodies.set(f, expr);

@@ -46,6 +46,7 @@ import { runIrProgramDriver } from "./ir-program-driver.js";
 import type { IrProgramDriverResult } from "./ir-program-result.js";
 import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
+import { shareLocals } from "../wasm/physical/shared-locals.js";
 import {
   preparedNumberFormatOptions,
   callableCarried,
@@ -128,7 +129,7 @@ export function finalizePreparedEncoding(mod: WasmModule, options: PreparedProfi
   const request = options.propertyReadProfiling;
   let encodingModule = finalizeInternalGcProgram(
     mod,
-    request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
+    request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(shareLocals(baseline))) },
     options.experimentalCompactRecordParentCache !== false,
   );
   const profile = options.coldRegionProfile;
@@ -137,7 +138,7 @@ export function finalizePreparedEncoding(mod: WasmModule, options: PreparedProfi
     const hashes = new Map<number, string>();
     if (names.size) {
       let index = 0;
-      for (const body of emittedFunctionBodies(emitBinary(encodingModule))) {
+      for (const body of emittedFunctionBodies(emitBinary(shareLocals(encodingModule)))) {
         if (names.has(encodingModule.functions[index]!.name)) hashes.set(index, bundleArtifactHash(body));
         index++;
       }
@@ -153,7 +154,8 @@ export function finalizePreparedEncoding(mod: WasmModule, options: PreparedProfi
   ) {
     encodingModule = orderProfiledFields(encodingModule, options.fieldOrderProfile);
   }
-  return encodingModule;
+  // (#8757) Last: a step before may add locals, or ask whether a local is written once. The profiles name this form.
+  return shareLocals(encodingModule);
 }
 
 export interface IrProgramPresentationRequest {

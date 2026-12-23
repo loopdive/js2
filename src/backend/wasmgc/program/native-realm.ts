@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 export { reserveExceptionReader } from "./native-exception-kind.js";
-import {
-  DISTINCT_RECORD_INITIALIZER,
-  SHARED_RECORD_INITIALIZER,
-} from "../../../shared/contracts/ordinary-record-layout.js";
+import { DISTINCT_RECORD_INITIALIZER } from "../../../shared/contracts/ordinary-record-layout.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
@@ -19,6 +16,13 @@ import {
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { BuiltinSingletonReadSlots } from "./builtin-singleton-reads.js";
 import {
+  cursorFeatures,
+  functionInitializers,
+  hintedLookupFeatures,
+  recordInitializers,
+  stringCursorFeatures,
+} from "./realm-feature-groups.js";
+import {
   fillNativeRealmBuffers,
   nativeRealmBufferInventory,
   reserveNativeRealmBuffers,
@@ -33,7 +37,7 @@ import {
 } from "../resources/native-realm-collections.js";
 import { reserveNativeRealmGenerators } from "../resources/native-realm-generators.js";
 import { ITERATOR_PROTOTYPE_IDS, reserveNativeRealmIterators } from "../resources/native-realm-iterators.js";
-import { reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
+import { realmCallableTest, reserveNativeRealmProxies, usesProxies } from "../resources/native-realm-proxies.js";
 import { reserveNativeRealmPromises, usesPromises } from "../resources/native-realm-promises.js";
 import { nativeBuiltinFunctionRequestDependencies } from "../resources/native-builtin-function-requests.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
@@ -635,6 +639,7 @@ function reserveKernelLayouts(
   return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
 }
 type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
+type KernelFamilies = ReturnType<typeof reserveKernelFamilies>;
 
 /** The RegExp object, its matcher and its pattern compiler, each where the program needs it. */
 function reserveKernelRegExp(
@@ -766,6 +771,7 @@ function reserveKernelObjectModel(
   { features }: HeldFamilies,
   { equality, booleans, bigints, bigintPlan, symbols }: KernelValues,
   { arrays, layouts, layoutPlan }: KernelLayouts,
+  { proxies }: KernelFamilies,
 ) {
   const { key } = pack.requirements.description,
     strings = pack.strings.strings,
@@ -817,6 +823,7 @@ function reserveKernelObjectModel(
     errorDependencies: pack.substrate.errorDependencies,
     closures: population.closures,
     ...(arrays ? { arrayDefine: arrays.define } : {}),
+    ...(proxies ? { proxies } : {}),
   };
   const descriptors = reserveNativeObjectDescriptorResources(
     tx,
@@ -848,7 +855,7 @@ function reserveKernelResources(
   const objects = reserveKernelLayouts(tx, pack, held, values);
   const regexps = reserveKernelRegExp(tx, pack, inputs, held, objects);
   const families = reserveKernelFamilies(tx, pack, held, values, objects);
-  const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects);
+  const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects, families);
   const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
   const { regexp, regexpMatch, regexpAccessors } = regexps;
   const { collections, generators, iterators, proxies, promises, realmSymbols, species, sumPrecise } = families;
@@ -874,6 +881,7 @@ function reserveKernelResources(
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
+    ...(proxies ? { proxies } : {}),
     algorithms: {
       ...regexpAccessors?.algorithms,
       ...collections?.algorithms,
@@ -1054,6 +1062,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...population,
     arrayIndexKey: k.arrays?.indexKey,
     generators: k.generators,
+    proxies: k.proxies,
     kernel: k.kernel,
     ordinaryObject: k.layouts.object,
     bigints: k.bigints,
@@ -1122,6 +1131,7 @@ export function fillNativeRealmResources(
     fillNativeBuiltinFunctionResources(tx, k.kernel);
     if (k.arrays)
       fillNativeRealmArrays(tx, k.arrays, {
+        isCallable: realmCallableTest(k.sourceObjects.served, k.kernel),
         kernel: k.kernel,
         values: pack.strings.number!.values,
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
@@ -1187,39 +1197,6 @@ function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
   }
   return false;
 }
-
-const stringCursorFeatures = new Set<string>([
-  "js.object.try-ascii-token-region",
-  "js.object.try-cursor-slice-advance",
-  "js.object.scan-ascii-terminator",
-  "js.object.advance-ascii-prefix",
-  "js.object.ascii-switch-exit",
-  "js.object.scan-proven-trivia",
-  "js.object.scan-ascii-word",
-  "js.object.try-ascii-word-entry",
-  "js.object.try-scanner-lookahead",
-  "js.object.try-ascii-radix-reduction",
-]);
-
-const cursorFeatures = new Set<string>([
-  "js.object.try-array-tail-read",
-  "js.object.try-array-backward-mask-scan",
-  "js.object.try-scope-scan-guard",
-  "js.object.try-array-index-read",
-  "js.object.try-element-field-read",
-  ...stringCursorFeatures,
-]);
-
-const recordInitializers = new Set<string>([SHARED_RECORD_INITIALIZER, DISTINCT_RECORD_INITIALIZER]);
-
-/** The initializers of a source function's bag: of its own properties, and (#8327) of its text too. */
-const functionInitializers = new Set<string>(["js.object.init-function", "js.object.init-source-function"]);
-
-const hintedLookupFeatures = new Set<string>([
-  "js.object.try-regexp-test",
-  "js.object.try-regexp-line-terminator-range",
-  "js.object.try-array-pop",
-]);
 
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {

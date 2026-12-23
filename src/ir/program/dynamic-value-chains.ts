@@ -254,6 +254,12 @@ export function chainBuilders(
     const instrs = known === undefined ? anyKind(instr, tested, value, cond) : [booleanConst(known, cond)];
     return { instrs, cond, known };
   };
+  /** (#8602) IsCallable(`value`): a function value, or a proxy whose innermost target is one. */
+  const callable = (instr: IrInstr, value: IrValueId): ReturnType<typeof holds> => {
+    if (!kinds.kindsOf(value).includes("proxy")) return holds(instr, value, ["function"]);
+    const cond = fresh();
+    return { instrs: [realmCall("js.object.proxy-callable", [value], cond)], cond, known: undefined };
+  };
   const text = (value: string, result: IrValueId): IrInstr => ({
     kind: "string.const",
     value,
@@ -418,6 +424,7 @@ export function chainBuilders(
     anyKind,
     kindTest,
     holds,
+    callable,
     splitKinds,
     text,
     branch,
@@ -490,9 +497,7 @@ export function conversionBuilders(
       fresh,
       text,
       branch,
-      isCallable: admitted.includes("function")
-        ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
-        : undefined,
+      isCallable: admitted.includes("function") ? (method: IrValueId) => builders.callable(instr, method) : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text itself: (#8327)
       // the one a source function keeps, (#8631) a built-in's NativeFunction text, else the abort (a bound function, a

@@ -1293,13 +1293,10 @@ function materializePhysicalProgram(
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
   reserveF64Leaves(plan, reconciliation, supportFunctions);
-  let startAdapter: FunctionReservation | undefined;
-  if (plan.startup.units.length > 0) {
-    startAdapter = reservations.reserveFunction("physical:startup-adapter", "__module_init", {
-      params: [],
-      results: [],
-    });
-  }
+  const startAdapter =
+    plan.startup.units.length > 0
+      ? reservations.reserveFunction("physical:startup-adapter", "__module_init", { params: [], results: [] })
+      : undefined;
 
   // 2. Freeze the index space: nothing below may add an import or a slot.
   reservations.freezeReservations();
@@ -1327,6 +1324,7 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
+      realmInventory?.proxies,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;
