@@ -64,6 +64,17 @@ const UNCHANGED: [program: string, expected: string][] = [
      const a = new A(); a.v += 2; console.log(a.q); ++a.v; console.log(a.q);`,
     "6\n5",
   ],
+  [
+    `class M { toString() { let r = 5; if (this === 0) r = "free"; return r; } }
+     class N extends M { "toString"() { return super.toString(); } }
+     const m = new M(); console.log(\`cost: \${m}\`, String(m), \`\${new N()}\`);`,
+    "cost: 5 5 5",
+  ],
+  [
+    `class A { [Symbol.toPrimitive](h) { let y = 7; if (h === "x") y = null; return y; } }
+     const a = new A(); console.log(String(a), \`\${a}\`, +a);`,
+    "7 7 7",
+  ],
 ];
 
 async function run(source: string, target: "standalone" | "wasi"): Promise<string> {

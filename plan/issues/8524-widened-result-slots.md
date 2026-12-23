@@ -79,7 +79,9 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
   by the checker's signature. `bindingEscapesAsValue` moved out of
   `declarations.ts` for that question.
 - A getter keeps its slot: `++a.v`, `a.v += 2` and `super.v` each call it with the
-  checker's type in mind.
+  checker's type in mind. So does a method named `toString` or by a computed key
+  (`[Symbol.toPrimitive]`): a string conversion casts a dynamic result to a string,
+  which traps for a number.
 - On WASI no result is widened: its printer writes `[object]` for a dynamic value,
   also where the narrow slot was right.
 - `typeof` folds only when the operand's static type is not stale.
@@ -104,9 +106,9 @@ One verdict stays in `src/codegen/strict-eq-stale-type.ts`; every site asks it.
   1,005 were compared with main d80713a39e: 916 compile to identical bytes, and 89
   fail with the same error.
 
-Not covered, unchanged from main: a getter; a function that is a value (in a property, an
-element, a callback, a variable assigned twice); every widened result on WASI; a
-retyped object field, array element or
+Not covered, unchanged from main: a getter; `toString` and `[Symbol.toPrimitive]`; a
+function that is a value (in a property, an element, a callback, a variable assigned
+twice); every widened result on WASI; a retyped object field, array element or
 default parameter; an async function's retyped result; an object local later
 assigned a primitive, returned from an arrow; `typeof a[0]()`, whose callee no
 declaration names; `console.log(f() === null)`, which

@@ -111,10 +111,11 @@ function resultOwner(ctx: CodegenContext, expr: ts.Expression): ts.FunctionLikeD
 /**
  * (#8524) Whether every call of `fn` is made through its own name, so that it expects the slot `fn` has. A closure that
  * is a value (`a.map(f)`, `f = c ? g : h`) is called with the slot of the checker's signature. A method may be one too:
- * extracted, bound or passed, it answers what it does without the widening. A getter has too many readers.
+ * extracted, bound or passed, it answers what it does without the widening. A getter has too many readers. So has a
+ * method that a string conversion calls (`toString`, `[Symbol.toPrimitive]`): it casts a dynamic result to a string.
  */
 function isOnlyCalledByName(ctx: CodegenContext, fn: ts.FunctionLikeDeclaration): boolean {
-  if (ts.isMethodDeclaration(fn)) return true;
+  if (ts.isMethodDeclaration(fn)) return !ts.isComputedPropertyName(fn.name) && fn.name.text !== "toString";
   if (ts.isFunctionDeclaration(fn)) return !bindingEscapesAsValue(ctx, fn);
   if (ts.isFunctionExpression(fn) && fn.name && bindingEscapesAsValue(ctx, fn)) return false;
   if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn)) return false;

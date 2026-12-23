@@ -1,6 +1,6 @@
 ---
 id: 8823
-title: "Tracking: 13 wrong answers in plain JavaScript found with GitHub issue 7077 (one row per bug)"
+title: "Tracking: 14 wrong answers in plain JavaScript found with GitHub issue 7077 (one row per bug)"
 status: ready
 created: 2026-12-23
 updated: 2026-12-23
@@ -49,6 +49,7 @@ Each body is `let y = 1; y = "one"; return y;`, and node prints `one`.
 | 11 | a function that is a value: `const o = { f }; o.f()` |
 | 12 | an async function: `f().then((v) => console.log(v))` |
 | 13 | a private method (`this.#m()`) and a method called by a string (`o["m"]()`) |
+| 14 | `toString` and `[Symbol.toPrimitive]` of a class, as in `` `${a}` ``. A string conversion casts a dynamic result to a string (`tryStructToString`), so main also traps for `toString() { return this.v; }` when `v` is a number |
 
 Tracked elsewhere: a compound store to a computed key (`o[k] += 2`), #7414 row 2.
 
