@@ -7,6 +7,7 @@ import type { ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { flag, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, booleanConst } from "./dynamic-value-types.js";
@@ -74,4 +75,30 @@ export function unless(
     ...flag(b, instr, descriptor, field, set),
     b.branch(set, (s) => [booleanConst(false, s)], when, result, BOOLEAN),
   ];
+}
+
+/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
+export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
+  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
+
+/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
+export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
+  const slot = b.slot("proxy base", VALUE);
+  const object = b.fresh(),
+    target = b.fresh(),
+    is = b.fresh(),
+    base = b.fresh();
+  b.kinds.learn(
+    base,
+    b.admitted.filter((kind) => kind !== "proxy"),
+  );
+  const walk: IrInstr = {
+    kind: "while.loop",
+    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
+    condValue: is,
+    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
+    result: null,
+    resultType: null,
+  };
+  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }
