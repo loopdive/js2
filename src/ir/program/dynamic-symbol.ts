@@ -413,7 +413,7 @@ export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program
 
 /**
  * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
- * species is the run-time abort: IsConstructor of the callers' constructions takes none.
+ * species is the run-time abort, unless `b` answers proxies: IsConstructor of the other callers' constructions takes none.
  */
 export const readSpecies =
   (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
