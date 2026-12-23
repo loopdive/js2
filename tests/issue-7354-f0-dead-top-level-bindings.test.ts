@@ -351,9 +351,11 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     const result = await compile(source, options());
     if (!result.success) return;
     expect(requiredPreparedEmission(result)).toBeDefined();
-    // An empty program has no `__module_init`: it returns, which is the wrong answer.
-    const init = instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined;
-    expect(() => init?.()).toThrow(WebAssembly.Exception);
+    // Top-level code that is no `__module_init` export runs when the module is instantiated. An empty program has
+    // neither: it returns, which is the wrong answer.
+    const run = () =>
+      (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.();
+    expect(run).toThrow(WebAssembly.Exception);
   });
 });
 
