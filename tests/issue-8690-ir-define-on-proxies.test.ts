@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8690) Array.from and Array.of define their elements on a proxy by its trap on the Prepared path, each program's
-// printed lines against node's. The proxies have a `set` trap: a proxy without one sets `length` with itself as the
-// receiver, which is issue 8559.
+// printed lines against node's.
 import { afterEach, describe, it } from "vitest";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
@@ -25,6 +24,16 @@ describe("#8690 elements defined on a proxy", { timeout: 300_000 }, () => {
 print(Array.from.call(C, [1, 2])[1]);
 print(Array.from.call(C, { length: 1, 0: 4 }, function (v) { return v + 1; })[0]);
 print(Array.of.call(C, 7, 8).length);
+`));
+
+  it("sets length on the target of a proxy without a set trap", () =>
+    printsAsNode(`
+var target;
+function T() { target = {}; return new Proxy(target, {}); }
+var made = Array.of.call(T, 7, 8);
+print(Object.keys(target).join() + " " + target.length + " " + target[0] + " " + target[1] + " " + (made === target));
+made = Array.from.call(T, [3]);
+print(target.length + " " + target[0] + " " + made.length + " " + made[0]);
 `));
 
   it("throws where the trap throws or answers false, and closes the iterator", () =>
