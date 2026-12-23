@@ -28,8 +28,10 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { keyValues } from "../objects/key-values.js";
 import {
   memberWrites,
+  nameKeyValues,
   objectCreateCallee,
   realmMemberFacts,
   type MemberWrite,
@@ -285,6 +287,22 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     visit(file);
   }
   return { bindings, stores, declarations, escaped, writes, createCallees };
+}
+
+/**
+ * (#8532) Whether a read by key in `sourceFile` (`a["val" + "ues"]`, a pattern's computed key) may be of a member of
+ * `names`. What the names of its keys hold is taken from this file alone, and may be anything where the global object
+ * can be written under a name the file does not spell.
+ */
+export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
+  const { bindings, writes } = bindingFacts([sourceFile]);
+  const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
+  const nameValues = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
+  return writes.some((write) => {
+    if (!("computedKey" in write)) return false;
+    const values = keyValues(write.computedKey, nameValues);
+    return values === undefined || [...values].some((value) => typeof value === "string" && names.has(value));
+  });
 }
 
 /**

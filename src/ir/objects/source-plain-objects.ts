@@ -65,7 +65,11 @@ import {
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
-import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
+import {
+  isInertIntrinsicUse,
+  isObjectConstructor,
+  sourceLetsIntrinsicEscape,
+} from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
@@ -77,11 +81,11 @@ import {
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
-import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
@@ -106,7 +110,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
   const site = access.parent;
   return (
-    (ts.isCallExpression(site) && site.expression === access) ||
+    (ts.isCallExpression(site) && site.expression === access && !hasSpreadArgument(site)) ||
     (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 };
@@ -199,7 +203,7 @@ const iteratesValue = (node: ts.Node): boolean => {
 
 /** A call or a `new` whose argument list has a spread (`spread-arguments.ts`). */
 const spreadsArguments = (node: ts.Node): boolean =>
-  (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpread(node.arguments ?? []);
+  (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
 
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
@@ -445,9 +449,6 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
-  // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
-  const isObjectConstructor = (receiver: ts.Expression): boolean =>
-    ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
   const isFoldedTagName = foldedTagNameTest(globals);
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
@@ -550,7 +551,8 @@ export function programObjects(
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
-        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+        ITERATION_KINDS.some((kind) => kind === member) &&
+        !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&

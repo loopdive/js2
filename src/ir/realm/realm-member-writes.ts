@@ -236,7 +236,7 @@ interface StoredName {
  * Each set only grows and is bounded (`widen`, `union`'s cap), so a worklist settles: evaluating a name records it as
  * a reader of every name it looks up, and a name whose set changes queues exactly its readers again.
  */
-function nameKeyValues(
+export function nameKeyValues(
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   rebound: ReadonlySet<string>,
 ): (name: ts.Identifier) => KeyValues {

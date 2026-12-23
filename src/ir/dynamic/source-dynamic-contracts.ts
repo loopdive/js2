@@ -30,6 +30,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
+import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { ts } from "../../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
@@ -171,15 +172,17 @@ const mixesKinds = (type: ts.Type): boolean =>
   );
 
 /**
- * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any` or
- * (#8668) values of several kinds, the body can also run off its end, which returns `undefined`, or (#7354 H) a
- * returned value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not
- * parsed on this lane, so the result is typed from the body.
+ * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any`,
+ * (#8668) values of several kinds, or `never` of a function that only returns its own calls (`function f(n) { if (n > 2)
+ * throw n; return f(n + 1); }`), the body can also run off its end, which returns `undefined`, or (#7354 H) a returned
+ * value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this
+ * lane, so the result is typed from the body.
  */
 function uncheckedResult(checker: ts.TypeChecker, body: ts.Block, result: ts.Type, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
     (result === checker.getAnyType() ||
+      result === checker.getNeverType() ||
       mixesKinds(result) ||
       !functionBodyAlwaysTerminates(body) ||
       someReturnedValue(body, carries))
@@ -458,7 +461,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly closureCodeStrictness?: CodeStrictness;
     /**
      * (#7557) Where closures are function objects and a call through a value may reach a built-in
-     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller. Without one there is none.
      */
     readonly realmBuiltinCaller?: () => boolean;
     /** (#8071) The program holds the Promise family: module-init ends with the drain of the realm's job queue. */
@@ -592,8 +595,6 @@ export function programDynamicContracts(
         moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-          !fn.asteriskToken &&
-          !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
           fn.parameters.every(
             (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
           ),
@@ -781,7 +782,8 @@ export function programDynamicContracts(
           },
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () => builtinCaller,
+          realmBuiltinCaller: () =>
+            builtinCaller && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file)),
           realmJobs: () => builtinCaller && source.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -1134,7 +1136,8 @@ function landsInCarrier(
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
-  const parameter = callee.parameters[parent.arguments.indexOf(value)];
+  // Behind a literal spread the argument's place is not the parameter's.
+  const parameter = callee.parameters[countedArguments(parent.arguments)?.indexOf(value) ?? -1];
   return parameter !== undefined && sourceDynamicParameter(checker, policy, callee, parameter)?.kind === "dynamic";
 }
 
