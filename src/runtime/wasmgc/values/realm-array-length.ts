@@ -29,10 +29,8 @@ const test = (index: number, typeIdx: number): Instr[] => [
 function convert(d: RealmArrayOperands, l: Slots): Instr[] {
   const k = d.kernel;
   if (k.boxFamilySymbol === undefined) return [{ op: "unreachable" }];
-  // The deletion cursor is free until the subsequent shrink algorithm.
-  const status = l.cursor;
-  const lookup = (key: Instr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method, status);
-  const wellKnown = (id: number) => lookup([n(id), call(k.boxFamilySymbol!)]);
+  // The status of a read goes to the deletion cursor, which is free until the subsequent shrink algorithm.
+  const lookup = (key: Instr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method, l.cursor);
   const primitive = (): Instr[] => [
     get(l.answer),
     { op: "ref.is_null" },
@@ -67,28 +65,13 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
       ],
     },
   ];
-  // A realm that does not hold the root's own `toString` misses it there. Its text, "[object " and the tag, is no
-  // number whatever the tag is, so only the read of the tag is left to do. The root's `valueOf` answers the object
-  // itself, which goes on to `toString` as the miss does.
-  const rootToString: Instr[] = k.rootProperties.some(({ key }) => key === "toString")
+  // A `toString` missed at the root can be the root's own or an array's, which the realm holds only where the program
+  // names them, or one the program deleted. Nothing here tells which, so no answer is given.
+  const unheldToString: Instr[] = k.rootProperties.some(({ key }) => key === "toString")
     ? []
-    : [
-        get(status),
-        n(ROOT_MISS),
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: empty,
-          then: [
-            ...wellKnown(WELL_KNOWN_SYMBOL_IDS.toStringTag),
-            { op: "global.get", index: k.undefinedGlobal },
-            set(l.answer),
-            { op: "br", depth: 1 },
-          ],
-        },
-      ];
+    : [get(status), n(ROOT_MISS), { op: "i32.eq" }, { op: "if", blockType: empty, then: [{ op: "unreachable" }] }];
   return [
-    ...wellKnown(WELL_KNOWN_SYMBOL_IDS.toPrimitive),
+    ...lookup([n(WELL_KNOWN_SYMBOL_IDS.toPrimitive), call(k.boxFamilySymbol)]),
     get(l.method),
     { op: "ref.is_null" },
     ...buildClosureUndefinedTest(l.method, d.anyValueTypeIdx),
@@ -115,7 +98,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
           body: [
             ...attempt("valueOf"),
             ...attempt("toString"),
-            ...rootToString,
+            ...unheldToString,
             ...d.throwTypeError("Cannot convert object to primitive value"),
           ],
         },

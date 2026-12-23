@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { it } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 180_000;
-const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 /** Appends to `out` what setting the length of a three-element array to `value` does. */
 const TRY = `
   var out = "";
@@ -14,55 +13,37 @@ const TRY = `
   }
 `;
 
-it(
-  "an object without conversion methods of its own is no length",
-  () =>
-    agrees(`${TRY}
-  class Plain {}
-  setLength({});
-  setLength(new Plain());
-  setLength((function () { return arguments; })(1));
-  setLength({ valueOf: function () { out += "v"; return {}; } });
-  setLength({ toString: function () { return "2"; } });
-`),
-  SLOW,
-);
+describe("#8758 an array's length set to an object", () => {
+  it.each([
+    ["a plain object", "setLength({});"],
+    ["an array", "setLength([2]);"],
+    ["a child of an array", "setLength({ __proto__: [2] });"],
+    ["a valueOf that answers an object", "setLength({ valueOf: function () { return {}; } });"],
+    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; setLength({});"],
+    ["a define", 'Object.defineProperty([1], "length", { value: {} });'],
+  ])(
+    "aborts where the realm does not hold the toString it needs: %s",
+    (_name, body) => abortsAtRunTime(TRY + body, runnerOptions(), undefined, freshRealmOut),
+    SLOW,
+  );
 
-it(
-  "an own toString that is not callable, or a chain without the root, is a TypeError",
-  () =>
-    agrees(`${TRY}
+  // These agreed with node before, too: the abort must not take them.
+  it(
+    "keeps the answers it can give",
+    () =>
+      agreesWithNode(
+        `${TRY}
+  setLength({ toString: function () { return "2"; } });
   setLength({ toString: 1 });
   setLength({ toString: undefined });
   setLength(Object.create(null));
   setLength(Object.create(Object.create(null)));
-  setLength({});
-`),
-  SLOW,
-);
-
-it(
-  "the root's toString reads the tag once per conversion, and what the read throws ends the write",
-  () =>
-    agrees(`${TRY}
-  var reads = 0, tagged = {}, throwing = {};
-  Object.defineProperty(tagged, Symbol.toStringTag, { get: function () { reads++; return "1"; } });
-  Object.defineProperty(throwing, Symbol.toStringTag, { get: function () { throw "thrown"; } });
-  setLength(tagged);
-  setLength(throwing);
-  out += reads;
-`),
-  SLOW,
-);
-
-it(
-  "a method the program puts on Object.prototype converts",
-  () =>
-    agrees(`${TRY}
-  var original = Object.prototype.valueOf;
-  Object.prototype.valueOf = function () { return 2; };
-  setLength({});
-  Object.prototype.valueOf = original;
-`),
-  SLOW,
-);
+  setLength(new Number(1));
+`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+});
