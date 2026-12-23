@@ -4,7 +4,7 @@
 // against node's. `traced` prints every key read, so a missing, extra or misplaced read shows.
 import { afterEach, describe, it } from "vitest";
 import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
-import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { prints, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(yieldToRpc);
 
@@ -69,4 +69,18 @@ var run = async function () {
 };
 run().then(function () { print("end"); });
 `));
+
+  // Node 24 has no Iterator.concat: the lines are those of §27.1.3.2.1, `done` then `value` of each result, once.
+  it("concatenates an iterable whose iterator's results are proxies", () =>
+    prints(
+      `${TRACED}
+var n = 0;
+var iterable = {};
+iterable[Symbol.iterator] = function () {
+  return { next: function () { return traced("result", { value: n, done: n++ > 1 }); } };
+};
+for (var v of Iterator.concat(iterable, [5])) print(v);
+`,
+      ["result done", "result value", "0", "result done", "result value", "1", "result done", "5"],
+    ));
 });
