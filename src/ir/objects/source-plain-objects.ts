@@ -60,6 +60,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
   isHeritageConstructor,
+  objectPrototypeConversion,
   isNativeStringStatic,
   realmConstructorId,
   VALUE_CONSTRUCTORS,
@@ -92,6 +93,7 @@ import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
+import { exactKey, keyValues } from "./key-values.js";
 import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
@@ -343,6 +345,21 @@ function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
 }
 
 /**
+ * (#8784) `delete o.toString` and the root's other conversion methods. `o` can be the root, reached through a chain
+ * (`Object.getPrototypeOf({})`): only a root that holds the method can lose it.
+ */
+function deletesRootConversion(node: ts.Node): boolean {
+  if (!ts.isDeleteExpression(node)) return false;
+  const target = skipOuterExpressions(node.expression);
+  const key = ts.isPropertyAccessExpression(target)
+    ? target.name.text
+    : ts.isElementAccessExpression(target)
+      ? exactKey(keyValues(target.argumentExpression))
+      : undefined;
+  return key !== undefined && objectPrototypeConversion(key) !== undefined;
+}
+
+/**
  * (#7557) Whether a node is the `toString` or the `call` of the object tag the front end folds
  * (`objectTagCallReceiver`). It names no member the program reads: the fold answers the tag.
  */
@@ -577,6 +594,7 @@ export function programObjects(
     if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
+    if (deletesRootConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
