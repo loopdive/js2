@@ -13,6 +13,7 @@ import {
   COMPARABLE_OBJECT,
   type LoweredInstr,
   type NeutralInstr,
+  NO_OBJECT,
   SMALL_INTEGER,
 } from "../model/neutral-instructions.js";
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
@@ -25,8 +26,8 @@ type FlatType = Exclude<TypeDef, { kind: "rec" }>;
 
 /** Abstract heap immediates of the reference casts and `ref.null` are not module type indices. */
 const ABSTRACT_HEAP_OPS = new Set(["ref.cast", "ref.cast_null", "ref.test", "ref.null"]);
-const ABSTRACT_HEAP_TYPES = new Set([-16, -17, -18, -19, -20, -21, -22, -23, -24, -25]);
-const UNDECLARED_OBJECTS: ReadonlySet<number> = new Set([ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER]);
+const ABSTRACT_HEAP_TYPES = new Set([-15, -16, -17, -18, -19, -20, -21, -22, -23, -24, -25]);
+const UNDECLARED_OBJECTS: ReadonlySet<number> = new Set([ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER, NO_OBJECT]);
 
 function fail(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);

@@ -2380,6 +2380,46 @@
       "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/classes/class-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend questions and emit helpers of a class's record (#8385); moves with class-values.ts, which makes it."
+    },
+    {
+      "path": "src/ir/classes/private-elements.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of private methods and accessors and their references (#8385); moves with class-record.ts."
+    },
+    {
+      "path": "src/ir/classes/private-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of private fields (#8458); moves with class-record.ts."
+    },
+    {
+      "path": "src/ir/lowering/reference-forms.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend lowering of the expression forms of one reference (#8385), shared by object environments and private names; moves with object-environment.ts."
+    },
+    {
+      "path": "src/ir/objects/realm-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend emit helpers for a record the lowering keeps in the realm (#8356: a class's field keys, a derived constructor's `this`); moves with define-data-property.ts, whose define it calls."
+    },
+    {
       "path": "src/ir/objects/copy-data-properties.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2410,6 +2450,14 @@
       "destination": "ir-core",
       "owner": "8109",
       "nextBoundary": "Frontend emit helper for the iteration a dynamic for-of and array pattern run (GetIterator, steps, IteratorClose in a try); separate the realm contract binding from the pure IR calls when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/async/async-iteration.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8401",
+      "nextBoundary": "Frontend emit helper for the async iteration a coroutine's frame runs (`for await`, `yield*`); moves with dynamic-iteration.ts, whose iteration steps it answers."
     },
     {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
@@ -2506,6 +2554,22 @@
       "destination": "ir-core",
       "owner": "7838-prepared-classes",
       "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
+    },
+    {
+      "path": "src/ir/classes/class-initializer-units.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend calling convention of class initializer units (#8336): which unit is one, its contract and its entry parameters, with no import of the class value modules; moves with class-initializers.ts."
+    },
+    {
+      "path": "src/ir/classes/class-initializers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend class initializer units (#8336): AST in (a class's fields), IR builder out with class-values.ts's element define; moves with class-values.ts."
     },
     {
       "path": "src/ir/classes/derived-constructors.ts",
@@ -3284,6 +3348,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-for-of-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dynamic-async-iteration-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -13554,6 +13623,22 @@
       "nextBoundary": "AST-only test for an ambient (declare / .d.ts) declaration, shared by the unit inventory, the Prepared select refusals (#7500) and the restricted-global-lexical predicate (#7519); moves with the AST inventory to frontend/ts."
     },
     {
+      "path": "src/shared/var-scopes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only tests for the nodes that open a function's scope or a scope for `var` (#8760), shared by the codegen front end, the Annex B rules and the IR's scope analyses; moves with the AST inventory to frontend/ts."
+    },
+    {
+      "path": "src/shared/private-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only classifiers of the references to a class's private names (#8385); moves with class-syntax.ts."
+    },
+    {
       "path": "src/shared/class-syntax.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20102,6 +20187,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-builtin-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20143,11 +20233,6 @@
     },
     {
       "path": "src/ir/program/dynamic-function-operations.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
-      "path": "src/ir/program/dynamic-builtin-super.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20298,6 +20383,11 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-helpers.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20912,6 +21002,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-descriptor-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-ordinary-set.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-object-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21444,6 +21544,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-iterator-accessors.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/shared/contracts/reflect-methods.ts",
       "state": "clean",
       "layer": "foundation"
@@ -21507,6 +21612,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/iterator-members.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/ir/program/dynamic-promise.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21552,9 +21662,39 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-async-generator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generator-queue.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generators.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-iterator-record.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/private-element-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-promise-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-private-elements.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-promises.ts",
@@ -21613,6 +21753,16 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-collection-entries.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-set-algebra.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -61,6 +61,7 @@ import {
   realmConstructorOf,
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
+import { sharedObjectOperation } from "./dynamic-object-operations.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
@@ -186,11 +187,17 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 /**
  * What an access does with its key: a read, with (#8005) its [[Get]] Receiver where it is not the object read
  * (Reflect.get's third argument); a write of `value`, its OrdinarySet failure ignored (sloppy PutValue), a TypeError
- * (strict PutValue) or (#8005) the answer (Reflect.set); or a delete, a `false` answer a TypeError in strict code.
+ * (strict PutValue) or (#8005) the answer (Reflect.set), with (#8559) its Receiver where it may not be the object
+ * written; or a delete, a `false` answer a TypeError in strict code.
  */
 type AccessMode =
   | { readonly kind: "read"; readonly receiver?: IrValueId }
-  | { readonly kind: "write"; readonly value: IrValueId; readonly failure: "ignore" | "throw" | "answer" }
+  | {
+      readonly kind: "write";
+      readonly value: IrValueId;
+      readonly failure: "ignore" | "throw" | "answer";
+      readonly receiver?: IrValueId;
+    }
   | { readonly kind: "delete"; readonly strict: boolean };
 /** The access an instruction makes: the instruction (its run-time abort and chain are its), the once-evaluated receiver and key, and its mode. */
 export interface MemberSite {
@@ -513,17 +520,19 @@ export function computedMemberAccess(b: MemberAccessBuilders, site: MemberSite, 
  */
 function putValue(
   b: MemberAccessBuilders,
-  { instr, recv, mode: { value, failure } }: SiteOf<"write">,
+  { instr, recv, mode: { value, failure, receiver } }: SiteOf<"write">,
   key: IrValueId,
   error: AccessError,
   result: IrValueId,
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
   const ordinary: Arm = (r) => [realmCall("js.object.set", [recv, key, value, recv], r)];
-  const set: Arm = (r) =>
-    b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
+  const set: Arm = (r) => {
+    if (receiver !== undefined) return [sharedObjectOperation("set", [recv, key, value, receiver], r)];
+    return b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
       ? b.typedArrayWrite(instr, [recv, key, value], ordinary, r)
       : ordinary(r);
+  };
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);
   const ok = b.fresh();

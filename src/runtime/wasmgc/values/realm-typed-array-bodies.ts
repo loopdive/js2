@@ -301,8 +301,7 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
     locals: access.locals,
     body: [
       ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, ({ size, decode }) => [
-        ...readBits(d, view, start, size, LITTLE_ENDIAN),
-        ...decode,
+        ...decode(readBits(d, view, start, size, LITTLE_ENDIAN)),
       ]),
       { op: "call", funcIdx: d.boxNumber },
     ],

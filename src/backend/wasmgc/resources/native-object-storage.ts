@@ -4,6 +4,7 @@ import type {
   NativeDeclaredSignature,
   NativeResourceRecipe,
 } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
+import { firstSlot } from "./native-slot-carriers.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import {
   buildOrdinaryObjectCreateDefinition,
@@ -173,7 +174,11 @@ export function fillNativeObjectStorageResources(
     propMapTypeIdx: d.layouts.propMap.typeIndex,
     propEntryTypeIdx: d.layouts.propEntry.typeIndex,
   };
-  const create = { ...types, initialCapacity: NATIVE_OBJECT_INITIAL_CAPACITY };
+  const create = {
+    ...types,
+    initialCapacity: NATIVE_OBJECT_INITIAL_CAPACITY,
+    fieldCount: firstSlot(d.layouts.object),
+  };
   tx.fillFunction(pack.createDefault, buildOrdinaryObjectCreateDefinition(create, "default"));
   tx.fillFunction(pack.createNull, buildOrdinaryObjectCreateDefinition(create, "null"));
   tx.fillFunction(pack.createWithPrototype, buildOrdinaryObjectCreateDefinition(create, "argument"));

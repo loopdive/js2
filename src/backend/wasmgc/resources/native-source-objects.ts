@@ -138,6 +138,7 @@ import {
   readBuiltinRealmGlobal,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
+  heldPrototype,
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
   nativeBuiltinFunctionSingletonBindings,
@@ -169,7 +170,6 @@ import {
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
-  nativeArrayPrototypeGlobal,
   nativePartialOwnKeyReceivers,
   nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
@@ -188,6 +188,7 @@ import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./n
 import { DATE_ROWS } from "./native-realm-dates.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
+import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -406,7 +407,7 @@ function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "fie
     if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
     return buildArrayTail(operands, arrays.indexKey.handle, {
       kind,
-      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
+      arrayPrototype: heldPrototype(operands.objects, "%Array.prototype%"),
       objectPrototype: operands.objectPrototype,
       defineData: operands.defineDataBody,
     });
@@ -607,9 +608,7 @@ const ROWS = {
         !regexp ||
         !stringPrototype ||
         !regexpPrototype ||
-        !ids.has(slice) ||
-        !ids.has(REGEXP_TEST_ID) ||
-        !ids.has(REGEXP_EXEC_ID)
+        [slice, REGEXP_TEST_ID, REGEXP_EXEC_ID].some((id) => !ids.has(id))
       )
         return { locals: [], body: [{ op: "i32.const", value: -1 }] };
       const key = literalKey(tx, deps);
@@ -692,6 +691,7 @@ const ROWS = {
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...PRIVATE_ELEMENT_ROWS,
   ...BIGINT_OPERATOR_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
@@ -1225,7 +1225,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
     body: (dependencies, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const prototype = (kind: string) => d.objects.find(({ id }) => id === `%${kind}.prototype%`)!.global;
+      const prototype = (kind: string) => heldPrototype(d.objects, `%${kind}.prototype%`);
       const held = wrapperKinds(dependencies, tx);
       return buildWrapperCreateDefinition({
         ...held,
