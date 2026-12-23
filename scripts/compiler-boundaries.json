@@ -413,6 +413,7 @@
         "src/backend/wasmgc/resources/native-prototype-layouts.ts",
         "src/backend/wasmgc/resources/native-prototype-seeder-bindings.ts",
         "src/backend/wasmgc/resources/native-object-get.ts",
+        "src/backend/wasmgc/resources/native-source-function-rows.ts",
         "src/backend/wasmgc/resources/native-source-objects.ts",
         "src/backend/wasmgc/program/native-primitive-boundary-abi.ts",
         "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
@@ -491,6 +492,7 @@
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+        "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
@@ -16462,6 +16464,382 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/stdlib/temporal/abstract-ops.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/ascii.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/calendar-date.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/calendar-fields.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/calendar-id.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/create.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-balance.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-format.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-parse.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-relative.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration-round.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/duration.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/epoch.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/instant.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/intrinsics.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-annotations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-calendar.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-date-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-format.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-parse.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/iso-time-parse.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/legacy-date.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/lists.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/mathematical.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/now.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/options.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/plain-date.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/plain-date-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/plain-month-day.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/plain-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/plain-year-month.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/relative-to.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/rounding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/slots.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/text-cursor.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/time-duration.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/time-record.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/time-zone.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/to-partial-date.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/to-temporal-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/to-temporal-zoned-date-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/units.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/zoned-arithmetic.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/zoned-date-time.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
+      "path": "src/stdlib/temporal/zoned-format.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Temporal library source (#8375), compiled into programs and imported by no compiler module. It imports nothing outside its directory and moves as a whole."
+    },
+    {
       "path": "src/standalone-intl-datetimeformat.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17032,6 +17410,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -18760,6 +19143,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-object-get.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-source-function-rows.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },

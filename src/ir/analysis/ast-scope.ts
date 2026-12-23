@@ -637,20 +637,37 @@ const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySe
 
 /**
  * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, or a synchronous generator method (#8314).
+ * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor or
+ * ordinary method.
  */
 export type ArgumentsFrameOwner =
   | ts.FunctionDeclaration
   | ts.FunctionExpression
   | ts.MethodDeclaration
-  | ts.AccessorDeclaration;
+  | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
   return (
     ts.isFunctionDeclaration(fn) ||
     ts.isFunctionExpression(fn) ||
     (ts.isMethodDeclaration(fn) && generatorArgumentsMethod(fn)) ||
+    hasClassArgumentsFrame(fn) ||
     ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
+  );
+}
+
+/**
+ * (#8229) A class constructor or ordinary method, whose entry takes its arguments as a function expression's does.
+ * Class code is strict: no index aliases a parameter.
+ */
+export function hasClassArgumentsFrame(fn: ts.Node): boolean {
+  if (ts.isConstructorDeclaration(fn)) return true;
+  return (
+    ts.isMethodDeclaration(fn) &&
+    ts.isClassLike(fn.parent) &&
+    !fn.asteriskToken &&
+    !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );
 }
 
@@ -667,10 +684,14 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
   return ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
 }
 
-/** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
+/**
+ * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
+ * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
+    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
     !fn.body ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -728,8 +749,9 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return forEachChild(node, (child) => visit(child, nested));
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
-  argumentObjectShapes.set(fn, names);
-  return names;
+  const mapped = names && ts.isConstructorDeclaration(fn) ? new Set<string>() : names;
+  argumentObjectShapes.set(fn, mapped);
+  return mapped;
 }
 
 /** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */
@@ -805,12 +827,16 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   };
   forEachChild(fn, visit);
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
-  // parameter. A nested declaration is lifted as a closure that builds no arguments frame, so no indexed read in it
-  // is served. Its literal reads stay "indexed" as before #7717 (a caller's over-arity call is planned, the read
-  // aborts its body); a computed read keeps the "other" it had before, the caller-side refusal and abort reason.
-  // Either symmetric rule would change existing Prepared output for a shape this issue does not serve.
+  // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
+  // is lifted as a closure that builds no arguments frame, so no indexed read in it is served. Its literal reads stay
+  // "indexed" as before #7717 (a caller's over-arity call is planned, the read aborts its body); a computed read keeps
+  // the "other" it had before, the caller-side refusal and abort reason. Either symmetric rule would change existing
+  // Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
-  if ((computedReads && (mutates || isNestedDeclaration(fn))) || (!ts.isFunctionDeclaration(fn) && mutates))
+  if (
+    (computedReads && (mutates || isNestedDeclaration(fn))) ||
+    (!(ts.isFunctionDeclaration(fn) || hasClassArgumentsFrame(fn)) && mutates)
+  )
     use = "other";
   if (generatorArgumentsMethod(fn) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";

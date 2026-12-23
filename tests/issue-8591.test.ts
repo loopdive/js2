@@ -179,14 +179,15 @@ for (const [place, source] of Object.entries(SHADOWING))
     SLOW,
   );
 it(
-  "binds a for-of head that shadows another name for the body, and refuses an iterable that reads the name",
+  "binds a for-of head that shadows another name for the body, and throws where the iterable reads the name",
   async () => {
     await answers(
       `function f(x) { for (using x of [null]) { return String(h()); function h() { return x; } } } var out = f(5);`,
       "null",
     );
-    expect(await refusal(`function f(x) { for (using x of x) return "no"; } f([null]);`, runnerOptions())).toContain(
-      "an iterable that reads the head name",
+    await answers(
+      `function f(x) { for (using x of x) return "no"; } var out = ""; try { f([null]); } catch (e) { out = e.name; }`,
+      "ReferenceError",
     );
   },
   SLOW,

@@ -537,7 +537,6 @@ export function programObjects(
     if (disposes(node)) {
       realmFamilies.add("symbol");
       functions = true;
-      namesSymbol = true;
     }
     iteratesString ||= iteratesStringAt(node, lane.stringTyped);
     const presenceKeys = valueOfPresenceTest(node);
