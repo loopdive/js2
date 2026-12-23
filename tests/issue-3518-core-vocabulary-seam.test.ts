@@ -168,9 +168,10 @@ describe("#3518 canonical core vocabulary seam", () => {
       expect(intrinsics.INTRINSIC_DEFINITIONS[id].id).toBe(id);
       expect(intrinsics.INTRINSIC_DEFINITIONS[id].signature.version).toBe(vocabulary.INTRINSIC_SIGNATURE_VERSION);
     }
-    for (const invalid of ["math.random", "math.reduce-trig", "host.math.pow", ""])
-      expect(intrinsics.isIntrinsicId(invalid)).toBe(false);
-    expect(intrinsics.PURE_MATH_RUNTIME_FEATURES).toContain("math.reduce-trig");
+    for (const invalid of ["math.random", "host.math.pow", ""]) expect(intrinsics.isIntrinsicId(invalid)).toBe(false);
+    expect(intrinsics.PURE_MATH_RUNTIME_FEATURES).toEqual(
+      expect.arrayContaining([...vocabulary.PURE_MATH_INTRINSIC_IDS]),
+    );
   });
 
   it("retains the verbatim Math certification quote and canonical math.pow tuple evidence", () => {
@@ -341,7 +342,7 @@ describe("#3518 canonical core vocabulary seam", () => {
       ["numberId = 'js.boolean.box';", 2322],
       ["booleanId = 'js.number.box';", 2322],
       ["externId = 'math.abs';", 2322],
-      ["intrinsicId = 'math.reduce-trig';", 2322],
+      ["intrinsicId = 'math.random';", 2322],
       ["feature = 'native.scheduler.enqueue';", 2820],
       ["encoding = 'utf16';", 2820],
       ["concatMode = 'mutable';", 2820],

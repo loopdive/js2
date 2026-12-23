@@ -2090,16 +2090,19 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
   });
 }
 
+/** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
+export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
+  const mapped = values.map((value) => map(value));
+  return mapped.every((value, index) => value === values[index]) ? values : mapped;
+}
+
 /**
  * Rebuild `instr` with each nested buffer replaced by `mapBuffer(buffer)` — the
  * write-side companion to `forEachNestedBuffer`, used by the hygiene passes
  * (#1925) to fold / DCE *inside* control-flow buffers. Buffers are passed in the
  * same evaluation order `forEachNestedBuffer` yields them.
  *
- * Reference-equality preserving: when `mapBuffer` returns each buffer unchanged
- * (same array reference), the original `instr` is returned as-is, so callers can
- * detect "no change" by `===` and keep their fixpoint contract. A non-buffer
- * instr is always returned unchanged.
+ * As {@link mapArray}, it returns `instr` itself when every buffer comes back unchanged.
  */
 export function mapNestedBuffers(
   instr: IrInstr,
@@ -2107,10 +2110,7 @@ export function mapNestedBuffers(
 ): IrInstr {
   return mapFields<BufferValue | undefined>(instr, bufferFields(instr.kind), (field, name) => {
     if (field === undefined) return field;
-    if (isBufferList(name, field)) {
-      const buffers = field.map((buffer) => mapBuffer(buffer));
-      return buffers.every((buffer, index) => buffer === field[index]) ? field : buffers;
-    }
+    if (isBufferList(name, field)) return mapArray(field, mapBuffer);
     if (!("body" in field)) return mapBuffer(field);
     const body = mapBuffer(field.body);
     return body === field.body ? field : { ...field, body };
