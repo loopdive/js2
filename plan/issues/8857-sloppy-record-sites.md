@@ -39,14 +39,16 @@ lost at its first method call.
 | `compact-record-sites.ts` | the prologue check folds into `savedReceiver`. In a module with site caches any constructor of at most `RECORD_WIDTH` fixed fields qualifies, also with fewer than three, and one that is no module variable |
 | `record-shadowing.ts` | new: an assignment that shadows an inherited data property appends to the record (`node.left = x` with `Node.prototype.left = null`) instead of leaving it |
 | `compact-records.ts` | a grouped copy (`this.a = this.b`) leaves a record as it is |
+| `src/ir/program/dynamic-member-access.ts` | a named read of a value that is an object or a function (`this` of sloppy code) is one Get. It was the same Get twice, behind a test of the kind |
 
 Why a hit is right: a shape fixes the own keys, and a deletion, an accessor, an attribute change and a freeze all turn the
 record into an ordinary object, which has the empty shape (never cached). A cell keeps its identity while the property is
 live; deletion and conversion to an accessor clear its value, so only a null value needs a look at the flags. An intermediate prototype can only
 start to shadow the key through an insertion or another parent, and both are compared.
 
-The site caches and the wider choice of constructors apply to modules without receiver layouts (`recordsOnly`, fewer than
-128 distinct written names). With both, Acorn's self-parse was 12 % slower (46.7 → 52 to 54 ms), so it keeps its bytes.
+All of this applies to modules without receiver layouts (`recordsOnly`, fewer than 128 distinct written names). With site
+caches and receiver layouts together, Acorn's self-parse was 12 % slower (46.7 → 52 to 54 ms). Records without site caches
+are slower too (below), so a module with receiver layouts keeps the two-step prologue and ordinary objects.
 
 Acceptance: every row of `tests/issue-8857-sloppy-record-sites.test.ts` agrees with node; programs without a constructor
 call keep their bytes; richards and deltablue read their fields without the generic Get.
@@ -56,26 +58,40 @@ change by a few lines.
 
 ## Result
 
-CPU time per run, node 22.24, V8 defaults, no wasm-opt, five interleaved rounds in separate processes, minimum, in ms, on a
-shared box (2026-12-23, base `1df5b010e9`: main and #8829). `a` is the recognition alone.
+CPU time per run, node 22.24, seven interleaved rounds in separate processes, minimum, in ms, on a shared box (2026-12-23).
+Base: `7bfc5bddbb`, which is main `abdaae065a` and #8829.
 
-| Bench | Base | a | This change | | Bytes |
-|---|--:|--:|--:|--:|--:|
-| richards | 3.30 | 4.36 | 2.54 | -23 % | 245,974 → 399,602 |
-| deltablue | 7.36 | 7.98 | 5.26 | -28 % | 298,599 → 512,243 |
-| splay | 8.78 | not repeated | 8.78 | none | 220,421 → 328,949 |
-| crypto | 265 | | 269 | none (noise) | 632,799 → 647,156 |
+| Bench | Base | This change | | Base, O4 | This change, O4 | | Bytes |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| richards | 3.31 | 2.16 | -35 % | 2.83 | 1.70 | -40 % | 244,585 → 365,547 |
+| deltablue | 7.64 | 4.77 | -38 % | 6.85 | 4.52 | -34 % | 295,196 → 466,004 |
+| splay | 16.5 | 13.7 | noisy | 14.7 | 12.6 | noisy | 219,832 → 310,880 |
+| crypto | 266 | 256 | none (noise) | 222 | 236 | none (noise) | 597,301 → 587,093 |
 
-- One run of richards missed about 243,000 times at its named sites while the records were still lost at the first method
-  call. Now 3,550 reads fill a cache again (`run` on four kinds of task) and 4,250 reach the generic Get. In deltablue
-  the reads left are `length`, `push`, `pop` and elements of arrays, about 37,000 per run.
-- Acorn: `tests/dogfood/acorn-prepared-standalone-corpus.mjs` 23 of 23 trees and 2 of 2 API cases, bytes equal to the base.
-- `scripts/prepared-byte-identity.mts`, rows 0 to 11: no difference.
-- The code of these programs grows by half to two thirds: each site holds its tests in place, and `if (typeof this is a function) read else read` doubles
-  many of them.
+Splay and crypto spread by 20 to 60 % between rounds. In a quieter run of the same comparison (six rounds, main
+`4457040f2b`) splay took 13.0 → 12.8 and with O4 13.9 → 13.2, crypto 239 → 237 and with O4 221 → 223.
+
+The parts, on main `4457040f2b`, six rounds: richards 3.32 → 2.55 with the records and caches → 2.09 with the single Get;
+deltablue 7.36 → 5.36 → 4.76.
+
+Records in a module with receiver layouts (128 or more written names). `-wide` is the bench with a function that writes 130
+more names; five to six rounds:
+
+| Bench | Base | Records without site caches | Ordinary objects |
+|---|--:|--:|--:|
+| richards-wide | 3.35 | 4.39 (+31 %) | bytes of the base |
+| deltablue-wide | 7.38 | 8.17 (+11 %) | bytes of the base |
+| crypto | 239 | 254 (+6 %) | bytes of the base |
+
+- Acorn: `tests/dogfood/acorn-prepared-standalone-corpus.mjs` 23 of 23 trees and 2 of 2 API cases. 3,344,125 → 3,344,031
+  bytes; with main's `dynamic-member-access.ts` the bytes are main's, so the single Get is the only difference. The
+  self-parse takes the same time (48.3 and 48.8 ms, five rounds).
+- `scripts/prepared-byte-identity.mts`, 405 of 805 rows against main: no difference. No program of that list reads a
+  property of `this`, so it shows only that other programs keep their bytes.
+- The code of these programs grows by 41 to 58 %: each site holds its tests in place.
 
 Not tested: `Object.setPrototypeOf` ends at the run-time abort on this path today, for both sides. The caches compare the
 prototype, which the rows with one shape and several prototypes cover.
 
-Next: arrays at named sites (`length`, 18,000 of deltablue's reads), one site for the doubled read, and writes at slots
-that no constructor names.
+Next: site caches in modules with receiver layouts, arrays at named sites (`length`, 18,000 of deltablue's reads), and
+writes at slots that no constructor names.
