@@ -25,8 +25,8 @@ typeof p[Symbol.dispose]; // "function" in node 24.24
 The Prepared path answers "undefined", on main and with #8751 (Session N found it in the review of f05724b472; run again
 on 2026-12-23). The realm does not hold the method, so the read must find the method or abort by name.
 
-#8751 lists the key as an exception (`NOWHERE_LISTED`), which is meant to keep such a read an abort. It does not take
-effect here. Session N's guess, not checked: the program does not mark `%IteratorPrototype%` as partly held.
+#8751 listed the key as an exception, and #8804 names it in `realm-unlisted-members.ts` instead. Either is meant to keep
+such a read an abort. It does not take effect here. Session N's guess, not checked: the program does not mark `%IteratorPrototype%` as partly held.
 
 ## Implementation Plan
 

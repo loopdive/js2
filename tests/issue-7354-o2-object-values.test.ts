@@ -205,6 +205,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       lazyIteratorNames: new Set(),
       mathOwnProperties: false,
       mutableObjectStatics: false,
+      setsPrototypeOf: false,
     };
     expect(objects("export const n = 1;")).toEqual(empty);
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
