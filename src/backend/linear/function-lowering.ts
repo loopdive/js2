@@ -128,8 +128,12 @@ class FunctionLowering implements FunctionLocals {
   #instruction(instr: NeutralInstr, stack: OperandStack): boolean {
     if (isObjectOperation(instr)) this.#objects.lower(instr, stack);
     else if (isNested(instr)) this.#nested(instr, stack);
-    else if (instr.op === "function.call") this.#callValue(instr.type, stack);
-    else return this.#plain(instr, stack);
+    else if (instr.op === "function.call")
+      this.#pushResults(this.#callValue("call_indirect", instr.type, stack).results, stack);
+    else if (instr.op === "function.tail_call") {
+      this.#callValue("return_call_indirect", instr.type, stack);
+      return false;
+    } else return this.#plain(instr, stack);
     return true;
   }
 
@@ -268,12 +272,12 @@ class FunctionLowering implements FunctionLocals {
   }
 
   /** The function's type is checked at the call, as the cast that produced the value has already done. */
-  #callValue(type: number, stack: OperandStack): void {
+  #callValue(op: "call_indirect" | "return_call_indirect", type: number, stack: OperandStack): FuncTypeDef {
     const signature = this.#module.types.signature(type);
     stack.pop();
     this.#popAll(stack, signature.params);
-    stack.emit([{ op: "call_indirect", typeIdx: this.#module.signature(signature), tableIdx: 0 }]);
-    this.#pushResults(signature.results, stack);
+    stack.emit([{ op, typeIdx: this.#module.signature(signature), tableIdx: 0 }]);
+    return signature;
   }
   /** Several results go through locals, because only the last of them has its producer directly before it. */
   #pushResults(results: readonly ValType[], stack: OperandStack): void {

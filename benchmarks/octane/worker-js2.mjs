@@ -71,10 +71,11 @@ if (!LANE_OPTIONS[args.lane]) {
   emitRow({ ...row, status: "skipped", reason: `unknown js2 lane ${args.lane}` });
 }
 
-const src = buildDriver(args.bench, { tamper: args.tamper });
+const typed = args.lane === "ir";
+const src = buildDriver(args.bench, { tamper: args.tamper, typed });
 const outDir = join(REPO_ROOT, ".tmp", "octane");
 mkdirSync(outDir, { recursive: true });
-const driverPath = join(outDir, `${args.bench}${args.tamper ? ".tampered" : ""}.module.js`);
+const driverPath = join(outDir, `${args.bench}${args.tamper ? ".tampered" : ""}.module.${typed ? "ts" : "js"}`);
 writeFileSync(driverPath, src);
 row.driver = driverPath;
 
@@ -84,7 +85,7 @@ const compile = args.lane === "ir" ? preparedCompile : legacyCompile;
 const t0 = now();
 try {
   result = await compile(src, {
-    fileName: "octane.js",
+    fileName: typed ? "octane.ts" : "octane.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
     validate: false,

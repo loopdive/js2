@@ -34,7 +34,7 @@ export interface ObjectModule {
   readonly functions: FunctionTable;
 }
 /** A function is called where calls are: in `function-lowering.ts`. */
-export type StoredObjectOperation = Exclude<ObjectOperation, { op: "function.call" }>;
+export type StoredObjectOperation = Exclude<ObjectOperation, { op: "function.call" | "function.tail_call" }>;
 export type CoreKind = "i32" | "i64" | "f32" | "f64";
 /** The locals of a function. Code that sets a scratch local reads it before anything else is lowered. */
 export interface FunctionLocals {

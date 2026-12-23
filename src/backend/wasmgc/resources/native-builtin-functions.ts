@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { DATE_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { absentSymbolIds } from "../../../runtime/contracts/absent-symbols.js";
 import { COLLECTION_SLOT } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -95,8 +95,6 @@ import {
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
-import { TYPED_ARRAY_PROTOTYPE_ID } from "../../../runtime/contracts/realm-buffer-family.js";
-import { WELL_KNOWN_SYMBOL_IDS as symbolIds } from "../../../runtime/contracts/well-known-symbols.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
@@ -396,16 +394,6 @@ const unmodelledIds = ({ requirements, partialOwnNames, partialOwnKeys }: Native
     ...partialOwnKeys,
   ]),
 ];
-/**
- * The well-known symbol a partially materialized prototype is known to lack: only after a storage miss may its
- * conversion (§23.2.3: no own @@toPrimitive) or (#8376) its tag (§21.4.4, §22.2.6: no own @@toStringTag) continue on the
- * live prototype chain.
- */
-const ABSENT_SYMBOLS: ReadonlyMap<string, number> = new Map([
-  [TYPED_ARRAY_PROTOTYPE_ID, symbolIds.toPrimitive],
-  [DATE_PROTOTYPE_ID, symbolIds.toStringTag],
-  [REGEXP_PROTOTYPE_ID, symbolIds.toStringTag],
-]);
 /**
  * The known initial shape of a held object the realm materializes partially (`partialObjectShapes`): the initial string
  * keys it does not store, and (#8138) whether it is `whole` (its row lists every own key and it stores each). (#8045) An
@@ -770,13 +758,12 @@ function operands(
     })),
     partialObjectShapes: requirementObjects.flatMap((row, index) => {
       const shape = partialShape(row);
-      const absentSymbolId = ABSENT_SYMBOLS.get(row.id);
       if (!shape) return [];
       return [
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          ...(absentSymbolId === undefined ? {} : { absentSymbolId }),
+          absentSymbolIds: absentSymbolIds(row.id),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

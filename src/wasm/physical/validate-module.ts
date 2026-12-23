@@ -215,6 +215,7 @@ function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: Lo
       if (instr.type !== undefined && !UNDECLARED_OBJECTS.has(instr.type)) physicalType(module, instr.type);
       break;
     case "function.call":
+    case "function.tail_call":
       declared(instr.type, "func");
   }
 }
@@ -239,7 +240,12 @@ export function assertPhysicalInstructions(
         (instr.op.startsWith("array.") && type.kind !== "array")
       )
         fail(`wrong resource kind for ${instr.op}`);
-      if (instr.op === "call_indirect" || instr.op === "call_ref" || instr.op === "return_call_ref")
+      if (
+        instr.op === "call_indirect" ||
+        instr.op === "return_call_indirect" ||
+        instr.op === "call_ref" ||
+        instr.op === "return_call_ref"
+      )
         physicalFunctionType(module, instr.typeIdx);
       if ("fieldIdx" in instr && type.kind === "struct") checkIndex(instr.fieldIdx, type.fields.length, "struct field");
     }

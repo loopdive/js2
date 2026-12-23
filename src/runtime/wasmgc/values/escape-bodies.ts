@@ -11,53 +11,24 @@
  * - `unescape`: at a `%`, `%uXXXX` (four hex digits, when the string has them) or `%XX` (two) decodes to the one code
  *   unit they spell; otherwise the `%` is copied. Hex digits match in either case.
  */
-import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { equals, i32Const, i32Local, ifEmpty, increment, localGet, localSet, shifted } from "./emit-idioms.js";
+import { hexDigitCodeUnit, hexDigitValue } from "./string-number-grammar.js";
 import {
-  counterLoopInstrs,
-  equals,
-  i32Const,
-  i32Local,
-  ifEmpty,
-  inRangeInstrs,
-  increment,
-  localGet,
-  localSet,
-  localSlotTable,
-  shifted,
-} from "./emit-idioms.js";
-import { NATIVE_STR_FIELD_LEN, flatStringField, nativeStringBoundsInstrs } from "./string-layouts.js";
-import {
-  C_LC_A,
-  C_LC_Z,
-  C_NINE,
-  C_UC_A,
-  C_UC_Z,
-  C_ZERO,
-  hexDigitCodeUnit,
-  hexDigitValue,
-} from "./string-number-grammar.js";
+  ALPHANUMERIC,
+  type CodeUnitSet,
+  inCodeUnitSet,
+  PERCENT,
+  stringScan,
+  type StringScanBindings,
+  type StringScanDefinition,
+} from "./string-scan.js";
 
-export interface EscapeBindings {
-  readonly nativeStrTypeIdx: number;
-  readonly nativeStrDataTypeIdx: number;
-  /** Instructions that read param 0 (a primitive string carried as `externref`) and leave a flat native string. */
-  readonly flatString: () => readonly NeutralInstr[];
-}
-
-export interface EscapeDefinition {
-  readonly locals: LocalDef[];
-  readonly body: NeutralInstr[];
-}
-
-const PERCENT = 0x25;
 const LC_U = 0x75;
 
-/** §B.2.1.1 step 4's unreserved set: `A-Z a-z 0-9 @ * _ + - . /`, as ranges and single code units. */
-const UNRESERVED: readonly (readonly [number, number] | number)[] = [
-  [C_UC_A, C_UC_Z],
-  [C_LC_A, C_LC_Z],
-  [C_ZERO, C_NINE],
+/** §B.2.1.1 step 4's unreserved set: `A-Z a-z 0-9 @ * _ + - . /`. */
+const UNRESERVED: CodeUnitSet = [
+  ...ALPHANUMERIC,
   0x40 /* @ */,
   0x2a /* * */,
   0x5f /* _ */,
@@ -67,80 +38,8 @@ const UNRESERVED: readonly (readonly [number, number] | number)[] = [
   0x2f /* / */,
 ];
 
-/** The code unit in local `c` is in the unreserved set, as an i32. */
-function isUnreserved(c: number): NeutralInstr[] {
-  const test = (member: (typeof UNRESERVED)[number]): NeutralInstr[] =>
-    typeof member === "number" ? equals(c, member) : inRangeInstrs([localGet(c)], member[0], member[1]);
-  return UNRESERVED.flatMap((member, index) => (index === 0 ? test(member) : [...test(member), { op: "i32.or" }]));
-}
-
-/**
- * The scan both bodies share over param 0's code units: its frame after the parameter (the flat input, its data and
- * end, the cursor, the current code unit, the output buffer and its fill, then the body's `extra` locals) and the
- * instruction makers over it.
- */
-function stringScan<E extends string>(
-  { nativeStrTypeIdx, nativeStrDataTypeIdx, flatString }: EscapeBindings,
-  extra: { readonly [P in E]: LocalDef },
-) {
-  const dataRef: ValType = { kind: "ref", typeIdx: nativeStrDataTypeIdx };
-  const { at, locals } = localSlotTable(1, {
-    flat: { name: "flat", type: { kind: "ref", typeIdx: nativeStrTypeIdx } },
-    data: { name: "data", type: dataRef },
-    end: i32Local("end"),
-    i: i32Local("i"),
-    c: i32Local("c"),
-    out: { name: "out", type: dataRef },
-    n: i32Local("n"),
-    ...extra,
-  });
-  /** `data[i + offset]`, pushed. */
-  const unitAt = (offset: number): NeutralInstr[] => [
-    localGet(at.data),
-    localGet(at.i),
-    ...(offset === 0 ? [] : [i32Const(offset), { op: "i32.add" } as NeutralInstr]),
-    { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
-  ];
-  return {
-    at,
-    locals,
-    unitAt,
-    /** `flat = flatten(param 0)`, its bounds, `out = new data[flat.len <capacity>]`, `n = 0`. */
-    prelude: (capacity: readonly NeutralInstr[]): NeutralInstr[] => [
-      ...flatString(),
-      localSet(at.flat),
-      ...nativeStringBoundsInstrs(nativeStrTypeIdx, at.flat, at.data, at.i, at.end),
-      ...flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
-      ...capacity,
-      { op: "sequence.new_default", type: nativeStrDataTypeIdx },
-      localSet(at.out),
-      i32Const(0),
-      localSet(at.n),
-    ],
-    /** `for (; i < end; i++) { c = data[i]; step }`. */
-    loop: (step: readonly NeutralInstr[]): NeutralInstr[] =>
-      counterLoopInstrs({ i: at.i, bound: [localGet(at.end)], body: [...unitAt(0), localSet(at.c), ...step] }),
-    /** `out[n++] = unit`. */
-    put: (unit: readonly NeutralInstr[]): NeutralInstr[] => [
-      localGet(at.out),
-      localGet(at.n),
-      ...unit,
-      { op: "sequence.set", type: nativeStrDataTypeIdx },
-      ...increment(at.n),
-    ],
-    /** The answer: `$NativeString(len = n, off = 0, data = out)` as `externref`. */
-    answer: (): NeutralInstr[] => [
-      localGet(at.n),
-      i32Const(0),
-      localGet(at.out),
-      { op: "record.new", type: nativeStrTypeIdx },
-      { op: "value.from_object" },
-    ],
-  };
-}
-
 /** `escape(string)`: `(externref) -> externref`, §B.2.1.1. */
-export function buildEscapeDefinition(bindings: EscapeBindings): EscapeDefinition {
+export function buildEscapeDefinition(bindings: StringScanBindings): StringScanDefinition {
   const scan = stringScan(bindings, {});
   const { c } = scan.at;
   /** The hex digit of `c`'s nibble `shift` bits up, as a code unit. */
@@ -153,7 +52,7 @@ export function buildEscapeDefinition(bindings: EscapeBindings): EscapeDefinitio
       // Every code unit may become the six of `%uWXYZ`.
       ...scan.prelude([i32Const(6), { op: "i32.mul" }]),
       ...scan.loop([
-        ...isUnreserved(c),
+        ...inCodeUnitSet(c, UNRESERVED),
         ifEmpty(scan.put([localGet(c)]), [
           localGet(c),
           i32Const(0x100),
@@ -167,7 +66,7 @@ export function buildEscapeDefinition(bindings: EscapeBindings): EscapeDefinitio
 }
 
 /** `unescape(string)`: `(externref) -> externref`, §B.2.1.2. */
-export function buildUnescapeDefinition(bindings: EscapeBindings): EscapeDefinition {
+export function buildUnescapeDefinition(bindings: StringScanBindings): StringScanDefinition {
   // Beyond the frame: the code unit being classified, up to four digit values, and whether `%uXXXX` decoded.
   const scan = stringScan(bindings, {
     ch: i32Local("ch"),

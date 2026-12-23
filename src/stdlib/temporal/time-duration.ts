@@ -126,8 +126,8 @@ export function inUnitsOfSecond(seconds: number, perSecond: number, rest: number
 }
 
 /**
- * `whole` + `rest` / `divisor` as the nearest Number, for `whole` below 2^53 and 0 ≤ `rest` < `divisor`. The quotient is
- * extended bit by bit to the 53 that a Number holds; what is left then decides the only rounding.
+ * `whole` + `rest` / `divisor` as the nearest Number, for `whole` below 2^53, 0 ≤ `rest` ≤ `divisor` and `divisor` > 0. The
+ * quotient is extended bit by bit to the 53 that a Number holds; what is left then decides the only rounding.
  */
 export function nearestQuotient(whole: number, rest: TimeDuration, divisor: TimeDuration): number {
   const negatedDivisor = negateTimeDuration(divisor);
