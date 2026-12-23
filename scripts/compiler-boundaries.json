@@ -13691,6 +13691,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/switch-completion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8284",
+      "nextBoundary": "Move the TypeScript switch completion proof with literal eval admission into the frontend."
+    },
+    {
       "path": "src/legacy/ir-bridge/extern-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
