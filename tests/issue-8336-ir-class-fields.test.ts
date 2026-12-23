@@ -45,7 +45,8 @@ var out = [c.x, String(c.y), c.z, c[3], c.f(), c.g.name, c.f.name, c.m(), Object
   return [c.x, c.y, C.z, n, a.join("."), own[2] + own.length];
 }
 class T { static { var t = []; for (var i = 0; i < 3; i++) t.push(i); T.sum = t[0] + t[1] + t[2]; T.missing = t[3]; } }
-var out = [make(), T.sum, T.missing, make()].join("|");`,
+function bare(p) { var s = 0; s += 2; p += 4; class Q { v = s; x = p; static y = s; } return [new Q().v, new Q().x, Q.y]; }
+var out = [make(), T.sum, T.missing, make(), bare(5)].join("|");`,
   ],
   [
     "a base constructor defines its fields before it binds a parameter; a derived one where super() returns",
