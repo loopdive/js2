@@ -365,29 +365,11 @@ describe("Test262 strict prepared entry", () => {
     expect(requiredPreparedEmission(result)).toBeUndefined();
   });
 
-  it.each(["hidden", Symbol("hidden")])(
-    "retires an observation when adding the non-enumerable binary key %s",
-    async (key) => {
-      const result = await compile("export function value(): number { return 1; }", options());
-      expect(requiredPreparedFinalArtifactObservation(result)).toBeDefined();
-      Object.defineProperty(result.binary, key, { value: 1, configurable: true });
-      expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-      expect(Reflect.deleteProperty(result.binary, key)).toBe(true);
-      expect(requiredPreparedEmission(result)).toBeUndefined();
-    },
-  );
-
-  it("does not evaluate a newly installed binary accessor while rejecting mutation", async () => {
+  it.each(["hidden", Symbol("hidden"), "length"])("lets nobody add the key %s to the observed bytes", async (key) => {
     const result = await compile("export function value(): number { return 1; }", options());
-    let reads = 0;
-    Object.defineProperty(result.binary, "length", {
-      get() {
-        reads++;
-        return 0;
-      },
-    });
-    expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
-    expect(reads).toBe(0);
+    expect(Reflect.defineProperty(result.binary, key, { value: 1, configurable: true })).toBe(false);
+    expect(Reflect.setPrototypeOf(result.binary, null)).toBe(false);
+    expect(requiredPreparedFinalArtifactObservation(result)).toBeDefined();
   });
 
   it("reanalyzes all incremental strict roots and never reuses a prior emission receipt", async () => {

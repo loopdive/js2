@@ -36,8 +36,9 @@ import {
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
 
-export function declareNativeStringNumberResources(anchor: NativeValueResourcePlan["anchor"]): NativeResourceRecipe {
-  const key = (role: string) => "physical:string-number:" + JSON.stringify(anchor) + ":" + role;
+const key = (role: string): string => "physical:string-number:" + role;
+
+export function declareNativeStringNumberResources(): NativeResourceRecipe {
   const declarations: NativeStringValueDeclaration[] = [
     {
       key: key("scanner"),
@@ -148,8 +149,7 @@ export function reserveNativeStringNumberResources(
   if (tx.state !== "reserving") fail("scanner reservation requires reserving phase");
   requireNativeStringFlattenReservations(tx, flattenPack);
   const stringPack = flattenPack.stringPack;
-  const key = (role: string) => "physical:string-number:" + JSON.stringify(nativeValuePlan.anchor) + ":" + role;
-  const records = executeNativeResourceRecipe(tx, declareNativeStringNumberResources(nativeValuePlan.anchor));
+  const records = executeNativeResourceRecipe(tx, declareNativeStringNumberResources());
   const toNumber = requireNativeDeclaredReservation(records, key("scanner"), "function");
   const powerArray = requireNativeDeclaredReservation(records, key("power-array"), "type");
   const powerGlobal = requireNativeDeclaredReservation(records, key("power-global"), "global");

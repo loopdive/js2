@@ -1,31 +1,58 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
-import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
+import { objectLiteralDataPropertyName, setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irRuntimeFuncRef } from "../callable-bindings.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { KEY_FUNCTION_NAME_HELPER, PROPERTY_KEY_HELPER } from "../program/dynamic-realm-calls.js";
+import {
+  KEY_FUNCTION_NAME_HELPER,
+  LITERAL_PROTOTYPE_HELPER,
+  PROPERTY_KEY_HELPER,
+} from "../program/dynamic-realm-calls.js";
 
 interface ElementKeyHost {
   readonly builder: IrFunctionBuilder;
   lowerDynamic(expression: ts.Expression): IrValueId;
 }
 
+/** The computed key's value, converted once (§13.2.5.4 ComputedPropertyName: ToPropertyKey). */
+export const emitPropertyKey = (cx: ElementKeyHost, computed: ts.Expression): IrValueId =>
+  cx.builder.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], irDynamic())!;
+
+/** The part of a function's name the property key `key` gives it (§10.2.9 SetFunctionName). */
+export const elementKeyFunctionName = (b: IrFunctionBuilder, key: IrValueId): IrValueId =>
+  b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], { kind: "string" })!;
+
 /** Convert the key before evaluating the member. Reuse that exact string or symbol for NamedEvaluation. */
 export function emitComputedElementKey(cx: ElementKeyHost, computed: ts.Expression, needsName: boolean) {
-  const b = cx.builder;
-  const key = b.emitCall(irRuntimeFuncRef(PROPERTY_KEY_HELPER), [cx.lowerDynamic(computed)], irDynamic())!;
+  const key = emitPropertyKey(cx, computed);
   return {
-    value: b.emitCoerceToExternref(key),
-    functionName: needsName
-      ? b.emitCall(irRuntimeFuncRef(KEY_FUNCTION_NAME_HELPER), [key], { kind: "string" })!
-      : undefined,
+    value: cx.builder.emitCoerceToExternref(key),
+    functionName: needsName ? elementKeyFunctionName(cx.builder, key) : undefined,
   };
 }
 
-/** Only a non-computed colon definition can request the prototype setter. */
+/**
+ * (#8462) Evaluate a literal's `__proto__: value` and set the [[Prototype]] of `object`, the literal's
+ * (`dynamic-literal-prototype.ts`). `false` for any other element, which defines a property.
+ */
+export function setLiteralPrototype(
+  property: ts.ObjectLiteralElementLike,
+  object: IrValueId,
+  cx: ElementKeyHost,
+): boolean {
+  if (!setsLiteralPrototype(property)) return false;
+  const value = cx.lowerDynamic(property.initializer);
+  cx.builder.emitCall(irRuntimeFuncRef(LITERAL_PROTOTYPE_HELPER), [value, object], irDynamic());
+  return true;
+}
+
+/**
+ * The key of a literal's property. A non-computed `__proto__: value` is no property (#8462): the Prepared lane has
+ * lowered it before it asks ({@link setLiteralPrototype}), the ordinary pipeline refuses it here.
+ */
 export function ordinaryElementKey(
   property: Exclude<ts.ObjectLiteralElementLike, ts.SpreadAssignment>,
   cx: ElementKeyHost,
@@ -37,10 +64,7 @@ export function ordinaryElementKey(
     const needsName = !ts.isPropertyAssignment(property) || isAnonymousFunctionDefinition(property.initializer);
     return emitComputedElementKey(cx, name.expression, needsName);
   }
-  if (
-    text === null ||
-    (text === "__proto__" && ts.isPropertyAssignment(property) && !(prepared && ts.isComputedPropertyName(name)))
-  ) {
+  if (text === null || (text === "__proto__" && ts.isPropertyAssignment(property) && !prepared)) {
     demoteToLegacy("body-shape-rejected", "ordinary descriptor key/prototype requires an explicit evaluated plan");
   }
   return { value: cx.builder.emitCoerceToExternref(cx.builder.emitStringConst(text)) };

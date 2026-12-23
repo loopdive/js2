@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { isNonReferenceName } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues } from "../objects/key-values.js";
 import type { IrClassMethodDescriptor } from "../nodes.js";
 import type { IrStructuralSelectorAccessorAbiEvidence } from "../selection-options.js";
@@ -231,7 +231,7 @@ function isPreparedNestedOrdinaryClassShape(
   let fieldCallCount = 0;
   for (const member of declaration.members) {
     if (hasDecorators(member)) return false;
-    const isStatic = hasModifier(member, ts.SyntaxKind.StaticKeyword);
+    const isStatic = isStaticElement(member);
     if (ts.isPropertyDeclaration(member)) {
       if (isStatic) return false;
       if (!ts.isIdentifier(member.name) && !ts.isPrivateIdentifier(member.name)) {
@@ -507,7 +507,7 @@ function jsConcreteReturnEvidence(
   descriptor: IrClassMethodDescriptor,
 ): "f64" | "string" | undefined {
   if ((member.flags & ts.NodeFlags.JavaScriptFile) === 0) return undefined;
-  const isStatic = ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false;
+  const isStatic = isStaticElement(member);
   if (!ts.isMethodDeclaration(member) || !isStatic) return undefined;
   const returnType = descriptor.returnType;
   if (returnType?.kind === "string") return "string";
@@ -517,46 +517,13 @@ function jsConcreteReturnEvidence(
   return returnType?.kind === "val" && returnType.val.kind === "f64" ? "f64" : undefined;
 }
 
-/** Each evaluation already creates fresh constructor and method objects. Their
- * trampolines carry no surrounding activation, so only allow methods whose
- * value references are confined to their own simple parameters and receiver. */
-export function selfContainedClass(node: ts.ClassExpression): boolean {
-  if (node.heritageClauses) return false;
-  return node.members.every((member) => {
-    if (!ts.isMethodDeclaration(member) || !member.body || ts.isComputedPropertyName(member.name)) return false;
-    const parameters = new Set<string>();
-    for (const param of member.parameters) {
-      if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken) return false;
-      parameters.add(param.name.text);
-    }
-    const needsEnvironment = (child: ts.Node): boolean =>
-      ts.isFunctionLike(child) ||
-      ts.isClassLike(child) ||
-      ts.isPrivateIdentifier(child) ||
-      child.kind === ts.SyntaxKind.SuperKeyword ||
-      (ts.isIdentifier(child) && !isNonReferenceName(child) && !parameters.has(child.text)) ||
-      (ts.forEachChild(child, needsEnvironment) ?? false);
-    return !needsEnvironment(member.body);
-  });
-}
+/** Whether the constructor and methods of a nested class that may have units of its own (`direct`) are such units. */
+export const liftClassMethods = (node: ts.ClassLikeDeclaration, direct: boolean, fieldCall: boolean): boolean =>
+  direct && (fieldCall || isBoundedPreparedNestedOrdinaryClass(node));
 
-/** The value path lifts closed methods even when a closure separates their class from its terminal owner. */
-export function liftClassMethods(
-  node: ts.ClassLikeDeclaration,
-  direct: boolean,
-  hasOwner: boolean,
-  functionObjects: boolean | undefined,
-  fieldCall: boolean,
-): boolean {
-  if (direct) return !!functionObjects || fieldCall || isBoundedPreparedNestedOrdinaryClass(node);
-  if (!functionObjects || !hasOwner || !ts.isClassExpression(node) || !selfContainedClass(node)) return false;
-  const owner = ts.findAncestor(node.parent, (n) => ts.isFunctionLike(n) || ts.isClassLike(n));
-  return !!owner && ts.isFunctionLike(owner);
-}
-
-export function promoteClassMember(member: ts.ClassElement, direct: boolean, liftMethods: boolean): boolean {
+export function promoteClassMember(member: ts.ClassElement, liftAccessors: boolean, liftMethods: boolean): boolean {
   return (
-    (direct && (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member))) ||
+    (liftAccessors && (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member))) ||
     (liftMethods && (ts.isConstructorDeclaration(member) || ts.isMethodDeclaration(member)))
   );
 }

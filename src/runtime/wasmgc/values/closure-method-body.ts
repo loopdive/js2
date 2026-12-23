@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { orProxyTest } from "./proxy-realm-bodies.js";
 import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
@@ -22,8 +23,6 @@ import {
 } from "./builtin-caller-bodies.js";
 
 export interface NativeClosureMethodEntry extends ClosureInvocationArityEntry {
-  /** Exact selected allocation carrier, including capture or builtin metadata identity. */
-  readonly allocationTypeIdx: number;
   readonly params: readonly ValType[];
   readonly arguments: ClosureArgumentConversion;
   readonly result: ClosureResultConversion;
@@ -47,16 +46,20 @@ export interface ClosureInvocationFailure {
    * (#7354 P1) The closure root, where the realm holds built-in methods as function objects. Every source closure has
    * its dispatch arm, so a closure-root callee that reaches the failure is a built-in, which the dispatcher cannot run:
    * the run-time abort, never the TypeError a value that is not callable gets. (#7354 O2) Likewise where the realm
-   * calls accessor halves: there the arms are the dispatchable source closures, and any other closure aborts.
+   * calls accessor halves: there the arms are the signatures of the dispatchable source closures, and a closure of any
+   * other signature aborts. (#8511) `abort` is that abort's function, whose name says so in the trap's innermost frame.
    */
-  readonly builtinRootTypeIdx?: number;
+  readonly builtins?: { readonly rootTypeIdx: number; readonly abort: FuncHandle };
   /** (#7557) Where module-init installs the realm's built-in caller: a built-in callee is the caller's call. */
   readonly builtinCaller?: BuiltinCallerArm;
+  /** (#8602) The realm's proxy carrier, where it holds proxies: a proxy callee too is the caller's call. */
+  readonly proxyTypeIdx?: number;
 }
 
 /**
  * The dispatch's last arm, for the callee in the externref local `callee`: a built-in (a closure-root callee) is the
- * run-time abort, or (#7557) at a `site`, the installed built-in caller's call; any other value is the TypeError.
+ * run-time abort, or (#7557) at a `site`, the installed built-in caller's call, as (#8602) a proxy is; any other value
+ * is the TypeError.
  */
 export function buildClosureInvocationFailure(
   failure: ClosureInvocationFailure,
@@ -70,12 +73,17 @@ export function buildClosureInvocationFailure(
     { op: "call", funcIdx: failure.newTypeError },
     { op: "throw", tagIdx: failure.exceptionTag },
   ];
-  if (failure.builtinRootTypeIdx === undefined) return typeError;
-  const root = buildClosureRootTest(callee, failure.builtinRootTypeIdx);
+  if (failure.builtins === undefined) return typeError;
+  const root = buildClosureRootTest(callee, failure.builtins.rootTypeIdx);
+  const abort: NeutralInstr[] = [{ op: "call", funcIdx: failure.builtins.abort }, { op: "unreachable" }];
   if (!failure.builtinCaller || !site)
-    return [...root, { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }, ...typeError];
-  const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, [{ op: "unreachable" }]);
-  return [...root, { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError }];
+    return [...root, { op: "if", blockType: { kind: "empty" }, then: abort }, ...typeError];
+  const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, abort);
+  return [
+    ...root,
+    ...orProxyTest(callee, failure.proxyTypeIdx),
+    { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError },
+  ];
 }
 
 /**
@@ -142,18 +150,18 @@ function forgetConstruct(state: ClosureInvocationState): NeutralInstr[] {
       ];
 }
 
+/**
+ * (#8646) The function reference in `funcLocal`, null for a callee that is no closure, has the lifted type of the entry's
+ * signature. That type is the whole test: what a closure captures, and in which struct, does not matter to its call.
+ */
 export function buildNativeClosureMethodMatch(
   entry: NativeClosureMethodEntry,
-  anyLocal: number,
   funcLocal: number,
   argumentLocals: readonly number[],
 ): NeutralInstr[] {
   return [
-    { op: "local.get", index: anyLocal },
-    { op: "object.is", type: entry.allocationTypeIdx },
     { op: "local.get", index: funcLocal },
     { op: "object.is", type: entry.funcTypeIdx },
-    { op: "i32.and" },
     ...entry.params.flatMap((type, index): NeutralInstr[] =>
       type.kind !== "ref"
         ? []
@@ -216,7 +224,7 @@ export function buildNativeClosureMethodDefinition(
     );
     call.push(...buildClosureResultBody(entry.result));
     dispatch = [
-      ...buildNativeClosureMethodMatch(entry, anyLocal, funcLocal, argumentLocals),
+      ...buildNativeClosureMethodMatch(entry, funcLocal, argumentLocals),
       { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: dispatch },
     ];
   }

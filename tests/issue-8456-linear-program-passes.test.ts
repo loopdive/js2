@@ -102,3 +102,35 @@ describe("#8456 a global starts from an earlier one", () => {
     }
   });
 });
+
+describe("#8731 a chain of tail calls has one frame on both backends", () => {
+  const DEPTH = 100000;
+  it.each(BACKENDS)("through a function, function values, a method and a prototype: %s", async (backend) => {
+    const source = `
+function self(n) { "use strict"; return n === 0 ? 1 : self(n - 1); }
+var even = function (n) { "use strict"; return n === 0 ? 2 : odd(n - 1, "extra"); };
+var odd = function (n) { "use strict"; return n === 0 ? 3 : even(n - 1); };
+class Walk { constructor() { this.end = 4; } go(n) { if (n === 0) return this.end; return this.go(n - 1); } }
+function A() {} A.prototype.go = function (n, f) { "use strict"; if (n === 0) return 5; return f(n - 1, this); };
+var back = function (n, a) { "use strict"; return a.go(n, back); };
+if (self(${DEPTH}) !== 1 || even(${DEPTH}) !== 2 || even(${DEPTH + 1}) !== 3) throw 1;
+if (new Walk().go(${DEPTH}) !== 4 || new A().go(${DEPTH}, back) !== 5) throw 2;`;
+    const result = await compile(source, { ...runnerOptions(), ...laneOptions(backend) }, undefined, "refuse");
+    expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+    expect(() => instantiate(result.binary).__module_init!()).not.toThrow();
+  });
+});
+
+describe("#8718 the table of the global object's keys", () => {
+  it.each(BACKENDS)("answers for a key of every kind: %s", async (backend) => {
+    const source = `
+var alpha = 1; function beta() {} later = 3; var names = "";
+for (var k in this) names += k + ",";
+if (names.indexOf("alpha,") < 0 || names.indexOf("beta,") < 0 || names.indexOf("later,") < 0) throw 1;
+if (names.indexOf("parseInt") >= 0 || !("parseInt" in this) || "gamma" in this) throw 2;
+if (!this.hasOwnProperty("beta") || !this.propertyIsEnumerable("alpha")) throw 3;`;
+    const result = await compile(source, { ...runnerOptions(), ...laneOptions(backend) }, undefined, "refuse");
+    expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+    expect(() => instantiate(result.binary).__module_init!()).not.toThrow();
+  });
+});

@@ -279,8 +279,8 @@ export class NeutralEmitter implements BackendEmitter {
     out.push({ op: "select" });
   }
 
-  emitReturn(out: LoweredInstr[]): void {
-    out.push({ op: "return" });
+  emitReturn(out: LoweredInstr[], properTail?: true): void {
+    out.push(properTail ? { op: "return", properTail } : { op: "return" });
   }
 
   emitUnreachable(out: LoweredInstr[]): void {
@@ -306,7 +306,7 @@ export class NeutralEmitter implements BackendEmitter {
   }
 
   emitLoop(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "loop", blockType, body });
+    out.push({ op: "loop", blockType, body, ofProgram: true });
   }
 
   // ---- (a6) union/boxing family (#2953) ----

@@ -2,7 +2,12 @@
 import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
-import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import {
+  BRAND_NUMBER_BITS,
+  REALM_BRAND,
+  isNumberedBrand,
+  type RealmBrand,
+} from "../../../shared/contracts/realm-brands.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
 /**
@@ -16,6 +21,8 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   enumerable: 2,
   configurable: 4,
   accessor: 8,
+  /** (#8162) An exported binding of a module namespace object (`module-namespace-bodies.ts`). */
+  moduleBinding: 16,
   tombstone: 128,
   nonExtensible: 1,
   sealed: 2,
@@ -68,7 +75,23 @@ export function objectFlags(objectTypeIdx: number, object: readonly NeutralInstr
     { op: "record.get", type: objectTypeIdx, field: OBJECT_FIELD.flags },
   ];
 }
-/** (#7354 G1, A1) `bit` (a realm brand) set in the flags of the object whose externref `object` pushes. */
+/** (#8634) Whether (an i32, not 0) an object whose flags word `flags` pushes has the realm brand `brand`. */
+export function testBrand(flags: readonly NeutralInstr[], brand: RealmBrand): NeutralInstr[] {
+  return isNumberedBrand(brand)
+    ? [...brandNumber(flags), { op: "i32.const", value: brand }, { op: "i32.eq" }]
+    : [...flags, { op: "i32.const", value: brand }, { op: "i32.and" }];
+}
+/** (#8634) The number of a numbered brand, still in its place, of the flags word or brand `word` pushes; 0 for none. */
+export const brandNumber = (word: readonly NeutralInstr[]): NeutralInstr[] => [
+  ...word,
+  { op: "i32.const", value: BRAND_NUMBER_BITS },
+  { op: "i32.and" },
+];
+/** (#7354 G1, A1) The realm brand `brand` given to the object, so far without a numbered one, `object` pushes. */
+export function markBrand(objectTypeIdx: number, object: readonly NeutralInstr[], brand: RealmBrand): NeutralInstr[] {
+  return updateObjectFlags(objectTypeIdx, object, brand, "i32.or");
+}
+/** `bit` (an object flag; a brand: {@link markBrand}) set in the flags of the object whose externref `object` pushes. */
 export function markObjectFlag(objectTypeIdx: number, object: readonly NeutralInstr[], bit: number): NeutralInstr[] {
   return updateObjectFlags(objectTypeIdx, object, bit, "i32.or");
 }
@@ -103,9 +126,7 @@ export function ifArrayBrand(
   ordinary: NeutralInstr[],
 ): NeutralInstr[] {
   return [
-    ...objectFlags(objectTypeIdx, object),
-    { op: "i32.const", value: ORDINARY_OBJECT_DESCRIPTOR_ENCODING.arrayExotic },
-    { op: "i32.and" },
+    ...testBrand(objectFlags(objectTypeIdx, object), REALM_BRAND.array),
     { op: "if", blockType, then: array, ...(ordinary.length > 0 ? { else: ordinary } : {}) },
   ];
 }

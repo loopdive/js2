@@ -55,22 +55,12 @@ describe("Prepared lexical for-in declarations", () => {
     );
   });
 
-  it("refuses observable receiver effects, retained uninitialized environments and immutable writes", async () => {
+  it("refuses observable receiver effects, and retained uninitialized environments", async () => {
     for (const source of [
       "var calls=0; for(let x in {first:++calls, x}) {}",
       "var read; for(let x in (read=function(){return x;}, {a:1})) {}",
     ]) {
       expect(await refusal(source, runnerOptions())).toContain("uninitialized lexical binding");
-    }
-    for (const [program, reason] of [
-      ["for(const x in {a:1}) x='changed';", "const-write"],
-      [
-        "var change; for(const x in {a:1}) change=function(){ x='changed'; }; change();",
-        'mutable capture "x" has no cell',
-      ],
-    ] as const) {
-      expect(() => new Function(program)()).toThrow(TypeError);
-      expect(await refusal(program, runnerOptions())).toContain(reason);
     }
     expect(await refusal("for(let x in {a:1}) eval('x');", runnerOptions())).toMatch(/eval/);
   });

@@ -63,11 +63,12 @@
 import type { Instr } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { buildClosureRefTestArms } from "./closure-classifier.js";
-import { NATIVE_FUNCTION_SOURCE } from "./callable-to-string.js";
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import { nativeStringLiteralInstrs, stringConstantExternrefInstrs } from "./native-strings.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { CALL_ACCESSOR_GET } from "./accessor-driver.js";
 import { ensureDateFormatStringHelper } from "./expressions/builtins.js";
+import { DATE_FORMAT_TO_STRING } from "../runtime/wasmgc/values/date-format-body.js";
 import { ensureStandaloneRegExpToStringDyn, standaloneRegExpStructTypeIdx } from "./regexp-standalone.js";
 
 /**
@@ -128,8 +129,6 @@ export function unshiftDateToStringArm(ctx: CodegenContext): void {
   });
 }
 
-/** `__date_format_string` mode 2 — `WkDay Mon DD YYYY HH:mm:ss GMT+0000 (…)`. */
-const DATE_FORMAT_MODE_TO_STRING = 2;
 /** The Invalid-Date timestamp sentinel (`__Date.timestamp` field 0). */
 const INVALID_DATE_TS = -9223372036854775808n;
 
@@ -196,7 +195,7 @@ function buildDateCarrierArms(builders: CarrierArmBuilders, dateTypeIdx: number 
       then: stringExtern("Invalid Date"),
       else: [
         ...timestamp(),
-        { op: "i32.const", value: DATE_FORMAT_MODE_TO_STRING },
+        { op: "i32.const", value: DATE_FORMAT_TO_STRING },
         { op: "call", funcIdx: fmtStrIdx },
         { op: "extern.convert_any" },
       ],

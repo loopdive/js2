@@ -408,7 +408,8 @@ function validatePromiseResolveValueResources(resources: PromiseResolveValueReso
 
 export interface PromiseSettleClosureResources {
   readonly capTypeIdx: TypeHandle;
-  readonly capMetaTypeIdx: TypeHandle;
+  /** The number of the metadata record the two functions share. */
+  readonly capMetadataId: number;
   readonly capPromiseFieldIdx: number;
   /** Shared by one resolving pair; fresh for each assimilation job. */
   readonly guardTypeIdx?: TypeHandle;
@@ -436,7 +437,7 @@ export function buildPromiseSettleClosureValue(
     // metadata entry because §27.2.1.3.1/.2 give them identical `{name: "",
     // length: 1}`; the id therefore selects that single entry for both.
     { op: "i32.const", value: 0 },
-    { op: "i32.const", value: closures.capMetaTypeIdx },
+    { op: "i32.const", value: closures.capMetadataId },
     ...promiseInstrs,
     ...guardInstrs,
     { op: "record.new", type: closures.capTypeIdx },

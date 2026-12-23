@@ -4,6 +4,7 @@ import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instr
 import { CREATE_DATA_PROPERTY as DATA } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
+import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 import type { BuiltinFunctionPrototypeOperands as Runtime } from "./builtin-function-prototype-bodies.js";
 
 const ext: ValType = { kind: "externref" },
@@ -80,7 +81,7 @@ export function unwrapJsonMember(
   ];
 }
 
-export interface ReviverBodies {
+export interface ReviverBodies extends ProxyOperand {
   readonly k: Runtime;
   readonly record: number;
   readonly create: number;
@@ -245,6 +246,7 @@ function internalize(b: ReviverBodies): Body {
           iff(define(b.k, [get(context)], b.k.text("source"), field(b.record, node, 2))),
         ]),
       ]),
+      ...abortOnProxy(b, value),
       ...isObject(b, value),
       iff(walkChildren),
       get(holder),
@@ -283,8 +285,8 @@ export function buildJsonReviverBodies(b: ReviverBodies, text: number, stringTyp
     body: [
       get(0),
       get(1),
-      toAny,
-      { op: "object.is", type: k.rootTypeIdx },
+      { op: "object.is_null" },
+      { op: "i32.eqz" },
       call(text),
       toExtern,
       set(2),

@@ -6,6 +6,7 @@
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
 export const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -298,8 +299,7 @@ export function hasOptionalChain(node: ts.Expression): boolean {
 }
 
 export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableStatement {
-  if (!ts.isVariableStatement(node)) return false;
-  return (node.declarationList.flags & ts.NodeFlags.Using) !== 0;
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
 }
 
 // Each of the three predicates below is a pure function of a node's ancestor
@@ -313,6 +313,27 @@ export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableS
 const insideClassStaticBlockCache = new WeakMap<ts.Node, boolean>();
 const insideAsyncFunctionCache = new WeakMap<ts.Node, boolean>();
 const insideGeneratorFunctionCache = new WeakMap<ts.Node, boolean>();
+
+/**
+ * Whether `node` is an IdentifierName that names a property, where a reserved word may stand: a member access, a member of
+ * a class, an object literal or a type, or (`{ await: x }`) the key of a binding pattern's element.
+ */
+export function isPropertyKeyName(node: ts.Identifier): boolean {
+  const { parent } = node;
+  if (!parent) return false;
+  if (ts.isBindingElement(parent)) return parent.propertyName === node;
+  return (
+    (ts.isPropertyAccessExpression(parent) ||
+      ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isAccessor(parent) ||
+      ts.isEnumMember(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodSignature(parent)) &&
+    parent.name === node
+  );
+}
 
 /** Check if a node is inside a class static initializer block. */
 export function isInsideClassStaticBlock(node: ts.Node): boolean {
@@ -485,16 +506,7 @@ export function isInsideNestedFunction(node: ts.Node): boolean {
  */
 export function containsArguments(node: ts.Node): boolean {
   if (ts.isIdentifier(node) && node.text === "arguments") {
-    // Check it's not a property name
-    const parent = node.parent;
-    if (
-      parent &&
-      ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-        (ts.isPropertyAssignment(parent) && parent.name === node))
-    ) {
-      return false;
-    }
-    return true;
+    return !isPropertyKeyName(node);
   }
   // Don't cross function boundaries — arguments IS valid inside nested functions
   if (
@@ -566,12 +578,9 @@ export function isInsideMethod(node: ts.Node): boolean {
     ) {
       return true;
     }
-    // Class property declarations (field initializers) inherit super context
+    // A field initializer and a static block have the class's home object,
     // e.g. class C extends B { func = () => { super.prop; } }
-    if (ts.isPropertyDeclaration(current) && ts.isClassDeclaration(current.parent)) {
-      return true;
-    }
-    if (ts.isPropertyDeclaration(current) && ts.isClassExpression(current.parent)) {
+    if (ts.isPropertyDeclaration(current) || ts.isClassStaticBlockDeclaration(current)) {
       return true;
     }
     // Arrow functions inherit super property context — don't stop
@@ -674,8 +683,7 @@ export function collectSwitchClauseLexicalNames(caseBlock: ts.CaseBlock): Set<st
   for (const clause of caseBlock.clauses) {
     for (const stmt of clause.statements) {
       if (ts.isVariableStatement(stmt)) {
-        const flags = stmt.declarationList.flags;
-        if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+        if (!isVarDeclarationList(stmt.declarationList)) {
           for (const decl of stmt.declarationList.declarations) {
             if (ts.isIdentifier(decl.name)) names.add(decl.name.text);
           }
@@ -956,7 +964,7 @@ export function isStatementPosition(parent: ts.Node, child: ts.Node): boolean {
 }
 
 /** Check if a node has the 'async' modifier. */
-export function hasAsyncModifier(node: ts.FunctionDeclaration): boolean {
+export function hasAsyncModifier(node: ts.FunctionDeclaration | ts.AccessorDeclaration): boolean {
   return node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
 }
 

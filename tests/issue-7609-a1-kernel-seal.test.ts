@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7609 A1 (review r1) — the seal of the global object lives in the realm kernel: the object is identity-only, so the
-// kernel's own-property find and own-key list abort for it wherever a kernel routine reads an object passed as data —
-// a property descriptor (ToPropertyDescriptor), a descriptor map's entry, a prototype a read walks into, an error
-// message's conversion. Each abort has a twin on an ordinary object that answers node's value; answers that do not
-// read the global object's properties (its prototype chain, its callability) agree with node.
+// #7609 A1 (review r1) — the global object passed as data to a kernel routine: a property descriptor
+// (ToPropertyDescriptor), a descriptor map's entry, a prototype a read walks into. The object holds the Script's vars,
+// so these agree with node. A key the kernel cannot resolve (a function declaration's, the whole key list) still ends
+// at the abort of its own-property find; an ordinary object is the twin that answers.
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -26,40 +25,54 @@ describe("#7609 A1 — the global object passed to the realm kernel as data", ()
     SLOW,
   );
 
-  it(
-    "agrees where the answer reads none of its properties: instanceof, isPrototypeOf, a getter slot, a prototype link",
-    () =>
+  // Two programs: (#7671) one that calls Object.create aborts at the conversion `o + 1`.
+  it.each([
+    [
+      "instanceof, isPrototypeOf, a valueOf's result",
+      "function F(){} var p = {}; var g = this; var o = {}; o.valueOf = function(){ return g; };" +
+        " var out = String(this instanceof F) + String(p.isPrototypeOf(this)) + (o + 1);",
+    ],
+    [
+      "a getter slot, a prototype link",
+      "function F(){} var out = '';" +
+        " try { Object.defineProperty({}, 'k', {get: this}); } catch (e) { out = out + (e instanceof TypeError ? 'T' : 'n'); }" +
+        " F.prototype = this; var n = new F(); out = out + typeof n; var c = Object.create(this); out = out + typeof c;",
+    ],
+  ])(
+    "agrees where the answer reads none of its properties: %s",
+    (_label, body) => agrees(`${LIVE_FUNCTIONS} ${body}`),
+    SLOW,
+  );
+
+  // (#7915, #8143) The object holds the Script's vars, so a kernel routine reads the fields node reads.
+  it.each([
+    ["a descriptor", "var value = 5; var o = {}; Object.defineProperty(o, 'k', this); var out = shape(o);"],
+    [
+      "a descriptor map's entry",
+      "var value = 5; var o = {}; Object.defineProperties(o, {k: this}); var out = shape(o);",
+    ],
+    ["Object.create's descriptor", "var value = 5; var o = Object.create({}, {k: this}); var out = shape(o);"],
+    [
+      "the prototype of a constructed object",
+      "function F(){} F.prototype = this; var w = 3; var n = new F();" +
+        " var out = String(n.x) + String(n.w) + String(n.hasOwnProperty('w'));",
+    ],
+  ])(
+    "agrees where it is %s",
+    (_label, body) =>
       agrees(
-        `${LIVE_FUNCTIONS} function F(){} var p = {}; var g = this; var o = {}; o.valueOf = function(){ return g; };` +
-          " var out = String(this instanceof F) + String(p.isPrototypeOf(this)) + (o + 1);" +
-          " try { Object.defineProperty({}, 'k', {get: this}); } catch (e) { out = out + (e instanceof TypeError ? 'T' : 'n'); }" +
-          " F.prototype = this; var n = new F(); out = out + typeof n; var c = Object.create(this); out = out + typeof c;",
+        `${LIVE_FUNCTIONS} function shape(o){ var d = Object.getOwnPropertyDescriptor(o, 'k');` +
+          ` return [d.value, d.writable, d.enumerable, d.configurable, typeof d.get].join(); } ${body}`,
       ),
     SLOW,
   );
 
   it.each([
     [
-      "a descriptor: Object.defineProperty(o, k, this)",
-      "var value = 5; var o = {}; Object.defineProperty(o, 'k', this);",
-    ],
-    [
       "a descriptor with a script `get`",
       "function get(){ return 7; } var o = {}; Object.defineProperty(o, 'k', this);",
     ],
-    [
-      "a descriptor map's entry: Object.defineProperties(o, {k: this})",
-      "var value = 5; var o = {}; Object.defineProperties(o, {k: this});",
-    ],
-    [
-      "Object.create's descriptor: Object.create({}, {k: this})",
-      "var value = 5; var o = Object.create({}, {k: this});",
-    ],
     ["a descriptor map: Object.defineProperties(o, this)", "var o = {}; Object.defineProperties(o, this);"],
-    [
-      "a read through a constructed object whose prototype it is",
-      "function F(){} F.prototype = this; var v = new F().x;",
-    ],
   ])(
     "ends %s at the run-time abort",
     (_label, source) =>

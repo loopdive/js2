@@ -86,7 +86,7 @@ function merge(
     const take = (slot: number, head: IrValueId): IrInstr[] => {
       const [value, next] = [b.fresh(), b.fresh()];
       return [
-        getIndex(from, head, value),
+        ...getIndex(b, from, head, value),
         createIndex(into, index, value),
         ...successor(b, head, next),
         writeSlot(slot, next),
@@ -94,7 +94,7 @@ function merge(
     };
     const ordered = (r: IrValueId): IrInstr[] => {
       const [x, y] = [b.fresh(), b.fresh()];
-      return [getIndex(from, i, x), getIndex(from, j, y), ...after(x, y, r)];
+      return [...getIndex(b, from, i, x), ...getIndex(b, from, j, y), ...after(x, y, r)];
     };
     return [
       readSlot(left, i),

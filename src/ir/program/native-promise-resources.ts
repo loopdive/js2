@@ -23,7 +23,6 @@ export interface NativePromiseConfiguration {
   readonly unhandledRejections: "disabled" | "track";
 }
 export interface NativePromiseResourceInput {
-  readonly anchor: string;
   readonly functions: readonly IrFunction[];
   readonly selectedFunctions: readonly PreparedIrFunction[];
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
@@ -36,7 +35,6 @@ export interface NativePromiseResourceInput {
   readonly configuration: NativePromiseConfiguration;
 }
 export interface NativePromiseResourcePlan {
-  readonly anchor: string;
   readonly owners: readonly NativePromiseOwner[];
   readonly selectedOwners: readonly NativePromiseOwner[];
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
@@ -71,7 +69,6 @@ function fail(message: string): never {
 
 /** Derives requirements only. Whole-program/current-attachment authentication belongs to the checked parent wrapper. */
 export function deriveNativePromiseResourcePlan(input: NativePromiseResourceInput): NativePromiseResourcePlan {
-  if (!input.anchor) fail("missing source anchor");
   if (
     !input.configuration ||
     !["disabled", "dispatch"].includes(input.configuration.hooks) ||
@@ -174,7 +171,6 @@ export function deriveNativePromiseResourcePlan(input: NativePromiseResourceInpu
     (entry) => entry.contract.kind === "callable" && keys.has(irCallableBindingKey(entry.contract.ref.binding)),
   );
   return freezePreparedIrValue({
-    anchor: input.anchor,
     owners,
     selectedOwners,
     derivedUnits: input.derivedUnits,

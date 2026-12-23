@@ -14,7 +14,8 @@ import {
   randomNumbers,
   smallestDifference,
 } from "./helpers/array-program.js";
-import { instantiate } from "./helpers/neutral-programs.js";
+import { BACKENDS, instantiate } from "./helpers/neutral-programs.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const COMPILE_LIMIT = 600_000;
 const SEED = Number(process.env.ARRAY_SEED ?? 1);
@@ -61,3 +62,26 @@ describe.each(["standalone", "linear"] as const)("#8536 arrays compiled for %s",
     expect(instantiate(built.binary).run!()).toBe(49_995_000);
   });
 });
+
+// A program with private elements gives every object one more field, in front of the array's own.
+it(
+  "an array that has private elements",
+  () =>
+    printsAsNode(
+      `function Base(o) { return o; }
+class Marked extends Base { #x = 1; #y = "y"; static read(o) { return o.#x + o.#y; } static add(o) { o.#x = o.#x + 1; } static has(o) { return #x in o; } }
+const a = [1, 2, 3], plain = [4];
+new Marked(a);
+a.push(4); Marked.add(a); a[4] = 5;
+print(a.length, a.pop(), a.shift(), a.join(), Marked.read(a), Marked.has(a), Marked.has(plain));
+a[9] = 9; delete a[0]; Marked.add(a);
+print(a.length, 0 in a, a[1], a[9], Marked.read(a), Object.keys(a).join());
+const many = [];
+for (let i = 0; i < 40; i++) many.push(new Marked([i]));
+let sum = 0;
+for (const each of many) { Marked.add(each); each.push(1); sum += each[0] + each.length; }
+print(sum, Marked.read(many[39]), plain.concat(many[3]).join());`,
+      BACKENDS,
+    ),
+  COMPILE_LIMIT,
+);

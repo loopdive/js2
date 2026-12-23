@@ -7,6 +7,7 @@
  */
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../contracts/well-known-symbols.js";
 import type { BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
+import type { RealmWrapperKind } from "./primitive-wrapper-bodies.js";
 import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
@@ -101,8 +102,8 @@ export function buildSymbolDescriptionDefinition(
 
 /**
  * `(externref) -> externref`: `get Symbol.prototype.description` (§20.4.3.2) of the receiver param 0: thisSymbolValue
- * (`incompatible` for any other value: no Symbol object exists on this path), then its description, `undefined`
- * where it has none.
+ * (a Symbol object's, of the kind `wrapper` where the realm holds one, else `incompatible` for any other value), then
+ * its description, `undefined` where it has none.
  */
 export function buildSymbolDescriptionGetterDefinition(
   symbol: TypeHandle,
@@ -110,14 +111,34 @@ export function buildSymbolDescriptionGetterDefinition(
   literal: (text: string) => NeutralInstr[],
   undefinedValue: NeutralInstr[],
   incompatible: NeutralInstr[],
+  wrapper: RealmWrapperKind | undefined,
 ): Definition {
   const description = buildSymbolDescriptionDefinition(symbol, anyString, literal, undefinedValue);
+  const isA = (typeIdx: TypeHandle): NeutralInstr[] => [
+    { op: "local.get", index: 0 },
+    { op: "value.to_object" },
+    { op: "object.is", type: typeIdx },
+  ];
+  const unwrap: NeutralInstr[] = wrapper
+    ? [
+        ...isA(wrapper.typeIdx),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "local.get", index: 0 },
+            { op: "call", funcIdx: wrapper.read },
+            { op: "value.from_object" },
+            { op: "local.set", index: 0 },
+          ],
+        },
+      ]
+    : [];
   return {
     locals: description.locals,
     body: [
-      { op: "local.get", index: 0 },
-      { op: "value.to_object" },
-      { op: "object.is", type: symbol },
+      ...unwrap,
+      ...isA(symbol),
       { op: "i32.eqz" },
       { op: "if", blockType: { kind: "empty" }, then: incompatible },
       ...description.body,
@@ -290,11 +311,20 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
   return { locals: scan.locals, body: [...scan.body, { op: "value.null" }] };
 }
 
-/** An initial built-in property can only have a string or well-known Symbol key.
- * After storage misses, a program-created Symbol is absent on every partial shape.
- * A well-known Symbol needs a proof for that specific owner and key. */
+/** The bit of a program-created Symbol beside those of the well-known ones, which their ids number. */
+const PROGRAM_SYMBOL_BIT = 31;
+
+/**
+ * `[] -> [i32]`: whether the storage of the identity-only object in local `owner`, which has missed the Symbol key in
+ * local `key`, holds every such key the object owns, so the miss is certain. A program-created Symbol is absent on every
+ * partial prototype, a well-known one where `absentSymbolIds` has it. (#8350) A constructor's Symbol keys are
+ * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
+ */
 export function symbolStorageIsComplete(
-  d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "sameValue">,
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
+  >,
   owner: number,
   key: number,
 ): NeutralInstr[] {
@@ -314,31 +344,30 @@ export function symbolStorageIsComplete(
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
-        ...symbolId(),
-        n(LAST_WELL_KNOWN_SYMBOL_ID),
-        { op: "i32.gt_u" },
+        // The Symbols the owner lacks, a bit each: no bit unless it is one of the partial objects.
         n(0),
-        ...d.partialObjectShapes.flatMap(({ singleton }): NeutralInstr[] => [
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolIds }): NeutralInstr[] => [
+          n([PROGRAM_SYMBOL_BIT, ...absentSymbolIds].reduce((mask, id) => mask | (1 << id), 0)),
           get(owner),
           { op: "global.get", index: singleton },
           { op: "call", funcIdx: d.sameValue },
+          { op: "i32.mul" },
           { op: "i32.or" },
         ]),
+        ...symbolId(),
+        n(PROGRAM_SYMBOL_BIT),
+        ...symbolId(),
+        n(LAST_WELL_KNOWN_SYMBOL_ID),
+        { op: "i32.le_u" },
+        { op: "select" },
+        { op: "i32.shr_u" },
+        n(1),
         { op: "i32.and" },
-        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): NeutralInstr[] =>
-          absentSymbolId !== undefined
-            ? [
-                get(owner),
-                { op: "global.get", index: singleton },
-                { op: "call", funcIdx: d.sameValue },
-                ...symbolId(),
-                n(absentSymbolId),
-                { op: "i32.eq" },
-                { op: "i32.and" },
-                { op: "i32.or" },
-              ]
-            : [],
-        ),
+        get(owner),
+        { op: "value.to_object" },
+        { op: "object.is", type: d.objectTypeIdx },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
       ],
       else: [n(0)],
     },

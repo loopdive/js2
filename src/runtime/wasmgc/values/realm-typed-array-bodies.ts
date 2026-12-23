@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7978) The bodies of the realm's TypedArray constructors (§23.2): a TypedArray is the buffer family's carrier
- * (`realm-buffer-bodies.ts`) with the `typedArray` brand and its element type in {@link BUFFER_FIELD}`.element`, a
+ * (`realm-buffer-bodies.ts`) with the `typedArray` brand and its element type in the slot `element`, a
  * view of a whole number of elements on its ArrayBuffer. Its elements are its window's bytes in little-endian order,
  * the order every host this compiler targets uses (§25.1.3.10 step 7 leaves it to the implementation).
  *
@@ -15,21 +15,25 @@ import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { TYPED_ARRAY_ELEMENTS, type TypedArrayElement } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import {
-  BUFFER_FIELD,
   MAX_BYTE_LENGTH,
   allocate,
-  arrayBufferOf,
+  byteBufferOf,
   byElement,
   carrierLocal,
+  TRACKS_LENGTH,
   carrierOf,
   detachedTypeErrorWhere,
   elementCount,
   elementSize,
-  field,
+  setSlot,
+  slotOf,
   isBranded,
   rangeErrorWhere,
   readBits,
-  viewDetached,
+  detached,
+  resizable,
+  viewOutOfBounds,
+  viewedBuffer,
   writeBits,
   type CarrierOperands,
   type Definition,
@@ -85,7 +89,7 @@ const typedArrayOn = (
       value({ kind: "externref" }),
     )((_, name) => [{ op: "global.get", index: d.typedArrayPrototypes[name] }]),
     REALM_BRAND.typedArray,
-    [...carrierOf(d, buffer), field(d, BUFFER_FIELD.data), get(buffer), ...offset, ...byteLength],
+    [...carrierOf(d, buffer), slotOf(d, "data"), get(buffer), ...offset, ...byteLength],
     [get(element)],
   );
 
@@ -118,7 +122,7 @@ export function buildTypedArrayCreateDefinition(d: RealmTypedArrayOperands): Def
       ...elementSize([get(element)]),
       { op: "i32.mul" },
       set(byteLength),
-      ...arrayBufferOf(d, [get(byteLength)]),
+      ...byteBufferOf(d, "arrayBuffer", [get(byteLength)]),
       set(buffer),
       ...typedArrayOn(d, element, buffer, [i32(0)], [get(byteLength)]),
     ],
@@ -159,11 +163,23 @@ export function buildTypedArrayViewDefinition(d: RealmTypedArrayOperands): Defin
 /**
  * `js.object.typed-array-length(view, length)`: the window of the fresh view (§23.2.5.1.3 steps 9-13), the TypeError
  * where its buffer is detached, to the buffer's end where `length` is NaN (absent), else of `length` elements, each a
- * RangeError past the buffer.
+ * RangeError past the buffer. (#8692) An absent length on a resizable buffer follows it, whatever its alignment.
  */
 export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Definition {
   const [length, view, bufferLength, offset, size] = [1, 2, 3, 4, 5];
   const asF64 = (local: number): NeutralInstr[] => [get(local), { op: "f64.convert_i32_u" }];
+  const offsetInBuffer = rangeErrorWhere(d, [get(offset), get(bufferLength), { op: "i32.gt_u" }], OFFSET);
+  const toEnd: NeutralInstr[] = [
+    ...rangeErrorWhere(d, [get(bufferLength), get(size), { op: "i32.rem_u" }], LENGTH_ALIGNMENT),
+    ...offsetInBuffer,
+    get(bufferLength),
+    get(offset),
+    { op: "i32.sub" },
+  ];
+  const following: NeutralInstr[] = [
+    ...resizable(d, viewedBuffer(d, [get(view)])),
+    { op: "if", blockType: value(I32), then: [...offsetInBuffer, i32(TRACKS_LENGTH)], else: toEnd },
+  ];
   return {
     locals: [
       carrierLocal(d, "view"),
@@ -174,17 +190,14 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
     body: [
       ...carrierOf(d, 0),
       set(view),
-      ...detachedTypeErrorWhere(d, viewDetached(d, [get(view)])),
-      ...carrierOf(d, 0),
-      field(d, BUFFER_FIELD.buffer),
-      { op: "value.to_object" },
-      { op: "object.as", type: d.bufferTypeIdx },
-      field(d, BUFFER_FIELD.byteLength),
+      ...detachedTypeErrorWhere(d, detached(d, viewedBuffer(d, [get(view)]))),
+      ...viewedBuffer(d, carrierOf(d, 0)),
+      slotOf(d, "byteLength"),
       set(bufferLength),
       get(view),
-      field(d, BUFFER_FIELD.byteOffset),
+      slotOf(d, "byteOffset"),
       set(offset),
-      ...elementSize([get(view), field(d, BUFFER_FIELD.element)]),
+      ...elementSize([get(view), slotOf(d, "element")]),
       set(size),
       get(view),
       get(length),
@@ -193,13 +206,7 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
       {
         op: "if",
         blockType: value(I32),
-        then: [
-          ...rangeErrorWhere(d, [get(bufferLength), get(size), { op: "i32.rem_u" }], LENGTH_ALIGNMENT),
-          ...rangeErrorWhere(d, [get(offset), get(bufferLength), { op: "i32.gt_u" }], OFFSET),
-          get(bufferLength),
-          get(offset),
-          { op: "i32.sub" },
-        ],
+        then: d.viewByteLength === undefined ? toEnd : following,
         else: [
           ...rangeErrorWhere(
             d,
@@ -220,17 +227,17 @@ export function buildTypedArrayLengthDefinition(d: RealmTypedArrayOperands): Def
           { op: "i32.mul" },
         ],
       },
-      { op: "record.set", type: d.bufferTypeIdx, field: BUFFER_FIELD.byteLength },
+      setSlot(d, "byteLength"),
     ],
   };
 }
 
 /**
  * IsValidIntegerIndex (§10.4.5.14, an i32) of the f64 local `index` (an integer, or -1 for a key past the elements) on
- * the TypedArray carrier `view` pushes: (#8168) none is valid where its buffer is detached.
+ * the TypedArray carrier `view` pushes: (#8168) none is valid where it is out of bounds.
  */
 export const isValidIndex = (d: CarrierOperands, view: NeutralInstr[], index: number): NeutralInstr[] => [
-  ...viewDetached(d, view),
+  ...viewOutOfBounds(d, view),
   { op: "i32.eqz" },
   get(index),
   f64(0),
@@ -274,11 +281,11 @@ function atElement(
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: [...invalid, { op: "return" }] },
     ...byTypedElement(
-      [get(view), field(d, BUFFER_FIELD.element)],
+      [get(view), slotOf(d, "element")],
       blockType,
     )((layout) => [
       get(view),
-      field(d, BUFFER_FIELD.byteOffset),
+      slotOf(d, "byteOffset"),
       get(index),
       { op: "i32.trunc_sat_f64_u" },
       i32(layout.size),
@@ -301,8 +308,7 @@ export function buildTypedArrayGetDefinition(d: RealmTypedArrayOperands): Defini
     locals: access.locals,
     body: [
       ...atElement(d, access, value({ kind: "f64" }), d.undefinedValue, ({ size, decode }) => [
-        ...readBits(d, view, start, size, LITTLE_ENDIAN),
-        ...decode,
+        ...decode(readBits(d, view, start, size, LITTLE_ENDIAN)),
       ]),
       { op: "call", funcIdx: d.boxNumber },
     ],
@@ -337,7 +343,7 @@ export function buildTypedArrayNameGetter(d: RealmTypedArrayOperands): Definitio
         op: "if",
         blockType: value({ kind: "externref" }),
         then: byTypedElement(
-          [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)],
+          [...carrierOf(d, 0), slotOf(d, "element")],
           value({ kind: "externref" }),
         )((_, element) => d.text(`${element}Array`)),
         else: d.undefinedValue,
@@ -351,7 +357,7 @@ export function buildTypedArrayTagDefinition(d: RealmTypedArrayOperands): Defini
   return {
     locals: [],
     body: byTypedElement(
-      [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)],
+      [...carrierOf(d, 0), slotOf(d, "element")],
       value({ kind: "externref" }),
     )((_, element) => d.text(tagOf(element))),
   };
@@ -368,7 +374,7 @@ export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Defi
   return {
     locals: [],
     body: [
-      ...viewDetached(d, carrierOf(d, 0)),
+      ...viewOutOfBounds(d, carrierOf(d, 0)),
       { op: "if", blockType: empty, then: [f64(0), { op: "return" }] },
       ...elementCount(d, carrierOf(d, 0)),
       { op: "f64.convert_i32_s" },
@@ -377,21 +383,20 @@ export function buildTypedArrayCountDefinition(d: RealmTypedArrayOperands): Defi
 }
 
 /**
- * (#8168) `js.object.typed-array-out-of-bounds(typedArray) -> outOfBounds`: IsTypedArrayOutOfBounds (§10.4.5.12), whose
- * only case on this path is a detached buffer, as no buffer of the realm is resizable.
+ * (#8168) `js.object.typed-array-out-of-bounds(typedArray) -> outOfBounds`: IsTypedArrayOutOfBounds (§10.4.5.12).
  */
 export function buildTypedArrayOutOfBoundsDefinition(d: RealmTypedArrayOperands): Definition {
-  return { locals: [], body: viewDetached(d, carrierOf(d, 0)) };
+  return { locals: [], body: viewOutOfBounds(d, carrierOf(d, 0)) };
 }
 
 /** (#8098) `js.object.typed-array-element(typedArray) -> element`: its element type, as `create-typed-array` takes. */
 export function buildTypedArrayElementDefinition(d: RealmTypedArrayOperands): Definition {
-  return { locals: [], body: [...carrierOf(d, 0), field(d, BUFFER_FIELD.element)] };
+  return { locals: [], body: [...carrierOf(d, 0), slotOf(d, "element")] };
 }
 
 /** (#8098) `js.object.typed-array-buffer(typedArray) -> buffer`: its [[ViewedArrayBuffer]]. */
 export function buildTypedArrayBufferDefinition(d: RealmTypedArrayOperands): Definition {
-  return { locals: [], body: [...carrierOf(d, 0), field(d, BUFFER_FIELD.buffer)] };
+  return { locals: [], body: [...carrierOf(d, 0), slotOf(d, "buffer")] };
 }
 
 /**
@@ -404,10 +409,10 @@ export function buildTypedArrayByteOffsetDefinition(d: RealmTypedArrayOperands):
     locals: [],
     body: [
       ...carrierOf(d, 0),
-      field(d, BUFFER_FIELD.byteOffset),
+      slotOf(d, "byteOffset"),
       { op: "f64.convert_i32_s" },
       get(1),
-      ...elementSize([...carrierOf(d, 0), field(d, BUFFER_FIELD.element)]),
+      ...elementSize([...carrierOf(d, 0), slotOf(d, "element")]),
       { op: "f64.convert_i32_s" },
       { op: "f64.mul" },
       { op: "f64.add" },

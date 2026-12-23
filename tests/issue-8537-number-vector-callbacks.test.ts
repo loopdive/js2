@@ -82,6 +82,8 @@ it.each(["standalone", "linear"] as const)(
   "leaves a let declared behind the call to a closure on %s",
   async (target) => {
     const source = program(`${filled(5)} let s = 0; a.forEach((x) => { s += x + k; }); let k = 7; return s + k;`);
-    await expect(runAll(source, ["run"], target)).rejects.toThrow("js.closure.call");
+    await expect(runAll(source, ["run"], target)).rejects.toThrow(
+      `run__closure_0 reads "k", a local of its enclosing function declared after`,
+    );
   },
 );

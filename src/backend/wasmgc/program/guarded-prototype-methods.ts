@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { freeName } from "./function-names.js";
 import { predicateFlow } from "./predicate-flow.js";
 import { movePredicate, predicateShape, type PredicateShape } from "./predicate-entries.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
@@ -94,6 +95,7 @@ function methodEntries(
     resolve,
     finish() {
       for (const [index, emit] of pending) functions[index] = emit();
+      return [...pending.keys()];
     },
   };
 }
@@ -121,7 +123,9 @@ export function guardedEntrySites(resources: Resources) {
 
 /** Only the closed GC projection reaches here, after the three ambient invocation slots have become explicit.
  * A private immutable tag identifies the lifted code. No JavaScript closure or receiver is rooted by a cache. */
-export function guardSourceEntries<M extends PhysicalModuleStorage<NeutralInstr>>(
+export function guardSourceEntries<
+  M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
+>(
   mod: M,
   { resources, allocations, uses }: ReturnType<typeof guardedEntrySites>,
   masks: readonly number[],
@@ -255,20 +259,21 @@ export function guardSourceEntries<M extends PhysicalModuleStorage<NeutralInstr>
     const source = flow && sig?.kind === "func" ? flow(fn, sig.params.length) : fn;
     functions[i] = { ...source, body: rewrite(source.body) };
   }
-  methods.finish();
+  const guards = methods.finish();
   const names = new Set(functions.map((fn) => fn.name));
   for (const [i, { entry, shape, sig }] of plans) {
     if (entry === undefined || !shape) continue;
     const fn = functions[i]!;
     const projected = movePredicate(fn, sig, shape, entry);
-    let name = fn.name + "__bits";
-    while (names.has(name)) name += "_";
-    names.add(name);
+    const name = freeName(names, `${fn.name}__bits`);
     functions[i] = projected.adapter;
     functions[entry] = { ...fn, name, exported: false, typeIdx: nextType++, body: projected.body };
     types.push(projected.type);
   }
-  return { ...mod, types, functions };
+  const context = mod.invocationContext!;
+  // (#8731) A guard ends in its target's call or in its dispatcher's: a tail call enters it as it enters that one.
+  const invocationContext = { ...context, adapters: [...context.adapters, ...guards] };
+  return { ...mod, types, functions, invocationContext };
 }
 
 /** The fast branch uses the same closure environment, this, actual argument count and omitted
