@@ -1,7 +1,8 @@
 ---
 id: 8418
 title: "Check property identity and live data status with a single field load"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-22
 priority: high
@@ -47,3 +48,5 @@ Compared within each block against the midpoint of the two parent copies, the fu
 The optimized SHA-256 is `db379f3d035f50c20297ef77013c5c424957beb950c3e9d9b18197bb34b007c8`. A separate instrumented copy executed 423,677 fewer descriptor flag loads and the same number of fewer conditional branches per warm parse. Raw and optimized builds have zero imports, matched 23 ASTs, 41,890 tokens, two API cases and three input switches. The raw report lists no aborted bodies.
 
 All 47 pinned push and pop Test262 cases reached standalone IR and matched the parent in source hash, binary size and verdict. The existing failure is `push/throws-with-string-receiver.js`. This is a scoped test, without profile training. The emitted Wasm transition controls cover all 65,536 pairs of byte-sized flags in both guard orders, distinct keys with identical hashes, null, invalidated proofs and different miss labels.
+
+Covered by `tests/prepared-live-data-keys.test.ts`. Landed with the combined Acorn stack of #7682.

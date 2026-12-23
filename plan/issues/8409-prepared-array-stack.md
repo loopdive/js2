@@ -1,7 +1,8 @@
 ---
 id: 8409
 title: "Keep short array stacks dense across tail reads and mutations"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-22
 priority: high
@@ -49,3 +50,5 @@ Compared with the midpoint of the two controls in each block, the median paired 
 The raw and optimized binaries matched all 23 ASTs, 41,890 tokens, two API cases and three runtime input switches. Both have zero imports. The raw report lists no abort bodies. The scanner read all 41,890 tails from the vector on both cold and warm parses. Warm dynamic counts include 4,951 direct appends and 4,950 direct removals overall. The scanner's ARM64 body grew from 17,280 to 17,384 bytes.
 
 All 47 pinned Test262 push and pop cases reached verified standalone IR. Verdicts and source hashes match the parent, including the sole failure in `push/throws-with-string-receiver.js`. This is a scoped run. Four default standalone examples preserved their bytes and the retired JS-host option produced the same rejection. Mutation controls cover holes, null, aliases, overflow, length edits, inherited setters, a method getter, a receiver getter with changing results and descriptor replacement.
+
+Covered by `tests/issue-7983-compact-records.test.ts`. Landed with the combined Acorn stack of #7682.

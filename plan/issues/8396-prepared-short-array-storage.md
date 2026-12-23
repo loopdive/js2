@@ -1,7 +1,8 @@
 ---
 id: 8396
 title: "Keep short standalone arrays inline until a dictionary is required"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-22
 priority: high
@@ -50,3 +51,5 @@ Separate heap runs measured 8.61 to 7.93 MB allocated per parse and 5.70 to 5.41
 Both raw and optimized binaries passed 23 exact AST comparisons, 41,890 tokens, two API cases and three runtime input switches with zero imports. All 47 pinned Test262 push and pop files reached verified IR on both revisions. Both had 46 passes and the same unsupported string receiver in `push/throws-with-string-receiver.js`. This is a scoped comparison. The JS host target was removed in #8057. Four sample compiles produced the same rejection on both revisions and identical default standalone bytes.
 
 Adversarial review identified that enumeration forced a dictionary before the overflow assertion. The revised test performs the fifth push first and checks both boundary values. The code shares the live prototype checks and uses one canonical type scan.
+
+Covered by `tests/issue-7983-compact-records.test.ts`. Landed with the combined Acorn stack of #7682.

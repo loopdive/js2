@@ -2,6 +2,7 @@
 id: 8351
 title: "Inline profiled direct calls in structured Prepared callers without renaming caller values"
 status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-21
 priority: high
@@ -36,3 +37,5 @@ With the same external training, 559 calls to isNewLine and 559 numeric projecti
 The allocation-order regression failed before deferred retirement and passes in both orders afterwards. The focused suite covers allocation liveness, source origins, nested uses, slot rejection, cold calls and shared target protection.
 
 Six rotated process groups on Node 25.9.0 with 48 warmups and 24 pairs each. Warm medians in ms were 8.977 candidate, 8.984 and 8.865 identical controls, 4.198 native V8 and 76.936 historical direct Wasm. Paired time was 1.15% higher than the center of the controls, with only two of six groups faster. No demonstrated speedup. This provides a guarded way to expose previously unreachable call bodies to downstream analysis.
+
+Covered by `tests/issue-8351-structured-inline.test.ts`. Landed with the combined Acorn stack of #7682.
