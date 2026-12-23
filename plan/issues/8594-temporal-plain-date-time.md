@@ -104,6 +104,7 @@ A Temporal test file that is compiled with the library from source needs, on top
 | 4 | 8502, then 8513 | a local a closure shares, the loop's `let` per iteration |
 | 5 | 8520, 8525, 8484, 8536 | `splice`, `Math` calls beside a read with an unknown key, spread in `new`, shared built-in functions |
 | 6 | 8617 | `Object.getOwnPropertyDescriptors` |
+| 7 | 8514 | `Object.entries`, which 16 of the test files call |
 
 8502 waits for 8471, and Session C lands it with 8469. Which file needs which row was not measured one by one: the tree
 holds all of them.
