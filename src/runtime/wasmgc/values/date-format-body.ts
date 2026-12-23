@@ -15,7 +15,8 @@
  * `ts` is a valid time value: the caller answers "Invalid Date" itself. The answer is `$NativeString(len, off=0,
  * data)` over a buffer sized for the longest format.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DATE_MONTH_ABBR, DATE_WEEKDAY_ABBR } from "../../../shared/contracts/date-components.js";
 import { emitPackedYear } from "./date-calendar-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
@@ -39,14 +40,14 @@ const L_BUF = 2, // ref $strData target i16 array
   L_I32 = 10; // i32 scratch (month index / weekday index)
 
 /** `op` of the i64 on the stack and the constant `value`. */
-const i64Op = (op: "i64.div_s" | "i64.rem_s", value: bigint): Instr[] => [{ op: "i64.const", value }, { op }];
+const i64Op = (op: "i64.div_s" | "i64.rem_s", value: bigint): NeutralInstr[] => [{ op: "i64.const", value }, { op }];
 
 /** The fields every format reads: the buffer, the day and its time, the civil year and `month*100+day`, the weekday. */
-function decodeTime(dataTypeIdx: number, civilFromDays: FuncHandle): Instr[] {
-  const body: Instr[] = [
+function decodeTime(dataTypeIdx: number, civilFromDays: readonly NeutralInstr[]): NeutralInstr[] {
+  const body: NeutralInstr[] = [
     // Buffer sized for the longest format (toString ~ 64 code units). 72 is safe.
     { op: "i32.const", value: 72 },
-    { op: "array.new_default", typeIdx: dataTypeIdx },
+    { op: "sequence.new_default", type: dataTypeIdx },
     { op: "local.set", index: L_BUF },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: L_POS },
@@ -76,7 +77,7 @@ function decodeTime(dataTypeIdx: number, civilFromDays: FuncHandle): Instr[] {
     { op: "local.set", index: L_MSDAY },
     // packed = civil_from_days(days); year = floor(packed / 10000)
     { op: "local.get", index: L_DAYS },
-    { op: "call", funcIdx: civilFromDays },
+    ...civilFromDays,
     { op: "local.set", index: L_PACKED },
     { op: "local.get", index: L_PACKED },
   ];
@@ -106,23 +107,23 @@ function decodeTime(dataTypeIdx: number, civilFromDays: FuncHandle): Instr[] {
 
 /** The writers of one format into the buffer, at the cursor. */
 function writers(dataTypeIdx: number) {
-  const advance = (): Instr[] => [
+  const advance = (): NeutralInstr[] => [
     { op: "local.get", index: L_POS },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
     { op: "local.set", index: L_POS },
   ];
-  const char = (code: number): Instr[] => [
+  const char = (code: number): NeutralInstr[] => [
     { op: "local.get", index: L_BUF },
     { op: "local.get", index: L_POS },
     { op: "i32.const", value: code },
-    { op: "array.set", typeIdx: dataTypeIdx },
+    { op: "sequence.set", type: dataTypeIdx },
     ...advance(),
   ];
-  const literal = (text: string): Instr[] => [...text].flatMap((ch) => char(ch.charCodeAt(0)));
+  const literal = (text: string): NeutralInstr[] => [...text].flatMap((ch) => char(ch.charCodeAt(0)));
   // `width` decimal digits of the non-negative i64 in `source`.
-  const digits = (source: number, width: number): Instr[] =>
-    Array.from({ length: width }, (_, d): Instr[] => {
+  const digits = (source: number, width: number): NeutralInstr[] =>
+    Array.from({ length: width }, (_, d): NeutralInstr[] => {
       const div = 10n ** BigInt(width - 1 - d);
       return [
         { op: "local.get", index: L_BUF },
@@ -134,16 +135,16 @@ function writers(dataTypeIdx: number) {
         { op: "i32.wrap_i64" },
         { op: "i32.const", value: 0x30 },
         { op: "i32.add" },
-        { op: "array.set", typeIdx: dataTypeIdx },
+        { op: "sequence.set", type: dataTypeIdx },
         ...advance(),
       ];
     }).flat();
   // One of `names` by the i32 in `index`: nested ifs, the innermost else index 0.
-  const abbreviation = (index: number, names: readonly string[]): Instr[] =>
+  const abbreviation = (index: number, names: readonly string[]): NeutralInstr[] =>
     names
       .slice(1)
       .reduce(
-        (chain: Instr[], name, offset) => [
+        (chain: NeutralInstr[], name, offset) => [
           { op: "local.get", index },
           { op: "i32.const", value: offset + 1 },
           { op: "i32.eq" },
@@ -156,7 +157,7 @@ function writers(dataTypeIdx: number) {
 type Writers = ReturnType<typeof writers>;
 
 // Field extraction into the scratch locals: the month index (0..11) and the day of the month.
-const monthIndex = (): Instr[] => [
+const monthIndex = (): NeutralInstr[] => [
   { op: "local.get", index: L_PACKED },
   { op: "i64.const", value: 100n },
   { op: "i64.div_s" },
@@ -167,7 +168,7 @@ const monthIndex = (): Instr[] => [
   { op: "i32.wrap_i64" },
   { op: "local.set", index: L_I32 },
 ];
-const dayOfMonth = (): Instr[] => [
+const dayOfMonth = (): NeutralInstr[] => [
   { op: "local.get", index: L_PACKED },
   { op: "i64.const", value: 100n },
   { op: "i64.rem_s" },
@@ -178,7 +179,7 @@ const dayOfMonth = (): Instr[] => [
  * The year as the human-readable formats render it (V8's): a `-` for a negative year, then its magnitude zero-padded
  * to at least 4 digits (5 or 6 for the larger magnitudes) — not the fixed ±6-digit ISO form of toISOString.
  */
-function year(w: Writers): Instr[] {
+function year(w: Writers): NeutralInstr[] {
   return [
     { op: "local.get", index: L_YEAR },
     { op: "i64.const", value: 0n },
@@ -213,8 +214,8 @@ function year(w: Writers): Instr[] {
 }
 
 /** `HH:mm:ss` of the time of day. */
-function time(w: Writers): Instr[] {
-  const field = (divisor: bigint, modulo?: bigint): Instr[] => [
+function time(w: Writers): NeutralInstr[] {
+  const field = (divisor: bigint, modulo?: bigint): NeutralInstr[] => [
     { op: "local.get", index: L_MSDAY },
     ...i64Op("i64.div_s", divisor),
     ...(modulo === undefined ? [] : i64Op("i64.rem_s", modulo)),
@@ -225,7 +226,7 @@ function time(w: Writers): Instr[] {
 }
 
 /** `WkDay Mon DD YYYY`. */
-const calendarDate = (w: Writers): Instr[] => [
+const calendarDate = (w: Writers): NeutralInstr[] => [
   ...w.abbreviation(L_DOW, DATE_WEEKDAY_ABBR),
   ...w.char(0x20),
   ...monthIndex(),
@@ -238,7 +239,7 @@ const calendarDate = (w: Writers): Instr[] => [
 ];
 
 /** `WkDay, DD Mon YYYY HH:mm:ss GMT`. */
-const utcString = (w: Writers): Instr[] => [
+const utcString = (w: Writers): NeutralInstr[] => [
   ...w.abbreviation(L_DOW, DATE_WEEKDAY_ABBR),
   ...w.literal(", "),
   ...dayOfMonth(),
@@ -253,15 +254,15 @@ const utcString = (w: Writers): Instr[] => [
   ...w.literal(" GMT"),
 ];
 
-const isMode = (mode: number): Instr[] => [
+const isMode = (mode: number): NeutralInstr[] => [
   { op: "local.get", index: MODE },
   { op: "i32.const", value: mode },
   { op: "i32.eq" },
 ];
 
 /** Each mode's format in its own arm, chosen by nested ifs: 1, then 3 or 7, 4, 8, else 2 and 6. */
-function formats(w: Writers): Instr[] {
-  const chain = (cond: Instr[], then: Instr[], else_: Instr[]): Instr[] => [
+function formats(w: Writers): NeutralInstr[] {
+  const chain = (cond: NeutralInstr[], then: NeutralInstr[], else_: NeutralInstr[]): NeutralInstr[] => [
     ...cond,
     { op: "if", blockType: { kind: "empty" }, then, else: else_ },
   ];
@@ -277,11 +278,11 @@ function formats(w: Writers): Instr[] {
   return chain(isMode(1), utcString(w), dateOrTime);
 }
 
-/** The formatter's locals and body. */
+/** The formatter's locals and body. `civilFromDays` turns the i64 day number on the stack into the packed civil date. */
 export function buildDateFormatString(
   layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">,
-  civilFromDays: FuncHandle,
-): { locals: LocalDef[]; body: Instr[] } {
+  civilFromDays: readonly NeutralInstr[],
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const dataTypeIdx = layout.nativeStrDataTypeIdx;
   return {
     locals: [
@@ -302,7 +303,7 @@ export function buildDateFormatString(
       { op: "local.get", index: L_POS },
       { op: "i32.const", value: 0 },
       { op: "local.get", index: L_BUF },
-      { op: "struct.new", typeIdx: layout.nativeStrTypeIdx },
+      { op: "record.new", type: layout.nativeStrTypeIdx },
     ],
   };
 }
@@ -313,9 +314,9 @@ export function buildDateFormatString(
  */
 export function buildDateToString(
   format: FuncHandle,
-  invalid: readonly Instr[],
-): { locals: LocalDef[]; body: Instr[] } {
-  const time: Instr = { op: "local.get", index: 0 };
+  invalid: readonly NeutralInstr[],
+): { locals: LocalDef[]; body: NeutralInstr[] } {
+  const time: NeutralInstr = { op: "local.get", index: 0 };
   return {
     locals: [],
     body: [
@@ -332,7 +333,7 @@ export function buildDateToString(
           { op: "i64.trunc_f64_s" },
           { op: "i32.const", value: DATE_FORMAT_TO_STRING },
           { op: "call", funcIdx: format },
-          { op: "extern.convert_any" },
+          { op: "value.from_object" },
         ],
       },
     ],

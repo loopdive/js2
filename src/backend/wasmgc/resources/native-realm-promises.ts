@@ -41,7 +41,7 @@ export function reserveNativeRealmPromises(tx: PhysicalModuleReservations, key: 
   return Object.freeze({
     carrier,
     queue,
-    fill: (): void => tx.fillGlobal(queue, [{ op: "ref.null.extern" }]),
+    fill: (): void => tx.fillGlobal(queue, [{ op: "value.null" }]),
   });
 }
 export type NativeRealmPromises = ReturnType<typeof reserveNativeRealmPromises>;

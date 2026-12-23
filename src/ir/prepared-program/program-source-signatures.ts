@@ -12,7 +12,9 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrDirectCallSignature } from "../ast-lowering-plans.js";
 import { unwrapPromiseTypeNode } from "../async/async-static.js";
+import { isAsyncFunction } from "../async/generator-selection.js";
 import { classMemberContract, isClassMemberDeclaration, type ClassMemberDeclaration } from "../classes/class-values.js";
+import { classInitializerContract, classInitializerOf } from "../classes/class-initializer-units.js";
 import type { IrType } from "../core/types.js";
 import { typeNodeToIr } from "../from-ast.js";
 import { IrUnsupportedError } from "../outcomes.js";
@@ -142,8 +144,10 @@ export function prepareSourceFunctionSignatures(
     diagnostic.active = unit.id;
     if (unit.kind === "module-init") continue;
     const declaration = identity.declarationByUnitId.get(unit.id);
-    const contract =
-      declaration && isClassMemberDeclaration(declaration)
+    const initializer = classInitializerOf(identity, unit);
+    const contract = initializer
+      ? { signature: classInitializerContract(initializer), bodyResult: null }
+      : declaration && isClassMemberDeclaration(declaration)
         ? classMemberUnitContract(declaration, inputs)
         : declaration && ts.isFunctionDeclaration(declaration) && declaration.body
           ? functionDeclarationContract(inputs, unit, declaration)
@@ -170,7 +174,7 @@ function functionDeclarationContract(
 ): UnitContract {
   const propagated = types.get(unit.id);
   const family = nativeFamily?.functions.get(unit.id);
-  const isAsync = declaration.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+  const isAsync = isAsyncFunction(declaration);
   const params =
     family?.params ??
     declaration.parameters.map(

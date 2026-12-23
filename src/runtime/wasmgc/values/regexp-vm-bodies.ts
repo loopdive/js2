@@ -14,7 +14,8 @@ import {
   REGEX_STEP_CAP_LEN_SATURATION,
   REGEX_STEP_CAP_PER_UNIT,
 } from "../../contracts/regexp-bytecode.js";
-import type { Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   type RegExpRunOperands,
   advance1,
@@ -72,7 +73,7 @@ export function regExpVmSignatures<R>(refs: { readonly i32Array: R; readonly str
 
 export interface RegExpVmBody {
   locals: LocalDef[];
-  body: Instr[];
+  body: NeutralInstr[];
 }
 
 export interface RegExpClassMatchOperands {
@@ -100,13 +101,13 @@ export function buildRegExpClassMatchBody(operands: Readonly<RegExpClassMatchOpe
     INSIDE = 7,
     LO = 8,
     HI = 9;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // loIndex = 0; hiIndex = table[offset] - 1; inside = 0
     { op: "i32.const", value: 0 },
     { op: "local.set", index: LO_INDEX },
     { op: "local.get", index: TABLE },
     { op: "local.get", index: OFFSET },
-    { op: "array.get", typeIdx: i32Arr },
+    { op: "sequence.get", type: i32Arr },
     { op: "i32.const", value: 1 },
     { op: "i32.sub" },
     { op: "local.set", index: HI_INDEX },
@@ -143,7 +144,7 @@ export function buildRegExpClassMatchBody(operands: Readonly<RegExpClassMatchOpe
             { op: "i32.const", value: 2 },
             { op: "i32.mul" },
             { op: "i32.add" },
-            { op: "array.get", typeIdx: i32Arr },
+            { op: "sequence.get", type: i32Arr },
             { op: "local.set", index: LO },
             { op: "local.get", index: TABLE },
             { op: "local.get", index: OFFSET },
@@ -155,7 +156,7 @@ export function buildRegExpClassMatchBody(operands: Readonly<RegExpClassMatchOpe
             { op: "i32.add" },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
-            { op: "array.get", typeIdx: i32Arr },
+            { op: "sequence.get", type: i32Arr },
             { op: "local.set", index: HI },
             // c < lo => hiIndex = mid - 1
             { op: "local.get", index: C },
@@ -229,18 +230,18 @@ export const REGEXP_RUN_BUDGET_EXHAUSTED = -1;
  * STACK = the pooled backtrack stack, or a fresh one of INITIAL_STACK_CAP frames; CAP_USED = its length. See
  * `typedLocalJoins` for why the legacy module keeps the per-arm form.
  */
-function stackCheckout(operands: Readonly<RegExpRunOperands>): Instr[] {
+function stackCheckout(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { frameArrayTypeIdx: frameArrIdx, stackPoolGlobalIdx } = operands;
-  const pooled: Instr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "ref.as_non_null" }];
-  const release: Instr[] = [
-    { op: "ref.null", typeIdx: frameArrIdx },
+  const pooled: NeutralInstr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "object.non_null" }];
+  const release: NeutralInstr[] = [
+    { op: "object.null", type: frameArrIdx },
     { op: "global.set", index: stackPoolGlobalIdx },
   ];
-  const fresh: Instr[] = [
+  const fresh: NeutralInstr[] = [
     { op: "i32.const", value: INITIAL_STACK_CAP },
-    { op: "array.new_default", typeIdx: frameArrIdx },
+    { op: "sequence.new_default", type: frameArrIdx },
   ];
-  const isEmpty: Instr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "ref.is_null" }];
+  const isEmpty: NeutralInstr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "object.is_null" }];
   if (!operands.typedLocalJoins)
     return [
       ...isEmpty,
@@ -257,7 +258,7 @@ function stackCheckout(operands: Readonly<RegExpRunOperands>): Instr[] {
           ...pooled,
           { op: "local.set", index: STACK },
           { op: "local.get", index: STACK },
-          { op: "array.len" },
+          { op: "sequence.length" },
           { op: "local.set", index: CAP_USED },
           ...release,
         ],
@@ -272,20 +273,20 @@ function stackCheckout(operands: Readonly<RegExpRunOperands>): Instr[] {
       else: [...pooled, ...release],
     },
     { op: "local.tee", index: STACK },
-    { op: "array.len" },
+    { op: "sequence.length" },
     { op: "local.set", index: CAP_USED },
   ];
 }
 
 /** `prog[pc*3 + k]`: slot `k` of the instruction at `PC`. */
-function readProg(i32Arr: TypeHandle, k: number): Instr[] {
+function readProg(i32Arr: TypeHandle, k: number): NeutralInstr[] {
   return [
     { op: "local.get", index: PROG },
     { op: "local.get", index: PC },
     { op: "i32.const", value: 3 },
     { op: "i32.mul" },
-    ...((k === 0 ? [] : [{ op: "i32.const", value: k }, { op: "i32.add" }]) satisfies Instr[]),
-    { op: "array.get", typeIdx: i32Arr },
+    ...((k === 0 ? [] : [{ op: "i32.const", value: k }, { op: "i32.add" }]) satisfies NeutralInstr[]),
+    { op: "sequence.get", type: i32Arr },
   ];
 }
 
@@ -293,7 +294,7 @@ function readProg(i32Arr: TypeHandle, k: number): Instr[] {
  * The dispatch switch over OP, emitted as an if/else chain (op === k). Each arm
  * sets PC/SP/CAPS or FAILED; MATCH returns 1 directly.
  */
-function dispatch(operands: Readonly<RegExpRunOperands>): Instr[] {
+function dispatch(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { strDataTypeIdx: strDataIdx } = operands;
   return [
     // Direction-aware bounds + unit read (#1911):
@@ -325,7 +326,7 @@ function dispatch(operands: Readonly<RegExpRunOperands>): Instr[] {
         { op: "i32.const", value: 1 },
         { op: "i32.shr_s" },
         { op: "i32.add" },
-        { op: "array.get_u", typeIdx: strDataIdx },
+        { op: "sequence.get_unsigned", type: strDataIdx },
       ],
       else: [{ op: "i32.const", value: -1 }],
     },
@@ -389,7 +390,7 @@ function dispatch(operands: Readonly<RegExpRunOperands>): Instr[] {
 }
 
 /** The rest of the chain after CHAR/CHARI, split out so that arm stays readable. */
-function dispatchTail(operands: Readonly<RegExpRunOperands>): Instr[] {
+function dispatchTail(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { stackPoolGlobalIdx } = operands;
   return [
     // ANY: a = dotAll flag
@@ -541,7 +542,7 @@ function dispatchTail(operands: Readonly<RegExpRunOperands>): Instr[] {
  * PikeVM. Only a top-level run can get here: a linear-safe program has no
  * LOOKAROUND, so it never recurses.
  */
-function linearHandoff(operands: Readonly<RegExpRunOperands>): Instr[] {
+function linearHandoff(operands: Readonly<RegExpRunOperands>): NeutralInstr[] {
   const { linearSafeFuncIdx, stackPoolGlobalIdx } = operands;
   if (linearSafeFuncIdx === undefined) return [];
   return [
@@ -581,7 +582,7 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
     stackPoolGlobalIdx,
     stepCapThrow,
   } = operands;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // pc = entryPc (#1911 — 0 for the main program); sp = start; steps = 0
     { op: "local.get", index: ENTRYPC },
     { op: "local.set", index: PC },
@@ -661,18 +662,18 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
             { op: "local.set", index: TMPI },
             { op: "local.get", index: STACK },
             { op: "local.get", index: TMPI },
-            { op: "array.get", typeIdx: frameArrIdx },
-            { op: "ref.as_non_null" },
+            { op: "sequence.get", type: frameArrIdx },
+            { op: "object.non_null" },
             { op: "local.set", index: FRAME },
             // pc = frame.pc; sp = frame.sp; restore caps from frame.caps
             { op: "local.get", index: FRAME },
-            { op: "struct.get", typeIdx: frameIdx, fieldIdx: 0 },
+            { op: "record.get", type: frameIdx, field: 0 },
             { op: "local.set", index: PC },
             { op: "local.get", index: FRAME },
-            { op: "struct.get", typeIdx: frameIdx, fieldIdx: 1 },
+            { op: "record.get", type: frameIdx, field: 1 },
             { op: "local.set", index: SP },
             { op: "local.get", index: FRAME },
-            { op: "struct.get", typeIdx: frameIdx, fieldIdx: 2 },
+            { op: "record.get", type: frameIdx, field: 2 },
             { op: "local.set", index: SNAP },
             ...restoreCaps(operands, SNAP),
           ],

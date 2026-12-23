@@ -4,7 +4,7 @@ import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { tagOr } from "./dynamic-object-tag.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyGet } from "./dynamic-proxy.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyBase } from "./proxy-target-checks.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";

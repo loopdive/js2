@@ -1,14 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { NativeDeclaredType, NativeDeclaredValType } from "./native-resource-declaration-types.js";
-import { createOpenObjectSubtypeDeclaration } from "./object-layouts.js";
+import { createOpenObjectSubtypeDeclaration, type OpenObjectTypeKeys } from "./object-layouts.js";
 
 export const PRIMITIVE_WRAPPER_KINDS = Object.freeze(["Boolean", "Number", "String", "Symbol", "BigInt"] as const);
 export type PrimitiveWrapperKind = (typeof PRIMITIVE_WRAPPER_KINDS)[number];
 
 /** Symbolic shapes only; a backend owner must authenticate all issued prerequisites. */
-export interface PrimitiveWrapperTypeKeys {
-  readonly object: string;
-  readonly propMap: string;
+export interface PrimitiveWrapperTypeKeys extends OpenObjectTypeKeys {
   readonly anyString: string;
   readonly symbol: string;
 }

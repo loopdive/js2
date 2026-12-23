@@ -174,11 +174,8 @@ function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOw
 }
 
 /** Whether strings are the program's own data there, not the host's. */
-export const ownsNativeStrings = ({
-  backend,
-  target,
-}: Pick<PreparedIrProgramRuntimeProjection, "backend" | "target">) =>
-  backend === "linear" || (backend === "wasmgc" && target === "standalone");
+export const ownsNativeStrings = ({ target }: Pick<PreparedIrProgramRuntimeProjection, "target">) =>
+  target === "standalone";
 
 /** Descriptive census only. The coordinator still authenticates the complete program. */
 function buildInventory(

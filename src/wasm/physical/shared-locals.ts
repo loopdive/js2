@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { isLocalAccess, rewriteChildren, walkChildren, walkInstructionDag } from "../model/instruction-walk.js";
-import type { Instr, LocalDef, ValType } from "../model/instructions.js";
+import type { LocalDef, ValType } from "../model/instructions.js";
 import type { WasmFunction } from "../model/module-records.js";
+import type { NeutralInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { indexPhysicalTypes } from "./type-layout.js";
 
@@ -28,10 +29,10 @@ interface Lifetime {
  * each of them: the local never shows its default value, an enclosing loop's next round writes it again, and a
  * non-nullable one stays valid. Within one lifetime only a loop below the write jumps back.
  */
-function sharableLifetimes(body: Instr[], parameters: number): Lifetime[] {
+function sharableLifetimes(body: NeutralInstr[], parameters: number): Lifetime[] {
   const lifetimes = new Map<number, Lifetime>();
   const unsharable = new Set<number>();
-  const visited = new WeakSet<Instr[]>();
+  const visited = new WeakSet<NeutralInstr[]>();
   let position = 0;
 
   function keepSlot(local: number): void {
@@ -54,7 +55,7 @@ function sharableLifetimes(body: Instr[], parameters: number): Lifetime[] {
       for (const loop of loops) loop.carried.add(local);
     } else keepSlot(local);
   }
-  function visit(list: Instr[], parent: Region | undefined, isLoop: boolean): void {
+  function visit(list: NeutralInstr[], parent: Region | undefined, isLoop: boolean): void {
     if (visited.has(list)) {
       // A list with several parents has one text for all of them, so one lifetime does not describe its locals.
       walkInstructionDag(list, (op) => {
@@ -81,7 +82,7 @@ function sharableLifetimes(body: Instr[], parameters: number): Lifetime[] {
 const slotKind = (type: ValType): string => ("typeIdx" in type ? `${type.kind}:${type.typeIdx}` : type.kind);
 
 /** Give locals of one type whose lifetimes do not overlap the same slot. */
-function shareLocalSlots(fn: WasmFunction, parameters: number): WasmFunction {
+function shareLocalSlots(fn: WasmFunction<NeutralInstr>, parameters: number): WasmFunction<NeutralInstr> {
   const lifetimes = sharableLifetimes(fn.body, parameters);
   if (lifetimes.length < 2) return fn;
   const locals: LocalDef[] = [];
@@ -108,8 +109,8 @@ function shareLocalSlots(fn: WasmFunction, parameters: number): WasmFunction {
   }
   if (locals.length === fn.locals.length) return fn;
 
-  const rewritten = new WeakMap<Instr[], Instr[]>();
-  function rewrite(list: Instr[]): Instr[] {
+  const rewritten = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(list: NeutralInstr[]): NeutralInstr[] {
     let out = rewritten.get(list);
     if (!out) {
       out = list.map((op) =>
@@ -126,7 +127,7 @@ function shareLocalSlots(fn: WasmFunction, parameters: number): WasmFunction {
  * (#8757) Share the locals of each function; V8 refuses one with more than 50,000. A function's result depends on that
  * function alone. Steps that add locals run before this one.
  */
-export function shareLocals<M extends PhysicalModuleStorage>(mod: M): M {
+export function shareLocals<M extends PhysicalModuleStorage<NeutralInstr>>(mod: M): M {
   const types = indexPhysicalTypes(mod.types).entries;
   const functions = mod.functions.map((fn) => {
     const definition = types[fn.typeIdx]?.definition;
