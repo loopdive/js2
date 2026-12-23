@@ -38,6 +38,7 @@
 
 import { indexPhysicalTypes } from "../wasm/physical/type-layout.js";
 import { structuralToken, type FlatTypeDef } from "../wasm/physical/type-tokens.js";
+import { fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { FieldDef, TypeDef, ValType, WasmModule } from "../ir/types.js";
 
 /**
@@ -101,18 +102,6 @@ function typeDefName(t: TypeDef): string | undefined {
     case "rec":
       return undefined;
   }
-}
-
-/** FNV-1a 64-bit over a string; returns a 16-char lowercase hex digest. */
-function fnv1a64(s: string): string {
-  let h = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-  for (let i = 0; i < s.length; i++) {
-    h ^= BigInt(s.charCodeAt(i));
-    h = (h * prime) & mask;
-  }
-  return h.toString(16).padStart(16, "0");
 }
 
 /**
