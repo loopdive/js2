@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8631 — on the Prepared standalone lane ToString and `+` of a built-in function answer the NativeFunction text
+// (§20.2.3.5 step 3). Its name part is the implementation's choice, so the programs read the text around the name.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NATIVE_FUNCTION_SOURCE } from "../src/shared/contracts/native-function-source.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  runPrepared,
+} from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const FRAME = "function frame(s) { return s.slice(0, 9) + s.slice(-19); }\n";
+const UNKNOWN_TEXT = "+ of a function: its source text, which the closure does not carry";
+
+describe("#8631 — the source text of a built-in function", () => {
+  it.each([
+    ["a constructor", `var out = frame(Error + "") + frame(String(RegExp));`],
+    ["a prototype method and a namespace function", `var out = frame("" + [].map) + frame("" + Math.max);`],
+    [
+      "a message a function appends to",
+      `function add(m) { m += " "; return m; } var out = frame(add(Error)) + add("a");`,
+    ],
+    ["a number conversion", `var out = String(+Error);`],
+    [
+      "a toString of its own",
+      `var f = Math.min; f.toString = function () { return "mine"; }; var out = "" + f + frame("" + Math.max);`,
+    ],
+    [
+      "a toString inherited from another constructor",
+      `Error.toString = function () { return "mine"; }; Object.prototype.a = 1; var out = "" + TypeError;`,
+    ],
+    [
+      "a toString written on Function.prototype without its name",
+      `Object.getPrototypeOf(Math.max).toString = function () { return "all"; }; Object.prototype.a = 1;
+       var out = "" + Math.max;`,
+    ],
+  ])("answers as node for %s", async (_name, body) => {
+    await agreesWithNode(FRAME + body, true, runnerOptions(), freshRealmOut);
+  });
+
+  it("is a NativeFunction without a name", async () => {
+    const source = `if (Error + "" !== ${JSON.stringify(NATIVE_FUNCTION_SOURCE)}) throw 1;`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
+
+  it.each([
+    // (#8327) A source function answers its own text; a bound one has the same layout and keeps none.
+    ["of a bound function", `var f = function () {}.bind(null); var out = "" + f;`],
+    [
+      "where the program may delete Function.prototype's toString",
+      `var o = { a: 1 }; delete o.a; var out = "" + Error;`,
+    ],
+    ["where it names Reflect", `var r = Reflect; var out = "" + Error;`],
+  ])("keeps the abort %s", async (_name, source) => {
+    await abortsAtRunTime(source, runnerOptions(), UNKNOWN_TEXT, freshRealmOut);
+  });
+
+  it("names the abort of a constructor whose own properties the realm does not all know", async () => {
+    const reason = "ToPrimitive of a built-in function whose own properties the realm does not all know";
+    await abortsAtRunTime("Object.prototype.a = 1; var out = String(Map);", runnerOptions(), reason, freshRealmOut);
+  });
+});

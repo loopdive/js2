@@ -10,11 +10,7 @@
  * key's string are the program's.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import {
-  IR_CLOSURE_APPLY_ARGUMENTS,
-  IR_CLOSURE_ARGUMENT_LIST,
-  IR_CLOSURE_BIND,
-} from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { functionPrototypeMethodId, type FunctionPrototypeMethod } from "./builtin-prototype-keys.js";
 import {
@@ -31,6 +27,7 @@ import {
   argumentCount,
   argumentOf,
   callSpliced,
+  callWithList,
   closureCall,
   getNamed,
   realmCall,
@@ -172,12 +169,6 @@ export function withArgumentList(
   return (r) => b.kindChain(instr, argArray, r, byList, b.kinds.kindsOf(argArray), CARRIER);
 }
 
-/** Call(`fn`, `thisArg`, the dispatcher's argument `list`) into `result`. */
-export const callWithList =
-  (fn: IrValueId, thisArg: IrValueId) =>
-  (list: IrValueId): Arm =>
-  (r) => [closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [fn, thisArg, list], r)];
-
 /** §20.2.3.1 Function.prototype.apply(thisArg, argArray): Call(`this`, thisArg, the list of argArray). */
 function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const [thisArg, argArray] = call.args as [IrValueId, IrValueId];
@@ -281,8 +272,9 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
 
 /**
  * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
- * the source spells `apply` or (#7979) may call Reflect.apply or Reflect.construct (`reflectLists`); a bound
- * function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
+ * the source spells `apply` or may build another argument list through it (`argumentLists`: (#7979) Reflect.apply or
+ * Reflect.construct, (#8347) a RegExp replace's function replacement); a bound function's [[Call]] where it spells
+ * `bind`; then `call`, `apply` and `bind`, each
  * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
  * tests them).
  */
@@ -302,7 +294,7 @@ export function functionMethodRungs(program: LegalizationProgram): CallerRung[] 
         ]
       : [];
   return [
-    ...(spelled("apply") || program.objects.reflectLists ? [{ ids: [], test: listElementTest }] : []),
+    ...(spelled("apply") || program.objects.argumentLists ? [{ ids: [], test: listElementTest }] : []),
     ...(bindsFunctions(program)
       ? [
           {

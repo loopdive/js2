@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, a DataView and (#7978) a TypedArray
- * are one carrier, an ordinary object with five more fields ({@link BUFFER_SLOT}): the bytes, the viewed ArrayBuffer
- * (null for an ArrayBuffer itself), the view's window on the bytes and a TypedArray's element type. No buffer is
- * resized on this path, so a view shares its buffer's byte array for its lifetime; (#8168) DetachArrayBuffer clears
- * the ArrayBuffer's bytes, and a view reads that through its viewed buffer ({@link viewDetached}). The brand in the
- * object's flags tells the three apart. A TypedArray's own bodies are `realm-typed-array-bodies.ts`.
+ * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, (#8365) a SharedArrayBuffer
+ * (§25.2), a DataView and (#7978) a TypedArray are one carrier, an ordinary object with five more fields
+ * ({@link BUFFER_SLOT}): the bytes, the viewed buffer (null for a buffer itself), the view's window on the bytes and a
+ * TypedArray's element type. No buffer is resized on this path, so a view shares its buffer's byte array for its
+ * lifetime; (#8168) DetachArrayBuffer clears the ArrayBuffer's bytes, and a view reads that through its viewed buffer
+ * ({@link viewDetached}). The brand in the object's flags tells them apart. A TypedArray's own bodies are
+ * `realm-typed-array-bodies.ts`.
  *
  * The caller has run every step that can call the program (ToNumber, ToBoolean, RequireInternalSlot of a method's
  * receiver); these bodies own the steps on the slots, and throw the RangeErrors of ToIndex and of a window past its
  * buffer.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { BlockType, FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
@@ -21,6 +23,7 @@ import {
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { testBrand } from "./ordinary-object-descriptor-common.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
@@ -66,7 +69,11 @@ export interface RealmBufferOperands {
   readonly bytesTypeIdx: number;
   /** The realm's initializer, and the global holding each constructor's prototype once it has run. */
   readonly initializer: FuncHandle;
-  readonly prototypes: { readonly arrayBuffer: number; readonly dataView: number };
+  readonly prototypes: {
+    readonly arrayBuffer: number;
+    readonly dataView: number;
+    readonly sharedArrayBuffer?: number;
+  };
   readonly boxNumber: FuncHandle;
   readonly throwTypeError: (message: string) => Instr[];
   readonly throwRangeError: (message: string) => Instr[];
@@ -127,19 +134,17 @@ export const detachedTypeErrorWhere = (d: RealmBufferOperands, test: Instr[]): I
 const rangeErrorAbove = (d: RealmBufferOperands, local: number, limit: Instr[], message: string): Instr[] =>
   rangeErrorWhere(d, [get(local), ...limit, { op: "f64.convert_i32_s" }, { op: "f64.gt" }], message);
 /** Whether (an i32) the externref in `local` is a carrier with `brand`. */
-export const isBranded = (d: CarrierOperands, local: number, brand: number): Instr[] => [
+export const isBranded = (d: CarrierOperands, local: number, brand: RealmBrand): Instr[] => [
   get(local),
   { op: "any.convert_extern" },
   { op: "ref.test", typeIdx: d.bufferTypeIdx },
   {
     op: "if",
     blockType: value({ kind: "i32" }),
-    then: [
-      ...carrierOf(d, local),
-      { op: "struct.get", typeIdx: d.bufferTypeIdx, fieldIdx: OBJECT_FIELD.flags },
-      i32(brand),
-      { op: "i32.and" },
-    ],
+    then: testBrand(
+      [...carrierOf(d, local), { op: "struct.get", typeIdx: d.bufferTypeIdx, fieldIdx: OBJECT_FIELD.flags }],
+      brand,
+    ),
     else: [i32(0)],
   },
 ];
@@ -151,7 +156,7 @@ export const isBranded = (d: CarrierOperands, local: number, brand: number): Ins
 export function allocate(
   d: RealmBufferOperands,
   prototype: Instr[],
-  brand: number,
+  brand: RealmBrand,
   slots: Instr[],
   element: Instr[] = [i32(0)],
 ): Instr[] {
@@ -192,9 +197,12 @@ export function buildToIndexDefinition(d: RealmBufferOperands): Definition {
   };
 }
 
-/** A fresh, zero-filled ArrayBuffer of the i32 byte length `byteLength` pushes, which it pushes twice. */
-export const arrayBufferOf = (d: RealmBufferOperands, byteLength: Instr[]): Instr[] =>
-  allocate(d, [{ op: "global.get", index: d.prototypes.arrayBuffer }], REALM_BRAND.arrayBuffer, [
+/** The buffers that own their bytes, by the name of their brand and prototype. */
+export type ByteBufferKind = "arrayBuffer" | "sharedArrayBuffer";
+
+/** A fresh, zero-filled buffer of `kind` of the i32 byte length `byteLength` pushes, which it pushes twice. */
+export const byteBufferOf = (d: RealmBufferOperands, kind: ByteBufferKind, byteLength: Instr[]): Instr[] =>
+  allocate(d, [{ op: "global.get", index: d.prototypes[kind]! }], REALM_BRAND[kind], [
     ...byteLength,
     { op: "array.new_default", typeIdx: d.bytesTypeIdx },
     { op: "ref.null.extern" },
@@ -202,13 +210,16 @@ export const arrayBufferOf = (d: RealmBufferOperands, byteLength: Instr[]): Inst
     ...byteLength,
   ]);
 
-/** `js.object.create-array-buffer(byteLength) -> buffer`: AllocateArrayBuffer of an index (§25.1.3.1), zero-filled. */
-export function buildArrayBufferCreateDefinition(d: RealmBufferOperands): Definition {
+/**
+ * `js.object.create-array-buffer(byteLength) -> buffer`: AllocateArrayBuffer of an index (§25.1.3.1), zero-filled;
+ * (#8365) `js.object.create-shared-array-buffer`: AllocateSharedArrayBuffer (§25.2.2.1) alike.
+ */
+export function buildByteBufferCreateDefinition(d: RealmBufferOperands, kind: ByteBufferKind): Definition {
   return {
     locals: [],
     body: [
       ...rangeErrorAbove(d, 0, [i32(MAX_BYTE_LENGTH)], REALM_BUFFER_LITERALS.allocation),
-      ...arrayBufferOf(d, [get(0), { op: "i32.trunc_sat_f64_s" }]),
+      ...byteBufferOf(d, kind, [get(0), { op: "i32.trunc_sat_f64_s" }]),
     ],
   };
 }
@@ -238,7 +249,7 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
 }
 
 /**
- * `js.object.create-data-view(buffer, byteOffset) -> view`: the view of the realm ArrayBuffer `buffer` from the index
+ * `js.object.create-data-view(buffer, byteOffset) -> view`: the view of the realm buffer `buffer` from the index
  * `byteOffset` to its end (§25.3.2.1 steps 4-8), the TypeError where it is detached and the RangeError where the
  * offset is past it.
  */
@@ -574,10 +585,11 @@ export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length";
 
 /**
  * (#8168) What a view's getter of a number answers where its buffer is detached: a DataView's throws the TypeError
- * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); an ArrayBuffer's own byte length is 0 then.
+ * (§25.3.4.2-3), a TypedArray's answers 0 (§23.2.3.2-3, §23.2.3.21); a buffer's own byte length needs no test.
  */
-function detachedView(d: RealmBufferOperands, brand: number, slot: BufferSlot, carrier: number): Instr[] {
-  if (slot === "buffer" || brand === REALM_BRAND.arrayBuffer) return [];
+function detachedView(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot, carrier: number): Instr[] {
+  const isView = brand === REALM_BRAND.dataView || brand === REALM_BRAND.typedArray;
+  if (slot === "buffer" || !isView) return [];
   const zero: Instr[] = [f64(0), { op: "call", funcIdx: d.boxNumber }, { op: "return" }];
   const answer = brand === REALM_BRAND.dataView ? d.throwTypeError(REALM_BUFFER_LITERALS.detached) : zero;
   return [...viewDetached(d, [get(carrier)]), { op: "if", blockType: empty, then: answer }];
@@ -587,7 +599,7 @@ function detachedView(d: RealmBufferOperands, brand: number, slot: BufferSlot, c
  * A prototype getter `(this) -> value` (§25.1.6.1, §25.3.4.1-3): the slot `slot` of a carrier with `brand`, the
  * TypeError for any other `this`.
  */
-export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: number, slot: BufferSlot): Definition {
+export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot): Definition {
   const carrier = 1;
   return {
     locals: [carrierLocal(d, "carrier")],
@@ -604,7 +616,7 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: numbe
   };
 }
 
-// The caller has checked the ArrayBuffer brand. Read the internal length before either bound is coerced.
+// The caller has checked the buffer's brand. Read the internal length before either bound is coerced.
 export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
   return {
     locals: [],

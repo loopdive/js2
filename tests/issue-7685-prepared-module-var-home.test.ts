@@ -107,7 +107,7 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 
-  it("homes a leaf module's nested var and refuses an importing module's", async () => {
+  it("homes a leaf module's nested var and (#8569) an importing module's", async () => {
     const leaf = `function r() { return typeof w; } var e = r(); if (e !== "undefined") throw 2; else { var w = 5; }
       export function d() { return Number(w); }`;
     const program = (entry: string) =>
@@ -117,10 +117,9 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
     instantiatePreparedArtifact(homed);
     const wrong = await program(`import { d } from "./leaf.mjs"; if (d() !== 6) throw 1;`);
     expect(() => instantiatePreparedArtifact(wrong)).toThrow(WebAssembly.Exception);
-    const refused = await program(`import { d } from "./leaf.mjs"; if (d() === 5) { var q = 1; }`);
-    expect(refused.errors.map((error) => error.message).join("\n")).toContain(
-      "module binding q has no exact typed storage: not-direct",
-    );
+    const importer = await program(`import { d } from "./leaf.mjs"; if (d() === 5) { var q = 1; }`);
+    expect(importer.errors.map((error) => error.message)).toEqual([]);
+    instantiatePreparedArtifact(importer);
   });
 
   it("holds a private array literal: hoisted value, identity, alias writes, same-spelling locals", async () => {

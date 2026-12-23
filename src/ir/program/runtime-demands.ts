@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
+import type { IrFunction, IrInstr } from "../core/nodes.js";
 import {
   IR_STRING_COMPARE_FN,
   JSSTR_CHARCODEAT_FN,
@@ -11,6 +11,104 @@ import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_STRING_CONCAT_5_FN } from "../
 import { parseIrStringConcatManyArity } from "../core/string-runtime.js";
 import { irGeneratorNumberBoxDemand } from "../runtime/generator-support.js";
 import { hasLoneSurrogate } from "../../shared/contracts/string-surrogate.js";
+import { readBodies, type BodyReader } from "./body-readers.js";
+
+/** Each demand is one reader; `irProgramRuntimeDemands` asks all of them in one walk (#8748). */
+type DemandReader<T> = () => BodyReader<T>;
+
+const anyInstruction =
+  (matches: (instruction: IrInstr) => boolean): DemandReader<boolean> =>
+  () => {
+    let found = false;
+    return { read: (instruction) => void (found ||= matches(instruction)), result: () => found };
+  };
+
+/** The symbol of an intrinsic-bound call. */
+const calledIntrinsic = (instruction: IrInstr): string | undefined =>
+  instruction.kind === "call" && instruction.target.binding.kind === "intrinsic"
+    ? instruction.target.binding.symbol
+    : undefined;
+
+/** One demand alone, over any set of functions. */
+const demandOf =
+  <T>(create: DemandReader<T>) =>
+  (fns: readonly IrFunction[]): T =>
+    readBodies(fns, { demand: create() }).demand;
+
+const stringCompare = anyInstruction((instruction) => calledIntrinsic(instruction) === IR_STRING_COMPARE_FN);
+const stdoutAppend = anyInstruction((instruction) => calledIntrinsic(instruction) === IR_ASYNC_CONSOLE_LOG_STRING_FN);
+const stringEq = anyInstruction((instruction) => instruction.kind === "string.eq");
+const stringLen = anyInstruction((instruction) => instruction.kind === "string.len");
+const functionPrototypeCall = anyInstruction(
+  (instruction) =>
+    instruction.kind === "call" &&
+    instruction.target.binding.kind === "runtime" &&
+    instruction.target.binding.symbol === FUNCTION_PROTOTYPE_CALL_HELPER,
+);
+const stringCharCodeAt = anyInstruction((instruction) => {
+  const symbol = calledIntrinsic(instruction);
+  return (
+    instruction.kind === "string.char_code_at" || symbol === JSSTR_CHARCODEAT_FN || symbol === NATIVE_CHARCODEAT_FN
+  );
+});
+
+const stringConcat: DemandReader<{ readonly immutable: boolean; readonly owned: boolean }> = () => {
+  let immutable = false;
+  let owned = false;
+  return {
+    read(instruction) {
+      if (instruction.kind !== "string.concat") return;
+      if ((instruction.concatMode ?? "immutable") === "owned-append") owned = true;
+      else immutable = true;
+    },
+    result: () => ({ immutable, owned }),
+  };
+};
+
+const hostCallbackWrap: DemandReader<{ readonly host: boolean; readonly nativeDispatch: boolean }> = () => {
+  let host = false;
+  let nativeDispatch = false;
+  return {
+    read(instruction) {
+      if (instruction.kind !== "closure.new") return;
+      if (instruction.hostOneShot === true) host = true;
+      if (instruction.domCallbackAuthority !== undefined) nativeDispatch = true;
+    },
+    result: () => ({ host, nativeDispatch }),
+  };
+};
+
+const stringConst: DemandReader<{ readonly literal: boolean; readonly utf16: boolean }> = () => {
+  let literal = false;
+  let utf16 = false;
+  const note = (value: string): void => {
+    literal = true;
+    utf16 ||= hasLoneSurrogate(value);
+  };
+  return {
+    read(instruction) {
+      if (instruction.kind === "string.const") note(instruction.value);
+      if (instruction.kind === "extern.regex") {
+        note(instruction.pattern);
+        note(instruction.flags);
+      }
+    },
+    result: () => ({ literal, utf16 }),
+  };
+};
+
+const stringConcatMany: DemandReader<{ readonly arities: readonly number[] }> = () => {
+  const arities = new Set<number>();
+  return {
+    read(instruction) {
+      const symbol = calledIntrinsic(instruction);
+      if (symbol === undefined) return;
+      const arity = symbol === IR_ASYNC_STRING_CONCAT_5_FN ? 5 : parseIrStringConcatManyArity(symbol);
+      if (arity !== null) arities.add(arity);
+    },
+    result: () => ({ arities: Object.freeze([...arities].sort((left, right) => left - right)) }),
+  };
+};
 
 /**
  * (#3526 F2-S1) True when any of `fns` performs a string relational compare.
@@ -21,31 +119,7 @@ import { hasLoneSurrogate } from "../../shared/contracts/string-surrogate.js";
  * the `gen.setReturn` one. The same predicate answers the freeze request and
  * the owner-local partition below, so the two can never disagree.
  */
-export const irStringCompareDemand = (fns: readonly IrFunction[]): boolean => callsIntrinsic(fns, IR_STRING_COMPARE_FN);
-
-/** (#7709) True when any of `fns` appends a line to the program's stdout (the native output sink). */
-export const irStdoutAppendDemand = (fns: readonly IrFunction[]): boolean =>
-  callsIntrinsic(fns, IR_ASYNC_CONSOLE_LOG_STRING_FN);
-
-/** True when any of `fns` calls the intrinsic-bound callable `symbol`. */
-function callsIntrinsic(fns: readonly IrFunction[], symbol: string): boolean {
-  for (const fn of fns) {
-    let found = false;
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (found || instr.kind !== "call") return;
-          const { binding } = instr.target;
-          if (binding.kind === "intrinsic" && binding.symbol === symbol) found = true;
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-    if (found) return true;
-  }
-  return false;
-}
+export const irStringCompareDemand = demandOf(stringCompare);
 
 /**
  * (#3526 F2-S3) True when any of `fns` compares two strings for equality.
@@ -55,48 +129,18 @@ function callsIntrinsic(fns: readonly IrFunction[], symbol: string): boolean {
  * The same predicate answers the freeze request and the owner-local partition
  * below, so the two can never disagree.
  */
-export function irStringEqDemand(fns: readonly IrFunction[]): boolean {
-  for (const fn of fns) {
-    let found = false;
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "string.eq") found = true;
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-    if (found) return true;
-  }
-  return false;
-}
+export const irStringEqDemand = demandOf(stringEq);
 
 /**
  * (#3526 F2-S4) True when any of `fns` reads a string's `.length`.
  *
- * A plain `string.len` instruction-kind scan, the twin of `irStringEqDemand`.
+ * A plain `string.len` instruction-kind test, the twin of `irStringEqDemand`.
  * The same predicate answers the freeze request and the owner-local partition
  * below, so the two can never disagree — and it is deliberately the same
  * enumeration `prepareStrings`'s `usesStringLen` scan performs, so the freeze
  * cannot request a row for a demand the attachment pass will not find.
  */
-export function irStringLenDemand(fns: readonly IrFunction[]): boolean {
-  for (const fn of fns) {
-    let found = false;
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "string.len") found = true;
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-    if (found) return true;
-  }
-  return false;
-}
+export const irStringLenDemand = demandOf(stringLen);
 
 /**
  * (#3526 F2-S5) Which concat MODES any of `fns` performs.
@@ -111,27 +155,7 @@ export function irStringLenDemand(fns: readonly IrFunction[]): boolean {
  * The same predicate answers the freeze request and the owner-local partition
  * below, so the two can never disagree.
  */
-export function irStringConcatDemand(fns: readonly IrFunction[]): {
-  readonly immutable: boolean;
-  readonly owned: boolean;
-} {
-  let immutable = false;
-  let owned = false;
-  for (const fn of fns) {
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind !== "string.concat") return;
-          if ((instr.concatMode ?? "immutable") === "owned-append") owned = true;
-          else immutable = true;
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-  }
-  return { immutable, owned };
-}
+export const irStringConcatDemand = demandOf(stringConcat);
 
 /**
  * (#3526 F3-S1) Which host callback MAKER arms any of `fns` crosses.
@@ -148,27 +172,7 @@ export function irStringConcatDemand(fns: readonly IrFunction[]): {
  * The same predicate answers the freeze request and the owner-local partition
  * below, so the two can never disagree.
  */
-export function irHostCallbackWrapDemand(fns: readonly IrFunction[]): {
-  readonly host: boolean;
-  readonly nativeDispatch: boolean;
-} {
-  let host = false;
-  let nativeDispatch = false;
-  for (const fn of fns) {
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind !== "closure.new") return;
-          if (instr.hostOneShot === true) host = true;
-          if (instr.domCallbackAuthority !== undefined) nativeDispatch = true;
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-  }
-  return { host, nativeDispatch };
-}
+export const irHostCallbackWrapDemand = demandOf(hostCallbackWrap);
 
 /**
  * (#3526 F3-S3) Whether any of `fns` calls the `%Function.prototype%` helper.
@@ -179,22 +183,7 @@ export function irHostCallbackWrapDemand(fns: readonly IrFunction[]): {
  * runtime symbol — so this is read off `call`, the only place the use is
  * visible before the freeze.
  */
-export function irFunctionPrototypeCallDemand(fns: readonly IrFunction[]): boolean {
-  let used = false;
-  for (const fn of fns) {
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind !== "call" || instr.target.binding.kind !== "runtime") return;
-          if (instr.target.binding.symbol === FUNCTION_PROTOTYPE_CALL_HELPER) used = true;
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-  }
-  return used;
-}
+export const irFunctionPrototypeCallDemand = demandOf(functionPrototypeCall);
 
 /**
  * (#3526 F2-S8) Which literal-storage namespaces any of `fns` needs.
@@ -213,33 +202,7 @@ export function irFunctionPrototypeCallDemand(fns: readonly IrFunction[]): boole
  * the host arm, never an arm of its own — the pair says which feature ROWS the
  * module needs, not which authority answers them.
  */
-export function irStringConstDemand(fns: readonly IrFunction[]): {
-  readonly literal: boolean;
-  readonly utf16: boolean;
-} {
-  let literal = false;
-  let utf16 = false;
-  const note = (value: string): void => {
-    literal = true;
-    utf16 ||= hasLoneSurrogate(value);
-  };
-  for (const fn of fns) {
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "string.const") note(instr.value);
-          if (instr.kind === "extern.regex") {
-            note(instr.pattern);
-            note(instr.flags);
-          }
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-  }
-  return { literal, utf16 };
-}
+export const irStringConstDemand = demandOf(stringConst);
 
 /**
  * (#3526 F2-S7) True when any of `fns` performs a guarded `charCodeAt` read.
@@ -262,32 +225,7 @@ export function irStringConstDemand(fns: readonly IrFunction[]): {
  * The same predicate answers the freeze request and the owner-local partition
  * below, so the two can never disagree.
  */
-export function irStringCharCodeAtDemand(fns: readonly IrFunction[]): boolean {
-  for (const fn of fns) {
-    let found = false;
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind === "string.char_code_at") {
-            found = true;
-            return;
-          }
-          if (instr.kind !== "call" || instr.target.binding.kind !== "intrinsic") return;
-          if (
-            instr.target.binding.symbol === JSSTR_CHARCODEAT_FN ||
-            instr.target.binding.symbol === NATIVE_CHARCODEAT_FN
-          ) {
-            found = true;
-          }
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-    if (found) return true;
-  }
-  return false;
-}
+export const irStringCharCodeAtDemand = demandOf(stringCharCodeAt);
 
 /**
  * (#3526 F2-S6) The sorted unique arities any of `fns` concatenates in one
@@ -302,41 +240,33 @@ export function irStringCharCodeAtDemand(fns: readonly IrFunction[]): boolean {
  *
  * A module with no fused root returns `[]` and freezes no family row.
  */
-export function irStringConcatManyDemand(fns: readonly IrFunction[]): { readonly arities: readonly number[] } {
-  const arities = new Set<number>();
-  for (const fn of fns) {
-    const scan = (buffer: readonly IrInstr[]): void => {
-      for (const root of buffer) {
-        forEachInstrDeep(root, (instr) => {
-          if (instr.kind !== "call" || instr.target.binding.kind !== "intrinsic") return;
-          const symbol = instr.target.binding.symbol;
-          if (symbol === IR_ASYNC_STRING_CONCAT_5_FN) {
-            arities.add(5);
-            return;
-          }
-          const arity = parseIrStringConcatManyArity(symbol);
-          if (arity !== null) arities.add(arity);
-        });
-      }
-    };
-    for (const block of fn.blocks) scan(block.instrs);
-    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
-  }
-  return { arities: Object.freeze([...arities].sort((left, right) => left - right)) };
+export const irStringConcatManyDemand = demandOf(stringConcatMany);
+
+/** Every demand of one function. The generator one needs value types and walks generators only. */
+export function irProgramRuntimeDemands(fn: IrFunction) {
+  return {
+    generatorNumberBoxDemand: irGeneratorNumberBoxDemand([fn]),
+    ...readBodies([fn], {
+      stringCompareDemand: stringCompare(),
+      stringEqDemand: stringEq(),
+      stringLenDemand: stringLen(),
+      stringConcatDemand: stringConcat(),
+      stringCharCodeAtDemand: stringCharCodeAt(),
+      stringConcatManyDemand: stringConcatMany(),
+      stringConstDemand: stringConst(),
+      hostCallbackWrapDemand: hostCallbackWrap(),
+      functionPrototypeCallDemand: functionPrototypeCall(),
+    }),
+  };
 }
 
-export function irProgramRuntimeDemands(fn: IrFunction) {
-  const functions = [fn];
-  return {
-    generatorNumberBoxDemand: irGeneratorNumberBoxDemand(functions),
-    stringCompareDemand: irStringCompareDemand(functions),
-    stringEqDemand: irStringEqDemand(functions),
-    stringLenDemand: irStringLenDemand(functions),
-    stringConcatDemand: irStringConcatDemand(functions),
-    stringCharCodeAtDemand: irStringCharCodeAtDemand(functions),
-    stringConcatManyDemand: irStringConcatManyDemand(functions),
-    stringConstDemand: irStringConstDemand(functions),
-    hostCallbackWrapDemand: irHostCallbackWrapDemand(functions),
-    functionPrototypeCallDemand: irFunctionPrototypeCallDemand(functions),
-  };
+/** What the native string setup and (#7709) the stdout sink have to provide for `fns`. */
+export function irNativeStringDemands(fns: readonly IrFunction[]) {
+  return readBodies(fns, {
+    constant: stringConst(),
+    eq: stringEq(),
+    len: stringLen(),
+    concat: stringConcat(),
+    stdoutAppend: stdoutAppend(),
+  });
 }
