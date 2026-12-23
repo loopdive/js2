@@ -28,8 +28,7 @@ import {
 } from "../../../ir/program/native-value-resources.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -805,7 +804,7 @@ export function emitPreparedNativeStringLiteral(
   alloc?: AllocSiteId,
   storage?: IrGlobalRef,
   materializer?: IrFuncRef,
-): readonly Instr[] {
+): readonly NeutralInstr[] {
   const owner = ownerFor(pack);
   const requested = tuple(ownerUnitId, value, alloc, storage, materializer);
   const { demands, plan } = owner.input;
@@ -844,9 +843,9 @@ export function preparedNativeStringResolver(
     alloc?: AllocSiteId,
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
-  ) => readonly Instr[];
-  readonly emitStringConcat?: () => readonly Instr[];
-  readonly emitStringEquals: () => readonly Instr[];
+  ) => readonly NeutralInstr[];
+  readonly emitStringConcat?: () => readonly NeutralInstr[];
+  readonly emitStringEquals: () => readonly NeutralInstr[];
   readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;

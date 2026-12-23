@@ -9,7 +9,7 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -25,19 +25,19 @@ type Sites = {
   eligible: ReadonlyMap<number, readonly number[] | undefined>;
   factory: number;
 };
-type Block = Extract<Instr, { op: "block" }>;
-const local = (op: Instr | undefined, i: number) => op?.op === "local.get" && op.index === i;
-const miss: Instr = { op: "br_if", depth: 0 };
-const nil: Instr = { op: "ref.null.eq" };
+type Block = Extract<NeutralInstr, { op: "block" }>;
+const local = (op: NeutralInstr | undefined, i: number) => op?.op === "local.get" && op.index === i;
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
 const anyref = { kind: "anyref" } as const;
 
 // A direct call may throw. Only dispense with the replacement-object test when
 // all its normal exits are the realm's undefined and there can be no fallthrough.
-function undefinedResult(mod: PhysicalModuleStorage, fn: WasmFunction, global: number) {
+function undefinedResult(mod: PhysicalModuleStorage<NeutralInstr>, fn: WasmFunction<NeutralInstr>, global: number) {
   if (fn.body.at(-1)?.op !== "return" || mod.globals[global]?.mutable !== false) return false;
   // Breadth first sees a shared arm at its shallowest nesting. Any branch that
   // can escape the function at any use is visible at that depth.
-  const seen = new WeakSet<Instr[]>();
+  const seen = new WeakSet<NeutralInstr[]>();
   const pending = [{ ops: fn.body, depth: 0 }];
   for (const { ops, depth } of pending) {
     if (seen.has(ops)) continue;
@@ -51,7 +51,6 @@ function undefinedResult(mod: PhysicalModuleStorage, fn: WasmFunction, global: n
       }
       if (
         op.op === "return_call" ||
-        op.op === "return_call_ref" ||
         op.op === "br_table" ||
         op.op === "try_table" ||
         ((op.op === "br" || op.op === "br_if") && op.depth >= depth)
@@ -74,7 +73,7 @@ function straightBridge(block: Block, undefinedGlobal: number) {
         (op) =>
           op.op === "local.get" ||
           op.op === "i32.const" ||
-          op.op === "ref.null.eq" ||
+          op.op === "object.null" ||
           (op.op === "global.get" && op.index === undefinedGlobal),
       )
   );
@@ -85,13 +84,13 @@ function straightBridge(block: Block, undefinedGlobal: number) {
 // The bag slot and the descriptor value are reloaded on every construction.
 function buildHelper(
   s: NativeReceiverSlots,
-  wrapper: WasmFunction,
+  wrapper: WasmFunction<NeutralInstr>,
   block: Block,
   entry: number,
   factory: number,
   count: number,
   self: number,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const bag = count,
     map = count + 1,
     cell = count + 2,
@@ -115,12 +114,12 @@ function buildHelper(
         body: [
           ...block.body.slice(0, 10),
           get(1),
-          { op: "ref.cast", typeIdx: self },
+          { op: "object.as", type: self },
           field(self, CLOSURE_BAG_FIELD_IDX),
           set(bag),
           ...checkedMap(s, bag, map),
           get(bag),
-          { op: "ref.cast", typeIdx: s.object },
+          { op: "object.as", type: s.object },
           field(s.object, OBJECT_FIELD.flags),
           n(NOT_CONSTRUCTOR),
           { op: "i32.and" },
@@ -129,7 +128,7 @@ function buildHelper(
           set(key),
           ...liveField(s, { map, cell }, key),
           tee(proto),
-          { op: "ref.test", typeIdx: s.object },
+          { op: "object.is", type: s.object },
           { op: "i32.eqz" },
           miss,
           get(proto),
@@ -148,14 +147,14 @@ function buildHelper(
 
 type Records = NonNullable<NativeReceiverSlots["records"]>;
 type Guards = NonNullable<Records["construction"]>;
-type Target = (op?: Instr) => number | undefined;
-const reload = (save?: Instr, read?: Instr) => save?.op === "local.set" && local(read, save.index);
+type Target = (op?: NeutralInstr) => number | undefined;
+const reload = (save?: NeutralInstr, read?: NeutralInstr) => save?.op === "local.set" && local(read, save.index);
 
 // Prove the selected arm for the live ordinary prototype or the constructor's
 // undefined result. Only the realm's pure predicates may be skipped. Track
 // every spill so a skipped store cannot change a later operand.
 function knownKindBranch(
-  ops: Instr[],
+  ops: NeutralInstr[],
   start: number,
   value: number,
   kind: "object" | "undefined",
@@ -171,7 +170,7 @@ function knownKindBranch(
         id = target(predicate);
       if (id === checks.isUndefined) stack.push(kind === "undefined");
       else if (
-        predicate?.op === "ref.is_null" ||
+        predicate?.op === "object.is_null" ||
         id === checks.isFunction ||
         (id !== undefined && checks.primitive.has(id))
       )
@@ -197,7 +196,7 @@ function knownKindBranch(
 
 // Follow only the branch selected by a non-null ordinary object. A nested
 // result may be forwarded through a temporary before its enclosing join.
-function allocationPath(b: Instr[], proto: number, target: Target, checks: Guards, factory: number) {
+function allocationPath(b: NeutralInstr[], proto: number, target: Target, checks: Guards, factory: number) {
   const first = knownKindBranch(b, 5, proto, "object", checks, target);
   if (!first) return;
   const stored = new Set([proto, ...first.spills.keys()]);
@@ -222,7 +221,7 @@ function allocationPath(b: Instr[], proto: number, target: Target, checks: Guard
   }
 }
 
-function keepsReceiver(ops: Instr[], receiver: number, answer: number, checks: Guards, target: Target) {
+function keepsReceiver(ops: NeutralInstr[], receiver: number, answer: number, checks: Guards, target: Target) {
   if (answer === receiver) return false;
   const arm = knownKindBranch(ops, 0, answer, "undefined", checks, target);
   return (
@@ -235,7 +234,7 @@ function keepsReceiver(ops: Instr[], receiver: number, answer: number, checks: G
 
 // Only a terminal factory can discard all the expansion's private locals.
 // There is no post-join use, exception handler or label outside this expression.
-function ordinaryTail(body: Instr[], checks: Guards, target: Target) {
+function ordinaryTail(body: NeutralInstr[], checks: Guards, target: Target) {
   const end = body.length;
   const branch = body[end - 2],
     loaded = body[end - 4],
@@ -315,10 +314,10 @@ function invocation(
 }
 
 export function specializeConstructors(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   getter: number,
-  functions: WasmFunction[],
+  functions: WasmFunction<NeutralInstr>[],
   sites: Sites,
 ) {
   const s = slots.records!;
@@ -369,7 +368,8 @@ export function specializeConstructors(
         entry === undefined ||
         tag?.op !== "i32.const" ||
         tag.value !== entry ||
-        self?.op !== "ref.cast" ||
+        self?.op !== "object.as" ||
+        self.nullable ||
         block.body.at(-1)?.op !== "return" ||
         !sites.eligible.get(entry)
       )
@@ -386,17 +386,17 @@ export function specializeConstructors(
       )
         continue;
       helper = functions.length;
-      functions.push(buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.typeIdx));
+      functions.push(buildHelper(slots, wrapper, block, entry, sites.factory, type.params.length, self.type));
       handlers.set(bridge, helper);
     }
     // Slot zero is the bridge's receiver parameter, filled only after allocation.
     const tmp = sig.params.length + f.locals.length;
-    const construct: Instr[] = [
+    const construct: NeutralInstr[] = [
       nil,
       ...args,
       { op: "call", funcIdx: helper },
       tee(tmp),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "if", blockType: { kind: "val", type: anyref }, then: fallback, else: [get(tmp)] },
       { op: "return" },
     ];

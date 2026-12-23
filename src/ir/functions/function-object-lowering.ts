@@ -12,7 +12,7 @@ import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowe
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncGeneratorFunction, isGeneratorFunction } from "../async/generator-selection.js";
 import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
@@ -25,6 +25,7 @@ import {
   FUNCTION_CONSTRUCTOR_KIND,
   type FunctionConstructorKind,
 } from "../../shared/contracts/function-constructor-kind.js";
+import { IR_DYN_ASYNC_GENERATOR_FUNCTION } from "../../shared/contracts/async-function-helper.js";
 import { findConstructorImplementation } from "../../shared/class-syntax.js";
 import {
   IR_DYN_CALL_ARGUMENT_FN,
@@ -173,12 +174,13 @@ export type FunctionObjectSource =
  * (#7354 O2) Whether a source function has [[Construct]], and which: a function declaration or expression
  * (MakeConstructor in §10.2.9's callers) or (#7840) a class (ClassDefinitionEvaluation, §15.7.14); an arrow, a method,
  * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
- * (`dynamicConstruct`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
- * is one: it gets its own `prototype`.
+ * (`dynamicConstruct`). (#8038) A generator declaration's, (#8123) expression's or (#8124) method's kind says it
+ * is one: it gets its own `prototype`; (#8386) an async one's then moves to the async family
+ * (`IR_DYN_ASYNC_GENERATOR_FUNCTION`).
  */
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
-  if (isSyncGeneratorFunction(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
+  if (isGeneratorFunction(fn)) return FUNCTION_CONSTRUCTOR_KIND.generator;
   return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
 }
 
@@ -219,6 +221,14 @@ function emitFunctionName(builder: IrFunctionBuilder, fn: FunctionObjectSource, 
   return prefix ? builder.emitStringConcat(builder.emitStringConst(prefix), name) : name;
 }
 
+/** The text `fn` keeps: its own, but a dynamic function's declaration stands under the `name` it is given (#7487). */
+function sourceTextUnder(fn: FunctionObjectSource, name: FunctionObjectName): string {
+  const text = fn.getText();
+  if (!ts.isFunctionDeclaration(fn) || !fn.name || typeof name !== "string" || name === fn.name.text) return text;
+  const start = fn.getStart();
+  return text.slice(0, fn.name.getStart() - start) + name + text.slice(fn.name.end - start);
+}
+
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -252,6 +262,7 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
+  const object = builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature));
   const source =
     !identity &&
     (ts.isFunctionExpression(fn) ||
@@ -259,7 +270,7 @@ export function emitFunctionObjectInit(
       (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
     fn.pos >= 0 &&
     (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
-      ? fn.getText()
+      ? sourceTextUnder(fn, name)
       : undefined;
   const metadata = identity ?? source;
   builder.emitCall(
@@ -267,7 +278,7 @@ export function emitFunctionObjectInit(
       identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
     ),
     [
-      builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
+      object,
       builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
       builder.emitConst(
         { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
@@ -279,6 +290,7 @@ export function emitFunctionObjectInit(
     ],
     null,
   );
+  if (isAsyncGeneratorFunction(fn)) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_GENERATOR_FUNCTION), [object], null);
 }
 
 /**
@@ -392,6 +404,24 @@ export function functionObjectDynamicValue(
   demoteToLegacy(
     "operand-coercion-unsupported",
     `ir/from-ast: function member operand has no canonical carrier (${cx.funcName})`,
+  );
+}
+
+/**
+ * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
+ * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.
+ */
+export function interceptedOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  method: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  const type = cx.builder.typeOf(value);
+  if (type.kind === "dynamic" || createsFunctionObjects(cx)) return functionObjectDynamicValue(value, source, cx);
+  demoteToLegacy(
+    "method-call-unsupported",
+    `ir/from-ast: ${method} of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
   );
 }
 
@@ -869,7 +899,7 @@ export function nativeClosureCall(
   const args = argumentSources.map((argument) =>
     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
   );
-  return nativeClosureWithValues(builder, callee, receiver, args, prototypeMethod);
+  return callFunctionObject(builder, callee, receiver, args, prototypeMethod);
 }
 
 function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
@@ -885,7 +915,7 @@ export function callNativeMemberWithValues(
   args: readonly IrValueId[] | (() => readonly IrValueId[]),
 ): IrValueId {
   const callee = namedMemberRead(builder, receiver, access.name.text);
-  return nativeClosureWithValues(
+  return callFunctionObject(
     builder,
     callee,
     receiver,
@@ -894,7 +924,8 @@ export function callNativeMemberWithValues(
   );
 }
 
-export function nativeClosureWithValues(
+/** The call of the function value `callee` with its `this`, on the Prepared lane: each value of `args` an externref. */
+export function callFunctionObject(
   builder: IrFunctionBuilder,
   callee: IrValueId,
   receiver: IrValueId,

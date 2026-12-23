@@ -619,12 +619,17 @@ const WASM_OPT_DEFAULT_TIMEOUT_MS = 600_000;
  * draws (`moduleInitInlineBoundary`, `codegen/ir-inline.ts`). Initializers run
  * once, so the call boundary costs nothing measurable.
  *
- * `no-full-inline` rather than `no-inline`: each Binaryen no-inline pass takes
- * ONE pattern, and `no-inline` is already spent on the cold-constructor hint
- * (`inline-hints.ts`). Must precede `-O<level>` — these are passes, run in
- * command order. A module without chunks matches nothing.
+ * (#8493) `__same_bytes` of linear memory has one caller, too, in a program that
+ * only compares strings. Inlined, it takes string equality past the 500 bytes
+ * up to which V8 inlines a function, and most comparisons end before it.
+ *
+ * Each run of the pass takes ONE pattern. Must precede `-O<level>` — these are
+ * passes, run in command order. A module without such a function matches nothing.
  */
-const MODULE_INIT_CHUNK_NO_INLINE_ARGS = ["--no-full-inline", "--pass-arg=no-full-inline@__module_init_chunk_*"];
+const NO_FULL_INLINE_ARGS = ["__module_init_chunk_*", "__same_bytes"].flatMap((pattern) => [
+  "--no-full-inline",
+  `--pass-arg=no-full-inline@${pattern}`,
+]);
 
 /**
  * (#6732) Reduce a failed `wasm-opt` run to the lines a reader can act on.
@@ -792,7 +797,7 @@ function optimizeWithSystemBinary(
     const args: string[] = [
       inputPath,
       ...hints.pre,
-      ...MODULE_INIT_CHUNK_NO_INLINE_ARGS,
+      ...NO_FULL_INLINE_ARGS,
       `-O${level}`,
       "-o",
       outputPath,

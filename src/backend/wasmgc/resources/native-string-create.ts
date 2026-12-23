@@ -43,6 +43,7 @@ import {
   preflightNativeResourceRecipe,
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
+import { firstSlot } from "./native-slot-carriers.js";
 import { requireCompletedNativeRealmObjectLayouts } from "./native-realm-object-layouts.js";
 
 export interface NativeStringCreateDependencies {
@@ -245,6 +246,7 @@ function definition(tx: PhysicalModuleReservations, owner: Owner) {
     objectTypeIdx: p.object.typeIndex,
     stringObjectTypeIdx: p.string.typeIndex,
     propMapTypeIdx: p.propMap.typeIndex,
+    firstSlot: firstSlot(p.object),
     anyStringTypeIdx: p.anyString.typeIndex,
     insertIdx: d.storage.insert.handle,
     boxNumberIdx: d.values.functions.boxNumber.handle,
@@ -284,9 +286,13 @@ export function requireCompletedNativeStringCreate(
   if (!owner.filled) fail("missing canonical fill");
   completed(tx, owner.dependencies);
   tx.assertCompletedReservation(pack.create);
+  const { locals, body } = definition(tx, owner);
   if (
     owner.dependencies.layoutDependencies.realmState &&
-    preparedIrDataMismatch({ locals: pack.create.object.locals, body: pack.create.object.body }, definition(tx, owner))
+    preparedIrDataMismatch(
+      { locals: pack.create.object.locals, body: pack.create.object.body },
+      { locals, body: tx.storedBody(body) },
+    )
   )
     fail("noncanonical stateful StringCreate body");
   return pack;

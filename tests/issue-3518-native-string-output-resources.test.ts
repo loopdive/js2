@@ -54,6 +54,8 @@ import {
   NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
 } from "../src/ir/runtime/native-async-callables.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
+import type { NeutralFunction } from "../src/wasm/model/neutral-instructions.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 let baseProgram: PreparedIrProgram | undefined;
 // These complete model fixtures authenticate descriptive requirements. They do
@@ -177,6 +179,8 @@ const leaves = (operand: Operand): readonly Leaf[] => ("rope" in operand ? opera
 const units = (text: string) => Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
+/** A definition as a WasmGC module keeps it. */
+const stored = ({ locals, body }: NeutralFunction) => ({ locals, body: neutralToGc(body) });
 function issuedModule(emptyIdentity: boolean, utf8Storage: boolean) {
   const module = createEmptyModule(),
     tx = new PhysicalModuleReservations(module);
@@ -259,15 +263,17 @@ function issuedModule(emptyIdentity: boolean, utf8Storage: boolean) {
     buildStringConcatDefinition(layout, { flattenIdx: flatten.flatten.handle, emptyIdentity }).locals,
   );
   expect(concat.object.body).toEqual(
-    buildStringConcatDefinition(layout, { flattenIdx: flatten.flatten.handle, emptyIdentity }).body,
+    neutralToGc(buildStringConcatDefinition(layout, { flattenIdx: flatten.flatten.handle, emptyIdentity }).body),
   );
   output.batches.forEach(({ arity, function: token }) =>
     expect({ locals: token.object.locals, body: token.object.body }).toEqual(
-      buildStringBatchedConcatDefinition(layout, arity, {
-        flattenIdx: flatten.flatten.handle,
-        concatIdx: concat.handle,
-        undefinedLiterals: Array.from({ length: arity }, () => literal(flat("undefined"))),
-      }),
+      stored(
+        buildStringBatchedConcatDefinition(layout, arity, {
+          flattenIdx: flatten.flatten.handle,
+          concatIdx: concat.handle,
+          undefinedLiterals: Array.from({ length: arity }, () => literal(flat("undefined"))),
+        }),
+      ),
     ),
   );
   for (const [token, definition] of [
@@ -290,7 +296,7 @@ function issuedModule(emptyIdentity: boolean, utf8Storage: boolean) {
       }),
     ],
   ] as const)
-    expect({ locals: token.object.locals, body: token.object.body }).toEqual(definition);
+    expect({ locals: token.object.locals, body: token.object.body }).toEqual(stored(definition));
   recipes.forEach((row, i) => {
     const target = row.binary ? concat : batches[arities.indexOf(row.operands.length as (typeof arities)[number])]!;
     if (!target) throw Error("missing exact batch target");
