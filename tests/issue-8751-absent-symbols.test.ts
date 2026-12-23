@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { absentSymbolIds } from "../src/runtime/contracts/absent-symbols.js";
 import { initialObjectStringKeys, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../src/runtime/contracts/well-known-symbols.js";
-import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 90_000;
 
@@ -48,7 +48,26 @@ delete Object.prototype[Symbol.iterator];`,
       `var out = Object.prototype.toString.call(new ArrayBuffer(1)) + new ArrayBuffer(1)[Symbol.toStringTag]
   + (Math[Symbol.iterator] === undefined);`,
     ],
+    [
+      "the realm's own read of @@toPrimitive, in a program without a Symbol",
+      `function write(object, key, value) { object[key] = value; }
+var list = [1, 2, 3], length = new Uint8Array(4), out = "";
+write(length, "valueOf", function () { return 2; });
+write(list, "length", length);
+out += list.length;`,
+    ],
+    [
+      "Symbols of the program, whose numbers go past those of the well-known ones",
+      `var out = "", buffer = new ArrayBuffer(1);
+for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.for("k" + i) in Math);`,
+    ],
   ])("%s", async (_, program) => agreesWithNode(program), SLOW);
+
+  it.each(["typeof Date.prototype[Symbol.toPrimitive]", "typeof RegExp.prototype[Symbol.match]"])(
+    "a Symbol key the realm leaves out ends at the abort: %s",
+    async (read) => abortsAtRunTime(`var out = "" + ${read};`),
+    SLOW,
+  );
 
   it("no Symbol counts as absent that node's object owns", () => {
     const iteratorPrototype = (iterable: Iterable<unknown>): object =>
@@ -60,6 +79,7 @@ delete Object.prototype[Symbol.iterator];`,
       "%Date.prototype%": Date.prototype,
       "%GeneratorFunction.prototype%": Object.getPrototypeOf(function* () {}),
       "%GeneratorPrototype%": Object.getPrototypeOf(function* () {}).prototype,
+      "%GlobalObject%": globalThis,
       "%Intl%": Intl,
       "%Intl.DateTimeFormat.prototype%": Intl.DateTimeFormat.prototype,
       "%Intl.NumberFormat.prototype%": Intl.NumberFormat.prototype,
@@ -71,15 +91,17 @@ delete Object.prototype[Symbol.iterator];`,
       "%StringIteratorPrototype%": iteratorPrototype(""),
       "%TypedArray.prototype%": Object.getPrototypeOf(Uint8Array.prototype),
     };
-    // A realm that leaves members out holds a row with known string keys in part.
+    // The rows a realm can hold in part (`partialShape`): those with known string keys, and the global object.
+    const owns = (id: string, name: string) =>
+      Object.hasOwn(objects[id]!, Symbol[name as "iterator"]) || (id === "%IteratorPrototype%" && name === "dispose"); // ES2026, which node 22 lacks
     const partial = NATIVE_REALM_CATALOG.intrinsics.filter(
-      ({ id, callable }) => !callable && initialObjectStringKeys(id),
+      ({ id, callable }) => !callable && (initialObjectStringKeys(id) || id === "%GlobalObject%"),
     );
     expect(partial.map(({ id }) => id).sort()).toEqual(Object.keys(objects).sort());
     for (const { id } of partial) {
       const absent = new Set(absentSymbolIds(id));
       const owned = Object.entries(WELL_KNOWN_SYMBOL_IDS).filter(
-        ([name, symbolId]) => absent.has(symbolId) && Object.hasOwn(objects[id]!, Symbol[name as "iterator"]),
+        ([name, symbolId]) => absent.has(symbolId) && owns(id, name),
       );
       expect([id, owned]).toEqual([id, []]);
     }

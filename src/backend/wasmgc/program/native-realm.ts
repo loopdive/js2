@@ -432,9 +432,6 @@ function beginRealm(
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
-      ...(uses("js.object.well-known-symbol", "js.object.symbol-create", "js.object.symbol-for")
-        ? { symbolKeys: true as const }
-        : {}),
     },
     {
       arguments: substrate.arguments,

@@ -753,7 +753,7 @@ function operands(
         {
           singleton: tx.physicalIndex(pack.objects[index]!.global),
           hiddenKeys: shape.hidden.map((name) => literal(name)),
-          absentSymbolIds: pack.requests.requirements.symbolKeys ? absentSymbolIds(row.id) : [],
+          absentSymbolIds: absentSymbolIds(row.id),
           ...(shape.whole ? { whole: true as const } : {}),
         },
       ];

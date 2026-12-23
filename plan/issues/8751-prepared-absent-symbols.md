@@ -12,7 +12,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8350, 8426, 8687]
+related: [8350, 8426, 8687, 8758]
 ---
 
 # #8751 — Symbol keys a partly held built-in object lacks
@@ -27,23 +27,23 @@ Cause: each reads `@@iterator` of the object. The realm holds only some of the p
 a key it has not stored may still be one it left out, and the read aborts. For a well-known Symbol only one such miss is
 known: `%TypedArray%.prototype[@@toPrimitive]`, a case written by hand. (#8350 did the same for constructors.)
 
-The catalog knows better. It lists the Symbol keys of every such object whole, with seven exceptions: `Date.prototype`'s
-`@@toPrimitive`, four of `RegExp.prototype`'s methods, `%IteratorPrototype%`'s `@@dispose` and the tag a host gives the
-global object. Every other Symbol that is not listed is certainly missing.
+The catalog knows better. It lists the Symbol keys of every such object whole, or
+`realm-unlisted-members.ts` names the ones it leaves out. Every other Symbol is certainly missing.
 
 ## Implementation Plan
 
 - `src/runtime/contracts/absent-symbols.ts` (new): `absentSymbolIds(id)`, the well-known Symbols the object `id` does not
-  own, derived from its catalog row. `UNLISTED` names the exceptions, so a new row needs no entry.
+  own, derived from its catalog row and `realm-unlisted-members.ts`, which already lists what the rows leave out. Two
+  exceptions stand in neither: `%IteratorPrototype%`'s `@@dispose` and the tag a host gives the global object.
 - `src/backend/wasmgc/resources/native-builtin-functions.ts`: the shape of a partly held object takes them. The case for
   `%TypedArray%.prototype` goes.
-- `src/runtime/wasmgc/values/symbol-realm-bodies.ts`: `symbolStorageIsComplete` tests one bit mask per object in place of
-  one comparison per Symbol.
-- `src/backend/wasmgc/program/native-realm.ts`: `symbolKeys`, whether the program can hold a Symbol. Without one the test
-  is left out, so such a program does not grow.
-- `symbolKeys` and `absentSymbolIds` have the names PR 8503 (#8426) uses. Its table `ABSENT_SYMBOLS` lists the absent
-  Symbols of two objects by hand and is no longer needed once both are on main.
-- Code quality: no list of absences, one special case fewer, no second predicate.
+- `src/runtime/wasmgc/values/symbol-realm-bodies.ts`: `symbolStorageIsComplete` gives each object a bit mask of what it
+  lacks, one bit of which stands for a program's own Symbols. This replaces two loops over the objects.
+- No "the program holds a Symbol" flag: the realm reads `@@toPrimitive` itself where an array's length is set to an object
+  (`realm-array-length.ts`). The first version had the flag, and the review found that it broke this read.
+- PR 8503 (#8426) has a hand-written table for two objects, `ABSENT_SYMBOLS`. It is not needed once both are on main.
+- Not here: an array length set to an object without its own `valueOf` is a wrong TypeError, also on main (#8758).
+- Code quality: no list of absences, one special case and one loop fewer, no second predicate.
 
 ## Acceptance criteria
 
@@ -52,4 +52,4 @@ global object. Every other Symbol that is not listed is certainly missing.
 - A test compares the derived list with node's objects, so that a catalog row cannot leave a Symbol out unnoticed.
 - `Array/fromAsync/asyncitems-arraybuffer.js` and `Array/from/items-is-arraybuffer.js` pass; no pass is lost in the files
   that read a Symbol of these objects.
-- Programs of `prepared-byte-identity.mts` without a Symbol keep their bytes.
+- Programs that hold none of these objects in part keep their bytes; the others change by the mask.
