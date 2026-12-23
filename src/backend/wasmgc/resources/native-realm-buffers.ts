@@ -35,7 +35,6 @@ import {
 } from "../../../runtime/contracts/realm-buffer-family.js";
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
-  BUFFER_FIELD,
   buildBufferSliceLength,
   buildBufferSliceCopy,
   buildByteBufferCreateDefinition,
@@ -87,6 +86,7 @@ import { realmRangeError } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { NativeValueReservations } from "./native-values.js";
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
@@ -184,6 +184,8 @@ interface TypedArrayFunctions {
 
 export interface NativeRealmBuffers {
   readonly carrier: TypeReservation;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly bytes: TypeReservation;
   /** The contracts the realm serves: the buffers', the TypedArrays' where it holds them, Uint8Array's text likewise. */
   readonly contracts: Readonly<Partial<Record<BufferFamilyContract, FunctionReservation>>>;
@@ -201,29 +203,19 @@ export function reserveNativeRealmBuffers(
 ): NativeRealmBuffers {
   const holdsTypedArrays = held.has(TYPED_ARRAY_PROTOTYPE_ID);
   const uint8ArrayText = UINT8_ARRAY_FUNCTION_IDS.some((id) => held.has(id));
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== BUFFER_FIELD.data)
-    throw new Error("native realm buffers: the buffer carrier needs the extensible ordinary carrier");
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
     name: "$RealmBytes",
     element: { kind: "i8" },
     mutable: true,
   });
-  const carrier = tx.reserveType(key + ":buffers:carrier", {
-    kind: "struct",
-    name: "$RealmBuffer",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [
-      ...shape.fields,
-      { name: "[[ArrayBufferData]]", type: { kind: "ref_null", typeIdx: bytes.typeIndex }, mutable: true },
-      { name: "[[ViewedArrayBuffer]]", type: EXT, mutable: false },
-      { name: "[[ByteOffset]]", type: I32, mutable: false },
-      { name: "[[ByteLength]]", type: I32, mutable: true },
-      { name: "[[TypedArrayName]]", type: I32, mutable: false },
-    ],
-  });
+  const carrier = reserveSlotCarrier(tx, key + ":buffers:carrier", "$RealmBuffer", object, [
+    { name: "[[ArrayBufferData]]", type: { kind: "ref_null", typeIdx: bytes.typeIndex }, mutable: true },
+    { name: "[[ViewedArrayBuffer]]", type: EXT, mutable: false },
+    { name: "[[ByteOffset]]", type: I32, mutable: false },
+    { name: "[[ByteLength]]", type: I32, mutable: true },
+    { name: "[[TypedArrayName]]", type: I32, mutable: false },
+  ]);
   const reserve = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
     tx.reserveFunction(`${key}:buffers:${name}`, `__realm_buffer_${name}`, {
       params: [...params],
@@ -241,6 +233,7 @@ export function reserveNativeRealmBuffers(
   const abort = (name: string) => reserve(name, [], []);
   return Object.freeze({
     carrier,
+    firstSlot: firstSlot(object),
     bytes,
     contracts: Object.freeze(
       Object.fromEntries(
@@ -295,6 +288,7 @@ export function fillNativeRealmBuffers(
     objectTypeIdx: d.objectTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     bufferTypeIdx: buffers.carrier.typeIndex,
+    firstSlot: d.firstSlot,
     bytesTypeIdx: buffers.bytes.typeIndex,
     initializer: d.initializer,
     prototypes: {
@@ -370,6 +364,7 @@ export function withTypedArrayAccessOf(
   return withTypedArrayAccess(
     {
       bufferTypeIdx: buffers.carrier.typeIndex,
+      firstSlot: buffers.firstSlot,
       key: buffers.contracts["js.object.typed-array-key"]!.handle,
       elementGet: typed.elementGet.handle,
       elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,

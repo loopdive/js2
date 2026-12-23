@@ -43,6 +43,7 @@ import {
   OBJECT_STATIC_NAMES,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
+  ERROR_IS_ERROR,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   NATIVE_INTRINSIC_SELECTORS,
@@ -70,6 +71,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_ID,
+  ERROR_IS_ERROR_ID,
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
@@ -87,7 +89,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
-import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
@@ -183,7 +186,7 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
-      const types = nativeAsyncCallableValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
+      const types = preparedValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
       for (const { call, declaration } of found) {
         const mismatch = nativeAsyncCallMismatch(call, declaration, types);
         if (mismatch) fail("noncanonical Number callable: " + mismatch);
@@ -489,7 +492,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
-    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID],
+    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID, ERROR_IS_ERROR_ID],
     contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
@@ -497,7 +500,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     // (its prototype is `heldWith` it); it never makes the family held.
     // (#7771) JSON.parse builds its SyntaxError with the family's own `js.object.create-error`, so it pins the
     // constructor without being a raised error (`RAISING_FEATURES` reserve a creator outside the family).
+    // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query).
     pinned: (uses) => [
+      ...(uses.some((u) => u.constantKey === ERROR_IS_ERROR) ? [ERROR_IS_ERROR_ID] : []),
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
       ...uses.flatMap(({ feature, selector }) => {
@@ -913,11 +918,11 @@ function calculate(
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
   const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss.
+  // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =
     script?.declaredProperties &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
       ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
   if (

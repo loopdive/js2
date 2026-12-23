@@ -2,7 +2,7 @@
 /**
  * (#7932) The bodies of the realm's buffer family (§25.1, §25.3). An ArrayBuffer, (#8365) a SharedArrayBuffer
  * (§25.2), a DataView and (#7978) a TypedArray are one carrier, an ordinary object with five more fields
- * ({@link BUFFER_FIELD}): the bytes, the viewed buffer (null for a buffer itself), the view's window on the bytes and a
+ * ({@link BUFFER_SLOT}): the bytes, the viewed buffer (null for a buffer itself), the view's window on the bytes and a
  * TypedArray's element type. No buffer is resized on this path, so a view shares its buffer's byte array for its
  * lifetime; (#8168) DetachArrayBuffer clears the ArrayBuffer's bytes, and a view reads that through its viewed buffer
  * ({@link viewDetached}). The brand in the object's flags tells them apart. A TypedArray's own bodies are
@@ -28,14 +28,14 @@ import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 /** A realm buffer-family function body: its locals after the parameters, and its instructions. */
 export type Definition = { locals: LocalDef[]; body: Instr[] };
 
-/** The carrier's fields after the ordinary object's. */
-export const BUFFER_FIELD = Object.freeze({
-  data: OBJECT_FIELD.nextSeq + 1,
-  buffer: OBJECT_FIELD.nextSeq + 2,
-  byteOffset: OBJECT_FIELD.nextSeq + 3,
-  byteLength: OBJECT_FIELD.nextSeq + 4,
+/** The private slots in field order, as offsets from the carrier's first. */
+const BUFFER_SLOT = Object.freeze({
+  data: 0,
+  buffer: 1,
+  byteOffset: 2,
+  byteLength: 3,
   /** (#7978) A TypedArray's element type, its position in `TYPED_ARRAY_ELEMENTS`; 0 for the other two. */
-  element: OBJECT_FIELD.nextSeq + 5,
+  element: 4,
 } as const);
 
 /**
@@ -63,6 +63,8 @@ export interface RealmBufferOperands {
   readonly mapTypeIdx: number;
   /** The carrier and its byte array. */
   readonly bufferTypeIdx: number;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly bytesTypeIdx: number;
   /** The realm's initializer, and the global holding each constructor's prototype once it has run. */
   readonly initializer: FuncHandle;
@@ -81,8 +83,8 @@ const empty = { kind: "empty" } as const;
 const value = (type: ValType): BlockType => ({ kind: "val", type });
 const I64: ValType = { kind: "i64" };
 
-/** What a read of the carrier's fields needs: its type. */
-export type CarrierOperands = Pick<RealmBufferOperands, "bufferTypeIdx">;
+/** What an access to the carrier's slots needs: its type and where they start. */
+export type CarrierOperands = Pick<RealmBufferOperands, "bufferTypeIdx" | "firstSlot">;
 
 /** The carrier the externref in `local` is, as a non-null reference. */
 export const carrierOf = (d: CarrierOperands, local: number): Instr[] => [
@@ -90,11 +92,16 @@ export const carrierOf = (d: CarrierOperands, local: number): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.bufferTypeIdx },
 ];
-export const field = (d: CarrierOperands, fieldIdx: number): Instr => ({
-  op: "struct.get",
-  typeIdx: d.bufferTypeIdx,
-  fieldIdx,
-});
+/** Read or write the slot `slot` of the carrier below it on the stack. */
+const access =
+  (op: "struct.get" | "struct.set") =>
+  (d: CarrierOperands, slot: keyof typeof BUFFER_SLOT): Instr => ({
+    op,
+    typeIdx: d.bufferTypeIdx,
+    fieldIdx: d.firstSlot + BUFFER_SLOT[slot],
+  });
+export const slotOf = access("struct.get");
+export const setSlot = access("struct.set");
 export const carrierLocal = (d: CarrierOperands, name: string): LocalDef => ({
   name,
   type: { kind: "ref_null", typeIdx: d.bufferTypeIdx },
@@ -107,14 +114,14 @@ export const rangeErrorWhere = (d: RealmBufferOperands, test: Instr[], message: 
 /** (#8168) IsDetachedBuffer (an i32) of the ArrayBuffer carrier `buffer` pushes: its bytes are cleared. */
 const detached = (d: CarrierOperands, buffer: Instr[]): Instr[] => [
   ...buffer,
-  field(d, BUFFER_FIELD.data),
+  slotOf(d, "data"),
   { op: "ref.is_null" },
 ];
 /** (#8168) IsDetachedBuffer (an i32) of the [[ViewedArrayBuffer]] of the view carrier `view` pushes. */
 export const viewDetached = (d: CarrierOperands, view: Instr[]): Instr[] =>
   detached(d, [
     ...view,
-    field(d, BUFFER_FIELD.buffer),
+    slotOf(d, "buffer"),
     { op: "any.convert_extern" },
     { op: "ref.cast", typeIdx: d.bufferTypeIdx },
   ]);
@@ -134,14 +141,19 @@ export const isBranded = (d: CarrierOperands, local: number, brand: number): Ins
   {
     op: "if",
     blockType: value({ kind: "i32" }),
-    then: [...carrierOf(d, local), field(d, OBJECT_FIELD.flags), i32(brand), { op: "i32.and" }],
+    then: [
+      ...carrierOf(d, local),
+      { op: "struct.get", typeIdx: d.bufferTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+      i32(brand),
+      { op: "i32.and" },
+    ],
     else: [i32(0)],
   },
 ];
 
 /**
  * A fresh carrier with `brand` on the prototype `prototype` pushes: its storage fields, then the four window slots
- * `slots` pushes in {@link BUFFER_FIELD} order and the element type `element` pushes.
+ * `slots` pushes in {@link BUFFER_SLOT} order and the element type `element` pushes.
  */
 export function allocate(
   d: RealmBufferOperands,
@@ -220,10 +232,10 @@ export function buildByteBufferCreateDefinition(d: RealmBufferOperands, kind: By
 const detach = (d: CarrierOperands & Pick<RealmBufferOperands, "bytesTypeIdx">, buffer: number): Instr[] => [
   get(buffer),
   { op: "ref.null", typeIdx: d.bytesTypeIdx },
-  { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.data },
+  setSlot(d, "data"),
   get(buffer),
   i32(0),
-  { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
+  setSlot(d, "byteLength"),
 ];
 
 /**
@@ -251,8 +263,8 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
  */
 export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Definition {
   const [byteLength, source, data, length] = [1, 2, 3, 4];
-  const sourceLength = [get(source), field(d, BUFFER_FIELD.byteLength)];
-  const sourceData = [get(source), field(d, BUFFER_FIELD.data)];
+  const sourceLength = [get(source), slotOf(d, "byteLength")];
+  const sourceData = [get(source), slotOf(d, "data")];
   return {
     locals: [
       carrierLocal(d, "source"),
@@ -312,7 +324,7 @@ export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Defi
  */
 export function buildDataViewCreateDefinition(d: RealmBufferOperands): Definition {
   const buffer = 2;
-  const byteLength = [get(buffer), field(d, BUFFER_FIELD.byteLength)];
+  const byteLength = [get(buffer), slotOf(d, "byteLength")];
   return {
     locals: [carrierLocal(d, "buffer")],
     body: [
@@ -322,7 +334,7 @@ export function buildDataViewCreateDefinition(d: RealmBufferOperands): Definitio
       ...rangeErrorAbove(d, 1, byteLength, REALM_BUFFER_LITERALS.viewOffset),
       ...allocate(d, [{ op: "global.get", index: d.prototypes.dataView }], REALM_BRAND.dataView, [
         get(buffer),
-        field(d, BUFFER_FIELD.data),
+        slotOf(d, "data"),
         get(0),
         get(1),
         { op: "i32.trunc_sat_f64_s" },
@@ -346,11 +358,11 @@ export function buildDataViewLengthDefinition(d: RealmBufferOperands): Definitio
     body: [
       ...carrierOf(d, 0),
       set(view),
-      ...rangeErrorAbove(d, 1, [get(view), field(d, BUFFER_FIELD.byteLength)], REALM_BUFFER_LITERALS.viewLength),
+      ...rangeErrorAbove(d, 1, [get(view), slotOf(d, "byteLength")], REALM_BUFFER_LITERALS.viewLength),
       get(view),
       get(1),
       { op: "i32.trunc_sat_f64_s" },
-      { op: "struct.set", typeIdx: d.bufferTypeIdx, fieldIdx: BUFFER_FIELD.byteLength },
+      setSlot(d, "byteLength"),
     ],
   };
 }
@@ -512,8 +524,8 @@ export const elementSize = (selector: Instr[]): Instr[] => [
 /** (#7978) [[ArrayLength]] (an i32) of the TypedArray carrier `view` pushes: its window over its element size. */
 export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
   ...view,
-  field(d, BUFFER_FIELD.byteLength),
-  ...elementSize([...view, field(d, BUFFER_FIELD.element)]),
+  slotOf(d, "byteLength"),
+  ...elementSize([...view, slotOf(d, "element")]),
   { op: "i32.div_u" },
 ];
 
@@ -531,12 +543,12 @@ function viewWindow(d: RealmBufferOperands, index: number, size: number, view: n
     f64(size),
     { op: "f64.add" },
     get(view),
-    field(d, BUFFER_FIELD.byteLength),
+    slotOf(d, "byteLength"),
     { op: "f64.convert_i32_s" },
     { op: "f64.gt" },
     { op: "if", blockType: empty, then: d.throwRangeError(REALM_BUFFER_LITERALS.access) },
     get(view),
-    field(d, BUFFER_FIELD.byteOffset),
+    slotOf(d, "byteOffset"),
     get(index),
     { op: "i32.trunc_sat_f64_s" },
     { op: "i32.add" },
@@ -562,7 +574,7 @@ export function readBits(d: RealmBufferOperands, view: number, start: number, si
     { op: "i64.const", value: 0n },
     ...Array.from({ length: size }, (_, at): Instr[] => [
       get(view),
-      field(d, BUFFER_FIELD.data),
+      slotOf(d, "data"),
       get(start),
       i32(at),
       { op: "i32.add" },
@@ -586,7 +598,7 @@ export function writeBits(
 ): Instr[] {
   return Array.from({ length: size }, (_, at): Instr[] => [
     get(view),
-    field(d, BUFFER_FIELD.data),
+    slotOf(d, "data"),
     get(start),
     i32(at),
     { op: "i32.add" },
@@ -654,7 +666,7 @@ function slotValue(d: RealmBufferOperands, slot: BufferSlot, carrier: number): I
   ];
   switch (slot) {
     case "buffer":
-      return [get(carrier), field(d, BUFFER_FIELD.buffer)];
+      return [get(carrier), slotOf(d, "buffer")];
     case "length":
       return number(elementCount(d, [get(carrier)]));
     case "detached":
@@ -663,9 +675,9 @@ function slotValue(d: RealmBufferOperands, slot: BufferSlot, carrier: number): I
     case "resizable":
       return boolean([i32(0)]);
     case "maxByteLength":
-      return number([get(carrier), field(d, BUFFER_FIELD.byteLength)]);
+      return number([get(carrier), slotOf(d, "byteLength")]);
     default:
-      return number([get(carrier), field(d, BUFFER_FIELD[slot])]);
+      return number([get(carrier), slotOf(d, slot)]);
   }
 }
 
@@ -708,7 +720,7 @@ export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
     body: [
       ...detachedTypeErrorWhere(d, detached(d, carrierOf(d, 0))),
       ...carrierOf(d, 0),
-      field(d, BUFFER_FIELD.byteLength),
+      slotOf(d, "byteLength"),
       { op: "f64.convert_i32_u" },
     ],
   };
@@ -716,7 +728,7 @@ export function buildBufferSliceLength(d: RealmBufferOperands): Definition {
 
 /** Copy only after species construction, including its possible detachment of the source. */
 export function buildBufferSliceCopy(d: RealmBufferOperands): Definition {
-  const bytes = (local: number): Instr[] => [...carrierOf(d, local), field(d, BUFFER_FIELD.data)];
+  const bytes = (local: number): Instr[] => [...carrierOf(d, local), slotOf(d, "data")];
   return {
     locals: [],
     body: [
@@ -725,7 +737,7 @@ export function buildBufferSliceCopy(d: RealmBufferOperands): Definition {
       ...carrierOf(d, 1),
       { op: "ref.eq" },
       ...carrierOf(d, 1),
-      field(d, BUFFER_FIELD.byteLength),
+      slotOf(d, "byteLength"),
       get(3),
       { op: "i32.trunc_sat_f64_u" },
       { op: "i32.lt_u" },

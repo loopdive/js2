@@ -22,6 +22,7 @@ import {
   REALM_OBJECT_ROWS,
   isFamilyPrimitive,
   type FamilyPrimitive,
+  type HeritageConstructor,
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
@@ -238,6 +239,8 @@ export interface ProgramObjects {
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
+  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
@@ -284,7 +287,8 @@ export interface ProgramObjects {
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
-   * tag), or calls the folded `Object.create`, whose object's chain may not end at the root.
+   * tag), calls the folded `Object.create`, or (#8462) holds a literal's `__proto__: value`, whose object's chain may
+   * not end at the root.
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
