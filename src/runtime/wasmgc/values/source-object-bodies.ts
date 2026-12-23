@@ -477,9 +477,10 @@ export function buildSourceObjectHasDefinition(d: {
  * kernel's [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a
  * property behind a left-out member never stands in for it). Every key of the object counts at `object` itself and, for
  * a read, past it; past it a write counts only those that stop it creating `object`'s own property (each object's first
- * `blocking`), and a delete and `own` none. (#8827) A read or a write past a bound function counts `boundFunction`, those
- * of %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype in the
- * realm (#8133). A link the kernel cannot follow aborts.
+ * `blocking`), and a delete and `own` none. (#8827) A read past a bound function counts `boundFunction`, V8's keys of
+ * %Error%: its [[Prototype]] is its target's (§10.4.1.3), which may be that constructor, but Function.prototype in the
+ * realm (#8133). Those keys are writable, so a write creates the bound function's own property. A link the kernel cannot
+ * follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
@@ -529,7 +530,10 @@ export function buildSourceObjectUnheldDefinition(
           // A delete and `own` stop at `object`.
           ...compareAccess("i32.ge_u", UNHELD_ACCESS.delete),
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
-          ...testsWhere(isBoundFunction(d, cursor), unheld.boundFunction),
+          ...testsWhere(
+            [...isBoundFunction(d, cursor), ...compareAccess("i32.eq", UNHELD_ACCESS.read), { op: "i32.and" }],
+            unheld.boundFunction,
+          ),
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
           { op: "object.is_null" },

@@ -274,7 +274,7 @@ export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 export interface UnheldKeys<Key = string, HeldObject = string> {
   /** V8's own `stack` of an error, where the realm lacks it. */
   readonly anyReceiver: readonly Key[];
-  /** (#8827) The Error constructor's keys that a bound function may inherit from its target's [[Prototype]]. */
+  /** (#8827) V8's own keys of the Error constructor, which a read may inherit from a bound target's [[Prototype]]. */
   readonly boundFunction: readonly Key[];
   /** By held object, the keys of its row the kernel does not seed: the `blocking` that stop an inherited write first. */
   readonly objects: readonly {

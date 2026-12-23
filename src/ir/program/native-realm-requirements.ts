@@ -946,7 +946,7 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * realm holds both its functions), and (#7354 G1) of the Error constructor those of `V8_ERROR_KEYS`, writable data
  * properties, that its row lacks ((#8804) the complete one has two). An identity-only row is omitted: an own miss in one
  * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
- * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A bound function may inherit every key of
+ * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A read of a bound function may inherit every key of
  * `V8_ERROR_KEYS`, a held one too: the realm gives it Function.prototype, not its target's [[Prototype]] (#8133).
  */
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
@@ -970,11 +970,10 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     return [{ object: id, keys, blocking: blocking.length }];
   });
   if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
-  const errorKeys = objects.find(({ object }) => object === ERROR_ID)?.keys ?? [];
   return {
     // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
     anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
-    boundFunction: [...new Set([...errorKeys, ...V8_ERROR_KEYS])],
+    boundFunction: [...V8_ERROR_KEYS],
     objects,
   };
 }

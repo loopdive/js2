@@ -44,9 +44,13 @@ So the realm's answer is node's for every receiver whose chain does not reach `%
   at compile time.
 - **Bound functions**: the realm gives a bound function Function.prototype, not its target's [[Prototype]] (#8133, open),
   so its chain hides the constructor (`TypeError.bind(null).stackTraceLimit` is 10 in node). `js.object.unheld`
-  counts the constructor's left-out keys past every bound function, so a read or a computed write there is the abort,
-  whatever the target. That includes a realm that holds V8's keys (#8804), where main read `undefined`, a wrong answer,
-  but did the computed write, which now aborts too. `UnheldKeys.boundFunction` names the keys. #8133 can drop it.
+  counts V8's three keys (`UnheldKeys.boundFunction`) past every bound function for a read and `in`, so those abort
+  whatever the target. That includes a realm that holds V8's keys (#8804), where main read `undefined`, a wrong answer
+  for a bound Error constructor and the right one for any other. A write counts none: the keys are writable, so it
+  creates the bound function's own property, as in node. #8133 can drop it.
+- **Left to #8133, as on main**: any other property of the Error constructor off a bound NativeError constructor reads as
+  `undefined`: what the program wrote there, and `isError` where the engine has it (Node 22 does not). A write also
+  misses that the program made `Error.stackTraceLimit` read-only or an accessor.
 - **Slimmed**: `primitivePinnedGet` is the one [[Get]] on a primitive's held prototype behind `js.object.unheld`; the
   computed-key read and `errorStaticRead` each had a copy.
 - **Not here**: the values themselves, and a method call of `Error.captureStackTrace`.

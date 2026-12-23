@@ -160,6 +160,17 @@ var out = [limit(f), read(f, "stackTraceLimit"), "stackTraceLimit" in f, limit(g
   );
 
   it(
+    "answers every other key of Error off a bound function, and creates its own property by a write",
+    () =>
+      agrees(`function f() {} function read(o, k) { return typeof o[k]; }
+function put(o, k) { o[k] = 3; return o[k] + String(Object.keys(o)); }
+var e = new Error("x"), is = "is" + "Error", limit = "stackTrace" + "Limit";
+var out = [read(f.bind(null), is), is in f.bind(null), put(f.bind(null), is), put(f.bind(null), limit),
+  put(TypeError.bind(null), limit), put(TypeError.bind(null), is), delete f.bind(null)[limit], e.message].join();`),
+    SLOW,
+  );
+
+  it(
     "aborts for the constructor after the program deleted what it wrote",
     () =>
       aborts(
@@ -194,6 +205,14 @@ var out = [limit(Error), limit(TypeError), limit(class extends Error {}), limit(
   Object.keys(Error), Object.getOwnPropertyNames(Error).indexOf(key) >= 0, Object.hasOwn(Error, key),
   Object.hasOwn(TypeError, key), Error.hasOwnProperty("stackTraceLimit"), described.value, described.enumerable,
   each(Error), each(TypeError), "stackTraceLimit" in TypeError].join();`),
+    SLOW,
+  );
+
+  it(
+    "creates a bound function's own property by a computed write",
+    () =>
+      agrees(`${LISTS} function f() {} function put(o) { o[key] = 3; return limit(o); }
+var out = [put(f.bind(null)), put(TypeError.bind(null)), limit(Error)].join();`),
     SLOW,
   );
 

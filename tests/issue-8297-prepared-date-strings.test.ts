@@ -71,6 +71,73 @@ var out = parts.join(",");`),
 );
 
 it(
+  "a date string's AM, PM and zone count, and text the parser does not know is no date (#8866)",
+  async () => {
+    const day = "Sat, 01 Jan 2000 ";
+    const times = [
+      "11:02:03 PM",
+      "11:02:03 AM",
+      "12:00 AM",
+      "12:00 PM",
+      "1:02 pm",
+      "0:30 PM",
+      "13:00 PM",
+      "24:00 PM",
+      "11:02 PM PST",
+      "11:02 PM GMT+0100",
+      "AM PM",
+      "10:00 GMT",
+      "10:00 UTC",
+      "10:00 UT",
+      "10:00Z",
+      "10:00 EST",
+      "10:00 edt",
+      "10:00 CST",
+      "10:00 CDT",
+      "10:00 MST",
+      "10:00 MDT",
+      "10:00 PST",
+      "10:00 PDT",
+      "10:00 PST+0100",
+      "10:00 GMT +0100",
+      "10:00 +01:30",
+      "10:00 CET",
+      "10:00 ESTX",
+      "10:00 foo",
+      "10:00 GMT-0800 (PST)",
+      "(a) ",
+      "10:00\t GMT\r\n",
+      "10:00 (open",
+      "10:00 (a) (b)",
+      "PM",
+      "PM GMT",
+    ];
+    const years = [
+      "Jan 1 10000",
+      "Fri Dec 31 9999 23:59:59 GMT",
+      "Sep 13 275760",
+      "Sep 13 275760 00:00:01",
+      "Jan 1 999999",
+      "Jan 1 200010:00",
+    ];
+    await agrees(`var strings = ${JSON.stringify([...times.map((time) => day + time), ...years])}, out = "";
+for (var i = 0; i < strings.length; i++) out += new Date(strings[i]).getTime() + ",";
+var times = [0, 253402300799000, 253402300800000, 8.64e15];
+for (var i = 0; i < times.length; i++) out += new Date(new Date(times[i]).toString()).getTime() === times[i];`);
+    // Node reads a time behind a comment, a zone behind one and a year of six digits; here they are no date, and
+    // never a wrong time.
+    const unread = [day + "(a) 10:00", day + "10:00 (a) PST", day + "10:00 5", "Sat Jan 012000"];
+    expect(
+      await runPrepared(
+        `var s = ${JSON.stringify(unread)}; for (var i = 0; i < s.length; i++) if (!isNaN(new Date(s[i]).getTime())) throw 1;`,
+        runnerOptions(),
+      ),
+    ).toBe("returned");
+  },
+  SLOW,
+);
+
+it(
   "a program without a function of its own converts a Date without the dispatcher",
   async () => agrees(`var out = String(new Date(0)) + (new Date(5) - 0) + (new Date(7) > new Date(6));`),
   SLOW,
