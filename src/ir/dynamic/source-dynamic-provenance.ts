@@ -38,7 +38,7 @@ import type {
   IrModuleBindingResolverOptions,
   IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { realmConstantRead } from "../realm/realm-static-call.js";
+import { realmConstantRead, realmMathPlan, type RealmGlobals } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
@@ -68,15 +68,15 @@ export interface SourceDynamicProvenance {
 }
 
 /**
- * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
- * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
+ * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `globals` answers over every
+ * source (`builtin-global-binding.ts`). Without a `dynamicCarrier` on the lane no `var` gets the dynamic
  * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
   { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
-  pristine: (identifier: ts.Identifier) => boolean,
+  { isPristineGlobal: pristine, foldsBuiltinMember }: RealmGlobals,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
@@ -183,6 +183,8 @@ export function sourceDynamicProvenance(
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
+    // `Math`'s own numeric method answers a number, which from-ast lowers typed (`lowerRealmMathCall`).
+    if (realmMathPlan(call, foldsBuiltinMember) !== undefined) return false;
     const callee = sourceFunctionCallee(checker, call);
     if (callee === undefined) return true;
     return once(results, callee, true, () => resultIsDynamic(callee, carries));
