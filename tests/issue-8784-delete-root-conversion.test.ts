@@ -46,6 +46,21 @@ describe("#8784 a deleted conversion method of a root the program never names", 
     ["deleted by a key known at run time", '(function (key) { delete root[key]; })("toString"); conversions();'],
   ])("%s", (_name, body) => agreesWithNode(TRY + body, true, runnerOptions(), freshRealmOut), SLOW);
 
+  // No `getPrototypeOf`, which makes the realm hold the root's methods without a delete (#8523).
+  it.each([
+    ["Number.prototype", "delete Number.prototype.toString; out += new Number(1).toString();"],
+    ["Boolean.prototype", "delete Boolean.prototype.toString; out += new Boolean(true).toString();"],
+    ["String.prototype", "delete String.prototype.toString; out += new String('a').toString();"],
+    [
+      "the root, through a constructor property",
+      "delete ({}).constructor.prototype.toString; try { out += Number({}); } catch (e) { out += e.name; }",
+    ],
+  ])(
+    "deleted from %s",
+    (_name, body) => agreesWithNode(`var out = ""; ${body}`, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
+
   it.each([
     ["a type assertion", "delete (root.toString as any);"],
     ["a non-null assertion", "delete root.toString!;"],

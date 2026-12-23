@@ -42,9 +42,8 @@ the delete finds nothing, and the conversions answer "[object Object]" for the m
 
 - `source-plain-objects.ts`: a spelled delete of a conversion method of the root (`objectPrototypeConversion`) adds the
   Object family, like the presence test `"valueOf" in o` beside it. The key is what `exactKey(keyValues(…))` answers.
-- `builtin-function-bodies.ts`: with the family the realm holds `%Object.prototype.valueOf%`, whose own body only
-  trapped. The realm's own ToPrimitive of an array's length calls it, so `list.length = { toString: … }` aborted in
-  such a program (found in review). It now answers an ordinary object with itself.
+- With the family the realm holds `%Object.prototype.valueOf%`, which the realm's own ToPrimitive of an array's length
+  calls. Its body was only the abort; it answers an ordinary object with itself since #8758, where it was moved from here.
 - The first proposal of this issue was an abort in the realm's [[Delete]]. It is not needed: with the family held, the
   delete and the conversions after it are right.
 - Code quality: no new key reader, no second place that decides what the realm holds.
@@ -72,6 +71,12 @@ No pass is lost. The seven gains delete `Number.prototype.toString` or one like 
 
 Of the 805 programs of `scripts/prepared-byte-identity.mts` (at d93f469de8), 804 are identical. Row 804 changes: its
 realm holds `%Object.prototype.valueOf%`, whose body is new.
+
+**2026-12-23, merged with #8758 and main 97dabd64b6.** Since #8523 a program that names `getPrototypeOf` holds the root's
+methods, so the example above is right without this change, and so are the tests that reach the root that way. What
+needs the scan now is a delete in a program without that name: `delete Number.prototype.toString; new
+Number(1).toString()` aborts without it and answers "[object Number]" with it, as do the seven files. Four tests hold
+that.
 
 ## Not here
 
