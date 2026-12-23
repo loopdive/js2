@@ -8,6 +8,7 @@
  * test that rules out every other kind proves the last one (`complement`), and a chain over all kinds may leave the
  * last kind untested (`KIND_ORDER`).
  */
+import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
@@ -27,7 +28,6 @@ import {
   type RealmFamily,
 } from "./builtin-prototype-keys.js";
 import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import type { WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
@@ -89,8 +89,8 @@ export const KIND_TEST: Readonly<
  * formatter, "true"/"false", the kind's own name, or (O2b) an object's ((#7354 G1) an error's too) and (F2) a
  * function's OrdinaryToPrimitive (`ordinary-to-primitive.ts`), which calls an own conversion method, or (#7732) a
  * BigInt's exact radix-10 format (`js.object.bigint-to-string`), or (#7934) a Symbol's TypeError (step 2); a
- * function's absent `toString` is Function.prototype.toString, its source text, which no closure carries (the
- * run-time abort). The last kind is reached untested because the chain is total over this table; an object stays
+ * function's absent `toString` is Function.prototype.toString, its source text, when carried by the
+ * closure (#8327), otherwise the existing fallback. The last kind is reached untested because the chain is total over this table; an object stays
  * last, the complement of the others.
  */
 export const TO_STRING_ARM: Readonly<
@@ -253,6 +253,8 @@ export interface ProgramObjects {
   readonly delegatesYield?: true;
   /** (#8167) A class has a heritage other than `null`: a constructor's [[Prototype]] may be a program function. */
   readonly derivedClasses?: true;
+  /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
+  readonly rawJson?: true;
   /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
   readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
@@ -278,12 +280,11 @@ export interface ProgramObjects {
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
-  readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /**
-   * (#7732, #7934) The family primitives whose prototype the program reads (`BigInt.prototype`, `Symbol.prototype`),
-   * the one way to obtain (and change) it.
+   * The constructors whose prototype the program can obtain (and change), by reading it or from an object ToObject
+   * makes of a primitive.
    */
-  readonly familyPrototypes: ReadonlySet<FamilyPrimitive>;
+  readonly wrappers: ReadonlySet<PrimitiveObjectConstructor>;
   /**
    * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
    * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
@@ -329,7 +330,7 @@ export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | 
  * ToObject does not box): a String object only where the program may hold String objects, since holding
  * String.prototype alone does not make one; any other wrapper where its prototype is held.
  */
-export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: PrimitiveObjectConstructor | undefined): boolean =>
   wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
 
 /**
@@ -409,8 +410,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   namesSymbol: false,
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
-  wrappers: new Set<NativeWrapperConstructor>(),
-  familyPrototypes: new Set<FamilyPrimitive>(),
+  wrappers: new Set<PrimitiveObjectConstructor>(),
   mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
@@ -527,6 +527,7 @@ export function carrierKindOf(
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.date-iso-string" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"

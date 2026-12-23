@@ -128,6 +128,39 @@ Function.prototype.bind.call(new Proxy(function () {}, h), null);`,
       "bind of a function whose [[Prototype]] is not Function.prototype",
     ));
 
+  it("is the right side of `instanceof`, whose `prototype` is read through its traps", () =>
+    agrees(`
+function A() {} function B() {}
+var a = new A(), seen = [], plain = new Proxy(A, {});
+var logs = new Proxy(A, { get: function (t, k) { seen.push(typeof k + (typeof k === "string" ? k : "")); return t[k]; } });
+note("plain", function () { return (a instanceof plain) + "" + (new B() instanceof plain) + (1 instanceof plain); });
+note("nested", function () { return a instanceof new Proxy(plain, {}); });
+note("traps", function () { return (a instanceof logs) + seen.join(); });
+note("other", function () { return a instanceof new Proxy(A, { get: function (t, k) { return k === "prototype" ? B.prototype : t[k]; } }); });
+note("no prototype", function () { return a instanceof new Proxy(function () {}.bind(null), {}); });
+note("bound proxy", function () { return a instanceof plain.bind(null); });
+note("built-in", function () { return [] instanceof new Proxy(Array, {}); });
+note("not callable", function () { return a instanceof new Proxy({}, {}); });
+`));
+
+  it("answers Function.prototype[@@hasInstance], as a method and through call", () =>
+    agrees(`
+function A() {}
+var a = new A(), seen = [], own = Function.prototype[Symbol.hasInstance];
+var logs = new Proxy(A, { get: function (t, k) { seen.push(typeof k + (typeof k === "string" ? k : "")); return t[k]; } });
+note("operator", function () { return (a instanceof logs) + "" + ({} instanceof logs) + seen.splice(0).join(); });
+note("method", function () { return logs[Symbol.hasInstance](a) + "" + logs[Symbol.hasInstance]({}) + seen.splice(0).join(); });
+note("call", function () { return own.call(logs, a) + "" + own.call(logs, 1) + seen.splice(0).join(); });
+note("not callable", function () { return own.call(new Proxy({}, {}), a); });
+`));
+
+  it("ends at a named abort where the left side of `instanceof` is a proxy", () =>
+    abortsAtRunTime(
+      "function A() {} new Proxy(new A(), {}) instanceof A;",
+      { ...runnerOptions(), deferTopLevelInit: true },
+      "dyn.instanceof of a Proxy",
+    ));
+
   // Not a TypeError, which a program could catch and take for an answer.
   it("ends at a named abort where a bound proxy is constructed", () =>
     abortsAtRunTime(

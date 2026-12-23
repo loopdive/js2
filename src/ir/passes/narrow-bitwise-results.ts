@@ -12,9 +12,17 @@ import {
 } from "../core/nodes.js";
 import { irVal } from "../core/types.js";
 
-const bitwise = new Set<IrBinop>(["js.bitand", "js.bitor", "js.bitxor", "js.shl", "js.shr_s", "js.shr_u"]);
+/** The operators that read their operands' low 32 bits only. */
+export const WORD_OPERATORS: ReadonlySet<IrBinop> = new Set([
+  "js.bitand",
+  "js.bitor",
+  "js.bitxor",
+  "js.shl",
+  "js.shr_s",
+  "js.shr_u",
+]);
 const word = irVal({ kind: "i32" });
-const consumesWord = (i: IrInstr) => i.kind === "binary" && bitwise.has(i.op);
+const consumesWord = (i: IrInstr) => i.kind === "binary" && WORD_OPERATORS.has(i.op);
 
 /**
  * The low 32 bits suffice for another bitwise operand or a nonzero test, even

@@ -5,7 +5,7 @@
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
 import { ts } from "../../ts-api.js";
-import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
+import { PRIMITIVE_OBJECT_CONSTRUCTORS } from "../../runtime/contracts/primitive-object-constructors.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
@@ -29,6 +29,7 @@ import {
 import type { CodeStrictness } from "../from-ast.js";
 import type { SourceGoalPlan, TopLevelThisPlan } from "../functions/this-binding.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { usesLiteralHome } from "../objects/literal-super.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import {
@@ -80,7 +81,10 @@ interface ProgramAbsences {
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
 
-/** The absences the script variables are planned from, before the rest of the facts. */
+/**
+ * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
+ * leaves its global unchanged.
+ */
 export function programAbsences(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
@@ -119,7 +123,7 @@ export const boundCodeStrictness =
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
-      readsAmbientThisGlobal(code)
+      (readsAmbientThisGlobal(code) || usesLiteralHome(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
@@ -134,6 +138,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** (#8820) Some source runs top-level code: only its initializer can install the realm's built-in caller. */
+  readonly runsTopLevelCode: boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -146,6 +152,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  runsTopLevelCode,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -159,7 +166,7 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
-  const builtinCaller = functionObjects && callsBuiltinsThroughValues(spelled);
+  const builtinCaller = functionObjects && runsTopLevelCode && callsBuiltinsThroughValues(spelled);
   const functions = spelled.functions || builtinCaller;
   const {
     coercesReceiver,
@@ -181,7 +188,7 @@ export function programFacts({
           functions,
           present: true,
           globalObject: true,
-          wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS),
+          wrappers: new Set(PRIMITIVE_OBJECT_CONSTRUCTORS),
           mayHoldStringObjects: true,
         }
       : { ...spelled, functions },
