@@ -13,7 +13,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
-import { appendAt, elementAt, emptyArray, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { appendAt, emptyArray, indexKey } from "./dynamic-array-like.js";
 import { INDEX, forEachArgument, indexLoop, writeSlot } from "./dynamic-index-loop.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { toObjectOrThrow } from "./dynamic-object-constructors.js";
@@ -22,6 +22,7 @@ import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, isSymbolKind, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { positions, stringLength } from "./string-positions.js";
 
@@ -154,24 +155,16 @@ function copyOwnEnumerable(
   { keys: contract, excluded = [], held = b.kinds.kindsOf(source) }: Walk,
   store: Store,
 ): IrInstr[] {
-  const [isString, from, keys, length, zero] = Array.from({ length: 5 }, b.fresh);
+  const [isString, from] = [b.fresh(), b.fresh()];
   const filter = keyFilter(b, instr, excluded);
   const others = held.filter((kind) => kind !== "string");
-  b.kinds.learn(keys, ["object"]);
-  const visit = (index: IrValueId): IrInstr[] => {
-    const key = b.fresh();
+  const visit = (key: IrValueId): IrInstr[] => {
     b.kinds.learn(key, propertyKeyKinds(b));
-    return [
-      ...elementAt(b, keys, index, key),
-      ...filter.unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store)),
-    ];
+    return filter.unlessExcluded(key, storeIfEnumerable(b, instr, from, key, store));
   };
   const ofObject = (): IrInstr[] => [
     ...copySource(b, instr, source, others, from),
-    ...copySourceKeys(b, instr, from, contract, keys),
-    ...lengthOfArrayLike(b, instr, keys, length).instrs,
-    numberConst(0, zero),
-    ...indexLoop(b, "copied key", zero, length, visit),
+    ...forEachKey(b, instr, "copied key", copySourceKeys(b, instr, from, contract), visit),
   ];
   const ofString = (): IrInstr[] =>
     forEachCodeUnit(b, instr, source, (key, unit) => filter.unlessExcluded(key, store(key, unit)));
@@ -271,23 +264,18 @@ function copySource(
   );
 }
 
-/** The own-key list `contract` of what {@link copySource} answered, as a realm array into `keys`: none for `undefined`. */
-function copySourceKeys(
-  b: ObjectStaticBuilders,
-  instr: Call,
-  from: IrValueId,
-  contract: OwnKeyListContract,
-  keys: IrValueId,
-): IrInstr[] {
+/** The own-key list `contract` of what {@link copySource} answered, as a realm array: none for `undefined`. */
+function copySourceKeys(b: ObjectStaticBuilders, instr: Call, from: IrValueId, contract: OwnKeyListContract): Arm {
   const object = b.fresh();
   b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
-  return b.splitKinds(
-    instr,
-    from,
-    (kind) => IS_OBJECT[kind],
-    (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, contract)(r)],
-    () => (r) => emptyArray(b, r),
-    keys,
-    CARRIER,
-  );
+  return (keys) =>
+    b.splitKinds(
+      instr,
+      from,
+      (kind) => IS_OBJECT[kind],
+      (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, contract)(r)],
+      () => (r) => emptyArray(b, r),
+      keys,
+      CARRIER,
+    );
 }

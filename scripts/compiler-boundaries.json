@@ -2507,6 +2507,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-addition.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/function-value-dependency.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3367,6 +3372,11 @@
     },
     {
       "path": "src/ir/program/errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/shared-operator-site.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19800,6 +19810,11 @@
     },
     {
       "path": "src/ir/program/dynamic-object-tag-call.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/own-key-loop.ts",
       "state": "clean",
       "layer": "ir-program"
     },

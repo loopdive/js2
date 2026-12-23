@@ -162,16 +162,26 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
   return annotation !== undefined && checker.getTypeFromTypeNode(annotation) === checker.getAnyType();
 }
 
+/** (#8668) Whether `type` is a union no scalar holds (`number | "a"`, `4 | undefined`). */
+const mixesKinds = (type: ts.Type): boolean =>
+  type.isUnion() &&
+  ![ts.TypeFlags.NumberLike, ts.TypeFlags.BooleanLike, ts.TypeFlags.StringLike].some((kind) =>
+    type.types.every((part) => (part.flags & kind) !== 0),
+  );
+
 /**
- * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
- * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
- * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
- * from the body.
+ * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any` or
+ * (#8668) values of several kinds, the body can also run off its end, which returns `undefined`, or (#7354 H) a
+ * returned value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not
+ * parsed on this lane, so the result is typed from the body.
  */
-function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
+function uncheckedResult(checker: ts.TypeChecker, body: ts.Block, result: ts.Type, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
-    (checkerSaysAny || !functionBodyAlwaysTerminates(body) || someReturnedValue(body, carries))
+    (result === checker.getAnyType() ||
+      mixesKinds(result) ||
+      !functionBodyAlwaysTerminates(body) ||
+      someReturnedValue(body, carries))
   );
 }
 
@@ -246,12 +256,12 @@ function sourceDynamicResult(
   if (!nativeContractLane(policy, declaration)) return undefined;
   const signature = checker.getSignatureFromDeclaration(declaration);
   if (!signature) return undefined;
-  const resultIsAny = checker.getReturnTypeOfSignature(signature) === checker.getAnyType();
+  const result = checker.getReturnTypeOfSignature(signature);
   // The producer refuses a declaration without a body before it asks for a contract.
   const annotation = syntacticAnnotation(declaration);
   const dynamic = annotation
-    ? annotatedAny(checker, annotation) && resultIsAny
-    : uncheckedResult(declaration.body!, resultIsAny, carries);
+    ? annotatedAny(checker, annotation) && result === checker.getAnyType()
+    : uncheckedResult(checker, declaration.body!, result, carries);
   return dynamic ? { kind: "dynamic" } : undefined;
 }
 
@@ -688,8 +698,9 @@ export function programDynamicContracts(
     : { ...source, functions };
   const provenance = sourceDynamicProvenance(
     input,
+    sourceFiles,
     startupSources,
-    globals.isPristineGlobal,
+    globals,
     nativeDynamicLane(policy),
     moduleExports,
     input.entrySource,
@@ -797,7 +808,7 @@ export function programDynamicContracts(
         policy,
         roots,
         functions,
-        provenance.carries,
+        provenance,
         sourceFiles,
         globals,
         allocations,
@@ -979,7 +990,7 @@ function refuseImplicitDynamicFlows(
   checker: ts.TypeChecker,
   policy: LanePolicy,
   roots: readonly ts.Node[],
-  carries: Carries,
+  { carries, preparedOrdinaryPropertyRead }: SourceDynamicProvenance,
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
@@ -997,7 +1008,9 @@ function refuseImplicitDynamicFlows(
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
-      isAssignmentPatternPart(e);
+      isAssignmentPatternPart(e) ||
+      // (#8668) The plan of the read types the function a getter returns.
+      (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
@@ -1144,7 +1157,7 @@ function legalizeSourceDynamicValues(
   policy: LanePolicy,
   declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   functions: readonly IrFunction[],
-  carries: Carries,
+  provenance: SourceDynamicProvenance,
   sourceFiles: readonly ts.SourceFile[],
   globals: RealmGlobals,
   allocations: AllocSiteRegistry,
@@ -1176,7 +1189,7 @@ function legalizeSourceDynamicValues(
       const owner = owners.declarationOf(fn.unitId);
       if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landingReturns);
+    refuseImplicitDynamicFlows(checker, policy, roots, provenance, owners.aborted, globals, converts, landingReturns);
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;

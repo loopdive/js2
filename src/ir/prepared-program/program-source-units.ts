@@ -56,7 +56,6 @@ import {
   type LiteralDynamicCodeReceipt,
 } from "../eval/literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
-import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -472,11 +471,8 @@ function prepareSourceBuiltinResolvers(
       roots,
       pristineBuiltinGlobal(input.checker, input.sourceFiles),
     ),
-    ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, {
-      carries: provenance.carries,
-      needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-      realmOwnsLiterals: nativeDynamicLane(input.policy),
-    }),
+    preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
+    preparedRealmLiteral: provenance.preparedRealmLiteral,
     ...(objectCreate
       ? {
           ...objectCreate.resolver(roots),

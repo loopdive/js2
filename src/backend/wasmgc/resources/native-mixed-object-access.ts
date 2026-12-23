@@ -317,7 +317,7 @@ function operands(
         kind: "native",
         typeIdx: entry.type.typeIndex,
         native: {
-          metadataId: entry.metadata.metadata.id,
+          metadataId: entry.metadata.metadataOrdinal,
           liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
           singleton: singletons[index]!,
           singletonExtern: entry.singleton.object.type.kind === "externref",
