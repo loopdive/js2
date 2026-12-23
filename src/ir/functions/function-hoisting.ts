@@ -255,7 +255,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);
-    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isInitializerCode(node)));
+    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isInitializerCode(child)));
   };
   ts.forEachChild(body, (child) => visit(child, false));
   for (const [symbol, declared] of declarations) {

@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/legacy/ir-bridge/selection/realm-keys.ts` re-exports them).
  */
+import type { PrimitiveObjectConstructor } from "../../runtime/contracts/primitive-object-constructors.js";
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
@@ -187,7 +188,8 @@ export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
  * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
  * `stackTraceLimit`, `prepareStackTrace`. Where a value may be an error an access of one refuses by name or (#7692)
  * aborts at run time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and
- * neither answer may pass for the other.
+ * neither answer may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does,
+ * so there a computed read answers.
  */
 export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
   "captureStackTrace",
@@ -545,15 +547,15 @@ export {
  * native methods (thisBigIntValue's, thisSymbolValue's).
  */
 export const FAMILY_PRIMITIVES = {
-  bigint: { constructor: "BigInt", prototype: BIGINT_PROTOTYPE_ID, methods: BIGINT_PROTOTYPE_METHODS },
-  symbol: { constructor: "Symbol", prototype: SYMBOL_PROTOTYPE_ID, methods: SYMBOL_PROTOTYPE_METHODS },
+  bigint: { prototype: BIGINT_PROTOTYPE_ID, methods: BIGINT_PROTOTYPE_METHODS },
+  symbol: { prototype: SYMBOL_PROTOTYPE_ID, methods: SYMBOL_PROTOTYPE_METHODS },
 } as const;
 export type FamilyPrimitive = keyof typeof FAMILY_PRIMITIVES;
 export const isFamilyPrimitive = (kind: string): kind is FamilyPrimitive => Object.hasOwn(FAMILY_PRIMITIVES, kind);
 
 /** The name of the prototype a primitive of `kind` reads through ("Number.prototype", "BigInt.prototype"). */
 export const primitivePrototypeName = (kind: string): string =>
-  `${isFamilyPrimitive(kind) ? FAMILY_PRIMITIVES[kind].constructor : WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype`;
+  `${OBJECT_OF_PRIMITIVE[kind as keyof typeof OBJECT_OF_PRIMITIVE]}.prototype`;
 
 /**
  * The catalog id of the method `name` of a primitive kind's family prototype the realm holds with the family
@@ -570,6 +572,12 @@ export const WRAPPER_OF_PRIMITIVE = {
   number: "Number",
   boolean: "Boolean",
 } as const satisfies Readonly<Record<string, NativeWrapperConstructor>>;
+/** (#8752) The constructor of the object ToObject makes of each primitive kind. */
+export const OBJECT_OF_PRIMITIVE = {
+  ...WRAPPER_OF_PRIMITIVE,
+  symbol: "Symbol",
+  bigint: "BigInt",
+} as const satisfies Readonly<Record<string, PrimitiveObjectConstructor>>;
 
 /** (#7354 P1, G1) The realm's selector of the built-in function object `id` (`js.object.intrinsic`). */
 export { realmIntrinsicSelector } from "../../runtime/contracts/native-realm-catalog.js";

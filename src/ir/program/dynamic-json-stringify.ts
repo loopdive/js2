@@ -73,7 +73,8 @@ function root(b: ObjectStaticBuilders) {
 function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): Step {
   const object = holdsObject(b, instr, value);
   if (object.known === false) return { instrs: [], value };
-  const [method, callable, converted] = Array.from({ length: 3 }, b.fresh);
+  const [method, converted] = [b.fresh(), b.fresh()];
+  const callable = b.callable(instr, method);
   const read = getNamed(b, value, "toJSON", method);
   const itself: Arm = (r) => [carried(value, r)];
   const source: Arm = (r) => callbackCall(b, instr, METHOD, method, value, [key], r);
@@ -85,20 +86,20 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   const called: Arm = (r) => [
     ...read.instrs,
     read.get,
-    b.intrinsic(instr, "js.value.is_function", [method], callable),
-    b.branch(callable, invoke, itself, r, CARRIER),
+    ...callable.instrs,
+    b.branch(callable.cond, invoke, itself, r, CARRIER),
   ];
   return { value: converted, instrs: [...object.instrs, b.branch(object.cond, called, itself, converted, CARRIER)] };
 }
 
-/** Step 4 of Str: a Number, String or Boolean object is its primitive (ToNumber, ToString, the wrapped Boolean). */
+/** Step 4 of Str: a Number, String, Boolean or BigInt object is its primitive (ToNumber, ToString, the data). */
 function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId): Step {
   const object = holdsObject(b, instr, value);
   if (b.program.objects.wrappers.size === 0 || object.known === false) return { instrs: [], value };
   const primitive = b.fresh();
   // The conversions run on the object `value`: only ToNumber's and ToString's object arms are written.
   const arm = (kind: CarrierKind, data: IrValueId, r: IrValueId): IrInstr[] => {
-    if (kind === "boolean") return [carried(data, r)];
+    if (kind === "boolean" || kind === "bigint") return [carried(data, r)];
     if (kind !== "number" && kind !== "string") return [carried(value, r)];
     const converted = b.fresh();
     return kind === "number"

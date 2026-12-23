@@ -150,7 +150,7 @@ export function iterableOrArrayLike(
 /** Whether `mapfn` is `undefined` (`absent`), whether it is `callable`, and whether it is one of the two (`valid`). */
 export function mapperTest(b: ObjectStaticBuilders, instr: IrInstr, mapfn: IrValueId) {
   const [absent, valid] = [b.fresh(), b.fresh()];
-  const { cond: callable, instrs } = b.holds(instr, mapfn, ["function"]);
+  const { cond: callable, instrs } = b.callable(instr, mapfn);
   const test: IrInstr[] = [
     ...b.anyKind(instr, ["undefined"], mapfn, absent),
     ...instrs,

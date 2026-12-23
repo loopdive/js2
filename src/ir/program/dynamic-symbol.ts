@@ -25,6 +25,7 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import { thisFamilyValue } from "./dynamic-object-constructors.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -384,35 +385,23 @@ export function symbolDescription(
 }
 
 /**
- * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue (a Symbol is itself,
- * any other value the TypeError: no Symbol object exists on this path), then the value or its descriptive string.
+ * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue, then the value or its
+ * descriptive string.
  */
 export function symbolMethodAnswer(
-  b: ChainBuilders,
+  b: ObjectStaticBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
 ): Arm {
-  const answer: Arm =
-    name === "valueOf"
-      ? (r) => [carried(receiver, r)]
-      : (r) => {
-          const text = b.fresh();
-          return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
-        };
-  return (result) =>
-    b.answeringProxies.kindChain(
-      instr,
-      receiver,
-      result,
-      (kind, r) =>
-        kind === "symbol"
-          ? answer(r)
-          : typeErrorAnswer(b, instr, `Symbol.prototype.${name} requires that 'this' be a Symbol`, r),
-      kinds,
-      CARRIER,
-    );
+  const [symbol, text] = [b.fresh(), b.fresh()];
+  return (r) => [
+    ...thisFamilyValue(b, instr, "symbol", name, receiver, kinds, symbol),
+    ...(name === "valueOf"
+      ? [carried(symbol, r)]
+      : [...symbolDescriptiveString(b, instr, symbol, text), carried(text, r)]),
+  ];
 }
 
 /**
@@ -458,7 +447,7 @@ export function exoticToPrimitive(
 ): IrInstr[] {
   const [method, absent] = [b.fresh(), b.fresh()];
   const convert: Arm = (r) => {
-    const callable = b.fresh();
+    const callable = b.callable(instr, method);
     const invoke: Arm = (dest) => {
       const text = b.fresh(),
         arg = b.fresh(),
@@ -479,8 +468,8 @@ export function exoticToPrimitive(
       ];
     };
     return [
-      b.intrinsic(instr, "js.value.is_function", [method], callable),
-      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+      ...callable.instrs,
+      b.branch(callable.cond, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
     ];
   };
   return [
