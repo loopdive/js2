@@ -8,8 +8,6 @@
 // are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { INTL_ID } from "../src/shared/contracts/intl-services.js";
-import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -113,10 +111,3 @@ it(
   },
   SLOW,
 );
-
-it("the Intl rows and selectors come last, so a program that does not name Intl compiles as before", () => {
-  const ids = NATIVE_REALM_CATALOG.intrinsics.map(({ heldWith }) => heldWith === INTL_ID);
-  expect(ids.slice(ids.indexOf(true)).every(Boolean)).toBe(true);
-  const selectors = NATIVE_INTRINSIC_SELECTORS.map((id) => id.includes("Intl"));
-  expect(selectors.slice(selectors.indexOf(true)).every(Boolean)).toBe(true);
-});

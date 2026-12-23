@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8570 — WeakRef and FinalizationRegistry (§26.1-26.2) on the Prepared path, against node. Each compile takes seconds,
-// so the sub-checks share two programs.
+// so the sub-checks share programs.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -68,6 +68,19 @@ for (var i = 0; i < wrong.length; i++) out += t(function () { return P.register.
         `${"TypeError:Invalid unregisterToken".repeat(11)}` +
         `|TypeError:FinalizationRegistry: cleanup must be callable${"TypeError".repeat(2)}` +
         `|21register1true[object FinalizationRegistry]${"TypeError".repeat(10)}`,
+    ),
+  SLOW,
+);
+
+it(
+  "FinalizationRegistry: a proxy is a callback where its innermost target is callable",
+  async () =>
+    agrees(
+      `var proxied = function (v) { return new Proxy(v, {}); };
+var out = [function () {}, proxied(function () {}), {}, proxied({})].map(function (v) {
+  return t(function () { return new FinalizationRegistry(proxied(v)) instanceof FinalizationRegistry; }).slice(0, 9);
+}).join();`,
+      "true,true,TypeError,TypeError",
     ),
   SLOW,
 );

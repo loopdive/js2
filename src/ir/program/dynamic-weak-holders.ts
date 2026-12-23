@@ -6,7 +6,8 @@
  * WasmGC has no weak references, so both hold their values strongly. §9.9 allows that: collecting an object that is
  * not live is the implementation's choice, and so a [[WeakRefTarget]] is never emptied and no cleanup callback is ever
  * called. What is left of a registry's [[Cells]] for a program to observe is whether `unregister` finds a token, so
- * the tokens are all it stores: its targets and held values stay collectable.
+ * the tokens are all it stores. A target or held value stays alive through its registration only where it is the token
+ * too (`register(target, held, target)`), until `unregister`.
  *
  * Either is a branded object in a keyed collection's carrier (`js.object.create-collection`): a WeakRef's one entry
  * holds its target, a registry's entries are its tokens.
@@ -24,6 +25,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { canBeHeldWeakly, findEntry, removeEntry } from "./dynamic-collections.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { throughProxies } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
@@ -135,9 +137,15 @@ export function dynamicWeakHolderConstruction(
   const { value, instrs } = operand(b, instr, args[0]);
   const create: Arm = (r) => b.selectorCall("js.object.create-collection", [], weakHolderSelector(name), r);
   if (name === "FinalizationRegistry") {
-    const callable = b.holds(instr, value, ["function"]);
+    const checked = throughProxies(b, instr, value);
+    const callable = b.holds(instr, checked.base, ["function"]);
     const invalid: Arm = (r) => typeErrorAnswer(b, instr, "FinalizationRegistry: cleanup must be callable", r);
-    return [...instrs, ...callable.instrs, b.branch(callable.cond, create, invalid, result, CARRIER)];
+    return [
+      ...instrs,
+      ...checked.instrs,
+      ...callable.instrs,
+      b.branch(callable.cond, create, invalid, result, CARRIER),
+    ];
   }
   const reference: Arm = (r) => {
     const [holder, none] = [b.fresh(), b.fresh()];

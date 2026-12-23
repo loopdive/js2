@@ -57,8 +57,8 @@ that branch and does the first row.
 
 WasmGC has no weak references. §9.9 leaves it to the implementation when, and whether, an object that is not live is
 collected, so a `[[WeakRefTarget]]` that is never emptied and a cleanup callback that is never called are conforming.
-A registry's cells are observable only through `unregister`, so it stores its unregister tokens and nothing else: its
-targets and held values stay collectable. A WeakRef keeps its target alive.
+A registry's cells are observable only through `unregister`, so it stores its unregister tokens and nothing else. A
+target or held value that is not the token too stays collectable. A WeakRef keeps its target alive.
 
 ### Quality criteria
 
@@ -88,5 +88,8 @@ The 17 files that still do not pass need something outside this issue:
 
 ## Limits
 
-- The references are strong, and no cleanup callback is ever called (see above).
-- An unregister token is found by a walk of the registry's tokens, as every key of the collection carrier is.
+- The references are strong, and no cleanup callback is ever called (see above). A registry keeps its unregister tokens
+  alive until `unregister`; so in `register(target, held, target)` the target stays alive.
+- Every key of the collection carrier is found by a walk, so `unregister` and `register` with a token are linear in the
+  tokens and a series of registrations is quadratic: 32,000 with a token take 37 s, 16,000 without one 1.0 s (review
+  measurement, 2026-12-23). A removed token still costs time and memory. WeakMap's storage has the same cost.
