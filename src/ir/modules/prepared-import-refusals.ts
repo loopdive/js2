@@ -235,8 +235,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         ts.isImportClause(declaration) || ts.isImportSpecifier(declaration),
     );
     const resolution = binding && moduleExports.importBinding(binding);
-    if (!resolution) return;
-    if (!isResolvedBinding(resolution)) return;
+    if (!resolution || !isResolvedBinding(resolution)) return;
     if (ts.isClassDeclaration(resolution)) return void readsHome(node, resolution);
     if (!ts.isExportAssignment(resolution)) return;
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
