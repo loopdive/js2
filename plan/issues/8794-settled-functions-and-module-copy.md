@@ -1,9 +1,10 @@
 ---
 id: 8794
 title: "The Prepared path repeats work on functions that did not change and copies the finished module"
-status: in-progress
+status: done
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: s
 feasibility: easy
@@ -78,3 +79,13 @@ No new module, no option, no change of what the self-checks prove: with them on,
   version remembered a function too early here; a review found it, and a test pins it.
 - Four rows of `issue-3518-typed-middleend-controls` counted the repeated rounds. Two keep their numbers, with passes
   that return changed functions; the counter test expects 2 hygiene rounds instead of 4 in its other two.
+
+## Result, part 2
+
+2026-12-23, self-checks off as in production, against part 1:
+
+- 805 of 805 programs give the same line, in one process and again with the second half alone, so no compile leaves a
+  trace in what the compiles share. `tests/issue-8794-no-module-copy.test.ts` pins this with the copy (checks on) and
+  three times without it, also with stamped allocations.
+- The same source, eight interleaved runs: memory 710 → 658 MB (median peak), −7 %. CPU 12.82 → 12.71 s and wall
+  8.56 → 8.40 s (median, on a loaded machine) are within the noise.
