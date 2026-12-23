@@ -79,6 +79,9 @@ Bytes: nine programs without a Promise keep their size; four of them that name a
 hold a different selector number, the other five are byte-identical. A program with one grows by about 1.7 kB (1.6 to 1.8
 percent), the two new members of the Promise constructor, which is held whole.
 
+Measured again on 2026-12-23 on `5f64dd68b1` (PR 8442, which holds #8420, #8401 and main `5e2d1d8225`): 81 of 89 keyed
+files, 89 of the other 105 and all of a control set of 75. No file that passed at `a70f8de88f` is lost.
+
 ## Limits
 
 - A proxy as the argument of `allKeyed` or `allSettledKeyed` is the named run-time abort: the realm has no

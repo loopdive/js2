@@ -489,6 +489,10 @@ function realmErrorThen(
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
 
+/** A RangeError with `message` ({@link realmError}). */
+export const rangeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, REALM_RANGE_ERROR, message);
+
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, REALM_TYPE_ERROR, message, answer);

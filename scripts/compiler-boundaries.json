@@ -20590,6 +20590,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-tag.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20611,6 +20616,16 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-collection-entries.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-set-algebra.ts",
       "state": "clean",
       "layer": "ir-program"
     },

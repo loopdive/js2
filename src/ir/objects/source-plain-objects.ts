@@ -67,6 +67,7 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
+import { SET_ALGEBRA_METHODS } from "../../shared/contracts/keyed-collections.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
@@ -633,15 +634,15 @@ export function programObjects(
     wrappers.add("Number");
     realmFamilies.add("wrapper");
   }
+  const holdsIterators = iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues);
+  if (namesIterableCollection) holdSetProtocol(realmFamilies, methodValues, memberNames);
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
     ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
-    ...(iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues)
-      ? { holdsIterators: true as const }
-      : {}),
+    ...(holdsIterators ? { holdsIterators: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
@@ -667,6 +668,21 @@ export function programObjects(
 /** (#8358) Whether a generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator. */
 const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: ReadonlySet<string>): boolean =>
   families.has("generator") || ITERATION_KINDS.some((kind) => methodValues.has(kind));
+
+/**
+ * (#8407) A Set method that takes another set calls that set's `has` and `keys` as values, and a Map's or a Set's
+ * `keys` answers a collection iterator.
+ */
+function holdSetProtocol(
+  realmFamilies: Set<RealmFamily>,
+  methodValues: Set<string>,
+  memberNames: ReadonlySet<string>,
+): void {
+  if (!SET_ALGEBRA_METHODS.some((name) => memberNames.has(name) || methodValues.has(name))) return;
+  realmFamilies.add("collectionIterator");
+  // `Set.prototype.keys` is `values`.
+  for (const name of ["has", "keys", "values"]) methodValues.add(name);
+}
 
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,
