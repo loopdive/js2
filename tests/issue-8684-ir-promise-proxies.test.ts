@@ -61,4 +61,17 @@ Promise.all.call(new Proxy(K, {}), [4, 5]).then(function (values) { print(values
 function Buffer(length) { print(length); return new ArrayBuffer(length); }
 print(withSpecies(new ArrayBuffer(8), new Proxy(Buffer, {})).slice(2).byteLength);
 `));
+
+  it("splits a RegExp whose species is a proxy of no constructor: a TypeError", () =>
+    printsAsNode(`
+function split(species) {
+  var re = /a/, constructor = {};
+  constructor[Symbol.species] = species;
+  re.constructor = constructor;
+  try { print(re[Symbol.split]("bab").join()); } catch (e) { print(e.name); }
+}
+split(new Proxy({}, {}));
+split(new Proxy(() => 1, {}));
+split({});
+`));
 });

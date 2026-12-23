@@ -235,3 +235,11 @@ the same verdict per case on the branch. They are in the 76 changed root test fi
 - `tests/issue-3518-native-source-closure-consumer.test.ts` (1)
 - `tests/issue-3518-native-string-number-source-admission.test.ts` (3, two in one loop)
 - `tests/issue-3518-native-string-output-consumer.test.ts` (1)
+
+## Added 2026-12-22 by #8547
+
+4 more cases in 1 file, red on main `7220feebbe` (Node 22, 2026-12-22). Three assert that a class extending a function is
+refused, which now compiles; `Function.isPrototypeOf(X)` then answers false for `class X extends GeneratorFunction`, a
+wrong answer that needs its own fix. Same marking, same plan.
+
+- `tests/issue-8138-ir-generator-function-constructor.test.ts` (4, two loops)

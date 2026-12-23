@@ -104,7 +104,7 @@ export function fillBuiltinTransportControls(f: Fixture, controls: ReturnType<ty
       {
         typeIdx: entry.type.typeIndex,
         metadataTypeIdx: entry.metadata.type.typeIndex,
-        metadataId: entry.metadata.metadata.id,
+        metadataId: entry.metadata.metadataOrdinal,
         liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
         singleton: tx.physicalIndex(g.singleton),
         lifted: fn.lifted.handle,
@@ -137,7 +137,7 @@ export function fillBuiltinTransportControls(f: Fixture, controls: ReturnType<ty
       n(7),
       { op: "call", funcIdx: f.storage.createNull.handle },
       n(0),
-      n(entry.metadata.metadata.id),
+      n(entry.metadata.metadataOrdinal),
       { op: "call", funcIdx: entry.getter.handle },
       { op: "global.get", index: d.realm },
       { op: "ref.as_non_null" },

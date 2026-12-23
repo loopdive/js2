@@ -9,6 +9,7 @@ import {
   buildProxyCreateDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
+  type ProxyOperand,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type {
@@ -31,8 +32,16 @@ export const reserveNativeRealmProxies = (tx: PhysicalModuleReservations, key: s
 export interface ProxyDependencies {
   /** Where the realm holds proxies: their carrier. */
   readonly proxies?: TypeReservation;
+}
+
+/** What tells a function value: the kernel's `match`. */
+export interface FunctionTestDependencies {
   readonly kernel: { readonly functions: { readonly match: FunctionReservation } };
 }
+
+/** The carrier's type index for the bodies that abort on a proxy, where the realm holds proxies. */
+export const proxyOperand = (tx: PhysicalModuleReservations, { proxies }: ProxyDependencies): ProxyOperand =>
+  proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {};
 
 function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
   if (!proxies) throw new Error("native realm proxies: missing proxy carrier");
@@ -60,7 +69,7 @@ export const PROXY_ROWS = {
   "js.object.proxy-callable": {
     signature: { params: [EXT], results: [I32] },
     // `match` answers a function value's ordinal, 0 for any other value.
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+    body: (d: ProxyDependencies & FunctionTestDependencies, tx: PhysicalModuleReservations) =>
       buildProxyCallableDefinition(carrier(d, tx), [
         { op: "call", funcIdx: d.kernel.functions.match.handle },
         { op: "i32.const", value: 0 },
@@ -72,6 +81,6 @@ export const PROXY_ROWS = {
 /** IsCallable in the realm: the proxies' contract where the program holds them, else the kernel's function test. */
 export const realmCallableTest = (
   served: readonly { readonly feature: string; readonly token: FunctionReservation }[],
-  kernel: ProxyDependencies["kernel"],
+  kernel: FunctionTestDependencies["kernel"],
 ): FuncHandle =>
   (served.find(({ feature }) => feature === "js.object.proxy-callable")?.token ?? kernel.functions.match).handle;

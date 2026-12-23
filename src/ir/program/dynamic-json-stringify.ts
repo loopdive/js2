@@ -28,6 +28,7 @@ import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { holdsFamily, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { appendText, startText } from "./slot-instrs.js";
 import { JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
@@ -256,13 +257,13 @@ const element =
   };
 
 /**
- * JO step 8 (§15.12.3) for the key at `index` of `keys`, the own enumerable names of `object`, appended to `text`:
- * the quoted key, `:` and Str of the value, or nothing where the value has no representation.
+ * JO step 8 (§15.12.3) for `key`, an own enumerable name of `object`, appended to `text`: the quoted key, `:` and Str
+ * of the value, or nothing where the value has no representation.
  */
 const property =
-  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, stack: IrValueId, keys: IrValueId) =>
-  (index: IrValueId): IrInstr[] => {
-    const [key, value, quoted] = Array.from({ length: 3 }, b.fresh);
+  (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, stack: IrValueId) =>
+  (key: IrValueId): IrInstr[] => {
+    const [value, quoted] = Array.from({ length: 2 }, b.fresh);
     const str = serialized(b, instr, value, key, stack);
     const member = text.member([
       realmCall("js.object.json-quote", [key], quoted),
@@ -271,7 +272,6 @@ const property =
       ...text.piece(str.text),
     ]);
     return [
-      ...getIndex(b, keys, index, key),
       realmCall("js.object.get", [object, key, object], value),
       ...str.instrs,
       statementIf(str.missing, [], member),
@@ -302,17 +302,12 @@ function container(
       ...text.append("]"),
     ];
   };
-  const properties = (): IrInstr[] => {
-    const [keys, length, zero] = Array.from({ length: 3 }, b.fresh);
-    return [
-      ...text.open("{"),
-      ...ownKeyList(b, instr, b.program, object, "js.object.own-enumerable-names")(keys),
-      ...lengthOfArrayLike(b, instr, keys, length).instrs,
-      numberConst(0, zero),
-      ...indexLoop(b, "json key", zero, length, property(b, instr, text, object, stack, keys)),
-      ...text.append("}"),
-    ];
-  };
+  const names = ownKeyList(b, instr, b.program, object, "js.object.own-enumerable-names");
+  const properties = (): IrInstr[] => [
+    ...text.open("{"),
+    ...forEachKey(b, instr, "json key", names, property(b, instr, text, object, stack)),
+    ...text.append("}"),
+  ];
   const open = opened(b, instr, object, stack);
   return [
     ...open.instrs,

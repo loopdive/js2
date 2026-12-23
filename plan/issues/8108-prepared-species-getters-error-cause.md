@@ -80,7 +80,9 @@ Not in this slice (refused or aborted by name, never answered wrongly):
   Next slice.
 - A species getter called through a value (`desc.get.call(x)`, the `return-value.js` files): the built-in caller has
   no rung for it ("call through a value of a built-in the realm cannot call").
-- An %Array% or %TypedArray% species redefined to `undefined` aborts by name (see above) instead of answering.
+- An %Array% or %TypedArray% species redefined to `undefined` aborted by name (see above) instead of answering. Both answer
+  by now: %TypedArray% already did on main 6fa09e99ad (`slice`, `subarray`, and `map` with `null`, measured 2026-12-23),
+  %Array% does since #8699.
 
 Acceptance:
 

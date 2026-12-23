@@ -73,9 +73,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
     string,
     { readonly liftedUnitId: IrUnitId; readonly shapeId: string; readonly captures: readonly IrValueId[] }
   >();
-  const anchor = demands.program.inventory.sources.find((source) => source.kind === "entry");
-  if (!anchor) invalid("missing source anchor");
-  const key = `native-source-closures:${JSON.stringify(anchor.id)}`;
+  const key = "native-source-closures";
   const scalar = (
     type: IrType,
     unitId: IrUnitId,

@@ -2,7 +2,7 @@
 // (#8541) An Array.prototype method on a proxy reads, tests, writes and deletes through its traps, in the
 // specification's order; the shared object operations also serve the other sites that meet a proxy.
 import { it } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const TRACED = `var out = "", log = [], A = Array.prototype;
 function traced(target) {
@@ -24,7 +24,8 @@ function run(name, target, f) {
 it.each([
   [
     "the searches and callbacks",
-    `run("includes", [1, 2, 3], function (p) { return A.includes.call(p, 2); });
+    `run("at", [1, 2, 3], function (p) { return A.at.call(p, -1); });
+run("includes", [1, 2, 3], function (p) { return A.includes.call(p, 2); });
 run("indexOf", [1, , 3], function (p) { return A.indexOf.call(p, 3); });
 run("lastIndexOf", [1, 2, 3], function (p) { return A.lastIndexOf.call(p, 1); });
 run("forEach", [1, , 2], function (p) { var s = 0; A.forEach.call(p, function (x) { s += x; }); return s; });
@@ -62,6 +63,8 @@ run("isArray", [], function (p) { return [Array.isArray(p), Array.isArray(new Pr
     `run("sort", [3, , 1, 2], function (p) { return A.sort.call(p) === p; });
 run("reverse", [3, , 1, 2], function (p) { return A.reverse.call(p) === p; });
 run("reverse one", [1], function (p) { return A.reverse.call(p) === p; });
+run("shift", [3, , 1, 2], function (p) { return A.shift.call(p); });
+run("unshift", [3, , 2], function (p) { return A.unshift.call(p, 7, 8); });
 run("pop", [3, 2], function (p) { return A.pop.call(p); });
 run("pop empty", { length: 0 }, function (p) { return A.pop.call(p); });
 run("push", [3, 2], function (p) { return A.push.call(p, 7, 8); });
@@ -69,6 +72,22 @@ run("refused set", [1], function () { return A.push.call(new Proxy([1], { set: f
 run("refused delete", [1], function () {
   return A.pop.call(new Proxy([1], { deleteProperty: function () { return false; } }));
 });`,
+  ],
+  [
+    "a proxy as the constructor, whose species is read through its traps",
+    `function Made() {}
+function made(name, constructor) {
+  var array = [1, 2];
+  array.constructor = constructor;
+  run(name, [], function () { return [A.slice.call(array), A.map.call(array, String)].map(function (r) { return r instanceof Made; }); });
+}
+var holder = {}, none = {};
+holder[Symbol.species] = Made;
+none[Symbol.species] = null;
+made("forwards", new Proxy(holder, {}));
+made("trapped", new Proxy(holder, { get: function (t, k) { log.push("ctor:" + String(k)); return t[k]; } }));
+made("null", new Proxy(none, {}));
+made("not a constructor", new Proxy({}, { get: function () { return 1; } }));`,
   ],
   [
     "a length and indices near 2 ** 53",
@@ -83,3 +102,11 @@ run("indexOf", far, function (p) { return A.indexOf.call(p, "b", -1); });`,
   },
   600_000,
 );
+
+it("stops by name where the species is a proxy", async () => {
+  const source = `var array = [1], constructor = {};
+constructor[Symbol.species] = new Proxy(function () {}, {});
+array.constructor = constructor;
+array.slice(0);`;
+  await abortsAtRunTime(source, runnerOptions(), "call of a Proxy");
+}, 600_000);

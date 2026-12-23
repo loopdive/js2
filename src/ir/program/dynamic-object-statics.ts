@@ -13,12 +13,29 @@ import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
+import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
+import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { dataObject, TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import type { ObjectTrap } from "../../shared/contracts/proxy.js";
+import {
+  V8_ERROR_KEYS,
+  WRAPPER_OF_PRIMITIVE,
+  isRealmCatalogKey,
+  nativeObjectStatic,
+  objectStaticId,
+} from "./builtin-prototype-keys.js";
+import {
+  TO_OBJECT,
+  dataObject,
+  getNamed,
+  realmCall,
+  typeErrorAnswer,
+  typeErrorThen,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -32,8 +49,15 @@ import {
   type Conversion,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { unnamedAccessError } from "./dynamic-property-read-base.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
-import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import {
+  ownKeyList,
+  ownPropertyOfKind,
+  unlessStringObject,
+  unlessUnheldOwnKey,
+  type OwnPropertyKey,
+} from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -45,8 +69,10 @@ import {
 } from "./dynamic-member-access.js";
 import {
   IS_OBJECT,
+  objectKinds,
   MEMBER_ACCESS_ARM,
   article,
+  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
   type CarrierKind,
@@ -71,6 +97,7 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: Conversion;
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
   readonly keyTextOf: Conversion;
+  readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
@@ -86,13 +113,29 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
 
-/** The second argument gives a named own-property operation a key to pin at the call site. */
-export function hasConstantObjectStaticKey(
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-  args: readonly IrValueId[],
-): boolean {
-  const key = args[1];
-  return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
+/** `undefined` and `null`, which ToObject refuses. */
+const nullish = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
+
+/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
+function keyKeeping(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  kept: (kind: CarrierKind) => boolean,
+): IrInstr[] {
+  return b.splitKinds(
+    instr,
+    value,
+    kept,
+    (r) => [carried(value, r)],
+    (others) => (r) => {
+      const text = b.fresh();
+      return [...b.keyTextOf(instr, value, text, others), carried(text, r)];
+    },
+    key,
+    CARRIER,
+  );
 }
 
 /**
@@ -110,18 +153,7 @@ export function toPropertyKey(
     const text = b.fresh();
     return [b.text(known, text), carried(text, key)];
   }
-  return b.splitKinds(
-    instr,
-    value,
-    isSymbolKind,
-    (r) => [carried(value, r)],
-    (strings) => (r) => {
-      const text = b.fresh();
-      return [...b.keyTextOf(instr, value, text, strings), carried(text, r)];
-    },
-    key,
-    CARRIER,
-  );
+  return keyKeeping(b, instr, value, key, isSymbolKind);
 }
 
 /**
@@ -135,6 +167,115 @@ export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInst
     b.admitted.filter((kind) => kind === "string" || isSymbolKind(kind)),
   );
   return toPropertyKey(b, instr, instr.args[0]!, result);
+}
+
+/**
+ * `EVALUATED_KEY_HELPER(value)`: what evaluating a computed key leaves of `value`. An object or a function is its
+ * property key ({@link toPropertyKey}), the conversion that calls the program's `toString` and so must run once, where
+ * the key is evaluated. A primitive stays itself: its conversion is not observable, and a member read by a number
+ * reads an index, which its string would not on a primitive receiver.
+ */
+export function dynamicEvaluatedKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [value, result] = [instr.args[0]!, instr.result!];
+  learnEvaluatedKey(b, value, result);
+  return evaluatedKey(b, instr, value, result);
+}
+
+const evaluatedKey = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): IrInstr[] =>
+  keyKeeping(b, instr, value, key, (kind) => !IS_OBJECT[kind]);
+
+function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrValueId): void {
+  const held = b.kinds.kindsOf(value);
+  const primitives = held.filter((kind) => !IS_OBJECT[kind]);
+  b.kinds.learn(key, [
+    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
+  ]);
+}
+
+/**
+ * `REFERENCE_KEY_HELPER(base, key)`: (#8577) the evaluated key a member reference keeps between its read and its write
+ * (§6.2.5.5 step 3.c.i, §6.2.5.6). An object key throws for a base that is no object coercible before its conversion
+ * runs (step 3.a); a primitive one leaves that to the read, whose message names it.
+ */
+export function dynamicReferenceKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [base, key] = instr.args as readonly [IrValueId, IrValueId];
+  const result = instr.result!;
+  learnEvaluatedKey(b, key, result);
+  const refused: Arm = (r) =>
+    b.kindChain(
+      instr,
+      base,
+      r,
+      (kind, s) => typeErrorAnswer(b, instr, unnamedAccessError("read", kind), s),
+      b.kinds.kindsOf(base).filter(nullish),
+      CARRIER,
+    );
+  return b.answeringProxies.splitKinds(
+    instr,
+    base,
+    nullish,
+    (r) =>
+      b.splitKinds(
+        instr,
+        key,
+        (kind) => IS_OBJECT[kind],
+        refused,
+        () => (s) => [carried(key, s)],
+        r,
+        CARRIER,
+      ),
+    () => (r) => evaluatedKey(b, instr, key, r),
+    result,
+    CARRIER,
+  );
+}
+
+/**
+ * `COPY_SOURCE_HELPER(source)`: the object CopyDataProperties (§7.3.26) reads, ToObject(source), or `undefined` where
+ * there is nothing to copy: for `undefined` and `null` (step 3), and for a number, a Boolean, a Symbol or a BigInt,
+ * whose wrapper owns no property. A string's wrapper owns its indices: the String object where the program can make
+ * one (`canMakeWrapper`); elsewhere an empty string copies nothing and any other is the run-time abort.
+ */
+export function dynamicCopySource(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [source, result] = [instr.args[0]!, instr.result!];
+  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    if (kind !== "string") return IS_OBJECT[kind] ? [carried(source, r)] : nothing(r);
+    if (canMakeWrapper(b.program.objects, WRAPPER_OF_PRIMITIVE.string)) return toObjectOf(b, source, kind, r)!.instrs;
+    const characters = b.fresh();
+    const indices: Arm = (s) => b.abort(instr, "CopyDataProperties of a string in a program without String objects", s);
+    return [
+      b.intrinsic(instr, "js.value.to_boolean", [source], characters),
+      b.branch(characters, indices, nothing, r, CARRIER),
+    ];
+  };
+  b.kinds.learn(
+    result,
+    b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
+  );
+  return b.kindChain(instr, source, result, arm, b.kinds.kindsOf(source), CARRIER);
+}
+
+/**
+ * `COPY_SOURCE_KEYS_HELPER(from)`: the [[OwnPropertyKeys]] of what {@link dynamicCopySource} answered, as a realm
+ * array: an object's own keys (the list Reflect.ownKeys answers), none for `undefined`.
+ */
+export function dynamicCopySourceKeys(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const from = instr.args[0]!;
+  const object = b.fresh();
+  b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
+  return b.splitKinds(
+    instr,
+    from,
+    (kind) => IS_OBJECT[kind],
+    (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, "js.object.own-keys")(r)],
+    () => (r) => {
+      const length = b.fresh();
+      return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
+    },
+    instr.result!,
+    CARRIER,
+  );
 }
 
 /**
@@ -242,7 +383,7 @@ function ordinaryHasProperty(
   const safeMiss =
     known !== undefined &&
     !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
-    !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
+    !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
@@ -261,19 +402,10 @@ function ordinaryHasProperty(
     ];
   };
   const absent: Arm = (s) => [booleanConst(false, s)];
-  const named: Arm = (s) => {
-    // The ordinary walk must end at null or the known root, without a projected property on the path.
-    const complete = b.fresh();
-    // Also rule out omitted implementation-defined Error properties.
-    const check: Arm = (r) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, r, BOOLEAN);
-    return [
-      realmCall("js.object.computed-known", [receiver, key], complete),
-      b.branch(complete, check, refuse, s, BOOLEAN),
-    ];
-  };
+  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
   const miss: Arm = (s) => {
-    if (known !== undefined) return refuse(s);
-    if (!b.admitted.includes("symbol")) return named(s);
+    if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
     const string = b.fresh();
     const symbol: Arm = (r) =>
@@ -330,10 +462,25 @@ export function paddedArguments(
   };
 }
 
+/** (#8158) The `Object` statics that answer a proxy as their first argument ({@link proxyStatic}). */
+const PROXY_ANSWERS = [
+  "getPrototypeOf",
+  "isExtensible",
+  "preventExtensions",
+  "getOwnPropertyDescriptor",
+  "defineProperty",
+  "getOwnPropertyDescriptors",
+  "getOwnPropertyNames",
+  "getOwnPropertySymbols",
+  "keys",
+] as const satisfies readonly NativeObjectStatic[];
+type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
+const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
+  (PROXY_ANSWERS as readonly NativeObjectStatic[]).includes(name);
+
 /**
- * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static
- * that runs the internal method of a trap on its first argument (`OBJECT_TRAPS`, named as the static) answers a proxy
- * by that trap ({@link proxyStatic}).
+ * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static of
+ * {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
@@ -342,41 +489,41 @@ export function objectStatic(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!OBJECT_TRAPS.includes(name as ObjectTrap)) return ordinaryObjectStatic(b, instr, name, args, result);
+  if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
     b,
     instr,
     first,
-    (proxies, proxy) => proxyStatic(b, instr, name as ObjectTrap, proxy, operands, proxies),
+    (proxies, proxy) => proxyStatic(b, instr, name, proxy, operands, proxies),
     (object) => (r) => ordinaryObjectStatic(b, instr, name, [object, ...operands], r),
     CARRIER,
   )(result);
 }
 
-/** (#8158) `Object.<trap>(proxy, …operands)`: the proxy's internal method, its answer the static's. */
+/** (#8158) `Object.<name>(proxy, …operands)`: the proxy's internal methods, their answer the static's. */
 function proxyStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  trap: ObjectTrap,
+  name: ProxyAnswer,
   proxy: IrValueId,
   operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
-  switch (trap) {
+  switch (name) {
     case "getPrototypeOf":
-      return (r) => proxies.internal(instr, trap, proxy, [], r);
+      return (r) => proxies.internal(instr, name, proxy, [], r);
     case "isExtensible":
-      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
+      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
+      return orThrow(b, instr, name, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
         const [operand] = operands as readonly [IrValueId];
         const key = b.fresh();
-        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, trap, proxy, [key], r)];
+        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, name, proxy, [key], r)];
       };
     case "defineProperty": {
       // §20.1.2.4: ToPropertyKey, then the proxy's [[DefineOwnProperty]], a `false` answer DefinePropertyOrThrow's
@@ -386,6 +533,14 @@ function proxyStatic(
       const define = defineOnProxy(b, instr, proxies, proxy, key, attributes);
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
+    case "getOwnPropertyDescriptors": {
+      const list = proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys");
+      return (r) => ownPropertyDescriptors(b, instr, list, proxyDescriptor(b, instr, proxies, proxy), r);
+    }
+    case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
+    case "keys":
+      return proxyKeyList(b, instr, proxies, proxy, ownKeyListOf("Object", name)!);
   }
 }
 
@@ -420,7 +575,7 @@ export function createDataPropertyOrThrow(
       const flags = ["writable", "enumerable", "configurable"].map((name) => [name, set] as const);
       return [
         ...boxedBoolean(b, instr, (s) => [booleanConst(true, s)], set),
-        ...dataObject(b, [["value", value], ...flags], attributes, "create-null"),
+        ...dataObject(b, [["value", value], ...flags], attributes, "js.object.create-null"),
         ...defineOnProxy(b, instr, proxies, proxy, key, attributes)(r),
       ];
     };
@@ -456,19 +611,17 @@ const orThrow =
 
 /**
  * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
- * String object's virtual index (`unlessStringObject`): a define or a properties map reads stored entries alone.
- * `known` names the key `key` (an operand or a property key), where it is a constant.
+ * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
  */
 function unlessUnheldKey(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  known: string | undefined,
+  property: OwnPropertyKey | undefined,
   then: Arm,
-  key?: IrValueId,
 ): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, known, then);
-  return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
+  const supported = unlessStringObject(b, instr, b.program, object, property, then);
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
 }
 
 /**
@@ -498,7 +651,7 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, operand);
+  return unlessUnheldKey(b, instr, object, { key, known: constantArgumentOf(b.definitions, operand) }, described);
 };
 
 /**
@@ -545,8 +698,12 @@ export const ordinaryDefine = (
       ),
     ];
   };
-  return unlessUnheldOwnKey(b, instr, b.program, object, constantArgumentOf(b.definitions, operand), define, key);
+  const known = constantArgumentOf(b.definitions, operand);
+  return unlessUnheldOwnKey(b, instr, b.program, object, { key, known }, define);
 };
+
+/** ToPropertyDescriptor's TypeError message for a value that is no object. */
+const TO_PROPERTY_DESCRIPTOR = "Property description must be an object";
 
 /**
  * (#8166) ToPropertyDescriptor's check of `attributes` before `then`: the TypeError where it is no object (the kind
@@ -560,7 +717,7 @@ export const describedBy =
       attributes,
       (kind) => IS_OBJECT[kind],
       then,
-      () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
+      () => (r) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, r),
       result,
       CARRIER,
     );
@@ -591,33 +748,61 @@ function ordinaryObjectStatic(
     const key = b.fresh();
     return [...toPropertyKey(b, instr, value, key), ...then(key)];
   };
-  const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
-  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
-    unlessUnheldKey(b, instr, object, key && constantArgumentOf(b.definitions, key), then, key);
-  const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
+  /**
+   * (#8399) {@link byKind} after ToObject (§7.1.18) of a string: `object` over its String object, whose indices and
+   * `length` the kernel's own-property operations serve, where the program may hold one or `value` is always a string
+   * (a literal); the run-time abort otherwise: a String object reserved for every value that may be a string would cost
+   * every program that calls `Object.keys(x)`. The object never leaves the operation, so no program obtains
+   * String.prototype through it. A number or a Boolean stays with `other`: its wrapper owns nothing.
+   */
+  const byConverted = (
+    value: IrValueId,
+    object: (object: IrValueId) => Arm,
+    other: (kind: CarrierKind, r: IrValueId) => IrInstr[],
+    r: IrValueId,
+  ) => {
+    const string = (s: IrValueId): IrInstr[] => {
+      const wrapper = b.fresh();
+      const converted =
+        b.kinds.kindsOf(value).length === 1
+          ? toObjectOf(b, value, "string", wrapper)?.instrs
+          : heldObjectOf(b, b.program.objects, value, "string", wrapper);
+      return converted
+        ? [...converted, ...object(wrapper)(s)]
+        : b.abort(instr, `Object.${name} of a string: needs an unheld String object`, s);
+    };
+    return byKind(value, object(value), (kind, s) => (kind === "string" ? string(s) : other(kind, s)), r);
+  };
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
-   * becomes a wrapper without own properties; a string's own index properties need the String object the realm lacks.
-   * `undefinedMap`: what an `undefined` map is: `Object.defineProperties` throws ToObject's TypeError, `Object.create`
-   * takes it as no properties at all.
+   * becomes a wrapper without own properties. (#8399) A string or a String object with characters is a TypeError before
+   * any define: its first own key is the enumerable index 0, whose value is a string and no descriptor; the empty
+   * string's object owns no enumerable property. `undefinedMap`: what an `undefined` map is: `Object.defineProperties`
+   * throws ToObject's TypeError, `Object.create` takes it as no properties at all.
    */
-  const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") =>
-    byKind(
+  const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") => {
+    const unchanged: Arm = (s) => [carried(object, s)];
+    const indexed: Arm = (s) => typeErrorAnswer(b, instr, TO_PROPERTY_DESCRIPTOR, s);
+    const define: Arm = (s) => [realmCall("js.object.descriptors-define", [object, properties]), ...unchanged(s)];
+    const described = unlessStringObject(b, instr, b.program, properties, undefined, define, indexed);
+    return byKind(
       properties,
-      unlessUnheld(properties, undefined, (s) => [
-        realmCall("js.object.descriptors-define", [object, properties]),
-        carried(object, s),
-      ]),
-      (kind, s) =>
-        undefinedMap === "none" && kind === "undefined"
-          ? [carried(object, s)]
-          : nullish(kind)
-            ? typeErrorAnswer(b, instr, TO_OBJECT, s)
-            : kind === "string"
-              ? b.abort(instr, ownPropertiesOfString, s)
-              : [carried(object, s)],
+      unlessUnheldOwnKey(b, instr, b.program, properties, undefined, described),
+      (kind, s) => {
+        if (kind === "string") {
+          const characters = b.fresh();
+          return [
+            b.intrinsic(instr, "js.value.to_boolean", [properties], characters),
+            b.branch(characters, indexed, unchanged, s, CARRIER),
+          ];
+        }
+        return nullish(kind) && !(undefinedMap === "none" && kind === "undefined")
+          ? typeErrorAnswer(b, instr, TO_OBJECT, s)
+          : unchanged(s);
+      },
       r,
     );
+  };
   const onObject = (object: Arm) =>
     byKind(first, object, (_kind, r) => typeErrorAnswer(b, instr, `Object.${name} called on non-object`, r), result);
   switch (name) {
@@ -628,44 +813,49 @@ function ordinaryObjectStatic(
         ),
       );
     case "defineProperties":
-      return onObject(unlessUnheld(first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+      return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
     case "getOwnPropertyDescriptor":
-      return byKind(
+      return byConverted(
         first,
-        (r) =>
+        (object) => (r) =>
           withKey(second, (key) =>
             unlessUnheldOwnKey(
               b,
               instr,
               b.program,
-              first,
-              constantArgumentOf(b.definitions, second),
-              (s) => [realmCall("js.object.own-descriptor", [first, key], s)],
-              second,
+              object,
+              { key, known: constantArgumentOf(b.definitions, second) },
+              (s) => [realmCall("js.object.own-descriptor", [object, key], s)],
             )(r),
           ),
         (kind, r) =>
-          nullish(kind)
-            ? typeErrorAnswer(b, instr, TO_OBJECT, r)
-            : withKey(second, () =>
-                kind === "string" ? b.abort(instr, ownPropertiesOfString, r) : [undefinedValue(r)],
-              ),
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : withKey(second, () => [undefinedValue(r)]),
         result,
       );
     case "getOwnPropertyNames":
-    case "keys": {
-      return byKind(
+    case "getOwnPropertySymbols":
+    case "keys":
+      return byConverted(
         first,
-        ownKeyList(b, instr, b.program, first, ownKeyListOf("Object", name)!),
+        (object) => ownKeyList(b, instr, b.program, object, ownKeyListOf("Object", name)!),
         (kind, r) => {
           if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
-          if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
         result,
       );
-    }
+    case "getOwnPropertyDescriptors":
+      return byConverted(
+        first,
+        (object) => (r) => {
+          const list = ownKeyList(b, instr, b.program, object, "js.object.own-keys");
+          return ownPropertyDescriptors(b, instr, list, ordinaryDescriptor(b, object), r);
+        },
+        (kind, r) =>
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
+        result,
+      );
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(
