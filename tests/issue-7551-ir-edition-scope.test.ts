@@ -20,11 +20,12 @@ import {
   buildReport,
   candidateRejection,
   compareEditionRuns,
-  editionPaths,
+  editionScope,
   readCurrentEdition,
   readReclassified,
   regressionAnnotation,
   renderSummary,
+  scopePaths,
 } from "../scripts/test262-edition-scope.ts";
 import { FULL_RUN_JOBS, isFullRun, lastFullRun } from "../scripts/test262-last-full-run.mjs";
 
@@ -65,8 +66,8 @@ const statuses = (rows: Record<string, string>) => new Map(Object.entries(rows))
 
 describe("#7551 edition path list", () => {
   it("selects the edition's test files by the ratchet classifier, skipping fixtures", () => {
-    expect(editionPaths(root, 5)).toEqual([ES5_B, ES5_A, ES5_C].sort());
-    expect(editionPaths(root, 2015)).toEqual([ES2015]);
+    expect(scopePaths(root, editionScope("", [5]))).toEqual([ES5_B, ES5_A, ES5_C].sort());
+    expect(scopePaths(root, editionScope("", [2015]))).toEqual([ES2015]);
   });
 
   it("reads the committed current edition and refuses a non-edition", () => {

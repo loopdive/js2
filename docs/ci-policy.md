@@ -522,6 +522,21 @@ Owner decision, 2026-11-26.
   failed baseline download is classified as infra, so the queue retries it
   instead of parking.
 
+**The protected lane after the merge (#8864).** `test262-protected.yml` keeps
+two promises the queue has no runners for, on the queue's own IR path:
+
+- **A test that was ever green stays green.** The ever-green list holds every
+  file that passed in any full IR measurement of main or in this lane
+  (`scripts/test262-evergreen.ts`). It travels in the lane's artifact
+  `test262-ir-standalone-protected-measurement` (90 days) and never shrinks;
+  without that artifact it is rebuilt from the retained full measurements.
+- **Every edition up to ES2015 is measured.** Tests that never passed are
+  counted, not judged. The current edition is left out: the queue gates it.
+- One run at a time, the newest merge next, 32 shards, 10 at once. A loss is
+  re-checked alone on one worker, then turns the run red and is labelled and
+  alarmed by the same rules as the completed-edition check below. It blocks no
+  merge. The summary also lists every older loss ("Passed once, do not pass now").
+
 **The completed-edition check on push (#7537), phase 1: label and alarm only.**
 
 - Every legacy run uploads `test262-legacy-completed-measurement` (results,
@@ -567,10 +582,10 @@ Owner decision, 2026-11-26.
 
 **What this trades away:**
 
-- A legacy-lane regression outside the completed editions, or one in another
-  IR edition, is detected after the fact (within a day), not blocked. One in
-  a completed edition is detected on the push that merged it, also not
-  blocked.
+- A legacy-lane regression outside the completed editions, is
+  detected after the fact (within a day), not blocked. One in a completed
+  edition, or a lost protected test on the IR path, is detected after the push
+  that merged it, also not blocked.
 - The landing page, `test262-current.json` and the js2wasm-baselines floor
   are as of the last green daily run.
 - **Before a release, the full run is dispatched by hand and must be green:**

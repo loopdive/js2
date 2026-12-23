@@ -298,7 +298,9 @@ queue reads it, verify the scope in the workflow run before claiming coverage.
   touch the label; fix on the branch. It is not your own manual `hold`. A held
   PR is never picked up again automatically.
 - The queue's test262 gate is the IR path on the current edition, per test,
-  against the base commit. To move a test out of the edition on purpose, list
+  against the base commit. Every other test that was ever green, and all of
+  ES2015, is measured after the merge (`test262-protected.yml`, #8864): a loss
+  labels the PR `post-merge-regression`. To move a test out of the edition on purpose, list
   it with a reason in `scripts/test262-edition-reclassified.json` in the same PR.
 - Do not run the full test262 or the full vitest suite locally as a dev agent:
   run scoped checks.
