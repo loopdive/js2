@@ -35,10 +35,11 @@ where four are enough.
 1. `SourceNumberVectors.isVector` (#8369) is the proof that no code sets the `length`: any use of the array but an element,
    a read of `length`, a `push` of one number or a second name keeps the realm array. The Prepared resolver passes it on as
    `isNumberVector`, next to `elementExists` (#8382).
-2. `kindOfName` in `src/ir/control-flow/checked-counter-loop.ts` said `"numbers"` for every array of numbers. The IR type
-   does not tell a proven vector from an annotated `number[]`, whose `length` the program may set, so the function asks the
-   resolver about the name, after the type: the proof groups the names of a function by their text, and also says yes to a
-   module's array that shares the name of a vector in an inner block. No other lane has the proof.
+2. `kindOfName` in `src/ir/control-flow/checked-counter-loop.ts` said `"numbers"` for every array of numbers. On the
+   Prepared path only a proven vector has that type; the other lanes also give it to an annotated `number[]`, whose `length`
+   the program may set, and have no proof. So the function asks the resolver about the name, after the type: the proof groups
+   the names of a function by their text, and also says yes to a module's array that shares the name of a vector in an inner
+   block.
 3. `counterCheckOf` (`src/ir/analysis/counter-loop-copies.ts`) already left strings out of the check. That kind is now called
    `"short"` and covers both.
 

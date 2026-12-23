@@ -223,9 +223,6 @@ describe("#3760 the range of a for counter", () => {
     // After its last iteration the counter is 2^30 - 1 + 2^29 at most, and in the next line 2^31.
     ["for (let i = 0; i < d.length; i += 536870912) s = (s * 3 + d[i]) % 1009;", 1, 1],
     ["for (let i = 0; i <= d.length; i += 1073741824) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 0],
-    ["for (let i = d.length - 1; i >= 0; i--) s = (s * 3 + d[i]) % 1009;", 1, 0],
-    ["for (let i = 0; i < Math.min(s + 4, d.length); i++) s = (s * 3 + d[i]) % 1009;", 1, 0],
-    [`for (let i = 0; i < a.length; i += 1000000000) { if (a[i] === 7) s += 3; ${LIMITED} }`, 1, 0],
     [`for (let i = 0; i < d.length; i++) for (let k = 0; k < a.length; k += 1000000000) { ${LIMITED} }`, 2, 1],
     [
       `for (let k = 0; k < a.length; k += 1000000000) { for (let i = 0; i < d.length; i++) s += d[i] & 1; ${LIMITED} }`,

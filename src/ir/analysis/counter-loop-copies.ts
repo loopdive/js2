@@ -25,7 +25,8 @@ const MAX_COPIED_NODES = 200;
 
 /**
  * What a lowering knows of the value a name has at the loop: a `number` the check can read, any other `scalar`, an array
- * of `numbers`, or a `short` value: a string, or an array whose elements are all in memory. Its `length` always passes.
+ * of `numbers`, or a `short` value: a string, or an array whose elements are all in memory. Its `length` always passes (no
+ * engine has memory for 2^30 elements).
  */
 export type NameKind = "number" | "scalar" | "numbers" | "short" | undefined;
 type KindOf = (name: ts.Identifier) => NameKind;
@@ -53,7 +54,7 @@ export function counterCheckOf(stmt: ts.ForStatement, kindOf: KindOf): CounterCh
     bounds = boundsOfNest(stmt, (name) => (isArray(name) ? undefined : kindOf(name)));
   const checked = checkOf(stmt, bounds);
   if (!gainsCounters(stmt, checked)) return undefined;
-  // The `length` of a `short` value needs none.
+  // The `length` of a `short` value is always within the limit, so there is nothing to compare.
   return { checked, bounds: bounds.filter(({ name, length }) => !length || isArray(name)) };
 }
 
