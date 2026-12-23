@@ -2,9 +2,11 @@
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { outlineRelationalMissArms } from "../src/backend/wasmgc/program/cold-branches.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileFixture } from "./helpers/prepared-ascii-scanner.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const subject = `
 function compare(a, b) {
@@ -61,16 +63,16 @@ it("shares only identical misses with private scratch and ordinary control flow"
   const carrier: ValType = { kind: "anyref" };
   const i32: ValType = { kind: "i32" };
   const blockType = { kind: "val" as const, type: i32 };
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [carrier, carrier], results: [i32] });
-  const read = (index: number): Instr => ({ op: "local.get", index });
-  const set = (index: number): Instr => ({ op: "local.set", index });
-  const constant = (value: number): Instr => ({ op: "i32.const", value });
-  const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-  const drop: Instr = { op: "drop" };
-  const nop: Instr = { op: "nop" };
-  const cold = () => [...Array<Instr>(80).fill(nop), read(0), set(3), read(3), drop, read(1), drop, constant(1)];
-  const site = (miss = cold()): Instr[] => [
+  const read = (index: number): PlainInstr => ({ op: "local.get", index });
+  const set = (index: number): PlainInstr => ({ op: "local.set", index });
+  const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+  const drop: NeutralInstr = { op: "drop" };
+  const nop: NeutralInstr = { op: "nop" };
+  const cold = () => [...Array<NeutralInstr>(80).fill(nop), read(0), set(3), read(3), drop, read(1), drop, constant(1)];
+  const site = (miss = cold()): NeutralInstr[] => [
     read(0),
     read(1),
     call(0),
@@ -80,7 +82,7 @@ it("shares only identical misses with private scratch and ordinary control flow"
     { op: "i32.ne" },
     { op: "if", blockType, then: [read(2), constant(0), { op: "i32.lt_s" }], else: miss },
   ];
-  const caller = (body: Instr[]) => ({
+  const caller = (body: NeutralInstr[]) => ({
     name: "method",
     typeIdx: 0,
     exported: false,
@@ -93,7 +95,7 @@ it("shares only identical misses with private scratch and ordinary control flow"
   const outside = [...site(), read(3), drop];
   const escaping = site([constant(0), { op: "br", depth: 0 }, ...cold()]);
   const reordered = site([read(3), drop, ...cold()]);
-  const handler: Instr[] = [{ op: "try", blockType, body: site(), catches: [], catchAll: [constant(0)] }];
+  const handler: NeutralInstr[] = [{ op: "try_table", blockType, body: site(), catches: [] }];
   const different = site([...cold().slice(0, -1), constant(2)]);
   const sharedMiss = cold();
   const shared = [...site(sharedMiss), drop, ...site(sharedMiss)];

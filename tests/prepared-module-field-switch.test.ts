@@ -3,11 +3,12 @@
 import { expect, it } from "vitest";
 import { specializeModuleSwitches } from "../src/backend/wasmgc/program/module-field-switch.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { EQ_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
@@ -24,15 +25,15 @@ const subject = 0,
   scratch = 2,
   compared = 3,
   selected = 4;
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
 function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primitive", temporary = scratch) {
-  const mod = createEmptyModule();
-  const fn = (name: string, typeIdx: number, body: Instr[], locals: ValType[] = []) => ({
+  const mod = neutralModule();
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[], locals: ValType[] = []) => ({
     name,
     typeIdx,
     body,
@@ -56,11 +57,11 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
       name,
       type: { kind: "ref", typeIdx: object },
       mutable: false,
-      init: [n(index), { op: "struct.new", typeIdx: object }],
+      init: [n(index), { op: "record.new", type: object }],
     });
   }
-  const nil: Instr = { op: "ref.null.eq" };
-  const primitive: Instr[] = [n(7), { op: "ref.i31" }];
+  const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+  const primitive: NeutralInstr[] = [n(7), { op: "integer.box" }];
   const payloads = [
     global(2),
     mode === "late miss" ? nil : global(mode === "late null" ? 2 : 1),
@@ -69,44 +70,44 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
     global(2),
     mode === "late null" ? nil : global(2),
   ];
-  const cells = payloads.flatMap((payload, i): Instr[] => [
+  const cells = payloads.flatMap((payload, i): NeutralInstr[] => [
     ...Array.from({ length: PROP_ENTRY_FIELD.value }, () => nil),
     ...(mode === "primitive" && i === 3 ? primitive : [payload]),
-    { op: "struct.new", typeIdx: propEntry },
+    { op: "record.new", type: propEntry },
   ]);
   mod.globals.push(
     {
       name: "cells",
       type: { kind: "ref", typeIdx: propMap },
       mutable: false,
-      init: [...cells, { op: "array.new_fixed", typeIdx: propMap, length: payloads.length }],
+      init: [...cells, { op: "sequence.new_fixed", type: propMap, length: payloads.length }],
     },
     { name: "getterCalls", type: i32, mutable: true, init: [n(0)] },
   );
   mod.exports.push({ name: "getterCalls", desc: { kind: "global", index: 4 } });
-  const point = (slot: number): Instr[] => [global(vector), n(slot), { op: "array.get", typeIdx: propMap }];
-  const update = (slot: number): Instr[] => [
+  const point = (slot: number): NeutralInstr[] => [global(vector), n(slot), { op: "sequence.get", type: propMap }];
+  const update = (slot: number): NeutralInstr[] => [
     ...point(slot),
     global(1),
-    { op: "struct.set", typeIdx: propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "record.set", type: propEntry, field: PROP_ENTRY_FIELD.value },
   ];
   mod.functions.push(
     fn("bind", 3, [global(4), n(1), { op: "i32.add" }, { op: "global.set", index: 4 }, ...update(2), global(2)]),
     fn("compare", 4, [
       get(0),
-      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+      { op: "object.as", type: COMPARABLE_OBJECT },
       get(1),
-      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
-      { op: "ref.eq" },
+      { op: "object.as", type: COMPARABLE_OBJECT },
+      { op: "object.same" },
     ]),
   );
-  let chain: Instr[] = [];
+  let chain: NeutralInstr[] = [];
   for (let slot = payloads.length - 1; slot >= 0; slot--) {
-    const read: Instr[] = [
+    const read: NeutralInstr[] = [
       ...point(slot),
-      { op: "struct.get", typeIdx: propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+      { op: "record.get", type: propEntry, field: PROP_ENTRY_FIELD.value },
       { op: "local.tee", index: temporary },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       {
         op: "if",
         blockType: { kind: "val", type: anyref },
@@ -135,7 +136,7 @@ function fixture(mode: "alias" | "late miss" | "late null" | "mutated" | "primit
         n(2),
         { op: "i32.mul" },
         get(scratch),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         { op: "i32.add" },
       ],
       [anyref, anyref, anyref, i32],
@@ -166,7 +167,7 @@ function specialize(mod: ReturnType<typeof fixture>) {
 }
 
 function run(mod: ReturnType<typeof fixture>) {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod)));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
   return [(exports.run as () => number)(), Number((exports.getterCalls as WebAssembly.Global).value)];
 }
 
@@ -184,13 +185,13 @@ it.each([
   let comparisons = 0,
     calls = 0;
   walkInstructionDag(choice.body[0].body, (op) => {
-    if (op.op === "ref.eq") comparisons++;
+    if (op.op === "object.same") comparisons++;
     if (op.op === "call") calls++;
   });
   const fast = choice.body[0].body;
-  expect(fast.filter((op) => op.op === "ref.test" && op.typeIdx === object)).toHaveLength(1);
-  expect(fast.filter((op) => op.op === "ref.test" && op.typeIdx === EQ_HEAP_TYPE)).toHaveLength(6);
-  expect(fast.some((op) => op.op === "ref.cast")).toBe(false);
+  expect(fast.filter((op) => op.op === "object.is" && op.type === object)).toHaveLength(1);
+  expect(fast.filter((op) => op.op === "object.is" && op.type === COMPARABLE_OBJECT)).toHaveLength(6);
+  expect(fast.some((op) => op.op === "object.as" && !op.nullable)).toBe(false);
   expect(comparisons).toBe(6);
   expect(calls).toBe(0);
   expect(run(original)).toEqual(expected);
@@ -206,14 +207,14 @@ it("compares i31 against one object witness, but resumes on null and external re
   const input = fixture("alias");
   const runner = input.functions[main + 1]!;
   runner.typeIdx = 5;
-  runner.body.unshift(global(vector), n(0), { op: "array.get", typeIdx: propMap }, get(0), {
-    op: "struct.set",
-    typeIdx: propEntry,
-    fieldIdx: PROP_ENTRY_FIELD.value,
+  runner.body.unshift(global(vector), n(0), { op: "sequence.get", type: propMap }, get(0), {
+    op: "record.set",
+    type: propEntry,
+    field: PROP_ENTRY_FIELD.value,
   });
   input.functions[identity]!.body.unshift(
     get(1),
-    { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
+    { op: "object.is", type: COMPARABLE_OBJECT },
     { op: "i32.eqz" },
     { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
   );
@@ -227,7 +228,7 @@ it("compares i31 against one object witness, but resumes on null and external re
     const count = mod.globals.push({ name: "comparisons", type: i32, mutable: true, init: [n(0)] }) - 1;
     mod.exports.push({ name: "comparisons", desc: { kind: "global", index: count } });
     mod.functions[identity]!.body.unshift(global(count), n(1), { op: "i32.add" }, { op: "global.set", index: count });
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod)));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
     expect((exports.run as (x: unknown) => number)(argument)).toBe(2);
     expect((exports.comparisons as WebAssembly.Global).value).toBe(expectedCalls);
     expect((exports.getterCalls as WebAssembly.Global).value).toBe(expectedReads);

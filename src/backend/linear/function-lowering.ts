@@ -8,7 +8,7 @@ import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { isNeverNull } from "./declared-types.js";
+import { withNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set } from "./emit.js";
 import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import {
@@ -63,7 +63,7 @@ export function lowerFunction(module: FunctionModule, fn: NeutralBody): { locals
 class FunctionLowering implements FunctionLocals {
   readonly #module: FunctionModule;
   readonly #fn: NeutralBody;
-  /** The declared type of every parameter and local. */
+  /** The declared type of every parameter and local. A local starts as null: that it no longer is, only a fact says. */
   readonly #locals: ValType[];
   readonly #scratches = new Map<string, number>();
   readonly facts = new LocalFacts();
@@ -72,11 +72,9 @@ class FunctionLowering implements FunctionLocals {
   readonly #labels: Label[];
 
   constructor(module: FunctionModule, fn: NeutralBody) {
-    if (fn.locals.some(({ type }) => isNeverNull(type)))
-      throw new Error("linear backend: a variable starts as null, which its type excludes");
     this.#module = module;
     this.#fn = fn;
-    this.#locals = [...fn.signature.params, ...fn.locals.map((local) => local.type)];
+    this.#locals = [...fn.signature.params, ...fn.locals.map((local) => withNull(local.type))];
     this.#labels = [{ types: fn.signature.results, states: [] }];
     this.#objects = new ObjectLowering(module, this);
   }

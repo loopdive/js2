@@ -3,24 +3,29 @@
 import { expect, it } from "vitest";
 import { specializeCursorGuards } from "../src/backend/wasmgc/program/cursor-guard-proofs.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../src/wasm/model/instructions.js";
+import type { ValType } from "../src/wasm/model/instructions.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
 const any = { kind: "anyref" } as const;
 const eq = { kind: "eqref" } as const;
 const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const nil = (typeIdx: number): Instr => ({ op: "ref.null", typeIdx });
-const make = (typeIdx: number): Instr => ({ op: "struct.new", typeIdx });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const br = (depth: number): Instr => ({ op: "br_if", depth });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const nil = (typeIdx: number): NeutralInstr => ({ op: "object.null", type: typeIdx });
+const make = (typeIdx: number): NeutralInstr => ({ op: "record.new", type: typeIdx });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const br = (depth: number): PlainInstr => ({ op: "br_if", depth });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const slots = {
   object: 0,
   propMap: 1,
@@ -34,7 +39,7 @@ function fixture(
   mode: "hit" | "empty" | "wrong" | "readonly" | "accessor" | "tombstone" | "nonkey" | "materialize",
   split = false,
 ) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const struct = (...types: ValType[]) => ({
     kind: "struct" as const,
     fields: types.map((type) => ({ type, mutable: false })),
@@ -48,7 +53,13 @@ function fixture(
     { kind: "func", params: [ref(0), any], results: [i32] },
     { kind: "func", params: [], results: [i32] },
   );
-  const payload = (bits: number, key: number): Instr[] => [global(key), n(77), { op: "ref.i31" }, n(bits), make(2)];
+  const payload = (bits: number, key: number): NeutralInstr[] => [
+    global(key),
+    n(77),
+    { op: "integer.box" },
+    n(bits),
+    make(2),
+  ];
   mod.globals.push(
     { name: "searches", type: i32, mutable: true, init: [n(0)] },
     { name: "query", type: ref(3), mutable: false, init: [n(0), n(0), n(0), n(0), n(0), make(3)] },
@@ -67,14 +78,14 @@ function fixture(
     exported: false,
     body: [global(0), n(1), { op: "i32.add" }, { op: "global.set", index: 0 }, global(3)],
   });
-  const probe = (depth: number): Instr[] => [
+  const probe = (depth: number): NeutralInstr[] => [
     get(0),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     get(1),
     call(0),
     set(2),
     get(2),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     br(depth),
     get(2),
     field(2, 2),
@@ -85,8 +96,8 @@ function fixture(
     br(split ? 0 : depth),
     get(2),
     field(2, 1),
-    { op: "ref.cast", typeIdx: -20 },
-    { op: "i31.get_s" },
+    { op: "object.as", type: -20 },
+    { op: "integer.unbox" },
     { op: "return" },
   ];
   mod.functions.push({
@@ -116,14 +127,20 @@ function fixture(
                 : flags.writable,
           mode === "wrong" ? 2 : 1,
         );
-  const table: Instr[] =
-    mode === "materialize" ? [nil(1)] : [...cell, { op: "array.new_fixed", typeIdx: 1, length: 1 }];
+  const table: NeutralInstr[] =
+    mode === "materialize" ? [nil(1)] : [...cell, { op: "sequence.new_fixed", type: 1, length: 1 }];
   mod.functions.push({
     name: "run",
     typeIdx: 6,
     locals: [],
     exported: true,
-    body: [{ op: "ref.null.eq" }, ...table, make(0), mode === "nonkey" ? { op: "ref.null.eq" } : global(1), call(1)],
+    body: [
+      { op: "object.null", type: COMPARABLE_OBJECT },
+      ...table,
+      make(0),
+      mode === "nonkey" ? { op: "object.null", type: COMPARABLE_OBJECT } : global(1),
+      call(1),
+    ],
   });
   mod.exports.push(
     { name: "run", desc: { kind: "func", index: 2 } },
@@ -132,11 +149,11 @@ function fixture(
   return mod;
 }
 
-function execute(mod: WasmModule) {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+function execute(mod: NeutralModule) {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   return [(exports.run as () => number)(), (exports.searches as WebAssembly.Global).value];
 }
-const rewrite = (mod: WasmModule) => specializeCursorGuards(mod, slots, rewriteChildren);
+const rewrite = (mod: NeutralModule) => specializeCursorGuards(mod, slots, rewriteChildren);
 
 it("saves the exact descriptor on the fast path and keeps the resolver on every hint miss", () => {
   const hot = rewrite(fixture("hit"));

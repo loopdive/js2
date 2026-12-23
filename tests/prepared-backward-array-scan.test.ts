@@ -2,11 +2,14 @@
 import { expect, it } from "vitest";
 import { defineArrayScanWitness } from "./helpers/prepared-backward-scan-witness.js";
 import { outlineBackwardArrayScans } from "../src/backend/wasmgc/program/outline-backward-array-scan.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { emitBackwardArrayScan } from "../src/ir/arrays/backward-array-scan.js";
 import type { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irDynamic, type IrValueId } from "../src/ir/nodes.js";
 import { ts } from "../src/ts-api.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 it("requires independent cursor and element bindings and a non-effectful mask shape", () => {
   const pattern = `
@@ -69,15 +72,15 @@ it("returns the first matching element and declines when a live scan guard fails
 });
 
 it("outlines only the untouched generic suffix of an authenticated scan", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const carrier: ValType = { kind: "anyref" };
   mod.types.push({ kind: "func", params: [carrier], results: [carrier] });
-  const hot: Instr[] = [
+  const hot: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: 0 },
     { op: "local.set", index: 1 },
     { op: "local.get", index: 1 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -86,9 +89,12 @@ it("outlines only the untouched generic suffix of an authenticated scan", () => 
       else: [],
     },
   ];
-  const cold: Instr[] = [...Array.from({ length: 80 }, (): Instr => ({ op: "nop" })), { op: "local.get", index: 0 }];
+  const cold: NeutralInstr[] = [
+    ...Array.from({ length: 80 }, (): PlainInstr => ({ op: "nop" })),
+    { op: "local.get", index: 0 },
+  ];
   mod.functions.push(
-    { name: "scan", typeIdx: 0, exported: false, locals: [], body: [{ op: "ref.null.eq" }] },
+    { name: "scan", typeIdx: 0, exported: false, locals: [], body: [{ op: "object.null", type: COMPARABLE_OBJECT }] },
     {
       name: "caller",
       typeIdx: 0,

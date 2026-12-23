@@ -2,12 +2,14 @@
 
 import { expect, it } from "vitest";
 import { receiverPrologue } from "../src/backend/wasmgc/program/receiver-helper-sites.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { localGet, localSet } from "../src/runtime/wasmgc/values/emit-idioms.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const slots = {
   receiver: 0,
   createWithPrototype: 0,
@@ -24,12 +26,12 @@ const slots = {
 };
 
 function matcher(params: ValType[], results: ValType[] = [anyref]) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params, results });
   const helper = { name: "receiver", typeIdx: 0, locals: [], body: [], exported: false };
   mod.functions.push(helper, { ...helper });
   const match = receiverPrologue(mod, slots);
-  return (body: Instr[]) => match?.({ ...helper, body });
+  return (body: NeutralInstr[]) => match?.({ ...helper, body });
 }
 
 it("matches the registered receiver ABI and reports the first safe insertion point", () => {

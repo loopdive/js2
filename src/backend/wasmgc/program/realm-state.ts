@@ -313,6 +313,9 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
   // Inspect *every* context of shared arms. Only an unguarded path needs
   // inspection after a successful check (the state is absorbing).
   let valid = true;
+  const noteProducer = (op: NeutralInstr) => {
+    if (op.op === "record.new" && op.type === record) valid = false;
+  };
   const seen = new WeakSet<NeutralInstr[]>();
   function check(ops: NeutralInstr[]) {
     if (seen.has(ops)) return;
@@ -320,7 +323,7 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
     for (const [i, op] of ops.entries()) {
       if (reads(op, state) && literal(ops[i + 1], ready) && ops[i + 2]?.op === "i32.ne" && ops[i + 3]?.op === "br_if")
         return;
-      if ("typeIdx" in op && op.typeIdx === record && op.op.startsWith("record.new")) valid = false;
+      noteProducer(op);
       if (op === promoted) gates.add(op);
       else if (d.view === undefined && op.op === "if" && ops[i - 1]?.op === "i32.lt_u" && factory(op)) {
         gates.add(op);
@@ -331,11 +334,8 @@ function verifiedFactories(mod: PhysicalModuleStorage<NeutralInstr>, d: Factory)
   for (const g of mod.globals) check(g.init);
   for (const e of mod.elements) check(e.offset);
   for (const [id, fn] of mod.functions.entries()) {
-    if (id === d.initialize) {
-      walkInstructionDag(fn.body, (op) => {
-        if ("typeIdx" in op && op.typeIdx === record && op.op.startsWith("record.new")) valid = false;
-      });
-    } else check(fn.body);
+    if (id === d.initialize) walkInstructionDag(fn.body, noteProducer);
+    else check(fn.body);
   }
   return valid && gates.size ? gates : undefined;
 }

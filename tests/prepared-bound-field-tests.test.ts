@@ -6,7 +6,7 @@ import { inlineBoundFieldTests } from "../src/backend/wasmgc/program/literal-fie
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
 import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
+import { type WasmModule } from "../src/ir/types.js";
 import {
   i32Const as n,
   localGet as get,
@@ -19,8 +19,9 @@ import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 
-import type { Instr } from "../src/wasm/model/instructions.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const script = `
   "use strict";
@@ -109,7 +110,7 @@ it("uses the evaluated root and only reads an exact live own data slot", async (
 }, 120_000);
 
 it("uses the same rooted-field budget for direct and checked forwarded reads", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const anyref = { kind: "anyref" } as const;
   const i32 = { kind: "i32" } as const;
   const result = { kind: "val", type: anyref } as const;
@@ -129,24 +130,24 @@ it("uses the same rooted-field budget for direct and checked forwarded reads", (
     fieldTest: { boolean: 5, truth: 2 },
   };
   const [binder, predicate] = [0, 1];
-  const global = (index: number): Instr => ({ op: "global.get", index });
-  const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-  const root: Instr[] = [
+  const global = (index: number): PlainInstr => ({ op: "global.get", index });
+  const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+  const root: NeutralInstr[] = [
     get(1),
     n(0),
-    { op: "array.get", typeIdx: slots.propMap },
-    { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "sequence.get", type: slots.propMap },
+    { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
     tee(2),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "if", blockType: result, then: [get(0), global(0), n(0), n(0), call(binder)], else: [get(2)] },
   ];
-  const checked: Instr = { op: "if", blockType: result, then: root, else: [get(3), tee(2)] };
-  const site = (key: number, producer: Instr[]): Instr[] => [
+  const checked: NeutralInstr = { op: "if", blockType: result, then: root, else: [get(3), tee(2)] };
+  const site = (key: number, producer: NeutralInstr[]): NeutralInstr[] => [
     ...producer,
     set(4),
     get(4),
     global(key),
-    { op: "ref.cast", typeIdx: slots.hashedString },
+    { op: "object.as", type: slots.hashedString },
     n(7),
     call(predicate),
     { op: "drop" },
@@ -157,14 +158,14 @@ it("uses the same rooted-field budget for direct and checked forwarded reads", (
       name: "key" + i,
       type: anyref,
       mutable: false,
-      init: [{ op: "struct.new", typeIdx: slots.hashedString }],
+      init: [{ op: "record.new", type: slots.hashedString }],
     });
   for (const [i, body] of [
     [],
     [],
     site(1, root),
     site(2, root),
-    site(3, [get(3), { op: "ref.is_null" }, checked]),
+    site(3, [get(3), { op: "object.is_null" }, checked]),
   ].entries())
     mod.functions.push({ name: "fn" + i, typeIdx: 0, locals: [], exported: false, body });
   const lowered = inlineBoundFieldTests(mod, slots, binder, predicate);

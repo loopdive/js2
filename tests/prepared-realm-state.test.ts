@@ -6,30 +6,30 @@ import {
   registerRecordFactory,
   registerReceiverFactory,
 } from "../src/backend/wasmgc/program/realm-state.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
 import { i32Const as n, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const realm = { state: 0, initialize: 0 };
-const global = (index: number): Instr => ({ op: "global.get", index });
-const set = (index: number): Instr => ({ op: "global.set", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const set = (index: number): PlainInstr => ({ op: "global.set", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
-const compare: Instr[] = [global(0), n(2), { op: "i32.eq" }];
-const ensure: Instr[] = [global(0), n(2), { op: "i32.ne" }, ifEmpty([call(0)])];
-const fail: Instr = { op: "throw", tagIdx: 0 };
+const compare: NeutralInstr[] = [global(0), n(2), { op: "i32.eq" }];
+const ensure: NeutralInstr[] = [global(0), n(2), { op: "i32.ne" }, ifEmpty([call(0)])];
+const fail: NeutralInstr = { op: "throw", tagIdx: 0 };
 
-function fixture(seed: Instr[] = []) {
-  const mod = createEmptyModule();
+function fixture(seed: NeutralInstr[] = []) {
+  const mod = neutralModule();
   const i32 = { kind: "i32" } as const;
   mod.types.push({ kind: "func", params: [], results: [] }, { kind: "func", params: [], results: [i32] });
   mod.tags.push({ typeIdx: 0, name: "error" });
   for (const name of ["state", "retirements", "during"])
     mod.globals.push({ name, type: i32, mutable: true, init: [n(0)] });
-  const fn = (body: Instr[], typeIdx = 1) => ({ body, typeIdx, exported: false, locals: [], name: "ignored" });
-  const publish = (value: number): Instr[] => [
+  const fn = (body: NeutralInstr[], typeIdx = 1) => ({ body, typeIdx, exported: false, locals: [], name: "ignored" });
+  const publish = (value: number): NeutralInstr[] => [
     n(value),
     global(1),
     ifEmpty([global(1), n(1), { op: "i32.add" }, set(1)]),
@@ -77,8 +77,8 @@ function fixture(seed: Instr[] = []) {
   return mod;
 }
 
-function instance(mod: WasmModule) {
-  return new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod))).exports as {
+function instance(mod: NeutralModule) {
+  return new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod))).exports as {
     guarded: () => number;
     record: () => number;
     shared: () => number;
@@ -87,7 +87,7 @@ function instance(mod: WasmModule) {
     during: WebAssembly.Global;
   };
 }
-function checks(mod: WasmModule, i: number) {
+function checks(mod: NeutralModule, i: number) {
   let count = 0;
   walkInstructionDag(mod.functions[i]!.body, (op) => {
     if (op.op === "global.get" && op.index === 0) count++;
@@ -118,11 +118,11 @@ it("keeps failed retries and a trap leaving the state at one distinct from norma
 });
 it("intersects ordinary and exposed callers instead of trusting a single guarded path", () => {
   for (const expose of [
-    (m: WasmModule) => m.exports.push({ name: "open", desc: { kind: "func", index: 3 } }),
-    (m: WasmModule) => m.declaredFuncRefs.push(1),
-    (m: WasmModule) => m.functions[4]!.body.unshift(call(1), { op: "drop" }),
-    (m: WasmModule) => m.functions[4]!.body.unshift({ op: "ref.func", funcIdx: 3 }, { op: "drop" }),
-    (m: WasmModule) => m.functions[2]!.body.unshift(n(0), ifEmpty([call(1), { op: "drop" }])),
+    (m: NeutralModule) => m.exports.push({ name: "open", desc: { kind: "func", index: 3 } }),
+    (m: NeutralModule) => m.declaredFuncRefs.push(1),
+    (m: NeutralModule) => m.functions[4]!.body.unshift(call(1), { op: "drop" }),
+    (m: NeutralModule) => m.functions[4]!.body.unshift({ op: "function.value", function: 3 }, { op: "drop" }),
+    (m: NeutralModule) => m.functions[2]!.body.unshift(n(0), ifEmpty([call(1), { op: "drop" }])),
   ]) {
     const m = fixture();
     expose(m);
@@ -133,10 +133,10 @@ it("rejects foreign writers, exposed state, effectful reentry and nonterminal su
   const wrong = fixture([n(0), set(0)]);
   expect(carryRealmState(wrong, realm)).toBe(wrong);
   for (const mutate of [
-    (m: WasmModule) => m.functions[3]!.body.unshift(n(1), ifEmpty([n(0), set(0)])),
-    (m: WasmModule) => m.exports.push({ name: "state", desc: { kind: "global", index: 0 } }),
-    (m: WasmModule) => m.functions[0]!.body.unshift(n(1), set(1)),
-    (m: WasmModule) =>
+    (m: NeutralModule) => m.functions[3]!.body.unshift(n(1), ifEmpty([n(0), set(0)])),
+    (m: NeutralModule) => m.exports.push({ name: "state", desc: { kind: "global", index: 0 } }),
+    (m: NeutralModule) => m.functions[0]!.body.unshift(n(1), set(1)),
+    (m: NeutralModule) =>
       walkInstructionDag(m.functions[0]!.body, (op) => {
         if (op.op === "try_table") op.body.push(call(0));
       }),
@@ -151,9 +151,9 @@ function recordFixture(interrupt = false) {
   const m = fixture([call(7), set(2), ...(interrupt ? [{ op: "unreachable" } as const] : [])]);
   const obj = { kind: "ref", typeIdx: 2 } as const;
   const any = { kind: "anyref" } as const;
-  const base: Instr = { op: "local.get", index: 0 };
-  const cast: Instr = { op: "ref.cast", typeIdx: 2 };
-  const make: Instr = { op: "struct.new", typeIdx: 3 };
+  const base: NeutralInstr = { op: "local.get", index: 0 };
+  const cast: NeutralInstr = { op: "object.as", type: 2 };
+  const make: NeutralInstr = { op: "record.new", type: 3 };
   registerRecordFactory(make, { ...realm, object: 2, record: 3, createWithPrototype: 6 });
   m.types.push(
     { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields: [] },
@@ -166,23 +166,28 @@ function recordFixture(interrupt = false) {
     },
     { kind: "func", params: [obj], results: [any] },
   );
-  const fallback: Instr[] = [base, cast, call(6)];
-  const choice: Instr = { op: "if", blockType: { kind: "val", type: any }, then: [base, cast, make], else: fallback };
-  const body: Instr[] = [
-    { op: "struct.new", typeIdx: 2 },
+  const fallback: NeutralInstr[] = [base, cast, call(6)];
+  const choice: NeutralInstr = {
+    op: "if",
+    blockType: { kind: "val", type: any },
+    then: [base, cast, make],
+    else: fallback,
+  };
+  const body: NeutralInstr[] = [
+    { op: "record.new", type: 2 },
     { op: "local.set", index: 0 },
     n(0),
     n(1),
     { op: "i32.lt_u" },
     choice,
-    { op: "ref.test", typeIdx: 3 },
+    { op: "object.is", type: 3 },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
     call(8),
     { op: "return" },
   ];
   m.functions.push(
-    { name: "ordinary", typeIdx: 4, exported: false, locals: [], body: [{ op: "struct.new", typeIdx: 2 }] },
+    { name: "ordinary", typeIdx: 4, exported: false, locals: [], body: [{ op: "record.new", type: 2 }] },
     {
       name: "consumer",
       typeIdx: 1,
@@ -225,7 +230,7 @@ it("requires every producer, a unique physical type, the original fallback and a
     ({ fallback }: ReturnType<typeof recordFixture>) => fallback.splice(2, 1, call(0)),
     ({ m }: ReturnType<typeof recordFixture>) => m.exports.push({ name: "exposed", desc: { kind: "func", index: 6 } }),
     ({ body }: ReturnType<typeof recordFixture>) =>
-      body.splice(5, 3, { op: "ref.cast_null", typeIdx: 3 }, { op: "drop" }),
+      body.splice(5, 3, { op: "object.as", type: 3, nullable: true }, { op: "drop" }),
     ({ m }: ReturnType<typeof recordFixture>) => m.functions[0]!.body.unshift(n(1), set(1)),
   ]) {
     const data = recordFixture();
@@ -241,8 +246,8 @@ function receiverFixture(interrupt = false) {
   const count = { name: "count", type: { kind: "i32" } as const, mutable: true };
   const cell = { name: "owner", type: obj, mutable: true };
   const view = { kind: "ref", typeIdx: 3 } as const;
-  const base: Instr = { op: "local.get", index: 0 };
-  const make: Instr = { op: "struct.new", typeIdx: 4 };
+  const base: NeutralInstr = { op: "local.get", index: 0 };
+  const make: NeutralInstr = { op: "record.new", type: 4 };
   registerReceiverFactory(make, { ...realm, object: 2, record: 4, view: 3, createWithPrototype: 6 });
   m.types.push(
     { kind: "struct", name: "base", final: false, superTypeIdx: -1, fields: [count] },
@@ -257,23 +262,17 @@ function receiverFixture(interrupt = false) {
     { kind: "func", params: [obj], results: [any] },
   );
   const header = n(1);
-  const table: Instr[] = [
-    { op: "ref.null", typeIdx: 2 },
-    { op: "struct.new", typeIdx: 3 },
+  const table: NeutralInstr[] = [
+    { op: "object.null", type: 2 },
+    { op: "record.new", type: 3 },
   ];
   m.globals.push({ name: "misses", type: view, mutable: false, init: [...table] });
-  const first: Instr = { op: "br_if", depth: 0 };
-  const promoted: Instr[] = [header, ...table, make, { op: "return" }];
-  const choice = ifEmpty([
-    base,
-    { op: "struct.get", typeIdx: 2, fieldIdx: 0 },
-    n(1),
-    { op: "i32.ge_u" },
-    ifEmpty(promoted),
-  ]);
-  const body: Instr[] = [
+  const first: NeutralInstr = { op: "br_if", depth: 0 };
+  const promoted: NeutralInstr[] = [header, ...table, make, { op: "return" }];
+  const choice = ifEmpty([base, { op: "record.get", type: 2, field: 0 }, n(1), { op: "i32.ge_u" }, ifEmpty(promoted)]);
+  const body: NeutralInstr[] = [
     n(2),
-    { op: "struct.new", typeIdx: 2 },
+    { op: "record.new", type: 2 },
     call(6),
     { op: "local.set", index: 0 },
     global(0),
@@ -281,7 +280,7 @@ function receiverFixture(interrupt = false) {
     { op: "i32.ne" },
     first,
     base,
-    { op: "ref.test", typeIdx: 4 },
+    { op: "object.is", type: 4 },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
     call(8),
@@ -293,7 +292,7 @@ function receiverFixture(interrupt = false) {
       typeIdx: 5,
       exported: false,
       locals: [],
-      body: [base, { op: "ref.is_null" }, { op: "i32.eqz" }, choice, header, { op: "struct.new", typeIdx: 2 }],
+      body: [base, { op: "object.is_null" }, { op: "i32.eqz" }, choice, header, { op: "record.new", type: 2 }],
     },
     {
       name: "consumer",
@@ -308,7 +307,7 @@ function receiverFixture(interrupt = false) {
       typeIdx: 1,
       exported: false,
       locals: [],
-      body: [global(3), { op: "ref.cast", typeIdx: 3 }, { op: "drop" }, ...compare],
+      body: [global(3), { op: "object.as", type: 3 }, { op: "drop" }, ...compare],
     },
   );
   m.exports.push(
@@ -335,17 +334,17 @@ it("gates only promotion, preserving a shared non-null miss view and ordinary pr
         locals: [{ name: "made", type: { kind: "anyref" as const } }],
         body: [
           n(2),
-          { op: "struct.new", typeIdx: 2 },
+          { op: "record.new", type: 2 },
           call(6),
           { op: "local.tee", index: 0 },
-          { op: "ref.cast", typeIdx: 2 },
-          { op: "struct.get", typeIdx: 2, fieldIdx: 0 },
+          { op: "object.as", type: 2 },
+          { op: "record.get", type: 2, field: 0 },
           n(2),
           { op: "i32.mul" },
           { op: "local.get", index: 0 },
-          { op: "ref.test", typeIdx: 4 },
+          { op: "object.is", type: 4 },
           { op: "i32.add" },
-        ] satisfies Instr[],
+        ] satisfies NeutralInstr[],
       };
       const x = instance({
         ...mod,
@@ -385,11 +384,11 @@ function projectedReceiverFixture(
 ) {
   const { m, body } = receiverFixture(interrupted);
   const view = { kind: "ref_null", typeIdx: 3 } as const;
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const reject = (depth = 0): Instr => ({ op: "br_if", depth });
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const reject = (depth = 0): PlainInstr => ({ op: "br_if", depth });
   const marker = receiverViewRealmComparison(change === "wrong-type" ? 2 : 4, 3, 3);
   m.functions[7]!.locals.push({ name: "view", type: view }, { name: "other", type: view });
-  const guards: Instr[] = [
+  const guards: NeutralInstr[] = [
     get(1),
     global(3),
     change === "unregistered" ? { ...marker } : marker,
@@ -398,7 +397,7 @@ function projectedReceiverFixture(
       ? []
       : [
           get(change === "wrong-local" ? 2 : 1),
-          { op: "ref.is_null" } as const,
+          { op: "object.is_null" } as const,
           reject(change === "wrong-depth" ? 1 : 0),
         ]),
   ];
@@ -407,11 +406,11 @@ function projectedReceiverFixture(
     4,
     0,
     get(0),
-    { op: "ref.test", typeIdx: 4 },
+    { op: "object.is", type: 4 },
     {
       op: "if",
       blockType: { kind: "val", type: view },
-      then: [get(0), { op: "ref.cast", typeIdx: 4 }, { op: "struct.get", typeIdx: 4, fieldIdx: 1 }],
+      then: [get(0), { op: "object.as", type: 4 }, { op: "record.get", type: 4, field: 1 }],
       else: [global(3)],
     },
     { op: "local.set", index: 1 },

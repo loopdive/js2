@@ -7,7 +7,6 @@ import {
 } from "../src/backend/wasmgc/program/cursor-descriptor-proof.js";
 import type { HelperSites } from "../src/backend/wasmgc/program/receiver-helper-sites.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import {
   i32Const as n,
   localGet as get,
@@ -17,6 +16,8 @@ import {
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { asciiTokenRegionOperand } from "../src/shared/contracts/ascii-token-region.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const slots = {
   object: 5,
@@ -25,11 +26,11 @@ const slots = {
   insert: 1,
   descriptorWriters: { data: 2, accessor: 3, delete: 4, pop: 5 },
 } as NativeReceiverSlots;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const empty = { kind: "empty" } as const;
 
 it("requires four distinct live own cells and no intervening effects", () => {
-  const ops: Instr[] = [];
+  const ops: NeutralInstr[] = [];
   const probes = new Map<number, { key: number; proven: boolean }>();
   const sites: HelperSites = Object.assign(new WeakMap([[ops, probes]]), { provenKeys: new Map() });
   const receiver = 31;
@@ -42,15 +43,15 @@ it("requires four distinct live own cells and no intervening effects", () => {
     probes.set(at, { key, proven: true });
     ops.push(
       get(receiver),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       get(asciiTokenRegionOperand(field)),
       call(0),
       set(cell),
       get(cell),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "br_if", depth: 0 },
       get(cell),
-      { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.flags },
+      { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.flags },
       n(flags.accessor | flags.tombstone | writable),
       { op: "i32.and" },
       n(writable),
@@ -72,7 +73,7 @@ it("requires four distinct live own cells and no intervening effects", () => {
 });
 
 it("groups adjacent checked scanner cells with mixed writable and read-only guards", () => {
-  const ops: Instr[] = [];
+  const ops: NeutralInstr[] = [];
   const probes = new Map<number, { key: number; proven: boolean; owner?: number }>();
   const sites: HelperSites = Object.assign(new WeakMap([[ops, probes]]), { provenKeys: new Map() });
   const owner = 31;
@@ -83,21 +84,21 @@ it("groups adjacent checked scanner cells with mixed writable and read-only guar
     const field = 34 + i;
     ops.push(
       get(owner),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       get(4 + i),
       call(0),
       set(field),
       get(field),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "br_if", depth: 0 },
       get(field),
-      { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.flags },
+      { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.flags },
       n(data | (writable ? flags.writable : 0)),
       { op: "i32.and" },
       ...(writable ? [n(flags.writable), { op: "i32.ne" } as const] : []),
       { op: "br_if", depth: 0 },
       get(field),
-      { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+      { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
       set(41),
     );
     return at;
@@ -122,14 +123,14 @@ it("groups adjacent checked scanner cells with mixed writable and read-only guar
 });
 
 it("invalidates only known descriptor owners and keeps audited exotic pop out of the hot invalidator", () => {
-  const mod = createEmptyModule();
-  const write: Instr = { op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.flags };
-  const fn = (name: string, body: Instr[]) => ({ name, typeIdx: 0, exported: false, locals: [], body });
-  const popGuard: Instr[] = [
+  const mod = neutralModule();
+  const write: NeutralInstr = { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.flags };
+  const fn = (name: string, body: NeutralInstr[]) => ({ name, typeIdx: 0, exported: false, locals: [], body });
+  const popGuard: NeutralInstr[] = [
     get(0),
     set(3),
     get(3),
-    { op: "struct.get", typeIdx: slots.object, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.get", type: slots.object, field: OBJECT_FIELD.flags },
     n(flags.arrayExotic),
     { op: "i32.and" },
     { op: "i32.eqz" },
@@ -140,7 +141,7 @@ it("invalidates only known descriptor owners and keeps audited exotic pop out of
     fn("insert", [write]),
     fn("data", [write]),
     fn("accessor", [write]),
-    fn("delete", [get(0), tee(2), { op: "ref.as_non_null" }, get(1), call(0), write]),
+    fn("delete", [get(0), tee(2), { op: "object.non_null" }, get(1), call(0), write]),
     fn("pop", [{ op: "block", blockType: empty, body: [...popGuard, write] }]),
   );
   expect(cursorDescriptorWriters(mod, slots)).toEqual(

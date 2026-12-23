@@ -3,31 +3,31 @@
 import { expect, it } from "vitest";
 import { outlineColdRegions, type ColdRegionProfile } from "../src/backend/wasmgc/program/outline-cold-regions.js";
 import { bundleArtifactHash } from "../src/bundle-manifest.js";
-import { emitBinary } from "../src/emit/binary.js";
 import { emittedFunctionBodies } from "../src/wasm/code-immediates.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const eqref = { kind: "eqref" } as const;
 const empty = { kind: "empty" } as const;
 const result = { kind: "val", type: i32 } as const;
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const nil: Instr = { op: "ref.null.eq" };
-const globalGet: Instr = { op: "global.get", index: 0 };
-const globalSet: Instr = { op: "global.set", index: 0 };
-const isNull: Instr = { op: "ref.is_null" };
-const effect: Instr[] = [globalGet, n(1), { op: "i32.add" }, globalSet];
-const work = (): Instr[] => Array.from({ length: 28 }, () => effect).flat();
-const guardedValue: Instr[] = [
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const globalGet: NeutralInstr = { op: "global.get", index: 0 };
+const globalSet: NeutralInstr = { op: "global.set", index: 0 };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const effect: NeutralInstr[] = [globalGet, n(1), { op: "i32.add" }, globalSet];
+const work = (): NeutralInstr[] => Array.from({ length: 28 }, () => effect).flat();
+const guardedValue: NeutralInstr[] = [
   get(0),
   n(0),
   { op: "i32.gt_s" },
-  { op: "if", blockType: { kind: "val", type: eqref }, then: [n(1), { op: "ref.i31" }], else: [nil] },
+  { op: "if", blockType: { kind: "val", type: eqref }, then: [n(1), { op: "integer.box" }], else: [nil] },
 ];
 
 it("bounds profile bodies to their declared code section", () => {
@@ -40,8 +40,8 @@ it("bounds profile bodies to their declared code section", () => {
   expect(() => bodies(0, 11)).toThrow(/length/);
 });
 
-function fixture(body: Instr[]): WasmModule {
-  const mod = createEmptyModule();
+function fixture(body: NeutralInstr[]): NeutralModule {
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [i32], results: [i32] }, { kind: "func", params: [], results: [] });
   mod.functions.push({ name: "run", typeIdx: 0, body, locals: [{ name: "scratch", type: i32 }], exported: true });
   mod.globals.push({ name: "effects", type: i32, mutable: true, init: [n(0)] });
@@ -52,13 +52,13 @@ function fixture(body: Instr[]): WasmModule {
   return mod;
 }
 
-function start(mod: WasmModule) {
-  const exports = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod)))).exports;
+function start(mod: NeutralModule) {
+  const exports = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod)))).exports;
   return { run: exports.run as (x: number) => number, effects: exports.effects as WebAssembly.Global };
 }
 
-function apply(mod: WasmModule, ...sites: ColdRegionProfile["functions"][number]["sites"]) {
-  const bodySha256 = bundleArtifactHash([...emittedFunctionBodies(emitBinary(mod))][0]!);
+function apply(mod: NeutralModule, ...sites: ColdRegionProfile["functions"][number]["sites"]) {
+  const bodySha256 = bundleArtifactHash([...emittedFunctionBodies(emitGc(mod))][0]!);
   return outlineColdRegions(
     mod,
     { schema: "wasmgc-cold-if-v1", functions: [{ name: "run", bodySha256, sites }] },
@@ -110,9 +110,9 @@ it("moves a nested failure arm with typed live inputs and private owned scratch"
 });
 
 it("requires matching identity and all-cold counts, and shares disjoint identical arms", () => {
-  const branch = (): Instr[] => [get(0), { op: "if", blockType: empty, then: work(), else: [n(3), globalSet] }];
+  const branch = (): NeutralInstr[] => [get(0), { op: "if", blockType: empty, then: work(), else: [n(3), globalSet] }];
   const before = fixture([...branch(), ...branch(), globalGet]);
-  const bodySha256 = bundleArtifactHash([...emittedFunctionBodies(emitBinary(before))][0]!);
+  const bodySha256 = bundleArtifactHash([...emittedFunctionBodies(emitGc(before))][0]!);
   const profile: ColdRegionProfile = {
     schema: "wasmgc-cold-if-v1",
     functions: [{ name: "run", bodySha256, sites: [cold(0), cold(1)] }],
@@ -158,7 +158,7 @@ it("keeps a local written and reused solely in a cold arm across enclosing loop 
 });
 
 it("keeps exceptional or outward control and writes visible to the original handler", () => {
-  const failure: Instr[] = [n(5), set(1), ...work(), { op: "throw", tagIdx: 0 }];
+  const failure: NeutralInstr[] = [n(5), set(1), ...work(), { op: "throw", tagIdx: 0 }];
   const before = fixture([
     buildStandardTryTable(
       empty,

@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { outlineBuiltinArms } from "../src/backend/wasmgc/program/cold-branches.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const ref: ValType = { kind: "anyref" };
 const blockType = { kind: "val" as const, type: ref };
-const read = (index: number): Instr => ({ op: "local.get", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const drop: Instr = { op: "drop" };
-const pad = Array<Instr>(80).fill({ op: "nop" });
-function site(receiver: number, spill: number, extra: Instr[] = pad, global = 0): Instr[] {
+const read = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const drop: NeutralInstr = { op: "drop" };
+const pad = Array<NeutralInstr>(80).fill({ op: "nop" });
+function site(receiver: number, spill: number, extra: NeutralInstr[] = pad, global = 0): NeutralInstr[] {
   return [
     read(receiver),
     read(receiver),
@@ -29,8 +31,8 @@ function site(receiver: number, spill: number, extra: Instr[] = pad, global = 0)
     },
   ];
 }
-function fixture(...bodies: Instr[][]) {
-  const mod = createEmptyModule();
+function fixture(...bodies: NeutralInstr[][]) {
+  const mod = neutralModule();
   mod.types.push(
     { kind: "func", params: [ref, ref], results: [{ kind: "i32" }] },
     { kind: "func", params: [ref, ref], results: [ref] },
@@ -68,12 +70,12 @@ it("shares large builtin arms modulo receiver and private scratch numbering only
 });
 
 it("leaves small, mapped, escaping and exceptional builtin arms alone", () => {
-  const exceptions: Instr[] = [
+  const exceptions: NeutralInstr[] = [
     ...site(0, 2),
     drop,
-    { op: "try", blockType, body: [read(0)], catches: [], catchAll: [read(2)] },
+    { op: "try_table", blockType, body: [read(2)], catches: [] },
   ];
-  const mapped: Instr = { op: "nop", sourcePos: { file: "fixture.js", line: 2, column: 1 } };
+  const mapped: NeutralInstr = { op: "nop", sourcePos: { file: "fixture.js", line: 2, column: 1 } };
   for (const body of [
     exceptions,
     site(0, 2, []),

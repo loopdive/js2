@@ -5,11 +5,12 @@ import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.j
 import { nestedFalseFields, type NestedReceiverPlan } from "../src/backend/wasmgc/program/nested-receiver-fields.js";
 import { lowerReceiverFieldStorage } from "../src/backend/wasmgc/program/receiver-field-storage.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { i32Const as n, ifEmpty, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const object = 0,
   entry = 1,
@@ -23,14 +24,14 @@ const sentinel = 0,
 const i32 = { kind: "i32" } as const;
 const any = { kind: "anyref" } as const;
 const ref = (typeIdx: number) => ({ kind: "ref_null", typeIdx }) as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
-const nil: Instr = { op: "ref.null.eq" };
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const block = (body: Instr[]): Instr => ({ op: "block", blockType: { kind: "empty" }, body });
-const matches = (mode: number): Instr[] => [get(0), n(mode), { op: "i32.eq" }];
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: { kind: "empty" }, body });
+const matches = (mode: number): NeutralInstr[] => [get(0), n(mode), { op: "i32.eq" }];
 
 function fixture(typed: boolean) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", fields: Array.from({ length: OBJECT_FIELD.flags + 1 }, () => ({ type: i32, mutable: true })) },
     { kind: "struct", fields: [any, any, i32, i32, any, any].map((type) => ({ type, mutable: true })) },
@@ -39,22 +40,22 @@ function fixture(typed: boolean) {
     { kind: "func", params: [ref(view), any], results: [i32] },
     { kind: "func", params: [i32], results: [i32] },
   );
-  const objectInit: Instr[] = [
+  const objectInit: NeutralInstr[] = [
     ...Array.from({ length: OBJECT_FIELD.flags + 1 }, () => n(0)),
-    { op: "struct.new", typeIdx: object },
+    { op: "record.new", type: object },
   ];
   mod.globals.push(
     {
       name: "sentinel",
       type: { kind: "ref", typeIdx: entry },
       mutable: false,
-      init: [nil, nil, n(128), n(0), nil, nil, { op: "struct.new", typeIdx: entry }],
+      init: [nil, nil, n(128), n(0), nil, nil, { op: "record.new", type: entry }],
     },
     {
       name: "layout",
       type: { kind: "ref", typeIdx: view },
       mutable: false,
-      init: [global(sentinel), n(count), { op: "array.new", typeIdx: view }],
+      init: [global(sentinel), n(count), { op: "sequence.new", type: view }],
     },
     { name: "first", type: { kind: "ref", typeIdx: object }, mutable: false, init: [...objectInit] },
     { name: "second", type: { kind: "ref", typeIdx: object }, mutable: false, init: [...objectInit] },
@@ -70,26 +71,32 @@ function fixture(typed: boolean) {
   const slots = { object, propEntry: entry, propMap: view } as NativeReceiverSlots;
   const nested = nestedFalseFields(slots, plan, 0, plan.rootSlot, [0], { value: 1, cell: 0 });
   if (!nested) throw new Error("Missing nested proof");
-  const publish: Instr[] = [
+  const publish: NeutralInstr[] = [
     nil,
     get(1),
     n(128),
     n(0),
     nil,
     nil,
-    { op: "struct.new", typeIdx: entry },
+    { op: "record.new", type: entry },
     set(2),
     get(0),
     n(marker),
     get(2),
-    { op: "array.set", typeIdx: view },
+    { op: "sequence.set", type: view },
   ];
   plan.owner.stores.set(publish.at(-1)!, publish);
-  const clear: Instr[] = [global(storage), n(0), global(sentinel), n(count), { op: "array.fill", typeIdx: view }];
-  const setFlags = (flags: number): Instr[] => [
+  const clear: NeutralInstr[] = [
+    global(storage),
+    n(0),
+    global(sentinel),
+    n(count),
+    { op: "sequence.fill", type: view },
+  ];
+  const setFlags = (flags: number): NeutralInstr[] => [
     global(first),
     n(flags),
-    { op: "struct.set", typeIdx: object, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.set", type: object, field: OBJECT_FIELD.flags },
   ];
   mod.functions.push(
     {
@@ -97,7 +104,7 @@ function fixture(typed: boolean) {
       typeIdx: 3,
       exported: false,
       locals: [{ name: "cell", type: ref(entry) }],
-      body: [get(1), { op: "ref.test", typeIdx: object }, ifEmpty(publish)],
+      body: [get(1), { op: "object.is", type: object }, ifEmpty(publish)],
     },
     {
       name: "check",
@@ -126,7 +133,7 @@ function fixture(typed: boolean) {
         ...matches(4),
         ifEmpty(clear),
         ...matches(5),
-        ifEmpty([n(1), { op: "ref.i31" }, set(1)]),
+        ifEmpty([n(1), { op: "integer.box" }, set(1)]),
         ...matches(6),
         ifEmpty([nil, set(1)]),
         ...matches(7),
@@ -145,13 +152,12 @@ function fixture(typed: boolean) {
 
 it.each([false, true])("uses live typed owner identity without mistaking a retired marker for null (%s)", (typed) => {
   const mod = fixture(typed);
-  const objectChecks: Instr[] = [];
+  const objectChecks: NeutralInstr[] = [];
   walkInstructionDag(mod.functions[1]!.body, (op) => {
-    if ((op.op === "ref.test" || op.op === "ref.cast" || op.op === "ref.cast_null") && op.typeIdx === object)
-      objectChecks.push(op);
+    if ((op.op === "object.is" || op.op === "object.as") && op.type === object) objectChecks.push(op);
   });
   expect(objectChecks.length).toBe(typed ? 0 : 4);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod)));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
   const probe = exports.probe as (mode: number) => number;
   expect([0, 1, 2, 3, 4, 5, 6, 7].map(probe)).toEqual([1, 0, 0, 0, 0, 0, 0, 1]);
 });

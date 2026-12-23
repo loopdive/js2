@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { expect, it } from "vitest";
 import { specializeBoundFourCopies } from "../src/backend/wasmgc/program/bound-four-copies.js";
 import { descriptorStoreKey } from "../src/backend/wasmgc/program/literal-property-key.js";
@@ -8,7 +7,6 @@ import { receiverHelperSites } from "../src/backend/wasmgc/program/receiver-help
 import { helperLayout } from "../src/backend/wasmgc/program/receiver-helper-lookup.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
 import { planReceiverWrites, type ReceiverOwnSetter } from "../src/backend/wasmgc/program/receiver-writes.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import {
   ifEmpty,
   localTee as tee,
@@ -18,10 +16,12 @@ import {
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { buildNativeWtf16LiteralInitializer } from "../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const slots: NativeReceiverSlots = {
   receiver: 0,
   state: 0,
@@ -38,7 +38,7 @@ const slots: NativeReceiverSlots = {
   records: { create: 0, fresh: 0, initFunctions: [0], prototypeKey: 0, set: 1, undefinedGlobal: 0, copyFour: 1 },
 };
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "func", params: [], results: [any] },
     { kind: "func", params: [any, any, any, any], results: [{ kind: "i32" }] },
@@ -49,19 +49,17 @@ function fixture() {
       name: "ignored",
       type: any,
       mutable: false,
-      init: neutralToGc(
-        buildNativeWtf16LiteralInitializer(
-          {
-            nativeStrDataTypeIdx: 6,
-            hashedStrTypeIdx: slots.hashedString,
-            anyStrTypeIdx: 7,
-            nativeStrTypeIdx: 8,
-            consStrTypeIdx: 9,
-            utf8StrDataTypeIdx: 10,
-            utf8StrTypeIdx: 11,
-          },
-          name,
-        ),
+      init: buildNativeWtf16LiteralInitializer(
+        {
+          nativeStrDataTypeIdx: 6,
+          hashedStrTypeIdx: slots.hashedString,
+          anyStrTypeIdx: 7,
+          nativeStrTypeIdx: 8,
+          consStrTypeIdx: 9,
+          utf8StrDataTypeIdx: 10,
+          utf8StrTypeIdx: 11,
+        },
+        name,
       ),
     });
   const sentinel =
@@ -70,10 +68,10 @@ function fixture() {
     mod.functions.push({ name: "ignored", typeIdx, locals: [], body: [], exported: false });
   return { mod, sentinel, tail: helperLayout(0), caller: mod.functions[2]! };
 }
-function stores(body: Instr[]) {
-  const found: Instr[] = [];
+function stores(body: NeutralInstr[]) {
+  const found: NeutralInstr[] = [];
   walkInstructionDag(body, (op) => {
-    if (op.op === "struct.set" && op.typeIdx === slots.propEntry) found.push(op);
+    if (op.op === "record.set" && op.type === slots.propEntry) found.push(op);
   });
   return found;
 }
@@ -90,12 +88,12 @@ it("keeps the actual destinations of interleaved copies through field lowering, 
   const keys = () => writes.map((op) => descriptorStoreKey(lowered, op, slots));
   expect(keys()).toEqual(["b", "", "\ud800x", "end"]);
   const first = writes[0]!;
-  expect(first).toEqual({ op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value });
+  expect(first).toEqual({ op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value });
   expect(descriptorStoreKey(lowered, { ...first }, slots)).toBeUndefined();
   expect(descriptorStoreKey(lowered, first, { ...slots, propEntry: 6 })).toBeUndefined();
   expect(descriptorStoreKey(lowered, first, { ...slots, hashedString: 6 })).toBeUndefined();
-  if (first.op !== "struct.set") throw Error("missing assignment");
-  first.fieldIdx = PROP_ENTRY_FIELD.flags;
+  if (first.op !== "record.set") throw Error("missing assignment");
+  first.field = PROP_ENTRY_FIELD.flags;
   expect(keys()[0]).toBeUndefined();
   lowered.globals[3]!.mutable = true;
   lowered.globals[5] = lowered.globals[1]!;
@@ -143,12 +141,19 @@ function scanner() {
     { name: "", type: { kind: "i32" } },
     { name: "", type: cell },
   ];
-  const own = (parameter: number): Instr[] => [get(4), { op: "ref.as_non_null" }, get(parameter), call(0)];
-  const shared: Instr = { op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value };
-  const inc: Instr[] = [get(5), get(6), { op: "i32.const", value: 1 }, { op: "i32.add" }, { op: "ref.i31" }, shared];
-  const flag: Instr[] = [get(7), global(4), shared];
+  const own = (parameter: number): NeutralInstr[] => [get(4), { op: "object.non_null" }, get(parameter), call(0)];
+  const shared: NeutralInstr = { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value };
+  const inc: NeutralInstr[] = [
+    get(5),
+    get(6),
+    { op: "i32.const", value: 1 },
+    { op: "i32.add" },
+    { op: "integer.box" },
+    shared,
+  ];
+  const flag: NeutralInstr[] = [get(7), global(4), shared];
   helper.body = [...own(1), tee(5), { op: "drop" }, ...own(2), set(7), get(6), ifEmpty(inc, flag), get(6)];
-  const invoke = (arg: Instr): Instr[] => [get(0), arg, global(1), get(0), call(1), { op: "drop" }];
+  const invoke = (arg: NeutralInstr): NeutralInstr[] => [get(0), arg, global(1), get(0), call(1), { op: "drop" }];
   caller.body = invoke(global(0));
   const read = () => {
     const plan = receiverHelperSites(
@@ -186,6 +191,6 @@ it("requires every definition and every private invocation to prove the same key
   expect(read()).toEqual([undefined, 1]);
   mod.globals[0]!.mutable = false;
   expect(read()).toEqual([0, 1]);
-  caller.body.push({ op: "ref.func", funcIdx: 1 }, { op: "drop" });
+  caller.body.push({ op: "function.value", function: 1 }, { op: "drop" });
   expect(read()).toEqual([undefined, undefined]);
 });

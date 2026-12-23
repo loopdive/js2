@@ -9,13 +9,12 @@ import { projectMethodSubtypes } from "../src/backend/wasmgc/program/method-subt
 import { canonicalTypes } from "../src/backend/wasmgc/program/canonical-gc-types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../src/wasm/model/module-records.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 function fixture(alias = false) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const i32 = { kind: "i32" } as const,
     any = { kind: "anyref" } as const;
   mod.types.push(
@@ -38,15 +37,21 @@ function fixture(alias = false) {
       typeIdx: 1,
       exported: false,
       locals: [],
-      body: [get(0), { op: "struct.get", typeIdx: 0, fieldIdx: 0 }, n(value), { op: "i32.add" }, { op: "ref.i31" }],
+      body: [get(0), { op: "record.get", type: 0, field: 0 }, n(value), { op: "i32.add" }, { op: "integer.box" }],
     });
-  mod.functions.push({ name: "fallback", typeIdx: 2, exported: false, locals: [], body: [n(99), { op: "ref.i31" }] });
-  const allocate = (target: number): Instr[] => [
+  mod.functions.push({
+    name: "fallback",
+    typeIdx: 2,
+    exported: false,
+    locals: [],
+    body: [n(99), { op: "integer.box" }],
+  });
+  const allocate = (target: number): NeutralInstr[] => [
     get(2),
-    { op: "struct.new", typeIdx: base(target), sourceClosure: { target, method: "m" + target } },
+    { op: "record.new", type: base(target), sourceClosure: { target, method: "m" + target } },
   ];
-  const call = (index: number): Instr[] => [
-    { op: "ref.null.eq" },
+  const call = (index: number): NeutralInstr[] => [
+    { op: "object.null", type: COMPARABLE_OBJECT },
     get(3),
     { op: "call", funcIdx: 2, prototypeMethod: "m" + index },
   ];
@@ -61,8 +66,8 @@ function fixture(alias = false) {
       { op: "local.set", index: 3 },
       get(1),
       { op: "if", blockType: { kind: "val", type: any }, then: call(1), else: call(0) },
-      { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-      { op: "i31.get_s" },
+      { op: "object.as", type: SMALL_INTEGER },
+      { op: "integer.unbox" },
     ],
   });
   mod.exports.push({ name: "probe", desc: { kind: "func", index: 3 } });
@@ -86,7 +91,7 @@ function verify(binary: Uint8Array) {
 
 it("distinguishes same-layout methods and preserves captures and replacement misses", () => {
   const input = fixture();
-  verify(emitBinary(input));
+  verify(emitGc(input));
   const mod = projectMethodSubtypes(input);
   const rec = mod.types.at(-1);
   if (rec?.kind !== "rec") throw Error("missing private method group");
@@ -96,10 +101,10 @@ it("distinguishes same-layout methods and preserves captures and replacement mis
   for (const wrapper of mod.functions.slice(4)) {
     const ops: string[] = [];
     walkInstructionDag(wrapper.body, (op) => ops.push(op.op));
-    expect(ops).toContain("ref.test");
-    expect(ops).not.toContain("struct.get");
+    expect(ops).toContain("object.is");
+    expect(ops).not.toContain("record.get");
   }
-  verify(emitBinary(mod));
+  verify(emitGc(mod));
 });
 
 function withGuardedTee(mismatch?: "index" | "exit") {
@@ -121,7 +126,7 @@ function withGuardedTee(mismatch?: "index" | "exit") {
 
 it("projects tee-fed guards and preserves their saved objects for the method call", () => {
   const input = withGuardedTee();
-  verify(emitBinary(input));
+  verify(emitGc(input));
   const result = projectMethodSubtypes(input);
   const rec = result.types.at(-1);
   if (rec?.kind !== "rec") throw Error("missing private method group");
@@ -129,25 +134,25 @@ it("projects tee-fed guards and preserves their saved objects for the method cal
   for (const wrapper of result.functions.slice(4)) {
     const block = wrapper.body[0];
     if (block?.op !== "block") throw Error("missing projected guard");
-    expect(block.body.slice(0, 3)).toEqual([get(1), tee(2), expect.objectContaining({ op: "ref.test" })]);
-    expect(block.body.some((op) => op.op === "struct.get")).toBe(false);
+    expect(block.body.slice(0, 3)).toEqual([get(1), tee(2), expect.objectContaining({ op: "object.is" })]);
+    expect(block.body.some((op) => op.op === "record.get")).toBe(false);
   }
-  verify(emitBinary(result));
+  verify(emitGc(result));
 });
 
 it.each(["index", "exit"] as const)("retains tee-fed tag guards when the reload or miss %s differs", (mismatch) => {
   const input = withGuardedTee(mismatch);
-  verify(emitBinary(input));
+  verify(emitGc(input));
   const result = projectMethodSubtypes(input);
   expect(result.types).toHaveLength(input.types.length);
   for (const wrapper of result.functions.slice(4)) {
     let reads = 0;
     walkInstructionDag(wrapper.body, (op) => {
-      if (op.op === "struct.get") reads++;
+      if (op.op === "record.get") reads++;
     });
     expect(reads).toBe(1);
   }
-  verify(emitBinary(result));
+  verify(emitGc(result));
 });
 
 it("retains tag guards if even one producer lost its private origin", () => {
@@ -159,7 +164,7 @@ it("retains tag guards if even one producer lost its private origin", () => {
   branch.then[branch.then.length - 1] = { ...allocation };
   const mod = projectMethodSubtypes(input);
   expect(mod.types).toHaveLength(input.types.length);
-  verify(emitBinary(mod));
+  verify(emitGc(mod));
 });
 
 it("keeps all equivalent parents interchangeable for both allocations and guards", () => {
@@ -172,16 +177,16 @@ it("keeps all equivalent parents interchangeable for both allocations and guards
   // Both guards may legally name just one of the two equivalent parents.
   for (const wrapper of input.functions.slice(4))
     walkInstructionDag(wrapper.body, (op) => {
-      if ((op.op === "ref.test" || op.op === "ref.cast" || op.op === "struct.get") && op.typeIdx === a) op.typeIdx = b;
+      if ((op.op === "object.is" || op.op === "object.as" || op.op === "record.get") && op.type === a) op.type = b;
     });
-  verify(emitBinary(input));
+  verify(emitGc(input));
   const result = projectMethodSubtypes(input);
   const ids = canonicalTypes(result.types, new Map(), { id: 0 });
   expect(ids[a]).toBe(ids[b]);
   const group = result.types.at(-1);
   if (group?.kind !== "rec") throw Error("missing method group for aliases");
   expect(group.types).toHaveLength(2);
-  verify(emitBinary(result));
+  verify(emitGc(result));
   // An unauthenticated producer on the unused spelling blocks both.
   allocations.then[allocations.then.length - 1] = { ...allocations.then.at(-1)! };
   expect(projectMethodSubtypes(input).types).toHaveLength(input.types.length);
@@ -194,12 +199,12 @@ it("declines a projection that would merge a final carrier with an existing nonf
   input.types.push({ ...carrier, final: false });
   const result = projectMethodSubtypes(input);
   expect(result.types).toHaveLength(input.types.length);
-  verify(emitBinary(result));
+  verify(emitGc(result));
 });
 
 function environmentFixture() {
   const input = fixture(true);
-  input.functions[1]!.body = [n(20), { op: "ref.i31" }];
+  input.functions[1]!.body = [n(20), { op: "integer.box" }];
   const wrapper = input.functions.find((f) => f.name.startsWith("__guarded_method_1_"))!;
   const block = wrapper.body[0];
   if (block?.op !== "block") throw Error("missing original method guard");
@@ -211,10 +216,10 @@ function projectProbe(input: ReturnType<typeof fixture>) {
   const hits = result.functions.slice(4).map((fn) => {
     const block = fn.body[0];
     if (block?.op !== "block") throw Error("missing projected guard");
-    expect(block.body.some((op) => op.op === "struct.get")).toBe(false);
+    expect(block.body.some((op) => op.op === "record.get")).toBe(false);
     return block.body.slice(4);
   });
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(result))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(result))));
   const probe = exports.probe as (closure: number, site: number, capture: number) => number;
   return { hits, probe };
 }
@@ -222,7 +227,7 @@ function projectProbe(input: ReturnType<typeof fixture>) {
 it("drops only an unread environment, including through an equivalent parent type", () => {
   const { input } = environmentFixture();
   const { hits, probe } = projectProbe(input);
-  expect(hits.flat().filter((op) => op.op === "ref.null")).toEqual([{ op: "ref.null", typeIdx: 0 }]);
+  expect(hits.flat().filter((op) => op.op === "object.null")).toEqual([{ op: "object.null", type: 0 }]);
   expect([probe(1, 1, 7), probe(0, 0, 9), probe(1, 0, 4), probe(0, 1, 3)]).toEqual([20, 19, 99, 99]);
 });
 
@@ -232,7 +237,7 @@ it("retains a capture used only in a nested block", () => {
     {
       op: "block",
       blockType: { kind: "val", type: { kind: "anyref" } },
-      body: [get(0), { op: "struct.get", typeIdx: 0, fieldIdx: 0 }, { op: "ref.i31" }],
+      body: [get(0), { op: "record.get", type: 0, field: 0 }, { op: "integer.box" }],
     },
   ];
   expect(projectProbe(input).probe(1, 1, 41)).toBe(41);
@@ -252,7 +257,7 @@ it("keeps a trapping cast to an unrelated environment even on the checked local"
   input.types.push({ kind: "struct", name: "unrelated", fields: [] });
   input.functions[1]!.typeIdx = input.types.length;
   input.types.push({ kind: "func", params: [{ kind: "ref_null", typeIdx }], results: [{ kind: "anyref" }] });
-  ops[11] = { op: "ref.cast", typeIdx };
+  ops[11] = { op: "object.as", type: typeIdx };
   const { probe } = projectProbe(input);
   expect(() => probe(1, 1, 7)).toThrow(WebAssembly.RuntimeError);
   expect(probe(0, 1, 5)).toBe(99);
@@ -263,7 +268,7 @@ it("retains the cast for a non-nullable environment parameter", () => {
   input.functions[1]!.typeIdx = input.types.length;
   input.types.push({ kind: "func", params: [{ kind: "ref", typeIdx: 0 }], results: [{ kind: "anyref" }] });
   const { hits, probe } = projectProbe(input);
-  expect(hits.flat().filter((op) => op.op === "ref.cast")).toHaveLength(2);
+  expect(hits.flat().filter((op) => op.op === "object.as")).toHaveLength(2);
   expect(probe(1, 1, 2)).toBe(20);
 });
 
@@ -274,10 +279,10 @@ it("keeps the original stack value when a later argument supplies the environmen
     name: "environment",
     type: { kind: "ref_null", typeIdx: 0 },
     mutable: false,
-    init: [{ op: "ref.null", typeIdx: 0 }],
+    init: [{ op: "object.null", type: 0 }],
   });
   ops.splice(12, 0, { op: "global.get", index });
   const { hits, probe } = projectProbe(input);
-  expect(hits.flat().filter((op) => op.op === "ref.cast")).toHaveLength(2);
+  expect(hits.flat().filter((op) => op.op === "object.as")).toHaveLength(2);
   expect(probe(1, 1, 2)).toBe(20);
 });

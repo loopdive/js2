@@ -5,28 +5,32 @@ import {
   outlineInlinedGuardMisses,
   outlineScannerDispatchMisses,
 } from "../src/backend/wasmgc/program/outline-cursor-slice-miss.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const ret: Instr = { op: "return" };
-const refI31: Instr = { op: "ref.i31" };
-const drop: Instr = { op: "drop" };
-const bump = (increment: number): Instr[] => [
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const ret: NeutralInstr = { op: "return" };
+const refI31: NeutralInstr = { op: "integer.box" };
+const drop: NeutralInstr = { op: "drop" };
+const bump = (increment: number): NeutralInstr[] => [
   { op: "global.get", index: 0 },
   n(increment),
   { op: "i32.add" },
   { op: "global.set", index: 0 },
 ];
-const value = (local: number): Instr[] => [get(local), { op: "ref.cast", typeIdx: I31_HEAP_TYPE }, { op: "i31.get_s" }];
+const value = (local: number): NeutralInstr[] => [
+  get(local),
+  { op: "object.as", type: SMALL_INTEGER },
+  { op: "integer.unbox" },
+];
 
 function fixture(liveStack = false) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "func", params: [any], results: [any] },
     { kind: "func", params: [any, any, any, i32], results: [i32] },
@@ -36,7 +40,13 @@ function fixture(liveStack = false) {
   );
   mod.tags.push({ name: "contextError", typeIdx: 4 });
   mod.globals.push({ name: "log", type: i32, mutable: true, init: [n(0)] });
-  const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: false });
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+    name,
+    typeIdx,
+    body,
+    locals: [],
+    exported: false,
+  });
   mod.functions.push(
     fn("readContext", 0, [...bump(1), n(10), refI31]),
     fn("dispatch", 1, [get(3)]),
@@ -83,8 +93,8 @@ function fixture(liveStack = false) {
       n(3),
       refI31,
       call(2),
-      { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-      { op: "i31.get_s" },
+      { op: "object.as", type: SMALL_INTEGER },
+      { op: "integer.unbox" },
     ]),
   );
   mod.exports.push(
@@ -95,8 +105,8 @@ function fixture(liveStack = false) {
   return mod;
 }
 
-function invoke(mod: WasmModule) {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+function invoke(mod: NeutralModule) {
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   const run = exports.run as (mode: number) => number;
   const log = exports.log as WebAssembly.Global;
   expect(run(0)).toBe(10);
@@ -135,16 +145,16 @@ it("retains scanner suffixes with operand-stack inputs or an unregistered probe"
 });
 
 it("shares a copied guarded miss with two live outputs and keeps effects and exceptions in order", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [i32], results: [i32] }, { kind: "func", params: [i32], results: [] });
   mod.tags.push({ name: "missError", typeIdx: 1 });
   mod.globals.push(
     { name: "log", type: i32, mutable: true, init: [n(0)] },
     { name: "state", type: i32, mutable: true, init: [n(2)] },
   );
-  const fail: Instr = { op: "br_if", depth: 0 };
+  const fail: NeutralInstr = { op: "br_if", depth: 0 };
   const coldOnly = n(4);
-  const guard: Instr = {
+  const guard: NeutralInstr = {
     op: "block",
     blockType: empty,
     body: [
@@ -164,13 +174,13 @@ it("shares a copied guarded miss with two live outputs and keeps effects and exc
       { op: "br", depth: 1 },
     ],
   };
-  const region: Extract<Instr, { op: "block" }> = {
+  const region: Extract<NeutralInstr, { op: "block" }> = {
     op: "block",
     blockType: empty,
     body: [
       guard,
       ...bump(10),
-      ...Array.from({ length: 42 }, (): Instr[] => [coldOnly, drop]).flat(),
+      ...Array.from({ length: 42 }, (): NeutralInstr[] => [coldOnly, drop]).flat(),
       n(3),
       set(3),
       get(0),
@@ -207,7 +217,7 @@ it("shares a copied guarded miss with two live outputs and keeps effects and exc
   expect(out.functions[1]!.locals.map(({ name }) => name)).toEqual(["scratch", "second"]);
   expect(out.types.at(-1)).toMatchObject({ params: [i32, i32], results: [i32, i32] });
   for (const candidate of [mod, out]) {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(candidate))));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(candidate))));
     const run = exports.run as (mode: number) => number;
     const log = exports.log as WebAssembly.Global;
     const tag = exports.missError as WebAssembly.Tag;

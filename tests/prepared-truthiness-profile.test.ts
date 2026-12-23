@@ -8,10 +8,11 @@ import {
   type TruthinessProfileSite,
   type TruthinessProfile,
 } from "../src/backend/wasmgc/program/truthiness-profile.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import { type ValType } from "../src/ir/types.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 it("maps a Prepared truth use and guards trained carriers without projecting escaping values", async () => {
   const subject = `
@@ -141,7 +142,7 @@ it("maps a Prepared truth use and guards trained carriers without projecting esc
 }, 60_000);
 
 it("reuses one scratch for multiple evaluated stack operands in the inline Boolean path", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const i32: ValType = { kind: "i32" };
   const eq: ValType = { kind: "eqref" };
   const get = { op: "local.get", index: 0 } as const;
@@ -163,12 +164,12 @@ it("reuses one scratch for multiple evaluated stack operands in the inline Boole
       locals: [],
       body: [
         get,
-        { op: "ref.test", typeIdx: 0 },
+        { op: "object.is", type: 0 },
         {
           op: "if",
           blockType: { kind: "val", type: i32 },
-          then: [get, { op: "ref.cast", typeIdx: 0 }, { op: "struct.get", typeIdx: 0, fieldIdx: 0 }],
-          else: [get, { op: "ref.is_null" }, { op: "i32.eqz" }],
+          then: [get, { op: "object.as", type: 0 }, { op: "record.get", type: 0, field: 0 }],
+          else: [get, { op: "object.is_null" }, { op: "i32.eqz" }],
         },
       ],
     },
@@ -188,9 +189,9 @@ it("reuses one scratch for multiple evaluated stack operands in the inline Boole
           blockType: { kind: "val", type: eq },
           then: [
             { op: "i32.const", value: 0 },
-            { op: "struct.new", typeIdx: 0 },
+            { op: "record.new", type: 0 },
           ],
-          else: [{ op: "i32.const", value: 7 }, { op: "ref.i31" }],
+          else: [{ op: "i32.const", value: 7 }, { op: "integer.box" }],
         },
       ],
     },
@@ -229,7 +230,7 @@ it("reuses one scratch for multiple evaluated stack operands in the inline Boole
     { op: "local.tee", index: 1 },
     { op: "local.tee", index: 1 },
   ]);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(optimized))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(optimized))));
   const run = exports.test as (flag: number) => number;
   expect(run(1)).toBe(0);
   expect((exports.count as WebAssembly.Global).value).toBe(2);
@@ -238,7 +239,7 @@ it("reuses one scratch for multiple evaluated stack operands in the inline Boole
 });
 
 it("keeps the existing Boolean budget and separately bounds profiled Ordinary and i31 sites", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const i32 = { kind: "i32" } as const;
   const eq = { kind: "eqref" } as const;
   const unitId = "unit";
@@ -264,7 +265,7 @@ it("keeps the existing Boolean budget and separately bounds profiled Ordinary an
       exported: false,
       locals: [],
       body: [
-        ...rows.flatMap(({ value }): Instr[] => [
+        ...rows.flatMap(({ value }): NeutralInstr[] => [
           { op: "local.get", index: 0 },
           { op: "call", funcIdx: 0, truthProfile: { unitId, value } },
           { op: "drop" },
@@ -280,7 +281,7 @@ it("keeps the existing Boolean budget and separately bounds profiled Ordinary an
     new Map([[unitId, source]]),
   );
   const { body } = applyTruthinessProfile(mod, mod).functions[1]!;
-  const guards = body.flatMap((op) => (op.op === "ref.test" ? [op.typeIdx] : []));
+  const guards = body.flatMap((op) => (op.op === "object.is" ? [op.type] : []));
   expect(guards.filter((type) => type === 0)).toHaveLength(64);
   expect(guards.filter((type) => type === 1)).toHaveLength(6);
   expect(guards.filter((type) => type === -20)).toHaveLength(10);
@@ -314,7 +315,7 @@ it.each([
   { booleanSamples: 98, i31Samples: 98 },
   { samples: -1 },
 ])("rejects malformed or overlapping truthiness sample counts (%j)", (counts) => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const unitId = "unit";
   const source = { sourceId: "source", sourceSha256: "1".repeat(64) };
   const row = { ...source, unitId, value: 0, samples: 100, booleanSamples: 0, ...counts };

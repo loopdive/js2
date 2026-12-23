@@ -3,31 +3,30 @@
 import { expect, it } from "vitest";
 import { projectClosedEqref } from "../src/backend/wasmgc/program/closed-eqref.js";
 import { lowerBoundFieldReads } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
 import {
   i32Const as n,
   localGet as get,
   localSet as set,
   localTee as tee,
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const any = { kind: "anyref" } as const;
 const eq = { kind: "eqref" } as const;
 const valued = { kind: "val", type: any } as const;
 const empty = { kind: "empty" } as const;
-const refI31: Instr = { op: "ref.i31" };
-const isNull: Instr = { op: "ref.is_null" };
-const nil: Instr = { op: "ref.null.eq" };
-const unbox: Instr[] = [{ op: "ref.cast", typeIdx: I31_HEAP_TYPE }, { op: "i31.get_s" }];
+const refI31: NeutralInstr = { op: "integer.box" };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const unbox: NeutralInstr[] = [{ op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }];
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     {
       kind: "struct",
@@ -47,7 +46,13 @@ function fixture() {
     { name: "calls", type: i32, mutable: true, init: [n(0)] },
   );
   const fieldKey = { op: "global.get", index: 0 } as const;
-  const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: false });
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+    name,
+    typeIdx,
+    body,
+    locals: [],
+    exported: false,
+  });
   mod.functions.push(
     fn("resolve", 2, [{ op: "global.get", index: 1 }, n(1), { op: "i32.add" }, { op: "global.set", index: 1 }, get(2)]),
     {
@@ -55,8 +60,8 @@ function fixture() {
         nil,
         get(0),
         { op: "if", blockType: valued, then: [n(17), refI31], else: [nil] },
-        { op: "struct.new", typeIdx: 0 },
-        { op: "array.new_fixed", typeIdx: 1, length: 1 },
+        { op: "record.new", type: 0 },
+        { op: "sequence.new_fixed", type: 1, length: 1 },
         set(2),
         get(1),
         refI31,
@@ -66,8 +71,8 @@ function fixture() {
         set(5),
         get(2),
         n(0),
-        { op: "array.get", typeIdx: 1 },
-        { op: "struct.get", typeIdx: 0, fieldIdx: 1 },
+        { op: "sequence.get", type: 1 },
+        { op: "record.get", type: 0, field: 1 },
         tee(3),
         isNull,
         {
@@ -118,8 +123,8 @@ function fixture() {
   return mod;
 }
 
-function instantiate(mod: WasmModule) {
-  return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod)))).exports as {
+function instantiate(mod: NeutralModule) {
+  return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod)))).exports as {
     read: (hit: number, receiver: number) => number;
     aroundEh: (hit: number) => number;
     calls: WebAssembly.Global;
@@ -177,16 +182,16 @@ it("uses a live object payload for identity and retains both evaluated values on
       { op: "i32.add" },
       { op: "global.set", index: compareCalls },
       get(0),
-      { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+      { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
       get(1),
-      { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
-      { op: "ref.eq" },
+      { op: "object.as", type: COMPARABLE_OBJECT, nullable: true },
+      { op: "object.same" },
     ],
   });
   const read = base.functions[1]!;
   const rawRead = read.body.slice(12, 19);
   read.body = [
-    { op: "struct.new", typeIdx: object },
+    { op: "record.new", type: object },
     set(5),
     get(1),
     { op: "if", blockType: valued, then: [get(5)], else: [n(17), refI31] },
@@ -201,8 +206,8 @@ it("uses a live object payload for identity and retains both evaluated values on
       then: [get(5)],
       else: [get(0), { op: "if", blockType: valued, then: [n(17), refI31], else: [nil] }],
     },
-    { op: "struct.new", typeIdx: 0 },
-    { op: "array.new_fixed", typeIdx: 1, length: 1 },
+    { op: "record.new", type: 0 },
+    { op: "sequence.new_fixed", type: 1, length: 1 },
     set(2),
     // Force the arbitrary-expression case, where the LHS needs a scratch.
     { op: "block", blockType: valued, body: [get(4)] },
@@ -216,7 +221,7 @@ it("uses a live object payload for identity and retains both evaluated values on
   const compare = body.at(-1);
   expect(compare).toMatchObject({
     op: "if",
-    then: [expect.objectContaining({ op: "local.get" }), get(3), { op: "ref.eq" }],
+    then: [expect.objectContaining({ op: "local.get" }), get(3), { op: "object.same" }],
     else: [
       expect.objectContaining({ op: "local.get" }),
       expect.objectContaining({ op: "block" }),

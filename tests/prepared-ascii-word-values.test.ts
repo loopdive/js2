@@ -3,8 +3,6 @@
 import { expect, it } from "vitest";
 import { forwardAsciiWordValues } from "../src/backend/wasmgc/program/ascii-word-values.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
 import {
   i32Const as n,
   localGet as get,
@@ -12,22 +10,28 @@ import {
   localTee as tee,
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { ASCII_WORD_ENTRY_METHOD_PROOF } from "../src/shared/contracts/ascii-word-entry.js";
+import { SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const flat = { kind: "ref_null", typeIdx: 0 } as const;
 const descriptor = { kind: "ref_null", typeIdx: 1 } as const;
 const empty = { kind: "empty" } as const;
-const ret: Instr = { op: "return" };
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const newString = (length: number): Instr[] => [n(length), { op: "struct.new", typeIdx: 0 }];
+const ret: NeutralInstr = { op: "return" };
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const newString = (length: number): NeutralInstr[] => [n(length), { op: "record.new", type: 0 }];
 const proof = ASCII_WORD_ENTRY_METHOD_PROOF;
 const leafArity = proof + 1;
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "FlatString", fields: [{ name: "length", type: i32, mutable: false }] },
     {
@@ -45,9 +49,15 @@ function fixture() {
   );
   mod.globals.push(
     { name: "positionLookups", type: i32, mutable: true, init: [n(0)] },
-    { name: "dispatchedPosition", type: descriptor, mutable: true, init: [{ op: "ref.null", typeIdx: 1 }] },
+    { name: "dispatchedPosition", type: descriptor, mutable: true, init: [{ op: "object.null", type: 1 }] },
   );
-  const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: false });
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+    name,
+    typeIdx,
+    body,
+    locals: [],
+    exported: false,
+  });
   const position = leafArity,
     cursor = position + 1,
     start = cursor + 1,
@@ -67,8 +77,8 @@ function fixture() {
             set(1),
             n(0),
             n(7),
-            { op: "ref.i31" },
-            { op: "struct.new", typeIdx: 1 },
+            { op: "integer.box" },
+            { op: "record.new", type: 1 },
             tee(2),
             { op: "global.set", index: 1 },
             n(128),
@@ -115,15 +125,15 @@ function fixture() {
                 { op: "global.set", index: 0 },
                 n(0),
                 n(4),
-                { op: "ref.i31" },
-                { op: "struct.new", typeIdx: 1 },
+                { op: "integer.box" },
+                { op: "record.new", type: 1 },
                 tee(position),
-                { op: "ref.is_null" },
+                { op: "object.is_null" },
                 { op: "br_if", depth: 1 },
                 get(position),
                 field(1, 1),
-                { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-                { op: "i31.get_s" },
+                { op: "object.as", type: SMALL_INTEGER },
+                { op: "integer.unbox" },
                 tee(start),
                 set(cursor),
                 ...newString(2),
@@ -132,14 +142,14 @@ function fixture() {
               else: [...newString(5), set(input), n(3), set(cursor)],
             },
             get(input),
-            { op: "ref.as_non_null" },
+            { op: "object.non_null" },
             call(6),
             set(localFlat),
             get(proof),
             {
               op: "if",
               blockType: empty,
-              then: [get(position), n(42), { op: "ref.i31" }, { op: "struct.set", typeIdx: 1, fieldIdx: 1 }],
+              then: [get(position), n(42), { op: "integer.box" }, { op: "record.set", type: 1, field: 1 }],
             },
             get(localFlat),
             field(0, 0),
@@ -165,8 +175,8 @@ function fixture() {
     fn("publishedPosition", 2, [
       { op: "global.get", index: 1 },
       field(1, 1),
-      { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-      { op: "i31.get_s" },
+      { op: "object.as", type: SMALL_INTEGER },
+      { op: "integer.unbox" },
     ]),
   );
   mod.exports.push(
@@ -179,8 +189,8 @@ function fixture() {
   return mod;
 }
 
-function instantiate(mod: WasmModule) {
-  return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod)))).exports as {
+function instantiate(mod: NeutralModule) {
+  return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod)))).exports as {
     run: (proof: number) => number;
     independentWord: (proof: number) => number;
     independentDispatch: () => number;
@@ -247,8 +257,8 @@ it("uses the dispatch owner proof only when a live checked chain supplies it", (
       init: [
         ...Array.from({ length: count }, () => n(0)),
         {
-          op: "struct.new",
-          typeIdx: object,
+          op: "record.new",
+          type: object,
         },
       ],
     },
@@ -263,7 +273,7 @@ it("uses the dispatch owner proof only when a live checked chain supplies it", (
   const raw = sig.params.length + leaf.locals.length;
   const receiver = raw + 1;
   leaf.locals.push({ name: "rawOwner", type: anyref }, { name: "provedOwner", type: objectRef });
-  const exit: Instr = { op: "br_if", depth: 0 };
+  const exit: NeutralInstr = { op: "br_if", depth: 0 };
   body.body.unshift(
     { op: "global.get", index: state },
     n(2),
@@ -271,11 +281,11 @@ it("uses the dispatch owner proof only when a live checked chain supplies it", (
     exit,
     get(0),
     tee(raw),
-    { op: "ref.test", typeIdx: object },
+    { op: "object.is", type: object },
     { op: "i32.eqz" },
     exit,
     get(raw),
-    { op: "ref.cast", typeIdx: object },
+    { op: "object.as", type: object },
     tee(receiver),
     field(object, OBJECT_FIELD.flags),
     exit,
@@ -285,7 +295,7 @@ it("uses the dispatch owner proof only when a live checked chain supplies it", (
   const proofBlock = lowered.functions[5]!.body[0];
   if (proofBlock?.op !== "block" || proofBlock.body[5]?.op !== "if") throw new Error("Missing owner proof");
   const proofCheck = proofBlock.body[5];
-  expect(proofCheck.then.map(({ op }) => op)).toEqual(["local.get", "local.tee", "ref.cast", "local.set"]);
+  expect(proofCheck.then.map(({ op }) => op)).toEqual(["local.get", "local.tee", "object.as", "local.set"]);
   expect(proofCheck.else?.filter(({ op }) => op === "br_if")).toEqual(Array(3).fill({ op: "br_if", depth: 1 }));
   const exports = instantiate(lowered);
   expect(exports.run(1)).toBe(20);

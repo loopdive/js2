@@ -2,7 +2,12 @@
 
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import {
+  ANY_OBJECT,
+  COMPARABLE_OBJECT,
+  SMALL_INTEGER,
+  type NeutralInstr,
+} from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -39,7 +44,6 @@ const initial = (): State => ({ locals: new Map(), proofs: new Map(), fields: ne
 const copy = (s: State): State => ({ locals: new Map(s.locals), proofs: new Map(s.proofs), fields: new Map(s.fields) });
 const fact = (s: State, value: Value): Proof => s.proofs.get(value) ?? value.initial;
 const MAX_REJECTED_TYPES = 8;
-const ANY_HEAP_TYPE = -18;
 const STRUCT_HEAP_TYPE = -21;
 const ARRAY_HEAP_TYPE = -22;
 function addRejection(old: Proof["rejects"], type: number): Proof["rejects"] {
@@ -467,9 +471,9 @@ function referenceAnalysis(mod: PhysicalModuleStorage<NeutralInstr>) {
     if (parent === undefined) return false;
     if (parent < 0) {
       const kind = category(child);
-      if (parent === COMPARABLE_OBJECT || parent === ANY_HEAP_TYPE) {
+      if (parent === COMPARABLE_OBJECT || parent === ANY_OBJECT) {
         if (kind === "i31" || kind === "struct" || kind === "array") return true;
-        if (parent === ANY_HEAP_TYPE && child === COMPARABLE_OBJECT) return true;
+        if (parent === ANY_OBJECT && child === COMPARABLE_OBJECT) return true;
       }
       if (parent === STRUCT_HEAP_TYPE && kind === "struct") return true;
       if (parent === ARRAY_HEAP_TYPE && kind === "array") return true;

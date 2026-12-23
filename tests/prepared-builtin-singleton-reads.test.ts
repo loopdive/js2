@@ -5,24 +5,24 @@ import {
   planBuiltinSingletonReads,
   registerBuiltinSingletonReads,
 } from "../src/backend/wasmgc/program/builtin-singleton-reads.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type WasmModule } from "../src/ir/types.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { i32Const as n, ifEmpty } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const any = { kind: "anyref" } as const;
 const eq = { kind: "eqref" } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
-const setGlobal = (index: number): Instr => ({ op: "global.set", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const nil: Instr = { op: "ref.null.eq" };
-const refI31: Instr = { op: "ref.i31" };
-const unbox: Instr[] = [{ op: "ref.cast", typeIdx: I31_HEAP_TYPE }, { op: "i31.get_s" }];
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const setGlobal = (index: number): PlainInstr => ({ op: "global.set", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const refI31: NeutralInstr = { op: "integer.box" };
+const unbox: NeutralInstr[] = [{ op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }];
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "func", params: [], results: [] },
     { kind: "func", params: [], results: [any] },
@@ -36,7 +36,13 @@ function fixture() {
     { name: "second", type: eq, mutable: true, init: [nil] },
     { name: "initializations", type: i32, mutable: true, init: [n(0)] },
   );
-  const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: false });
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+    name,
+    typeIdx,
+    body,
+    locals: [],
+    exported: false,
+  });
   const getter = (name: string, singleton: number) =>
     fn(name, 1, [
       global(0),
@@ -44,7 +50,7 @@ function fixture() {
       { op: "i32.ne" },
       ifEmpty([call(0)]),
       global(singleton),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
     ]);
   mod.functions.push(
     fn("initialize", 0, [
@@ -94,8 +100,8 @@ function fixture() {
   return mod;
 }
 
-function instantiate(mod: WasmModule) {
-  return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod)))).exports as {
+function instantiate(mod: NeutralModule) {
+  return new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod)))).exports as {
     read: () => number;
     readAfterStateChange: () => number;
     state: WebAssembly.Global;

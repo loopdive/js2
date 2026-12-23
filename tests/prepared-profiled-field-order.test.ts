@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { orderProfiledFields, type FieldOrderProfile } from "../src/backend/wasmgc/program/profiled-field-order.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
 import type { StructTypeDef } from "../src/wasm/model/module-records.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const eq = { kind: "eqref" } as const;
@@ -12,10 +11,10 @@ const empty = { kind: "empty" } as const;
 const cell = { kind: "ref_null", typeIdx: 0 } as const;
 const layout = 1;
 const ref = { kind: "ref", typeIdx: layout } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const record: Instr = { op: "struct.new", typeIdx: layout };
-const field = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: layout, fieldIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const record: NeutralInstr = { op: "record.new", type: layout };
+const field = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: layout, field: fieldIdx });
 const name = "$ReceiverFields";
 
 function profile(layoutName = name, weights: readonly number[] = [0, 10, 10]): FieldOrderProfile {
@@ -23,7 +22,7 @@ function profile(layoutName = name, weights: readonly number[] = [0, 10, 10]): F
 }
 
 function fixture(layoutName = name) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const def: StructTypeDef = {
     kind: "struct",
     name: layoutName,
@@ -41,15 +40,15 @@ function fixture(layoutName = name) {
     results: [i32],
   });
   mod.globals.push(
-    { name: "first", type: eq, mutable: false, init: [n(11), { op: "ref.i31" }] },
-    { name: "last", type: eq, mutable: false, init: [n(23), { op: "ref.i31" }] },
-    { name: "view", type: ref, mutable: false, init: [global(0), { op: "ref.null", typeIdx: 0 }, global(1), record] },
+    { name: "first", type: eq, mutable: false, init: [n(11), { op: "integer.box" }] },
+    { name: "last", type: eq, mutable: false, init: [n(23), { op: "integer.box" }] },
+    { name: "view", type: ref, mutable: false, init: [global(0), { op: "object.null", type: 0 }, global(1), record] },
   );
-  const read = (index: number): Instr[] => [
+  const read = (index: number): NeutralInstr[] => [
     global(2),
     field(index),
-    { op: "ref.cast", typeIdx: -20 },
-    { op: "i31.get_s" },
+    { op: "object.as", type: -20 },
+    { op: "integer.unbox" },
     { op: "return" },
   ];
   mod.functions.push({
@@ -82,18 +81,18 @@ function fixture(layoutName = name) {
       },
       global(2),
       global(0),
-      { op: "struct.set", typeIdx: layout, fieldIdx: 2 },
+      { op: "record.set", type: layout, field: 2 },
       global(2),
       field(1),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
     ],
   });
   mod.exports.push({ name: "run", desc: { kind: "func", index: 0 } });
   return { mod, def };
 }
 
-function run(mod: WasmModule): number[] {
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+function run(mod: NeutralModule): number[] {
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   const get = instance.exports.run as (slot: number) => number;
   return [get(0), get(1), get(2), get(1)];
 }
@@ -103,19 +102,19 @@ it.each([name, "$ModuleFieldStorage"])("reorders %s and retains logical br_table
   const old = run(mod);
   const after = orderProfiledFields(mod, profile(layoutName));
   expect(after.types[layout]).toMatchObject({ fields: [def.fields[1], def.fields[2], def.fields[0]] });
-  expect(after.globals[2]!.init).toEqual([{ op: "ref.null", typeIdx: 0 }, global(1), global(0), record]);
+  expect(after.globals[2]!.init).toEqual([{ op: "object.null", type: 0 }, global(1), global(0), record]);
   expect(old).toEqual([11, 23, 1, 11]);
   expect(run(after)).toEqual(old);
 });
 
 it("preserves shared, deeply nested buffers", () => {
   const { mod } = fixture();
-  let body: Instr[] = [global(2), field(0), { op: "drop" }];
+  let body: NeutralInstr[] = [global(2), field(0), { op: "drop" }];
   for (let i = 0; i < 10_000; i++) body = [n(1), { op: "if", blockType: empty, then: body, else: body }];
   mod.functions[0]!.body = body;
   let next = orderProfiledFields(mod, profile()).functions[0]!.body;
   for (let i = 0; i < 10_000; i++) {
-    const branch = next[1] as Extract<Instr, { op: "if" }>;
+    const branch = next[1] as Extract<NeutralInstr, { op: "if" }>;
     if (branch.then !== branch.else) throw new Error("Shared arm was split");
     next = branch.then;
   }
@@ -140,8 +139,8 @@ it("declines unsupported constructors even when the same allocation instruction 
     ...mod.globals[2]!.init,
     { op: "drop" },
     n(12),
-    { op: "ref.i31" },
-    { op: "ref.null", typeIdx: 0 },
+    { op: "integer.box" },
+    { op: "object.null", type: 0 },
     global(1),
     record,
     { op: "drop" },

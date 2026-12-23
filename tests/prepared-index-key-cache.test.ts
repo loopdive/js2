@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { expect, it, vi } from "vitest";
 import * as emitter from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { buildOrdinaryObjectHashDefinition } from "../src/runtime/wasmgc/values/ordinary-object-key-definitions.js";
 import {
   createAnyStringType,
@@ -23,6 +21,8 @@ import {
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 it("reuses bounded unsigned index strings and lazily caches their canonical hash", () => {
   const layout = {
@@ -34,7 +34,7 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
     utf8StrDataTypeIdx: -1,
     utf8StrTypeIdx: -1,
   };
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const i32 = { kind: "i32" } as const;
   const extern = { kind: "externref" } as const;
   const ref = (typeIdx: number) => ({ kind: "ref", typeIdx }) as const;
@@ -42,11 +42,15 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
   const flat = layout.nativeStrTypeIdx,
     hashed = layout.hashedStrTypeIdx,
     data = layout.nativeStrDataTypeIdx;
-  const n = (value: number): Instr => ({ op: "i32.const", value });
-  const get = (index: number): Instr => ({ op: "local.get", index });
-  const read = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-  const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-  const fromExt: Instr = { op: "any.convert_extern" };
+  const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
+  const read = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+    op: "record.get",
+    type: typeIdx,
+    field: fieldIdx,
+  });
+  const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+  const fromExt: NeutralInstr = { op: "value.to_object" };
   mod.types.push(
     createStringDataType(),
     createAnyStringType(),
@@ -66,19 +70,25 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
       mutable: false,
       init: [
         ...Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, i) =>
-          neutralToGc(buildNativeWtf16LiteralInitializer(layout, String(i))),
+          buildNativeWtf16LiteralInitializer(layout, String(i)),
         ).flat(),
-        { op: "array.new_fixed", typeIdx: 4, length: SMALL_INDEX_KEY_COUNT },
+        { op: "sequence.new_fixed", type: 4, length: SMALL_INDEX_KEY_COUNT },
       ],
     },
     {
       name: "lazy",
       type: ref(5),
       mutable: false,
-      init: [n(CACHED_INDEX_KEY_LIMIT), { op: "array.new_default", typeIdx: 5 }],
+      init: [n(CACHED_INDEX_KEY_LIMIT), { op: "sequence.new_default", type: 5 }],
     },
   );
-  const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: true });
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+    name,
+    typeIdx,
+    body,
+    locals: [],
+    exported: true,
+  });
   mod.functions.push(
     {
       name: "key",
@@ -106,11 +116,11 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
       }),
     },
     fn("length", 8, [get(0), fromExt, cast(flat), read(flat, 0)]),
-    fn("unit", 9, [get(0), fromExt, cast(flat), read(flat, 2), get(1), { op: "array.get_u", typeIdx: data }]),
+    fn("unit", 9, [get(0), fromExt, cast(flat), read(flat, 2), get(1), { op: "sequence.get_unsigned", type: data }]),
     fn("hashField", 8, [
       get(0),
       fromExt,
-      { op: "ref.test", typeIdx: hashed },
+      { op: "object.is", type: hashed },
       {
         op: "if",
         blockType: { kind: "val", type: i32 },
@@ -122,7 +132,7 @@ it("reuses bounded unsigned index strings and lazily caches their canonical hash
   mod.functions.forEach((f, index) => {
     if (f.exported) mod.exports.push({ name: f.name, desc: { kind: "func", index } });
   });
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(emitter.emitBinary(mod) as BufferSource));
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod) as BufferSource));
   const { key, hash, length, unit, hashField } = instance.exports as unknown as {
     key(index: number): unknown;
     hash(key: unknown): number;

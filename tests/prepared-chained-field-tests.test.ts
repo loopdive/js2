@@ -3,8 +3,7 @@
 import { expect, it } from "vitest";
 import { emitFalseFieldTests } from "../src/backend/wasmgc/program/literal-field-tests.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   i32Const as n,
@@ -13,9 +12,12 @@ import {
   localSlotTable,
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 it("accepts null and authentic interned false without trapping on other anyrefs", () => {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const i32: ValType = { kind: "i32" };
   const any: ValType = { kind: "anyref" };
   const eq: ValType = { kind: "eqref" };
@@ -23,8 +25,8 @@ it("accepts null and authentic interned false without trapping on other anyrefs"
   const [key, falseGlobal, state] = [0, 1, 2] as const;
   const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
   const field = (type: ValType) => ({ name: "field", type, mutable: false });
-  const g = (index: number): Instr => ({ op: "global.get", index });
-  const make = (typeIdx: number): Instr => ({ op: "struct.new", typeIdx });
+  const g = (index: number): PlainInstr => ({ op: "global.get", index });
+  const make = (typeIdx: number): NeutralInstr => ({ op: "record.new", type: typeIdx });
   mod.types.push(
     { kind: "struct", fields: Array.from({ length: 5 }, () => field(i32)) },
     { kind: "struct", fields: [field(i32)] },
@@ -58,13 +60,13 @@ it("accepts null and authentic interned false without trapping on other anyrefs"
       exported: true,
       locals,
       body: [
-        { op: "ref.null.eq" },
+        { op: "object.null", type: COMPARABLE_OBJECT },
         g(key),
         get(0),
-        { op: "any.convert_extern" },
+        { op: "value.to_object" },
         get(1),
         make(propEntry),
-        { op: "array.new_fixed", typeIdx: propMap, length: 1 },
+        { op: "sequence.new_fixed", type: propMap, length: 1 },
         n(1),
         n(0),
         n(0),
@@ -94,7 +96,7 @@ it("accepts null and authentic interned false without trapping on other anyrefs"
   }
   fits("identity", falseGlobal);
   fits("payload");
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   const identity = exports.identity as (value: unknown, bits: number) => number;
   const payload = exports.payload as (value: unknown, bits: number) => number;
   const [interned, distinct, truthy] = ["interned", "otherFalse", "otherTrue"].map(

@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { emitBinary } from "../src/emit/binary.js";
 import { nativeBuiltinFunctionOperands } from "../src/backend/wasmgc/resources/native-builtin-functions.js";
 import {
   buildBuiltinFunctionMatchDefinition,
   type BuiltinFunctionEntryOperands,
 } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { builtinFunctionRuntime, type BuiltinFunctionRuntime } from "./helpers/native-builtin-functions.js";
+import { emitGc } from "./helpers/neutral-programs.js";
 
 // Keep the real realm initializer and change only the ordinal observer.
 function observer(
@@ -17,7 +17,7 @@ function observer(
   const d = nativeBuiltinFunctionOperands(f.tx, kernel);
   const match = buildBuiltinFunctionMatchDefinition({ ...d, entries: entries(d.entries[0]!, d.entries[1]!) });
   const functions = f.module.functions.map((fn) => (fn === kernel.functions.match.object ? { ...fn, ...match } : fn));
-  const binary = emitBinary({ ...f.module, functions });
+  const binary = emitGc({ ...f.module, functions });
   return new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource))
     .exports as unknown as BuiltinFunctionRuntime;
 }

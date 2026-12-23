@@ -2,9 +2,9 @@
 
 import { expect, it } from "vitest";
 import { lowerReceiverFieldStorage } from "../src/backend/wasmgc/program/receiver-field-storage.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const count = 383;
 const cell = 0;
@@ -12,15 +12,15 @@ const view = 1;
 const ordinary = 2;
 const i32 = { kind: "i32" } as const;
 const value = { kind: "ref_null", typeIdx: cell } as const;
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const local = (index: number): Instr => ({ op: "local.get", index });
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
 const sentinel = 0;
 const storage = 1;
 const table = 2;
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", fields: [{ type: i32, mutable: true }] },
     { kind: "array", element: value, mutable: true },
@@ -35,37 +35,37 @@ function fixture() {
       name: "unresolved",
       type: { kind: "ref", typeIdx: cell },
       mutable: false,
-      init: [n(0), { op: "struct.new", typeIdx: cell }],
+      init: [n(0), { op: "record.new", type: cell }],
     },
     {
       name: "view",
       type: { kind: "ref", typeIdx: view },
       mutable: false,
-      init: [global(sentinel), n(count), { op: "array.new", typeIdx: view }],
+      init: [global(sentinel), n(count), { op: "sequence.new", type: view }],
     },
     {
       name: "map",
       type: { kind: "ref", typeIdx: ordinary },
       mutable: false,
-      init: [global(sentinel), n(2), { op: "array.new", typeIdx: ordinary }],
+      init: [global(sentinel), n(2), { op: "sequence.new", type: ordinary }],
     },
   );
-  const field = { op: "struct.get", typeIdx: cell, fieldIdx: 0 } as const;
-  function add(name: string, typeIdx: number, body: Instr[]) {
+  const field = { op: "record.get", type: cell, field: 0 } as const;
+  function add(name: string, typeIdx: number, body: NeutralInstr[]) {
     const index = mod.functions.push({ name, typeIdx, body, locals: [], exported: true }) - 1;
     mod.exports.push({ name, desc: { kind: "func", index } });
   }
-  add("read", 3, [global(storage), local(0), { op: "array.get", typeIdx: view }, field]);
+  add("read", 3, [global(storage), local(0), { op: "sequence.get", type: view }, field]);
   add("write", 4, [
     global(storage),
     local(0),
     local(1),
-    { op: "struct.new", typeIdx: cell },
-    { op: "array.set", typeIdx: view },
+    { op: "record.new", type: cell },
+    { op: "sequence.set", type: view },
   ]);
-  add("direct", 5, [global(storage), n(count - 1), { op: "array.get", typeIdx: view }, field]);
-  add("clear", 6, [global(storage), n(0), global(sentinel), n(count), { op: "array.fill", typeIdx: view }]);
-  add("ordinary", 5, [global(table), n(1), { op: "array.get", typeIdx: ordinary }, field]);
+  add("direct", 5, [global(storage), n(count - 1), { op: "sequence.get", type: view }, field]);
+  add("clear", 6, [global(storage), n(0), global(sentinel), n(count), { op: "sequence.fill", type: view }]);
+  add("ordinary", 5, [global(table), n(1), { op: "sequence.get", type: ordinary }, field]);
   return mod;
 }
 
@@ -77,14 +77,14 @@ it("retains live fixed view writes, bounded dynamic dispatch and in-place sentin
   expect(structure?.kind === "struct" && structure.fields.every(({ type }) => type.kind === "ref")).toBe(true);
   expect(mod.types[ordinary]).toBe(input.types[ordinary]);
   expect(mod.functions[4]).toBe(input.functions[4]);
-  expect(mod.functions[2]!.body).toContainEqual({ op: "struct.get", typeIdx: view, fieldIdx: count - 1 });
+  expect(mod.functions[2]!.body).toContainEqual({ op: "record.get", type: view, field: count - 1 });
   const helpers = mod.functions.filter((fn) => fn.name.startsWith("__receiver_fields_"));
   expect(helpers).toHaveLength(3);
   for (const fn of helpers)
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "br_table") expect(op.targets.length).toBeLessThanOrEqual(32);
     });
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod)));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
   const read = exports.read as (index: number) => number;
   const write = exports.write as (index: number, value: number) => void;
   const direct = exports.direct as () => number;
@@ -109,7 +109,7 @@ it("retains live fixed view writes, bounded dynamic dispatch and in-place sentin
 
 it("retains array storage when a view uses an unhandled operation", () => {
   const input = fixture();
-  input.functions[3]!.body.push(n(1), { op: "array.new_default", typeIdx: view }, { op: "drop" });
+  input.functions[3]!.body.push(n(1), { op: "sequence.new_default", type: view }, { op: "drop" });
   expect(lowerReceiverFieldStorage(input, view, sentinel, count)).toBe(input);
 });
 
@@ -121,7 +121,7 @@ it("only separates an owner field if dynamic reads and writes provably exclude i
     for (const f of [read!, write!]) f.exported = false;
     mod.exports = mod.exports.filter((e) => e.desc.index >= 2);
     // A private read and write both use a constant slot sent by a caller.
-    write!.body = [global(storage), local(0), global(sentinel), { op: "array.set", typeIdx: view }];
+    write!.body = [global(storage), local(0), global(sentinel), { op: "sequence.set", type: view }];
     direct!.body = [n(4), n(1), { op: "call", funcIdx: 1 }, n(4), { op: "call", funcIdx: 0 }];
     return mod;
   }
@@ -131,11 +131,11 @@ it("only separates an owner field if dynamic reads and writes provably exclude i
       object: cell,
       stores: new WeakMap(),
     });
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod)));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
     expect((exports.direct as () => number)()).toBe(0);
     return mod.globals[storage]!.init[marker];
   }
-  expect(lower(candidate())).toMatchObject({ op: "ref.null", typeIdx: cell });
+  expect(lower(candidate())).toMatchObject({ op: "object.null", type: cell });
   for (const param of [0, 3]) {
     const mod = candidate();
     mod.functions[2]!.body[param] = n(marker);
@@ -149,7 +149,7 @@ it("only separates an owner field if dynamic reads and writes provably exclude i
   open.functions[0]!.exported = true;
   expect(lower(open)).toEqual(global(sentinel));
   const alias = candidate();
-  alias.functions[2]!.body.unshift(global(storage), n(marker), { op: "array.get", typeIdx: view }, { op: "drop" });
+  alias.functions[2]!.body.unshift(global(storage), n(marker), { op: "sequence.get", type: view }, { op: "drop" });
   expect(lower(alias)).toEqual(global(sentinel));
 });
 
@@ -157,15 +157,15 @@ it("keeps nullable descriptor stores at their proven slots and declines for an e
   const slot = 7;
   const input = fixture();
   const write = input.functions[1]!;
-  write.body = [global(storage), local(0), { op: "ref.null", typeIdx: cell }, { op: "array.set", typeIdx: view }];
+  write.body = [global(storage), local(0), { op: "object.null", type: cell }, { op: "sequence.set", type: view }];
   input.functions[2]!.body = [
     n(slot),
     n(0),
     { op: "call", funcIdx: 1 },
     global(storage),
     n(slot),
-    { op: "array.get", typeIdx: view },
-    { op: "ref.is_null" },
+    { op: "sequence.get", type: view },
+    { op: "object.is_null" },
   ];
   const open = lowerReceiverFieldStorage(input, view, sentinel, count);
   const exposed = open.types[view];
@@ -177,7 +177,7 @@ it("keeps nullable descriptor stores at their proven slots and declines for an e
   if (structure?.kind !== "struct") throw new Error("Missing private receiver fields");
   expect(structure.fields[slot]?.type.kind).toBe("ref_null");
   expect(structure.fields.filter(({ type }) => type.kind === "ref")).toHaveLength(count - 1);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(closed)));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(closed)));
   expect((exports.direct as () => number)()).toBe(1);
   (exports.clear as () => void)();
   expect((exports.read as (index: number) => number)(slot)).toBe(0);

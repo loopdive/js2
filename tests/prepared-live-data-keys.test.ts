@@ -2,26 +2,26 @@
 
 import { expect, it } from "vitest";
 import { liveDataKeys } from "../src/backend/wasmgc/program/live-data-keys.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
-import { EQ_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const eq = { kind: "eqref" } as const;
 const any = { kind: "anyref" } as const;
 const entry = 0,
   string = 1;
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const nil: Instr = { op: "ref.null.eq" };
-const load = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: entry, fieldIdx });
-const make: Instr = { op: "struct.new", typeIdx: entry };
-const newKey: Instr[] = [n(12), { op: "struct.new", typeIdx: string }];
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const load = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: entry, field: fieldIdx });
+const make: NeutralInstr = { op: "record.new", type: entry };
+const newKey: NeutralInstr[] = [n(12), { op: "record.new", type: string }];
 
 function fixture(order: "key" | "flags" = "key", proof: "none" | "cast" | "overwritten" = "none") {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push(
     {
       kind: "struct",
@@ -37,23 +37,25 @@ function fixture(order: "key" | "flags" = "key", proof: "none" | "cast" | "overw
     mutable: false,
     init: [nil, nil, n(136), n(0), nil, nil, make],
   });
-  const byKey: Instr[] = [
+  const byKey: NeutralInstr[] = [
     get(3),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     load(0),
     get(4),
-    { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
-    { op: "ref.eq" },
+    { op: "object.as", type: COMPARABLE_OBJECT },
+    { op: "object.same" },
     { op: "i32.eqz" },
     { op: "br_if", depth: 0 },
   ];
-  const byFlags: Instr[] = [get(3), load(2), n(136), { op: "i32.and" }, { op: "br_if", depth: 0 }];
-  const probe = (bit: number): Instr => ({
+  const byFlags: NeutralInstr[] = [get(3), load(2), n(136), { op: "i32.and" }, { op: "br_if", depth: 0 }];
+  const probe = (bit: number): NeutralInstr => ({
     op: "block",
     blockType: { kind: "empty" },
     body: [
       ...(proof === "overwritten" ? [...newKey, set(4)] : []),
-      ...(proof === "none" ? [] : [get(4), { op: "ref.cast", typeIdx: string } as Instr, { op: "drop" } as Instr]),
+      ...(proof === "none"
+        ? []
+        : [get(4), { op: "object.as", type: string } as NeutralInstr, { op: "drop" } as NeutralInstr]),
       ...(proof === "overwritten" ? [nil, set(4)] : []),
       ...(order === "key" ? [...byKey, ...byFlags] : [...byFlags, ...byKey]),
       get(5),
@@ -63,7 +65,7 @@ function fixture(order: "key" | "flags" = "key", proof: "none" | "cast" | "overw
     ],
   });
   // Equal hash, distinct identities. Null is a legal payload and an invalid lookup key.
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     ...newKey,
     set(4),
     get(4),
@@ -87,7 +89,7 @@ function fixture(order: "key" | "flags" = "key", proof: "none" | "cast" | "overw
     { op: "i32.eq" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "global.get", index: 0 }, set(3)] },
   ];
-  body.push(probe(1), get(3), get(1), { op: "struct.set", typeIdx: entry, fieldIdx: 2 }, probe(2), get(5));
+  body.push(probe(1), get(3), get(1), { op: "record.set", type: entry, field: 2 }, probe(2), get(5));
   m.functions.push({
     name: "probe",
     typeIdx: 2,
@@ -104,7 +106,7 @@ function fixture(order: "key" | "flags" = "key", proof: "none" | "cast" | "overw
 }
 
 function instantiate(m: ReturnType<typeof fixture>) {
-  return new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports.probe as (
+  return new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports.probe as (
     before: number,
     after: number,
     key: number,
@@ -116,7 +118,7 @@ it.each(["key", "flags"] as const)("preserves all descriptor transitions with %s
   const after = liveDataKeys(before, entry, string);
   const fields: number[] = [];
   walkInstructionDag(after.functions[0]!.body, (op) => {
-    if (op.op === "struct.get" && op.typeIdx === entry) fields.push(op.fieldIdx);
+    if (op.op === "record.get" && op.type === entry) fields.push(op.field);
   });
   expect(fields).toEqual([6, 6]);
   const original = instantiate(before),
@@ -175,11 +177,11 @@ it("keeps a nullable identity comparison and guards reading different cells inta
   const nullable = fixture();
   const other = fixture();
   for (const probe of nullable.functions[0]!.body) {
-    if (probe.op === "block") probe.body = probe.body.filter((op) => op.op !== "ref.cast");
+    if (probe.op === "block") probe.body = probe.body.filter((op) => op.op !== "object.as");
   }
   for (const probe of other.functions[0]!.body) {
     if (probe.op !== "block") continue;
-    const i = probe.body.findIndex((op) => op.op === "struct.get" && op.fieldIdx === 2);
+    const i = probe.body.findIndex((op) => op.op === "record.get" && op.field === 2);
     probe.body[i - 1] = { op: "global.get", index: 0 };
   }
   expect(instantiate(nullable)(136, 136, 2)).toBe(0);

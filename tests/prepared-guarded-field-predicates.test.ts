@@ -4,8 +4,6 @@ import { expect, it } from "vitest";
 import { specializeGuardedFieldPredicates } from "../src/backend/wasmgc/program/guarded-field-predicates.js";
 import { groupGuardedFieldMisses } from "../src/backend/wasmgc/program/grouped-field-misses.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import {
   i32Const as n,
@@ -14,20 +12,22 @@ import {
   localTee as tee,
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import { EQ_HEAP_TYPE, I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
-const nil = { op: "ref.null.eq" } as const;
+const nil = { op: "object.null", type: COMPARABLE_OBJECT } as const;
 const ret = { op: "return" } as const;
-const global = (index: number): Instr => ({ op: "global.get", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
 const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
-const bump = (index: number): Instr[] => [global(index), n(1), { op: "i32.add" }, { op: "global.set", index }];
-const box = (value: number): Instr[] => [n(value), { op: "ref.i31" }];
+const bump = (index: number): NeutralInstr[] => [global(index), n(1), { op: "i32.add" }, { op: "global.set", index }];
+const box = (value: number): NeutralInstr[] => [n(value), { op: "integer.box" }];
 const binder = 0,
   comparator = 1,
   method = 2,
@@ -51,7 +51,7 @@ const slots: NativeReceiverSlots = {
 const bridges = new Map([[wrapper, { entry: method, receiver: 2, call: 15 }]]);
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     {
       kind: "struct",
@@ -75,13 +75,13 @@ function fixture() {
     mod.globals.push({ name, type: i32, mutable: true, init: [n(0)] });
     mod.exports.push({ name, desc: { kind: "global", index: i + 1 } });
   }
-  const read: Instr[] = [
+  const read: NeutralInstr[] = [
     get(3),
     n(0),
-    { op: "array.get", typeIdx: slots.propMap },
-    { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "sequence.get", type: slots.propMap },
+    { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
     tee(4),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: anyref },
@@ -89,7 +89,7 @@ function fixture() {
       else: [get(4)],
     },
   ];
-  const checked: Instr = {
+  const checked: NeutralInstr = {
     op: "block",
     blockType: empty,
     body: [
@@ -99,7 +99,7 @@ function fixture() {
       { op: "br_if", depth: 0 },
       get(1),
       cast(carrier),
-      { op: "struct.get", typeIdx: carrier, fieldIdx: 0 },
+      { op: "record.get", type: carrier, field: 0 },
       n(1),
       { op: "i32.ne" },
       { op: "br_if", depth: 0 },
@@ -120,7 +120,7 @@ function fixture() {
       typeIdx: 6,
       locals: [],
       exported: false,
-      body: [get(0), cast(EQ_HEAP_TYPE), get(1), cast(EQ_HEAP_TYPE), { op: "ref.eq" }],
+      body: [get(0), cast(COMPARABLE_OBJECT), get(1), cast(COMPARABLE_OBJECT), { op: "object.same" }],
     },
     {
       name: "original",
@@ -134,7 +134,14 @@ function fixture() {
         {
           op: "if",
           blockType: empty,
-          then: [...bump(2), get(4), { op: "ref.is_null" }, { op: "if", blockType: empty, then: bump(3) }, n(1), ret],
+          then: [
+            ...bump(2),
+            get(4),
+            { op: "object.is_null" },
+            { op: "if", blockType: empty, then: bump(3) },
+            n(1),
+            ret,
+          ],
           else: [n(0), ret],
         },
         { op: "unreachable" },
@@ -145,14 +152,14 @@ function fixture() {
       typeIdx: 4,
       locals: [],
       exported: false,
-      body: [checked, call(dynamic), { op: "ref.is_null" }, { op: "i32.eqz" }],
+      body: [checked, call(dynamic), { op: "object.is_null" }, { op: "i32.eqz" }],
     },
     {
       name: "dynamic",
       typeIdx: 7,
       locals: [],
       exported: false,
-      body: [...bump(4), n(7), { op: "struct.new", typeIdx: carrier }],
+      body: [...bump(4), n(7), { op: "record.new", type: carrier }],
     },
     {
       name: "probe",
@@ -164,20 +171,20 @@ function fixture() {
         get(0),
         n(4),
         { op: "i32.ne" },
-        { op: "struct.new", typeIdx: carrier },
+        { op: "record.new", type: carrier },
         n(42),
         get(0),
         n(1),
         { op: "i32.and" },
         { op: "i32.add" },
-        { op: "ref.i31" },
+        { op: "integer.box" },
         nil,
         get(0),
         n(2),
         { op: "i32.lt_u" },
         { op: "if", blockType: { kind: "val", type: anyref }, then: box(42), else: [nil] },
-        { op: "struct.new", typeIdx: slots.propEntry },
-        { op: "array.new_fixed", typeIdx: slots.propMap, length: 1 },
+        { op: "record.new", type: slots.propEntry },
+        { op: "sequence.new_fixed", type: slots.propMap, length: 1 },
         call(wrapper),
       ],
     },
@@ -196,7 +203,7 @@ it("returns a checked field miss directly and shares the effectful hit without r
     }
     // Count original body calls after planning so this probe does not alter the matched shape.
     mod.functions[method]!.body.unshift(...bump(5));
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
     const probe = exports.probe as (kind: number) => number;
     expect([0, 1, 2, 3, 4].map(probe)).toEqual([1, 0, 1, 0, 1]);
     expect(counters.map((name) => (exports[name] as WebAssembly.Global).value)).toEqual([
@@ -233,16 +240,16 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
     table = moduleCalls + 3,
     probeMode = moduleCalls + 4,
     liveView = moduleCalls + 5;
-  const make = (tag: number): Instr[] => [n(tag), { op: "struct.new", typeIdx: carrier }];
-  const entry = (value: Instr[]): Instr[] => [nil, ...value, { op: "struct.new", typeIdx: slots.propEntry }];
-  const readPayload = { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value } as const;
-  const setValue = { op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value } as const;
-  const cell = { op: "array.get", typeIdx: slots.propMap } as const;
+  const make = (tag: number): NeutralInstr[] => [n(tag), { op: "record.new", type: carrier }];
+  const entry = (value: NeutralInstr[]): NeutralInstr[] => [nil, ...value, { op: "record.new", type: slots.propEntry }];
+  const readPayload = { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.value } as const;
+  const setValue = { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value } as const;
+  const cell = { op: "sequence.get", type: slots.propMap } as const;
   const branch = (
     type: typeof anyref | typeof i32 | ReturnType<typeof ref>,
-    then: Instr[],
-    alternate: Instr[],
-  ): Instr => ({
+    then: NeutralInstr[],
+    alternate: NeutralInstr[],
+  ): NeutralInstr => ({
     op: "if",
     blockType: { kind: "val", type },
     then,
@@ -257,10 +264,10 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
       name: "moduleTable",
       type: { kind: "ref", typeIdx: slots.propMap },
       mutable: false,
-      init: [...entry([global(otherValue)]), n(4), { op: "array.new", typeIdx: slots.propMap }],
+      init: [...entry([global(otherValue)]), n(4), { op: "sequence.new", type: slots.propMap }],
     },
     { name: "probeMode", type: i32, mutable: true, init: [n(0)] },
-    { name: "liveView", type: ref(slots.propMap), mutable: true, init: [{ op: "ref.null", typeIdx: slots.propMap }] },
+    { name: "liveView", type: ref(slots.propMap), mutable: true, init: [{ op: "object.null", type: slots.propMap }] },
   );
   const firstType = mod.types.length;
   mod.types.push(
@@ -278,16 +285,16 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
   hit.then.unshift(get(3), n(0), cell, global(otherValue), setValue);
   const boxedBody = [...carrierBlock.body];
   boxedBody.splice(-1, 0, call(box));
-  const read = (view: Instr, slot: number, scratch: number, owner: number, bind: number): Instr[] => [
+  const read = (view: NeutralInstr, slot: number, scratch: number, owner: number, bind: number): NeutralInstr[] => [
     view,
     n(slot),
     cell,
     readPayload,
     tee(scratch),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     branch(anyref, [get(owner), global(0), n(0), n(slot), call(bind)], [get(scratch)]),
   ];
-  const site = (slot: number, target: number): Instr[] => [
+  const site = (slot: number, target: number): NeutralInstr[] => [
     ...read(get(1), 1, 3, 0, binder),
     set(4),
     global(0),
@@ -299,7 +306,7 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
     call(target),
   ];
   mod.functions.push(
-    { name: "box", typeIdx: firstType, locals: [], exported: false, body: [get(0), { op: "ref.i31" }] },
+    { name: "box", typeIdx: firstType, locals: [], exported: false, body: [get(0), { op: "integer.box" }] },
     {
       name: "toBoolean",
       typeIdx: firstType + 1,
@@ -307,8 +314,12 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
       exported: false,
       body: [
         get(0),
-        test(I31_HEAP_TYPE),
-        branch(i32, [get(0), cast(I31_HEAP_TYPE), { op: "i31.get_s" }, { op: "i32.eqz" }, { op: "i32.eqz" }], [n(1)]),
+        test(SMALL_INTEGER),
+        branch(
+          i32,
+          [get(0), cast(SMALL_INTEGER), { op: "integer.unbox" }, { op: "i32.eqz" }, { op: "i32.eqz" }],
+          [n(1)],
+        ),
       ],
     },
     {
@@ -345,7 +356,7 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
         global(probeMode),
         n(19),
         { op: "i32.eq" },
-        branch(anyref, [n(8), { op: "ref.i31" }], [global(otherValue)]),
+        branch(anyref, [n(8), { op: "integer.box" }], [global(otherValue)]),
       ],
     },
     {
@@ -395,14 +406,19 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
       ],
     },
   );
-  const select = (mode: number, yes: Instr[], no: Instr[]): Instr[] => [
+  const select = (mode: number, yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr[] => [
     get(0),
     n(mode),
     { op: "i32.eq" },
     branch(anyref, yes, no),
   ];
   const moduleValue = (modes: readonly number[]) =>
-    modes.flatMap((mode, i): Instr[] => [get(0), n(mode), { op: "i32.eq" }, ...(i ? [{ op: "i32.or" } as const] : [])]);
+    modes.flatMap((mode, i): NeutralInstr[] => [
+      get(0),
+      n(mode),
+      { op: "i32.eq" },
+      ...(i ? [{ op: "i32.or" } as const] : []),
+    ]);
   mod.functions.push({
     name: "groupProbe",
     typeIdx: 8,
@@ -419,7 +435,7 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
               ...moduleValue([16, 17]),
               branch(anyref, [nil], select(0, [global(otherValue)], [global(firstValue)])),
             ]),
-            { op: "array.set", typeIdx: slots.propMap } as const,
+            { op: "sequence.set", type: slots.propMap } as const,
           ]
         : []),
       global(table),
@@ -431,11 +447,11 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
           [global(firstValue)],
           [
             ...moduleValue([2, 5, 6, 7, 19]),
-            branch(anyref, [nil], select(18, [n(8), { op: "ref.i31" }], [global(otherValue)])),
+            branch(anyref, [nil], select(18, [n(8), { op: "integer.box" }], [global(otherValue)])),
           ],
         ),
       ]),
-      { op: "array.set", typeIdx: slots.propMap },
+      { op: "sequence.set", type: slots.propMap },
       global(table),
       n(3),
       ...entry([
@@ -445,11 +461,11 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
           [global(firstValue)],
           [
             ...moduleValue([11, 12, 13]),
-            branch(anyref, [nil], select(18, [n(8), { op: "ref.i31" }], [global(otherValue)])),
+            branch(anyref, [nil], select(18, [n(8), { op: "integer.box" }], [global(otherValue)])),
           ],
         ),
       ]),
-      { op: "array.set", typeIdx: slots.propMap },
+      { op: "sequence.set", type: slots.propMap },
       global(firstValue),
       ...entry(select(8, [nil], [global(firstValue)])),
       ...(own ? [tee(2)] : []),
@@ -462,7 +478,7 @@ function groupFixture(terminal: "none" | "pure" | "mutated" = "none", own = fals
             branch(ref(slots.propEntry), entry([global(firstValue)]), [get(2)]),
           ]
         : []),
-      { op: "array.new_fixed", typeIdx: slots.propMap, length: own ? 3 : 2 },
+      { op: "sequence.new_fixed", type: slots.propMap, length: own ? 3 : 2 },
       tee(1),
       { op: "global.set", index: liveView },
       get(1),
@@ -490,7 +506,7 @@ it("recovers after benign getters and preserves conflicting mutations, throws an
       expect(mod.functions[group]!.locals.some(({ name }) => name === "fieldMissGroup")).toBe(true);
     }
     mod.functions[method]!.body.unshift(...bump(5));
-    const binary = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+    const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
     for (let mode = 0; mode < 10; mode++) {
       const { exports } = new WebAssembly.Instance(binary);
       const probe = exports.groupProbe as (mode: number) => number;
@@ -538,7 +554,7 @@ it("shares each reached hit and stops before a nested alias write", () => {
         });
         expect(direct).toBe(terminal === "pure" ? 4 : 3);
       }
-      const binary = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+      const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
       for (const [i, mode] of [0, 1, 10, 11, 12, 13].entries()) {
         const { exports } = new WebAssembly.Instance(binary);
         const probe = exports.groupProbe as (mode: number) => number;
@@ -602,7 +618,7 @@ it("keeps earlier pure misses and probes later arguments only on their actual ed
         ops.splice(i, 0, ...bump(counters[slot.value]!));
     }
   }
-  const binary = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+  const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
   for (const mode of [4, 14, 15, 16, 17]) {
     const { exports } = new WebAssembly.Instance(binary);
     const probe = exports.groupProbe as (mode: number) => number;
@@ -634,7 +650,7 @@ it("selects a pair of reached comparisons without requiring a third call", () =>
       finish!(specializeGuardedFieldPredicates(mod, s, binder, comparator, paired) ?? []);
       expect(mod.functions[group]!.locals.some(({ name }) => name === "fieldMissGroup")).toBe(true);
     }
-    const binary = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+    const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
     for (const [mode, expected] of [
       [0, 0],
       [1, 1],
@@ -655,11 +671,11 @@ it("uses the subject as sole object witness through the fourth live argument", (
   finish?.(hits ?? []);
   let checked = 0;
   walkInstructionDag(mod.functions[group]!.body, (op) => {
-    if (op.op === "ref.test" && op.typeIdx === EQ_HEAP_TYPE) checked++;
+    if (op.op === "object.is" && op.type === COMPARABLE_OBJECT) checked++;
   });
   expect(checked).toBe(4);
   for (const fn of mod.functions) if (fn.name.endsWith("__recover_field_miss")) fn.body.unshift(...bump(5));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   expect((exports.groupProbe as (mode: number) => number)(18)).toBe(0);
   expect((exports.entries as WebAssembly.Global).value).toBe(0);
   expect((exports.moduleReads as WebAssembly.Global).value).toBe(0);
@@ -673,7 +689,7 @@ it("compares the already evaluated primitive after a module getter without re-en
   const hits = specializeGuardedFieldPredicates(mod, s, binder, comparator, paired);
   finish?.(hits ?? []);
   for (const id of paired.keys()) mod.functions[id]!.body.unshift(...bump(5));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   expect((exports.groupProbe as (mode: number) => number)(19)).toBe(0);
   expect((exports.moduleReads as WebAssembly.Global).value).toBe(1);
   expect((exports.entries as WebAssembly.Global).value).toBe(0);
@@ -688,10 +704,10 @@ it("re-reads a method replaced by the first boxed hit before the next predicate"
     hit.then.unshift(
       get(3),
       n(1),
-      { op: "array.get", typeIdx: slots.propMap },
+      { op: "sequence.get", type: slots.propMap },
       n(4),
-      { op: "struct.new", typeIdx: carrier },
-      { op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+      { op: "record.new", type: carrier },
+      { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
     );
     if (strategy !== "original") {
       const finish = groupGuardedFieldMisses(mod, s, binder, moduleBinder, comparator, boolean, paired);
@@ -702,7 +718,7 @@ it("re-reads a method replaced by the first boxed hit before the next predicate"
         finish!(hits!);
       }
     }
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
     expect((exports.groupProbe as (mode: number) => number)(1)).toBe(1);
     const count = (name: string) => (exports[name] as WebAssembly.Global).value;
     expect([count("hits"), count("replaced"), count("reads"), count("moduleReads")]).toEqual([2, 1, 0, 0]);
@@ -720,7 +736,7 @@ it("preserves each live argument read and the result through every sequential br
         expect(finish).toBeDefined();
         if (strategy === "shared") finish!(specializeGuardedFieldPredicates(mod, s, binder, comparator, paired) ?? []);
       }
-      const binary = new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+      const binary = new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
       for (let mode = 0; mode <= 19; mode++) {
         const { exports } = new WebAssembly.Instance(binary);
         const probe = exports.groupProbe as (mode: number) => number;
@@ -775,13 +791,13 @@ it("carries a checked subject only across an initialized, live method edge", () 
       n(1),
       n(0),
       n(120),
-      { op: "array.new_fixed", typeIdx: types, length: 1 },
+      { op: "sequence.new_fixed", type: types, length: 1 },
       n(1),
       n(0),
       nil,
       nil,
       nil,
-      { op: "struct.new", typeIdx: hashed },
+      { op: "record.new", type: hashed },
     ],
   };
   mod.globals.push(
@@ -800,12 +816,12 @@ it("carries a checked subject only across an initialized, live method edge", () 
   const read = [...mod.functions[method]!.body.slice(0, 7)];
   const first = mod.functions[method]!.body.at(-2);
   if (first?.op !== "if") throw new Error("Missing hit");
-  const methodRead = read.map((op): Instr => {
+  const methodRead = read.map((op): NeutralInstr => {
     if (op.op === "i32.const") return n(1);
     if (op.op === "if") return { ...op, then: [get(2), global(0), n(1), n(1), call(binder)] };
     return op;
   });
-  const condition: Instr = {
+  const condition: NeutralInstr = {
     op: "if",
     blockType: { kind: "val", type: anyref },
     then: [nil],
@@ -853,7 +869,7 @@ it("carries a checked subject only across an initialized, live method edge", () 
         { op: "i32.ne" },
         { op: "if", blockType: empty, then: [call(init)] },
         global(builtin),
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
       ],
     },
     {
@@ -879,15 +895,15 @@ it("carries a checked subject only across an initialized, live method edge", () 
     },
   );
   const probe = mod.functions[5]!;
-  const array = probe.body.findIndex((op) => op.op === "array.new_fixed");
+  const array = probe.body.findIndex((op) => op.op === "sequence.new_fixed");
   probe.body.splice(
     array,
     1,
     nil,
     n(1),
-    { op: "struct.new", typeIdx: carrier },
-    { op: "struct.new", typeIdx: slots.propEntry },
-    { op: "array.new_fixed", typeIdx: slots.propMap, length: 2 },
+    { op: "record.new", type: carrier },
+    { op: "record.new", type: slots.propEntry },
+    { op: "sequence.new_fixed", type: slots.propMap, length: 2 },
   );
   mod.invocationContext = {
     globals: [0, 0, 0],
@@ -915,7 +931,7 @@ it("carries a checked subject only across an initialized, live method edge", () 
   expect(branch?.op).toBe("if");
   if (branch?.op !== "if" || branch.then[2]?.op !== "if") throw new Error("Missing fallback read");
   branch.then[2].then.unshift(...bump(5));
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   const run = exports.probe as (kind: number) => number;
   expect(run(0)).toBe(1);
   expect((exports.entries as WebAssembly.Global).value).toBe(0);
@@ -951,13 +967,13 @@ it("uses the trained false exit only after both lookups, including a getter that
         n(1),
         n(0),
         n(120),
-        { op: "array.new_fixed", typeIdx: chars, length: 1 },
+        { op: "sequence.new_fixed", type: chars, length: 1 },
         n(1),
         n(0),
         nil,
         nil,
         nil,
-        { op: "struct.new", typeIdx: hashed },
+        { op: "record.new", type: hashed },
       ],
     };
     mod.invocationContext = {
@@ -1006,7 +1022,7 @@ it("uses the trained false exit only after both lookups, including a getter that
     );
     expect(mod.functions[group]!.locals.some((l) => l.name === "exitArgument")).toBe(kind === "hot");
     mod.functions[wrapper]!.body.unshift(...bump(5));
-    return new WebAssembly.Module(Uint8Array.from(emitBinary(mod)));
+    return new WebAssembly.Module(Uint8Array.from(emitGc(mod)));
   }
   for (const kind of ["cold", "wrongSite", "wrongTarget", "wrongKey", "shared"] as const) build(kind);
   const plain = build("plain"),

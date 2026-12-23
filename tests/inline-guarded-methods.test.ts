@@ -2,19 +2,21 @@
 
 import { expect, it } from "vitest";
 import { inlineGuardedMethods, type InlinedGuardSite } from "../src/backend/wasmgc/program/inline-guarded-methods.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const i32: ValType = { kind: "i32" };
 const any: ValType = { kind: "anyref" };
-const number = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const number = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 const direct = new Map([[2, { entry: 0, receiver: 0, call: 11 }]]);
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "tag", fields: [{ name: "tag", type: i32, mutable: false }] },
     { kind: "func", params: [i32], results: [i32] },
@@ -22,7 +24,7 @@ function fixture() {
   );
   mod.globals.push({ name: "count", type: i32, mutable: true, init: [number(0)] });
   mod.exports.push({ name: "count", desc: { kind: "global", index: 0 } });
-  function add(name: string, typeIdx: number, body: Instr[]) {
+  function add(name: string, typeIdx: number, body: NeutralInstr[]) {
     mod.functions.push({ name, typeIdx, body, locals: [], exported: false });
   }
   add("selected", 1, [get(0), number(2), { op: "i32.mul" }]);
@@ -33,12 +35,12 @@ function fixture() {
       blockType: { kind: "empty" },
       body: [
         get(1),
-        { op: "ref.test", typeIdx: 0 },
+        { op: "object.is", type: 0 },
         { op: "i32.eqz" },
         { op: "br_if", depth: 0 },
         get(1),
-        { op: "ref.cast", typeIdx: 0 },
-        { op: "struct.get", typeIdx: 0, fieldIdx: 0 },
+        { op: "object.as", type: 0 },
+        { op: "record.get", type: 0, field: 0 },
         number(1),
         { op: "i32.ne" },
         { op: "br_if", depth: 0 },
@@ -63,13 +65,13 @@ function fixture() {
       op: "block",
       blockType: { kind: "val", type: i32 },
       body: [
-        { op: "ref.null.eq" },
+        { op: "object.null", type: COMPARABLE_OBJECT },
         get(0),
         {
           op: "if",
           blockType: { kind: "val", type: any },
-          then: [get(0), { op: "struct.new", typeIdx: 0 }],
-          else: [{ op: "ref.null.eq" }],
+          then: [get(0), { op: "record.new", type: 0 }],
+          else: [{ op: "object.null", type: COMPARABLE_OBJECT }],
         },
         number(3),
         call(3),
@@ -92,7 +94,7 @@ it("embeds the checked hit and both misses without replaying argument effects or
   expect(calls).toEqual([3, 0, 1]);
   expect(mod.functions[4]!.locals).toHaveLength(0);
   for (const current of [mod, after]) {
-    const wasm = new WebAssembly.Module(Uint8Array.from(emitBinary(current)));
+    const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(current)));
     const e = new WebAssembly.Instance(wasm).exports;
     const run = e.caller as (tag: number) => number;
     expect([run(1), run(2), run(0)]).toEqual([106, 113, 113]);
@@ -104,7 +106,11 @@ it("counts a shared buffer at each static site and refuses unproven exits and un
   const mod = fixture();
   const caller = mod.functions[4]!;
   const shared = caller.body[1]!;
-  const group: Instr = { op: "block", blockType: { kind: "val", type: i32 }, body: [shared, { op: "drop" }, shared] };
+  const group: NeutralInstr = {
+    op: "block",
+    blockType: { kind: "val", type: i32 },
+    body: [shared, { op: "drop" }, shared],
+  };
   caller.body = [group, { op: "drop" }, group, { op: "drop" }, shared];
   expect(inlineGuardedMethods(mod, direct)).toBe(mod);
   const other = fixture();
@@ -143,7 +149,7 @@ it("authenticates only the physical hit of a registered extended wrapper with ma
   ]);
   const heat = new Map([["caller", new Map([[17, rows]])]]);
   const variants = new Map([[2, 0]]);
-  const proofs = new WeakMap<Instr, InlinedGuardSite>();
+  const proofs = new WeakMap<NeutralInstr, InlinedGuardSite>();
   const run = () => inlineGuardedMethods(mod, normal, proofs, variants, heat);
   const selected = run();
   const calls: number[] = [];
@@ -156,7 +162,7 @@ it("authenticates only the physical hit of a registered extended wrapper with ma
   expect(calls).toEqual([3, 0, 1]);
   expect(proofs.has(guard.body[11]!)).toBe(false);
   for (const version of [mod, selected]) {
-    const wasm = new WebAssembly.Module(Uint8Array.from(emitBinary(version)));
+    const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(version)));
     const e = new WebAssembly.Instance(wasm).exports;
     const invoke = e.caller as (tag: number) => number;
     expect([invoke(source), invoke(2), invoke(0)]).toEqual([106, 113, 113]);
@@ -198,9 +204,9 @@ it("keeps typed expansion bounded when ordinary guard capacity is saturated and 
   const typed = new Map<number, number>();
   const append = (funcIdx: number, value?: number) =>
     callers.push(
-      { op: "ref.null.eq" },
+      { op: "object.null", type: COMPARABLE_OBJECT },
       get(0),
-      { op: "struct.new", typeIdx: 0 },
+      { op: "record.new", type: 0 },
       number(3),
       {
         op: "call",
@@ -237,7 +243,7 @@ it("keeps typed expansion bounded when ordinary guard capacity is saturated and 
       ]),
     ],
   ]);
-  const proofs = new WeakMap<Instr, InlinedGuardSite>();
+  const proofs = new WeakMap<NeutralInstr, InlinedGuardSite>();
   const after = inlineGuardedMethods(mod, normal, proofs, typed, heat);
   const remaining: number[] = [];
   let forwarded = 0;
@@ -252,7 +258,7 @@ it("keeps typed expansion bounded when ordinary guard capacity is saturated and 
   expect(remaining.filter((id) => normal.has(id))).toEqual([[...normal.keys()].at(-1)]);
   expect(remaining.filter((id) => typed.has(id))).toHaveLength(8 * 5 + 1);
   expect(forwarded).toBe(7);
-  const wasm = new WebAssembly.Module(Uint8Array.from(emitBinary(after)));
+  const wasm = new WebAssembly.Module(Uint8Array.from(emitGc(after)));
   const e = new WebAssembly.Instance(wasm).exports;
   expect((e.caller as (tag: number) => number)(1)).toBe(9);
 });

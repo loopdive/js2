@@ -1,19 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { fuseBoundTypeTests } from "../src/backend/wasmgc/program/bound-type-tests.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const i32: ValType = { kind: "i32" },
   eq: ValType = { kind: "eqref" };
 const result = { kind: "val", type: eq } as const;
-const selected = (value: number): Instr[] => [n(value), { op: "struct.new", typeIdx: 0 }];
-const other = (value: number): Instr[] => [n(value), { op: "ref.i31" }];
+const selected = (value: number): NeutralInstr[] => [n(value), { op: "record.new", type: 0 }];
+const other = (value: number): NeutralInstr[] => [n(value), { op: "integer.box" }];
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "method", fields: [{ name: "capture", type: i32, mutable: false }] },
     {
@@ -47,13 +47,13 @@ function fixture() {
       { op: "if", blockType: result, then: selected(21), else: other(22) },
     ],
   });
-  const read: Instr = {
+  const read: NeutralInstr = {
     op: "block",
     blockType: result,
     body: [
       get(2),
-      { op: "struct.get", typeIdx: 2, fieldIdx: 0 },
-      { op: "struct.get", typeIdx: 1, fieldIdx: 1 },
+      { op: "record.get", type: 2, field: 0 },
+      { op: "record.get", type: 1, field: 1 },
       { op: "local.tee", index: 3 },
       { op: "br_on_non_null", depth: 0 },
       get(1),
@@ -63,7 +63,7 @@ function fixture() {
       { op: "call", funcIdx: 0 },
     ],
   };
-  const guarded: Instr = {
+  const guarded: NeutralInstr = {
     op: "block",
     blockType: { kind: "val", type: i32 },
     body: [
@@ -72,18 +72,18 @@ function fixture() {
         blockType: { kind: "empty" },
         body: [
           get(4),
-          { op: "ref.test", typeIdx: 0 },
+          { op: "object.is", type: 0 },
           { op: "i32.eqz" },
           { op: "br_if", depth: 0 },
           get(4),
-          { op: "ref.cast", typeIdx: 0 },
-          { op: "struct.get", typeIdx: 0, fieldIdx: 0 },
+          { op: "object.as", type: 0 },
+          { op: "record.get", type: 0, field: 0 },
           { op: "br", depth: 1 },
         ],
       },
       get(4),
-      { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-      { op: "i31.get_s" },
+      { op: "object.as", type: SMALL_INTEGER },
+      { op: "integer.unbox" },
     ],
   };
   mod.functions.push({
@@ -103,10 +103,10 @@ function fixture() {
         op: "if",
         blockType: result,
         then: [get(1), { op: "if", blockType: result, then: selected(11), else: other(12) }],
-        else: [{ op: "ref.null.eq" }],
+        else: [{ op: "object.null", type: COMPARABLE_OBJECT }],
       },
-      { op: "struct.new", typeIdx: 1 },
-      { op: "struct.new", typeIdx: 2 },
+      { op: "record.new", type: 1 },
+      { op: "record.new", type: 2 },
       set(2),
       read,
       get(0),
@@ -116,7 +116,7 @@ function fixture() {
       get(5),
       { op: "i32.add" },
       get(3),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       n(100),
       { op: "i32.mul" },
       { op: "i32.add" },
@@ -126,7 +126,7 @@ function fixture() {
 }
 
 function check(mod: ReturnType<typeof fixture>) {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   const run = exports.probe as (cached: number, match: number) => number;
   expect([run(1, 1), run(1, 0)]).toEqual([12, 13]);
   expect((exports.calls as WebAssembly.Global).value).toBe(0);
@@ -165,7 +165,7 @@ it("keeps the original resolution before an effect, overwritten binder input or 
         {
           op: "block",
           blockType: { kind: "empty" },
-          body: [get(4), { op: "ref.test", typeIdx: 0 }, { op: "i32.eqz" }, { op: "br_if", depth: 0 }],
+          body: [get(4), { op: "object.is", type: 0 }, { op: "i32.eqz" }, { op: "br_if", depth: 0 }],
         },
         set(4),
         { op: "drop" },
@@ -174,7 +174,7 @@ it("keeps the original resolution before an effect, overwritten binder input or 
     }
     const next = fuseBoundTypeTests(mod);
     expect(skipped(next)).toBe(true);
-    expect(WebAssembly.validate(Uint8Array.from(emitBinary(next)))).toBe(true);
+    expect(WebAssembly.validate(Uint8Array.from(emitGc(next)))).toBe(true);
     if (mode === "effect") check(next);
   }
 });

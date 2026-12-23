@@ -1,29 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { emitBinary } from "../../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType } from "../../src/ir/types.js";
+import type { ValType } from "../../src/ir/types.js";
 import { buildArrayTail } from "../../src/runtime/wasmgc/values/array-tail-read-body.js";
 import { BUILTIN_REALM_INITIALIZED } from "../../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const ext = { kind: "externref" } as const;
 const val = (type: ValType) => ({ kind: "val", type }) as const;
-const num = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const mode = (value: number): Instr[] => [global(1), num(value), { op: "i32.eq" }];
+const num = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const mode = (value: number): NeutralInstr[] => [global(1), num(value), { op: "i32.eq" }];
 const ref = (typeIdx: number) => ({ kind: "ref", typeIdx }) as const;
 const nullable = (typeIdx: number) => ({ kind: "ref_null", typeIdx }) as const;
-const toExternal = { op: "extern.convert_any" } as const;
-const fromExternal = { op: "any.convert_extern" } as const;
-const externalNull = { op: "ref.null.extern" } as const;
+const toExternal = { op: "value.from_object" } as const;
+const fromExternal = { op: "value.to_object" } as const;
+const externalNull = { op: "value.null" } as const;
 
 /** The real scan loop receives live data, accessor, hole and dirty-array
  * answers from minimal checked probes. This isolates it from frontend limits. */
 export function defineArrayScanWitness(): (mode: number) => number {
   const object = 0,
     entry = 1;
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     {
       kind: "struct",
@@ -58,18 +59,24 @@ export function defineArrayScanWitness(): (mode: number) => number {
       name: "object" + mod.globals.length,
       type: ref(object),
       mutable: false,
-      init: [num(id!), num(0), num(0), num(0), num(flag!), { op: "struct.new", typeIdx: object }],
+      init: [num(id!), num(0), num(0), num(0), num(flag!), { op: "record.new", type: object }],
     });
   }
-  const iff = (type: ValType, yes: Instr[], no: Instr[]): Instr => ({
+  const iff = (type: ValType, yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr => ({
     op: "if",
     blockType: val(type),
     then: yes,
     else: no,
   });
-  const valI31 = (value: number): Instr[] => [num(value), { op: "ref.i31" }];
-  const objectId = { op: "struct.get", typeIdx: object, fieldIdx: 0 } as const;
-  const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: false });
+  const valI31 = (value: number): NeutralInstr[] => [num(value), { op: "integer.box" }];
+  const objectId = { op: "record.get", type: object, field: 0 } as const;
+  const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+    name,
+    typeIdx,
+    body,
+    locals: [],
+    exported: false,
+  });
 
   mod.functions.push(
     {
@@ -90,7 +97,7 @@ export function defineArrayScanWitness(): (mode: number) => number {
       ),
     },
     fn("find", 3, [
-      { op: "ref.null.eq" },
+      { op: "object.null", type: COMPARABLE_OBJECT },
       get(0),
       objectId,
       { op: "i32.eqz" },
@@ -102,7 +109,7 @@ export function defineArrayScanWitness(): (mode: number) => number {
       ...mode(1),
       num(flags.accessor),
       { op: "i32.mul" },
-      { op: "struct.new", typeIdx: entry },
+      { op: "record.new", type: entry },
     ]),
     fn("index", 4, [
       get(1),
@@ -123,7 +130,7 @@ export function defineArrayScanWitness(): (mode: number) => number {
             [
               get(0),
               fromExternal,
-              { op: "ref.cast", typeIdx: object },
+              { op: "object.as", type: object },
               objectId,
               num(2),
               { op: "i32.eq" },
@@ -131,7 +138,7 @@ export function defineArrayScanWitness(): (mode: number) => number {
               { op: "i32.or" },
               num(8),
               { op: "i32.mul" },
-              { op: "ref.i31" },
+              { op: "integer.box" },
               toExternal,
             ],
           ),
@@ -156,12 +163,12 @@ export function defineArrayScanWitness(): (mode: number) => number {
         iff(ext, [...valI31(8), toExternal], [...mode(10), iff(ext, [global(4), toExternal], [externalNull])]),
         { op: "call", funcIdx: 0 },
         { op: "local.tee", index: 1 },
-        { op: "ref.is_null" },
-        iff(i32, [num(0)], [get(1), fromExternal, { op: "ref.cast", typeIdx: object }, objectId]),
+        { op: "object.is_null" },
+        iff(i32, [num(0)], [get(1), fromExternal, { op: "object.as", type: object }, objectId]),
       ],
     },
   );
   mod.exports.push({ name: "run", desc: { kind: "func", index: 4 } });
-  const { run } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod))).exports;
+  const { run } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod))).exports;
   return run as (mode: number) => number;
 }

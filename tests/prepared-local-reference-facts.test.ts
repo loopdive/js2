@@ -2,29 +2,30 @@
 
 import { expect, it } from "vitest";
 import { carryLocalReferenceFacts } from "../src/backend/wasmgc/program/local-reference-facts.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../src/wasm/model/instructions.js";
+import type { ValType } from "../src/wasm/model/instructions.js";
+import type { WasmFunction } from "../src/wasm/model/module-records.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32 = { kind: "i32" } as const;
 const ref = { kind: "ref_null", typeIdx: 0 } as const;
 const any = { kind: "anyref" } as const;
 const empty = { kind: "empty" } as const;
 const result = { kind: "val", type: i32 } as const;
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const nil: Instr = { op: "ref.null", typeIdx: 0 };
-const isNull: Instr = { op: "ref.is_null" };
-const objectTest: Instr = { op: "ref.test", typeIdx: 0 };
-const field: Instr = { op: "struct.get", typeIdx: 0, fieldIdx: 0 };
-const record: Instr[] = [n(9), { op: "struct.new", typeIdx: 0 }];
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const nil: NeutralInstr = { op: "object.null", type: 0 };
+const isNull: NeutralInstr = { op: "object.is_null" };
+const objectTest: NeutralInstr = { op: "object.is", type: 0 };
+const field: NeutralInstr = { op: "record.get", type: 0, field: 0 };
+const record: NeutralInstr[] = [n(9), { op: "record.new", type: 0 }];
 
-function module(body: Instr[], locals: ValType[] = [ref]): WasmModule {
-  const mod = createEmptyModule();
+function module(body: NeutralInstr[], locals: ValType[] = [ref]): NeutralModule {
+  const mod = neutralModule();
   mod.types.push(
     { kind: "struct", name: "Record", fields: [{ name: "number", type: i32, mutable: true }] },
     { kind: "func", params: [i32], results: [i32] },
@@ -41,19 +42,19 @@ function module(body: Instr[], locals: ValType[] = [ref]): WasmModule {
   return mod;
 }
 
-function branchValue(): Instr[] {
+function branchValue(): NeutralInstr[] {
   return [get(0), { op: "if", blockType: { kind: "val", type: ref }, then: record, else: [nil] }];
 }
 
-function runner(mod: WasmModule) {
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+function runner(mod: NeutralModule) {
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
   return instance.exports.run as (mode: number) => number;
 }
 
-function count(mod: WasmModule) {
+function count(mod: NeutralModule) {
   let tests = 0;
   walkInstructionDag(mod.functions[0]!.body, (op) => {
-    if (op.op === "ref.is_null" || op.op === "ref.test" || op.op === "ref.test_null.eq") tests++;
+    if (op.op === "object.is_null" || op.op === "object.is") tests++;
   });
   return tests;
 }
@@ -87,7 +88,7 @@ it("keeps a failed type test distinct from null and handles nullable casts", () 
   const before = module(
     [
       get(0),
-      { op: "if", blockType: { kind: "val", type: any }, then: [n(3), { op: "ref.i31" }], else: [nil] },
+      { op: "if", blockType: { kind: "val", type: any }, then: [n(3), { op: "integer.box" }], else: [nil] },
       set(1),
       get(1),
       objectTest,
@@ -99,7 +100,7 @@ it("keeps a failed type test distinct from null and handles nullable casts", () 
   expect(count(after)).toBe(2);
   expect(runner(after)(0)).toBe(1);
   expect(runner(after)(1)).toBe(0);
-  const cast = module([...branchValue(), { op: "ref.cast_null", typeIdx: 0 }, tee(1), isNull]);
+  const cast = module([...branchValue(), { op: "object.as", type: 0, nullable: true }, tee(1), isNull]);
   const projected = carryLocalReferenceFacts(cast);
   expect(count(projected)).toBe(1);
   expect(runner(projected)(0)).toBe(1);
@@ -196,16 +197,16 @@ it("does not leak normal-flow evidence into exception exits or reused branch bod
   expect(runner(dag)(1)).toBe(0);
 });
 
-function add(mod: WasmModule, name: string, params: ValType[], results: ValType[], body: Instr[]) {
+function add(mod: NeutralModule, name: string, params: ValType[], results: ValType[], body: NeutralInstr[]) {
   const typeIdx = mod.types.push({ kind: "func", params, results }) - 1;
   return mod.functions.push({ name, typeIdx, body, locals: [], exported: false }) - 1;
 }
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const tail = (funcIdx: number): Instr => ({ op: "return_call", funcIdx });
-function countIn(mod: WasmModule, index: number) {
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const tail = (funcIdx: number): PlainInstr => ({ op: "return_call", funcIdx });
+function countIn(mod: NeutralModule, index: number) {
   let tests = 0;
   walkInstructionDag(mod.functions[index]!.body, (op) => {
-    if (op.op === "ref.test" || op.op === "ref.is_null") tests++;
+    if (op.op === "object.is" || op.op === "object.is_null") tests++;
   });
   return tests;
 }
@@ -265,7 +266,7 @@ it("preserves mixed call inputs at an exposed function and from a skipped except
   before.functions[0]!.body = [...record, call(exposed)];
   const open = carryLocalReferenceFacts(before);
   expect(countIn(open, exposed)).toBe(1);
-  const publicTest = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(open)))).exports
+  const publicTest = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(open)))).exports
     .publicTest as (v: null) => number;
   expect(publicTest(null)).toBe(1);
 
@@ -321,7 +322,11 @@ it("does not infer entry facts from direct callers of an address-taken target", 
       op: "if",
       blockType: result,
       then: [...record, call(use)],
-      else: [nil, { op: "ref.func", funcIdx: use }, { op: "call_ref", typeIdx: before.functions[use]!.typeIdx }],
+      else: [
+        nil,
+        { op: "function.value", function: use },
+        { op: "function.call", type: before.functions[use]!.typeIdx },
+      ],
     },
   ];
   const after = carryLocalReferenceFacts(before);
@@ -429,9 +434,9 @@ it("meets direct branch results and declines when a condition hides the payload"
 });
 
 const owner = { kind: "ref_null", typeIdx: 3 } as const;
-const box: Instr = { op: "struct.new", typeIdx: 3 };
-const load: Instr = { op: "struct.get", typeIdx: 3, fieldIdx: 0 };
-const clear: Instr = { op: "struct.set", typeIdx: 3, fieldIdx: 0 };
+const box: NeutralInstr = { op: "record.new", type: 3 };
+const load: NeutralInstr = { op: "record.get", type: 3, field: 0 };
+const clear: NeutralInstr = { op: "record.set", type: 3, field: 0 };
 function cells(mutable: boolean, type: ValType = any, locals: ValType[] = [owner]) {
   const mod = module([], locals);
   mod.types.push({ kind: "struct", name: "Cell", fields: [{ name: "payload", type, mutable }] });
@@ -446,7 +451,7 @@ it("keeps a trapping struct.get when its declared non-null field makes the resul
       op: "if",
       blockType: { kind: "val", type: owner },
       then: [...record, box],
-      else: [{ op: "ref.null", typeIdx: 3 }],
+      else: [{ op: "object.null", type: 3 }],
     },
     load,
     isNull,
@@ -462,12 +467,12 @@ it("tracks nested fields through local copies across calls only for immutable pa
     const outer = { kind: "ref_null", typeIdx: 4 } as const;
     const mod = cells(mutable, any, [outer, outer]);
     mod.types.push({ kind: "struct", name: "Parent", fields: [{ name: "cell", type: owner, mutable: false }] });
-    const child: Instr = { op: "struct.get", typeIdx: 4, fieldIdx: 0 };
+    const child: NeutralInstr = { op: "record.get", type: 4, field: 0 };
     const update = add(mod, "update", [owner], [], mutable ? [get(0), nil, clear] : []);
     mod.functions[0]!.body = [
       ...branchValue(),
       box,
-      { op: "struct.new", typeIdx: 4 },
+      { op: "record.new", type: 4 },
       tee(1),
       set(2),
       get(1),
@@ -513,15 +518,10 @@ it("kills mutable fields through equivalent type aliases at joins and exception 
     const mod = cells(true, any, [owner, any]);
     mod.types.push({ kind: "struct", name: "Alias", fields: [{ name: "other", type: any, mutable: true }] });
     mod.tags.push({ typeIdx: 2, name: "failure" });
-    const update: Instr[] = [
-      get(1),
-      { op: "ref.cast", typeIdx: 4 },
-      nil,
-      { op: "struct.set", typeIdx: 4, fieldIdx: 0 },
-    ];
+    const update: NeutralInstr[] = [get(1), { op: "object.as", type: 4 }, nil, { op: "record.set", type: 4, field: 0 }];
     if (exceptional) update.push({ op: "throw", tagIdx: 0 });
-    const arm: Instr = { op: "if", blockType: empty, then: update };
-    const mutation: Instr[] = exceptional
+    const arm: NeutralInstr = { op: "if", blockType: empty, then: update };
+    const mutation: NeutralInstr[] = exceptional
       ? [buildStandardTryTable(empty, [get(0), arm], [{ kind: "catch_all", body: [] }])]
       : [get(0), arm];
     mod.functions[0]!.body = [
@@ -554,7 +554,7 @@ it("does not reuse mutable fields on a loop backedge", () => {
     box,
     tee(1),
     load,
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "drop" },
     {
       op: "loop",
@@ -593,24 +593,24 @@ it("shares an inherited offset across types, ignoring unrelated writes but not s
     final: true,
     fields: [...fields, { name: "other", type: any, mutable: true }],
   });
-  const baseRead: Instr[] = [
+  const baseRead: NeutralInstr[] = [
     get(1),
-    { op: "ref.cast", typeIdx: 4 },
-    { op: "struct.get", typeIdx: 4, fieldIdx: 0 },
+    { op: "object.as", type: 4 },
+    { op: "record.get", type: 4, field: 0 },
     isNull,
   ];
   mod.functions[0]!.body = [
     ...record,
     nil,
-    { op: "struct.new", typeIdx: 4 },
+    { op: "record.new", type: 4 },
     tee(1),
     load,
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "drop" },
     get(1),
-    { op: "ref.cast", typeIdx: 4 },
+    { op: "object.as", type: 4 },
     nil,
-    { op: "struct.set", typeIdx: 4, fieldIdx: 1 },
+    { op: "record.set", type: 4, field: 1 },
     ...baseRead,
     get(1),
     nil,
@@ -624,16 +624,16 @@ it("shares an inherited offset across types, ignoring unrelated writes but not s
   expect(runner(after)(1)).toBe(1);
 });
 
-const global = (index: number): Instr => ({ op: "global.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const eqref = { kind: "eqref" } as const;
-const equal: Instr = { op: "ref.eq" };
-const nonNull: Instr = { op: "ref.as_non_null" };
-const eqCast: Instr = { op: "ref.cast", typeIdx: -19 };
+const equal: NeutralInstr = { op: "object.same" };
+const nonNull: NeutralInstr = { op: "object.non_null" };
+const eqCast: NeutralInstr = { op: "object.as", type: -19 };
 
-function comparisons(mod: WasmModule, index: number) {
+function comparisons(mod: NeutralModule, index: number) {
   let count = 0;
   walkInstructionDag(mod.functions[index]!.body, (op) => {
-    if (op.op === "ref.eq") count++;
+    if (op.op === "object.same") count++;
   });
   return count;
 }
@@ -644,7 +644,7 @@ it("carries an immutable global through a last-argument tee and more than one di
   if (base.kind !== "struct") throw new Error("missing fixture object type");
   before.types[0] = { ...base, superTypeIdx: -1, final: false };
   before.types.push({ ...base, name: "Literal", superTypeIdx: 0, final: true });
-  before.globals.push({ name: "original", type: ref, mutable: false, init: [n(9), { op: "struct.new", typeIdx: 3 }] });
+  before.globals.push({ name: "original", type: ref, mutable: false, init: [n(9), { op: "record.new", type: 3 }] });
   const leaf = add(
     before,
     "test",
@@ -658,7 +658,7 @@ it("carries an immutable global through a last-argument tee and more than one di
       equal,
       { op: "i32.add" },
       get(1),
-      { op: "ref.test", typeIdx: 3 },
+      { op: "object.is", type: 3 },
       { op: "i32.add" },
       get(1),
       eqCast,
@@ -673,7 +673,7 @@ it("carries an immutable global through a last-argument tee and more than one di
   const after = carryLocalReferenceFacts(before);
   expect(comparisons(after, leaf)).toBe(0);
   expect(countIn(after, leaf)).toBe(0);
-  expect(after.functions[leaf]!.body.some((op) => op.op === "ref.cast" || op.op === "ref.as_non_null")).toBe(false);
+  expect(after.functions[leaf]!.body.some((op) => op.op === "object.as" || op.op === "object.non_null")).toBe(false);
   expect(after.functions[0]!.body).toContainEqual(tee(1));
   expect(runner(after)(0)).toBe(runner(before)(0));
   expect(runner(after)(0)).toBe(10);
@@ -761,10 +761,10 @@ it("folds only the compared top operands when the same local reference was copie
   expect(runner(after)(0)).toBe(8);
 });
 
-function fieldLoads(fn: WasmFunction, typeIdx = 3) {
+function fieldLoads(fn: WasmFunction<NeutralInstr>, typeIdx = 3) {
   let count = 0;
   walkInstructionDag(fn.body, (op) => {
-    if (op.op === "struct.get" && op.typeIdx === typeIdx && op.fieldIdx === 0) count++;
+    if (op.op === "record.get" && op.type === typeIdx && op.field === 0) count++;
   });
   return count;
 }
@@ -782,7 +782,7 @@ it("uses a live same-typed snapshot across a join and preserves evaluation of a 
     get(1),
     tee(3),
     load,
-    { op: "ref.cast", typeIdx: 0 },
+    { op: "object.as", type: 0 },
     field,
   ];
   const after = carryLocalReferenceFacts(mod);
@@ -792,7 +792,7 @@ it("uses a live same-typed snapshot across a join and preserves evaluation of a 
     tee(3),
     { op: "drop" },
     get(2),
-    { op: "ref.cast", typeIdx: 0 },
+    { op: "object.as", type: 0 },
     field,
   ]);
   for (const mode of [0, 1]) expect(runner(after)(mode)).toBe(9);
@@ -839,7 +839,7 @@ it("uses dedicated scratch for unusable locals but declines a partial-path snaps
       ...record,
       box,
       set(1),
-      ...(mode === "join" ? ([get(0), { op: "if", blockType: empty, then: read }] as Instr[]) : read),
+      ...(mode === "join" ? ([get(0), { op: "if", blockType: empty, then: read }] as NeutralInstr[]) : read),
       ...(mode === "overwritten" ? [nil, set(2)] : []),
       get(1),
       load,
@@ -862,7 +862,7 @@ it("preserves a trapping receiver cast even when the following load is redundant
       { name: "other", type: i32, mutable: false },
     ],
   });
-  const cast: Instr = { op: "ref.cast", typeIdx: 4 };
+  const cast: NeutralInstr = { op: "object.as", type: 4 };
   mod.functions[0]!.body = [
     ...record,
     box,
@@ -871,7 +871,7 @@ it("preserves a trapping receiver cast even when the following load is redundant
     set(2),
     get(1),
     cast,
-    { op: "struct.get", typeIdx: 4, fieldIdx: 0 },
+    { op: "record.get", type: 4, field: 0 },
     isNull,
   ];
   const after = carryLocalReferenceFacts(mod);
@@ -924,7 +924,7 @@ it("retains mutable field proofs across read-only calls and recursive disjoint w
             op: "if",
             blockType: empty,
             then: [get(0), get(1), n(1), { op: "i32.sub" }, tail(bridge)],
-            else: [get(0), nil, { op: "struct.set", typeIdx: 4, fieldIdx: slot }],
+            else: [get(0), nil, { op: "record.set", type: 4, field: slot }],
           },
         ],
       );
@@ -933,8 +933,8 @@ it("retains mutable field proofs across read-only calls and recursive disjoint w
       mod.declaredFuncRefs.push(leaf);
       mod.functions[bridge]!.body = [
         get(0),
-        { op: "ref.func", funcIdx: leaf },
-        { op: "return_call_ref", typeIdx: mod.functions[leaf]!.typeIdx },
+        { op: "function.value", function: leaf },
+        { op: "function.tail_call", type: mod.functions[leaf]!.typeIdx },
       ];
     } else mod.functions[bridge]!.body = [get(0), tail(leaf)];
     mod.functions[0]!.body = [
@@ -973,14 +973,14 @@ it("falls back to full invalidation when a transitive write set exceeds its boun
     [],
     fields
       .slice(2)
-      .flatMap((_, index): Instr[] => [get(0), nil, { op: "struct.set", typeIdx: 3, fieldIdx: index + 2 }]),
+      .flatMap((_, index): NeutralInstr[] => [get(0), nil, { op: "record.set", type: 3, field: index + 2 }]),
   );
   const bridge = add(
     mod,
     "alsoWritesAnotherField",
     [owner],
     [],
-    [get(0), nil, { op: "struct.set", typeIdx: 3, fieldIdx: 1 }, get(0), tail(leaf)],
+    [get(0), nil, { op: "record.set", type: 3, field: 1 }, get(0), tail(leaf)],
   );
   mod.functions[0]!.body = [
     ...record,
@@ -1074,8 +1074,8 @@ it("carries independent negative type facts through a direct argument and return
     { kind: "array", element: i32, mutable: true },
     { kind: "sub", superType: 0, final: true, type: { kind: "struct", fields: mod.types[0].fields } },
   );
-  const arrayTest: Instr = { op: "ref.test", typeIdx: 3 };
-  const childTest: Instr = { op: "ref.test", typeIdx: 4 };
+  const arrayTest: NeutralInstr = { op: "object.is", type: 3 };
+  const childTest: NeutralInstr = { op: "object.is", type: 4 };
   const identity = add(mod, "identity", [any], [any], [get(0)]);
   const test = add(
     mod,
@@ -1084,7 +1084,7 @@ it("carries independent negative type facts through a direct argument and return
     [i32],
     [get(0), call(identity), tee(0), childTest, get(0), arrayTest, { op: "i32.add" }],
   );
-  const fallback = (check: Instr, value: number): Instr[] => [
+  const fallback = (check: NeutralInstr, value: number): NeutralInstr[] => [
     get(1),
     check,
     { op: "if", blockType: empty, then: [n(value), { op: "return" }] },
@@ -1101,8 +1101,8 @@ it("carries independent negative type facts through a direct argument and return
         {
           op: "if",
           blockType: { kind: "val", type: any },
-          then: [n(9), { op: "struct.new", typeIdx: 4 }],
-          else: [n(1), { op: "array.new_default", typeIdx: 3 }],
+          then: [n(9), { op: "record.new", type: 4 }],
+          else: [n(1), { op: "sequence.new_default", type: 3 }],
         },
       ],
       else: [nil],
@@ -1125,8 +1125,8 @@ it("carries independent negative type facts through a direct argument and return
 it("intersects rejected types at a join and forgets negatives when the tested local changes", () => {
   const mod = module([], [any, any]);
   mod.types.push({ kind: "array", element: i32, mutable: true });
-  const arrayTest: Instr = { op: "ref.test", typeIdx: 3 };
-  const reject = (check: Instr): Instr[] => [
+  const arrayTest: NeutralInstr = { op: "object.is", type: 3 };
+  const reject = (check: NeutralInstr): NeutralInstr[] => [
     get(2),
     check,
     { op: "if", blockType: empty, then: [n(2), { op: "return" }] },
@@ -1155,8 +1155,8 @@ it("intersects rejected types at a join and forgets negatives when the tested lo
 it("folds disjoint ref.eq after preserving a trapping cast and keeps comparisons of nullable pairs", () => {
   const mod = module([], [ref, { kind: "ref_null", typeIdx: 3 }]);
   mod.types.push({ kind: "array", element: i32, mutable: true });
-  mod.globals.push({ name: "integer", type: { kind: "eqref" }, mutable: false, init: [n(7), { op: "ref.i31" }] });
-  const checked: Instr = { op: "ref.as_non_null" };
+  mod.globals.push({ name: "integer", type: { kind: "eqref" }, mutable: false, init: [n(7), { op: "integer.box" }] });
+  const checked: NeutralInstr = { op: "object.non_null" };
   mod.functions[0]!.body = [...branchValue(), set(1), get(1), checked, global(0), equal];
   const folded = carryLocalReferenceFacts(mod);
   expect(comparisons(folded, 0)).toBe(0);
@@ -1182,14 +1182,14 @@ it("retains the concrete proof through a broad cast and respects equivalent recu
     });
   }
   mod.functions[0]!.body = [
-    { op: "ref.null", typeIdx: 3 },
-    { op: "struct.new", typeIdx: 3 },
-    { op: "ref.cast", typeIdx: -19 },
+    { op: "object.null", type: 3 },
+    { op: "record.new", type: 3 },
+    { op: "object.as", type: -19 },
     set(1),
     get(1),
-    { op: "ref.test", typeIdx: 3 },
+    { op: "object.is", type: 3 },
     get(1),
-    { op: "ref.test", typeIdx: 4 },
+    { op: "object.is", type: 4 },
     { op: "i32.add" },
   ];
   const after = carryLocalReferenceFacts(mod);
@@ -1201,7 +1201,7 @@ it("retains the concrete proof through a broad cast and respects equivalent recu
 it("uses different concrete storage shapes but never infers a negative from a truncated ancestry walk", () => {
   const unrelated = module([], [ref]);
   unrelated.types.push({ kind: "struct", fields: [{ name: "value", type: { kind: "i64" }, mutable: true }] });
-  unrelated.functions[0]!.body = [...record, tee(1), { op: "ref.test", typeIdx: 3 }];
+  unrelated.functions[0]!.body = [...record, tee(1), { op: "object.is", type: 3 }];
   const folded = carryLocalReferenceFacts(unrelated);
   expect(count(folded)).toBe(0);
   expect(runner(folded)(0)).toBe(0);
@@ -1219,7 +1219,7 @@ it("uses different concrete storage shapes but never infers a negative from a tr
         fields: [first, { name: "extra", type: i32, mutable: true }],
       }) - 1;
   }
-  deep.functions[0]!.body = [n(1), n(2), { op: "struct.new", typeIdx: parent }, tee(1), objectTest];
+  deep.functions[0]!.body = [n(1), n(2), { op: "record.new", type: parent }, tee(1), objectTest];
   const retained = carryLocalReferenceFacts(deep);
   expect(count(retained)).toBe(1);
   expect(runner(retained)(0)).toBe(1);
@@ -1229,7 +1229,7 @@ it("retains an earlier operand across a later struct.get, trapping cast and nest
   const mod = cells(true, any, [ref, owner]);
   const identity = add(mod, "identity", [ref], [ref], [get(0)]);
   const use = add(mod, "consume", [ref, ref], [i32], [get(0), isNull, get(1), isNull, { op: "i32.add" }]);
-  const checked: Instr = { op: "ref.cast", typeIdx: 0 };
+  const checked: NeutralInstr = { op: "object.as", type: 0 };
   mod.functions[0]!.body = [
     ...record,
     set(1),
@@ -1320,7 +1320,7 @@ it("shares a private context variant across proven direct and tail calls while k
   expect(specialized.functions[2]!.exported).toBe(false);
   expect(countIn(specialized, use)).toBe(1);
   expect(countIn(specialized, 2)).toBe(0);
-  const sites: Instr[] = [];
+  const sites: NeutralInstr[] = [];
   walkInstructionDag(specialized.functions[0]!.body, (op) => {
     if (op.op === "call" || op.op === "return_call") sites.push(op);
   });
@@ -1348,7 +1348,7 @@ it("keeps calls from a context variant on the generic recursive and tail-call AB
   const after = carryLocalReferenceFacts(mod, true);
   expect(after.functions.length).toBeGreaterThan(2);
   for (const fn of after.functions.slice(2)) {
-    const calls: Instr[] = [];
+    const calls: NeutralInstr[] = [];
     walkInstructionDag(fn.body, (op) => {
       if (op.op === "return_call") calls.push(op);
     });
@@ -1362,10 +1362,10 @@ it("merges different proof contexts by their exact emitted body, including disti
   const use = add(mod, "consume", [ref], [i32], [get(0), isNull]);
   mod.globals.push(
     { name: "first", type: ref, mutable: false, init: [...record] },
-    { name: "second", type: ref, mutable: false, init: [n(10), { op: "struct.new", typeIdx: 0 }] },
+    { name: "second", type: ref, mutable: false, init: [n(10), { op: "record.new", type: 0 }] },
   );
   mod.functions[0]!.body = [
-    ...[global(0), global(1), nil].flatMap((arg, index): Instr[] => [
+    ...[global(0), global(1), nil].flatMap((arg, index): NeutralInstr[] => [
       get(0),
       n(index + 1),
       { op: "i32.eq" },
@@ -1400,7 +1400,7 @@ it("retains a same-offset reference across direct or transitive writes to a disj
         { name: "extra", type: i32, mutable: true },
       ],
     });
-    const store: Instr[] = [get(0), nil, { op: "struct.set", typeIdx: 4, fieldIdx: 0 }];
+    const store: NeutralInstr[] = [get(0), nil, { op: "record.set", type: 4, field: 0 }];
     const leaf = add(mod, "writeOther", [other], [], store);
     const bridge = add(mod, "writeThrough", [other], [], [get(0), tail(leaf)]);
     mod.functions[0]!.body = [
@@ -1411,7 +1411,7 @@ it("retains a same-offset reference across direct or transitive writes to a disj
       set(2),
       nil,
       n(5),
-      { op: "struct.new", typeIdx: 4 },
+      { op: "record.new", type: 4 },
       set(3),
       ...(transitive ? [get(3), call(bridge)] : [get(3), ...store.slice(1)]),
       get(1),
@@ -1434,7 +1434,7 @@ it("excludes proven scalar writes before applying the transitive write cap", () 
     "writeScalars",
     [other],
     [],
-    fields.flatMap((_, index): Instr[] => [get(0), n(index), { op: "struct.set", typeIdx: 4, fieldIdx: index }]),
+    fields.flatMap((_, index): NeutralInstr[] => [get(0), n(index), { op: "record.set", type: 4, field: index }]),
   );
   const bridge = add(mod, "writeThrough", [other], [], [get(0), tail(leaf)]);
   mod.functions[0]!.body = [
@@ -1444,7 +1444,7 @@ it("excludes proven scalar writes before applying the transitive write cap", () 
     load,
     set(2),
     ...fields.map(() => n(0)),
-    { op: "struct.new", typeIdx: 4 },
+    { op: "record.new", type: 4 },
     call(bridge),
     get(1),
     load,
@@ -1472,13 +1472,13 @@ it("stores through the evaluated receiver and reuses an exactly typed RHS tee th
     get(0),
     n(2),
     { op: "i32.add" },
-    { op: "ref.i31" },
+    { op: "integer.box" },
     tee(4),
     clear,
     get(2),
     load,
-    { op: "ref.cast", typeIdx: -20 },
-    { op: "i31.get_s" },
+    { op: "object.as", type: -20 },
+    { op: "integer.unbox" },
     get(1),
     load,
     isNull,
@@ -1497,7 +1497,7 @@ it("stores through the evaluated receiver and reuses an exactly typed RHS tee th
 it("remembers a computed RHS after a nested call writes the same cell and its result local changes", () => {
   const eq: ValType = { kind: "eqref" };
   const mod = cells(true, eq, [owner, eq]);
-  const compute = add(mod, "compute", [owner, i32], [eq], [get(0), nil, clear, get(1), { op: "ref.i31" }]);
+  const compute = add(mod, "compute", [owner, i32], [eq], [get(0), nil, clear, get(1), { op: "integer.box" }]);
   mod.functions[0]!.body = [
     nil,
     box,
@@ -1512,7 +1512,7 @@ it("remembers a computed RHS after a nested call writes the same cell and its re
     set(2),
     get(1),
     load,
-    { op: "ref.test", typeIdx: -20 },
+    { op: "object.is", type: -20 },
   ];
   const after = carryLocalReferenceFacts(mod);
   expect(count(after)).toBe(0);
@@ -1527,8 +1527,8 @@ it("caches the first actual read of an unsaved stored result only on dominated p
   for (const conditional of [false, true]) {
     const eq: ValType = { kind: "eqref" };
     const mod = cells(true, eq, [owner]);
-    const produce = add(mod, "produce", [i32], [eq], [get(0), n(1), { op: "i32.add" }, { op: "ref.i31" }]);
-    const read: Instr[] = [get(1), load, { op: "ref.cast", typeIdx: -20 }, { op: "i31.get_s" }];
+    const produce = add(mod, "produce", [i32], [eq], [get(0), n(1), { op: "i32.add" }, { op: "integer.box" }]);
+    const read: NeutralInstr[] = [get(1), load, { op: "object.as", type: -20 }, { op: "integer.unbox" }];
     mod.functions[0]!.body = [
       nil,
       box,
@@ -1536,7 +1536,9 @@ it("caches the first actual read of an unsaved stored result only on dominated p
       get(0),
       call(produce),
       clear,
-      ...(conditional ? [get(0), { op: "if", blockType: empty, then: [get(1), load, { op: "drop" }] } as Instr] : []),
+      ...(conditional
+        ? [get(0), { op: "if", blockType: empty, then: [get(1), load, { op: "drop" }] } as NeutralInstr]
+        : []),
       ...read,
       ...read,
       ...read,

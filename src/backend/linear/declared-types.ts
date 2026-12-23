@@ -20,6 +20,8 @@ type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 
 /** Whether a declared type says that its values are never null. */
 export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || type.kind === "ref_extern";
+/** The type of a variable: it starts as null whatever its declaration says. */
+export const withNull = (type: ValType): ValType => (type.kind === "ref" ? { ...type, kind: "ref_null" } : type);
 export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
 export type Primitive = Extract<RecordRole, "number" | "boolean">;
 

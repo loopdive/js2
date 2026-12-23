@@ -5,30 +5,31 @@
 // frame per round once the profile inlined one into the other.
 import { describe, expect, it } from "vitest";
 import { replaceTailFrames } from "../src/backend/wasmgc/program/tail-frames.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType, type WasmModule } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule, type NeutralModule } from "./helpers/neutral-programs.js";
 
 const i32: ValType = { kind: "i32" };
-const n: Instr = { op: "local.get", index: 0 };
-const less: Instr[] = [n, { op: "i32.const", value: 1 }, { op: "i32.sub" }];
+const n: NeutralInstr = { op: "local.get", index: 0 };
+const less: NeutralInstr[] = [n, { op: "i32.const", value: 1 }, { op: "i32.sub" }];
 const DEPTH = 1_000_000;
 
 /** `run(n)` counts down to 0 by calling itself out of `region`, which stands before its proper return. */
-function countdown(region: Instr): WasmModule {
-  const module = createEmptyModule();
+function countdown(region: NeutralInstr): NeutralModule {
+  const module = neutralModule();
   module.types.push({ kind: "func", params: [i32], results: [i32] });
-  const body: Instr[] = [region, { op: "return", properTail: true }];
+  const body: NeutralInstr[] = [region, { op: "return", properTail: true }];
   module.functions.push({ name: "run", typeIdx: 0, locals: [], body, exported: true });
   module.exports.push({ name: "run", desc: { kind: "func", index: 0 } });
   return replaceTailFrames(module);
 }
-const run = async (module: WasmModule, argument: number): Promise<unknown> => {
-  const { instance } = await WebAssembly.instantiate(emitBinary(module) as BufferSource);
+const run = async (module: NeutralModule, argument: number): Promise<unknown> => {
+  const { instance } = await WebAssembly.instantiate(emitGc(module) as BufferSource);
   return (instance.exports.run as (n: number) => number)(argument);
 };
 const result = { kind: "val", type: i32 } as const;
-const recurse = (depth: number): Instr[] => [...less, { op: "call", funcIdx: 0 }, { op: "br", depth }];
-const ifZero = (exit: number): Instr => ({
+const recurse = (depth: number): NeutralInstr[] => [...less, { op: "call", funcIdx: 0 }, { op: "br", depth }];
+const ifZero = (exit: number): NeutralInstr => ({
   op: "if",
   blockType: { kind: "empty" },
   then: [
@@ -39,7 +40,7 @@ const ifZero = (exit: number): Instr => ({
 });
 
 describe("#7682 a branch out of an inlined body before a proper return", () => {
-  it.each<[string, Instr]>([
+  it.each<[string, NeutralInstr]>([
     [
       "from the region itself",
       { op: "block", blockType: result, body: [n, { op: "i32.eqz" }, ifZero(1), ...recurse(0)] },

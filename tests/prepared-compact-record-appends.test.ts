@@ -4,15 +4,16 @@ import { expect, it } from "vitest";
 import { specializeCompactRecordAppends } from "../src/backend/wasmgc/program/compact-record-appends.js";
 import { LOOKUP_ONLY_ORDINAL } from "../src/backend/wasmgc/program/compact-record-shapes.js";
 import type { RecordLayout } from "../src/backend/wasmgc/program/compact-record-storage.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { localGet as get, localSet as set, i32Const as n } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
 const d: RecordLayout = {
   record: 1,
   shape: 2,
@@ -35,7 +36,7 @@ const d: RecordLayout = {
 };
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push(
     { kind: "func", params: [anyref, anyref, anyref, anyref], results: [i32] },
     { kind: "func", params: [], results: [anyref] },
@@ -45,9 +46,9 @@ function fixture() {
       name,
       type: anyref,
       mutable: false,
-      init: [{ op: "struct.new", typeIdx: d.hashedString }],
+      init: [{ op: "record.new", type: d.hashedString }],
     });
-  const put = (key: number, receiver: number = 0): Instr[] => [
+  const put = (key: number, receiver: number = 0): NeutralInstr[] => [
     get(0),
     global(key),
     get(1),
@@ -86,7 +87,7 @@ it("shares an ordinal helper and uses a lookup-only shape cache", () => {
     if (fast?.op !== "block") throw new Error("Missing guarded Append");
     expect(fast.body).toContainEqual(n(3 + i));
     expect(fast.body).toContainEqual(call(3));
-    expect(fast.body.filter((op) => op.op === "struct.set").map((op) => [op.typeIdx, op.fieldIdx])).toEqual([
+    expect(fast.body.filter((op) => op.op === "record.set").map((op) => [op.type, op.field])).toEqual([
       [d.record, d.offset + 1 + 3 + i],
       [d.record, d.offset],
       [d.object, OBJECT_FIELD.count],

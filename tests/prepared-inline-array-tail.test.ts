@@ -3,11 +3,13 @@ import { expect, it } from "vitest";
 import { inlineArrayTail } from "../src/backend/wasmgc/program/inline-array-tail.js";
 import { helperLayout } from "../src/backend/wasmgc/program/receiver-helper-lookup.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { emitBinary } from "../src/emit/binary.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const any = { kind: "anyref" } as const;
 const eq = { kind: "eqref" } as const;
@@ -15,16 +17,16 @@ const i32 = { kind: "i32" } as const;
 const nullable = (typeIdx: number) => ({ kind: "ref_null", typeIdx }) as const;
 const ref = (typeIdx: number) => ({ kind: "ref", typeIdx }) as const;
 const field = (type: ValType) => ({ name: "test", type, mutable: false });
-const n = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const g = (index: number): Instr => ({ op: "global.get", index });
-const make = (typeIdx: number): Instr => ({ op: "struct.new", typeIdx });
-const nil: Instr = { op: "ref.null.eq" };
-const opI31: Instr = { op: "ref.i31" };
-const carrier = (value: number): Instr[] => [n(value), opI31];
-const is = (mode: number): Instr[] => [get(0), n(mode), { op: "i32.eq" }];
-const branch = (type: ValType, then: Instr[], otherwise: Instr[]): Instr => ({
+const n = (value: number): PlainInstr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const g = (index: number): PlainInstr => ({ op: "global.get", index });
+const make = (typeIdx: number): NeutralInstr => ({ op: "record.new", type: typeIdx });
+const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+const opI31: NeutralInstr = { op: "integer.box" };
+const carrier = (value: number): NeutralInstr[] => [n(value), opI31];
+const is = (mode: number): NeutralInstr[] => [get(0), n(mode), { op: "i32.eq" }];
+const branch = (type: ValType, then: NeutralInstr[], otherwise: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: { kind: "val", type },
   then,
@@ -41,7 +43,7 @@ it.each([false, true])(
       0, 1, 2, 3, 4, 5, 6, 7,
     ] as const;
     const [finds, aliasItem] = [8, 9] as const;
-    const mod = createEmptyModule();
+    const mod = neutralModule();
     const base = [field(any), field(nullable(map)), field(i32), field(i32), field(i32), field(i32)];
     mod.types.push(
       { kind: "struct", fields: Array.from({ length: 5 }, () => field(i32)) },
@@ -71,7 +73,7 @@ it.each([false, true])(
       mutable: false,
       init: [
         ...Array.from({ length: 16 }, (_, i) => g(i === 15 ? lastSmallKey : itemKey)),
-        { op: "array.new_fixed", typeIdx: indices, length: 16 },
+        { op: "sequence.new_fixed", type: indices, length: 16 },
       ],
     });
     mod.globals.push({ name: "finds", type: i32, mutable: true, init: [n(0)] });
@@ -81,8 +83,8 @@ it.each([false, true])(
       mutable: false,
       init: [n(2), n(0), n(0), n(0), n(1), make(keyType)],
     });
-    const inc = (index: number): Instr[] => [g(index), n(1), { op: "i32.add" }, { op: "global.set", index }];
-    const descriptor = (key: number, value: Instr[], bits: Instr[]): Instr[] => [
+    const inc = (index: number): NeutralInstr[] => [g(index), n(1), { op: "i32.add" }, { op: "global.set", index }];
+    const descriptor = (key: number, value: NeutralInstr[], bits: NeutralInstr[]): NeutralInstr[] => [
       g(key),
       ...value,
       ...bits,
@@ -91,9 +93,9 @@ it.each([false, true])(
       nil,
       make(entry),
     ];
-    const table = (elements: number): Instr => ({ op: "array.new_fixed", typeIdx: map, length: elements });
-    const noEntry: Instr = { op: "ref.null", typeIdx: entry };
-    const noMap: Instr = { op: "ref.null", typeIdx: map };
+    const table = (elements: number): NeutralInstr => ({ op: "sequence.new_fixed", type: map, length: elements });
+    const noEntry: NeutralInstr = { op: "object.null", type: entry };
+    const noMap: NeutralInstr = { op: "object.null", type: map };
     const slots = {
       state,
       object,
@@ -102,12 +104,18 @@ it.each([false, true])(
       hashedString: keyType,
       findOwn: 2,
     } as NativeReceiverSlots;
-    const fn = (name: string, typeIdx: number, body: Instr[]) => ({ name, typeIdx, body, locals: [], exported: false });
-    const arrayEntry = (index: number): Instr[] => [
+    const fn = (name: string, typeIdx: number, body: NeutralInstr[]) => ({
+      name,
+      typeIdx,
+      body,
+      locals: [],
+      exported: false,
+    });
+    const arrayEntry = (index: number): NeutralInstr[] => [
       get(0),
-      { op: "struct.get", typeIdx: object, fieldIdx: 1 },
+      { op: "record.get", type: object, field: 1 },
       n(index),
-      { op: "array.get", typeIdx: map },
+      { op: "sequence.get", type: map },
     ];
     mod.functions.push(
       fn("fallback", fallbackType, [...inc(fallbackCount), ...carrier(99)]),
@@ -116,8 +124,8 @@ it.each([false, true])(
         ...fn("findOwn", 10, [
           ...inc(finds),
           get(1),
-          { op: "ref.cast", typeIdx: keyType },
-          { op: "struct.get", typeIdx: keyType, fieldIdx: 0 },
+          { op: "object.as", type: keyType },
+          { op: "record.get", type: keyType, field: 0 },
           n(2),
           { op: "i32.eq" },
           branch(
@@ -125,7 +133,7 @@ it.each([false, true])(
             [
               ...arrayEntry(1),
               { op: "local.tee", index: 2 },
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               branch(nullable(entry), arrayEntry(2), [get(2)]),
             ],
             arrayEntry(0),
@@ -167,7 +175,7 @@ it.each([false, true])(
     );
     let receiverTests = 0;
     walkInstructionDag(tail, (op) => {
-      if (op.op === "ref.test" && op.typeIdx === receiver) receiverTests++;
+      if (op.op === "object.is" && op.type === receiver) receiverTests++;
     });
     expect(receiverTests).toBe(projected ? 0 : 1);
     const ownerTable = 12,
@@ -175,19 +183,19 @@ it.each([false, true])(
       savedReceiver = 14,
       answer = 15;
     const sentinel = descriptor(stackKey, [nil], [n(flags.tombstone)]);
-    const attempt = (): Instr[] => [
+    const attempt = (): NeutralInstr[] => [
       get(savedReceiver),
       get(0),
       { op: "call", funcIdx: 1 },
       ...is(13),
       branch(nullable(map), [noMap], [...is(23), branch(nullable(map), [g(missingView)], [get(savedView)])]),
       ...tail,
-      { op: "ref.cast", typeIdx: -20 },
-      { op: "i31.get_s" },
+      { op: "object.as", type: -20 },
+      { op: "integer.unbox" },
       set(answer),
     ];
     // Each test constructs the current descriptor table and its bound view.
-    const length: Instr[] = [
+    const length: NeutralInstr[] = [
       ...is(7),
       branch(i32, [n(16)], [...is(8), branch(i32, [n(17)], [...is(9), branch(i32, [n(0)], [n(1)])])]),
       opI31,
@@ -202,7 +210,7 @@ it.each([false, true])(
       [...is(21), branch(any, [nil], carrier(7))],
       [...is(19), branch(i32, [n(flags.accessor)], [...is(20), branch(i32, [n(flags.tombstone)], [n(0)])])],
     );
-    const arr: Instr[] = [
+    const arr: NeutralInstr[] = [
       nil,
       ...descriptor(lengthKey, [...is(10), branch(any, [n(4), make(tagged)], length)], [n(0)]),
       ...is(5),
@@ -235,7 +243,7 @@ it.each([false, true])(
     const runIndex = mod.functions.length;
     mod.functions.push({
       ...fn("run", runType, [
-        ...[methodCount, fallbackCount, finds].flatMap((counter): Instr[] => [
+        ...[methodCount, fallbackCount, finds].flatMap((counter): NeutralInstr[] => [
           n(0),
           { op: "global.set", index: counter },
         ]),
@@ -273,11 +281,11 @@ it.each([false, true])(
             get(ownerTable),
             n(0),
             noEntry,
-            { op: "array.set", typeIdx: map },
+            { op: "sequence.set", type: map },
             get(savedView),
             n(ownSlot),
             ...sentinel,
-            { op: "array.set", typeIdx: map },
+            { op: "sequence.set", type: map },
           ],
         },
         get(0),
@@ -290,11 +298,11 @@ it.each([false, true])(
         { op: "if", blockType: { kind: "empty" }, then: attempt() },
         get(answer),
         get(at.proof),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         branch(
           i32,
           [n(0)],
-          [get(at.proof), get(savedReceiver), { op: "ref.eq" }, branch(i32, [n(100_000)], [n(900_000)])],
+          [get(at.proof), get(savedReceiver), { op: "object.same" }, branch(i32, [n(100_000)], [n(900_000)])],
         ),
         { op: "i32.add" },
         g(methodCount),
@@ -331,7 +339,7 @@ it.each([false, true])(
       ].map((type, i) => ({ name: "local" + i, type })),
     });
     mod.exports.push({ name: "run", desc: { kind: "func", index: runIndex } });
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod) as BufferSource));
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod) as BufferSource));
     const run = instance.exports.run as (mode: number) => number;
     for (let mode = 0; mode <= 13; mode++) {
       const expected = mode === 0 || mode === 7 ? 101005 : mode === 5 ? 11199 : 1199;

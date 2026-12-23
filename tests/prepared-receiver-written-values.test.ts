@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { expect, it } from "vitest";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule } from "../src/ir/types.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
 import { passReceiverWrittenValues } from "../src/backend/wasmgc/program/receiver-written-values.js";
 import {
@@ -13,8 +10,11 @@ import {
   i32Const as n,
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
-import type { Instr, ValType } from "../src/wasm/model/instructions.js";
+import type { ValType } from "../src/wasm/model/instructions.js";
 import type { PhysicalModuleStorage } from "../src/wasm/physical/module-reservations.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const result = { kind: "val", type: anyref } as const;
@@ -39,16 +39,16 @@ const group = 0,
   bridge = 3,
   entry = 4,
   caller = 5;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
-function boundRead(receiver: number, view: number, scratch: number, key: number, slot = 0): Instr[] {
+function boundRead(receiver: number, view: number, scratch: number, key: number, slot = 0): NeutralInstr[] {
   return [
     get(view),
     n(slot),
-    { op: "array.get", typeIdx: slots.propMap },
-    { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "sequence.get", type: slots.propMap },
+    { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
     { op: "local.tee", index: scratch },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: result,
@@ -59,25 +59,25 @@ function boundRead(receiver: number, view: number, scratch: number, key: number,
 }
 
 function fixture() {
-  const miss: Instr[] = [get(3)];
-  const recover: Instr = {
+  const miss: NeutralInstr[] = [get(3)];
+  const recover: NeutralInstr = {
     op: "if",
     blockType: result,
     then: miss,
     else: [get(3)],
   };
-  const tagMiss: Instr = { op: "br_if", depth: 0 };
-  const checked: Instr = {
+  const tagMiss: NeutralInstr = { op: "br_if", depth: 0 };
+  const checked: NeutralInstr = {
     op: "block",
     blockType: { kind: "empty" },
     body: [
       get(1),
-      { op: "ref.test", typeIdx: 5 },
+      { op: "object.is", type: 5 },
       { op: "i32.eqz" },
       tagMiss,
       get(1),
-      { op: "ref.cast", typeIdx: 5 },
-      { op: "struct.get", typeIdx: 5, fieldIdx: 0 },
+      { op: "object.as", type: 5 },
+      { op: "record.get", type: 5, field: 0 },
       n(1),
       { op: "i32.ne" },
       tagMiss,
@@ -87,7 +87,7 @@ function fixture() {
       { op: "return" },
     ],
   };
-  const bodies: Instr[][] = [
+  const bodies: NeutralInstr[][] = [
     [],
     [],
     [],
@@ -100,7 +100,7 @@ function fixture() {
       call(group),
       set(3),
       get(3),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       recover,
       set(4),
       get(0),
@@ -155,9 +155,9 @@ it("forwards the written value only with both the write and the method-cache pro
   expect(mod.functions[caller]!.body.slice(-8)).toEqual([
     get(2),
     get(3),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     get(6),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.or" },
     { op: "i32.eqz" },
     call(specialized),
@@ -169,7 +169,11 @@ it("forwards the written value only with both the write and the method-cache pro
     then: [get(2)],
     else: boundRead(0, 1, 4, 1),
   });
-  expect(mod.functions[entry]!.body.slice(-3)).toEqual([{ op: "ref.null.eq" }, n(0), call(added)]);
+  expect(mod.functions[entry]!.body.slice(-3)).toEqual([
+    { op: "object.null", type: COMPARABLE_OBJECT },
+    n(0),
+    call(added),
+  ]);
 });
 
 it("keeps the original call when an effect, reassignment, or different receiver invalidates the proof", () => {
@@ -186,16 +190,16 @@ it("keeps the original call when an effect, reassignment, or different receiver 
 });
 
 function readPairFixture(nestedEffect: boolean) {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const ref = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
   const i32 = { kind: "i32" } as const;
   const empty = { kind: "empty" } as const;
-  const nil: Instr = { op: "ref.null.eq" };
-  const boxed = (v: number): Instr[] => [n(v), { op: "ref.i31" }];
-  const unbox: Instr[] = [{ op: "ref.cast", typeIdx: I31_HEAP_TYPE }, { op: "i31.get_s" }];
-  const readGlobal = (index: number): Instr => ({ op: "global.get", index });
-  const tag = (v: number): Instr[] => [n(v), { op: "struct.new", typeIdx: 5 }];
-  const branch = (type: ValType, then: Instr[], alternate: Instr[]): Instr => ({
+  const nil: NeutralInstr = { op: "object.null", type: COMPARABLE_OBJECT };
+  const boxed = (v: number): NeutralInstr[] => [n(v), { op: "integer.box" }];
+  const unbox: NeutralInstr[] = [{ op: "object.as", type: SMALL_INTEGER }, { op: "integer.unbox" }];
+  const readGlobal = (index: number): PlainInstr => ({ op: "global.get", index });
+  const tag = (v: number): NeutralInstr[] => [n(v), { op: "record.new", type: 5 }];
+  const branch = (type: ValType, then: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr => ({
     op: "if",
     blockType: { kind: "val", type },
     then,
@@ -243,41 +247,41 @@ function readPairFixture(nestedEffect: boolean) {
   for (let i = 0; i < 4; i++) mod.globals.push({ name: "key" + i, type: ref(5), mutable: false, init: tag(i) });
   mod.globals.push(
     { name: "log", type: i32, mutable: true, init: [n(0)] },
-    { name: "active", type: ref(slots.propMap), mutable: true, init: [{ op: "ref.null", typeIdx: slots.propMap }] },
+    { name: "active", type: ref(slots.propMap), mutable: true, init: [{ op: "object.null", type: slots.propMap }] },
   );
-  const saveGlobal = (index: number): Instr => ({ op: "global.set", index });
-  const mutate = (slot: number, value: number): Instr[] => [
+  const saveGlobal = (index: number): PlainInstr => ({ op: "global.set", index });
+  const mutate = (slot: number, value: number): NeutralInstr[] => [
     readGlobal(active),
     n(slot),
-    { op: "array.get", typeIdx: slots.propMap },
+    { op: "sequence.get", type: slots.propMap },
     ...boxed(value),
-    { op: "struct.set", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "record.set", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
   ];
-  const makeFn = (name: string, typeIdx: number, body: Instr[], localTypes: ValType[] = []) => ({
+  const makeFn = (name: string, typeIdx: number, body: NeutralInstr[], localTypes: ValType[] = []) => ({
     name,
     typeIdx,
     body,
     exported: false,
     locals: localTypes.map((type, i) => ({ name: "tmp" + i, type })),
   });
-  const modeIs = (local: number, value: number): Instr[] => [get(local), n(value), { op: "i32.eq" }];
-  const invoke = (at: number, id: number, replace: number): Instr[] => [
+  const modeIs = (local: number, value: number): NeutralInstr[] => [get(local), n(value), { op: "i32.eq" }];
+  const invoke = (at: number, id: number, replace: number): NeutralInstr[] => [
     {
       op: "block",
       blockType: empty,
       body: [
         get(1),
-        { op: "ref.test", typeIdx: 5 },
+        { op: "object.is", type: 5 },
         { op: "i32.eqz" },
         { op: "br_if", depth: 0 },
         get(1),
-        { op: "ref.cast", typeIdx: 5 },
-        { op: "struct.get", typeIdx: 5, fieldIdx: 0 },
+        { op: "object.as", type: 5 },
+        { op: "record.get", type: 5, field: 0 },
         n(id),
         { op: "i32.ne" },
         { op: "br_if", depth: 0 },
         get(1),
-        { op: "ref.cast", typeIdx: 5 },
+        { op: "object.as", type: 5 },
         get(0),
         get(2),
         call(at),
@@ -288,8 +292,8 @@ function readPairFixture(nestedEffect: boolean) {
     get(1),
     call(replace),
   ];
-  const prefix: Instr[] = [...boundRead(1, 2, 3, 0), set(4), ...boundRead(1, 2, 3, 1, 1), set(5)];
-  const send = (slot: number, target: number, intervene = false): Instr[] => [
+  const prefix: NeutralInstr[] = [...boundRead(1, 2, 3, 0), set(4), ...boundRead(1, 2, 3, 1, 1), set(5)];
+  const send = (slot: number, target: number, intervene = false): NeutralInstr[] => [
     get(1),
     ...boundRead(1, 2, 3, slot, slot),
     ...(intervene ? [call(effect)] : []),
@@ -338,22 +342,22 @@ function readPairFixture(nestedEffect: boolean) {
         get(5),
         ...unbox,
         { op: "i32.add" },
-        { op: "ref.i31" },
+        { op: "integer.box" },
       ],
       [anyref, anyref, anyref, i32],
     ),
     makeFn("innerBridge", bridgeType, invoke(inner, 2, dispatcher)),
     makeFn("outer", entryType, [...prefix, ...send(2, bridge, nestedEffect)], [anyref, anyref, anyref]),
-    makeFn("truth", checkType, [get(0), { op: "ref.is_null" }, { op: "i32.eqz" }]),
-    makeFn("box", boxType, [get(0), { op: "ref.i31" }]),
+    makeFn("truth", checkType, [get(0), { op: "object.is_null" }, { op: "i32.eqz" }]),
+    makeFn("box", boxType, [get(0), { op: "integer.box" }]),
     makeFn("effect", effectType, mutate(0, 60)),
   );
-  function cell(slot: number, value: Instr[]) {
+  function cell(slot: number, value: NeutralInstr[]) {
     return [
       nil,
       ...modeIs(0, slot + 1),
       branch(anyref, [nil], value),
-      { op: "struct.new", typeIdx: slots.propEntry } as const,
+      { op: "record.new", type: slots.propEntry } as const,
     ];
   }
   const probe =
@@ -366,7 +370,7 @@ function readPairFixture(nestedEffect: boolean) {
           ...cell(1, boxed(20)),
           ...cell(2, tag(1)),
           ...cell(3, tag(2)),
-          { op: "array.new_fixed", typeIdx: slots.propMap, length: 4 },
+          { op: "sequence.new_fixed", type: slots.propMap, length: 4 },
           tee(2),
           saveGlobal(active),
           get(1),
@@ -416,7 +420,7 @@ it.each([false, true])(
       funcIdx: nestedEffect ? bridge : expect.any(Number),
     });
     if (!nestedEffect) expect(candidate.mod.functions[candidate.outer]!.body.at(-1)).not.toEqual(call(bridge));
-    const builds = [reference, candidate].map(({ mod }) => new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+    const builds = [reference, candidate].map(({ mod }) => new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
     function run(binary: WebAssembly.Module, mode: number, direct: number) {
       const { exports } = new WebAssembly.Instance(binary);
       const value = (exports.probe as (mode: number, direct: number) => number)(mode, direct);

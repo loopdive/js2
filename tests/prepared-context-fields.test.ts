@@ -3,7 +3,6 @@
 import { expect, it } from "vitest";
 import { specializeContextFields } from "../src/backend/wasmgc/program/context-fields.js";
 import type { NativeReceiverSlots } from "../src/backend/wasmgc/program/receiver-layout-bodies.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import {
   localGet as get,
   localSet as set,
@@ -12,20 +11,23 @@ import {
 } from "../src/runtime/wasmgc/values/emit-idioms.js";
 import { PROP_ENTRY_FIELD } from "../src/runtime/wasmgc/values/object-layouts.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { COMPARABLE_OBJECT } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const empty = { kind: "empty" } as const;
-const branch = (type: typeof anyref | typeof i32, then: Instr[], alternate: Instr[]): Instr => ({
+const branch = (type: typeof anyref | typeof i32, then: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: { kind: "val", type },
   then,
   else: alternate,
 });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const nil = { op: "ref.is_null" } as const;
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const nil = { op: "object.is_null" } as const;
 const slots: NativeReceiverSlots = {
   object: 1,
   propMap: 2,
@@ -55,13 +57,13 @@ const resources = {
 };
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   mod.types.push({ kind: "func", params: [], results: [anyref] });
   const globals = Array.from({ length: 8 }, (_, i) => ({
     name: "key" + i,
     type: anyref,
     mutable: false,
-    init: [{ op: "struct.new" as const, typeIdx: slots.hashedString }],
+    init: [{ op: "record.new" as const, type: slots.hashedString }],
   }));
   mod.globals.push(
     ...globals.slice(0, 6),
@@ -69,7 +71,7 @@ function fixture() {
       name: "module",
       type: { kind: "ref", typeIdx: slots.propMap },
       mutable: false,
-      init: [global(0), n(1), { op: "array.new", typeIdx: slots.propMap }],
+      init: [global(0), n(1), { op: "sequence.new", type: slots.propMap }],
     },
     ...globals.slice(7),
   );
@@ -81,13 +83,13 @@ function fixture() {
       locals: Array.from({ length: 12 }, (_, j) => ({ name: "v" + j, type: anyref })),
       body: [],
     });
-  const compare: Instr[] = [
+  const compare: NeutralInstr[] = [
     global(1),
     set(3),
     global(6),
     n(0),
-    { op: "array.get", typeIdx: slots.propMap },
-    { op: "struct.get", typeIdx: slots.propEntry, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "sequence.get", type: slots.propMap },
+    { op: "record.get", type: slots.propEntry, field: PROP_ENTRY_FIELD.value },
     tee(4),
     nil,
     branch(anyref, [get(3), global(2), n(1), n(0), call(6)], [get(4)]),
@@ -96,8 +98,8 @@ function fixture() {
     get(5),
     call(2),
   ];
-  const callback: Instr[] = [call(9), { op: "drop" }];
-  const store: Instr[] = [
+  const callback: NeutralInstr[] = [call(9), { op: "drop" }];
+  const store: NeutralInstr[] = [
     global(5),
     set(8),
     get(0),
@@ -111,7 +113,7 @@ function fixture() {
       body: [get(10), get(8), get(9), get(10), global(5), cast(slots.hashedString), n(0), call(7), { op: "drop" }],
     },
   ];
-  const callbackTest: Instr[] = [
+  const callbackTest: NeutralInstr[] = [
     get(0),
     global(3),
     cast(slots.hashedString),
@@ -148,8 +150,8 @@ it("shares the property table and callback continuation while retaining all orig
     originalSet = 0;
   walkInstructionDag(mod.functions[8]!.body, (op) => {
     if (op.op === "if" && op.then === callback) liveCallbackArms++;
-    if (op.op === "struct.set" && op.typeIdx === slots.propEntry) descriptorStores++;
-    if (op.op === "array.len") tables++;
+    if (op.op === "record.set" && op.type === slots.propEntry) descriptorStores++;
+    if (op.op === "sequence.length") tables++;
     if (op.op === "call" && op.funcIdx === 1) originalRead++;
     if (op.op === "call" && op.funcIdx === resources.ownSetter) originalSet++;
   });
@@ -167,7 +169,7 @@ it("rejects aliases, out-of-bounds slots and nonliteral keys before moving reads
     if (change === "callback") callbackTest[6] = set(0);
     if (change === "destination") store[1] = set(0);
     if (change === "slot") mod.globals[6]!.init[1] = n(0);
-    if (change === "literal") mod.globals[4]!.init = [{ op: "ref.null.eq" }];
+    if (change === "literal") mod.globals[4]!.init = [{ op: "object.null", type: COMPARABLE_OBJECT }];
     const original = mod.functions[8]!.body;
     specializeContextFields(mod, [8], resources);
     expect(mod.functions[8]!.body).toBe(original);

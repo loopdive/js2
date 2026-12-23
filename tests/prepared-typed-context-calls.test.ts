@@ -13,20 +13,20 @@ import {
 import { preparedCallTargets, registerCallTargetProfile } from "../src/backend/wasmgc/program/call-target-profile.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
 import type { InvocationContextSlots } from "../src/wasm/model/module-records.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
-import { I31_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { COMPARABLE_OBJECT, SMALL_INTEGER } from "../src/wasm/model/neutral-instructions.js";
+import type { NeutralInstr, PlainInstr } from "../src/wasm/model/neutral-instructions.js";
+import { emitGc, neutralModule } from "./helpers/neutral-programs.js";
 
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const funcref = { kind: "funcref" } as const;
-const nil = { op: "ref.null.eq" } as const;
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
-const box = (value: number): Instr[] => [n(value), { op: "ref.i31" }];
-const cast = (typeIdx: number): Instr => ({ op: "ref.cast", typeIdx });
-const test = (typeIdx: number): Instr => ({ op: "ref.test", typeIdx });
-const branch = (then: Instr[], alternate: Instr[]): Instr => ({
+const nil = { op: "object.null", type: COMPARABLE_OBJECT } as const;
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
+const box = (value: number): NeutralInstr[] => [n(value), { op: "integer.box" }];
+const cast = (typeIdx: number): NeutralInstr => ({ op: "object.as", type: typeIdx });
+const test = (typeIdx: number): NeutralInstr => ({ op: "object.is", type: typeIdx });
+const branch = (then: NeutralInstr[], alternate: NeutralInstr[]): NeutralInstr => ({
   op: "if",
   blockType: { kind: "val", type: anyref },
   then,
@@ -36,7 +36,7 @@ const resources = { undefinedGlobal: 0, dispatchers: [{ handle: 0, arity: 1 }], 
 const invocationContext: InvocationContextSlots = { globals: [0, 0, 0], constructRecord: [], adapters: [] };
 
 function fixture() {
-  const mod = createEmptyModule();
+  const mod = neutralModule();
   const fields = [{ name: "code", type: funcref, mutable: false }];
   mod.types.push(
     { kind: "struct", fields, superTypeIdx: -1, final: false },
@@ -47,11 +47,11 @@ function fixture() {
     { kind: "func", params: [anyref, anyref, anyref, i32], results: [anyref] },
     { kind: "func", params: [], results: [anyref] },
   );
-  const carrier = (fn: number, typeIdx: number): Instr[] => [
-    { op: "ref.func", funcIdx: fn },
-    { op: "struct.new", typeIdx },
+  const carrier = (fn: number, typeIdx: number): NeutralInstr[] => [
+    { op: "function.value", function: fn },
+    { op: "record.new", type: typeIdx },
   ];
-  const arm = (allocation: number, alternate: Instr[]): Instr[] => [
+  const arm = (allocation: number, alternate: NeutralInstr[]): NeutralInstr[] => [
     get(6),
     test(allocation),
     get(7),
@@ -61,7 +61,7 @@ function fixture() {
       [
         n(1),
         set(5),
-        { op: "ref.null", typeIdx: 0 },
+        { op: "object.null", type: 0 },
         set(4),
         get(6),
         cast(0),
@@ -71,12 +71,12 @@ function fixture() {
         set(8),
         get(3),
         get(8),
-        { op: "call_ref", typeIdx: 3 },
+        { op: "function.call", type: 3 },
       ],
       alternate,
     ),
   ];
-  const kind = (value: number, yes: Instr[], no: Instr[]): Instr[] => [
+  const kind = (value: number, yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr[] => [
     get(0),
     n(value),
     { op: "i32.eq" },
@@ -107,7 +107,7 @@ function fixture() {
         {
           op: "if",
           blockType: { kind: "empty" },
-          then: [get(6), cast(0), { op: "struct.get", typeIdx: 0, fieldIdx: 0 }, set(7)],
+          then: [get(6), cast(0), { op: "record.get", type: 0, field: 0 }, set(7)],
         },
         ...arm(1, arm(0, box(-1))),
       ],
@@ -127,13 +127,13 @@ function fixture() {
       locals: [],
       body: [
         get(1),
-        cast(I31_HEAP_TYPE),
-        { op: "i31.get_s" },
+        cast(SMALL_INTEGER),
+        { op: "integer.unbox" },
         get(2),
-        cast(I31_HEAP_TYPE),
-        { op: "i31.get_s" },
+        cast(SMALL_INTEGER),
+        { op: "integer.unbox" },
         { op: "i32.sub" },
-        { op: "ref.i31" },
+        { op: "integer.box" },
       ],
     },
     { name: "wrongSignature", typeIdx: 6, exported: false, locals: [], body: [nil] },
@@ -150,8 +150,8 @@ function fixture() {
         n(4),
         { op: "i32.ne" },
         call(2),
-        cast(I31_HEAP_TYPE),
-        { op: "i31.get_s" },
+        cast(SMALL_INTEGER),
+        { op: "integer.unbox" },
       ],
     },
   );
@@ -174,7 +174,7 @@ it("calls matching closure code with the original receiver and argument", () => 
       { op: "i32.add" },
       { op: "global.set", index: 1 },
     );
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(mod))));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitGc(mod))));
     const probe = exports.probe as (kind: number) => number;
     expect([0, 1, 2, 3, 4].map(probe)).toEqual([-35, -35, -1, -1, -2]);
     expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 2 : 4);
@@ -236,13 +236,13 @@ function zeroFormalFixture() {
   const first = dispatch.body.at(-1),
     second = first?.op === "if" && first.else?.at(-1);
   if (!second || second.op !== "if") throw new Error("Missing dispatcher arm");
-  const intIf = (yes: Instr[], no: Instr[]): Instr => ({
+  const intIf = (yes: NeutralInstr[], no: NeutralInstr[]): NeutralInstr => ({
     op: "if",
     blockType: { kind: "val", type: i32 },
     then: yes,
     else: no,
   });
-  const slow: Instr[] = [
+  const slow: NeutralInstr[] = [
     get(5),
     n(0),
     { op: "i32.ge_s" },
@@ -250,8 +250,8 @@ function zeroFormalFixture() {
     set(5),
     n(1),
     get(2),
-    { op: "array.new_fixed", typeIdx: payload, length: 1 },
-    { op: "struct.new", typeIdx: vector },
+    { op: "sequence.new_fixed", type: payload, length: 1 },
+    { op: "record.new", type: vector },
     set(4),
     get(6),
     cast(0),
@@ -262,7 +262,7 @@ function zeroFormalFixture() {
     get(5),
     get(4),
     get(9),
-    { op: "call_ref", typeIdx: codeType },
+    { op: "function.call", type: codeType },
   ];
   dispatch.locals.push({ name: "zeroFormalCode", type: { kind: "ref_null", typeIdx: codeType } });
   second.else = [get(6), test(plain), get(7), test(codeType), { op: "i32.and" }, branch(slow, box(-1))];
@@ -277,14 +277,19 @@ function zeroFormalFixture() {
       body: [
         get(3),
         cast(vector),
-        { op: "struct.get", typeIdx: vector, fieldIdx: 1 },
+        { op: "record.get", type: vector, field: 1 },
         n(0),
-        { op: "array.get", typeIdx: payload },
+        { op: "sequence.get", type: payload },
       ],
     }) - 1;
   mod.declaredFuncRefs.push(unread, reads);
-  const sharedAllocation: Instr = { op: "struct.new", typeIdx: plain };
-  const closure = (target: number): Instr[] => [{ op: "ref.func", funcIdx: target }, n(0), nil, sharedAllocation];
+  const sharedAllocation: NeutralInstr = { op: "record.new", type: plain };
+  const closure = (target: number): NeutralInstr[] => [
+    { op: "function.value", function: target },
+    n(0),
+    nil,
+    sharedAllocation,
+  ];
   mod.functions[5]!.body = [
     ...box(42),
     get(0),
@@ -296,8 +301,8 @@ function zeroFormalFixture() {
     n(2),
     { op: "i32.ne" },
     call(2),
-    cast(I31_HEAP_TYPE),
-    { op: "i31.get_s" },
+    cast(SMALL_INTEGER),
+    { op: "integer.unbox" },
   ];
   return { mod, plain, slow };
 }
@@ -311,7 +316,7 @@ it("skips packaging only for zero-formal allocations whose code does not observe
     if (choose?.op !== "if") throw new Error("Missing allocation choice");
     for (const body of [choose.then, choose.else!]) {
       const site = body.at(-1);
-      if (site?.op === "struct.new") allocations.add(site.typeIdx);
+      if (site?.op === "record.new") allocations.add(site.type);
     }
     expect(allocations.size).toBe(optimized ? 2 : 1);
     expect(allocations.has(plain)).toBe(true);
@@ -321,7 +326,7 @@ it("skips packaging only for zero-formal allocations whose code does not observe
       { op: "i32.add" },
       { op: "global.set", index: 1 },
     );
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod)));
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod)));
     const probe = exports.probe as (kind: number) => number;
     expect([0, 1, 2].map(probe)).toEqual([42, 7, -2]);
     expect((exports.calls as WebAssembly.Global).value).toBe(optimized ? 1 : 2);
@@ -374,11 +379,11 @@ it("guards profiled direct calls by the live closure tag and keeps argument-obse
   if (caller?.op !== "if") throw new Error("Missing checked call arm");
   caller.then[3] = { op: "call", funcIdx: 0, callTargetProfile: { unitId: "caller", value: 42 } };
 
-  const allocate = (target: number, typeIdx: number, arity: number): Instr[] => [
-    { op: "ref.func", funcIdx: target },
+  const allocate = (target: number, typeIdx: number, arity: number): NeutralInstr[] => [
+    { op: "function.value", function: target },
     n(arity),
     nil,
-    { op: "struct.new", typeIdx, sourceClosure: { target } },
+    { op: "record.new", type: typeIdx, sourceClosure: { target } },
   ];
   mod.functions[5]!.body[5] = branch(allocate(7, plain, 0), [
     get(0),
@@ -401,7 +406,7 @@ it("guards profiled direct calls by the live closure tag and keeps argument-obse
     { op: "i32.add" },
     { op: "global.set", index: 1 },
   );
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(guarded)));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(guarded)));
   const probe = exports.probe as (kind: number) => number;
   expect([0, 1, 2, 3].map(probe)).toEqual([42, 7, -2, -35]);
   expect((exports.calls as WebAssembly.Global).value).toBe(1);
@@ -436,9 +441,9 @@ it("loads a shared private tag once and sends an unexpected tag to the common fa
   const caller = mod.functions[2]!.body.at(-1);
   if (caller?.op !== "if") throw new Error("Missing checked call arm");
   caller.then[3] = { op: "call", funcIdx: 0, callTargetProfile: { unitId: "caller", value: 42 } };
-  const allocate = (target: number): Instr[] => [
-    { op: "ref.func", funcIdx: target },
-    { op: "struct.new", typeIdx: 0, sourceClosure: { target } },
+  const allocate = (target: number): NeutralInstr[] => [
+    { op: "function.value", function: target },
+    { op: "record.new", type: 0, sourceClosure: { target } },
   ];
   mod.functions[5]!.body = [
     ...box(42),
@@ -451,8 +456,8 @@ it("loads a shared private tag once and sends an unexpected tag to the common fa
     n(4),
     { op: "i32.ne" },
     call(2),
-    cast(I31_HEAP_TYPE),
-    { op: "i31.get_s" },
+    cast(SMALL_INTEGER),
+    { op: "integer.unbox" },
   ];
   const entries = guardedEntrySites(linked, profile);
   for (const fn of mod.functions) walkInstructionDag(fn.body, entries.inspect);
@@ -470,13 +475,13 @@ it("loads a shared private tag once and sends an unexpected tag to the common fa
   let fallbacks = 0;
   let genericTyped = 0;
   walkInstructionDag(guarded.functions[2]!.body, (op) => {
-    if (op.op === "ref.test" && op.typeIdx === type) checks++;
-    if (op.op === "struct.get" && op.typeIdx === type && op.fieldIdx === 1) loads++;
+    if (op.op === "object.is" && op.type === type) checks++;
+    if (op.op === "record.get" && op.type === type && op.field === 1) loads++;
     if (op.op === "call" && op.funcIdx === 0) fallbacks++;
-    if (op.op === "call_ref") genericTyped++;
+    if (op.op === "function.call") genericTyped++;
   });
   expect([checks, loads, fallbacks, genericTyped]).toEqual([1, 1, 1, 1]);
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(guarded)));
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(guarded)));
   const probe = exports.probe as (kind: number) => number;
   expect([0, 1, 2, 4].map(probe)).toEqual([-35, 42, 7, -2]);
 });
