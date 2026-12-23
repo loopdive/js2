@@ -72,7 +72,8 @@ Quality criterion: the choice between slot, copy and cell is made in one functio
 - A closure made before the declaration it reads, and a hoisted function declaration that reads a `let` of its function:
   both need a cell with an uninitialized state made at the block's entry (#8477).
 - A number that becomes a string (`let k = 1; k = "a"`): refused with and without a closure.
-- A generator's or an async function's frame does not hold a cell on main; that stays a named refusal.
+- An async function whose frame would hold a cell stays a named refusal. A generator's frame holds one since main
+  0077f74c1a.
 - Refused with and without this change, so nothing here shows that they would be right: `??=`, `||=` and `&&=`,
   BigInt values, classes declared in functions.
 - An Annex B function in a block of a `catch` whose parameter has its name and is shared: refused by name.

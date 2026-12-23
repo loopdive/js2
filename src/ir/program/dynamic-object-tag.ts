@@ -16,7 +16,8 @@ import {
   SHARED_BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  ASYNC_GENERATOR_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   GENERATOR_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   ITERATOR_OBJECT_FAMILIES,
@@ -63,7 +64,8 @@ const BRAND_TAG = {
  */
 const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: string])[] = [
   ["generator", GENERATOR_PROTOTYPE_ID, "Generator"],
-  ["generator", GENERATOR_FUNCTION_PROTOTYPE_ID, "GeneratorFunction"],
+  ["asyncGenerator", ASYNC_GENERATOR_PROTOTYPE_ID, "AsyncGenerator"],
+  ...GENERATOR_FUNCTIONS.map(({ family, prototype, tag }) => [family, prototype, tag] as const),
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
@@ -116,8 +118,9 @@ const liveTag =
   };
 
 /**
- * A function's tag: (#8350) its live @@toStringTag where the program can name the key; else (#8038, #8130) a generator
- * function's is its [[Prototype]]'s, %GeneratorFunction.prototype%'s, and every other function has none.
+ * A function's tag: (#8350) its live @@toStringTag where the program can name the key; else (#8038) the tag of its
+ * [[Prototype]] where that is (#8130) %GeneratorFunction.prototype% or (#8386) %AsyncGeneratorFunction.prototype%, and
+ * every other function has none.
  */
 function functionTag(
   b: ChainBuilders,
@@ -128,14 +131,22 @@ function functionTag(
 ): IrInstr[] {
   const plain: Arm = (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)];
   if (b.admitted.includes("symbol")) return liveTag(b, instr, value, plain)(result);
-  if (!holdsFamily(program, "generator")) return plain(result);
-  const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    realmCall("js.object.get-prototype-of", [value], prototype),
-    ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
-    b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
-    b.branch(generator, (r) => [b.text("[object GeneratorFunction]", r)], plain, result),
-  ];
+  const held = GENERATOR_FUNCTIONS.filter(({ family }) => holdsFamily(program, family));
+  if (!held.length) return plain(result);
+  const prototype = b.fresh();
+  const tagged = held.reduce<Arm>(
+    (otherwise, { prototype: id, tag }) =>
+      (r) => {
+        const [functionPrototype, generator] = [b.fresh(), b.fresh()];
+        return [
+          ...b.realmIntrinsic(id, functionPrototype),
+          b.intrinsic(instr, "js.value.strict_eq", [prototype, functionPrototype], generator),
+          b.branch(generator, (s) => [b.text(`[object ${tag}]`, s)], otherwise, r),
+        ];
+      },
+    plain,
+  );
+  return [realmCall("js.object.get-prototype-of", [value], prototype), ...tagged(result)];
 }
 
 /**

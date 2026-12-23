@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isAsyncFunction } from "../ir/async/generator-selection.js";
 import {
   createsFunctionObjects,
   exportCarrierProjection,
@@ -401,8 +402,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const leadsWithNewTarget = newTargetParameter(node, createsFunctionObjects(input.policy));
         const presented = leadsWithNewTarget ? undefined : primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        // (#8038) A sync generator is a function value too: its call answers a generator object.
-        const synchronous = !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword);
+        // (#8038, #8386) A generator is a function value too: its call answers a generator object.
+        const synchronous = !isAsyncFunction(node);
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
         // (#8050) Another source's export is internal linkage: its declaration follows the unexported rule.
         const hostExport = exported && exportLeavesProgram(node, input);

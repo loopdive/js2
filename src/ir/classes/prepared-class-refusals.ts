@@ -7,10 +7,10 @@
  *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
  * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
  *   expression. Such a class is refused outside a program's only source (#7842), off the standalone native lane, or
- *   for a member the path does not make yet: a field, a static block, a private name, an async generator method, or a static
- *   method named `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its
- *   binding must follow the class statement, and one of its name must not be one its definition evaluates (their
- *   TDZ, #7842); nothing may write the binding.
+ *   for a member the path does not make yet: a field, a static block, a private name, or a static method named
+ *   `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its binding must
+ *   follow the class statement, and one of its name must not be one its definition evaluates (their TDZ, #7842);
+ *   nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -31,8 +31,7 @@ import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
-import { hasAsyncModifier } from "../async/promise-delay.js";
-import { asyncEntryCanThrow, isAsyncFunction } from "../async/generator-selection.js";
+import { asyncEntryCanThrow } from "../async/generator-selection.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -210,9 +209,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (member.asteriskToken && hasAsyncModifier(member)) return "an async generator method";
     if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
-    if (isAsyncFunction(member) && holds(member, isForAwait)) return "a `for await`";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";
@@ -235,8 +232,6 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
-
-const isForAwait = (node: ts.Node): boolean => ts.isForOfStatement(node) && node.awaitModifier !== undefined;
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
