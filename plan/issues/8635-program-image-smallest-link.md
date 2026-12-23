@@ -48,22 +48,29 @@ programs select. No link exists yet: this compares producers and does not test a
 | `globalEnumeration`, the global names of a script that a `for-in` or an unknown key can reach, 10 bodies | own script with `for-in` | Data of the program. Foreseen for step 5: the realm reads it, no body contains it. No Temporal file has a `for-in` (text search). |
 | The function that creates a text's RegExp literals has a key that lists them all, so library + test has another one than the library (4 keys) | own program with RegExp literals | Nothing. Only the text's own units call it, and each RegExp object holds its pattern itself. Two texts have two such functions, the consumer's is appended. |
 
+Both sides held the library, so this did not test a consumer alone. The third review did, with eight consumers compiled without
+the library up to a sealed ledger. In four, only the numbers of the built-ins and the dispatchers differ. In two, about 150
+bodies differ; the one cause it looked at are the numbers again. Filling all held bodies costs 2.3 to 3.9 s CPU. To be
+repeated with issue 8703 in the base.
+
 What the 24 programs need beyond the library alone, apart from their own units: string constants, types of closure captures and
 cells, and the RegExp literals above. They are appended.
 
 ## Implementation Plan
 
-Third version, 2026-12-23, after two reviews by fresh agents (both: not ready). Their findings are answered at the end.
+Fourth version, 2026-12-23, after three reviews by fresh agents (not ready, not ready, ready with changes). Their findings are
+answered at the end.
 
 **Start condition.** On main, or merged into the branch in this order: PR 8560 (8584, keys from content; on main since
-2026-12-22), PR 8536, PR 8570 (8606, record of facts), then PRs 8595, 8607, 8615, 8627 and work e. This branch holds only the
-plan. The places named here are read again on that base before code. Issue 8509 is not a condition: until its shared
-operations exist, a consumer writes such an operation in place, as every program does today.
+2026-12-22), PR 8536, PR 8570 (8606, record of facts), then PRs 8595, 8607 (on main since 2026-12-23), 8615, 8627, 8643 (work e) and 8644 (issue 8703). This branch holds
+only the plan. The places named here are read again on that base before code. Issue 8509 (shared operations) is not a
+condition for the first pull request. It is one for the second if the files with `propertyHelper.js` need it, see "Go on or
+stop".
 
 ### Work before the link, one issue and one PR each
 
 Each is useful to ordinary programs or changes no output, and none leaves an export without a user. State 2026-12-23: a is
-issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 8670 (PR 8627). e has no issue yet.
+issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 8670 (PR 8627), e issue 8682 (PR 8643).
 
 | | Work | Why the link needs it |
 |---|---|---|
@@ -98,12 +105,20 @@ an error. So:
 - The linked start function is the consumer's. It calls the image's initialization, then its own, then drains the jobs once.
   An image's initialization is a function with a fixed key and is not its start function.
 
+**A complete selection has to plan for a consumer that uses nothing.** Two refusals of today stand in the way: `RegExp creation
+has no verified literal table` (`native-string-values.ts`) for a text without a RegExp literal, and `JSON reviver requires …`
+for a program without any call, because such a program has no invocation resources (issue 8682). Both are repaired in the first
+pull request.
+
 **A missing key is a named compile error**, `image lacks <key>`: never an abort at run time, never another result. A closure
 of a signature without an arm and a realm part the image lacks are such keys. The sample counts the files that hit it.
 
-**Arms are a record.** An arm is code in a dispatcher and has no key, so a dropped fill would lose a consumer's arm without an
-error. The image records the arm signatures of each arity. They are compared when the dispatchers are reserved, and a signature
-that is not there is the error `image lacks an arm for <signature>`.
+**Arms are planned from the image's statement.** An arm is code in a dispatcher and has no key, so a dropped fill would lose a
+consumer's arm without an error. Therefore the image states the arm signatures of each arity, library and consumer both plan
+their dispatchers from that statement, and the arms are ordered by the key of the signature. The bodies are then equal, and
+dispatchers are compared by digest like every other body. They also hold the path for accessors, for built-in callers and for
+failures, which a comparison of signatures alone would not see. A signature outside the statement is the error
+`image lacks an arm for <signature>`.
 
 **A test262 file with one of these errors fails.** Nothing falls back to compiling the library from source. The sample counts
 such files. If more than 1 % hit it, what the image states is wrong, not the file.
@@ -120,30 +135,49 @@ such files. If more than 1 % hit it, what the image states is wrong, not the fil
   this is decided in the ledger and not at the producers. Fills still run, so what they return stays as it is. Skipping whole
   packs to save time comes later, by measurement.
 - **A dropped body is compared before it is dropped.** The image stores a digest of each body and each initializer as they were
-  filled. A difference is the error `image holds another body of <key>`. This finds every fact nobody listed. Only the
-  dispatchers are exempt, their arms are compared above. Measured below.
+  filled. A difference is the error `image holds another body of <key>`. This finds every fact nobody listed. No body is
+  exempt. Measured above.
 - The digest is over the body as the ledger holds it, before indices are printed. A reference is written as the key of its
   target, a structural type as its shape. Names of locals and of generated types (`__fn_wrap_3_type`) are left out.
+- **Held does not switch off the checks for duplicates.** The ledger notes for each held key whether this consumer has reserved
+  and has filled it. A second time fails as it does today.
+- `declareFunctionReference` does nothing for a held function: the image's own segment declares it. The check at the seal counts
+  the image's list.
 - Checks that read bodies must not pass because a held body is empty. They ask one query of the ledger instead:
   `native-builtin-functions.ts` (exception tag), `native-invocation-substrate.ts`, `native-mixed-object-access.ts`,
   `native-primitive-wrapper-storage.ts`, `native-string-create.ts`, `native-realm-object-layouts.ts` (also reads `init`).
 - The audits compare the prefix with what was loaded. The partition of `module.functions` in `program-consumer.ts` gets the
   class `held`.
 
-**What a consumer may add** is decided by the family of the key, not by a list of names: string constants, RegExp literals with
-the function that creates them, types of closures and cells, and its own units. Any other key the image lacks is the error.
+**Who owns a key is stated where it is reserved.** Keys are plain strings, and a consumer's RegExp creator starts like a key of
+the realm, so nothing can be read from the text of a key. A reservation says `program` if the resource belongs to one text; the
+default is `runtime`. The producers that say `program`: string constants, RegExp literals with their words, matcher and creator
+functions, types of closures, cells and generator frames, and the units of the text. A `runtime` key the image lacks is the
+error. So a new producer that forgets it gives an error and never a wrong module.
 
-**Go on or stop, measured at the end of the first pull request.** The same 21 Temporal files, compiled against the loaded
-prefix and from source, on one machine, one process each, reading the image included. Encoding is the only part that is
-missing then.
+**Two pull requests:**
 
-- Go on: every file stays under 30 s and the median under 10 s, the two limits of the test runner.
-- Stop and report to the session lead: the median is more than half of the time from source. Then the time is spent where an
-  image does not help.
-- Anything between is decided with the profile of the slowest file.
+| | Holds | Shown by |
+|---|---|---|
+| 1 | Records and digests of a sealed ledger, loading them as a prefix, comparison, ownership of keys, namespace of a text, planned arms, census of held resources, the two refusals above. Everything in memory, no stored format. | Tests that seal a library, load it into a second ledger and compile consumers up to the seal, and one for each refusal |
+| 2 | Encoder from a position on, format, linker, path without the finalizer | The acceptance below |
 
-**Two pull requests** if the first can land with tests of its own: the prefix of the ledger with loading and comparing, then
-encoder and linker.
+The gate for dead exports looks at `src/codegen` only. The review of pull request 1 checks that each export has a user in `src`.
+
+**Go on or stop.** Pull request 1 cannot run a result, so a fast but wrong prefix would count as success. It gives a time that is
+marked "not validated", for the session lead. The decision is made at the end of pull request 2, on results that ran and passed,
+on one machine, one process each, reading the image included. Rules in this order:
+
+1. Stop: the median is more than half of the time from source. The time is then spent where an image does not help.
+2. Go on: every file under 30 s and the median under 10 s, the two limits of the test runner.
+3. Otherwise the session lead decides, with the profile of the slowest file.
+
+The sample: the 21 files above and five with `propertyHelper.js`, all lowered with the facts of the image. The prototype needed
+209 s for `length.js` with operations written in place and 5.4 s with calls (issue 8374). If one of the five takes more than
+30 s, issue 8509 comes first. Consumers are modules in this step, so files that need a script are replaced and named.
+
+Not covered by it: files with `temporalHelpers.js`, 1,477 of 4,603 by text search (425 have `propertyHelper.js`). This path refuses
+the helper today, a class inside a function.
 
 **Output:**
 
@@ -191,6 +225,7 @@ Correctness
   - an array's `length` set to an object with `valueOf`;
   - two different regular expressions, each the first of its text, and equal string literals.
 - Each consumer has a copy with a wrong expectation, and that copy fails.
+- An empty consumer, and one without a RegExp literal and without a call.
 - One program for each refusal: missing key, other descriptor and other body under the same key, import the image lacks, unreserved signature,
   script as consumer.
 - The entries of the type, function, global, tag and code sections of the image are, byte for byte, the first entries of the
@@ -235,3 +270,16 @@ Quality
 | Checks that read bodies | Accepted: listed, one query |
 | Refusals for other module contents | Accepted |
 | `src/emit` is not migrated | Accepted: the linker gets encoded sections |
+
+### Answers to the third review, 2026-12-23
+
+| Finding | Answer |
+|---|---|
+| "Go" is possible while the design fails, no file of the sample loads a helper | Accepted: five files with `propertyHelper.js`, issue 8509 comes first if they are too slow |
+| Exempting the dispatchers leaves a hole | Accepted: planned from the statement, compared like every body |
+| The first pull request cannot make the measurement | Accepted: contents of both stated, the decision is at the end of the second |
+| "Family of the key" cannot be decided | Accepted: ownership is stated at the reservation |
+| A complete selection does not plan for small consumers | Accepted: two repairs, two consumers in the acceptance |
+| Declared function references, duplicate checks of held keys | Accepted |
+| Go and stop can both be true | Accepted: order of the rules |
+| The measurement held the library on both sides | Accepted: stated |
