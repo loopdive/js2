@@ -495,6 +495,8 @@ export function conversionBuilders(
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes ||
               program.objects.argumentsObjects ||
+              // (#8848) An object the program gives an @@toStringTag of its own answers that tag.
+              admitted.includes("symbol") ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
               holdsFamily(program, "weakHolder") ||
