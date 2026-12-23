@@ -133,6 +133,53 @@ attempt(() => new F(p).x);
 attempt(() => new F(new Proxy({}, { defineProperty() { return false; } })).x);
 var out = r.concat(trap).join();`,
   ],
+  [
+    // #8329: closures of the code around the class, each evaluation's its own.
+    "a nested class's fields over the bindings of its function, which they read and write; the class's name and `this`",
+    `var r = [];
+function glob(a) { return a * 3; }
+function f(n) {
+  let k = n, w = 0; var v = 0;
+  function inner(b) { return glob(b) + 1; }
+  class C { x = k++; y = this.x + 1; a = () => this.y; g = inner(glob(1)); z = (w = v++); static s = k * 2; static self = C; }
+  var c = new C(); new C();
+  return [c.x, c.y, c.a(), c.g, C.s, C.self === C, k, w, v, c.a.name].join("/");
+}
+r.push(f(1), f(5));
+function loop() {
+  var cs = [];
+  for (var j = 0; j < 3; j++) { let i = j; cs.push(class { v = i; static w = i * 2; }); }
+  return cs.map(function (c) { return new c().v + ":" + c.w; }).join("/");
+}
+r.push(loop());
+class O { m(y) { class I { p = y; q = class { r = y + 1; }; } var i = new I(); return i.p + new i.q().r; } f = class In { s = In; }; }
+var o = new O(), F = o.f;
+r.push(o.m(2), new F().s === F, new O().f === F);
+function abrupt() { try { class A { static x = (() => { throw new TypeError("t"); })(); } } catch (e) { return e.message; } }
+r.push(abrupt());
+var out = r.join();`,
+  ],
+  [
+    "a nested derived class's fields: after super(), implicit and explicit, in a constructor of an outer derived class",
+    `var r = [];
+class B { constructor(o) { if (o) return o; } b = 1; }
+function f(P) {
+  var log = [], o = {};
+  class D extends P { d = (log.push("d"), this.b); constructor(o) { log.push("a"); super(o); log.push("c", this.d); } }
+  class E extends P { e = this.b; static n = E.name; }
+  class F extends D { f = this.d; }
+  new D(o);
+  return [log.join("/"), "d" in o, new E().e, E.n, Object.keys(new F()).join(".")].join();
+}
+r.push(f(B));
+function g() {
+  class P { p = 1; constructor() { class Q extends B { q = 2; constructor() { super(); this.z = this.q; } } this.k = new Q(); } }
+  class R extends P { r = this.k.z; constructor() { super(); class N extends B { constructor() { super(); } } this.n = Object.keys(new N()).join(); } }
+  return [new R().r, new R().p, new R().n].join();
+}
+r.push(g());
+var out = r.join();`,
+  ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
 it(
@@ -220,8 +267,7 @@ it(
 it("gives a class's field initializers units of their own, which a source map projects", () => {
   const text = "class C { x = 1; static y = 2; constructor() {} }\nclass D { m() {} }\nnew C();";
   const { sourceFiles, entrySource, checker } = sourceInput({ "./entry.ts": text });
-  const units = (classInitializerUnits: boolean) =>
-    buildIrUnitInventory(sourceFiles, { entrySource, checker, classInitializerUnits });
+  const units = (classValues: boolean) => buildIrUnitInventory(sourceFiles, { entrySource, checker, classValues });
   const initializerKinds = ["class-instance-initializer", "class-static-initializer"];
   const inventory = units(true);
   const made = inventory.terminalUnits.filter((unit) => initializerKinds.includes(unit.kind));
@@ -248,8 +294,8 @@ it("gives a class's field initializers units of their own, which a source map pr
 it("gives an erased field's initializer a unit in the ordinary pipeline only, which compiles it", async () => {
   const text = 'class C { static declare readonly y = "s"; }\nexport const has = () => ("y" in C ? 1 : 0);';
   const { sourceFiles, entrySource, checker } = sourceInput({ "./entry.ts": text });
-  const kinds = (classInitializerUnits: boolean) =>
-    buildIrUnitInventory(sourceFiles, { entrySource, checker, classInitializerUnits }).allUnits.map(({ kind }) => kind);
+  const kinds = (classValues: boolean) =>
+    buildIrUnitInventory(sourceFiles, { entrySource, checker, classValues }).allUnits.map(({ kind }) => kind);
   expect(kinds(true)).not.toContain("class-static-field-initializer");
   expect(kinds(false)).toContain("class-static-field-initializer");
   const result = await compile(text, { fileName: "entry.ts", target: "standalone" });

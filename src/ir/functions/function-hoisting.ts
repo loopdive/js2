@@ -8,6 +8,7 @@
 import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isFieldInitializer } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
@@ -248,7 +249,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);
-    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node)));
+    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isFieldInitializer(node)));
   };
   ts.forEachChild(body, (child) => visit(child, false));
   for (const [symbol, declared] of declarations) {
@@ -488,7 +489,11 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
       ts.isFunctionDeclaration(node) ||
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
+      ts.isMethodDeclaration(node) ||
+      // (#8329) A class's constructor and accessors are closures as its methods are.
+      (prepared && ts.isClassElement(node) && ts.isFunctionLike(node)) ||
+      // (#8336) So is a field's initializer.
+      (prepared && isFieldInitializer(node))
     ) {
       return;
     }

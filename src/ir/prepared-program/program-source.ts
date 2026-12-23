@@ -1311,8 +1311,7 @@ function sourceInventoryOptions(
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
-    nestedClassMemberUnits: createsFunctionObjects(input.policy),
-    classInitializerUnits: createsFunctionObjects(input.policy),
+    classValues: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
 }

@@ -162,16 +162,13 @@ export interface BuildIrUnitInventoryOptions {
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
-   * Every constructor and method of a class directly inside a unit is a terminal unit, whatever the class's shape:
-   * the function-object lane's class value lowers each member from its own declaration (`class-values.ts`).
+   * Classes are values, as where functions are objects (`class-values.ts`). (#8329) Then no member of a nested class is
+   * a terminal unit: each is a closure of the code that evaluates the class. (#8336) The fields of a top-level class
+   * declaration are code of its own: a `class-instance-initializer` and a `class-static-initializer` terminal unit for
+   * a class with such elements, which own its field initializers (`class-initializers.ts`); a nested class's are
+   * closures as its members are. The initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
    */
-  readonly nestedClassMemberUnits?: boolean;
-  /**
-   * (#8336) A class's fields are code of its own: a `class-instance-initializer` and a `class-static-initializer`
-   * terminal unit for a class with such elements, which own its field initializers (`class-initializers.ts`). The
-   * initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
-   */
-  readonly classInitializerUnits?: boolean;
+  readonly classValues?: boolean;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -483,6 +480,17 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   };
   for (const source of lexical) if (!indices.has(source)) connect(source);
   return components.flat();
+}
+
+/** The unit kind of a class member with code: `static constructor() {}` is a static method named so (§15.7). */
+function classMemberUnitKind(
+  member: ts.ConstructorDeclaration | ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
+): IrUnitKind {
+  const placement = isStaticElement(member) ? "static" : "instance";
+  if (ts.isConstructorDeclaration(member)) return placement === "static" ? "class-static-method" : "class-constructor";
+  if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
+  if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
+  return `class-${placement}-method`;
 }
 
 /**
@@ -1027,15 +1035,6 @@ class SourceInventoryBuilder {
     return record;
   }
 
-  private classMemberKind(
-    member: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
-  ): IrUnitKind {
-    const placement = isStaticElement(member) ? "static" : "instance";
-    if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
-    if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
-    return `class-${placement}-method`;
-  }
-
   private processClass(
     node: ts.ClassDeclaration | ts.ClassExpression,
     lexicalOwnerId: IrLexicalOwnerId | null,
@@ -1066,37 +1065,26 @@ class SourceInventoryBuilder {
           detail: `${displayName} is an anonymous class, which has no stable IR class identity`,
         }
       : undefined;
-    // A nested class statement makes no value on the lane that sets the option, so its fields have no unit to run.
-    const initializerUnits =
-      !!this.options.classInitializerUnits &&
-      (topLevelDeclaration || (directNestedClass && ts.isClassExpression(node)));
+    const { classValues } = this.options;
     const initializerUnit = (placement: ClassPlacement): IrUnitId | undefined => {
-      if (!initializerUnits || classFields(node, placement).length === 0) return undefined;
-      const name = `${displayName}.<${placement}-initializer>`;
+      if (!classValues || !topLevelDeclaration || classFields(node, placement).length === 0) return undefined;
       return this.addTerminalUnit(
         `class-${placement}-initializer`,
         classRecord.id,
         node,
-        topLevelDeclaration ? name : `${name}@nested:${classRecord.declarationStart}`,
+        `${displayName}.<${placement}-initializer>`,
         "class-member",
         placement === "static",
         anonymousFailure,
         true,
         compilerOrigin ? compilerUnitRole(compilerOrigin) : undefined,
-        topLevelDeclaration ? undefined : (inheritedTerminalOwnerId ?? undefined),
       ).id;
     };
     const staticInitializer = initializerUnit("static");
     const instanceInitializer = initializerUnit("instance");
     const fieldCallInventoryCandidate =
-      directNestedClass && !initializerUnits && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
-    const liftMethods = liftClassMethods(
-      node,
-      directNestedClass,
-      inheritedTerminalOwnerId !== null,
-      this.options.nestedClassMemberUnits,
-      fieldCallInventoryCandidate,
-    );
+      directNestedClass && !classValues && isNestedOrdinaryClassFieldCallInventoryCandidate(node);
+    const liftMethods = liftClassMethods(node, directNestedClass, classValues, fieldCallInventoryCandidate);
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
@@ -1135,7 +1123,7 @@ class SourceInventoryBuilder {
       }
       if (ts.isPropertyDeclaration(member) && member.initializer) {
         // The ordinary pipeline still compiles an erased field's initializer, so it still has a unit there.
-        if (this.options.classInitializerUnits && isErasedField(member)) continue;
+        if (classValues && isErasedField(member)) continue;
         if (isStatic) {
           firstStaticInitialization ??= member;
           const scan = (terminalOwnerId: IrUnitId | null): void => {
@@ -1178,16 +1166,12 @@ class SourceInventoryBuilder {
       // ("no consistent exact class-implicit-constructor inventory owner").
       const staticCtorMethod = isStatic && ts.isConstructorDeclaration(functionalMember);
       if (ts.isConstructorDeclaration(functionalMember) && !staticCtorMethod) hasExecutableConstructor = true;
-      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass, liftMethods);
+      const promoteNestedMember = promoteClassMember(functionalMember, directNestedClass && !classValues, liftMethods);
 
       const unit =
         topLevelDeclaration || promoteNestedMember
           ? this.addTerminalUnit(
-              ts.isConstructorDeclaration(functionalMember)
-                ? staticCtorMethod
-                  ? "class-static-method"
-                  : "class-constructor"
-                : this.classMemberKind(functionalMember),
+              classMemberUnitKind(functionalMember),
               classRecord.id,
               member,
               promoteNestedMember
@@ -1201,11 +1185,7 @@ class SourceInventoryBuilder {
               promoteNestedMember ? (inheritedTerminalOwnerId ?? undefined) : undefined,
             )
           : this.addSupportUnit(
-              ts.isConstructorDeclaration(functionalMember)
-                ? staticCtorMethod
-                  ? "class-static-method"
-                  : "class-constructor"
-                : this.classMemberKind(functionalMember),
+              classMemberUnitKind(functionalMember),
               classRecord.id,
               inheritedTerminalOwnerId,
               member,
