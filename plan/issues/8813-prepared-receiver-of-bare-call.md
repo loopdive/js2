@@ -93,7 +93,8 @@ that reads `this`.
 
 ## Result
 
-2026-12-23, on main 179b35d1bd.
+2026-12-23, on main 2cd4ebd567.
 
 - `scripts/prepared-byte-identity.mts`: 805 of 805 proving programs byte-identical to main.
 - navier-stokes compiles, initializes, runs a frame and tears down.
+- `tests/issue-7354-c2-this.test.ts` pinned the run-time stop of such a call; it now compares the call with Node.
