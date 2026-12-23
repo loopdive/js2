@@ -90,6 +90,7 @@ function methodEntries(functions: WasmFunction[], undefinedGlobal: number, appen
     resolve,
     finish() {
       for (const [index, emit] of pending) functions[index] = emit();
+      return [...pending.keys()];
     },
   };
 }
@@ -117,7 +118,7 @@ export function guardedEntrySites(resources: Resources) {
 
 /** Only the closed GC projection reaches here, after the three ambient invocation slots have become explicit.
  * A private immutable tag identifies the lifted code. No JavaScript closure or receiver is rooted by a cache. */
-export function guardSourceEntries<M extends PhysicalModuleStorage>(
+export function guardSourceEntries<M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots }>(
   mod: M,
   { resources, allocations, uses }: ReturnType<typeof guardedEntrySites>,
   masks: readonly number[],
@@ -251,7 +252,7 @@ export function guardSourceEntries<M extends PhysicalModuleStorage>(
     const source = flow && sig?.kind === "func" ? flow(fn, sig.params.length) : fn;
     functions[i] = { ...source, body: rewrite(source.body) };
   }
-  methods.finish();
+  const guards = methods.finish();
   const names = new Set(functions.map((fn) => fn.name));
   for (const [i, { entry, shape, sig }] of plans) {
     if (entry === undefined || !shape) continue;
@@ -264,7 +265,10 @@ export function guardSourceEntries<M extends PhysicalModuleStorage>(
     functions[entry] = { ...fn, name, exported: false, typeIdx: nextType++, body: projected.body };
     types.push(projected.type);
   }
-  return { ...mod, types, functions };
+  const context = mod.invocationContext!;
+  // (#8731) A guard ends in its target's call or in its dispatcher's: a tail call enters it as it enters that one.
+  const invocationContext = { ...context, adapters: [...context.adapters, ...guards] };
+  return { ...mod, types, functions, invocationContext };
 }
 
 /** The fast branch uses the same closure environment, this, actual argument count and omitted

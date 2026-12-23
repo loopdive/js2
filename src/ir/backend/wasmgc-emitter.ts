@@ -285,8 +285,8 @@ export class WasmGcEmitter implements BackendEmitter<Instr[]> {
     out.push({ op: "select" });
   }
 
-  emitReturn(out: Instr[]): void {
-    out.push({ op: "return" });
+  emitReturn(out: Instr[], properTail?: true): void {
+    out.push(properTail ? { op: "return", properTail } : { op: "return" });
   }
 
   emitUnreachable(out: Instr[]): void {

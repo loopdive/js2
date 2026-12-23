@@ -185,7 +185,8 @@ type InstrBase =
   // when the selector is out of range. Field names match the depth-bump
   // walker in codegen/statements/exceptions.ts (targets / defaultDepth).
   | { op: "br_table"; targets: number[]; defaultDepth: number }
-  | { op: "return" }
+  // (#8731) `properTail`: a call before this return gives up the function's frame (§15.10).
+  | { op: "return"; properTail?: true }
   | { op: "end" }
   | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
   | { op: "return_call"; funcIdx: FuncHandle }

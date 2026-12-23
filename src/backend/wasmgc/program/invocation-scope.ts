@@ -4,19 +4,22 @@ import { walkChildren, walkInstructionDag } from "../../../wasm/model/instructio
 
 /** Recover the native owner's protected expression, including its original operands.
  * A branch targeting an enclosing handler would have a different depth after
- * unwrapping. Keep the scope intact unless all branches are internal. */
-export function invocationExpression(body: Instr[], globals: readonly number[]): Instr[] | undefined {
+ * unwrapping. Keep the scope intact unless all branches are internal.
+ * (#8731) A partly lifted owner saves a parameter in place of a global. For a `tail` form the ordinary owner at the
+ * start of the chain also clears what this one's handler clears ([[Construct]]'s record). */
+export function invocationExpression(body: Instr[], globals: readonly number[], tail = false): Instr[] | undefined {
   // Match the native owner's save/restore protocol. An unrelated local write
   // before the try can supply an operand inside it, even in a scalar-only module.
-  const saved = new Map<number, number>();
+  const saved = new Map<string, number>();
   let cursor = 0;
-  while (body[cursor]?.op === "global.get") {
-    const read = body[cursor]!,
+  for (; ; cursor += 2) {
+    const read = body[cursor],
       write = body[cursor + 1];
-    if (read.op !== "global.get" || !globals.includes(read.index) || write?.op !== "local.set") return;
-    if (saved.has(read.index) || [...saved.values()].includes(write.index)) return;
-    saved.set(read.index, write.index);
-    cursor += 2;
+    if (read?.op !== "global.get" && read?.op !== "local.get") break;
+    if ((read.op === "global.get" && !globals.includes(read.index)) || write?.op !== "local.set") return;
+    const field = `${read.op === "global.get" ? "global.set" : "local.set"} ${read.index}`;
+    if (saved.has(field) || [...saved.values()].includes(write.index)) return;
+    saved.set(field, write.index);
   }
   if (saved.size !== globals.length) return;
   const boundary = body[cursor++];
@@ -26,9 +29,10 @@ export function invocationExpression(body: Instr[], globals: readonly number[]):
     for (let i = 0; i < ops.length; i += 2) {
       const read = ops[i]!,
         write = ops[i + 1]!;
-      if (read.op !== "local.get" || write.op !== "global.set" || remaining.get(write.index) !== read.index)
-        return false;
-      remaining.delete(write.index);
+      if (read.op !== "local.get" || (write.op !== "global.set" && write.op !== "local.set")) return false;
+      const field = `${write.op} ${write.index}`;
+      if (remaining.get(field) !== read.index) return false;
+      remaining.delete(field);
     }
     return true;
   }
@@ -38,14 +42,17 @@ export function invocationExpression(body: Instr[], globals: readonly number[]):
 
   const inner = boundary.body[0],
     join = boundary.body.at(-1),
-    rethrow = boundary.body.at(-2);
+    rethrow = boundary.body.at(-2),
+    unwinding = boundary.body.slice(1, -2),
+    restoring = tail ? 2 * saved.size : unwinding.length;
   if (
     inner?.op !== "block" ||
     inner.body.length !== 2 ||
     rethrow?.op !== "throw" ||
     join?.op !== "br" ||
     join.depth !== 0 ||
-    !restores(boundary.body.slice(1, -2))
+    !restores(unwinding.slice(0, restoring)) ||
+    unwinding.slice(restoring).some((op) => op.op !== "ref.null.eq" && op.op !== "global.set")
   )
     return;
   const [guard, skip] = inner.body;
