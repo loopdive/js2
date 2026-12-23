@@ -161,7 +161,8 @@ export function additionBuilder(
       instr.result!,
       SUM_KINDS.filter((kind) => kind !== "bigint" || builders.admitted.includes(kind)),
     );
-    return numbersOrShared(builders, instr, SHARED_ADDITION_HELPER, (r) => numberSum(instr, instr.args, r));
+    const ofNumbers: Arm = (r) => numberSum(instr, instr.args, r);
+    return numbersOrShared(builders, instr, instr.args, SHARED_ADDITION_HELPER, ofNumbers, instr.result!, CARRIER);
   };
   const expansions = new Map<string, OperatorExpansion>([
     [IR_DYN_ADD_FN, site],
