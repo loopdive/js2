@@ -96,7 +96,7 @@ byte-identical.
 
 ### Acceptance
 
-- Time and memory before and after in turns; no benchmark slower on linear memory (not met for one, see "Result"); WasmGC
+- Time and memory before and after in turns; no benchmark slower on linear memory (not met for three, see "Result"); WasmGC
   byte-identical.
 - A test for each way something new can survive a region, and one with the runtime's own writes. With one check removed, at
   least one fails.
@@ -115,8 +115,9 @@ byte-identical.
 | `array/reduce`, `array/push-pop` | 32, 48 | 16, 32 | 1.00 |
 | `array/slice` | 16, 16 | 16, 16 | 0.94 |
 | `string/split`, `mixed/csv-parse` | 16, 16 | 16, 16 | 0.96, 0.95 |
-| the other benchmarks but one | the same | the same | 0.96 to 1.04 |
+| the other benchmarks but two | the same | the same | 0.96 to 1.04 |
 | `mixed/fibonacci` | 0, 0 | 0, 0 | **1.14** |
+| `string/concat-long`, 11 µs per run | 0, 16 | 0, 16 | **1.06 to 1.17** |
 | Acorn, parsing itself | 18, 34 | 18, 34 | **1.03** |
 
 **Not met: "no benchmark slower".** The loop of `mixed/fibonacci` takes 4 ns per pass, and the comparison adds 0.7 ns. It
