@@ -34,40 +34,26 @@ function extendTypes(types: readonly TypeDef[], masks: readonly number[], carrie
 }
 
 /**
- * The types with the fields `needed` names added to each callable family, all as distinct as `identities` tells them
- * apart. (#8658) An added field can give a family the signature of another, which a call, a test or a typed closure
- * would then confuse. Both get the fields of both: an equal addition keeps unequal signatures unequal. `undefined`
- * where that does not help, or where a type of `fixed` would change.
+ * The types with the fields `needed` names added to each callable family, all as distinct as before. (#8658) An added
+ * field can give a family the signature of another, which a call, a test or a typed closure would then confuse. Both
+ * get the fields of both: an equal addition keeps unequal signatures unequal, so the masks stop growing once no two
+ * families meet. `undefined` where a type of `fixed` would change.
  */
 export function extendInvocationFamilies(
   types: readonly TypeDef[],
-  identities: readonly number[],
   needed: readonly number[],
   fixed: ReadonlySet<number>,
   carriers: readonly ValType[],
-): { readonly types: TypeDef[]; readonly masks: readonly number[] } | undefined {
+): { readonly types: readonly TypeDef[]; readonly masks: readonly number[] } | undefined {
   let masks = needed;
   for (;;) {
     if ([...fixed].some((t) => masks[t])) return;
     const extended = extendTypes(types, masks, carriers);
-    const after = canonicalTypes(extended, new Map(), { id: 0 });
-    // Respect nominal recursive groups, typed closures stored in aggregates, and
-    // tests against original signatures, including those with no address-taken code.
-    const forward = new Map<number, number>(),
-      backward = new Map<number, number>(),
-      union = new Map<number, number>();
-    let distinct = true;
-    for (const [i, a] of identities.entries()) {
-      const b = after[i]!;
-      if ((forward.get(a) ?? b) !== b) return;
-      if ((backward.get(b) ?? a) !== a) distinct = false;
-      forward.set(a, b);
-      backward.set(b, a);
-      union.set(b, (union.get(b) ?? 0) | masks[i]!);
-    }
-    if (distinct) return { types: extended, masks };
-    const widened = after.map((b) => union.get(b)!);
-    if (widened.every((mask, i) => mask === masks[i])) return;
+    const families = canonicalTypes(extended, new Map(), { id: 0 });
+    const union = new Map<number, number>();
+    for (const [t, family] of families.entries()) union.set(family, (union.get(family) ?? 0) | masks[t]!);
+    const widened = families.map((family) => union.get(family)!);
+    if (widened.every((mask, t) => mask === masks[t])) return { types: extended, masks };
     masks = widened;
   }
 }

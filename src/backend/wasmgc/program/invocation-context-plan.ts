@@ -147,7 +147,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   }
   const semanticTypeMasks = identities.map((_, t) => need[family(t)]! & privateMask);
   const carriers = contextCarriers(mod, slots);
-  const families = extendInvocationFamilies(mod.types, identities, semanticTypeMasks, immutableSignatures, carriers);
+  const families = extendInvocationFamilies(mod.types, semanticTypeMasks, immutableSignatures, carriers);
   if (!families) return;
   const typeMasks = families.masks;
   const functionMasks = mod.functions.map(

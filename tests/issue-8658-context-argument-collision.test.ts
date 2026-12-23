@@ -33,7 +33,8 @@ it("keeps this an argument beside a function of one more argument, and answers a
   const checked = `${program}\nif (out !== ${JSON.stringify(answer)}) throw out;`;
   const result = await compile(checked, { ...runnerOptions(), emitWat: true }, undefined, "refuse");
   expect(result.errors.filter((e) => e.severity !== "warning")).toEqual([]);
-  expect(result.wat).toContain("__context_");
+  // The helper that answers a call's `this` takes it as an argument, where it would read the global variable.
+  expect(result.wat).toMatch(/\(func \$__closure_receiver \(param anyref\)/);
   const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary));
   expect(() => (exports.__module_init as () => void)()).not.toThrow();
 }, 120_000);
