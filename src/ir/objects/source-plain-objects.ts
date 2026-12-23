@@ -260,6 +260,8 @@ function memberKeyOf(
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
 }
 
+const isIterationKind = (name: string): boolean => ITERATION_KINDS.some((kind) => kind === name);
+
 /** What `programObjects` reads of the program's lane, each documented there. */
 interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
@@ -446,6 +448,14 @@ export function programObjects(
   const isFoldedTagName = foldedTagNameTest(globals);
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
+  const noteMethodName = (name: string): void => {
+    if (PROTOTYPE_METHOD_NAMES.has(name) || isNativeNumberDecimalFormatMethod(name)) prototypeMethodNames.add(name);
+    namesFromCharCode ||= name === STRING_FROM_CHAR_CODE;
+    if (name === "split") realmFamilies.add("array"); // (#8500) its answer
+    namesRegExpStringMethod ||= name === STRING_MATCH_METHOD || name === "search";
+    needsMatchArray ||= namesRegExpStringMethod || name === REGEXP_EXEC_METHOD;
+    if (name === "getPrototypeOf") realmFamilies.add("object"); // (#8523) its answer may be the root
+  };
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
     argumentsObjects ||= materializesStableArguments(
@@ -544,22 +554,15 @@ export function programObjects(
       replacesWithFunction ||= member === "replace" && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
-      namesArrayIterationKind ||=
-        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+      namesArrayIterationKind ||= isIterationKind(member) && !isObjectConstructor(memberRead.expression);
     }
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
       !isFoldedTagName(node) &&
       !namesOwnKey(node, declaresMember)
     ) {
-      if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
-        prototypeMethodNames.add(node.text);
-      namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
-      namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
-      needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
+      noteMethodName(node.text);
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
-      if (node.text === "getPrototypeOf") realmFamilies.add("object"); // (#8523) its answer may be the root
     }
     ts.forEachChild(node, visit);
   };
