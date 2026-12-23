@@ -11,6 +11,7 @@ import {
   realmSource,
   realmFixture,
   realmRuntime,
+  noLibrary,
   fillRealmFixture,
   prepareBackendRealmProgram,
 } from "./helpers/native-realm-source-integration.js";
@@ -332,7 +333,7 @@ describe("realm join ownership and phase completion", () => {
     const f = realmFixture(noSource());
     expect(() => reserveNativeRealmKernel(f.tx, f.realm, f.exception)).toThrow(/duplicate/);
     fillRealmFixture(f);
-    expect(() => fillNativeRealmResources(f.tx, f.realm)).toThrow(/duplicate/);
+    expect(() => fillNativeRealmResources(f.tx, f.realm, noLibrary)).toThrow(/duplicate/);
     f.realm.substrate.arguments.push.object.body.push({ op: "nop" });
     expect(() => requireCompletedNativeRealmBootstrap(f.tx, f.realm)).toThrow(/altered|canonical/);
   });
@@ -352,7 +353,7 @@ describe("realm join ownership and phase completion", () => {
     f.tx.freezeReservations();
     fillNativeStringValueResources(f.tx, f.strings);
     f.tx.fillFunction(f.realm.substrate.arguments.push, { locals: [], body: [] });
-    expect(() => fillNativeRealmResources(f.tx, f.realm)).toThrow(/duplicate function fill/);
+    expect(() => fillNativeRealmResources(f.tx, f.realm, noLibrary)).toThrow(/duplicate function fill/);
     expect(() => requireCompletedNativeRealmBootstrap(f.tx, f.realm)).toThrow(/failed composition/);
   });
   it("preflights every final kernel key after earlier dependency owners have reserved", () => {
