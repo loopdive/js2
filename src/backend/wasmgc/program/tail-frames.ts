@@ -3,8 +3,10 @@
  * (#8731) §15.10 proper tail calls: a call in tail position of strict source code gives up its caller's frame. A source
  * function's own returns name it (`properTail`, from its IR function), and what such a function reaches in tail position
  * follows. A dispatcher keeps `this`, the argument count and the extra arguments in its frame to restore them; its tail
- * form does not, because the ordinary call at the start of the chain restores them, and a function reads its own at
- * entry only (`IrFunctionBuilder`). It runs after every pass that moves or matches a `call`.
+ * form does not. Where an ordinary dispatcher call began the chain, that one restores them. Where a direct call did,
+ * nothing does, and no one sees it: a function reads its own state at entry only (`IrFunctionBuilder`), a dispatcher
+ * sets its callee's, and an export starts clean (`cleanEntries`). It runs after every pass that moves or matches a
+ * `call`.
  */
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
@@ -14,6 +16,8 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { sameValTypes } from "../../../wasm/physical/function-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { cleanEntries } from "./clean-entries.js";
+import { freeName } from "./function-names.js";
 import { invocationExpression } from "./invocation-scope.js";
 
 type Module = PhysicalModuleStorage & { invocationContext?: InvocationContextSlots };
@@ -32,6 +36,7 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
   const slots = mod.invocationContext;
   const adapters = new Set(slots?.adapters.map((handle) => physicalFunctionIndex(mod, handle)));
   const tailForms = new Map<number, number>();
+  const names = new Set(mod.functions.map((fn) => fn.name));
 
   /** The function a tail call of `f` enters: a dispatcher's tail form, made on demand, else the callee itself. */
   const entry = (f: number, handle: number): number => {
@@ -41,11 +46,12 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
     const fn = mod.functions[f]!;
     const index = functions.push(fn) - 1;
     tailForms.set(f, index);
-    // A dispatcher whose context became parameters has nothing to restore: its body is the expression.
-    const body = invocationExpression(fn.body, slots!.globals, true) ?? fn.body;
+    // A dispatcher whose context became parameters has nothing to restore: its body is the expression. One that is not
+    // recognised keeps its restore behind the call, and with it its frame.
+    const body = invocationExpression(fn.body, slots!.globals, slots!.constructRecord) ?? fn.body;
     functions[index] = {
       ...fn,
-      name: `${fn.name}__tail`,
+      name: freeName(names, `${fn.name}__tail`),
       exported: false,
       body: replaceTailCalls(body, true, { leaves: () => true, replace: (call) => replacement(fn, call) }),
     };
@@ -87,7 +93,8 @@ export function replaceTailFrames<M extends Module>(mod: M): M {
     const body = replaceTailCalls(fn.body, false, { leaves: () => true, replace });
     if (forwards) functions[f] = { ...fn, body };
   }
-  return { ...mod, functions };
+  const complete = { ...mod, functions };
+  return tailForms.size > 0 ? cleanEntries(complete, slots!) : complete;
 }
 
 function returnsProperly(body: Instr[]): boolean {

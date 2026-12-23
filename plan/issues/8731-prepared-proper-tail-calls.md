@@ -80,11 +80,17 @@ Not converted:
    decline a body with a `return_call`. It converts the marked functions. A dispatcher reached this way gets a tail
    form, which is its own body without the save, the `try_table` and the restore. `invocationExpression` already
    recognises that boundary, so no second dispatcher is built.
-4. Who restores: the ordinary dispatcher call at the start of the chain, on return and on a throw.
-5. The open risk, closed by rule: a directly called function that tail calls through the dispatcher leaves changed
-   globals to its caller. `IrFunctionBuilder` therefore refuses a read of `this`, the argument count, the extra
+4. Who restores: where an ordinary dispatcher call began the chain, that call, on return and on a throw. Where a direct
+   call began it, nobody: the changed globals stay, for the caller and for whatever the host calls next.
+5. Who could see them. In the program, a dispatcher sets its callee's state, and a direct call of a function that reads
+   `this` is refused. The caller itself: `IrFunctionBuilder` refuses a read of `this`, the argument count, the extra
    arguments or `new.target` after the first direct call, and in any nested body (a loop could run it again). Every
-   producer already read them at entry.
+   producer already read them at entry. The host's next call: `src/backend/wasmgc/program/clean-entries.ts` (new) gives
+   each export an entry that first sets the state the module starts with. The review found this one: an exported
+   function saw the last callee's `this`. The entry resets at its start, because a throw skips its end, and it stands
+   beside the function, because a call from the program keeps its state. The host starts nothing else: Wasm's start
+   runs once, before any export, and a deferred start is an export. Promise jobs run in the drain that ends the start,
+   each through a dispatcher.
 6. The switch: `finalizeInternalGcProgram` runs for the standalone target only.
 
 ### Acceptance criteria
@@ -115,10 +121,12 @@ Base main `83115f319d`, 2026-12-23, standalone, real harness.
 | recursion | 23392 | 23391 | 682 | 480 |
 | method | 49182 | 49328 | 780 | 527 |
 
-A program whose tail calls go through the dispatcher grows by one tail form per arity it uses.
+A program whose tail calls go through the dispatcher grows by one tail form per arity it uses. Where a module keeps
+some of the state in globals, each of its exports also gets an entry of a few instructions.
 
 ## Limits
 
+- A dispatcher that `invocationExpression` does not recognise keeps its frame.
 - WASI keeps ordinary calls until someone has tested Wasmtime. The switch is `finalizeInternalGcProgram`.
 - A standalone module that keeps the `externref` carrier (its exports take or return JS values) converts only calls
   with other results: Wasmtime 47 lost an `externref` across `return_call`.

@@ -174,6 +174,53 @@ describe("#8731 a numeric module", () => {
   });
 });
 
+/** Exports whose direct calls tail call a method of `target`, and one that reads what the host's call gives it. */
+const ENTRIES = `
+var target = { m: function () { return arguments.length; }, e: function () { throw 1; }, k: 7 };
+function direct() { return target.m(1, 2, 3); }
+function fails() { return target.e(1, 2); }
+var seen = 0;
+Promise.resolve(1).then(function () { direct(); }).then(function () { seen = this ? 1 : 2; });
+export function leave(): number { direct(); return 1; }
+export function tail(): number { return target.m(); }
+export function abrupt(): number { fails(); return 1; }
+export function job(): number { return seen; }
+export function read(): number { return this ? this.k : 0; }
+export function write(): number { if (this) this.k = 9; return target.k; }
+`;
+describe("#8731 what the host calls starts clean", () => {
+  const CLASS = "class Ambient { constructor(a) { this.a = a; } }\nvar am = new Ambient(1);\n";
+  type Exports = Record<string, () => number>;
+  const exportsOf = async (source: string, deferTopLevelInit: boolean): Promise<Exports> => {
+    const options = { ...preparedOptions(), deferTopLevelInit, fileName: "entry.ts" };
+    return instantiatePreparedArtifact(await compileAfterRpc(source, options)).instance.exports as Exports;
+  };
+  /** Each export that leaves state behind, and `read` and `write` after it. The jobs run at the end of the start. */
+  const staysClean = (exports: Exports): void => {
+    const clean = () => expect([exports.read!(), exports.write!()]).toEqual([0, 7]);
+    clean();
+    expect(exports.job!()).toBe(2);
+    expect(exports.leave!()).toBe(1);
+    clean();
+    expect(exports.tail!()).toBe(0);
+    clean();
+    expect(() => exports.abrupt!()).toThrow();
+    clean();
+  };
+  it.each([
+    ["alone", ENTRIES],
+    ["beside a constructed class", CLASS + ENTRIES],
+    ["beside a rest parameter", `function rest(...all) { return all.length; }\nrest(1, 2);\n${ENTRIES}`],
+    ["after a direct call at its top level", `${CLASS + ENTRIES}direct();`],
+  ])("in a module %s", async (_name, source) => staysClean(await exportsOf(source, false)));
+  it("where the host calls the module's start after an export", async () => {
+    const exports = await exportsOf(`${CLASS + ENTRIES}direct();`, true);
+    expect(() => exports.leave!()).toThrow();
+    exports.__module_init!();
+    staysClean(exports);
+  });
+});
+
 describe("#8731 a function takes its frame at entry", () => {
   const ids = createTestIrFunctionIdentityFactory("issue-8731");
   const externref = irVal({ kind: "externref" });

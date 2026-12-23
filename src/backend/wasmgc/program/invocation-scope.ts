@@ -5,9 +5,13 @@ import { walkChildren, walkInstructionDag } from "../../../wasm/model/instructio
 /** Recover the native owner's protected expression, including its original operands.
  * A branch targeting an enclosing handler would have a different depth after
  * unwrapping. Keep the scope intact unless all branches are internal.
- * (#8731) A partly lifted owner saves a parameter in place of a global. For a `tail` form the ordinary owner at the
- * start of the chain also clears what this one's handler clears ([[Construct]]'s record). */
-export function invocationExpression(body: Instr[], globals: readonly number[], tail = false): Instr[] | undefined {
+ * (#8731) A partly lifted owner saves a parameter in place of a global. A tail form passes `constructRecord`: it may
+ * lose a handler that also clears these globals, [[Construct]]'s record. */
+export function invocationExpression(
+  body: Instr[],
+  globals: readonly number[],
+  constructRecord?: readonly number[],
+): Instr[] | undefined {
   // Match the native owner's save/restore protocol. An unrelated local write
   // before the try can supply an operand inside it, even in a scalar-only module.
   const saved = new Map<string, number>();
@@ -36,6 +40,7 @@ export function invocationExpression(body: Instr[], globals: readonly number[], 
     }
     return true;
   }
+  const clearsRecord = (op: Instr) => op.op === "global.set" && constructRecord?.includes(op.index);
   const returned = body.at(-1);
   if (returned?.op !== "local.get" || !restores(body.slice(cursor, -1))) return;
   if (boundary?.op !== "block") return;
@@ -44,7 +49,7 @@ export function invocationExpression(body: Instr[], globals: readonly number[], 
     join = boundary.body.at(-1),
     rethrow = boundary.body.at(-2),
     unwinding = boundary.body.slice(1, -2),
-    restoring = tail ? 2 * saved.size : unwinding.length;
+    restoring = constructRecord ? 2 * saved.size : unwinding.length;
   if (
     inner?.op !== "block" ||
     inner.body.length !== 2 ||
@@ -52,7 +57,7 @@ export function invocationExpression(body: Instr[], globals: readonly number[], 
     join?.op !== "br" ||
     join.depth !== 0 ||
     !restores(unwinding.slice(0, restoring)) ||
-    unwinding.slice(restoring).some((op) => op.op !== "ref.null.eq" && op.op !== "global.set")
+    unwinding.slice(restoring).some((op) => op.op !== "ref.null.eq" && !clearsRecord(op))
   )
     return;
   const [guard, skip] = inner.body;

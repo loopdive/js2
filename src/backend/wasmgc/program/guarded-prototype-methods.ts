@@ -6,6 +6,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import { rewriteChildren } from "../../../wasm/model/instruction-walk.js";
+import { freeName } from "./function-names.js";
 import { predicateFlow } from "./predicate-flow.js";
 import { movePredicate, predicateShape, type PredicateShape } from "./predicate-entries.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
@@ -258,9 +259,7 @@ export function guardSourceEntries<M extends PhysicalModuleStorage & { invocatio
     if (entry === undefined || !shape) continue;
     const fn = functions[i]!;
     const projected = movePredicate(fn, sig, shape, entry);
-    let name = fn.name + "__bits";
-    while (names.has(name)) name += "_";
-    names.add(name);
+    const name = freeName(names, `${fn.name}__bits`);
     functions[i] = projected.adapter;
     functions[entry] = { ...fn, name, exported: false, typeIdx: nextType++, body: projected.body };
     types.push(projected.type);
