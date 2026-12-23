@@ -98,8 +98,10 @@ r.push(S.call(new Proxy([], { get: function () { return 1; } })), S.call(new Pro
 );
 
 it(
-  "ends at the run-time abort for a proxy in a program without `Symbol`",
-  async () => abortsAtRunTime("Object.prototype.toString.call(new Proxy([], {}));", runnerOptions()),
+  "asks a proxy in a program without `Symbol`, whose `get` trap receives the key",
+  async () =>
+    agrees(`var keys = [], p = new Proxy([], { get: function (t, k) { keys.push(typeof k); return "PX"; } });
+r.push(S.call(new Proxy([], {})), S.call(p), keys.join("/"));`),
   SLOW,
 );
 

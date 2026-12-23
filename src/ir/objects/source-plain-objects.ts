@@ -373,7 +373,7 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
   ["atomics", "typedArray"], // every function validates one
   ["sharedBuffer", "buffer"],
   ["typedArray", "buffer", "array"],
-  ["proxy", "array"], // [[Call]] and [[Construct]] trap argument lists
+  ["proxy", "array", "symbol"], // [[Call]] and [[Construct]] trap argument lists; a protocol's key, as @@species
 ];
 
 /**

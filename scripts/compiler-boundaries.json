@@ -20107,6 +20107,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-object-operations.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/to-primitive-variants.ts",
       "state": "clean",
       "layer": "ir-program"

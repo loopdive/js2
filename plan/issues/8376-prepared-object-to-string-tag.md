@@ -63,8 +63,6 @@ pull request has the test262 run before and after and the comparison of the JS-e
 Not part of this:
 
 - `Proxy.revocable`'s function cannot be called on this path (3 of the `toString/proxy-*` files).
-- The tag of a proxy in a program that does not name `Symbol` stays the run-time abort: a `get` trap would receive the key,
-  and the realm holds no `Symbol` (`toString/proxy-array.js`).
 - The tag of the global object is the host's and stays an abort.
 - `%IteratorPrototype%`'s tag is a getter this path cannot call yet; an object that reaches it stays an abort (PR 8416).
 - An async function's own tag needs `%AsyncFunction.prototype%`, which the realm does not hold.

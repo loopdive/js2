@@ -16,8 +16,9 @@ const METHOD = "concat";
 
 /**
  * §23.1.3.2.1 IsConcatSpreadable(`item`), given `isArray`, its IsArray: an object's `@@isConcatSpreadable` decides by
- * ToBoolean unless it is `undefined`, and a primitive is never spread. IsArray has no effect on a realm without
- * Proxy, so it may precede the Get. Where the program holds no Symbol no property has the key, and IsArray decides.
+ * ToBoolean unless it is `undefined`, and a primitive is never spread. IsArray is not observable (no proxy of the
+ * realm can be revoked), so it may precede the Get. Where the program holds no Symbol (then it holds no proxy either)
+ * no property has the key, and IsArray decides.
  */
 function concatSpreadable(
   b: ObjectStaticBuilders,
@@ -36,7 +37,7 @@ function concatSpreadable(
     ];
   };
   const spread = b.fresh();
-  const instrs = b.kindChain(
+  const instrs = b.answeringProxies.kindChain(
     instr,
     item,
     spread,
