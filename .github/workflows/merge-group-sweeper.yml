@@ -18,6 +18,11 @@
 name: Merge-group sweeper (#1952)
 
 on:
+  # A replacement group may start without a push to main. Run the trusted
+  # default-branch workflow as soon as its CI is requested.
+  workflow_run:
+    workflows: ["CI", "Test262 Sharded"]
+    types: [requested, completed]
   push:
     # The moment groups rebuild is right after main moves. Note [skip ci]
     # pushes (baseline summaries) do NOT fire this trigger — those churn
@@ -32,17 +37,33 @@ on:
 permissions:
   actions: write
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: merge-group-sweeper
+  # Unrelated CI requests must not displace a pending sweep.
+  group: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event != 'merge_group' && github.run_id || 'merge-group-sweeper' }}
   cancel-in-progress: true # only the newest sweep matters
 
 jobs:
   sweep:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Only load code from the trusted default branch. The triggering
+      # workflow can be running an arbitrary contributor's merge commit.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/queue-test262-batch.mjs
+          sparse-checkout-cone-mode: false
+      - name: Recover deferred Test262 prefixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/queue-test262-batch.mjs recover
       - name: Cancel runs for dead queue refs
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -55,32 +76,50 @@ jobs:
           CANDIDATES=""
           for status in queued in_progress; do
             BATCH=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?event=merge_group&status=${status}&per_page=100" \
-              --jq '.workflow_runs[] | "\(.id)\t\(.head_branch)\t\(.name)"' 2>/dev/null || true)
+              --jq '.workflow_runs[] | "\(.id)\t\(.head_branch)\t\(.head_sha)\t\(.name)"' 2>/dev/null || true)
             [ -n "$BATCH" ] && CANDIDATES="${CANDIDATES}${BATCH}"$'\n'
           done
           if [ -z "$(printf '%s' "$CANDIDATES" | tr -d '[:space:]')" ]; then
             echo "No queued/in-progress merge_group runs — nothing to sweep."
             exit 0
           fi
-          LIVE_REFS=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/heads/gh-readonly-queue/*' 2>/dev/null | awk '{print $2}' | sed 's|^refs/heads/||') || {
+          LIVE_REFS=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/heads/gh-readonly-queue/*' 2>/dev/null | sed 's|refs/heads/||') || {
             echo "::warning::ls-remote failed — skipping sweep (fail-safe: cancel nothing)."
             exit 0
           }
           echo "Live queue refs:"
           printf '%s\n' "$LIVE_REFS" | sed 's/^/  /'
           CANCELLED=0
-          while IFS=$'\t' read -r id branch name; do
+          while IFS=$'\t' read -r id branch sha name; do
             [ -z "${id:-}" ] && continue
+            [[ "$sha" =~ ^[0-9a-f]{40}$ && "$id" =~ ^[0-9]+$ ]] || continue
             case "$branch" in
               gh-readonly-queue/*) ;;
               *) continue ;; # never touch non-queue runs
             esac
-            if printf '%s\n' "$LIVE_REFS" | grep -qxF "$branch"; then
+            # A rebuild may reuse a branch. Never cancel the current SHA.
+            if printf '%s\n' "$LIVE_REFS" | grep -Fx -- "$sha"$'\t'"$branch" >/dev/null; then
               echo "alive: $branch ($name, run $id)"
-            else
-              echo "DEAD ref: $branch — cancelling '$name' run $id"
-              gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/cancel" >/dev/null 2>&1 || true
+              continue
+            fi
+            # Recheck possible misses individually. A transport error is
+            # ambiguous, while exit 2 specifically means a missing ref.
+            rc=0
+            ref="refs/heads/$branch"
+            current=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$ref") || rc=$?
+            case "$rc" in
+              0)
+                tip=${current%%$'\t'*}
+                [[ "$tip" =~ ^[0-9a-f]{40}$ && "$current" == "$tip"$'\t'"$ref" && "$tip" != "$sha" ]] || continue
+                ;;
+              2) ;;
+              *) echo "::warning::Could not verify $ref"; continue ;;
+            esac
+            echo "Obsolete queue commit: $sha on $branch ($name, run $id)"
+            if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/cancel" >/dev/null; then
               CANCELLED=$((CANCELLED + 1))
+            else
+              echo "::warning::Cancellation rejected for run $id"
             fi
           done <<< "$CANDIDATES"
           echo "Sweep done — cancelled ${CANCELLED} run(s) for dead queue refs."

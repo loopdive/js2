@@ -24,6 +24,7 @@
 
 import { asAllocSiteId, type AllocKind, type AllocSiteId, type IrSiteId } from "../core/nodes.js";
 import { IR_CLASS_SHAPE_CELL, type IrType } from "../core/types.js";
+import { hasCollectionSlot, hasDateSlot } from "../../shared/contracts/native-slots.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import type {
   AllocSite,
@@ -38,34 +39,16 @@ export type {
   AllocRegistrySnapshot,
 } from "./contracts/allocations.js";
 
-// With the Prepared self-checks off (#7380) the prototype chain answers. The thrown probes below also find the slot
-// when the prototype was replaced or erased, which only a forged input does.
+// With the Prepared self-checks off (#7380) the prototype chain answers. The slot also shows when the prototype was
+// replaced or erased, which only a forged input does.
 
-function hasDateSlot(value: object): boolean {
-  if (!preparedValidationEnabled()) return value instanceof Date;
-  // The intrinsic tests the Date slot without coercion or toStringTag access. NaN still proves an invalid Date.
-  try {
-    Reflect.apply(Date.prototype.getTime, value, []);
-    return true;
-  } catch (error) {
-    // Only the intrinsic's incompatible-receiver error means "not a Date".
-    if (!(error instanceof TypeError)) throw error;
-    return false;
-  }
+function isDate(value: object): boolean {
+  return preparedValidationEnabled() ? hasDateSlot(value) : value instanceof Date;
 }
 
-function hasCollectionSlot(value: object): boolean {
-  if (!preparedValidationEnabled())
-    return value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet;
-  for (const has of [Map.prototype.has, Set.prototype.has, WeakMap.prototype.has, WeakSet.prototype.has]) {
-    try {
-      Reflect.apply(has, value, [value]);
-      return true;
-    } catch {
-      /* Not this native collection. */
-    }
-  }
-  return false;
+function isCollection(value: object): boolean {
+  if (preparedValidationEnabled()) return hasCollectionSlot(value);
+  return value instanceof Map || value instanceof Set || value instanceof WeakMap || value instanceof WeakSet;
 }
 
 /**
@@ -81,7 +64,7 @@ export function copyIrPreparationData<T>(value: T): T {
     if (typeof value === "function" || typeof value === "symbol") invalid("executable/symbol value");
     if (value === null || typeof value !== "object") return value;
     if (copies.has(value)) return copies.get(value);
-    if (hasDateSlot(value)) invalid("unsupported Date instance");
+    if (isDate(value)) invalid("unsupported Date instance");
     const prototype = Object.getPrototypeOf(value);
     if (prototype === Map.prototype || prototype === Set.prototype) {
       if (Reflect.ownKeys(value).length) invalid("collection has extra properties");
@@ -98,7 +81,7 @@ export function copyIrPreparationData<T>(value: T): T {
       if (!Object.isExtensible(value)) Object.preventExtensions(copy);
       return copy;
     }
-    if (hasCollectionSlot(value)) invalid("unsupported collection prototype");
+    if (isCollection(value)) invalid("unsupported collection prototype");
     const array = Array.isArray(value);
     if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
       invalid("unsupported object instance");
@@ -269,12 +252,17 @@ export class AllocSiteRegistry {
     readonly allocations: AllocSiteRegistry;
   } {
     const captured = copyIrPreparationData({ snapshot, data });
-    assertAllocRegistrySnapshot(captured.snapshot);
+    return { data: captured.data, allocations: AllocSiteRegistry.overSnapshot(captured.snapshot) };
+  }
+
+  /** Starts from `snapshot`'s own rows. A change replaces a row and never writes to it, so `snapshot` stays as it is. */
+  static overSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
+    assertAllocRegistrySnapshot(snapshot);
     const allocations = new AllocSiteRegistry();
-    for (const entry of captured.snapshot.entries) allocations.sites.push(entry);
-    allocations.metadataOrder = captured.snapshot.metadata.map((row) => row.id);
-    for (const row of captured.snapshot.metadata) allocations.meta[row.id] = new Map(row.entries);
-    return { data: captured.data, allocations };
+    for (const entry of snapshot.entries) allocations.sites.push(entry);
+    allocations.metadataOrder = snapshot.metadata.map((row) => row.id);
+    for (const row of snapshot.metadata) allocations.meta[row.id] = new Map(row.entries);
+    return allocations;
   }
 
   static fromSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
@@ -310,7 +298,7 @@ export class AllocSiteRegistry {
     const kind = type.kind === "closure" ? "closure" : "refcell";
     if (entry?.state !== "live" || entry.site.kind !== kind)
       throw new Error(`alloc registry: ${kind} retype of site ${id}, which is not a live ${kind} site`);
-    entry.site = { ...entry.site, type };
+    this.sites[id as number] = { ...entry, site: { ...entry.site, type } };
   }
 
   /** True iff `id` indexes a known site (any state). */
@@ -442,8 +430,8 @@ export class AllocSiteRegistry {
 
   /**
    * Return all minted provenance and metadata without retaining this registry.
-   * Callers that publish the snapshot must defensively own it before exposing
-   * it across a backend boundary.
+   * The rows are fresh; types, origins and metadata values are the registry's own, to be read and never written.
+   * Publishing them across a backend boundary takes a frozen copy (`freezePreparedIrValue`).
    */
   snapshot(): AllocRegistrySnapshot {
     const entries = this.sites.map((provenance): AllocRegistryProvenanceSnapshot => {

@@ -2,22 +2,26 @@
 /**
  * (#8039) The Prepared realm's proxy carrier (§10.5): a struct of its own, no ordinary object, holding
  * [[ProxyTarget]] and [[ProxyHandler]]. The IR dispatches the internal methods it answers before any realm operation
- * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy, but one that first tests "is an
- * object" (an ordinary object or a closure) reads it as a non-object, a wrong answer (#8064).
+ * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy; one that first tests "is an
+ * object" (an ordinary object or a closure) asks {@link abortOnProxy} before.
  */
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
-const PROXY_FIELD = { target: 0, handler: 1 } as const;
+/** `elements`, in a program with private elements alone: the ordinary object that holds the proxy's own (#8385). */
+export const PROXY_FIELD = { target: 0, handler: 1, elements: 2 } as const;
 
-export const createProxyCarrierType = (): StructTypeDef => ({
+export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
+    ...(holdsPrivateElements
+      ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
+      : []),
   ],
 });
 
@@ -26,26 +30,49 @@ const proxy = (proxyTypeIdx: number): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: proxyTypeIdx },
 ];
+const isProxy = (proxyTypeIdx: number, value: number): Instr[] => [
+  { op: "local.get", index: value },
+  { op: "any.convert_extern" },
+  { op: "ref.test", typeIdx: proxyTypeIdx },
+];
+
+/** The operand {@link abortOnProxy} takes: the proxy carrier, where the realm holds proxies. */
+export interface ProxyOperand {
+  readonly proxyTypeIdx?: number;
+}
+
+/**
+ * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a closure alone
+ * and would take it for no object. Nothing in a realm that holds no proxies.
+ */
+export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): Instr[] =>
+  proxyTypeIdx === undefined
+    ? []
+    : [...isProxy(proxyTypeIdx, value), { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }];
 
 /** `(externref) -> i32`: whether param 0 is a proxy. */
 export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
   locals: [],
-  body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "ref.test", typeIdx: proxyTypeIdx }],
+  body: isProxy(proxyTypeIdx, 0),
 });
 
-/** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
-export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => ({
+/**
+ * `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1, whose
+ * private elements, where the carrier holds them, are those of the new object `elements` pushes.
+ */
+export const buildProxyCreateDefinition = (proxyTypeIdx: number, elements: readonly Instr[]): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
+    ...elements,
     { op: "struct.new", typeIdx: proxyTypeIdx },
     { op: "extern.convert_any" },
   ],
 });
 
 /** `(externref) -> externref`: the proxy param 0's [[ProxyTarget]] or [[ProxyHandler]] (`field`). */
-export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
+export const buildProxySlotDefinition = (proxyTypeIdx: number, field: "target" | "handler"): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: PROXY_FIELD[field] }],
 });

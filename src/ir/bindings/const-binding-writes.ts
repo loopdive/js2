@@ -1,19 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7014) Syntactic write-to-`const` detection for the IR lowerer.
+ * (#7014) Writes to an immutable binding: a `const`, a class's name inside its
+ * body, or a named function expression's own name.
  *
- * A write to a `const` binding is a TypeScript error that still emits code, and
- * at run time it must throw a TypeError, which only the legacy lowering raises.
- * The selector therefore refuses a subject that writes a const
- * (`firstConstBindingWrite`), and (#7106) a destructuring declaration whose leaf
- * is written at all (`declarationBindingWritten`). (#7434) The Prepared path has
- * no selector, so from-ast's write entries ask `refuseImmutableWrite` per write.
+ * Such a write is a TypeScript error that still emits code. The selector refuses
+ * a subject that holds one (`firstConstBindingWrite`), and (#7106) a
+ * destructuring declaration whose leaf is written at all
+ * (`declarationBindingWritten`). (#8466) The Prepared path has no selector:
+ * from-ast lowers the write through `immutableReference`
+ * (`lowering/immutable-binding.ts`).
  */
 import { ts, forEachChild } from "../../ts-api.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { demoteToLegacy, refuseUnselected } from "../outcomes.js";
-import { collectPatternBindingNames, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
-import { getFunctionOwnLocals } from "../analysis/binding-info.js";
+import { collectPatternBindingNames, functionBodyBinds } from "../analysis/ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,
@@ -24,58 +24,50 @@ export function firstConstBindingWrite(root: ts.Node): ts.Identifier | undefined
   let write: ts.Identifier | undefined;
   const visit = (node: ts.Node): void => {
     if (write) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node) && isWriteToConstDeclaration(node)) write = node;
+    if (ts.isIdentifier(node) && isLexicalBindingWrite(node) && immutableBindingOf(node)) write = node;
     else forEachChild(node, visit);
   };
   visit(root);
   return write;
 }
 
-/** What `refuseImmutableWrite` reads of from-ast's lowering context. */
-interface ImmutableWriteContext {
-  readonly checker?: ts.TypeChecker;
-  readonly unselected?: boolean;
-  readonly funcName: string;
+/** (#8466) Whether `id` is a write that stores: one to an immutable binding throws, or does nothing. */
+export function storesBinding(id: ts.Identifier): boolean {
+  return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;
 }
 
 /**
- * A write to an immutable binding, whatever storage it has: a `const` (#7434), or a named function expression's own
- * name (#7354 T). It throws (§9.1.1.1.5; a sloppy write to the name is ignored), which IR does not lower yet. The
- * selector refuses both (`const-write`); from-ast, on a producer without one, refuses them before it writes.
- */
-export function refuseImmutableWrite(id: ts.Identifier, what: string, cx: ImmutableWriteContext): void {
-  if (!isWriteToConstDeclaration(id)) return;
-  const declaration = cx.checker?.getSymbolAtLocation(id)?.valueDeclaration;
-  if (declaration && ts.isFunctionExpression(declaration))
-    demoteToLegacy("property-write-unsupported", `ir/from-ast: write to the function expression name "${id.text}"`);
-  refuseUnselected(cx.unselected, "body-shape-rejected", `const-write: ${what} "${id.text}" (${cx.funcName})`);
-}
-
-/**
- * (#7014) Does the write target `id` resolve to a `const` binding? Syntactic:
+ * (#7014) The kind of immutable binding the write target `id` resolves to, or
+ * `undefined` for a mutable binding or none. Syntactic:
  * the nearest enclosing declaration of the name wins — a block's (a whole
  * `switch` body's) `let`/`const`/`var` (pattern leaves included), function or
  * class; a loop head; a catch parameter; a function's own locals (parameters,
- * hoisted `var`s). A named function expression's own name, and a class's name
- * inside its body, are immutable bindings, so they count as `const`.
+ * hoisted `var`s, a sloppy block function's `var` of B.3.2.1; its parameter
+ * list sees the parameters alone). A class's name inside its body is a strict immutable binding
+ * (§15.7.14 step 3.a), as a `const` is; a function expression's own name is not
+ * strict (§15.2.5), so only strict code's write to it throws.
  */
-function isWriteToConstDeclaration(id: ts.Identifier): boolean {
+export function immutableBindingOf(id: ts.Identifier): "const" | "function name" | undefined {
   const binds = (name: ts.BindingName): boolean => [...collectPatternBindingNames(name)].includes(id.text);
   const declares = (list: ts.VariableDeclarationList): boolean => list.declarations.some((d) => binds(d.name));
-  for (let n: ts.Node | undefined = id.parent; n; n = n.parent) {
+  for (let child: ts.Node = id, n = child.parent; n; child = n, n = child.parent) {
     if (ts.isBlock(n) || ts.isSourceFile(n) || ts.isModuleBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
       const declaredConst = blockDeclarations(n).get(id.text);
-      if (declaredConst !== undefined) return declaredConst;
+      if (declaredConst !== undefined) return declaredConst ? "const" : undefined;
     }
     if ((ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isForStatement(n)) && n.initializer) {
       const init = n.initializer;
-      if (ts.isVariableDeclarationList(init) && declares(init)) return (init.flags & ts.NodeFlags.Const) !== 0;
+      if (ts.isVariableDeclarationList(init) && declares(init)) {
+        return init.flags & ts.NodeFlags.Const ? "const" : undefined;
+      }
     }
-    if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return false;
-    if (isFunctionScopeBoundary(n) && getFunctionOwnLocals(n).has(id.text)) return false;
-    if ((ts.isFunctionExpression(n) || ts.isClassLike(n)) && n.name?.text === id.text) return true;
+    if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return undefined;
+    if (functionBodyBinds(n, child, id.text)) return undefined;
+    if (ts.isParameter(child) && (n as ts.SignatureDeclaration).parameters.some((p) => binds(p.name))) return undefined;
+    if (ts.isFunctionExpression(n) && n.name?.text === id.text) return "function name";
+    if (ts.isClassLike(n) && n.name?.text === id.text) return "const";
   }
-  return false;
+  return undefined;
 }
 
 /**

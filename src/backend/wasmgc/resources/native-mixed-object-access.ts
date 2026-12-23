@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalFunctionDefinition,
+  PhysicalModuleReservations,
+} from "../../../wasm/physical/module-reservations.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import {
   assertNativeValueResourcePlanFor,
   type NativeValueResourcePlan,
@@ -18,7 +23,6 @@ import {
   buildMixedObjectSetPrototype,
   type MixedObjectAccessOperands,
   type MixedObjectCarrier,
-  type MixedObjectDefinition,
 } from "../../../runtime/wasmgc/values/mixed-object-access-bodies.js";
 import {
   buildStringExoticIndexDefinition,
@@ -63,6 +67,7 @@ import {
   requireNativeDeclaredReservation,
   preflightNativeResourceRecipe,
 } from "./native-resource-declarations.js";
+import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeMixedObjectAccessDependencies {
   readonly realm: NativeObjectRealmDeclarations;
@@ -293,11 +298,18 @@ function operands(
     d.realm.objectPrototype.singleton,
     ...d.realm.entries.map((entry) => entry.singleton),
   ]);
+  // The state of an ordinary object is its first private slot; a wrapper's follows its payload.
+  const ordinaryState = firstSlot(own.layoutDependencies.objects.object);
+  const wrapperState = ordinaryState + 1;
   const carriers: MixedObjectCarrier[] = [
-    { kind: "string", typeIdx: own.layouts.types.String.typeIndex, stateField: 7 },
-    { kind: "ordinary", typeIdx: layout.types.ordinary.typeIndex, stateField: 6 },
+    { kind: "string", typeIdx: own.layouts.types.String.typeIndex, stateField: wrapperState },
+    { kind: "ordinary", typeIdx: layout.types.ordinary.typeIndex, stateField: ordinaryState },
     ...(["Boolean", "Number", "Symbol", "BigInt"] as const).map(
-      (kind): MixedObjectCarrier => ({ kind: "wrapper", typeIdx: own.layouts.types[kind].typeIndex, stateField: 7 }),
+      (kind): MixedObjectCarrier => ({
+        kind: "wrapper",
+        typeIdx: own.layouts.types[kind].typeIndex,
+        stateField: wrapperState,
+      }),
     ),
     { kind: "object-prototype", typeIdx: layout.types.objectPrototype.typeIndex },
     ...d.realm.entries.map(
@@ -305,7 +317,7 @@ function operands(
         kind: "native",
         typeIdx: entry.type.typeIndex,
         native: {
-          metadataId: entry.metadata.metadata.id,
+          metadataId: entry.metadata.metadataOrdinal,
           liftedTypeIdx: entry.metadata.signature.liftedFuncTypeIndex,
           singleton: singletons[index]!,
           singletonExtern: entry.singleton.object.type.kind === "externref",
@@ -350,12 +362,12 @@ const builders = {
 function canonical(
   tx: PhysicalModuleReservations,
   token: FunctionReservation,
-  definition: MixedObjectDefinition,
+  definition: PhysicalFunctionDefinition,
 ): void {
   tx.assertCompletedReservation(token);
   same(
     { locals: token.object.locals, body: token.object.body },
-    definition,
+    { locals: definition.locals, body: neutralToGc(definition.body) },
     "noncanonical executable dependency " + token.key,
   );
 }
@@ -383,7 +395,7 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
   const empty = planNativeStringLiteral(layout, !!flatten.utf8Decoder, "", "wtf16");
   if (empty.kind !== "global") fail("canonical empty literal is not a global");
   tx.assertCompletedReservation(flatten.emptyLiteral);
-  same(flatten.emptyLiteral.object.init, empty.init, "noncanonical executable empty literal");
+  same(flatten.emptyLiteral.object.init, neutralToGc(empty.init), "noncanonical executable empty literal");
   canonical(
     tx,
     lookup.equality.equals,
@@ -407,6 +419,7 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
       ...strings,
       objectTypeIdx: lookup.layouts.object.typeIndex,
       stringObjectTypeIdx: own.layouts.types.String.typeIndex,
+      firstSlot: firstSlot(lookup.layouts.object),
       propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
       indexIdx: d.stringOwn.arrayIndex.handle,
     }),

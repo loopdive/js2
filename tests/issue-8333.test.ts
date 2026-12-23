@@ -8,7 +8,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { abortBodies, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
-import { realmIntrinsicSelector, realmMethodId } from "../src/runtime/contracts/native-realm-catalog.js";
+import {
+  MATH_OWN_PROPERTIES_SELECTOR,
+  MUTABLE_OBJECT_SELECTOR,
+  realmIntrinsicSelector,
+} from "../src/runtime/contracts/native-realm-catalog.js";
 import { AWAIT_FUNCTIONS } from "../src/shared/contracts/promise-members.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -191,12 +195,7 @@ it(
   SLOW,
 );
 
-it("Await's closures take selectors after every earlier one, which programs without async code encode", () => {
-  const earlier = [
-    realmMethodId("Date", "parse"),
-    realmMethodId("ArrayBuffer", "isView"),
-    realmMethodId("Symbol", "for"),
-  ];
-  const last = Math.max(...earlier.map(realmIntrinsicSelector));
-  for (const { id } of Object.values(AWAIT_FUNCTIONS)) expect(realmIntrinsicSelector(id)).toBeGreaterThan(last);
+it("Await's closures take selectors after the two that generated code fixes", () => {
+  const fixed = Math.max(MATH_OWN_PROPERTIES_SELECTOR, MUTABLE_OBJECT_SELECTOR);
+  for (const { id } of Object.values(AWAIT_FUNCTIONS)) expect(realmIntrinsicSelector(id)).toBeGreaterThan(fixed);
 });

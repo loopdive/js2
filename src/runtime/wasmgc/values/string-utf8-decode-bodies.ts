@@ -1,28 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
-export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { locals: LocalDef[]; body: Instr[] } {
+export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): NeutralFunction {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: layout.utf8StrTypeIdx, fieldIdx: 0 }, // len
+    { op: "record.get", type: layout.utf8StrTypeIdx, field: 0 }, // len
     { op: "local.set", index: 1 },
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: layout.utf8StrTypeIdx, fieldIdx: 1 }, // byteLen
+    { op: "record.get", type: layout.utf8StrTypeIdx, field: 1 }, // byteLen
     { op: "local.set", index: 2 },
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: layout.utf8StrTypeIdx, fieldIdx: 3 }, // data (ref $__str_data_u8)
+    { op: "record.get", type: layout.utf8StrTypeIdx, field: 3 }, // data (ref $__str_data_u8)
     { op: "local.set", index: 3 },
-    // out = array.new_default $__str_data(len)
+    // out = sequence.new_default $__str_data(len)
     { op: "local.get", index: 1 },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: 4 },
     // b is the absolute byte offset; local 2 becomes the exclusive byte end.
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: layout.utf8StrTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: layout.utf8StrTypeIdx, field: 2 },
     { op: "local.tee", index: 5 },
     { op: "local.get", index: 2 },
     { op: "i32.add" },
@@ -42,10 +43,10 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
             { op: "local.get", index: 2 },
             { op: "i32.ge_s" },
             { op: "br_if", depth: 1 },
-            // c0 = data[b] & 0xFF (array.get_u zero-extends an i8 lane)
+            // c0 = data[b] & 0xFF (sequence.get_unsigned zero-extends an i8 lane)
             { op: "local.get", index: 3 },
             { op: "local.get", index: 5 },
-            { op: "array.get_u", typeIdx: layout.utf8StrDataTypeIdx },
+            { op: "sequence.get_unsigned", type: layout.utf8StrDataTypeIdx },
             { op: "local.set", index: 7 },
             // dispatch on c0
             { op: "local.get", index: 7 },
@@ -81,7 +82,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                     { op: "local.get", index: 5 },
                     { op: "i32.const", value: 1 },
                     { op: "i32.add" },
-                    { op: "array.get_u", typeIdx: layout.utf8StrDataTypeIdx },
+                    { op: "sequence.get_unsigned", type: layout.utf8StrDataTypeIdx },
                     { op: "i32.const", value: 0x3f },
                     { op: "i32.and" },
                     { op: "i32.or" },
@@ -110,8 +111,8 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                         { op: "i32.const", value: 1 },
                         { op: "i32.add" },
                         {
-                          op: "array.get_u",
-                          typeIdx: layout.utf8StrDataTypeIdx,
+                          op: "sequence.get_unsigned",
+                          type: layout.utf8StrDataTypeIdx,
                         },
                         { op: "i32.const", value: 0x3f },
                         { op: "i32.and" },
@@ -123,8 +124,8 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                         { op: "i32.const", value: 2 },
                         { op: "i32.add" },
                         {
-                          op: "array.get_u",
-                          typeIdx: layout.utf8StrDataTypeIdx,
+                          op: "sequence.get_unsigned",
+                          type: layout.utf8StrDataTypeIdx,
                         },
                         { op: "i32.const", value: 0x3f },
                         { op: "i32.and" },
@@ -147,8 +148,8 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                         { op: "i32.const", value: 1 },
                         { op: "i32.add" },
                         {
-                          op: "array.get_u",
-                          typeIdx: layout.utf8StrDataTypeIdx,
+                          op: "sequence.get_unsigned",
+                          type: layout.utf8StrDataTypeIdx,
                         },
                         { op: "i32.const", value: 0x3f },
                         { op: "i32.and" },
@@ -160,8 +161,8 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                         { op: "i32.const", value: 2 },
                         { op: "i32.add" },
                         {
-                          op: "array.get_u",
-                          typeIdx: layout.utf8StrDataTypeIdx,
+                          op: "sequence.get_unsigned",
+                          type: layout.utf8StrDataTypeIdx,
                         },
                         { op: "i32.const", value: 0x3f },
                         { op: "i32.and" },
@@ -173,8 +174,8 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                         { op: "i32.const", value: 3 },
                         { op: "i32.add" },
                         {
-                          op: "array.get_u",
-                          typeIdx: layout.utf8StrDataTypeIdx,
+                          op: "sequence.get_unsigned",
+                          type: layout.utf8StrDataTypeIdx,
                         },
                         { op: "i32.const", value: 0x3f },
                         { op: "i32.and" },
@@ -211,7 +212,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                 { op: "i32.const", value: 10 },
                 { op: "i32.shr_u" },
                 { op: "i32.or" },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: 6 },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -224,7 +225,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                 { op: "i32.const", value: 0x3ff },
                 { op: "i32.and" },
                 { op: "i32.or" },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: 6 },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -235,7 +236,7 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
                 { op: "local.get", index: 4 },
                 { op: "local.get", index: 6 },
                 { op: "local.get", index: 8 },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: 6 },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -247,11 +248,11 @@ export function buildStringUtf8ToFlatDefinition(layout: NativeStringLayout): { l
         },
       ],
     },
-    // return struct.new $NativeString(len, 0, out)
+    // return record.new $NativeString(len, 0, out)
     { op: "local.get", index: 1 },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: 4 },
-    { op: "struct.new", typeIdx: strTypeIdx },
+    { op: "record.new", type: strTypeIdx },
   ];
   return {
     locals: [

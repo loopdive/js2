@@ -24,7 +24,9 @@
  */
 import { ts } from "../../ts-api.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
 import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -67,7 +69,7 @@ export function blockVarProperties(
       ts.isFunctionDeclaration(node) &&
       functions.some((entry) => entry.declaration === node && names.has(node.name!.text)),
     resolves: (node: ts.Identifier) =>
-      names.has(node.text) && blockFunctionReference(functions, node, checker.getSymbolAtLocation(node)) === "var",
+      names.has(node.text) && blockFunctionReference(functions, node, identifierValueSymbol(checker, node)) === "var",
   };
 }
 
@@ -290,7 +292,7 @@ function blockHomeName(name: string, index: number): string {
 function boundInEnclosingFunction(node: ts.Identifier): boolean {
   for (let scope = node.parent; !ts.isSourceFile(scope); scope = scope.parent) {
     if (
-      ts.isFunctionLike(scope) &&
+      opensVarScope(scope) &&
       (scopeBindsName(scope, node.text) ||
         annexBBlockFunctions(scope).some((entry) => entry.declaration.name.text === node.text))
     )

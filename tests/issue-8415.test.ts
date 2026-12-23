@@ -95,13 +95,14 @@ say(Object.getPrototypeOf(Array.fromAsync([])) === Promise.prototype); say(Array
 try { new Array.fromAsync([]); } catch (e) { say(e.name); }`,
 );
 
-// V8 closes the iterator after these errors too, and never settles where that close throws. §23.1.2.1 step 3.j closes it
-// only for the mapper, the mapped promise and the definition.
+// V8 closes the iterator after these errors too, a job later, and never settles where that close throws. §23.1.2.1 step
+// 3.j closes it only for the mapper, the mapped promise and the definition.
 it(
   "an error of the protocol or of `length` leaves the iterator open, and the mapper's error wins over the close's",
   async () => {
     const program = `function Sized() { Object.defineProperty(this, "length", { value: 9 }); }
 on("next", Array.fromAsync(steps("asyncIterator", function () { throw "next"; }, ended)));
+on("element", Array.fromAsync([Promise.reject("element")]));
 on("answer", Array.fromAsync(steps("asyncIterator", function () { return 1; }, ended)));
 on("length", Array.fromAsync.call(Sized, steps("asyncIterator", function () { return { done: true }; }, ended)));
 on("close", Array.fromAsync(steps("asyncIterator", two, function () { throw "close"; }), function () { throw "map"; }));`;
@@ -112,6 +113,7 @@ on("close", Array.fromAsync(steps("asyncIterator", two, function () { throw "clo
       "1 answer threw TypeError",
       "1 length threw TypeError",
       "1 close threw map",
+      "2 element threw element",
     ]);
   },
   SLOW,

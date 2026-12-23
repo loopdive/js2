@@ -29,12 +29,14 @@ export function createAbruptExitLowering<S>(
   ctrlStack: ControlFrame[],
   {
     funcName,
+    properTail,
     resultType,
     allocScratchLocal,
     emitBufferAsStatements,
     resolveIteratorReturn,
   }: {
     funcName: string;
+    properTail: true | undefined;
     resultType: () => ValType;
     allocScratchLocal: (name: string, type: ValType) => number;
     emitBufferAsStatements: (body: readonly IrInstr[], out: S) => void;
@@ -58,7 +60,7 @@ export function createAbruptExitLowering<S>(
   const emitReturnExit = (valued: boolean, out: S): void => {
     const target = returnTarget();
     if (target < 0) {
-      emitter.emitReturn(out);
+      emitter.emitReturn(out, properTail);
       return;
     }
     const frame = ctrlStack[target]!;
@@ -85,7 +87,7 @@ export function createAbruptExitLowering<S>(
       emitter.emitLocalGet(exit.value, out);
       const type = resultType();
       if (type.kind === "ref" || type.kind === "ref_extern") {
-        emitter.pushRaw(out, { op: "ref.as_non_null" }); // pushraw-ok(#7734): refine the saved result to its physical return type
+        emitter.pushRaw(out, { op: "object.non_null" }); // pushraw-ok(#7734): refine the saved result to its physical return type
       }
     }
     emitReturnExit(exit.value !== undefined, out);

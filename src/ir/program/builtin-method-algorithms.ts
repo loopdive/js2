@@ -2,26 +2,40 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`,
- * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
- * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, (#8402) the
+ * Math members the realm calls natively and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their
+ * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
-import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { NUMERIC_MATH_METHODS, mathParameters, type NumericMathMethod } from "../../shared/contracts/math-methods.js";
+import type { HeldStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
-import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { TO_OBJECT, argumentCount, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { forEachIterated } from "./dynamic-for-of.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  callbackCall,
+  namedKey,
+  hasBrand,
+  operand,
+  realmCall,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { functionChainAnswer } from "./dynamic-function-operations.js";
+import { functionChainAnswer, ordinaryHasInstance } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
+import { REALM_STRING_FUNCTIONS } from "./realm-string-function-contracts.js";
+import { argumentString } from "./string-operands.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -39,20 +53,21 @@ export interface BuiltinCall {
   readonly argumentVector?: IrValueId;
   readonly detached: boolean;
 }
+/** A built-in's steps over a call of it, into the call's result. */
+export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
-/** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
+/** (#8119) A built-in's call without a callee: a protocol step's (`dynamic-iterator-protocol.ts`), a shared body's. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
-/** Convert only the required operands in order, after all argument effects. */
+/** Convert only the parameters in order, after all argument effects; a missing one is `undefined`, whose ToNumber is NaN. */
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  name: "pow" | "log" | "atan2",
+  name: NumericMathMethod,
   result: IrValueId,
 ): IrInstr[] {
-  const { arity, intrinsic } = NUMERIC_MATH_METHODS[name];
-  const operands = arity === 2 ? [args[0], args[1]] : [args[0]];
-  const numbers = operands.map((value) => {
+  const plan = NUMERIC_MATH_METHODS[name];
+  const numbers = mathParameters<IrValueId | undefined>(plan, args, () => undefined).map((value) => {
     const id = b.fresh();
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
@@ -62,12 +77,18 @@ export function mathFixed(
     ...numbers.flatMap(({ body }) => body),
     b.intrinsic(
       instr,
-      intrinsic,
+      plan.intrinsic,
       numbers.map(({ id }) => id),
       answer,
     ),
     b.intrinsic(instr, "js.number.box", [answer], result),
   ];
+}
+
+/** (#8402) `Math.random`: the realm's generator, after all argument effects; no parameter converts. */
+export function mathRandom(b: ObjectStaticBuilders, { instr }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const answer = b.fresh();
+  return [realmCall("js.object.math-random", [], answer), b.intrinsic(instr, "js.number.box", [answer], result)];
 }
 
 /** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
@@ -114,6 +135,34 @@ export function mathExtrema(
   ];
 }
 
+/**
+ * (#8359) §21.3.2.34 Math.sumPrecise: each value `items` yields must be a Number (no conversion: a TypeError, after
+ * `forEachIterated` closes the iterator), and is added to the call's exact sum (`sum-precise-bodies.ts`), which
+ * answers once the iteration ends. A missing `items` is `undefined`, which has no iterator.
+ */
+export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const items = operand(b, instr, args[0]);
+  const [state, sum] = [b.fresh(), b.fresh()];
+  const add = (value: IrValueId): IrInstr[] => {
+    const number = b.holds(instr, value, ["number"]);
+    const unboxed = b.fresh();
+    const added: Arm = (r) => [
+      b.intrinsic(instr, "js.number.unbox", [value], unboxed),
+      realmCall("js.object.sum-precise-add", [state, unboxed]),
+      carried(value, r),
+    ];
+    const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Math.sumPrecise takes only Numbers", r);
+    return [...number.instrs, b.branch(number.cond, added, invalid, b.fresh(), CARRIER)];
+  };
+  return [
+    ...items.instrs,
+    realmCall("js.object.sum-precise-new", [], state),
+    ...forEachIterated(b, instr, items.value, "Math.sumPrecise", add),
+    realmCall("js.object.sum-precise-result", [state], sum),
+    b.intrinsic(instr, "js.number.box", [sum], result),
+  ];
+}
+
 /** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
 export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const operands = [args[0], args[1]].map((value) => {
@@ -128,6 +177,14 @@ export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall,
     realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
   ];
 }
+
+/** (#8572) A call of the global function `name` through its value: ToString of the first argument, then its contract. */
+export const heldStringFunction =
+  (name: HeldStringFunctionName) =>
+  (b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const string = b.fresh();
+    return [...argumentString(b, instr, args[0], string), realmCall(REALM_STRING_FUNCTIONS[name], [string], result)];
+  };
 
 const constant =
   (answer: boolean) =>
@@ -195,6 +252,14 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
+/** (#8589) §20.2.3.6 Function.prototype[@@hasInstance](V): OrdinaryHasInstance(this, V), `false` for a non-callable `this`. */
+export function functionHasInstance(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const { instr, receiver } = call;
+  const value = operand(b, instr, call.args[0]);
+  const test = ordinaryHasInstance(b.functionOperations, instr, value.value, receiver, constant(false));
+  return [...value.instrs, ...boxedBoolean(b, instr, test, result)];
+}
+
 /**
  * (#8142) §20.1.3.5 Object.prototype.toLocaleString: Invoke(this, "toString"), whose GetV reads ToObject(this) with
  * `this` itself as the receiver and calls the method on `this`: a conversion method the realm holds in place, any other
@@ -214,32 +279,35 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Object.prototype.toLocaleString receiver", undefined, object),
     ...key.instrs,
-    realmCall("js.object.get", [object, key.key, receiver], method),
+    objectOperation(b, "get", [object, key.key, receiver], method),
     ...invoke(result),
   ];
 }
 
-/** Whether a carrier of the given kind has one of the realm's brands `brands` (their flag bits). */
-const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: number): Arm =>
-  isOrdinaryObject(kind) ? (r) => b.selectorCall("js.object.has-brand", [value], brands, r) : constant(false);
+/** Whether a carrier of the given kind has one of the realm's brands `brands`. */
+const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
+  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
 
 /** Whether a carrier of the given kind has the realm's Array brand. */
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
   brandOfKind(b, value, kind, REALM_BRAND.array);
 
-/** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
+/**
+ * The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. (#8541)
+ * A proxy has none: it lacks its target's internal slots.
+ */
 const argumentBranded =
-  (brands: number) =>
+  (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
       boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
-    return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+    return b.answeringProxies.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
   };
 
-/** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
-export const isArray = argumentBranded(REALM_BRAND.array);
+/** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
+export const isError = argumentBranded(REALM_BRAND.error);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
-export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);
+export const isView = argumentBranded(anyBrand(REALM_BRAND.dataView, REALM_BRAND.typedArray));

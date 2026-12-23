@@ -16,6 +16,12 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [8330, 8401, 8414]
 related: [8083, 8333, 8386, 8348]
+loc-budget-allow:
+  - src/ir/from-ast.ts
+  # 2026-12-23: +12 lines over the merged main, all of #8330: the coroutine predicate of an async declaration and its
+  # hand-over to `lowerGeneratorClosureStart`; the walk itself stays in `generator-closures.ts`.
+  - src/runtime/contracts/native-realm-catalog.ts
+  # 2026-12-23: +3 lines: the row and the selector of Array.fromAsync, in the tables that list each built-in.
 ---
 
 # #8415 — `Array.fromAsync` on the Prepared path
@@ -47,7 +53,7 @@ written with the front end's builder in `src/ir/async/array-from-async.ts`. The 
 `IR_DYN_ASYNC_START` starts an async function's body and answers that promise.
 
 **2. One function per program, where a site needs it.** The built-in's algorithm calls the helper symbol
-`IR_DYN_ARRAY_FROM_ASYNC`. The pass that lifts the shared conversions (`to-primitive-helpers.ts`) already gives such a
+`IR_DYN_ARRAY_FROM_ASYNC`. The pass that lifts the shared conversions (`shared-functions.ts`) already gives such a
 symbol one derived function on its first call and legalizes it; it learns to take a body besides the one-call helpers.
 A program without a site has no function, so it stays byte-identical.
 

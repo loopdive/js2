@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
+import { EQ_HEAP_TYPE, NONE_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import {
   advanceObjectPropertyProbe,
@@ -12,6 +12,8 @@ import {
 export interface OrdinaryObjectCreateResources {
   readonly objectTypeIdx: TypeHandle;
   readonly propMapTypeIdx: TypeHandle;
+  /** How many fields the program's ordinary object has; omitted, those of an object without private elements. */
+  readonly fieldCount?: number;
   readonly initialCapacity: number;
 }
 export interface OrdinaryObjectInsertResources extends ObjectFindResources {
@@ -25,23 +27,46 @@ export interface OrdinaryObjectGrowResources {
   readonly tombstoneFlag: number;
 }
 
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../shared/contracts/ordinary-record-layout.js";
+import { OBJECT_FIELD_COUNT } from "./object-layouts.js";
 import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
 
 export { NATIVE_OBJECT_INITIAL_CAPACITY };
 /** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
 export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
-/** Initialize the storage fields shared by ordinary objects and their native subtypes. */
-export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialCapacity: number, flags = 0): Instr[] {
+/**
+ * Initialize the storage fields shared by ordinary objects and their native subtypes, `fieldCount` with the
+ * [[Prototype]] before them; `flags` is the word or pushes it. (#8385) An object starts without private elements.
+ */
+export function ordinaryObjectStorageFields(
+  propMapTypeIdx: TypeHandle,
+  initialCapacity: number,
+  fieldCount: number,
+  flags: number | readonly Instr[] = 0,
+): Instr[] {
   return [
     { op: "i32.const", value: initialCapacity },
     { op: "array.new_default", typeIdx: propMapTypeIdx },
     { op: "i32.const", value: 0 }, // count
     { op: "i32.const", value: 0 }, // tombstones
-    { op: "i32.const", value: flags }, // flags
+    ...(typeof flags === "number" ? [{ op: "i32.const", value: flags } as const] : flags),
     { op: "i32.const", value: 0 }, // nextSeq
+    ...emptyPrivateElements(fieldCount),
   ];
+}
+
+/** (#8385) The null list of private elements, in a program whose ordinary object has that field. */
+const emptyPrivateElements = (fieldCount: number): Instr[] =>
+  fieldCount > OBJECT_FIELD_COUNT ? [{ op: "ref.null", typeIdx: NONE_HEAP_TYPE }] : [];
+
+/** What the header of a native subtype's allocation reads of its body's operands. */
+interface NativeObjectHeaderOperands {
+  readonly objectTypeIdx: number;
+  readonly mapTypeIdx: TypeHandle;
+  /** The subtype's first private slot: how many fields the program's ordinary object has. */
+  readonly firstSlot: number;
 }
 
 /**
@@ -49,22 +74,21 @@ export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialC
  * then empty storage whose flags are `brand`.
  */
 export const nativeObjectHeader = (
-  objectTypeIdx: number,
-  propMapTypeIdx: TypeHandle,
+  { objectTypeIdx, mapTypeIdx, firstSlot }: NativeObjectHeaderOperands,
   prototype: readonly Instr[],
-  brand = 0,
+  brand?: RealmBrand,
 ): Instr[] => [
   ...prototype,
   ...asOrdinaryObject(objectTypeIdx),
-  ...ordinaryObjectStorageFields(propMapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, brand),
+  ...ordinaryObjectStorageFields(mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, firstSlot, brand),
 ];
 
 /** Canonical storage construction; the compatibility caller keeps the default prototype encoding. */
 export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateResources): Instr[] {
-  const { objectTypeIdx, propMapTypeIdx, initialCapacity } = resources;
+  const { objectTypeIdx, propMapTypeIdx, initialCapacity, fieldCount = OBJECT_FIELD_COUNT } = resources;
   return [
     { op: "ref.null", typeIdx: objectTypeIdx },
-    ...ordinaryObjectStorageFields(propMapTypeIdx, initialCapacity),
+    ...ordinaryObjectStorageFields(propMapTypeIdx, initialCapacity, fieldCount),
     { op: "struct.new", typeIdx: objectTypeIdx },
     { op: "extern.convert_any" },
   ];
@@ -246,19 +270,19 @@ export function buildOrdinaryObjectInsertBody(
   ];
 }
 
-/** The grow layout reserves old table (1), index (3), length (4) and current entry (5). */
+/** Visit each occupied, non-deleted slot once, in map order. */
 export function scanLivePropertyEntries(
   {
     propMapTypeIdx,
     propEntryTypeIdx,
     tombstoneFlag: FLAG_TOMBSTONE,
   }: Pick<OrdinaryObjectGrowResources, "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag">,
+  { map, cursor, capacity, entry }: { map: number; cursor: number; capacity: number; entry: number },
   liveEntry: Instr[],
 ): Instr[] {
   return [
-    // for i in 0..oldLen: replay live entries
     { op: "i32.const", value: 0 },
-    { op: "local.set", index: 3 },
+    { op: "local.set", index: cursor },
     {
       op: "block",
       blockType: { kind: "empty" },
@@ -267,23 +291,23 @@ export function scanLivePropertyEntries(
           op: "loop",
           blockType: { kind: "empty" },
           body: [
-            { op: "local.get", index: 3 },
-            { op: "local.get", index: 4 },
+            { op: "local.get", index: cursor },
+            { op: "local.get", index: capacity },
             { op: "i32.ge_u" },
             { op: "br_if", depth: 1 },
-            // e = old[i]
-            { op: "local.get", index: 1 },
-            { op: "local.get", index: 3 },
+
+            { op: "local.get", index: map },
+            { op: "local.get", index: cursor },
             { op: "array.get", typeIdx: propMapTypeIdx },
-            { op: "local.tee", index: 5 },
-            // if e != null && !(e.flags & TOMBSTONE): re-insert
+            { op: "local.tee", index: entry },
+
             { op: "ref.is_null" },
             { op: "i32.eqz" },
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
-                { op: "local.get", index: 5 },
+                { op: "local.get", index: entry },
                 { op: "ref.as_non_null" },
                 { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
                 { op: "i32.const", value: FLAG_TOMBSTONE },
@@ -296,11 +320,11 @@ export function scanLivePropertyEntries(
                 },
               ],
             },
-            // i++
-            { op: "local.get", index: 3 },
+
+            { op: "local.get", index: cursor },
             { op: "i32.const", value: 1 },
             { op: "i32.add" },
-            { op: "local.set", index: 3 },
+            { op: "local.set", index: cursor },
             { op: "br", depth: 0 },
           ],
         },

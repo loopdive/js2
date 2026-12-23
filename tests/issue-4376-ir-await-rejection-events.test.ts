@@ -6,7 +6,8 @@ import {
 } from "../src/runtime/wasmgc/promise/rejection-event-bodies.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { wasmValueTypeConverter } from "../src/ir/index.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
 import { lowerIrFunctionBody } from "../src/ir/lower-generic.js";
@@ -61,7 +62,7 @@ it.each([
   const lowered = lowerIrFunctionBody(
     fn,
     resolver,
-    new WasmGcEmitter(resolver),
+    new NeutralEmitter(resolver),
     wasmValueTypeConverter("wasmgc", resolver, fn.name),
   );
   const module = createEmptyModule();
@@ -89,7 +90,7 @@ it.each([
       typeIdx: 1,
       exported: true,
       locals: lowered.locals.flatMap((local) => local.slots.map((type) => ({ name: local.name, type }))),
-      body: lowered.body,
+      body: neutralToGc(lowered.body),
     },
     {
       name: "rejected",

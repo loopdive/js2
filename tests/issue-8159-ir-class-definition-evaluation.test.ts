@@ -2,9 +2,10 @@
 //
 // #8159 — on the standalone Prepared path a class's definition evaluates the computed key of each method and accessor,
 // in element order, once (ToPropertyKey), before the element's function exists, which SetFunctionName names after
-// the key; and a member binds an array rest element in a parameter pattern. A key that reads the class's own binding
-// (its TDZ), a key that makes a function and an object rest element stay refused at select ((#8167) an `extends`
-// clause is evaluated now). Each compile takes seconds, so the sub-checks are batched.
+// the key; and a member binds an array rest element in a parameter pattern ((#8334) an object rest element:
+// `tests/issue-8334-copy-data-properties.test.ts`). A key that reads the class's own binding (its TDZ) and a key that
+// makes a function stay refused at select ((#8167) an `extends` clause is evaluated now). Each compile takes seconds,
+// so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -13,6 +14,11 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 240_000;
 
 it.each([
+  [
+    "a member binds an object rest element in a parameter pattern",
+    `class C { m([{ x, ...a }]) { return x + Object.keys(a).join() + a.z; } }
+var out = new C().m([{ x: 1, y: 2, z: 3 }]);`,
+  ],
   [
     "computed keys run in element order, each converted once, and name the element's function",
     `var log = "";
@@ -82,17 +88,6 @@ var out = c.m([1, 2, 3]) + "|" + c.m([]) + "|" + C.s({ p: [4, 5] }) + "|" + c.w 
 it.each([
   ["a key reading the class's binding", "class C { [C]() {} }\nnew C();", "is read before its definition may have run"],
   ["a key making a function", "class C { [(() => 'm')()]() {} }\nnew C();", "has a computed key that makes a function"],
-  ["a computed field key", "class C { [Math.random()] = 1; }", "evaluates a computed key"],
-  [
-    "an object rest element",
-    "class C { m([{ ...a }]) { return a; } }\nnew C().m([{}]);",
-    "has an object rest element in a parameter pattern",
-  ],
-  [
-    "a computed key of a class in an uncalled function",
-    "var k = 'm';\nfunction f() { class C { [k]() {} } return C; }",
-    "is declared inside a block or function",
-  ],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),

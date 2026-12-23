@@ -17,20 +17,11 @@ import type {
   NativeBuiltinObject,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../../runtime/contracts/well-known-symbols.js";
 import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
-/**
- * The symbol keys the kernel seeds, by catalog key: (#8108) a species constructor's `@@species` and (#8119) a default
- * iterator's owner's `@@iterator` beside `@@toStringTag`.
- */
-const SEEDED_SYMBOLS: Partial<Record<string, number>> = {
-  "Symbol.toStringTag": WELL_KNOWN_SYMBOL_IDS.toStringTag,
-  "Symbol.species": WELL_KNOWN_SYMBOL_IDS.species,
-  "Symbol.iterator": WELL_KNOWN_SYMBOL_IDS.iterator,
-  "Symbol.asyncIterator": WELL_KNOWN_SYMBOL_IDS.asyncIterator,
-};
-const realmStorageKey = (key: NativeRealmPropertyKey) =>
-  key.kind === "string" ? key.value : SEEDED_SYMBOLS[key.value];
+/** The kernel's key of a catalog property: a symbol's is its well-known id. */
+const realmStorageKey = (key: NativeRealmPropertyKey): string | number =>
+  key.kind === "string" ? key.value : WELL_KNOWN_SYMBOL_IDS[key.value.slice("Symbol.".length) as WellKnownSymbolName];
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
@@ -75,7 +66,7 @@ export function familyProperties(
 ): NativeBuiltinProperty[] {
   return row.properties.flatMap((property): NativeBuiltinProperty[] => {
     const key = realmStorageKey(property.key);
-    if (key === undefined || (typeof key === "string" && row.callable && SEEDED_BY_THE_KERNEL.has(key))) return [];
+    if (typeof key === "string" && row.callable && SEEDED_BY_THE_KERNEL.has(key)) return [];
     const seeded = (value: NativeBuiltinProperty["value"], writable: boolean): NativeBuiltinProperty[] => [
       {
         key,
@@ -135,7 +126,7 @@ export function familyObjects(
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
     .map((row) => ({
       id: row.id,
-      prototype: kernelId(row.prototype!),
+      prototype: row.prototype === null ? null : kernelId(row.prototype),
       ...(row.primitiveData === undefined ? {} : { primitiveData: row.primitiveData }),
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
@@ -150,9 +141,11 @@ export function familyObjects(
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;
+  // (#8547) Its accessor `__proto__` is seeded where the realm holds the root complete.
   const held = rootRow.properties.filter(
-    (property) => property.kind === "data" && property.value.kind === "intrinsic" && members.has(property.value.id),
+    (property) =>
+      property.kind === "accessor" || (property.value.kind === "intrinsic" && members.has(property.value.id)),
   );
-  const root = familyProperties({ ...rootRow, properties: held }, entryOf, false);
+  const root = familyProperties({ ...rootRow, properties: held }, entryOf, true);
   return { ...(objects.length === 0 ? {} : { objects }), ...(root.length === 0 ? {} : { root }) };
 }

@@ -11001,15 +11001,14 @@ export function emitToUint32Helper(ctx: CodegenContext): void {
   const funcIdx = ctx.numImportFuncs + ctx.mod.functions.length;
   ctx.funcMap.set("__toUint32", funcIdx);
   const body: Instr[] = [{ op: "local.get", index: 0 }];
-  emitWasmInt32Coercion(body, { bits: 1, exponent: 2, significand: 3, magnitude: 4 });
+  emitWasmInt32Coercion(body, { bits: 1, exponent: 2, sign: 3 });
   ctx.mod.functions.push({
     name: "__toUint32",
     typeIdx,
     locals: [
       { name: "$to_uint32_bits", type: { kind: "i64" } },
       { name: "$to_uint32_exponent", type: { kind: "i64" } },
-      { name: "$to_uint32_significand", type: { kind: "i64" } },
-      { name: "$to_uint32_magnitude", type: { kind: "i64" } },
+      { name: "$to_uint32_sign", type: { kind: "i64" } },
     ],
     body,
     exported: false,

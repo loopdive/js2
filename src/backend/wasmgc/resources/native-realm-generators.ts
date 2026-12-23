@@ -20,7 +20,6 @@ import {
   buildGeneratorResume,
   type GeneratorOperands,
 } from "../../../runtime/wasmgc/values/realm-generator-bodies.js";
-import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import {
   heldPrototype,
@@ -28,6 +27,8 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
+import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -35,24 +36,14 @@ const ANY = { kind: "anyref" } as const;
 
 /** The carrier over the extensible ordinary `object`, the step type and the creation function. */
 export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== OBJECT_FIELD.nextSeq + 1)
-    throw new Error("native realm generators: the ordinary carrier is not extensible");
   const stepTypeIdx = tx.internFunctionType([ANY, I32, EXT], [EXT, I32], "$GeneratorStep");
   // Nullable, as no presentation widens a non-null reference to a type outside the realm's own.
   const step = { kind: "ref_null", typeIdx: stepTypeIdx } as const;
-  const carrier = tx.reserveType(key, {
-    kind: "struct",
-    name: "$RealmGenerator",
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [
-      ...shape.fields,
-      { name: "[[GeneratorFrame]]", type: ANY, mutable: false },
-      { name: "[[GeneratorStep]]", type: step, mutable: false },
-      { name: "[[GeneratorDone]]", type: I32, mutable: true },
-    ],
-  });
+  const carrier = reserveSlotCarrier(tx, key, "$RealmGenerator", object, [
+    { name: "[[GeneratorFrame]]", type: ANY, mutable: false },
+    { name: "[[GeneratorStep]]", type: step, mutable: false },
+    { name: "[[GeneratorDone]]", type: I32, mutable: true },
+  ]);
   const create = tx.reserveFunction(`${key}:create`, "__realm_generator_create", {
     params: [EXT, ANY, step],
     results: [EXT],
@@ -62,14 +53,19 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
     create,
     stepTypeIdx,
     functions: Object.freeze([create]),
-    fill(kernel: NativeBuiltinFunctionReservations, layouts: NativeObjectLayoutReservations): void {
+    fill(
+      kernel: NativeBuiltinFunctionReservations,
+      layouts: NativeObjectLayoutReservations,
+      dependencies: ProxyDependencies,
+    ): void {
       const { objects, initializer, match, text } = nativeBuiltinFunctionOperands(tx, kernel);
       tx.fillFunction(
         create,
         buildGeneratorCreate({
-          ...operandsOf(tx, carrier, stepTypeIdx),
+          ...operandsOf(tx, { carrier, stepTypeIdx }, layouts),
           objectTypeIdx: layouts.object.typeIndex,
           mapTypeIdx: layouts.propMap.typeIndex,
+          ...proxyOperand(tx, dependencies),
           initializer,
           prototype: heldPrototype(objects, GENERATOR_PROTOTYPE_ID),
           brand: REALM_BRAND.generator,
@@ -83,8 +79,13 @@ export function reserveNativeRealmGenerators(tx: PhysicalModuleReservations, key
 }
 export type NativeRealmGenerators = ReturnType<typeof reserveNativeRealmGenerators>;
 
-const operandsOf = (tx: PhysicalModuleReservations, carrier: TypeReservation, stepTypeIdx: number) => ({
+const operandsOf = (
+  tx: PhysicalModuleReservations,
+  { carrier, stepTypeIdx }: Pick<NativeRealmGenerators, "carrier" | "stepTypeIdx">,
+  layouts: NativeObjectLayoutReservations,
+): GeneratorOperands => ({
   generatorTypeIdx: tx.physicalIndex(carrier),
+  firstSlot: firstSlot(layouts.object),
   stepTypeIdx,
 });
 
@@ -97,11 +98,11 @@ export interface GeneratorStorageDependencies {
 }
 
 function storageOperands(
-  { generators }: GeneratorStorageDependencies,
+  { generators, layouts }: GeneratorStorageDependencies,
   tx: PhysicalModuleReservations,
 ): GeneratorOperands {
   if (!generators) throw new Error("native realm generators: missing generator storage");
-  return operandsOf(tx, generators.carrier, generators.stepTypeIdx);
+  return operandsOf(tx, generators, layouts);
 }
 
 /** The row asking whether a generator's last resume stopped at a suspension with `mark`. */

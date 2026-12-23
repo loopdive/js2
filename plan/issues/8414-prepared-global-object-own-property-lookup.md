@@ -120,6 +120,12 @@ Still a named abort or refusal, as on the base: the descriptor and the value of 
 delete of one, a Script with no declaration, `"__proto__" in globalThis`, a constant `"length" in globalThis` in a
 Script that does not declare it, and a well-known symbol key.
 
+A plain read of a name the global object lacks (`globalThis.x`) changes too: it answers `undefined`, as node does, where
+the base aborted. `tests/issue-7608-globalthis.test.ts` pinned that abort and stopped the merge queue; it now compares the
+read with node and pins the abort that is left, the value of an unstored key (`globalThis.f` of a function declaration,
+`globalThis.Array`). 16 reads compared with node on the head merged with main `fa8a250c62`: 6 agree, 10 abort, no wrong
+answer. A Script without any declaration still aborts on `globalThis.x`.
+
 ### Review (2026-12-22, frontend-2)
 
 About 3,100 checks against node: the code holds. Approved after these points:

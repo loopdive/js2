@@ -7,6 +7,8 @@ import type {
   FunctionReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { RecordRoles } from "../../../wasm/model/record-roles.js";
 import {
   createStringDataType,
   createAnyStringShape,
@@ -15,6 +17,7 @@ import {
   createHashedStringShape,
   createUtf8StringDataType,
   createUtf8StringShape,
+  stringRecordRoles,
   type NativeStringLayout,
 } from "../../../runtime/wasmgc/values/string-layouts.js";
 import {
@@ -201,6 +204,7 @@ export interface NativeStringLiteralTypeReservations {
   readonly utf8Storage: boolean;
   readonly layout: NativeStringLayout;
   readonly types: readonly TypeReservation[];
+  readonly recordRoles: RecordRoles;
 }
 export interface NativeStringLiteralReservationInventory {
   readonly typePack: NativeStringLiteralTypeReservations;
@@ -243,7 +247,11 @@ interface LiteralOwner {
   readonly utf8Storage: boolean;
   readonly requestedByKey: ReadonlyMap<string, NativeStringLiteralBinding>;
   readonly firstByText: ReadonlyMap<string, NativeStringLiteralBinding>;
-  readonly globals: readonly { readonly cacheKey: string; readonly token: GlobalReservation; readonly init: Instr[] }[];
+  readonly globals: readonly {
+    readonly cacheKey: string;
+    readonly token: GlobalReservation;
+    readonly init: NeutralInstr[];
+  }[];
   readonly functions: readonly {
     readonly token: FunctionReservation;
     readonly cacheKey: string;
@@ -278,7 +286,8 @@ export function reserveNativeStringLiteralTypes(
     utf8StrTypeIdx: utf8Storage ? index(keys.utf8) : -1,
   };
   Object.freeze(layout);
-  const pack = Object.freeze({ key: resourceKey, utf8Storage, layout, types: Object.freeze(types) });
+  const recordRoles = stringRecordRoles(layout);
+  const pack = Object.freeze({ key: resourceKey, utf8Storage, layout, types: Object.freeze(types), recordRoles });
   typeOwners.set(pack, { tx, consumed: false });
   return pack;
 }
@@ -328,7 +337,7 @@ export function reserveNativeStringLiteralResources(
     return plan;
   });
   const key = (role: string) => `${requirements.key}:${role}`;
-  const globals: { cacheKey: string; token: GlobalReservation; init: Instr[] }[] = [];
+  const globals: { cacheKey: string; token: GlobalReservation; init: NeutralInstr[] }[] = [];
   const functions: {
     cacheKey: string;
     token: FunctionReservation;
@@ -466,7 +475,7 @@ export function fillNativeStringLiteralResources(
   tx.physicalIndices(pack.types);
   for (const row of owner.globals) tx.fillGlobal(row.token, row.init);
   for (const row of owner.functions) {
-    tx.fillGlobal(row.flatGlobal, [{ op: "ref.null", typeIdx: pack.layout.nativeStrTypeIdx }]);
+    tx.fillGlobal(row.flatGlobal, [{ op: "object.null", type: pack.layout.nativeStrTypeIdx }]);
     tx.fillFunction(
       row.token,
       buildOversizedNativeStringFlat(

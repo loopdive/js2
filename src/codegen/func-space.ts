@@ -30,6 +30,8 @@
 //   until S3 replaces it with registry handle minting.
 // ---------------------------------------------------------------------------
 import type { FuncTypeDef, FuncHandle, WasmFunction } from "../ir/types.js";
+import type { NeutralFunction } from "../wasm/model/neutral-instructions.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import type { CodegenContext } from "./context/types.js";
 import {
   STABLE_FUNC_BASE,
@@ -213,6 +215,17 @@ export function pushDefinedFunc(ctx: CodegenContext, funcIdx: FuncHandle, fn: Wa
   commitDefinedFuncOrdinal(ctx.mod, funcIdx);
   traceSlotWrite(ctx.mod.functions.length, "pushDefinedFunc", fn);
   appendDefinedFunc(ctx.mod, fn);
+}
+
+/** `pushDefinedFunc` for a helper of the shared runtime, whose body names no WasmGC instruction (#8379). */
+export function pushNeutralFunc(
+  ctx: CodegenContext,
+  funcIdx: FuncHandle,
+  name: string,
+  typeIdx: number,
+  { locals, body }: NeutralFunction,
+): void {
+  pushDefinedFunc(ctx, funcIdx, { name, typeIdx, locals, body: neutralToGc(body), exported: false });
 }
 
 /** Compiler-issued helpers by name, per compile: never `ctx.funcMap`, which source declarations share. */

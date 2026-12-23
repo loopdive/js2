@@ -1,29 +1,23 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import {
-  objectToLocaleString,
-  isUncoercible,
-  type BuiltinCall,
-  type InPlaceCall,
-  type Call,
-} from "./builtin-method-algorithms.js";
-import { objectPrototypeMethodId, realmMethodId } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, tagAnswer } from "./dynamic-builtin-methods.js";
+import { isUncoercible, type BuiltinCall, type InPlaceCall, type Call } from "./builtin-method-algorithms.js";
+import { realmMethodId } from "./builtin-prototype-keys.js";
+import { builtinMethodChain, identityTest, localeStringRungs, receiverTagAnswer } from "./dynamic-builtin-methods.js";
 import {
   STRING_ELEMENTS,
   typedArrayElements,
+  arrayLikeElements,
   arrayLikeObject,
-  arrayLikeReceiver,
   indexKey,
   lengthOfArrayLike,
   type Elements,
   type ElementsOf,
 } from "./dynamic-array-like.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { callbackCall, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
@@ -51,79 +45,70 @@ export const arrayJoin =
 /** Each present element is the receiver of its own toLocaleString, even when GetV needs a wrapper. */
 export function arrayToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   if (b.program.sharedToPrimitive)
-    return [sharedConversionCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, call.receiver, result, CARRIER)];
-  return localeElements(b, call, result);
+    return [sharedConversionCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, [call.receiver], result, CARRIER)];
+  return elementsToLocaleString(arrayLikeElements)(b, call, result);
 }
 
-export const sharedArrayToLocaleString = (b: ObjectStaticBuilders, instr: Call): IrInstr[] => {
-  return localeElements(b, { instr, receiver: instr.args[0]!, detached: true, args: [] }, instr.result!);
-};
-
-function localeElements(
-  b: ObjectStaticBuilders,
-  call: Pick<BuiltinCall, "instr" | "receiver" | "detached" | "args">,
-  result: IrValueId,
-): IrInstr[] {
-  const { instr } = call;
-  const convert = (receiver: IrValueId, text: IrValueId): IrInstr[] => {
-    const [wrapper, callee, callable, returned] = Array.from({ length: 4 }, b.fresh);
-    const key = namedKey(b, "toLocaleString");
-    const elementCall = { instr, callee, receiver, detached: false, args: [] };
-    const invoke = builtinMethodChain(
-      b,
-      [
-        ...(holdsFamily(b.program, "object")
-          ? [
-              () =>
-                identityTest(b, instr, objectPrototypeMethodId("toLocaleString"), callee, (r) =>
-                  objectToLocaleString(b, elementCall, r),
-                ),
-            ]
-          : []),
-        ...(b.program.objects.wrappers.has("Number")
-          ? [
-              () =>
-                identityTest(b, instr, realmMethodId("Number.prototype", "toLocaleString"), callee, (r) =>
-                  numberDecimalFormat(b, elementCall, "toLocaleString", r),
-                ),
-            ]
-          : []),
-        ...(b.program.sharedToPrimitive
-          ? [
-              () =>
-                identityTest(b, instr, realmMethodId("Array.prototype", "toLocaleString"), callee, (r) => [
-                  sharedConversionCall(instr, ARRAY_TO_LOCALE_STRING_HELPER, receiver, r, CARRIER),
-                ]),
-            ]
-          : []),
-      ],
-      (r) => callbackCall(b, instr, "Array.prototype.toLocaleString", callee, receiver, [], r),
-      CARRIER,
-    );
-    return [
-      ...arrayLikeObject(b, instr, receiver, b.kinds.kindsOf(receiver), "toLocaleString element", undefined, wrapper),
-      ...key.instrs,
-      realmCall("js.object.get", [wrapper, key.key, receiver], callee),
-      b.intrinsic(instr, "js.value.is_function", [callee], callable),
-      b.branch(
-        callable,
-        invoke,
-        (r) => typeErrorAnswer(b, instr, "toLocaleString is not callable", r),
-        returned,
-        CARRIER,
-      ),
-      ...b.stringOf(instr, returned, text),
-    ];
-  };
-  return arrayLikeReceiver(
+export const sharedArrayToLocaleString = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
+  elementsToLocaleString(arrayLikeElements)(
     b,
-    call,
-    "toLocaleString",
-    STRING_ELEMENTS,
-    (object) => (r) =>
-      joinElements(b, instr, (o, s) => lengthOfArrayLike(b, instr, o, s).instrs, object, undefined, r, convert),
-    result,
+    { instr, receiver: instr.args[0]!, detached: true, args: [] },
+    instr.result!,
   );
+
+/**
+ * (#8590) Array.prototype.toLocaleString over `elementsOf`: %TypedArray%.prototype.toLocaleString (§23.2.3.31) is
+ * Array.prototype's over [[ArrayLength]], once ValidateTypedArray admits the receiver.
+ */
+export const elementsToLocaleString =
+  (elementsOf: ElementsOf) =>
+  (
+    b: ObjectStaticBuilders,
+    call: Pick<BuiltinCall, "instr" | "receiver" | "detached" | "args">,
+    result: IrValueId,
+  ): IrInstr[] => {
+    const elements = elementsOf(b, call, "toLocaleString");
+    const convert = (element: IrValueId, text: IrValueId) => elementToLocaleString(b, call.instr, element, text);
+    const join = (object: IrValueId) => (r: IrValueId) =>
+      joinElements(b, call.instr, elements.length, object, undefined, r, convert);
+    return elements.receive(join, result, STRING_ELEMENTS);
+  };
+
+/** Invoke(`receiver`, "toLocaleString") of one present element, whose String is `text`. */
+function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: IrValueId, text: IrValueId): IrInstr[] {
+  const [wrapper, callee, callable, returned] = Array.from({ length: 4 }, b.fresh);
+  const key = namedKey(b, "toLocaleString");
+  const elementCall = { instr, callee, receiver, detached: false, args: [] };
+  const invoke = builtinMethodChain(
+    b,
+    [
+      ...localeStringRungs(b.program).map((rung) => () => rung.test(b, elementCall)),
+      ...(b.program.sharedToPrimitive
+        ? [
+            () =>
+              identityTest(b, instr, realmMethodId("Array.prototype", "toLocaleString"), callee, (r) => [
+                sharedConversionCall(instr, ARRAY_TO_LOCALE_STRING_HELPER, [receiver], r, CARRIER),
+              ]),
+          ]
+        : []),
+    ],
+    (r) => callbackCall(b, instr, "Array.prototype.toLocaleString", callee, receiver, [], r),
+    CARRIER,
+  );
+  return [
+    ...arrayLikeObject(b, instr, receiver, b.kinds.kindsOf(receiver), "toLocaleString element", undefined, wrapper),
+    ...key.instrs,
+    objectOperation(b, "get", [wrapper, key.key, receiver], callee),
+    b.intrinsic(instr, "js.value.is_function", [callee], callable),
+    b.branch(
+      callable,
+      invoke,
+      (r) => typeErrorAnswer(b, instr, "toLocaleString is not callable", r),
+      returned,
+      CARRIER,
+    ),
+    ...b.stringOf(instr, returned, text),
+  ];
 }
 
 /** Length is snapshotted before separator conversion. Every index uses ordinary Get, including holes. */
@@ -155,7 +140,7 @@ function joinElements(
       { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
       statementIf(nonfirst, append(separatorText)),
       ...indexKey(b, index, key),
-      realmCall("js.object.get", [object, key, object], element),
+      objectOperation(b, "get", [object, key, object], element),
       ...absent.instrs,
       statementIf(absent.cond, [], [...convert(element, elementText), ...append(elementText)]),
     ];
@@ -191,7 +176,7 @@ export function arrayToString(
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
     ...(b.program.sharedToPrimitive
-      ? [sharedConversionCall(instr, ARRAY_TO_STRING_HELPER, object, result, CARRIER)]
+      ? [sharedConversionCall(instr, ARRAY_TO_STRING_HELPER, [object], result, CARRIER)]
       : joinOrTag(b, instr, object, objects, result)),
   ];
 }
@@ -212,7 +197,7 @@ function joinOrTag(
   result: IrValueId,
 ): IrInstr[] {
   const [join, callable] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, object, METHOD, join);
+  const read = getNamedOf(b, object, METHOD, join);
   // The method identity selects the algorithm, even for borrowed or replaced joins.
   const call = { instr, receiver: object, args: [], detached: true };
   const realmJoin = () =>
@@ -233,6 +218,6 @@ function joinOrTag(
     ...read.instrs,
     read.get,
     b.intrinsic(instr, "js.value.is_function", [join], callable),
-    b.branch(callable, called, tagAnswer(b, b.program, instr, object, objects), result, CARRIER),
+    b.branch(callable, called, receiverTagAnswer(b, b.program, instr, object, objects), result, CARRIER),
   ];
 }

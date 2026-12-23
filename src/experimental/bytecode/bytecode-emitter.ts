@@ -14,7 +14,7 @@
 //
 // The #1713 `BackendEmitter` trait abstracts *op emission* — `lower.ts` decides
 // intent ("push a const", "add the top two operands", "branch if zero") and the
-// emitter decides the concrete ops. `WasmGcEmitter` turns that intent into
+// emitter decides the concrete ops. `NeutralEmitter` turns that intent into
 // `Instr[]` (`{ op: "f64.add" }`). This `BytecodeEmitter` turns the SAME intent
 // into a flat opcode stream (`OP_ADD`) for a stack VM (`bytecode-vm.ts`). Same
 // primitive set, same operand-evaluation contract (caller pushes operand
@@ -44,17 +44,18 @@
 // Encoding: STACK MACHINE (issue §6 tiebreaker — "a stack machine is acceptable
 // for the proof if simpler"). `lower.ts`'s emission is already stack-oriented
 // (operands pushed by `emitValue`, then the op consumes them), so a stack-VM
-// opcode per primitive is a near-mechanical mirror of `WasmGcEmitter` and reuses
+// opcode per primitive is a near-mechanical mirror of `NeutralEmitter` and reuses
 // the existing operand-ordering logic with the least throwaway code. #1584 wants
 // register+accumulator for the eventual VM; this proof documents that that delta
 // is purely an *encoding* concern downstream of the same seam.
 //
 // This file is behind no production code path — it is reached only by the
-// #1715 test. It does NOT touch `lower.ts`, `WasmGcEmitter`, or the default
+// #1715 test. It does NOT touch `lower.ts`, `NeutralEmitter`, or the default
 // compile pipeline, so it carries zero conformance risk (issue AC #5).
 
 import type { IrBinop, IrInstr, IrType, IrUnop } from "../../ir/nodes.js";
-import type { BlockType, Instr } from "../../ir/types.js";
+import type { BlockType } from "../../ir/types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { TypeConverter } from "../../ir/backend/contract.js";
 import type {
   BackendEmitter,
@@ -375,7 +376,7 @@ function unopToOpcode(op: IrUnop): Opcode {
 /**
  * #1584 PRODUCTION emitter. Implements the {@link BackendEmitter}<{@link
  * BytecodeSink}> trait surface so the REAL `lower.ts` drives it identically to
- * how it drives {@link WasmGcEmitter}<Instr[]> — same primitive set, same
+ * how it drives {@link NeutralEmitter}<Instr[]> — same primitive set, same
  * caller-owns-operand-order contract, different execution model. (This
  * supersedes the #1715 proof's hand-driven emitter: the proof's thunked
  * `emitIf` is replaced by the trait's pre-built-arm `emitIf`, since real
@@ -402,7 +403,7 @@ export class BytecodeEmitter implements BackendEmitter<BytecodeSink> {
    * silently mis-lowering. As each op family migrates (§2a), its `lower.ts`
    * sites move from `pushRaw` to a typed emitter primitive + opcode.
    */
-  pushRaw(_out: BytecodeSink, instr: Instr): void {
+  pushRaw(_out: BytecodeSink, instr: LoweredInstr): void {
     throw new Error(
       `BytecodeEmitter: raw Instr '${instr.op}' reached the bytecode sink — its ` +
         `op family has not migrated behind the BackendEmitter trait yet, so the ` +
@@ -507,7 +508,7 @@ export class BytecodeEmitter implements BackendEmitter<BytecodeSink> {
   }
 
   /**
-   * Structured two-arm conditional. Mirrors `WasmGcEmitter.emitIf(blockType,
+   * Structured two-arm conditional. Mirrors `NeutralEmitter.emitIf(blockType,
    * then: Instr[], els: Instr[], out)`: the caller (real `lower.ts`) pre-lowers
    * each arm into its own {@link BytecodeSink} (via `newSink()`), then hands
    * them here. The cond value is already on the stack. The stack VM has no

@@ -4,13 +4,18 @@ import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { unmodelledKeyPath, wellKnownSymbolGet } from "./dynamic-member-access.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
-import { methodAbort, ownProtocol, unlessRegExpHeir } from "./dynamic-regexp-test.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import {
+  SUBCLASS_MADE,
+  methodAbort,
+  ownProtocol,
+  unlessRegExpHeir,
+  unlessSubclassMade,
+} from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { holdsFamily, mayReplaceSymbolMethod } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { bySymbolMethod } from "./string-symbol-protocol.js";
 
 const UNLIMITED = 0xffffffff;
 
@@ -20,55 +25,18 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
     receiver,
     args: [separator, limit],
   } = call;
-  if (separator === undefined || !b.program.objects.namesSymbol) return ordinarySplit(b, call, result, true);
+  if (separator === undefined || !mayReplaceSymbolMethod(b.program.objects, "split"))
+    return ordinarySplit(b, call, result, true);
   // GetMethod before either ToString(receiver) or ToUint32(limit).
-  // The current algorithm skips the lookup for primitive separators.
-  const [key, method, absent] = [b.fresh(), b.fresh(), b.fresh()];
-  const lookup: Arm = (r) => {
-    const path = unmodelledKeyPath(b, instr, separator, key, false);
-    return [
-      ...wellKnownSymbol(b, "split", key),
-      ...path.instrs,
-      b.branch(
-        path.unmodelled,
-        (s) => b.abort(instr, "String.prototype.split: unknown @@split lookup", s),
-        (s) => wellKnownSymbolGet(b.memberAccess, instr, separator, "split", key, s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  const invoke: Arm = (r) => {
-    const arg = operand(b, instr, limit);
-    return [
-      ...arg.instrs,
-      ...callbackCall(b, instr, "String.prototype.split", method, separator, [receiver, arg.value], r),
-    ];
-  };
-  const present: Arm = (r) =>
-    b.splitKinds(
-      instr,
-      method,
-      (k) => k === "function",
-      invoke,
-      () => (s) => typeErrorAnswer(b, instr, "Symbol.split is not callable", s),
-      r,
-      CARRIER,
-      b.admitted,
-    );
-  return [
-    ...b.splitKinds(
-      instr,
-      separator,
-      (k) => k === "object" || k === "function",
-      lookup,
-      () => (s) => [b.intrinsic(instr, "js.value.undefined", [], s)],
-      method,
-      CARRIER,
-    ),
-    ...b.anyKind(instr, ["undefined", "null"], method, absent),
-    b.branch(absent, (r) => ordinarySplit(b, call, r, false), present, result, CARRIER),
-  ];
+  return bySymbolMethod(
+    b,
+    instr,
+    "split",
+    separator,
+    [receiver, limit],
+    (r) => ordinarySplit(b, call, r, false),
+    result,
+  );
 }
 
 function ordinarySplit(
@@ -109,24 +77,16 @@ function ordinarySplit(
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
-    ...splitArgument(
-      b,
-      instr,
-      limit,
-      (s) => [numberConst(UNLIMITED, s)],
-      (v, s) => b.toNumber(instr, v, s),
-      count,
-      F64,
-    ),
+    ...splitLimit(b, instr, limit, count),
     ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
   ];
 }
 
 /**
  * A separator object's @@split. A realm RegExp runs the realm's splitter where its protocol is %RegExp.prototype%'s
- * ({@link ownProtocol}), and so is its SpeciesConstructor: %RegExp%, whose @@species no program changes (one that
- * names `Symbol` uses live protocol lookup instead); %RegExp.prototype% itself splits on its empty pattern. Any other object inheriting
- * its @@split is the abort; the rest stringify.
+ * ({@link ownProtocol}), and so is its SpeciesConstructor: %RegExp%, whose @@species is the realm's (a program that can
+ * reach `Symbol.species` uses live protocol lookup instead); %RegExp.prototype% itself splits on its empty pattern. Any
+ * other object inheriting its @@split is the abort; the rest stringify.
  */
 function regExpSplit(
   b: ObjectStaticBuilders,
@@ -142,7 +102,13 @@ function regExpSplit(
     (then: (flags: IrValueId, result: IrValueId) => IrInstr[]): Arm =>
     (r) =>
       ownProtocol(b, separator, unsupported, then, r);
-  const branded = protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]);
+  const branded = unlessSubclassMade(
+    b,
+    instr,
+    separator,
+    unsupported(SUBCLASS_MADE),
+    protocol((_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)]),
+  );
   // (#8150) %RegExp.prototype% splits on its empty pattern while no write has changed it.
   const intrinsic = identityTest(
     b,
@@ -171,6 +137,23 @@ function regExpSplit(
   };
   const object = b.holds(instr, separator, ["object"]);
   return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
+}
+
+export function splitLimit(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  limit: IrValueId | undefined,
+  count: IrValueId,
+): IrInstr[] {
+  return splitArgument(
+    b,
+    instr,
+    limit,
+    (s) => [numberConst(UNLIMITED, s)],
+    (v, s) => b.toNumber(instr, v, s),
+    count,
+    F64,
+  );
 }
 
 function splitArgument(

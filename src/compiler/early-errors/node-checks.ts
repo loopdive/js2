@@ -5,6 +5,7 @@
 // dispatch over node kinds that delegates to the per-concern rule modules.
 // Extracted verbatim — the only changes are threading an EarlyErrorContext and
 // importing the shared predicate / rule helpers, so behaviour is identical.
+import { isPrivateNamePosition } from "../../shared/private-names.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import type { EarlyErrorContext } from "./context.js";
 import { registerRequiredSyntaxChecks } from "./required-syntax.js";
@@ -34,6 +35,7 @@ import {
   isInsideMethod,
   isInsideAnyFunction,
   isInsideNestedFunction,
+  isPropertyKeyName,
   isInvalidAssignmentTarget,
   isStatementPosition,
   isStrictMode,
@@ -482,22 +484,10 @@ on([ts.SyntaxKind.LabeledStatement], (ctx, node) => {
 // Check private name (#x) used outside its declaring class
 on([ts.SyntaxKind.PrivateIdentifier], (ctx, node) => {
   if (ts.isPrivateIdentifier(node)) {
-    // A PrivateIdentifier is only valid as a MemberExpression private reference
-    // (`this.#x`, `#x in obj`) or a class-member name. It cannot appear as a
-    // property key in a destructuring pattern — `const { #x: v } = o` /
-    // `({ #x: v } = o)` — because `ObjectBindingPattern` / `ObjectAssignmentPattern`
-    // property names are `PropertyName`, which does not include PrivateIdentifier.
-    // This is an early SyntaxError regardless of whether `#x` is declared in an
-    // enclosing class (so it must be checked before the enclosing-class rule).
-    if (ts.isBindingElement(node.parent) && node.parent.propertyName === node) {
-      ctx.addError(node, `Private field '${node.text}' is not allowed in a destructuring pattern`);
-    } else if (
-      (ts.isPropertyAssignment(node.parent) || ts.isShorthandPropertyAssignment(node.parent)) &&
-      node.parent.name === node &&
-      ts.isObjectLiteralExpression(node.parent.parent) &&
-      isAssignmentPatternContext(node.parent.parent)
-    ) {
-      ctx.addError(node, `Private field '${node.text}' is not allowed in a destructuring pattern`);
+    // It cannot be a property key, as in the pattern `const { #x: v } = o`, nor an operand of anything but `in`, declared
+    // or not (so this comes before the enclosing-class rule).
+    if (!isPrivateNamePosition(node)) {
+      ctx.addError(node, `Private name '${node.text}' is only valid after a '.', before 'in' and as a class member`);
     } else if (!isInsideClassWithPrivateName(node, node.escapedText as string)) {
       ctx.addError(node, `Private field '${node.text}' must be declared in an enclosing class`);
     }
@@ -842,19 +832,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     // Skip if this is the yield/await *expression* (keyword usage, not identifier)
     const parent = node.parent;
     if (parent && !ts.isYieldExpression(parent) && !ts.isAwaitExpression(parent)) {
-      // Skip if this is a property name in a member expression or declaration
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isEnumMember(parent) && parent.name === node) ||
-          (ts.isPropertySignature(parent) && parent.name === node) ||
-          (ts.isMethodSignature(parent) && parent.name === node));
-      if (!isPropertyName) {
+      if (!isPropertyKeyName(node)) {
         if (node.text === "await" && isInsideAsyncFunction(node)) {
           ctx.addError(node, "'await' is not allowed as an identifier in an async function");
         }
@@ -874,16 +852,6 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
     if (STRICT_RESERVED_WORDS.has(node.text)) {
       // Skip property names — they're fine in strict mode
       const parent = node.parent;
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node) ||
-          (ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertySignature(parent) && parent.name === node) ||
-          (ts.isMethodSignature(parent) && parent.name === node));
       // Also skip if used as a label name (label: statement)
       const isLabel = parent && ts.isLabeledStatement(parent) && parent.label === node;
       // Skip break/continue target labels
@@ -891,7 +859,7 @@ on([ts.SyntaxKind.Identifier], (ctx, node) => {
         parent &&
         ((ts.isBreakStatement(parent) && parent.label === node) ||
           (ts.isContinueStatement(parent) && parent.label === node));
-      if (!isPropertyName && !isLabel && !isBreakContinueTarget) {
+      if (!isPropertyKeyName(node) && !isLabel && !isBreakContinueTarget) {
         // Flag when used as a binding name (variable, parameter, function name)
         // or as a shorthand property (IdentifierReference context)
         const isBinding =
@@ -1423,9 +1391,9 @@ on([ts.SyntaxKind.GetAccessor], (ctx, node) => {
 });
 
 // ── Setter with wrong param count ──────────────────────────────
-// ES spec: A setter must have exactly one parameter.
+// ES spec: A setter must have exactly one parameter, which is a FormalParameter: no rest parameter (#8383).
 on([ts.SyntaxKind.SetAccessor], (ctx, node) => {
-  if (ts.isSetAccessorDeclaration(node) && node.parameters.length !== 1) {
+  if (ts.isSetAccessorDeclaration(node) && (node.parameters.length !== 1 || node.parameters[0]!.dotDotDotToken)) {
     ctx.addError(node, "Setter must have exactly one formal parameter");
   }
 });
@@ -1783,18 +1751,8 @@ on([ts.SyntaxKind.YieldExpression], (ctx, node) => {
 // 1214 is downgraded for sloppy-mode compat, so check explicitly.
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
   if (ts.isIdentifier(node) && node.text === "yield") {
-    if (isInsideClassStaticBlock(node) && !isInsideGeneratorFunction(node)) {
-      const parent = node.parent;
-      // Skip property names (obj.yield, { yield: x })
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isPropertyName) {
-        ctx.addError(node, "'yield' is not allowed in class static initialization blocks");
-      }
+    if (isInsideClassStaticBlock(node) && !isInsideGeneratorFunction(node) && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'yield' is not allowed in class static initialization blocks");
     }
   }
 });
@@ -1917,18 +1875,8 @@ on([ts.SyntaxKind.CallExpression], (ctx, node) => {
 // nested within a ClassStaticBlock and StringValue of Identifier is "await".
 on([ts.SyntaxKind.Identifier], (ctx, node) => {
   if (ts.isIdentifier(node) && node.text === "await") {
-    if (isInsideClassStaticBlock(node) && !isInsideAsyncFunction(node)) {
-      const parent = node.parent;
-      // Skip property names
-      const isPropertyName =
-        parent &&
-        ((ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-          (ts.isPropertyAssignment(parent) && parent.name === node) ||
-          (ts.isMethodDeclaration(parent) && parent.name === node) ||
-          (ts.isPropertyDeclaration(parent) && parent.name === node));
-      if (!isPropertyName) {
-        ctx.addError(node, "'await' is not allowed as an identifier in a class static initializer block");
-      }
+    if (isInsideClassStaticBlock(node) && !isInsideAsyncFunction(node) && !isPropertyKeyName(node)) {
+      ctx.addError(node, "'await' is not allowed as an identifier in a class static initializer block");
     }
   }
 });
