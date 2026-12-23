@@ -6,6 +6,7 @@ import { analyzeEscape } from "../analysis/escape.js";
 import { analyzeEncoding } from "../analysis/encoding.js";
 import type { IrFunction, IrModule } from "../nodes.js";
 import { constantFold } from "../passes/constant-fold.js";
+import { forwardInt32Words } from "../passes/forward-int32-words.js";
 import { forwardBoxedNumbers } from "../passes/forward-boxed-numbers.js";
 import { projectTruth } from "../passes/project-truth.js";
 import { gvnCore, type GvnCounters, type IrGvnMode } from "../passes/gvn-core.js";
@@ -127,7 +128,7 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: tagged.module.functions.map((fn) => {
-      const optimized = hygiene(nativeNumbers ? narrowBitwiseResults(fn) : fn);
+      const optimized = hygiene(nativeNumbers ? forwardInt32Words(narrowBitwiseResults(fn)) : fn);
       return validate(
         batch === "off"
           ? optimized
