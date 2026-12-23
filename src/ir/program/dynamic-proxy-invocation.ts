@@ -92,6 +92,7 @@ function forwardedConstruct(
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
+ * `notConstructor` answers where one is none.
  */
 export function proxyConstruct(
   b: ObjectStaticBuilders,
@@ -99,9 +100,9 @@ export function proxyConstruct(
   proxy: IrValueId,
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
+  notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r),
 ): Arm {
   const f = b.functionOperations;
-  const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
     return internalMethod(b, instr, proxy, {
@@ -133,13 +134,17 @@ export function proxyConstruct(
   return whereBaseConstructs(proxy, newTarget === proxy ? collected : whereBaseConstructs(newTarget, collected));
 }
 
-/** (#8039) `construct`, Construct(`callee`, `args`) of a callee that is no proxy, with the proxy's arm first. */
+/**
+ * (#8039) `construct`, Construct(`callee`, `args`) of a callee that is no proxy, with the proxy's arm first,
+ * which is `notConstructor` where its innermost target is no constructor.
+ */
 export function constructThroughProxies(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
   construct: Arm,
+  notConstructor?: Arm,
 ): Arm {
   if (!b.kinds.kindsOf(callee).includes("proxy")) return construct;
   const withList = (then: (list: IrValueId) => Arm): Arm => {
@@ -152,6 +157,6 @@ export function constructThroughProxies(
     ];
   };
   const isProxy = (kind: CarrierKind) => kind === "proxy";
-  const proxied = proxyConstruct(b, instr, callee, withList);
+  const proxied = proxyConstruct(b, instr, callee, withList, callee, notConstructor);
   return (r) => b.answeringProxies.splitKinds(instr, callee, isProxy, proxied, () => construct, r, CARRIER);
 }

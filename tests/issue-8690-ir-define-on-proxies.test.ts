@@ -41,4 +41,14 @@ try { Array.of.call(Refusing, 7); } catch (e) { print(e instanceof TypeError); }
 try { Array.from.call(Refusing, iterable); } catch (e) { print(e instanceof TypeError); }
 try { Array.from.call(Throwing, iterable); } catch (e) { print(e); }
 `));
+
+  it("constructs through a constructor that is a proxy, and makes an Array of a proxy of no constructor", () =>
+    printsAsNode(`
+function C(length) { this.made = arguments.length; }
+var made = Array.from.call(new Proxy(C, {}), [1, 2]);
+print(made.made + " " + made[1] + " " + made.length + " " + Array.isArray(made));
+var trapped = new Proxy(C, { construct: function (target, args) { print("construct " + args.join()); return new target(); } });
+print(Array.of.call(trapped, 7, 8)[1]);
+print(Array.isArray(Array.of.call(new Proxy({}, {}), 3)));
+`));
 });

@@ -15,6 +15,7 @@ import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-
 import { constructOr } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { createDataPropertyOrThrow, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
@@ -29,10 +30,11 @@ const LENGTH = "length";
 function created(b: ObjectStaticBuilders, call: BuiltinCall, args: readonly IrValueId[], length: IrValueId): Arm {
   const { instr, receiver } = call;
   const array: Arm = (r) => [realmCall("js.object.create-array", [length], r)];
+  const construct = constructOr(b.functionOperations, instr, receiver, args, array);
   return builtinMethodChain(
     b,
     [() => identityTest(b, instr, ARRAY_ID, receiver, array)],
-    constructOr(b.functionOperations, instr, receiver, args, array),
+    constructThroughProxies(b, instr, receiver, args, construct, array),
     CARRIER,
   );
 }
