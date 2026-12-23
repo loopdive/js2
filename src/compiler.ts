@@ -1197,6 +1197,9 @@ export function runPreparedIrPipelinePresentation(
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
   const target = preparedBackendTarget(targetProfile.target);
   const backendOptions: PreparedIrBackendOptions = {
+    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
+      ? { exceptionKindExport: true }
+      : {}),
     backend: targetProfile.backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,

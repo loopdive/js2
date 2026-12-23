@@ -205,20 +205,13 @@ var out = d.value + "|" + d.writable + "|" + d.enumerable + "|" + d.configurable
 
 describe("#7561 — what the slice leaves out refuses by name or aborts", () => {
   it.each([
-    [
-      "a static of a pristine constructor written",
-      "Number.isNaN = function () { return 1; };",
-      "Number.isNaN is not reachable",
-    ],
-    // Never the folded built-in after a write through an alias.
-    [
-      "a static written through an alias",
-      "var N = Number; N.isNaN = function () { return 1; }; var out; try { out = Number.isNaN(1); } catch (e) { out = e; }",
-      "Number.isNaN is not reachable",
-    ],
+    "Number.isNaN = function () { return 1; }; var out=String(Number.isNaN(1));",
+    "var N = Number; N.isNaN = function () { return 1; }; var out; try { out = String(Number.isNaN(1)); } catch (e) { out = e; }",
+    "var out = delete Number.isNaN; out += typeof Number.isNaN;",
+  ])("observes a changed Number static in %s", agrees, SLOW);
+  it.each([
     // (#7354 L0a) Loose equality with a wrapper is IsLooselyEqual over the carrier now (dynamic-comparisons.ts).
-    ["a static of a constructor read", "var p = String.fromCodePoint;", "String.fromCodePoint is not reachable"],
-    ["an unmodelled own property deleted", "var out = delete Number.isNaN;", "Number.isNaN is not reachable"],
+    ["a static of a constructor read", "var p = String.raw;", "String.raw is not reachable"],
   ])("refuses %s", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });

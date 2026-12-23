@@ -39,7 +39,7 @@ function newDataProperty(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
   const flags = ["writable", "enumerable", "configurable"].map((name) => [name, on] as const);
   return [
     ...boxedBoolean(b, instr, answers(true), on),
-    ...dataObject(b, [["value", value], ...flags], result, "create-null"),
+    ...dataObject(b, [["value", value], ...flags], result, "js.object.create-null"),
   ];
 }
 
@@ -73,7 +73,7 @@ function storeOnReceiver(b: ObjectStaticBuilders, instr: IrInstr, operands: Ordi
           b.branch(
             absent,
             (s) => newDataProperty(b, instr, value, s),
-            (s) => dataObject(b, [["value", value]], s, "create-null"),
+            (s) => dataObject(b, [["value", value]], s, "js.object.create-null"),
             attributes,
             CARRIER,
           ),

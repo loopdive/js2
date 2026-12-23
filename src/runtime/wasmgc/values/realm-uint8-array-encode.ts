@@ -17,7 +17,7 @@ import {
   shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
-import { BUFFER_FIELD, carrierLocal, carrierOf, field, type Definition } from "./realm-buffer-bodies.js";
+import { carrierLocal, carrierOf, slotOf, type Definition } from "./realm-buffer-bodies.js";
 import {
   ALPHABET,
   PAD,
@@ -59,9 +59,9 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
     i32If(
       [
         get(L.view),
-        field(d, BUFFER_FIELD.data),
+        slotOf(d, "data"),
         get(L.view),
-        field(d, BUFFER_FIELD.byteOffset),
+        slotOf(d, "byteOffset"),
         get(L.at),
         { op: "i32.add" },
         i32(delta),
@@ -142,7 +142,7 @@ export function buildUint8ArrayEncodeDefinition(d: Uint8ArrayTextOperands): Defi
       ...carrierOf(d, 0),
       set(L.view),
       get(L.view),
-      field(d, BUFFER_FIELD.byteLength),
+      slotOf(d, "byteLength"),
       set(L.count),
       ...equals(ALPHABET, alphabet("hex")),
       ifEmpty([...allocated(1, 2), ...hex], [...allocated(3, 4), ...base64]),

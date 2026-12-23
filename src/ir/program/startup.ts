@@ -103,17 +103,17 @@ export interface IrModuleInitPlan {
    */
   readonly declaredProperties?: readonly string[];
   /**
-   * (#8143) Code may read a key of the startup Script's global object that neither `declaredProperties` nor
-   * `createdProperties` names (the object escapes, or the source spells such a key): the realm describes the object's
-   * enumeration, so such a key is a proven own miss.
+   * (#8143) Code may read a key of the startup Script's global object that its storage lacks (the object escapes, or
+   * the source spells such a key): the realm describes the object's enumeration, which proves an own miss or, (#8414)
+   * for a declared function's or a realm global's name, answers the presence test.
    */
-  readonly readsUndeclaredKeys?: true;
+  readonly readsUnstoredKeys?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUndeclaredKeys"].filter((field) =>
+  ...["restrictedGlobalConflict", "createdProperties", "declaredProperties", "readsUnstoredKeys"].filter((field) =>
     Object.hasOwn(plan, field),
   ),
 ];
@@ -130,6 +130,14 @@ export function bindsRealm(plan: IrModuleInitPlan): boolean {
     plan.createdProperties !== undefined ||
     plan.declaredProperties !== undefined
   );
+}
+
+/**
+ * The Scripts the realm starts with. A called eval binds its names at the call. An empty eval text and a literal
+ * Function body's source, a declaration-only unit (#8143), bind nothing of the realm.
+ */
+export function startupScripts(startup: readonly IrModuleInitPlan[]): readonly IrModuleInitPlan[] {
+  return startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
 }
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */

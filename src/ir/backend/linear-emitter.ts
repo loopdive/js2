@@ -9,10 +9,8 @@
 // CORE-OP families: const / binary / unary / locals / globals / drop /
 // select / return / unreachable / if / br / br_if / block / loop / direct
 // call. These emit CORE Wasm and both backends share the `Instr` encoding,
-// so the emitted stream is BYTE-IDENTICAL to `WasmGcEmitter` for them (the
-// divergence is only in the representation-specific families). Those core
-// methods are literal 1:1 copies of `WasmGcEmitter`'s (kept in sync
-// deliberately — a divergence there would be a bug, not a feature).
+// so the emitted stream equals `NeutralEmitter`'s for them. Only the
+// representation-specific families differ.
 //
 // What REMAINS `notImplemented` on LinearEmitter is only the genuinely
 // representation-divergent families, each annotated with the covering issue:
@@ -42,7 +40,7 @@
 //   - emitVecNewFixed : number elements on stack → canonical `__arr_new`
 //                       allocation + indexed f64-slot initialization (#2956 L2).
 //
-// Contrast with WasmGcEmitter: there length is `struct.get $vec $length`,
+// Contrast with NeutralEmitter: there length is `struct.get $vec $length`,
 // data is `struct.get $vec $data` (a typed array ref), element is `array.get`.
 // SAME IR `vec.len`/`vec.get` node → two completely different op sequences,
 // selected by which emitter `lower.ts` was handed. That is the proof.
@@ -59,6 +57,7 @@ import type {
   IrUnop,
 } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { BlockType, Instr, ValType } from "../types.js";
 import type { LinearRuntimeOperation } from "../analysis/linear-memory-plan.js";
 import type {
@@ -108,13 +107,13 @@ function linearStoreOp(field: LinearMemoryFieldLowering): "i32.store" | "f64.sto
   }
 }
 
-function emitLinearFieldGet(field: LinearMemoryFieldLowering, out: Instr[]): void {
+function emitLinearFieldGet(field: LinearMemoryFieldLowering, out: LoweredInstr[]): void {
   const op = field.type.kind === "i32" ? "i32.load" : field.type.kind === "f64" ? "f64.load" : undefined;
   if (!op) throw new Error(`LinearEmitter: unsupported linear-memory field type '${field.type.kind}'`);
   out.push({ op, align: field.type.kind === "f64" ? 3 : 2, offset: field.offset });
 }
 
-function emitLinearFieldSet(field: LinearMemoryFieldLowering, out: Instr[]): void {
+function emitLinearFieldSet(field: LinearMemoryFieldLowering, out: LoweredInstr[]): void {
   out.push({
     op: linearStoreOp(field),
     align: field.type.kind === "f64" ? 3 : 2,
@@ -155,7 +154,7 @@ function notImplemented(method: string): never {
  * #1714: a BackendEmitter that lowers the vec primitives to LINEAR memory.
  * Only the three vec methods are implemented; the rest fail loudly.
  */
-export class LinearEmitter implements BackendEmitter<Instr[]> {
+export class LinearEmitter implements BackendEmitter {
   readonly backend = "linear" as const;
   private readonly vecScratchLocals = new Set<number>();
 
@@ -168,17 +167,17 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
 
   // #1584: sink = Instr[], same as WasmGc (the linear backend also lowers to
   // the shared `Instr` union). Factory + raw escape hatch are array ops.
-  newSink(): Instr[] {
+  newSink(): LoweredInstr[] {
     return [];
   }
-  pushRaw(out: Instr[], instr: Instr): void {
+  pushRaw(out: LoweredInstr[], instr: LoweredInstr): void {
     out.push(instr);
   }
 
   emitStringConst(
     value: string,
     alloc: AllocSiteId | undefined,
-    out: Instr[],
+    out: LoweredInstr[],
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
   ): void {
@@ -187,7 +186,12 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     out.push(...ops);
   }
 
-  emitStringConcat(alloc: AllocSiteId | undefined, mode: IrStringConcatMode, out: Instr[], provider?: IrFuncRef): void {
+  emitStringConcat(
+    alloc: AllocSiteId | undefined,
+    mode: IrStringConcatMode,
+    out: LoweredInstr[],
+    provider?: IrFuncRef,
+  ): void {
     const ops = this.options.stringRuntime?.emitStringConcat?.(alloc, mode, provider);
     if (!ops) throw new Error("LinearEmitter: string.concat runtime is unavailable");
     out.push(...ops);
@@ -196,7 +200,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
   emitStringRepeat(
     alloc: AllocSiteId | undefined,
     inputEncoding: IrStringEncoding,
-    out: Instr[],
+    out: LoweredInstr[],
     provider?: IrFuncRef,
     countedStringAppendTripCount?: number,
   ): void {
@@ -210,7 +214,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     out.push(...ops);
   }
 
-  emitStringEquals(negate: boolean, out: Instr[], provider?: IrFuncRef): void {
+  emitStringEquals(negate: boolean, out: LoweredInstr[], provider?: IrFuncRef): void {
     const ops = this.options.stringRuntime?.emitStringEquals?.(provider);
     if (!ops) throw new Error("LinearEmitter: string.eq runtime is unavailable");
     out.push(...ops);
@@ -219,7 +223,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
 
   emitStringLength(
     _inputEncoding: IrStringEncoding | undefined,
-    out: Instr[],
+    out: LoweredInstr[],
     provider?: IrStringLengthProvider,
   ): void {
     const ops = this.options.stringRuntime?.emitStringLen?.(_inputEncoding, provider);
@@ -230,7 +234,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
   emitStringCharAt(
     _alloc: AllocSiteId | undefined,
     _inputEncoding: IrStringEncoding,
-    out: Instr[],
+    out: LoweredInstr[],
     provider?: IrFuncRef,
   ): void {
     const ops = this.options.stringRuntime?.emitStringCharAt?.(_alloc, _inputEncoding, provider);
@@ -238,7 +242,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     out.push(...ops);
   }
 
-  emitStringCharCodeAt(_inputEncoding: IrStringEncoding, out: Instr[], provider?: IrFuncRef): void {
+  emitStringCharCodeAt(_inputEncoding: IrStringEncoding, out: LoweredInstr[], provider?: IrFuncRef): void {
     const ops = this.options.stringRuntime?.emitStringCharCodeAt?.(_inputEncoding, provider);
     if (!ops) throw new Error("LinearEmitter: string.char_code_at runtime is unavailable");
     out.push(...ops);
@@ -246,7 +250,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
 
   // ---- vec (array) — the #1714 proof surface ------------------------------
 
-  emitVecLen(layout: LinearVecLowering, out: Instr[]): void {
+  emitVecLen(layout: LinearVecLowering, out: LoweredInstr[]): void {
     const linear = asLinearVec(layout);
     const resolver = this.vectorReadResolver();
     // Resolve the current header before reading its u32 length.
@@ -260,7 +264,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     );
   }
 
-  emitVecDataPtr(layout: LinearVecLowering, out: Instr[]): void {
+  emitVecDataPtr(layout: LinearVecLowering, out: LoweredInstr[]): void {
     const linear = asLinearVec(layout);
     const resolver = this.vectorReadResolver();
     out.push(
@@ -278,7 +282,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     return index;
   }
 
-  emitElemGet(layout: LinearVecLowering, out: Instr[]): void {
+  emitElemGet(layout: LinearVecLowering, out: LoweredInstr[]): void {
     // Stack: [dataBase(i32), index(i32)] → element.
     // addr = dataBase + index * stride
     const linear = asLinearVec(layout);
@@ -293,7 +297,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     } as Instr); // computed-op
   }
 
-  emitElemSet(layout: LinearVecLowering, valueScratchLocal: number, out: Instr[]): void {
+  emitElemSet(layout: LinearVecLowering, valueScratchLocal: number, out: LoweredInstr[]): void {
     const linear = asLinearVec(layout);
     const stride = linear.linearMemory.layout.elementStride;
     if (layout.elementValType.kind !== "f64" && layout.elementValType.kind !== "i32") {
@@ -311,7 +315,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     });
   }
 
-  emitVecSetLength(layout: LinearVecLowering, out: Instr[]): void {
+  emitVecSetLength(layout: LinearVecLowering, out: LoweredInstr[]): void {
     const linear = asLinearVec(layout);
     out.push({
       op: "i32.store",
@@ -330,7 +334,7 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
     count: number,
     capacity: number,
     dataScratchLocal: number,
-    out: Instr[],
+    out: LoweredInstr[],
   ): void {
     if (!layout) {
       throw new Error("LinearEmitter: emitVecNewFixed requires a linear vec layout");
@@ -370,105 +374,105 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
 
   // ---- core-op families (#2954) — CORE Wasm, byte-identical to WasmGc ------
   //
-  // Every method below is a literal 1:1 copy of the corresponding
-  // `WasmGcEmitter` method. Both backends lower these node kinds to the same
+  // Every method below equals the corresponding `NeutralEmitter` method, except
+  // that `ref.is_null` has no neutral form here. Both backends lower these node kinds to the same
   // shared `Instr` variant (const / arithmetic / locals / globals / structured
   // control flow / direct call are backend-agnostic core Wasm), so the emitted
   // stream is byte-identical by construction. The divergence between the two
   // emitters lives ONLY in the representation-specific families (vec/struct
   // layout, boxing, strings, closures) — see the `notImplemented` block below.
 
-  emitConst(instr: Extract<IrInstr, { kind: "const" }>, funcName: string, out: Instr[]): void {
-    // Delegate to the shared free function (same as WasmGcEmitter): the numeric
+  emitConst(instr: Extract<IrInstr, { kind: "const" }>, funcName: string, out: LoweredInstr[]): void {
+    // Delegate to the shared free function (same as NeutralEmitter): the numeric
     // / bool literal path is core Wasm (`f64.const` / `i32.const`). Argument
-    // order mirrors WasmGcEmitter — the trait's `(instr, funcName, out)` maps to
+    // order mirrors NeutralEmitter — the trait's `(instr, funcName, out)` maps to
     // the free fn's `(instr, out, funcName)`.
     emitConstInstr(instr, out, funcName);
   }
 
-  // The `as Instr` cast mirrors WasmGcEmitter/lower.ts: `IrBinop`/`IrUnop` are a
+  // The `as Instr` cast mirrors NeutralEmitter/lower.ts: `IrBinop`/`IrUnop` are a
   // superset of the bare-op `Instr` variants; composite `js.*` bitwise ops are
   // lowered to a multi-op sequence in lower.ts and never reach here.
-  emitBinary(op: IrBinop, out: Instr[]): void {
+  emitBinary(op: IrBinop, out: LoweredInstr[]): void {
     out.push({ op } as Instr); // computed-op
   }
 
-  emitUnary(op: IrUnop, out: Instr[]): void {
+  emitUnary(op: IrUnop, out: LoweredInstr[]): void {
     out.push({ op });
   }
 
-  emitScalarConst(type: BackendScalarConstType, value: number, out: Instr[]): void {
+  emitScalarConst(type: BackendScalarConstType, value: number, out: LoweredInstr[]): void {
     out.push(type === "f64" ? { op: "f64.const", value } : { op: "i32.const", value });
   }
 
-  emitNumericConversion(op: BackendNumericConversionOp, out: Instr[]): void {
+  emitNumericConversion(op: BackendNumericConversionOp, out: LoweredInstr[]): void {
     out.push({ op });
   }
 
-  emitI32Bitwise(op: BackendI32BitwiseOp, out: Instr[]): void {
+  emitI32Bitwise(op: BackendI32BitwiseOp, out: LoweredInstr[]): void {
     out.push({ op });
   }
 
-  emitLocalGet(index: number, out: Instr[]): void {
+  emitLocalGet(index: number, out: LoweredInstr[]): void {
     out.push({ op: "local.get", index });
   }
 
-  emitLocalSet(index: number, out: Instr[]): void {
+  emitLocalSet(index: number, out: LoweredInstr[]): void {
     out.push({ op: "local.set", index });
   }
 
-  emitLocalTee(index: number, out: Instr[]): void {
+  emitLocalTee(index: number, out: LoweredInstr[]): void {
     out.push({ op: "local.tee", index });
   }
 
-  emitGlobalGet(index: number, out: Instr[]): void {
+  emitGlobalGet(index: number, out: LoweredInstr[]): void {
     out.push({ op: "global.get", index });
   }
 
-  emitGlobalSet(index: number, out: Instr[]): void {
+  emitGlobalSet(index: number, out: LoweredInstr[]): void {
     out.push({ op: "global.set", index });
   }
 
-  emitDrop(out: Instr[]): void {
+  emitDrop(out: LoweredInstr[]): void {
     out.push({ op: "drop" });
   }
 
-  emitSelect(out: Instr[]): void {
+  emitSelect(out: LoweredInstr[]): void {
     out.push({ op: "select" });
   }
 
-  emitReturn(out: Instr[]): void {
+  emitReturn(out: LoweredInstr[]): void {
     out.push({ op: "return" });
   }
 
-  emitUnreachable(out: Instr[]): void {
+  emitUnreachable(out: LoweredInstr[]): void {
     out.push({ op: "unreachable" });
   }
 
-  emitIf(blockType: BlockType, then: Instr[], els: Instr[], out: Instr[]): void {
+  emitIf(blockType: BlockType, then: LoweredInstr[], els: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "if", blockType, then, else: els });
   }
 
-  emitBr(depth: number, out: Instr[]): void {
+  emitBr(depth: number, out: LoweredInstr[]): void {
     out.push({ op: "br", depth });
   }
 
-  emitBrIf(depth: number, out: Instr[]): void {
+  emitBrIf(depth: number, out: LoweredInstr[]): void {
     out.push({ op: "br_if", depth });
   }
 
-  emitBlock(blockType: BlockType, body: Instr[], out: Instr[]): void {
+  emitBlock(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "block", blockType, body });
   }
 
-  emitLoop(blockType: BlockType, body: Instr[], out: Instr[]): void {
+  emitLoop(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
     out.push({ op: "loop", blockType, body });
   }
 
   // Direct call — `{op:"call",funcIdx}` is core Wasm, identical on both backends
   // (the linear backend calls the same defined function index). `emitCallRef`
   // (typed funcref / `call_ref`) stays divergent — see the notImplemented block.
-  emitCall(funcIdx: number, out: Instr[]): void {
+  emitCall(funcIdx: number, out: LoweredInstr[]): void {
     out.push({ op: "call", funcIdx });
   }
 
@@ -536,17 +540,17 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
   // struct/object family — the resolver computes offsets through the direct
   // backend's layout.ts and supplies a deferred allocation helper. The helper
   // consumes fields in canonical order and leaves the arena pointer (i32).
-  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: Instr[]): void {
+  emitAggregateNew(layout: IrObjectStructLowering, fieldCount: number, out: LoweredInstr[]): void {
     const linear = asLinearObject(layout).linearMemory;
     if (fieldCount !== linear.fieldCount) {
       throw new Error(`LinearEmitter: aggregate arity mismatch (expected ${linear.fieldCount}, got ${fieldCount})`);
     }
     out.push({ op: "call", funcIdx: linear.newFuncIdx });
   }
-  emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: Instr[]): void {
+  emitFieldGet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: LoweredInstr[]): void {
     emitLinearFieldGet(asLinearObject(layout).linearMemory.field(name), out);
   }
-  emitFieldSet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: Instr[]): void {
+  emitFieldSet(layout: IrObjectStructLowering | IrClassLowering, name: string, out: LoweredInstr[]): void {
     emitLinearFieldSet(asLinearObject(layout).linearMemory.field(name), out);
   }
 
@@ -564,13 +568,13 @@ export class LinearEmitter implements BackendEmitter<Instr[]> {
 
   // ref-cell family — the same header + 8-byte field layout as a one-field
   // aggregate, with an i32 arena pointer as its value representation.
-  emitRefCellNew(layout: IrRefCellLowering, out: Instr[]): void {
+  emitRefCellNew(layout: IrRefCellLowering, out: LoweredInstr[]): void {
     out.push({ op: "call", funcIdx: asLinearRefCell(layout).linearMemory.newFuncIdx });
   }
-  emitRefCellGet(layout: IrRefCellLowering, out: Instr[]): void {
+  emitRefCellGet(layout: IrRefCellLowering, out: LoweredInstr[]): void {
     emitLinearFieldGet(asLinearRefCell(layout).linearMemory.value, out);
   }
-  emitRefCellSet(layout: IrRefCellLowering, out: Instr[]): void {
+  emitRefCellSet(layout: IrRefCellLowering, out: LoweredInstr[]): void {
     emitLinearFieldSet(asLinearRefCell(layout).linearMemory.value, out);
   }
 }

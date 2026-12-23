@@ -12,7 +12,7 @@ export const ownDescriptor =
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
     const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
+    return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
 
 /**

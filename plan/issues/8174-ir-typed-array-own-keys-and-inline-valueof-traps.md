@@ -24,6 +24,7 @@ ab39d8638), with Node-agreement probes on the Prepared path (standalone). Each o
 | Shape | Node |
 | --- | --- |
 | `Object.keys(t)`, `Object.getOwnPropertyDescriptor(t, "0")`, `for (k in t)` on a TypedArray `t` | its index keys / the element's descriptor |
+| `Reflect.ownKeys(t)`, `{ ...t }`, `var { ...r } = t` (they answered an empty list until #8334 made them abort) | its index keys / a copy of its elements |
 | `t.toString()` on a TypedArray (`%TypedArray.prototype%.toString` is `Array.prototype.toString`) | the joined elements |
 | `new DataView(b, { valueOf: function () { … } })` and `new Int8Array(b, { valueOf: … })`, with the object literal written inline | the converted offset / length |
 | `t[0] = { valueOf: function () { … } }` with the object literal written inline | the converted element |
