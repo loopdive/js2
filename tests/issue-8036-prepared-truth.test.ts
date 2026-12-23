@@ -267,7 +267,8 @@ it("forwards Boolean boxes under the regular standalone presentation policy", ()
   b.openBlock();
   const box = b.emitIntrinsic("js.boolean.box", [x]);
   b.terminate({ kind: "return", values: [truth(b, box)] });
-  const { input, allocations } = ownTypedIrProgramInput({ ...packet, ir: { ...packet.ir, functions: [b.finish()] } });
+  const input = { ...packet, ir: { ...packet.ir, functions: [b.finish()] } };
+  const allocations = admitTypedIrProgramInput(input);
   const abi = preparedIrDraftAbiLookup(prepareIrProgramAbiEntries(input));
   const policy = preparedPresentationPolicy("wasmgc", "standalone");
   const { ir } = optimizePreparedIrProgramIr(
