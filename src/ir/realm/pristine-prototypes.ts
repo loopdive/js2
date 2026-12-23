@@ -1,14 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8369, #8624) Whether built-in prototypes keep what the realm gave them, for the whole program. With `Array` and
- * `Object`: no index property a missing array element would read, no accessor an element store would call, no other
- * `push`. With `String`: a string's method is the realm's, whatever `Object.prototype` holds, since it is found first.
+ * (#8369, #8624) Whether a built-in prototype and `Object.prototype` above it keep what the realm gave them, for the
+ * whole program. `Array`: no index property a missing element would read, no accessor an element store would call, no
+ * other `push`. `String`: every method of a string is the realm's. `Object` belongs to it because a getter there that
+ * is read off `String.prototype` sees that prototype as `this`.
  *
  * A prototype is changed through a value that is it. The sources hand one out only by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
  * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
- * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. `X.valueOf()`
- * would hand out the constructor `X` unseen: a program with that call aborts there, since the path lacks it (#7350 B3bc).
+ * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. A member called
+ * on the constructor that the path does not know (`X.valueOf()`, one the program put there) would see `X` as `this`:
+ * the program aborts at that call (#7350 B3bc).
  */
 import {
   mayReadGlobalBindingWriter,
@@ -24,7 +26,7 @@ import { keyValues } from "../objects/key-values.js";
 import { memberWrites } from "./realm-member-writes.js";
 
 export function prototypesArePristine(
-  intrinsics: readonly PatchableIntrinsic[],
+  intrinsic: PatchableIntrinsic,
   sourceFiles: readonly ts.SourceFile[],
   isNumber: (key: ts.Expression) => boolean,
 ): boolean {
@@ -43,7 +45,8 @@ export function prototypesArePristine(
   };
   return sourceFiles.every(
     (file) =>
-      !intrinsics.some((intrinsic) => sourceMayPatchPrototype(file, intrinsic)) &&
+      !sourceMayPatchPrototype(file, intrinsic) &&
+      !sourceMayPatchPrototype(file, "Object") &&
       !sourceNamesReflectiveRoute(file) &&
       !sourceMayWriteGlobalObject(file) &&
       !sourceRunsDynamicCode(file) &&

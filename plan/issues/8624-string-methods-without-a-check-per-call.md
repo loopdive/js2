@@ -141,8 +141,9 @@ element. It is what #8369 does for numbers. The faster search on WasmGC comes se
 Revised 2026-12-23 after the measurements above.
 
 1. **One proof for all prototypes** (`src/ir/realm/pristine-prototypes.ts`). `arrayPrototypesArePristine` becomes
-   `prototypesArePristine(intrinsics, …)`. The number vectors ask it for `Array` and `Object`. The direct call asks for `String`
-   alone: the methods are own properties of `String.prototype`, so nothing on `Object.prototype` can hide them.
+   `prototypesArePristine(intrinsic, …)`, asked for `Array` by the number vectors and for `String` by the direct call. It always
+   covers `Object.prototype` too. Nothing there hides a method of `String.prototype`, but a getter there that is read off
+   `String.prototype` sees that prototype as `this`.
 2. **The direct call** (`src/ir/program/direct-string-calls.ts`, in the legalization, where the kinds of the values are known).
    One test of the receiver, at the place where JavaScript reads the method, decides for the read and the call. A string takes
    the method's row of `string-method-algorithms.ts`, any other value the read and the call of today. Nothing is claimed that
@@ -178,39 +179,48 @@ direct call is one module that the legalization calls in one place.
 
 ## Result
 
-2026-12-23, against commit 79d1ad15db, thread CPU time in turns (`.tmp/pair.mjs`, 21 blocks, load 70 to 80), milliseconds.
+2026-12-23, after the review, merged with 1552222e89 and measured against it, thread CPU time in turns (`.tmp/pair.mjs`, 21
+blocks, load 140 to 170), milliseconds.
 
 | Benchmark, as compiled | V8 | WasmGC before | WasmGC | linear before | linear |
 |---|---:|---:|---:|---:|---:|
-| `string/substring` | 0.070 | 0.741 | 0.091 (0.12) | 0.764 | 0.144 (0.19) |
-| `string/startsWith-endsWith` | 0.298 | 0.463 | 0.299 (0.65) | 0.346 | 0.116 (0.34) |
-| `string/indexOf` | 0.015 | 0.039 | 0.020 (0.51) | 0.034 | 0.013 (0.39) |
-| `string/includes` | 0.015 | 0.034 | 0.019 (0.55) | 0.026 | 0.013 (0.51) |
-| `string/case-convert` | 0.040 | 0.187 | 0.095 (0.51) | 0.191 | 0.091 (0.48) |
-| `string/concat-long` | 0.003 | 0.012 | 0.006 (0.47) | 0.011 | 0.005 (0.49) |
-| `string/trim` | 0.125 | 0.288 | 0.172 (0.59) | 0.345 | 0.191 (0.55) |
-| `string/replace` | 0.067 | 0.118 | 0.091 (0.77) | 0.136 | 0.111 (0.81) |
-| `string/split` | 0.261 | 1.153 | 1.089 (0.94) | 1.783 | 1.608 (0.90) |
-| `mixed/text-search` | 0.244 | 1.520 | 0.673 (0.44) | 1.103 | 0.540 (0.49) |
-| `mixed/csv-parse` | 0.336 | 1.379 | 1.414 (1.03) | 1.729 | 1.734 (1.00) |
+| `string/substring` | 0.068 | 0.706 | 0.088 (0.12) | 0.753 | 0.140 (0.19) |
+| `string/startsWith-endsWith` | 0.256 | 0.462 | 0.312 (0.68) | 0.336 | 0.137 (0.41) |
+| `string/indexOf` | 0.014 | 0.032 | 0.018 (0.57) | 0.036 | 0.013 (0.35) |
+| `string/includes` | 0.015 | 0.029 | 0.019 (0.65) | 0.027 | 0.013 (0.50) |
+| `string/case-convert` | 0.038 | 0.174 | 0.090 (0.52) | 0.189 | 0.093 (0.49) |
+| `string/concat-long` | 0.003 | 0.012 | 0.005 (0.43) | 0.011 | 0.005 (0.48) |
+| `string/trim` | 0.116 | 0.262 | 0.165 (0.63) | 0.339 | 0.196 (0.58) |
+| `string/replace` | 0.057 | 0.108 | 0.086 (0.79) | 0.121 | 0.094 (0.78) |
+| `string/split` | 0.265 | 1.188 | 1.104 (0.93) | 1.763 | 1.665 (0.94) |
+| `mixed/text-search` | 0.221 | 1.454 | 0.650 (0.45) | 1.079 | 0.514 (0.48) |
+| `mixed/csv-parse` | 0.307 | 1.257 | 1.195 (0.95) | 1.615 | 1.559 (0.97) |
 
-With `-O3` the ratios are the same within a few hundredths: `substring` 0.15 and 0.18, `text-search` 0.55 and 0.42, `split` 0.96
-and 0.94, `csv-parse` 1.00 to 1.06 on WasmGC (four runs) and 0.99 on linear.
+With `-O3`, WasmGC and linear: `substring` 0.15 and 0.18, `text-search` 0.57 and 0.41, `startsWith-endsWith` 0.65 and 0.41,
+`split` 0.92 and 0.95, `csv-parse` 0.95 and 0.95.
 
-- **`csv-parse` on WasmGC is 3 to 4 % slower as compiled** (three more runs of 61 blocks). The module does strictly less, but V8
-  now folds `split` less deeply: `append` and `array-create` stay calls. With V8's inlining switched off it is 4 % faster, and
-  `string/split` 8 %.
+- 44 of the 96 modules differ from the base, those of the eleven programs above, and each of them is smaller.
 - All `array/*` benchmarks, `fibonacci`, `matrix-multiply`, `sieve` and `concat-short` are byte for byte the same.
-- **Memory:** the WasmGC modules allocate the same per run (`substring` 313 KB, `split` 821 KB, `csv-parse` 2,016 KB). Linear
+- **Memory** (b7ec291c57 against 79d1ad15db, not measured again after the review): the WasmGC modules allocate the same per run (`substring` 313 KB, `split` 821 KB, `csv-parse` 2,016 KB). Linear
   memory after 40 runs is the same 16 MB; `indexOf`, `includes` and `concat-long` no longer need it.
 - **Module size**, WasmGC and linear as compiled: `substring` 61.8 to 44.9 KB and 88.9 to 57.3 KB, `text-search` 75.1 to 63.1 KB
   and 109.9 to 86.8 KB. With `-O3` `includes` is 471 bytes on WasmGC (31.8 KB before).
-- What each part adds (time with everything over time without this part, WasmGC and linear, as compiled). Following numbers:
+- What each part adds (b7ec291c57, time with everything over time without this part, WasmGC and linear, as compiled). Following numbers:
   `substring` 0.15 and 0.21, `text-search` 0.65 and 0.62. The fact about the name: `text-search` 0.78 and 0.59, `case-convert`
   0.64 and 0.56. The Boolean as a test: `text-search` 0.93 and 0.96, with `-O3` 0.95 and 0.89. For `startsWith-endsWith` it is
-  1.07 on WasmGC as compiled, again by V8's inlining, and 1.00 with `-O3`, on linear 0.96 and 0.85.
+  1.07 on WasmGC as compiled, for a reason not looked for, and 1.00 with `-O3`, on linear 0.96 and 0.85.
 
 ### Checks
+
+On the state merged with 1552222e89:
+
+- `tests/issue-8624-*` (the proof on 59 source texts), `issue-8537-*` and `issue-8369-number-vectors` pass. After the last repair
+  (`Object` in the proof) the proof's tests and the ten affected programs ran again, not the rest.
+- Each repair of the review taken out again: a test fails.
+- **Not run yet on this state:** the type check after the last repair (0 errors before it), the source gates, Acorn, 1,000 random
+  programs, the thirteen deliberate mistakes.
+
+On b7ec291c57, before the review:
 
 - 1,002 random functions on both backends (2,004 answers), and 96 more in programs that replace a method before or in the middle
   of the calls: no difference from JavaScript.
@@ -220,6 +230,28 @@ and 0.94, `csv-parse` 1.00 to 1.06 on WasmGC (four runs) and 0.99 on linear.
 - Acorn: 23/23 files and 2/2 API cases on both backends. Both modules are byte for byte those of before, since Acorn reads
   computed keys and the proof says no.
 
+### Review (2026-12-23)
+
+A fresh review of b7ec291c57 ran about 16,000 random answers, 110 proof texts and all pairs of 26 odd arguments. It found two
+mistakes, both repaired with tests that failed before:
+
+- **A wrong answer.** The proof asked for the direct parent of a member, so `delete (String.prototype.indexOf)` in parentheses
+  passed as a plain read: a loop answered as if the method were still there. The proof for number vectors had the same gap with
+  `delete (Array.prototype.push)`. `isPlainMemberRead` in `src/shared/intrinsic-prototype-writes.ts` now looks past parentheses
+  and type wrappers, for both. The same repair covers `(String.prototype.__defineGetter__)(…)` and `(String.prototype.valueOf)()`.
+- **A path that was missed.** In `for (…; i = i + 1)` the read of `a[i].m` belongs to the own-data groups
+  (`dynamic-own-data-groups.ts`), which expanded it themselves, so the call was not recognised and still compared the method,
+  with `__same_read_builtin`. The tests only looked for `__js_strict_eq`. The groups now leave the callee of a string method
+  alone, and the tests look for both names. 10 of the 11 `split` calls of `csv-parse` have this form. This was the reason for its
+  loss on WasmGC, not V8's inlining, as this file said before.
+
+The same check of every route to a prototype showed a third one, also wrong in b7ec291c57: a getter on `Object.prototype`, read off
+`String.prototype`, sees the prototype as `this` and can change it. The proof now asks for `Object` as well, as the count above
+did from the start and as the number vectors always did.
+
+The review also measured `t.replace(/-/g, "+").length + t.search(/c/)` in a loop on linear: 1.06 to 1.08 of the time before, and
+0.96 with V8's inlining switched off. The cause was not searched for.
+
 ### Found on the way, not part of this
 
 All of them behave the same without this change.
@@ -228,6 +260,7 @@ All of them behave the same without this change.
   creates no function value: `js.closure.call:1 needs runtime function materialization`. What #8056 left over.
 - `n = n + "abc".length` with an untyped `n` is refused: "a dynamic value flows into number without a conversion".
 - `replace` with a string search and a `$` in the replacement aborts.
+- `(String.prototype.indexOf) = f`, a store to a target in parentheses, aborts when it is reached.
 - `Object.assign(String.prototype, …)`, `Object.setPrototypeOf(String.prototype, …)`, `"".__proto__` and a store through
   `this.String.prototype` trap at run time.
 - The last case of `tests/issue-7700-string-regexp-replace.test.ts` fails on 79d1ad15db: a store to `RegExp.prototype.exec` runs,

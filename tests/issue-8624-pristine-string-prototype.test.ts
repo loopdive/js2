@@ -7,7 +7,7 @@ import { ts } from "../src/ts-api.js";
 const file = (source: string) => ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, true);
 /** Stands for the checker: the variable `i` is a number. */
 const isNumber = (key: ts.Expression) => ts.isIdentifier(key) && key.text === "i";
-const isPristine = (source: string) => prototypesArePristine(["String"], [file(source)], isNumber);
+const isPristine = (source: string) => prototypesArePristine("String", [file(source)], isNumber);
 
 const CALLS = `var a = ["ab"], i = 0; a[i].charCodeAt(0);`;
 
@@ -15,7 +15,7 @@ describe("#8624 String.prototype is the realm's", () => {
   it.each([
     ["calls only", CALLS],
     ["a method borrowed from it", `${CALLS} String.prototype.trim.call(" a ");`],
-    ["a change of Object.prototype", `${CALLS} Object.prototype.charCodeAt = f;`],
+    ["a method borrowed from Object.prototype", `${CALLS} Object.prototype.toString.call(a);`],
     ["a change of Array.prototype", `${CALLS} Array.prototype.indexOf = f;`],
     ["a method of that name on an object", `${CALLS} ({ charCodeAt: f }); a[i] = f;`],
   ])("in a program with %s", (_, source) => {
@@ -47,6 +47,10 @@ describe("#8624 String.prototype is the realm's", () => {
     ["__defineGetter__ in parentheses", `(String.prototype.__defineGetter__)("charCodeAt", f);`],
     ["a method in parentheses that answers its receiver", "(String.prototype.valueOf)().charCodeAt = f;"],
     ["a store in parentheses", "(String.prototype.charCodeAt) = f;"],
+    [
+      "a getter that sees the prototype as this",
+      `Object.defineProperty(Object.prototype, "me", { get() { this.charCodeAt = f; } }); String.prototype.me;`,
+    ],
     ["the global object", "globalThis.String.prototype.charCodeAt = f;"],
     ["eval", `eval("String.prototype.charCodeAt = f");`],
     ["an indirect eval", `(0, eval)("String.prototype.charCodeAt = f");`],
@@ -62,7 +66,7 @@ it.each([
   ["delete (Array.prototype.push);", false],
   ["(Array.prototype.push);", true],
 ])("#8624 Array.prototype is the realm's after %s", (source, wanted) => {
-  expect(prototypesArePristine(["Array", "Object"], [file("[].push(1);"), file(source)], isNumber)).toBe(wanted);
+  expect(prototypesArePristine("Array", [file("[].push(1);"), file(source)], isNumber)).toBe(wanted);
 });
 
 describe("#8624 every member of a name is the realm's", () => {

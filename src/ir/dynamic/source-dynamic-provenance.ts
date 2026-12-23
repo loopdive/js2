@@ -302,7 +302,7 @@ export function sourceDynamicProvenance(
     carries,
     numberVectors,
     vectorNumberStaysDynamic: staysDynamic,
-    stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine(["String"], sourceFiles, isTypedNumber),
+    stringMethodsArePristine: () => dynamicCarrier && prototypesArePristine("String", sourceFiles, isTypedNumber),
     memberIsRealms: remembered((name) => memberIsRealms(name, sourceFiles, isTypedNumber)),
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,

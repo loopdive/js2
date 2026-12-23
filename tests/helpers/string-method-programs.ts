@@ -31,6 +31,7 @@ export const CHANGED_METHODS: Bodies = {
   "between the calls": `var a = ["ab", "cd"]; var r = ""; for (var i = 0; i < 2; i++) { r = r + a[i].charCodeAt(0); String.prototype.charCodeAt = function () { return "p"; }; } return h(r);`,
   "after the calls": `var a = ["ab"]; var r = ""; r = r + a[0].charCodeAt(0); String.prototype.charCodeAt = function () { return "p"; }; return h(r);`,
   "by a delete in parentheses": `var a = ["abc", "bcd"]; var f = [function () { return "f"; }]; var r = f[0](); delete (String.prototype.indexOf); for (var i = 0; i < 2; i++) { try { r = r + a[i].indexOf("b"); } catch (e) { r = r + (e instanceof TypeError ? "T" : "?"); } } return h(r);`,
+  "by a getter that sees the prototype as this": `var a = ["abc", "bcd"]; var r = ""; Object.defineProperty(Object.prototype, "me", { get: function () { this.indexOf = function () { return "x"; }; return 1; }, configurable: true }); r = r + String.prototype.me; for (var i = 0; i < 2; i++) r = r + a[i].indexOf("b"); return h(r);`,
   "in an argument's conversion": `var o = { valueOf: function () { String.prototype.charCodeAt = function () { return "late"; }; return 1; } }; var a = ["abc"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[0].charCodeAt(o); return h(r);`,
 };
 

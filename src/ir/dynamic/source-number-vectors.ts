@@ -144,7 +144,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const elementsAreOwn = (): boolean => {
     if (pristine === undefined) {
       pristine = "asked";
-      pristine = prototypesArePristine(["Array", "Object"], sourceFiles, isTypedNumber);
+      pristine = prototypesArePristine("Array", sourceFiles, isTypedNumber);
     }
     return pristine === true;
   };
