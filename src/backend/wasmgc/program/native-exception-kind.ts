@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import type {
+  PhysicalModuleReservations,
+  TagImportReservation,
+  TagReservation,
+} from "../../../wasm/physical/module-reservations.js";
 import { buildStdoutCharDefinition } from "../../../runtime/wasmgc/values/stdout-bodies.js";
 import { kernelGetInto } from "../../../runtime/wasmgc/values/kernel-get-body.js";
 import {
@@ -13,6 +17,7 @@ import type { NativeRealmReservations, EmittedNativeRealmSlots } from "./native-
 
 const KIND = "__exn_render_kind";
 const CHAR = "__exn_render_char";
+const TAG = "__exn_tag";
 const missing: NeutralInstr[] = [{ op: "i32.const", value: -1 }, { op: "return" }];
 const payload: NeutralInstr[] = [{ op: "local.get", index: 0 }, { op: "value.to_object" }];
 
@@ -68,9 +73,9 @@ export function reserveExceptionReader(
   tx: PhysicalModuleReservations,
   realm: NativeRealmReservations | undefined,
   kernel: NativeBuiltinFunctionReservations | undefined,
-  enabled?: boolean,
+  exceptionTag: TagReservation | TagImportReservation | undefined,
 ) {
-  if (!enabled || !realm || !kernel) return;
+  if (!realm || !kernel || !exceptionTag) return;
   const { strings, number } = realm.strings;
   if (!number || !["constructor", "name"].every((text) => strings.literals.some((l) => l.text === text))) return;
   const { nativeStrTypeIdx: flatTypeIdx, nativeStrDataTypeIdx: dataTypeIdx } = strings.layout;
@@ -83,13 +88,16 @@ export function reserveExceptionReader(
   const functions = [kind, chr];
   return {
     functions,
-    fill() {
+    /** Answers the exports whose signature holds the thrown value, which only the harness reads (#8773). */
+    fill(): ReadonlySet<string> {
       const flatGlobalIdx = tx.physicalIndex(buf);
       tx.fillGlobal(buf, [{ op: "object.null", type: flatTypeIdx }]);
       tx.fillFunction(kind, { locals: [], body: kindBody(tx, realm, kernel, flatGlobalIdx) });
       tx.fillFunction(chr, buildStdoutCharDefinition({ flatGlobalIdx, flatTypeIdx, dataTypeIdx }));
       tx.defineExport("inspection:kind-export", KIND, kind);
       tx.defineExport("inspection:char-export", CHAR, chr);
+      tx.defineExport("publication:exception", TAG, exceptionTag);
+      return new Set([KIND, TAG]);
     },
     complete(slots: EmittedNativeRealmSlots): EmittedNativeRealmSlots {
       tx.assertCompletedReservation(buf);

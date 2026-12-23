@@ -10,7 +10,8 @@ import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
-/** Apply only to the closed scalar-ABI projection produced by internalGcCarriers. */
+/** Apply only to the closed projection produced by internalGcCarriers: of its exports, only those JavaScript alone
+ * reads (`javaScriptExports`) may hold a reference. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(mod: M): M {
