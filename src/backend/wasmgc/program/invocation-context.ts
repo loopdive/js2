@@ -5,6 +5,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { freeName } from "./function-names.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
 import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
@@ -130,7 +131,8 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       ...fn,
       typeIdx: variant(fn.typeIdx, mask),
       locals,
-      body: body((privateMask === 7 && plan.ownedBodies.get(f)) || fn.body),
+      // An adapter that clears the construct record on a throw keeps its handler for that.
+      body: body((privateMask === 7 && slots.constructRecord.length === 0 && plan.ownedBodies.get(f)) || fn.body),
     };
   });
   const wrappers = new Map<number, number>();
@@ -144,11 +146,8 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
       sig = signature(fn.typeIdx);
     const index = functions.length;
     wrappers.set(f, index);
-    let name = fn.name + "__public";
-    while (functionNames.has(name)) name += "_";
-    functionNames.add(name);
     functions.push({
-      name,
+      name: freeName(functionNames, `${fn.name}__public`),
       exported: true,
       typeIdx: variant(fn.typeIdx, 0),
       locals: [],

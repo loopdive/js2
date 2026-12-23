@@ -14,6 +14,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -110,7 +111,7 @@ const fromArrayLike =
         const [key, value] = [b.fresh(), b.fresh()];
         return [
           ...indexKey(b, index, key),
-          realmCall("js.object.get", [items, key, items], value),
+          objectOperation(b, "get", [items, key, items], value),
           ...defineMapped(b, map, array, descriptor, index, value),
         ];
       }),
@@ -153,7 +154,7 @@ export function mapperOf(b: ObjectStaticBuilders, call: InPlaceCall, method: str
   } = call;
   if (mapfn === undefined) return then((value, _, mapped) => [carried(value, mapped)]);
   const [absent, valid, receiver] = [b.fresh(), b.fresh(), b.fresh()];
-  const callable = b.holds(instr, mapfn, ["function"]);
+  const callable = b.callable(instr, mapfn);
   const map: Mapping = (value, index, mapped) => {
     const boxed = b.fresh();
     const invoke: Arm = (r) => [

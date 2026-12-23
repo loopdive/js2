@@ -21,6 +21,7 @@ import {
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { REALM_BRAND, realmMethodId } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
+import { TABLE_WALK_LOCALS, tableWalkFrom, type GlobalObjectOperands } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
   readonly id: string;
@@ -68,6 +69,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly firstSlot: number;
   readonly vectorTypeIdx: number;
   readonly vectorArrayTypeIdx: number;
+  /** (#8718) Where the realm holds the global object. */
+  readonly globalObject?: GlobalObjectOperands;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;
@@ -95,6 +98,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
    * dispatcher `(receiver, callee, …args)`.
    */
   readonly accessorCalls?: readonly [FuncHandle, FuncHandle];
+  /** (#8602) The realm's proxy carrier, where it holds proxies: a proxy can be an accessor half. */
+  readonly proxyTypeIdx?: number;
   /**
    * (#8038, #8130) Where the realm holds generator functions: the global of their [[Prototype]],
    * %GeneratorFunction.prototype% ({@link sourceClosurePrototype}).
@@ -459,7 +464,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
     return body;
   });
   return {
-    locals: [],
+    locals: d.globalObject ? [...TABLE_WALK_LOCALS] : [],
     body: [
       global(d.state),
       { op: "i32.const", value: -1 },
@@ -475,7 +480,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
         [
           ...allocate,
           ...seed,
-          ...realmFamilySeed(d),
+          ...realmFamilySeed(d, tableWalkFrom(0)),
           { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
           { op: "global.set", index: d.state },
         ],

@@ -469,7 +469,7 @@ Owner decision, 2026-11-26.
 |---|---|---|
 | `pull_request` | none | green no-op |
 | `merge_group` | IR path (`TEST262_COMPILER_PATH=ir`, standalone), current edition only (`scripts/test262-current-edition.json`: ES5, 102 shards) | **gate**: fails when a test of that edition went pass → not-pass against the IR measurement of the group's `base_sha` |
-| `push` to main | the IR edition measurement only when the queue did not measure this SHA; and (#7537) the legacy lane's **completed editions** (ES5, 16 shards, providers built), never promoted | the completed-edition check: per test against the previous push's `test262-legacy-completed-measurement`, re-checked once; a confirmed failure turns main red and labels the merged PR(s) (phase 1: label and alarm only, see below) |
+| `push` to main | the IR edition measurement only when the queue did not measure this SHA; and (#7537) the legacy lane's **completed editions** (ES5, 16 shards, 8 at a time, providers built), never promoted. One lane at a time: a waiting merge is replaced by a newer one (#8833) | the completed-edition check: per test against the previous push's `test262-legacy-completed-measurement`, re-checked once; a confirmed failure turns main red and labels the merged PR(s) (phase 1: label and alarm only, see below) |
 | `schedule` (**daily**, 21:17 UTC) / dispatch | full legacy matrix (102 shards) with the high-water floor, edition ratchet and #1897 guard, then `promote-baseline`; full-corpus IR measurement. Both matrices run at `max-parallel: 40`, so about 40 of the ~120 runners stay free for the merge queue | the legacy gates; a breach fails the scheduled run, blocks promotion, and names the commits since the last green full run (daily or `full_run` dispatch). `-f full_run=true` runs this same job set by hand |
 
 **Edition measurement details:**
@@ -545,6 +545,9 @@ Owner decision, 2026-11-26.
   nearer push run is still in flight the check waits, at most 45 min,
   holding its runner. After that it uses the nearest measured commit, which
   widens the PR range.
+- The lane runs one push at a time (`test262-legacy-shards.yml`, #8833). A run
+  that a newer merge replaced while it waited measures nothing and is green;
+  the newer run covers its PRs.
 - The PR set is the first-parent merge commits in that range:
   - one PR gets `post-merge-regression`;
   - several all get `post-merge-regression-unattributed` (no bisect in

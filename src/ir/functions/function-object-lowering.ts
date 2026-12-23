@@ -10,11 +10,6 @@ import { prototypeMethodCandidate } from "../analysis/prototype-method-targets.j
 import { planRegExpLineTerminatorRange } from "../analysis/regexp-line-terminator-range.js";
 import { lowerRegExpLineTerminatorRange } from "../regexp/regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "../analysis/ascii-prefix-loop.js";
-import {
-  NATIVE_STRING_METHOD_NAMES,
-  REGEXP_EXEC_METHOD,
-  REGEXP_TEST_METHOD,
-} from "../program/builtin-prototype-keys.js";
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
@@ -44,6 +39,7 @@ import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 import { describeIrType } from "../describe-ir-type.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { type IdentifierRead, readsGlobalFunction, realmIntrinsicRead } from "../bindings/identifier-read.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
@@ -88,6 +84,8 @@ export interface FunctionObjectLoweringHost {
    * closures are function objects, a call through a value is the native dispatcher `js.closure.call:N`.
    */
   readonly createsFunctionObjects: () => boolean;
+  /** (#8349) The program holds the realm's BigInt family: a dynamic value may be a BigInt. */
+  readonly holdsBigInts: () => boolean;
   /** (#7354 O1) The identifier reads the unchanged global built-in of its name (`builtin-global-binding.ts`). */
   readonly isPristineGlobal: (identifier: ts.Identifier) => boolean;
   /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
@@ -297,7 +295,20 @@ export function callsThroughDispatcher(
   );
 }
 
-/** Reads a held primitive method through its mutable realm prototype. */
+/**
+ * (#8266) A string, number or Boolean receiver's type, by the oracle's static type. Its member is GetV's (§7.3.3):
+ * ToObject's wrapper owns no key but a string's indices and `length`, so the read reaches the realm's mutable wrapper
+ * prototype.
+ */
+export function primitiveReceiverType(
+  receiver: ts.Expression,
+  checker: ts.TypeChecker,
+): "string" | "number" | "boolean" | undefined {
+  const tag = checkerOracleOf(checker).staticJsTypeOf(receiver);
+  return tag === "string" || tag === "number" || tag === "boolean" ? tag : undefined;
+}
+
+/** Reads a primitive receiver's method ({@link primitiveReceiverType}) through its mutable realm prototype. */
 export function primitiveRealmMethodCall(
   access: ts.PropertyAccessExpression,
   checker: ts.TypeChecker | undefined,
@@ -306,14 +317,9 @@ export function primitiveRealmMethodCall(
   const method = access.name.text;
   if (isNativeNumberDecimalFormatMethod(method)) {
     if (receiverType) return asVal(receiverType)?.kind === "f64";
-    return (
-      checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
-    );
+    return checker !== undefined && primitiveReceiverType(access.expression, checker) === "number";
   }
-  // A RegExp method can be installed on a primitive's prototype. Read the
-  // live property and preserve the original receiver for the ordinary call.
-  const regexpMethod = method === REGEXP_EXEC_METHOD || method === REGEXP_TEST_METHOD;
-  if (!checker || (!regexpMethod && !NATIVE_STRING_METHOD_NAMES.has(method))) return false;
+  if (!checker) return false;
   // The new primitive-receiver route can run only the realm's default Unicode mapping.
   // Stored methods and dynamic receivers already use identity dispatch, whose runtime guard
   // distinguishes the omitted locale from an explicit locale that needs Intl.
@@ -324,22 +330,7 @@ export function primitiveRealmMethodCall(
       if (!ts.isVoidExpression(first) && !isUnshadowedUndefined(first)) return false;
     }
   }
-  const flags = checker.getTypeAtLocation(access.expression).flags;
-  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
-}
-
-/** The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. */
-export function usesCarrierMethodCall(
-  access: ts.PropertyAccessExpression,
-  cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
-  receiverType?: IrType,
-): boolean {
-  return (
-    createsFunctionObjects(cx.resolver) &&
-    (receiverType?.kind === "dynamic" ||
-      receiverType?.kind === "closure" ||
-      primitiveRealmMethodCall(access, cx.checker, receiverType))
-  );
+  return primitiveReceiverType(access.expression, checker) !== undefined;
 }
 
 /**
@@ -477,6 +468,7 @@ export function dynamicStoreOperand(
   cx: FunctionObjectLoweringHost,
   role:
     | "member-store"
+    | "member receiver"
     | "construct argument"
     | "Object static argument"
     | "conversion operand"

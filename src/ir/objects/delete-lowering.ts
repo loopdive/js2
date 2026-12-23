@@ -7,7 +7,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IdentifierRead } from "../bindings/identifier-read.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { scriptProperty } from "../realm/script-property-reference.js";
 
@@ -21,7 +21,7 @@ interface DeleteLoweringHost {
   readonly lowerDiscarded: (expression: ts.Expression) => void;
   readonly lowerIndexedArgument: (expression: ts.ElementAccessExpression) => IrValueId | undefined;
   readonly lowerKey: (expression: ts.Expression) => IrValueId;
-  readonly isRawExternrefReceiver: (type: IrType) => boolean;
+  readonly boxReceiver: (receiver: IrValueId, source: ts.Expression) => IrValueId;
   readonly classifyIdentifier: (name: ts.Identifier) => IdentifierRead<{ readonly kind: string }>;
 }
 
@@ -57,9 +57,7 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
   if (symbol === undefined) return null;
   const lowered = cx.lowerExpression(operand.expression);
   const receiver =
-    cx.resolver?.dynamicDeleteBoxesExternref?.() === true && cx.isRawExternrefReceiver(cx.builder.typeOf(lowered))
-      ? cx.builder.emitBox(lowered, irDynamic())
-      : lowered;
+    cx.resolver?.dynamicDeleteBoxesExternref?.() === true ? cx.boxReceiver(lowered, operand.expression) : lowered;
   if (cx.builder.typeOf(receiver).kind !== "dynamic") return null;
   const key =
     keyName !== undefined
