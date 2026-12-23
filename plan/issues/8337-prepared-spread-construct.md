@@ -108,10 +108,8 @@ same runs keep their verdicts: 30 pass, 14 fail, 1 compile_error on both sides (
 
 ## Known limits
 
-Two wrong answers, both older than this change and found in its review:
-
-- [#8470](8470-super-bound-parent.md): a parent made with `bind` is called, not constructed.
-- [#8471](8471-super-fresh-object.md): all `super(…)` calls of one constructor share one new object.
+Two wrong answers, both older than this change, were found in its review and are fixed on their own: a parent made with
+`bind` was called, not constructed (#8470), and all `super(…)` calls of one constructor shared one new object (#8471).
 
 Refused or a named run-time abort, unchanged:
 

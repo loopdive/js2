@@ -9,7 +9,7 @@ import {
 } from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
@@ -78,6 +78,7 @@ import {
   ERROR_IS_ERROR,
   ES5_ERROR_CONSTRUCTORS,
   NATIVE_ERROR_CONSTRUCTORS,
+  errorParameters,
   type NativeErrorConstructor,
 } from "./realm-error-family.js";
 
@@ -418,6 +419,9 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "slice",
   "reverse",
   "sort",
+  "shift",
+  "unshift",
+  "at",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -700,7 +704,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2"],
+  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", MATH_SUM_PRECISE],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -841,15 +845,9 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
-const ERROR_REQUIRES = [
-  "OrdinaryCreateFromConstructor",
-  "ToString",
-  "CreateNonEnumerableDataPropertyOrThrow",
-  "InstallErrorCause",
-];
 /**
- * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7: a constructor (length 1, AggregateError's 2 with its
- * IterableToList of `errors`; own `prototype` read only; a NativeError's and AggregateError's [[Prototype]] is %Error%)
+ * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
+ * ({@link errorParameters}; own `prototype` read only; every other one's [[Prototype]] is %Error%)
  * and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's `toString`; [[Prototype]]
  * %Object.prototype% for Error.prototype, %Error.prototype% for the others).
  */
@@ -857,13 +855,13 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
   const id = `%${name}%`,
     prototype = `%${name}.prototype%`,
     base = name === "Error",
-    aggregate = name === "AggregateError";
+    { length, requires } = errorParameters(name);
   const ctor = callable(
     id,
     name,
-    aggregate ? 2 : 1,
+    length,
     name,
-    aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
+    requires,
     [reference("prototype", prototype, false, false), ...(base ? methodProperties(name, isError) : [])],
     true,
     "native",
@@ -2006,8 +2004,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
-  // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
+  // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
   "%AggregateError%",
+  "%SuppressedError%",
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.

@@ -107,6 +107,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%URIError%",
       // (#8096) AggregateError, Promise.any's rejection
       "%AggregateError%",
+      // (#8459) SuppressedError
+      "%SuppressedError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
@@ -150,6 +152,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.from%",
       "%Array.isArray%",
       "%Array.of%",
+      // (#8512) Array.prototype.at, shift and unshift
+      "%Array.prototype.at%",
       "%Array.prototype.concat%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
@@ -171,12 +175,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.reduce%",
       "%Array.prototype.reduceRight%",
       "%Array.prototype.reverse%",
+      "%Array.prototype.shift%",
       // (#8070) Array.prototype.slice
       "%Array.prototype.slice%",
       "%Array.prototype.some%",
       // (#8122) Array.prototype.sort
       "%Array.prototype.sort%",
       "%Array.prototype.toLocaleString%",
+      "%Array.prototype.unshift%",
       "%Array.prototype.values%",
       "%Date%",
       "%Date.UTC%",
@@ -207,6 +213,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.min%",
       "%Math.pow%",
       "%Math.atan2%",
+      // (#8359) Math.sumPrecise
+      "%Math.sumPrecise%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -674,7 +682,6 @@ describe("authenticated supplemental literals and reservation input", () => {
     const program = prepareGetterProgram("export function run(): number { return 2; }", false, "./foreign.ts");
     const projection = program.runtime[0]!;
     const foreign = deriveNativeVectorResourcePlan({
-      anchor: program.inventory.sources.find((row) => row.kind === "entry")!.id,
       functions: program.ir.functions,
       abiEntries: program.abi.entries,
       policy: projection.prepared.manifest.policy,
