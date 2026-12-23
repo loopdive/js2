@@ -245,11 +245,30 @@ function readsGlobalFunction(node: ts.Node, isPristine: (identifier: ts.Identifi
   return !planned && isPristine(node);
 }
 
-/** The constructor whose object `node` may make from an argument: a `new`'s, (#8441) or a class heritage's by `super`. */
-function argumentConstructor(node: ts.Node): ts.Expression | undefined {
-  if (ts.isNewExpression(node)) return node.arguments?.length ? node.expression : undefined;
-  return ts.isClassLike(node) ? classHeritage(node) : undefined;
+/** (#8593) The target `node` names, where it is spelled `Reflect.construct(target, …)`. */
+function reflectConstructTarget(node: ts.Node): ts.Expression | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const { expression, name } = node.expression;
+  return ts.isIdentifier(expression) && expression.text === "Reflect" && name.text === "construct"
+    ? node.arguments[0]
+    : undefined;
 }
+
+/** The constructor `node` runs with a newTarget of its own: (#8441) a class heritage, by `super`, or (#8593) that target. */
+const newTargetCallee = (node: ts.Node): ts.Expression | undefined =>
+  ts.isClassLike(node) ? classHeritage(node) : reflectConstructTarget(node);
+
+/** (#8167) Whether the class has a heritage other than `null`. */
+const derives = (node: ts.ClassLikeDeclaration): boolean =>
+  (classHeritage(node)?.kind ?? ts.SyntaxKind.NullKeyword) !== ts.SyntaxKind.NullKeyword;
+
+/** Whether `node` makes `builtin`'s objects with another prototype: `Reflect.construct(RegExp, …)` is not served. */
+const takesNewTarget = (node: ts.Node, builtin: RealmConstructor): builtin is HeritageConstructor =>
+  isHeritageConstructor(builtin) && (builtin.family !== "regexp" || !ts.isCallExpression(node));
+
+/** The constructor whose object `node` may make from an argument: a `new`'s, or a {@link newTargetCallee}. */
+const argumentConstructor = (node: ts.Node): ts.Expression | undefined =>
+  ts.isNewExpression(node) ? (node.arguments?.length ? node.expression : undefined) : newTargetCallee(node);
 
 /**
  * (#8126) `node` may run GetIterator on a value it does not spell: a for-of, a spread, an array pattern, a `yield*`, or
@@ -507,7 +526,7 @@ export function programObjects(
   const symbolKeys = new Set<WellKnownSymbolName>();
   let delegatesYield = false;
   let derivedClasses = false;
-  const builtinHeritages = new Set<HeritageConstructor>();
+  const newTargetConstructors = new Set<HeritageConstructor>();
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
@@ -614,10 +633,10 @@ export function programObjects(
     if (generatorObjects && isAsyncFunction(node))
       realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
-    const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
-    derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
-    const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
-    if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
+    derivedClasses ||= ts.isClassLike(node) && derives(node);
+    const callee = newTargetCallee(node);
+    const builtin = callee && ts.isIdentifier(callee) ? realmRead(callee)?.ctor : undefined;
+    if (builtin && takesNewTarget(node, builtin)) newTargetConstructors.add(builtin);
     if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     const use = ctor && constructorUse(node as ts.Identifier, read?.member);
@@ -768,7 +787,7 @@ export function programObjects(
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(methodNames.rawJson() ? { rawJson: true as const } : {}),
-    ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
+    ...(newTargetConstructors.size > 0 ? { newTargetConstructors } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
