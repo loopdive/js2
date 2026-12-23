@@ -149,6 +149,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "freeze",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
+  "getOwnPropertySymbols",
   "getPrototypeOf",
   "hasOwn",
   "is",
