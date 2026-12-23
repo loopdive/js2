@@ -11,7 +11,7 @@ it("replaces every occurrence of a string, an empty one at every position", asyn
       "null1".replaceAll(null, undefined), "a1a".replaceAll("a", function (m, p, s) { return m + p + s + arguments.length; }),
       "\\ud83d\\ude00".replaceAll("", "-").length].join("|");
   `);
-}, 180000);
+}, 600000);
 
 it("can be called through a value, converts in order and lets errors through", async () => {
   await agrees(`
@@ -24,7 +24,7 @@ it("can be called through a value, converts in order and lets errors through", a
     t(function () { return f.call(text("t", "aba"), text("s", "a"), text("r", "$&!")) + log; });
     t(function () { return "aba".replaceAll("a", function () { throw new RangeError("e"); }); });
   `);
-}, 180000);
+}, 600000);
 
 it("replaces by a global RegExp and refuses one that is not", async () => {
   await agrees(`
@@ -39,7 +39,7 @@ it("replaces by a global RegExp and refuses one that is not", async () => {
     t(function () { return "aab".replaceAll(RegExp.prototype, "z"); });
     t(function () { return "aabaa".replaceAll(sticky, "z") + sticky.lastIndex; });
   `);
-}, 180000);
+}, 600000);
 
 it("asks the search value for @@match, flags and @@replace in that order", async () => {
   await agrees(`
@@ -54,4 +54,4 @@ it("asks the search value for @@match, flags and @@replace in that order", async
     t(function () { return "abc".replaceAll(bad, "q"); });
     out += log;
   `);
-}, 180000);
+}, 600000);

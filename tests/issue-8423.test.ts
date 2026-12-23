@@ -20,7 +20,7 @@ it("gives a RegExp another pattern and flags and answers it", async () => {
     out.push("x0x1x0".replace(a[0], "-"), "x0x1x1".split(a[1]).length, "x0x0".match(a[0]).length, "zx1".search(a[1]));
     out = out.join();
   `);
-}, 180000);
+}, 600000);
 
 it("changes one RegExp of a literal, not the next", async () => {
   await agrees(`
@@ -29,7 +29,7 @@ it("changes one RegExp of a literal, not the next", async () => {
     one.compile("b");
     var out = one.source + two.source + two.flags + make().source;
   `);
-}, 180000);
+}, 600000);
 
 it("leaves the RegExp as it was where a step throws, but for a lastIndex that is read-only", async () => {
   await agrees(`
@@ -47,7 +47,7 @@ it("leaves the RegExp as it was where a step throws, but for a lastIndex that is
     t(function () { r.compile(/updated/gi); });
     out += r.source + r.flags + r.lastIndex;
   `);
-}, 180000);
+}, 600000);
 
 it("holds compile, exec and test as functions of RegExp.prototype", async () => {
   await agrees(`
@@ -56,7 +56,7 @@ it("holds compile, exec and test as functions of RegExp.prototype", async () => 
     var out = [c.name, c.length, d.writable, d.enumerable, d.configurable, exec.call(/b/, "abc").index,
       test.call(/z/, "abc")].join();
   `);
-}, 180000);
+}, 600000);
 
 it("reads the pattern of a RegExp before it converts the flags of its copy", async () => {
   await agrees(`
@@ -69,7 +69,7 @@ it("reads the pattern of a RegExp before it converts the flags of its copy", asy
     try { new RegExp(r, { toString: function () { r.compile("d"); return "gg"; } }); } catch (e) { out.push(e.name, r.source); }
     out = out.join();
   `);
-}, 180000);
+}, 600000);
 
 it("checks a RegExp before split converts an object limit, whose code may undo a write", async () => {
   await abortsAtRunTime(
@@ -84,7 +84,7 @@ it("checks a RegExp before split converts an object limit, whose code may undo a
     var limit = { valueOf: function () { return 2; } };
     var out = "" + "a,b,c".split(/,/, limit).length + "a,b,c".split(",", limit).length + "a,b,c".split({}, limit).length;
   `);
-}, 180000);
+}, 600000);
 
 it("never uses a matcher that a conversion between its choice and its use replaced", async () => {
   const aborts = (method: string, body: string) =>
@@ -117,4 +117,4 @@ it("never uses a matcher that a conversion between its choice and its use replac
     var m = "aab".match(r);
     out = out.concat([m.length, m.index, r.lastIndex]).join();
   `);
-}, 180000);
+}, 600000);

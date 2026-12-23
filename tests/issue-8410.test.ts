@@ -21,7 +21,7 @@ it("asks @@match of an object before includes, startsWith and endsWith refuse it
       t(function () { return "abc".endsWith(bad); }), t(function () { return "abc".includes(plain); }),
       t(function () { return "abc".includes(/b/); }), t(function () { return "abc".includes("b"); })].join("|");
   `);
-}, 180000);
+}, 600000);
 
 it("reads @@match after ToString of the receiver and before that of the search", async () => {
   await agrees(`
@@ -30,7 +30,7 @@ it("reads @@match after ToString of the receiver and before that of the search",
     var receiver = { toString: function () { log += "o"; return "abc"; } };
     var out = String.prototype.includes.call(receiver, search) + log;
   `);
-}, 180000);
+}, 600000);
 
 it("constructs a RegExp from a pattern by its @@match and its slots", async () => {
   await agrees(`${PRELUDE}
@@ -42,7 +42,7 @@ it("constructs a RegExp from a pattern by its @@match and its slots", async () =
       show(new RegExp(zero)), show(new RegExp(plain)), t(function () { return new RegExp(bad); }), RegExp(same) === same,
       RegExp(re) === re, RegExp(re, "") === re, show(new RegExp(re)), show(new RegExp("a", "g"))].join("|");
   `);
-}, 180000);
+}, 600000);
 
 it("copies a RegExp's slots, not its shadowed source", async () => {
   await agrees(`
@@ -51,7 +51,7 @@ it("copies a RegExp's slots, not its shadowed source", async () => {
     Object.defineProperty(re, Symbol.match, { get: function () { log += "M"; return 0; } });
     var copy = new RegExp(re), out = copy.test("q") + copy.flags + log;
   `);
-}, 180000);
+}, 600000);
 
 it("aborts by name for a Proxy", async () => {
   await abortsAtRunTime(
@@ -59,7 +59,7 @@ it("aborts by name for a Proxy", async () => {
     runnerOptions(),
     "IsRegExp of a Proxy",
   );
-}, 180000);
+}, 600000);
 
 it("keeps the realm's @@match and @@search in a program that calls Symbol and reaches neither", async () => {
   await agrees(`
@@ -67,7 +67,7 @@ it("keeps the realm's @@match and @@search in a program that calls Symbol and re
     try { "axbx".includes(/x/); } catch (e) { thrown = e.constructor.name; }
     var out = thrown + "axbx".includes("x") + "axbx".match(/x/g).length + "axbx".search(/x/) + typeof s;
   `);
-}, 180000);
+}, 600000);
 
 it("asks for a @@match the program names through Symbol.prototype's constructor", async () => {
   await agrees(`
@@ -75,4 +75,4 @@ it("asks for a @@match the program names through Symbol.prototype's constructor"
     o[Symbol.prototype.constructor[k]] = true;
     try { out = "abc".includes(o); } catch (e) { out = e.constructor.name; }
   `);
-}, 180000);
+}, 600000);

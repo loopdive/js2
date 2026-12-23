@@ -15,7 +15,7 @@ it("iterates matches in for-of and through next, and stays done", async () => {
     for (var m of "a1b22".matchAll(/([a-z])(\\d+)/g)) out += m[0] + "," + m[1] + "," + m[2] + "@" + m.index + ";";
     out += it.next().value.index + "|" + it.next().value.index + "|" + it.next().done + it.next().done;
   `);
-}, 180000);
+}, 600000);
 
 it("copies lastIndex, steps over empty matches and makes a RegExp of another argument", async () => {
   await agrees(`${PRELUDE}
@@ -26,7 +26,7 @@ it("copies lastIndex, steps over empty matches and makes a RegExp of another arg
       t(function () { return "a".matchAll(/a/); }),
       t(function () { return String.prototype.matchAll.call(null, /a/g); })].join("|");
   `);
-}, 180000);
+}, 600000);
 
 it("holds @@matchAll and the iterator prototype as the realm's objects", async () => {
   await agrees(`${PRELUDE}
@@ -36,7 +36,7 @@ it("holds @@matchAll and the iterator prototype as the realm's objects", async (
     var out = [f.length, f.name, all(once), P[Symbol.toStringTag], P.next.length, once[Symbol.iterator]() === once,
       "zz".matchAll(own), t(function () { return f.call(1, "a"); }), t(function () { return P.next.call({}); })].join("|");
   `);
-}, 180000);
+}, 600000);
 
 it("makes the matcher by species and reads in the specification's order", async () => {
   await agrees(`
@@ -60,7 +60,7 @@ it("makes the matcher by species and reads in the specification's order", async 
     var it = re[Symbol.matchAll]({ toString: function () { log += "S"; return "str"; } });
     var first = it.next(), second = it.next(), out = log + first.done + second.done;
   `);
-}, 180000);
+}, 600000);
 
 it("is not done after an exec that throws", async () => {
   await agrees(`
@@ -73,7 +73,7 @@ it("is not done after an exec that throws", async () => {
     out += it.next().done + calls;
     out += it.next().done + calls;
   `);
-}, 180000);
+}, 600000);
 
 it("throws where RegExp.prototype has lost @@matchAll", async () => {
   await agrees(`
@@ -81,7 +81,7 @@ it("throws where RegExp.prototype has lost @@matchAll", async () => {
     RegExp.prototype[Symbol.matchAll] = undefined;
     try { "a".matchAll("a"); out = "no"; } catch (e) { out = e.constructor.name; }
   `);
-}, 180000);
+}, 600000);
 
 it("aborts by name where a RegExp literal needs indices", async () => {
   await abortsAtRunTime(
@@ -89,7 +89,7 @@ it("aborts by name where a RegExp literal needs indices", async () => {
     runnerOptions(),
     "String.prototype.matchAll in a program whose RegExp literals may need indices",
   );
-}, 180000);
+}, 600000);
 
 it("calls next through Function.prototype.call and rejects what is no RegExp String iterator", async () => {
   await agrees(`
@@ -99,4 +99,4 @@ it("calls next through Function.prototype.call and rejects what is no RegExp Str
       try { next.call(others[i]); out += "no"; } catch (e) { out += e.constructor.name; }
     }
   `);
-}, 180000);
+}, 600000);

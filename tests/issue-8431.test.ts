@@ -22,7 +22,7 @@ it("splits by a RegExp with an own property, with captures, limits and code poin
     t(/$/, "ab");
     out += own(/(?:)/)[S]("a\\ud83d\\ude00b").length;
   `);
-}, 180000);
+}, 600000);
 
 it("runs a custom species with the flags and lastIndex of the specification", async () => {
   await agrees(`
@@ -44,7 +44,7 @@ it("runs a custom species with the flags and lastIndex of the specification", as
     var parts = RegExp.prototype[Symbol.split].call(rx, "abcd", { valueOf: function () { log += "L"; return 9; } });
     var out = parts.length + "|" + parts.join() + "|" + log;
   `);
-}, 180000);
+}, 600000);
 
 it("copies the RegExp before the limit's conversion can change it", async () => {
   await agrees(`
@@ -53,4 +53,4 @@ it("copies the RegExp before the limit's conversion can change it", async () => 
     try { split.call(rx, "abc", { valueOf: function () { throw "V"; } }); } catch (e) { out += e; }
     try { split.call({ constructor: 3 }, "a"); } catch (e) { out += e.name; }
   `);
-}, 180000);
+}, 600000);

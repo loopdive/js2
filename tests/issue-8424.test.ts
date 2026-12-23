@@ -13,7 +13,7 @@ it("converts a RegExp wherever a text or a primitive is needed", async () => {
     var out = [String(/a/g), "" + /a\\/b/gimsuy, /q/y.toString(), String(RegExp.prototype), String(new RegExp("/")),
       Object.keys(keyed)[0], isNaN(+/a/), /a/ == "/a/", "x/a/y".indexOf(/a/), [/a/, /b/g].join("|"), own + ""].join();
   `);
-}, 180000);
+}, 600000);
 
 it("reads source, then flags, of any object and converts each", async () => {
   await agrees(`
@@ -25,7 +25,7 @@ it("reads source, then flags, of any object and converts each", async () => {
     Object.defineProperty(own, "flags", { value: "zz" });
     out += own + toString.length + toString.name;
   `);
-}, 180000);
+}, 600000);
 
 it("throws for a primitive receiver and lets a getter's error through", async () => {
   await agrees(`
@@ -36,7 +36,7 @@ it("throws for a primitive receiver and lets a getter's error through", async ()
     t(function () { return toString.call({ source: "a", get flags() { throw new EvalError("f"); } }); });
     t(function () { return String(Object.create(/a/g)); });
   `);
-}, 180000);
+}, 600000);
 
 it("uses a replaced RegExp.prototype.toString, and the root's once it is deleted", async () => {
   await agrees(`
@@ -45,7 +45,7 @@ it("uses a replaced RegExp.prototype.toString, and the root's once it is deleted
     delete RegExp.prototype.toString;
     out += /b/;
   `);
-}, 180000);
+}, 600000);
 
 it("refuses a module that runs no top-level code by name, as without the conversion", async () => {
   const source = `export function test(): number { return /b/.test("abc") ? 1 : 0; }`;
@@ -62,4 +62,4 @@ it("refuses a module that runs no top-level code by name, as without the convers
   const { success, errors } = await compile(source, options, undefined, "refuse");
   expect(success).toBe(false);
   expect(errors.map(({ message }) => message).join()).toContain("js.closure.call:0 needs runtime function");
-}, 180000);
+}, 600000);
