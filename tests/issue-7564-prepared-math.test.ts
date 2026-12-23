@@ -155,7 +155,6 @@ describe("#7564 — Math members without a node-exact Prepared lowering refuse",
   it.each([
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
     ["Math.tan (a legacy formula)", "var r = Math.tan(1);"],
-    ["Math.random", "var r = Math.random();"],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());
   });

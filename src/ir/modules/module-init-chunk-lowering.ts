@@ -53,8 +53,10 @@ export interface ModuleInitResolver {
   realmBuiltinCaller?(): boolean;
   /** (#8071) The program may enqueue promise jobs, which run when its startup ends. */
   realmJobs?(): boolean;
-  /** (#8722) No other initializer runs after this one. */
+  /** (#8722) No other initializer runs after this one: the queued jobs run after it (§9.5), not between two modules. */
   endsStartup?(): boolean;
+  /** (#8722) An error this initializer throws ends the program: a module's, not that of a text `eval` runs. */
+  errorEndsStartup?(): boolean;
   /** (#8093) The `*default*` home an importer reads an `export default <expression>`'s value from, if one does. */
   defaultExportHome?(statement: ts.ExportAssignment): ModuleBindingGlobal | undefined;
 }
@@ -121,17 +123,20 @@ export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
 
 /**
  * Lower the initializer with `evaluate`, which answers the promise of an awaiting one, and run the realm's queued jobs
- * when startup ends: after the last initializer, or after the one that throws, whose error then goes on. The job queue
- * does not depend on how the code that filled it ended (§9.5.5 HostEnqueuePromiseJob).
+ * when startup ends: after the last initializer, or after the module that throws, whose error then goes on. The job
+ * queue does not depend on how the code that filled it ended (§9.5.5 HostEnqueuePromiseJob). A Script that throws runs
+ * none, as in Node, whose process ends there.
  */
 function runningJobs({ builder, resolver }: ModuleInitChunkHost, evaluate: () => IrValueId | undefined): void {
   if (resolver?.realmJobs?.() !== true) return void evaluate();
   const drain = (): void => void builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
-  const body = builder.collectBodyInstrs(() => {
+  const run = (): void => {
     const evaluation = evaluate();
     if (resolver.endsStartup?.() === true) drain();
     if (evaluation !== undefined) builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_OUTCOME), [evaluation], null);
-  });
+  };
+  if (resolver.errorEndsStartup?.() !== true) return void run();
+  const body = builder.collectBodyInstrs(run);
   const payloadSlot = builder.declareSlot("__startup_error", { kind: "externref" });
   const caught = builder.collectBodyInstrs(() => {
     drain();

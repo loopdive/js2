@@ -67,7 +67,8 @@ type Question = "may-carry" | "in-function";
 
 export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
-  readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
+  readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">> &
+    Pick<IrModuleBindingResolverOptions, "repeatedGlobals">;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
   /** What the function of `expression` shows of its value is that from-ast lowers it as the dynamic value. */

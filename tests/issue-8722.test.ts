@@ -3,6 +3,7 @@
 // #8722 — top-level `await` in the entry module of a Prepared whole program (§16.2.1.6.5 ExecuteModule).
 import { describe, expect, it } from "vitest";
 import { modulesAgreeWithNode, modulesFailAsInNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 describe("#8722 top-level await", { timeout: 240_000 }, () => {
   it("runs the module up to an await, then the queued jobs, then the rest", async () => {
@@ -85,6 +86,11 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
     await modulesFailAsInNode({
       "entry.mjs": `${job} await 0; console.log("resumed"); throw new RangeError("after");`,
     });
+  });
+
+  it("runs no queued job where a caught error leaves an indirect eval", async () => {
+    await printsAsNode(`Promise.resolve().then(() => { print("job"); });
+      try { (0, eval)("throw 1"); } catch (e) { print("caught " + e); } print("code");`);
   });
 
   it("fails an evaluation that no job is left to settle", async () => {

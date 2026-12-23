@@ -39,8 +39,9 @@ imports and exports nothing reads `await /1/` as two divisions, and `await [1]` 
   reason (`IR_DYN_ASYNC_OUTCOME`): nothing can handle it any more. One that is still pending throws an Error, since no
   job is left to settle it. The jobs are run once, after the last source that runs code, not after each module (§9.5).
 - **A module that throws.** The queue does not depend on how the code that filled it ended (§9.5.5
-  HostEnqueuePromiseJob): each module-init of a program with promises runs in a `try` whose catch runs the queued jobs
-  and throws the error on (`runningJobs`). This also changes the order of the jobs in programs without `await`.
+  HostEnqueuePromiseJob): each module's initializer in a program with promises runs in a `try` whose catch runs the
+  queued jobs and throws the error on (`runningJobs`). This also changes the order of the jobs in modules without `await`. The initializer of a
+  text that `eval` runs has no such `try`, since the program may catch its error; a Script has none either, and runs no job after an error, as in Node.
 - **Homes.** A binding whose initializer awaits has a dynamic home, whatever TypeScript infers. The provenance rule on
   main says so already (a kind it does not model may be the dynamic value).
 - **Refused by name.** A module that awaits and that another module imports: its importers have to wait for it
@@ -54,7 +55,8 @@ imports and exports nothing reads `await /1/` as two divisions, and `await [1]` 
 ## Acceptance
 
 Each program of `tests/issue-8722.test.ts` answers as Node does or refuses by name; no pass lost among the module
-controls and a sample of the generator and async function files; a program without top-level await keeps its bytes.
+controls and a sample of the generator and async function files. A program without top-level await keeps its bytes, except a module with
+promises, whose initializer runs in a `try`, and a program of several modules with promises, whose jobs run once.
 
 
 ## Result
@@ -64,7 +66,7 @@ Measured 2026-12-23 with the census of the Prepared path, base main `3d4df07838`
 - 251 files of `language/module-code/top-level-await`: 13 pass before, 177 after.
 - 151 positive files of `language/{module-code,import,export}`: 46 pass, no verdict changed.
 - 151 control files of generators, async functions and promises: 108 pass, no verdict changed. 72 of them, all with
-  promises, have other bytes, since their initializer runs in a `try` now; the other 79 answer the same bytes or message.
+  promises, had other bytes, since every initializer ran in a `try` then; the other 79 answer the same bytes or message. The `try` is now a module's alone.
 - **Simplified in the touched code:** starting a generator body is one function for closures and modules; one test for
   `await` (`suspendsAtAwait`) replaces two; `irTypeAssignable` leaves `from-ast.ts` for a module of its own.
 
