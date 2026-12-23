@@ -76,21 +76,24 @@ Also changed, beside the arrays:
 
 Bytes: twenty programs that name no BigInt array (ES5, for-in over the global object, TypedArrays with species, `from`
 and `Reflect.construct`, DataView, BigInt, RegExp, Proxy, Symbol, Promise and others) hash the same as on main, measured
-again on 2026-12-23 after the review's fixes (main a8997cdcec).
+again on 2026-12-23 after the review's fixes (main a8997cdcec). With main `f0aaa67440` merged (2026-12-23), 805 of 805
+rows of `scripts/prepared-byte-identity.mts` equal that main's.
 
 ## Refactoring
 
-The code this change touches, in a commit of its own (five files, 23 lines fewer, the same bytes):
+The code this change touches, in a commit of its own (the same bytes):
 
 - `dynamic-typed-array-species.ts`: `unlessAbstract` lost two parameters both callers passed alike, and
   `typedArrayCreate` its three tests of one argument's shape (`ofLength` is the length form's check).
 - `dynamic-typed-array.ts`: the link to a `newTarget`'s prototype is a function of its own, `linkedToNewTarget`.
-- `native-realm.ts`, `native-realm-literals.ts`: eleven scans of the held rows for an id are one set of ids.
+- `native-realm-literals.ts`: the scans of the held rows for an id are one set of ids. (`native-realm.ts` has main's
+  `holds` for the same, #8706.)
 - `dynamic-bigint.ts` and `dynamic-typed-array.ts` import the `Arm` type instead of declaring it again.
 
 ## Limits
 
 - `sort()` without a comparator aborts by name: BigInt comparison (`js.object.bigint-compare`) is on open PR 8431.
+- Every `Atomics` function (#8540) of a BigInt array but `isLockFree` aborts by name: its steps compute with Numbers.
 - Number arrays: writing a BigInt to one stays main's ToNumber abort (the TypeError is PR 8431's too).
 - DataView's `getBigInt64` family stays unmodelled.
 - A Script that deletes a built-in global and reads its name afterwards (`delete this.Int8Array; typeof Int8Array`) is

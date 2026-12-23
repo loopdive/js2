@@ -252,11 +252,11 @@ export class AllocSiteRegistry {
     readonly allocations: AllocSiteRegistry;
   } {
     const captured = copyIrPreparationData({ snapshot, data });
-    return { data: captured.data, allocations: AllocSiteRegistry.fromOwnedSnapshot(captured.snapshot) };
+    return { data: captured.data, allocations: AllocSiteRegistry.overSnapshot(captured.snapshot) };
   }
 
-  /** `snapshot` must be the caller's own copy: its rows become the registry's rows. */
-  static fromOwnedSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
+  /** Starts from `snapshot`'s own rows. A change replaces a row and never writes to it, so `snapshot` stays as it is. */
+  static overSnapshot(snapshot: AllocRegistrySnapshot): AllocSiteRegistry {
     assertAllocRegistrySnapshot(snapshot);
     const allocations = new AllocSiteRegistry();
     for (const entry of snapshot.entries) allocations.sites.push(entry);
@@ -298,7 +298,7 @@ export class AllocSiteRegistry {
     const kind = type.kind === "closure" ? "closure" : "refcell";
     if (entry?.state !== "live" || entry.site.kind !== kind)
       throw new Error(`alloc registry: ${kind} retype of site ${id}, which is not a live ${kind} site`);
-    entry.site = { ...entry.site, type };
+    this.sites[id as number] = { ...entry, site: { ...entry.site, type } };
   }
 
   /** True iff `id` indexes a known site (any state). */
@@ -430,8 +430,8 @@ export class AllocSiteRegistry {
 
   /**
    * Return all minted provenance and metadata without retaining this registry.
-   * Callers that publish the snapshot must defensively own it before exposing
-   * it across a backend boundary.
+   * The rows are fresh; types, origins and metadata values are the registry's own, to be read and never written.
+   * Publishing them across a backend boundary takes a frozen copy (`freezePreparedIrValue`).
    */
   snapshot(): AllocRegistrySnapshot {
     const entries = this.sites.map((provenance): AllocRegistryProvenanceSnapshot => {

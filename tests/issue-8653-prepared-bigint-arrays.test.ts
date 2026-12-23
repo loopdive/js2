@@ -131,11 +131,14 @@ it.each(
   SLOW,
 );
 
-it(
-  "sort of BigInts without a comparator is refused by name at run time",
-  async () => {
+it.each([
+  ["sort of BigInts without a comparator", "String(a.sort()[0])"],
+  ["an Atomics function of a BigInt element", "String(Atomics.add(a, 0, BigInt(1)))"],
+])(
+  "%s is refused by name at run time",
+  async (_name, answer) => {
     const frame = await abortsAtRunTime(
-      `var a = new BigInt64Array(2); a[0] = BigInt(1); var out = String(a.sort()[0]); function unused() {}`,
+      `var a = new BigInt64Array(2); a[0] = BigInt(1); var out = ${answer}; function unused() {}`,
       runnerOptions(),
       undefined,
       nodeOut,

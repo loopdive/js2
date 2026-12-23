@@ -43,7 +43,8 @@ Found with #8415 (six `Array.fromAsync` files) and with the Temporal lane (`temp
    literal's already is. The four places that made up for the missing kind go: the boxer's arm, the condition's, and the two
    of the binary operators.
 2. The typed read of a known object's property (`lowerPreparedOrdinaryPropertyRead`) takes the object off the carrier
-   instead of refusing. Its plan proves the object, so the read stays typed.
+   instead of refusing. Its plan proves the object, so the read itself stays typed. What reaches a typed slot was not
+   told: `n = o.x` with `var n = 0`, and in TypeScript every number slot, result and argument, aborted until #8668.
 
 **Quality criterion:** the kind is stated once, where the value is made; `from-ast.ts` gets shorter.
 

@@ -12,6 +12,7 @@ import {
   type IrUnitInventory,
   type IrUnitRecord,
 } from "./identity.js";
+import type { PreparedIrSourceLocation } from "./program/prepared-contracts.js";
 import { collectModuleInitPopulation } from "./modules/module-init.js";
 
 /** Exact structural identity retained across a temporary name-keyed API. */
@@ -75,6 +76,16 @@ export interface IrPlanningIdentityContext {
 /** Mutable diagnostic cursor: the unit a source-planning refusal is located at. */
 export interface IrPlanningDiagnosticOwner {
   active: IrUnitId | undefined;
+  /** Where the failing source text is, if its module has no unit at all. */
+  unowned?: PreparedIrSourceLocation;
+}
+
+/** Where `node` of the source `sourceId` is, for a failure no unit owns. */
+export function nodeLocation(sourceId: IrSourceId, node: ts.Node): PreparedIrSourceLocation {
+  const file = node.getSourceFile();
+  const start = node.getStart(file);
+  const { line, character } = file.getLineAndCharacterOfPosition(start);
+  return { sourceId, line: line + 1, column: character + 1, declarationStart: start, declarationEnd: node.end };
 }
 
 export type IrPlanningIdentityInvariantCode =

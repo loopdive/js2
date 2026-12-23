@@ -15,7 +15,7 @@ import {
 import { toBigInt } from "./dynamic-bigint.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeError } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -39,6 +39,15 @@ function isBigIntElement(b: ObjectStaticBuilders, element: IrValueId, result: Ir
     { kind: "binary", op: "i32.ge_s", lhs: element, rhs: first, result, resultType: BOOLEAN },
   ];
 }
+
+/** `then` where the element type `element` (an i32) holds BigInts, else `otherwise`, each a carrier answer. */
+export const whereBigIntElement = (b: ObjectStaticBuilders, element: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  holdsBigInts(b.program)
+    ? (r) => {
+        const ofBigInts = b.fresh();
+        return [...isBigIntElement(b, element, ofBigInts), b.branch(ofBigInts, then, otherwise, r, CARRIER)];
+      }
+    : otherwise;
 
 /** Whether the TypedArray `typedArray` holds BigInts, into the Boolean `result`. */
 export function isBigIntArray(b: ObjectStaticBuilders, typedArray: IrValueId, result: IrValueId): IrInstr[] {
