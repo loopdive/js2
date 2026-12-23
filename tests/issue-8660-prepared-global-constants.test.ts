@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { firstConstBindingWrite } from "../src/ir/bindings/const-binding-writes.js";
 import { isGlobalConstantVar } from "../src/ir/modules/module-init-vars.js";
 import { ts } from "../src/ts-api.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -49,11 +49,28 @@ var Infinity = (log += "i", 9);
 var undefined = 1;
 if (a) { var undefined = 3; }
 for (var NaN = 0, i = 0; i < 2; i++) log += NaN;
-for (var undefined of [1, 2]) log += undefined;
+for (var undefined of [1, 2]) log += "o";
 var x;
-var u = { undefined: undefined, NaN };
+var u = { NaN };
 function same(v) { return v === undefined; }
-var out = [log, a, NaN, c, Infinity, typeof undefined, x === undefined, same(), same(1), u.undefined, u.NaN].join();`,
+var out = [log, a, NaN, c, Infinity, typeof undefined, x === undefined, same(), same(1), u.NaN].join();`,
+);
+
+agrees(
+  "a var undefined that gives the name no type leaves every read the global's",
+  `var undefined;
+function f() { return undefined; }
+var u = { undefined: undefined }, x = f();
+var out = [String(f()), x === undefined, typeof x, typeof u.undefined].join();`,
+);
+
+it(
+  "refuses a function that returns an undefined a var types as a number",
+  async () =>
+    expect(
+      await refusal("var undefined = 4; function f() { return undefined; } var out = String(f());", runnerOptions()),
+    ).toContain("undefined"),
+  SLOW,
 );
 
 agrees(

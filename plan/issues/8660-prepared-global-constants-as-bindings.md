@@ -59,7 +59,9 @@ changes.
   (`sharesFunctionBinding`).
 - **`src/ir/from-ast.ts`** (`lowerVariableDeclaration`): the arm that writes a `var` with a binding elsewhere takes it.
 - **`src/ir/bindings/identifier-read.ts`** (`isGlobalUndefinedRead`): the checker merges a Script's `var undefined`
-  into the global symbol and answers `unknown`; the read is still of the global.
+  into the global symbol and answers `unknown`; the read is still of the global. Where an initializer or a `for` head
+  gives the name a type, the checker infers it for each read too (a function that returns `undefined` returns a
+  number), so only an operand of `typeof` or of an equality is read then, and any other use is refused.
 - **`src/ir/objects/delete-lowering.ts`**: the two read kinds of the constants are non-configurable, hence `false`.
 
 ### Acceptance criteria
@@ -67,7 +69,7 @@ changes.
 - Correctness: the 12 files pass on the standalone IR path; no pass → not-pass among the neighbours; node agreement for
   sloppy and strict writes in each spelling, `delete`, `var` at the top level and nested, and inner bindings of the
   same names.
-- Code quality: one classification decides write, `var` and `undefined` read; no new write lowering; no function grows
+- Code quality: one classification decides write, `var` and which binding an `undefined` read names; no new write lowering; no function grows
   past its budget; the ordinary pipeline's output is unchanged.
 
 ## Results
@@ -85,7 +87,8 @@ Scoped standalone IR run (`TEST262_COMPILER_PATH=ir`, `TEST262_TARGET=standalone
 The base is two days older than the change, so the other 11 gains are main's, not this issue's.
 
 36 programs against node: main agrees on 7, this change on 28, none lost. The other eight are refused or stop at a
-named abort, none answers wrong. The ordinary pipeline's bytes are identical on 104 compiles (programs and
+named abort. A second agent's review (2026-12-23, 156 more programs) found three that answered wrong, a function that
+returns `undefined` beside `var undefined = 4`; they are refused now. The ordinary pipeline's bytes are identical on 104 compiles (programs and
 `examples/`, `gc` and `standalone`).
 
 Not covered, each refused by name as before: a pattern leaf (`var [NaN] = [1]`) and a `for (var NaN in o)` head.
