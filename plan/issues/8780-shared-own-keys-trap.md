@@ -13,7 +13,7 @@ task_type: performance
 area: ir
 goal: ir-full-coverage
 parent: 7354
-depends_on: [8541, 8676]
+depends_on: [8676]
 related: [8171]
 ---
 
@@ -33,7 +33,7 @@ head `a0d7f51424` against its base `7cc7cf9d9e`):
 
 ## Implementation Plan
 
-#8541 made one shared function per object operation (`src/ir/objects/shared-functions.ts`), for reading, testing, writing
+#8541 (PR 8542, not on main yet; this issue waits for it) makes one shared function per object operation (`src/ir/objects/shared-functions.ts`), for reading, testing, writing
 and deleting a property. [[OwnPropertyKeys]] becomes one more entry of that table, with its body in
 `src/ir/program/dynamic-proxy-own-keys.ts`. The three call sites call it.
 
