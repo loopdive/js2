@@ -5672,17 +5672,16 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
       vec.valueType ??
       ({ kind: "ref", typeIdx: vec.vecStructTypeIdx } as ValType);
     const vecResultType = hint.kind === "vec" ? irVec(hintElemIr, false) : irVal(vecValueType);
-    const countedPush = canonicalCountedPushPlanForLiteral(expr, cx.checker);
-    if (countedPush) {
-      return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, countedPush.capacity);
-    }
     const denseFill = allocatedFill(expr, cx);
     if (denseFill && vecValueType.kind !== "i32") {
       if (denseFill.length !== undefined) return emitVecToFill(cx.builder, hintElemIr, vecResultType, denseFill.length);
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
       return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
-    return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType);
+    // (#8666) The pushes of a counted loop store without asking for room, whatever is proven of the vector.
+    const counted = canonicalCountedPushPlanForLiteral(expr, cx.checker)?.capacity ?? 0;
+    const room = Math.max(counted, cx.resolver?.numberVectors?.roomOf(expr) ?? 0);
+    return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, room);
   }
 
   // #2780 (hybrid Row 6) — widening-escape proof, the PRIMARY HI gate (run

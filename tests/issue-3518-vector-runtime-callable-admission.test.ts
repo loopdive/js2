@@ -338,6 +338,8 @@ describe("exact vector provider and explicit independent manifest demand", () =>
     const symbols: Record<string, string> = {
       "elem-set.f64": "__ir_vec_elem_set_f64",
       "elem-set.externref": SYMBOL,
+      // (#8666) a push while there is room
+      "append.f64": "__ir_vec_append_f64",
       // (#8537) the methods of a number vector that touch a range of it
       "slice.f64": "__ir_vec_slice_f64",
       "fill.f64": "__ir_vec_fill_f64",
