@@ -60,16 +60,15 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
   storeSlot(binding: EntryValue, cx: C): void;
   /** The source body, in the body unit: a statement list, or (#8333) an async arrow's concise body. */
   lowerBody(cx: C): void;
-  /** (#8333) An async function's: the closure answers the promise of its body unit's coroutine. */
+  /** (#8333) An async function's: the closure returns the promise its body unit's coroutine settles. */
   readonly async?: true;
 }
 
 /**
  * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound,
- * with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the value of every entry binding and
- * `count` the arguments count the entry took, which is all of a generator's arguments object the body unit reads
- * (`arguments.length`). A binding that holds `self` (a named expression's own name; a declaration or class method has
- * none) is `F` in the body. (#8333) An async function's returns the promise its body unit's coroutine settles.
+ * with `return body(F, ...entry, ...argumentsFrame)`: `F` is the function object, `entry` the value of every entry
+ * binding, followed by the argument values captured before suspension. A binding that holds `self` (a named expression's
+ * own name; a declaration or class method has none) is `F` in the body.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   self: IrValueId | undefined,
@@ -77,8 +76,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   cx: C,
   lowering: GeneratorBodyLowering<C>,
 ): void {
-  const count = argumentsCount(cx);
-  const counted = count === undefined ? [] : [count];
+  const transfer = generatorArguments(cx);
   const selfNames: string[] = [];
   const entry: EntryValue[] = [];
   for (const [name, binding] of cx.scope) {
@@ -104,7 +102,9 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
     [
       ["__function", irDynamic()],
       ...parameters,
-      ...counted.map((value) => ["__arguments", cx.builder.typeOf(value)] as const),
+      ...transfer.values.map(
+        (value, i) => [i === 0 ? "__arguments" : `__argument_${i}`, cx.builder.typeOf(value)] as const,
+      ),
     ],
     [irDynamic()],
     (builder, args) => {
@@ -113,7 +113,7 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
       const scope = new Map<string, ScopeBinding>(
         selfNames.map((own) => [own, { kind: "local", value: fn, type: irDynamic() }]),
       );
-      const frame = count === undefined ? undefined : { count: values[entry.length]! };
+      const frame = transfer.restore(values.slice(entry.length));
       const bodyCx = lowering.bodyContext(builder, scope, name, frame);
       entry.forEach((binding, index) => {
         const received = { ...binding, value: values[index]! };
@@ -135,12 +135,14 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   );
   const unframed = unframedGeneratorBody(body);
   if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
-  const call = [functionObject, ...entry.map((binding) => binding.value), ...counted];
-  const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
-  const result = lowering.async
-    ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
-    : generator;
-  cx.builder.terminate({ kind: "return", values: [result] });
+  const call = [functionObject, ...entry.map((binding) => binding.value), ...transfer.values];
+  const result = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic());
+  cx.builder.terminate({
+    kind: "return",
+    values: [
+      lowering.async ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [result!], irDynamic())! : result!,
+    ],
+  });
 }
 
 /**
@@ -156,12 +158,34 @@ export function refuseThrowingAsyncEntry(parameters: readonly ts.ParameterDeclar
     );
 }
 
-/** The arguments count `cx`'s entry took, where it has an arguments object; one read by index or as an object refuses. */
-function argumentsCount(cx: GeneratorClosureContext): IrValueId | undefined {
+/** Capture at invocation, never at next(). The body has its own SSA
+ * namespace, so neither the original value IDs nor mutable slots can cross. */
+function generatorArguments(cx: GeneratorClosureContext) {
   const frame = cx.argumentsFrame;
-  if (frame?.indexed || frame?.object)
+  const indexed = frame?.indexed;
+  if (frame?.object || indexed?.computed || indexed?.slots.size || (indexed && frame?.count === undefined))
     demoteToLegacy("body-shape-rejected", `ir/from-ast: a generator's arguments object (${cx.funcName})`);
-  return frame?.count;
+  const values = frame?.count === undefined ? [] : [frame.count];
+  if (indexed) values.push(...indexed.incoming, ...indexed.extras.values());
+  function restore(received: readonly IrValueId[]): ArgumentsFrame | undefined {
+    const count = received[0];
+    if (count === undefined) return;
+    if (!indexed) return { count };
+    const end = 1 + indexed.incoming.length;
+    const extras = new Map<number, IrValueId>();
+    for (const key of indexed.extras.keys()) extras.set(key, received[end + extras.size]!);
+    return {
+      count,
+      indexed: {
+        owner: indexed.owner,
+        unmapped: indexed.unmapped,
+        incoming: received.slice(1, end),
+        extras,
+        slots: new Map(),
+      },
+    };
+  }
+  return { values, restore };
 }
 
 /** (#8124) A class generator method's leading parameter, its function object (`leadingFunctionObject`). */
