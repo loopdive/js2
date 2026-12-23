@@ -1304,9 +1304,9 @@ function sourceInventoryOptions(
 ): BuildIrUnitInventoryOptions {
   return {
     ...input.inventoryOptions,
+    evaluationOrder: true,
     entrySource: input.entrySource,
     checker: input.checker,
-    evaluationOrder: true,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
