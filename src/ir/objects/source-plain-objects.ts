@@ -18,10 +18,12 @@
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
+import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
+  isStoreTarget,
   occurrenceIsWriteTarget,
   outermostParenthesized,
   skipOuterExpressions,
@@ -62,6 +64,7 @@ import {
   type HeritageConstructor,
   type RealmFamily,
   type RealmObject,
+  MAX_BYTE_LENGTH_KEY,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
@@ -252,6 +255,17 @@ function namesOwnKey(
   );
 }
 
+/**
+ * (#8692) Whether `node` may name the option `maxByteLength` of an object: any spelling of it (within a string literal,
+ * which JSON.parse may read, too) but the read of a member, a buffer's getter.
+ */
+function namesLengthOption(node: ts.Node): boolean {
+  if (ts.isStringLiteralLike(node)) return node.text.includes(MAX_BYTE_LENGTH_KEY);
+  if (!ts.isIdentifier(node) || node.text !== MAX_BYTE_LENGTH_KEY) return false;
+  const access = node.parent;
+  return !ts.isPropertyAccessExpression(access) || access.name !== node || isStoreTarget(access);
+}
+
 /** The key `access` names: its property name, or its string literal element key. */
 function memberKeyOf(
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -363,6 +377,13 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
   return makesArray ? "array" : undefined;
 }
 
+/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by `Symbol.dispose`. */
+const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
+
+/** Whether evaluating `node` makes a function value. */
+const makesFunction = (node: ts.Node): boolean =>
+  mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -395,6 +416,7 @@ export function programObjects(
   const methodValues = new Set<string>();
   const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
+  let resizableBuffers = false;
   let globalObject = false;
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
@@ -448,6 +470,7 @@ export function programObjects(
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
     computedRead ||= computedReadKey(node) !== undefined;
+    resizableBuffers ||= namesLengthOption(node);
     argumentsObjects ||= materializesStableArguments(
       node,
       hasArgumentsFrame(node) && codeStrictness?.(node) !== undefined,
@@ -462,6 +485,7 @@ export function programObjects(
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
+    if (disposes(node)) realmFamilies.add("symbol");
     iteratesString ||= iteratesStringAt(node, stringTyped);
     const presenceKeys = valueOfPresenceTest(node);
     if (presenceKeys !== undefined) {
@@ -520,8 +544,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
-    functions ||=
-      mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
+    functions ||= disposes(node) || makesFunction(node);
     iteratorKey ||=
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "iterator" &&
@@ -592,6 +615,8 @@ export function programObjects(
     functions = true;
     present = true;
   }
+  // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
+  if (realmFamilies.has("disposableStack")) functions = true;
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -618,15 +643,9 @@ export function programObjects(
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
   const mayHoldStringObjects = wrappers.has("String");
-  if (callsStringMethods || iteratesString) {
-    wrappers.add("String");
-    realmFamilies.add("wrapper");
-  }
+  if (callsStringMethods || iteratesString) holdWrapper(wrappers, realmFamilies, "String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) {
-    wrappers.add("Number");
-    realmFamilies.add("wrapper");
-  }
+  if (readsNumberFormat) holdWrapper(wrappers, realmFamilies, "Number");
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
@@ -634,6 +653,7 @@ export function programObjects(
     ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
+    ...(resizableBuffers ? { resizableBuffers: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -653,6 +673,15 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+function holdWrapper(
+  wrappers: Set<NativeWrapperConstructor>,
+  realmFamilies: Set<RealmFamily>,
+  kind: NativeWrapperConstructor,
+): void {
+  wrappers.add(kind);
+  realmFamilies.add("wrapper");
 }
 
 function reserveArrayWrappers(

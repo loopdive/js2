@@ -40,6 +40,7 @@ import {
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   ownKeyList,
   ownPropertyOfKind,
@@ -442,7 +443,7 @@ function proxyStatic(
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
+      return orThrow(b, instr, falsishTrap(trap), proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -455,7 +456,7 @@ function proxyStatic(
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, trap, proxy, (s) =>
+      const define = orThrow(b, instr, falsishTrap(trap), proxy, (s) =>
         proxies.internal(instr, trap, proxy, [key, attributes, "throw"], s),
       );
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
@@ -463,17 +464,18 @@ function proxyStatic(
   }
 }
 
-/** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
+const falsishTrap = (trap: ObjectTrap) => `'${trap}' on proxy: trap returned falsish`;
+/** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
 const orThrow =
-  (b: ObjectStaticBuilders, instr: IrInstr, trap: ObjectTrap, proxy: IrValueId, done: Arm): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, message: string, object: IrValueId, done: Arm): Arm =>
   (result) => {
     const answer = b.fresh();
     return [
       ...done(answer),
       b.branch(
         answer,
-        (s) => [carried(proxy, s)],
-        (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: trap returned falsish`, s),
+        (s) => [carried(object, s)],
+        (s) => typeErrorAnswer(b, instr, message, s),
         result,
         CARRIER,
       ),
@@ -761,15 +763,18 @@ function ordinaryObjectStatic(
     case "freeze":
     case "seal":
     case "preventExtensions": {
-      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`. (#8692)
+      // PreventExtensions of a view on a resizable buffer does not, which is the TypeError (§20.1.2.18 step 3).
       // ES2015+: a primitive argument is returned as is, never a TypeError.
-      const set = (r: IrValueId) =>
-        name === "preventExtensions"
-          ? [realmCall("js.object.prevent-extensions", [first], r)]
-          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      const prevents = name === "preventExtensions";
+      const set: Arm = prevents
+        ? preventExtensionsOf(b, first)
+        : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
       return byKind(
         first,
-        (r) => [...set(b.fresh()), carried(first, r)],
+        prevents && b.program.objects.resizableBuffers
+          ? orThrow(b, instr, "Cannot prevent extensions of a view on a resizable buffer", first, set)
+          : (r) => [...set(b.fresh()), carried(first, r)],
         (_kind, r) => [carried(first, r)],
         result,
       );

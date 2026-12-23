@@ -4,6 +4,7 @@
 // detectEarlyErrors; the only change is threading an EarlyErrorContext instead
 // of closing over the monolith's `errors`/`pos`.
 import { ts, forEachChild } from "../../ts-api.js";
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { EarlyErrorContext } from "./context.js";
 
 /**
@@ -203,8 +204,7 @@ function shadowedNames(node: ts.Node, names: Set<string>): Set<string> | undefin
   if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
     const init = node.initializer;
     if (init === undefined || !ts.isVariableDeclarationList(init)) return undefined;
-    const flags = init.flags;
-    if ((flags & ts.NodeFlags.Let) === 0 && (flags & ts.NodeFlags.Const) === 0) return undefined;
+    if (isVarDeclarationList(init)) return undefined;
     let out: Set<string> | undefined;
     for (const decl of init.declarations) {
       out = shadowBinding(decl.name, names, out);
@@ -226,8 +226,7 @@ function shadowStatementList(
 ): Set<string> | undefined {
   for (const stmt of stmts) {
     if (ts.isVariableStatement(stmt)) {
-      const flags = stmt.declarationList.flags;
-      if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+      if (!isVarDeclarationList(stmt.declarationList)) {
         for (const decl of stmt.declarationList.declarations) {
           out = shadowBinding(decl.name, names, out);
         }

@@ -96,6 +96,12 @@ import {
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
 import {
+  IR_DYN_RESOURCES_DISPOSE,
+  IR_DYN_RESOURCES_DISPOSE_THROW,
+  IR_DYN_RESOURCE_ADD,
+} from "../../shared/contracts/dynamic-disposal-helper.js";
+import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
+import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
   dynamicIteratorDelegate,
@@ -241,6 +247,9 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
   [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
   [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
+  [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
+  [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],

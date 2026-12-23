@@ -10,6 +10,7 @@ import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicBufferConstruction } from "./dynamic-buffer.js";
 import { dynamicCollectionConstruction } from "./dynamic-collections.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
+import { dynamicDisposableStackConstruction } from "./dynamic-disposable-stacks.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -63,5 +64,7 @@ export function dynamicRealmConstruction(
       return dynamicProxyConstruction(b, instr, args);
     case "promise":
       return dynamicPromiseConstruction(b, instr, args);
+    case "disposableStack":
+      return dynamicDisposableStackConstruction(b, instr);
   }
 }

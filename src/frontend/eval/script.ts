@@ -6,6 +6,7 @@
 import { ts } from "../typescript.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
 import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
+import { isResourceDeclarationList } from "../../shared/var-declaration-lists.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import {
   evalCallerCapabilities,
@@ -104,13 +105,16 @@ export function sloppyScriptHasStaticSyntaxError(sourceFile: ts.SourceFile): boo
 }
 
 /**
- * A `return` outside every function of the text, or an `await` outside every async one: Script early errors the
- * shared check does not report. TypeScript parses both and reports them only as semantic diagnostics, which no
- * compile gate refuses. Adding the `return` rule to the shared check would change the legacy fold's output for
- * `eval("return;")` (parse-failure-5.js).
+ * A `return` outside every function of the text, an `await` outside every async one, or (#8591) a `using` declaration
+ * no block or function holds (§14.3.1.1): Script early errors the shared check does not report. TypeScript parses all
+ * three and reports them only as semantic diagnostics, which no compile gate refuses. Adding the `return` rule to the
+ * shared check would change the legacy fold's output for `eval("return;")` (parse-failure-5.js).
  */
 export function hasScriptOnlyEarlyError(sourceFile: ts.SourceFile): boolean {
-  return scriptOnlyEarlyError(sourceFile, undefined);
+  const declaresResource = sourceFile.statements.some(
+    (statement) => ts.isVariableStatement(statement) && isResourceDeclarationList(statement.declarationList),
+  );
+  return declaresResource || scriptOnlyEarlyError(sourceFile, undefined);
 }
 
 /** `async`: undefined at the top level, else whether the nearest enclosing function is async. */
