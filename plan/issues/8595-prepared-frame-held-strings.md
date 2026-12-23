@@ -1,9 +1,10 @@
 ---
 id: 8595
 title: "Prepared IR path: a computed string in the frame of a generator"
-status: in-progress
+status: done
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 feasibility: medium
