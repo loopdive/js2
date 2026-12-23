@@ -21,6 +21,9 @@ afterEach(() => vi.restoreAllMocks());
 // A script the checker does not type-check, as the test262 runner compiles one: `var val = void 0; val = 1` is valid.
 const script = (): Test262CompileOptions => ({ ...preparedOptions(), skipSemanticDiagnostics: true });
 
+// (#7682) The dynamic carrier as a closed module emits it: `projectClosedEqref` narrows its `anyref`.
+const DYNAMIC = "eqref";
+
 // The stored value is read back through `show`, so a run where it is not of the initial type is visible in `out`.
 const SHOW = `var out = "";
 function show(v) { return typeof v === "object" && v !== null ? "obj" + v.k : typeof v + ":" + v; }`;
@@ -189,7 +192,7 @@ describe("#7687 a local's storage is the join of its stores", () => {
       );
     };
     expect(await slots("t")).toEqual(["a:f64", "b:f64"]);
-    expect(await slots("t + s.v")).toEqual(["a:anyref", "b:anyref"]);
+    expect(await slots("t + s.v")).toEqual([`a:${DYNAMIC}`, `b:${DYNAMIC}`]);
   }, 120_000);
 
   it("keeps locals stored typed values typed, a cycle through a script var too", async () => {
@@ -217,9 +220,9 @@ describe("#7687 a local's storage is the join of its stores", () => {
 
   it("widens a local stored a member of this, a call through this, or a member of such a local", async () => {
     expect(await slots(THIS_MEMBERS, ["useStrict", "chunkStart", "viaS"])).toEqual([
-      "useStrict:anyref",
-      "chunkStart:anyref",
-      "viaS:anyref",
+      `useStrict:${DYNAMIC}`,
+      `chunkStart:${DYNAMIC}`,
+      `viaS:${DYNAMIC}`,
     ]);
   }, 120_000);
 

@@ -67,10 +67,11 @@ describe("#8391 a local stored a value of another known type lives on the dynami
       var out = f() + h(true) + g();`;
     const result = await compile(source, { ...script(), emitWat: true } as Test262CompileOptions);
     const slots = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(keptSum|keptUnion|retyped) ([^\n]+)\)/g)];
+    // (#7682) `eqref` is the dynamic carrier of a closed module: `projectClosedEqref` narrows its `anyref`.
     expect(slots.map(([, name, type]) => `${name}:${type}`).sort()).toEqual([
       "keptSum:f64",
       "keptUnion:f64",
-      "retyped:anyref",
+      "retyped:eqref",
     ]);
   }, 120_000);
 });
