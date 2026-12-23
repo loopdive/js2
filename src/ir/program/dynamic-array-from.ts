@@ -139,7 +139,7 @@ export function mapperOf(b: ObjectStaticBuilders, call: InPlaceCall, method: str
   } = call;
   if (mapfn === undefined) return then((value, _, mapped) => [carried(value, mapped)]);
   const [absent, valid, receiver] = [b.fresh(), b.fresh(), b.fresh()];
-  const callable = b.holds(instr, mapfn, ["function"]);
+  const callable = b.callable(instr, mapfn);
   const map: Mapping = (value, index, mapped) => {
     const boxed = b.fresh();
     const invoke: Arm = (r) => [

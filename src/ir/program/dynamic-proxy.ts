@@ -213,13 +213,14 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
         chain.found,
         b.admitted.filter((kind) => !NULLISH.includes(kind)),
       );
-      const call = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
-        if (kind !== "function")
-          return typeErrorThen(
-            { ...b, carrier: CARRIER },
-            `'${name}' on proxy: trap is not a function`,
-            b.unreadAnswer(instr, s, resultType),
-          );
+      const callable = b.callable(instr, trap.value);
+      const notCallable: Arm = (s) =>
+        typeErrorThen(
+          { ...b, carrier: CARRIER },
+          `'${name}' on proxy: trap is not a function`,
+          b.unreadAnswer(instr, s, resultType),
+        );
+      const call: Arm = (s) => {
         const answer = b.fresh();
         return [
           ...(method.prepare ?? []),
@@ -239,7 +240,8 @@ export function internalMethod(b: ObjectStaticBuilders, instr: IrInstr, proxy: I
         realmCall("js.object.proxy-handler", [reached], handler),
         realmCall("js.object.proxy-target", [reached], target),
         trap.read,
-        ...b.kindChain(instr, trap.value, r, call, b.kinds.kindsOf(trap.value), resultType),
+        ...callable.instrs,
+        b.branch(callable.cond, call, notCallable, r, resultType),
       ];
     };
   return (r) => [

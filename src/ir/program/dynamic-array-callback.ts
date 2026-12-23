@@ -77,7 +77,7 @@ export const withCallback =
         const length = b.fresh();
         const read = elements.length(object, length);
         if (callback === undefined) return [...read, ...invalid(r)];
-        const callable = b.holds(instr, callback, ["function"]);
+        const callable = b.callable(instr, callback);
         return [
           ...read,
           ...callable.instrs,

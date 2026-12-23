@@ -193,8 +193,8 @@ import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./n
 import { DATE_ROWS } from "./native-realm-dates.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
+import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -318,15 +318,14 @@ type Signature = { readonly params: readonly ValType[]; readonly results: readon
 interface RecordHelpers {
   readonly toPropertyDescriptor: FuncHandle;
 }
-type Helpers = RecordHelpers | undefined;
 /** `own`: the row's own helpers (`OwnHelper`), in its order. */
 type IntrinsicValue = { readonly selector: number; readonly value: readonly NeutralInstr[] };
 type Body = (
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
-  helpers: Helpers,
+  helpers: RecordHelpers | undefined,
   own: readonly FuncHandle[],
-) => NeutralFunction & { readonly intrinsicValues?: readonly IntrinsicValue[] };
+) => NeutralFunction & Readonly<{ intrinsicValues?: readonly IntrinsicValue[]; ordinaryHits?: number }>;
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
@@ -342,7 +341,7 @@ interface OwnHelper {
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
     needs: readonly FuncHandle[],
-  ) => NeutralFunction;
+  ) => NeutralFunction & { readonly ordinaryHits?: number };
   readonly servedAs?: OrdinaryObjectRuntimeFeature;
 }
 export type NativeSourceObjectOwnHelper = OwnHelper;
@@ -1503,13 +1502,14 @@ export function fillNativeSourceObjectResources(
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
   const { toPropertyDescriptor } = owner;
-  const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
+  const handles = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
   if (toPropertyDescriptor)
     tx.fillFunction(
       toPropertyDescriptor,
       buildToPropertyDescriptorDefinition(
         objectStaticOperands(owner.dependencies, tx),
         owner.dependencies.toBoolean!.handle,
+        realmCallableTest(pack.served, owner.dependencies.kernel),
       ),
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
@@ -1526,8 +1526,8 @@ export function fillNativeSourceObjectResources(
     const adapter = adapterOf(feature);
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
-    const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body }));
+    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own);
+    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

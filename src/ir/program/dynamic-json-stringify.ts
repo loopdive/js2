@@ -75,7 +75,8 @@ function root(b: ObjectStaticBuilders) {
 function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): Step {
   const object = holdsObject(b, instr, value);
   if (object.known === false) return { instrs: [], value };
-  const [method, callable, converted] = Array.from({ length: 3 }, b.fresh);
+  const [method, converted] = [b.fresh(), b.fresh()];
+  const callable = b.callable(instr, method);
   const read = getNamed(b, value, "toJSON", method);
   const itself: Arm = (r) => [carried(value, r)];
   const source: Arm = (r) => callbackCall(b, instr, METHOD, method, value, [key], r);
@@ -87,8 +88,8 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   const called: Arm = (r) => [
     ...read.instrs,
     read.get,
-    b.intrinsic(instr, "js.value.is_function", [method], callable),
-    b.branch(callable, invoke, itself, r, CARRIER),
+    ...callable.instrs,
+    b.branch(callable.cond, invoke, itself, r, CARRIER),
   ];
   return { value: converted, instrs: [...object.instrs, b.branch(object.cond, called, itself, converted, CARRIER)] };
 }
