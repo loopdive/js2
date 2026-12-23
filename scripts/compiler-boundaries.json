@@ -13293,7 +13293,7 @@
       "nextBoundary": "Explicit Wasm convenience assembly owns concrete-emitter selection; generic lowering must not import this wrapper or reach it through the compatibility facade."
     },
     {
-      "path": "src/ir/backend/wasmgc-emitter.ts",
+      "path": "src/ir/backend/neutral-emitter.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -16388,6 +16388,11 @@
       "layer": "wasm-physical"
     },
     {
+      "path": "src/wasm/physical/canonical-types.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
+    },
+    {
       "path": "src/wasm/physical/exception-control.ts",
       "state": "clean",
       "layer": "wasm-physical"
@@ -19442,6 +19447,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-function-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20540,6 +20550,11 @@
     },
     {
       "path": "src/backend/linear/function-lowering.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/function-table.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
