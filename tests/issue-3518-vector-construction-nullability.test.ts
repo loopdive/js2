@@ -4,11 +4,11 @@ import { expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { irVal, irVec } from "../src/ir/core/types.js";
 import { forEachInstrDeep, type IrFunction } from "../src/ir/core/nodes.js";
-import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
+import { createEmptyModule, type ValType } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
   createVectorBaseType,
@@ -17,13 +17,14 @@ import {
 } from "../src/runtime/wasmgc/values/vector-grow-store.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 
 const identities = createTestIrFunctionIdentityFactory("vector-construction-nullability");
 type Arm = "populated" | "empty" | "spare";
 it("preserves the unsupported populated spare-capacity refusal", () => {
   const f = fixture({ kind: "f64" });
-  const out: Instr[] = [];
-  expect(() => new WasmGcEmitter().emitVecNewFixed(f.layout, 2, 3, 0, out)).toThrow(
+  const out: LoweredInstr[] = [];
+  expect(() => new NeutralEmitter().emitVecNewFixed(f.layout, 2, 3, 0, out)).toThrow(
     "vec capacity 3 unsupported for logical length 2",
   );
   expect(out).toStrictEqual([]);
@@ -88,7 +89,7 @@ function inspectConstruction(ir: IrFunction, count: number, capacity: number) {
   expect(constructions).toStrictEqual([{ count, capacity }]);
 }
 function executable(f: ReturnType<typeof fixture>, ir: IrFunction, element: ValType) {
-  const lowered = lowerIrFunctionToWasm(ir, f.resolver, new WasmGcEmitter(f.resolver)).func;
+  const lowered = lowerIrFunctionToWasm(ir, f.resolver, new NeutralEmitter(f.resolver)).func;
   const make = f.tx.reserveFunction("make", "make", {
     params: [element],
     results: [{ kind: "ref", typeIdx: f.carrier.typeIndex }],
@@ -104,17 +105,17 @@ function executable(f: ReturnType<typeof fixture>, ir: IrFunction, element: ValT
     locals: [],
     body: [
       { op: "local.get", index: 0 },
-      { op: "struct.get", typeIdx: f.carrier.typeIndex, fieldIdx: 0 },
+      { op: "record.get", type: f.carrier.typeIndex, field: 0 },
     ],
   });
-  const data: Instr[] = [
+  const data: LoweredInstr[] = [
     { op: "local.get", index: 0 },
-    { op: "struct.get", typeIdx: f.carrier.typeIndex, fieldIdx: 1 },
+    { op: "record.get", type: f.carrier.typeIndex, field: 1 },
   ];
-  f.tx.fillFunction(capacity, { locals: [], body: [...data, { op: "array.len" }] });
+  f.tx.fillFunction(capacity, { locals: [], body: [...data, { op: "sequence.length" }] });
   f.tx.fillFunction(get, {
     locals: [],
-    body: [...data, { op: "local.get", index: 1 }, { op: "array.get", typeIdx: f.array.typeIndex }],
+    body: [...data, { op: "local.get", index: 1 }, { op: "sequence.get", type: f.array.typeIndex }],
   });
   for (const token of [make, length, capacity, get]) f.tx.defineExport("export:" + token.key, token.key, token);
   f.tx.seal();
@@ -134,7 +135,7 @@ function executable(f: ReturnType<typeof fixture>, ir: IrFunction, element: ValT
   };
   return { exports, make };
 }
-function removeSingleRefinement(body: Instr[]): number {
+function removeSingleRefinement(body: LoweredInstr[]): number {
   let removed = 0;
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
