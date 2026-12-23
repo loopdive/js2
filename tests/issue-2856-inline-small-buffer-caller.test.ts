@@ -1,12 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as inliner from "../src/ir/passes/inline-small.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 describe("#2856 — inline-small nested-buffer caller containment", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("keeps an inlinable result live through for/while nested buffers", async () => {
+    const pass = vi.spyOn(inliner, "inlineSmall");
     const result = await compile(
       `
         function leaf(n: number): number { return n + 1; }
@@ -39,12 +45,18 @@ describe("#2856 — inline-small nested-buffer caller containment", () => {
     expect(result.irCompiledFuncs ?? []).toEqual(expect.arrayContaining(["leaf", "run"]));
     expect(result.irPostClaimErrors ?? []).toEqual([]);
 
-    const runStart = result.wat.indexOf("  (func $run");
-    const nextFunction = result.wat.indexOf("\n  (func $", runStart + 1);
-    const runBody = result.wat.slice(runStart, nextFunction < 0 ? result.wat.length : nextFunction);
-    // WAT emission uses numeric function indices. The retained direct call is
-    // the proof that the nested-buffer caller hit the conservative barrier.
-    expect(runBody).toMatch(/\bcall \d+/);
+    // Later Wasm passes can inline leaf independently. Inspect the IR barrier here.
+    const outputs = pass.mock.results.flatMap((entry) => (entry.type === "return" ? entry.value.functions : []));
+    const caller = outputs.find((fn) => fn.name === "run");
+    const leaf = outputs.find((fn) => fn.name === "leaf");
+    expect(leaf).toBeDefined();
+    expect(
+      caller?.blocks.some((block) =>
+        block.instrs.some(
+          (op) => op.kind === "call" && op.target.binding.kind === "unit" && op.target.binding.unitId === leaf?.unitId,
+        ),
+      ),
+    ).toBe(true);
 
     const imports = buildImports(result.imports, undefined, result.stringPool);
     const { instance } = await WebAssembly.instantiate(result.binary, imports);

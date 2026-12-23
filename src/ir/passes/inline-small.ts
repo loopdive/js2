@@ -9,24 +9,10 @@
 // control, raw Wasm, or unsupported runtime state. An external capability
 // boundary remains shared when there is more than one local call site.
 //
-// ## Algorithm
-//
-// For each caller function, walk block instrs. For each `call` to an
-// inlinable callee:
-//
-//   1. Allocate a fresh IrValueId for every value defined by the callee's
-//      structured body and its arms. Parameters map directly to the
-//      caller's call-site argument values.
-//   2. Splice the callee's instructions into the caller's block at the
-//      call-site position, with operands + results rewritten through the
-//      rename map.
-//   3. Replace the caller's use of the call's result with the renamed
-//      callee-return value: set `callerRename[callSite.result] = renamedReturn`
-//      and apply the map to every subsequent instruction and the terminator.
-//
-// A single pass over each block handles any number of inlined calls because
-// `callerRename` accumulates mappings as we go; later uses are rewritten
-// transparently.
+// Flat callers rename later uses of the returned value. In a structured
+// caller, a profiled call instead lends its result id to the returning
+// definition. This preserves existing uses in branches and loop buffers.
+// Both paths substitute arguments and give other definitions fresh ids.
 //
 // ## Size budget
 //
@@ -113,6 +99,9 @@ const CALLER_SIZE_BUDGET_MULTIPLIER = 4;
 const MAX_PROFILED_CALLEE_INSTRS = 144;
 const MAX_PROFILED_CALLER_GROWTH = 320;
 const MAX_PROFILED_PROGRAM_GROWTH = 2200;
+// Require enough observed uses to amortize duplicating a structured body.
+// Low-density inlining can displace the backend's specialized receiver calls.
+const MIN_STRUCTURED_HITS_PER_COST = 16;
 
 function canRewriteCaller(fn: IrFunction) {
   for (const block of fn.blocks) {
@@ -159,6 +148,7 @@ export function inlineSmall(
   options?: {
     readonly cfg?: boolean;
     readonly integerPredicates?: boolean;
+    readonly sharedReadBase?: IrUnitId;
     readonly hotCalls?: ReturnType<typeof preparedCallPlan>;
   },
 ): IrModule {
@@ -200,6 +190,7 @@ export function inlineSmall(
   };
 
   const hotCalls = new Set<IrInstr>();
+  const structured = new Map<IrFunction, Map<IrInstr, { target: IrFunction; body: InlineBody }>>();
   if (options?.hotCalls) {
     const callerCosts = new Map<IrFunction, number>();
     const allowed = new Map<IrFunction, boolean>();
@@ -211,36 +202,85 @@ export function inlineSmall(
       const total = (callerCosts.get(caller) ?? 0) + cost;
       if (total > MAX_PROFILED_CALLER_GROWTH) continue;
       if (!allowed.has(caller)) allowed.set(caller, canRewriteCaller(caller));
-      const body = allowed.get(caller) && getInlineBody(target, true);
+      const body = getInlineBody(target, true);
       if (!body || body.size <= MAX_CALLEE_INSTRS) continue;
-      hotCalls.add(call);
+      if (!allowed.get(caller)) {
+        if (
+          target.unitId === options.sharedReadBase ||
+          heat < MIN_STRUCTURED_HITS_PER_COST * cost ||
+          caller.asyncPlan ||
+          ("asyncRuntime" in caller && caller.asyncRuntime) ||
+          target.slots?.length ||
+          call.result === null ||
+          body.instrs.filter((op) => op.result === body.returnValue).length !== 1
+        )
+          continue;
+        const chosen = structured.get(caller) ?? new Map<IrInstr, { target: IrFunction; body: InlineBody }>();
+        chosen.set(call, { target, body });
+        structured.set(caller, chosen);
+      } else hotCalls.add(call);
       callerCosts.set(caller, total);
       remaining -= cost;
     }
   }
 
+  // Later callers clone the original bodies and still need live allocation records.
+  const removed: IrInstr[] = [];
   const newFunctions: IrFunction[] = [];
   let anyChanged = false;
   for (const fn of mod.functions) {
-    const inlined = inlineIntoFunction(
-      fn,
-      byUnitId,
-      getInlineBody,
-      provenanceBearingUnitIds,
-      hotCalls,
-      predicates,
-      registry,
-    );
+    const chosen = structured.get(fn);
+    const inlined = chosen
+      ? inlineStructured(fn, chosen, removed, registry)
+      : inlineIntoFunction(
+          fn,
+          byUnitId,
+          getInlineBody,
+          provenanceBearingUnitIds,
+          hotCalls,
+          predicates,
+          removed,
+          registry,
+        );
     if (inlined !== fn) anyChanged = true;
     newFunctions.push(inlined);
   }
+  for (const call of removed) retireAllocsIn(call, registry);
   if (!anyChanged) return mod;
   return { functions: newFunctions };
 }
 
-// ---------------------------------------------------------------------------
-// Per-function inlining
-// ---------------------------------------------------------------------------
+/** A structured caller can use the result in any nested buffer. Preserve
+ * that definition in place, so no caller operand or scope needs rewriting.
+ * Only slot-free bodies can be repeated in a loop without resetting storage. */
+function inlineStructured(
+  caller: IrFunction,
+  selected: ReadonlyMap<IrInstr, { target: IrFunction; body: InlineBody }>,
+  removed: IrInstr[],
+  registry?: AllocSiteRegistry,
+): IrFunction {
+  let next = caller.valueCount;
+  const visit = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
+    const out: IrInstr[] = [];
+    let changed = false;
+    for (const op of buffer) {
+      const plan = selected.get(op);
+      if (!plan || op.kind !== "call" || op.result === null) {
+        const child = mapNestedBuffers(op, visit);
+        changed ||= child !== op;
+        out.push(child);
+        continue;
+      }
+      const { target, body } = plan;
+      spliceBody(out, caller.unitId, op, target, body, () => asValueId(next++), registry, 0, undefined, op.result);
+      removed.push(op);
+      changed = true;
+    }
+    return changed ? out : buffer;
+  };
+  const blocks = caller.blocks.map((block) => ({ ...block, instrs: visit(block.instrs) }));
+  return { ...caller, blocks, valueCount: next };
+}
 
 function inlineIntoFunction(
   caller: IrFunction,
@@ -249,22 +289,15 @@ function inlineIntoFunction(
   provenanceBearingUnitIds: ReadonlySet<IrUnitId>,
   hotCalls: ReadonlySet<IrInstr>,
   predicates: ReturnType<typeof directInlinePredicates> | undefined,
+  removed: IrInstr[],
   registry?: AllocSiteRegistry,
 ): IrFunction {
   // Moving a provenance-bearing repeat across terminal owners requires an
   // explicit ownership-transfer receipt. Until that exists, inline neither
   // from nor into such a function.
   if (provenanceBearingUnitIds.has(caller.unitId)) return caller;
-  // Nested instruction buffers have their own def/use walk and can retain
-  // caller values defined outside the buffer. `callerRename` is intentionally
-  // flat; applying it only to an instruction's direct operands leaves those
-  // nested uses stale, while applying it blindly inside every buffer risks
-  // rewriting a buffer-local id that happens to share a test-built namespace.
-  // Keep such callers on ordinary symbolic calls until the IR has an explicit
-  // scoped rename primitive. The shared exhaustive buffer authority makes this
-  // barrier cover for/while, if, try, and for-of together. It runs before any
-  // fresh ids or allocation forks, so a rejected caller is byte-for-byte
-  // unchanged. Newly copied arms instead use a complete callee rename map.
+  // Flat renaming would miss nested uses. Only inlineStructured may
+  // splice these callers, preserving the original definition in place.
   if (!canRewriteCaller(caller)) return caller;
 
   const originalSize = countInstrs(caller);
@@ -325,9 +358,6 @@ function inlineIntoFunction(
         continue;
       }
 
-      // Build the callee-scope rename: params first (to call-site args),
-      // then every instr result gets a fresh caller-scope id.
-      const calleeRename = new Map<IrValueId, IrValueId>();
       if (rewritten.args.length !== callee.params.length) {
         // Arity mismatch would be a bug upstream — bail out safely rather
         // than emit malformed IR.
@@ -342,39 +372,23 @@ function inlineIntoFunction(
         newInstrs.push(rewritten);
         continue;
       }
-      for (let i = 0; i < callee.params.length; i++) {
-        calleeRename.set(callee.params[i]!.value, rewritten.args[i]!);
-      }
-      for (const inst of body.instrs) {
-        forEachInstrDeep(inst, (nested) => {
-          if (nested.result !== null) calleeRename.set(nested.result, asValueId(nextValueId++));
-        });
-      }
       const fold = body.hasPredicate && instr.kind === "call" ? predicates?.(caller, instr, callee) : undefined;
-      for (const inst of body.instrs) {
-        newInstrs.push(
-          finishInlineClone(
-            renameInstrOperands(inst, calleeRename),
-            calleeRename,
-            slotOffset,
-            rewritten.site,
-            caller.unitId,
-            registry,
-            fold,
-          ),
-        );
-      }
-
-      // The call's result becomes the renamed return value for all downstream
-      // uses in this block and its terminator.
-      const renamedReturn = mapId(calleeRename, body.returnValue);
+      const renamedReturn = spliceBody(
+        newInstrs,
+        caller.unitId,
+        rewritten,
+        callee,
+        body,
+        () => asValueId(nextValueId++),
+        registry,
+        slotOffset,
+        fold,
+      );
       if (rewritten.result !== null) {
         callerRename.set(rewritten.result, renamedReturn);
       }
 
-      // The removed call has its own analysis site, separate from the fresh
-      // callee allocations. Retire it only after every inline bailout passed.
-      retireAllocsIn(rewritten, registry);
+      removed.push(rewritten);
 
       currentSize += body.size;
       blockChanged = true;
@@ -423,6 +437,33 @@ function appendCalleeSlots(callee: IrFunction, callerSlots: IrSlotDef[]): number
     callerSlots.push({ index: offset + def.index, name: `${callee.name}$${def.name}`, type: def.type });
   }
   return offset;
+}
+
+/** Exact arity is checked by preparedCallPlan for structured sites and by
+ * inlineIntoFunction for flat sites. Both paths clone the same callee scope. */
+function spliceBody(
+  output: IrInstr[],
+  owner: IrUnitId,
+  call: IrInstrCall,
+  target: IrFunction,
+  body: InlineBody,
+  fresh: () => IrValueId,
+  registry: AllocSiteRegistry | undefined,
+  offset: number,
+  fold: InlinePredicateFold | undefined,
+  result?: IrValueId,
+): IrValueId {
+  const ids = new Map<IrValueId, IrValueId>();
+  target.params.forEach((p, i) => ids.set(p.value, call.args[i]!));
+  for (const inst of body.instrs) {
+    forEachInstrDeep(inst, (def) => {
+      if (def.result !== null)
+        ids.set(def.result, result !== undefined && def.result === body.returnValue ? result : fresh());
+    });
+  }
+  for (const inst of body.instrs)
+    output.push(finishInlineClone(renameInstrOperands(inst, ids), ids, offset, call.site, owner, registry, fold));
+  return mapId(ids, body.returnValue);
 }
 
 /** Operand rewriting already walked the arms. Finish each copied definition once. */
