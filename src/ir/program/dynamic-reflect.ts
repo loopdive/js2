@@ -32,6 +32,7 @@ import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from 
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -298,10 +299,17 @@ const has: Steps = (b, { instr }, target, [key], r) =>
 
 /**
  * §28.1.10 Reflect.ownKeys: [[OwnPropertyKeys]] as a realm array, Symbols included; the realm's list refuses a held
- * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s.
+ * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s; (#8676) a proxy's is its trap's.
  */
 const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
-  ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
+  withProxies(
+    b,
+    instr,
+    target,
+    (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"),
+    (object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
+    CARRIER,
+  )(r);
 
 /**
  * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a

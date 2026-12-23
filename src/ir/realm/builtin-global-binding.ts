@@ -302,7 +302,8 @@ function bindingFacts(
  * can be written under a name the file does not spell.
  */
 export function mayReadByKey(sourceFile: ts.SourceFile, names: ReadonlySet<string>): boolean {
-  const { bindings, writes } = bindingFacts([sourceFile]);
+  // A repeated global (#7672) as a key is a function's or a namespace's text, no member's name either way.
+  const { bindings, writes } = bindingFacts([sourceFile], NO_REPEATED);
   const spelled = new Set(writes.flatMap((write) => ("key" in write && write.key !== undefined ? [write.key] : [])));
   const nameValues = sourceMayWriteGlobalObject(sourceFile) ? undefined : nameKeyValues(bindings, spelled);
   return writes.some((write) => {

@@ -272,6 +272,19 @@ export function getNamed(
   return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
 }
 
+/** The Boolean ToBoolean(Get(`descriptor`, `field`)) of a descriptor object into `result`. */
+export function flag(
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  field: string,
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  const read = getNamed(b, descriptor, field, value);
+  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
+}
+
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
 /**
  * (#7354 G1) The front end's helper symbol for a read of the realm's built-in function object `id` (an identifier
@@ -326,6 +339,11 @@ export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
@@ -669,3 +687,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";

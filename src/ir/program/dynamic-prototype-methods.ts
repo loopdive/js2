@@ -3,7 +3,9 @@ import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/re
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { collectionMethod } from "./dynamic-collections.js";
+import { weakHolderMethod } from "./dynamic-weak-holders.js";
 import { generatorMethod } from "./dynamic-generators.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
@@ -38,6 +40,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
@@ -61,13 +64,16 @@ import {
   REALM_OBJECT_ROWS,
   wrapperMethodId,
   type NativeObjectPrototypeMethod,
+  heldGlobalFunction,
 } from "./builtin-prototype-keys.js";
 import {
-  isArray,
+  functionHasInstance,
   isError,
   isView,
+  heldStringFunction,
   jsonParse,
   mathFixed,
+  mathRandom,
   mathExtrema,
   mathSumPrecise,
   ownProperty,
@@ -93,10 +99,17 @@ import { consoleWrite } from "./dynamic-console.js";
 import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
-import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_SUM_PRECISE, WRITTEN_FIXED_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { mathExtremaOf } from "../../shared/contracts/math-extrema.js";
+import {
+  MATH_RANDOM,
+  MATH_SUM_PRECISE,
+  NUMERIC_MATH_METHODS,
+  REALM_MATH_ALGORITHMS,
+  type RealmMathAlgorithm,
+} from "../../shared/contracts/math-methods.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
+import { isArray } from "./dynamic-array-species.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -106,6 +119,7 @@ import {
   holdsIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
+  readsSymbolKey,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -142,6 +156,7 @@ import {
   ERROR_STACK_GETTER_ID,
   ERROR_STACK_SETTER_ID,
 } from "../../runtime/contracts/realm-error-family.js";
+import { HELD_STRING_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -162,20 +177,24 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 /**
- * The algorithm of each realm plain object method a call answers, by catalog id: Math's numeric methods this path can
- * write, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's
- * output methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without one has no
- * rung: a call of it is the run-time abort.
+ * (#8402) The algorithm of a Math member the realm calls natively (`REALM_MATH_ALGORITHMS`): the variadic extrema, the
+ * generator, or a fixed-arity method over its parameters.
+ */
+const mathAlgorithm = (name: RealmMathAlgorithm): Algorithm => {
+  if (name === MATH_RANDOM) return mathRandom;
+  const extrema = mathExtremaOf(NUMERIC_MATH_METHODS[name].intrinsic);
+  return extrema === undefined
+    ? (b, call, r) => mathFixed(b, call, name, r)
+    : (b, call, r) => mathExtrema(b, call, extrema, r);
+};
+/**
+ * The algorithm of each realm plain object method a call answers, by catalog id: the Math members the realm calls
+ * natively, (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the
+ * console's output methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without
+ * one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
-  ...WRITTEN_FIXED_MATH_METHODS.map((name): [string, Algorithm] => [
-    realmMethodId("Math", name),
-    (b, call, r) => mathFixed(b, call, name, r),
-  ]),
-  ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
-    realmMethodId("Math", name),
-    (b, call, r) => mathExtrema(b, call, name, r),
-  ]),
+  ...REALM_MATH_ALGORITHMS.map((name): [string, Algorithm] => [realmMethodId("Math", name), mathAlgorithm(name)]),
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
@@ -417,6 +436,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("BigInt", name), bigintAsWidth(name === "asIntN"), { name, thisless: true }),
         )
       : []),
+    // (#8572) The global functions of a string called through a value (`["%41"].map(decodeURI)`).
+    ...(holdsFamily(program, "globalFunction")
+      ? HELD_STRING_FUNCTION_NAMES.map((name) =>
+          identityRung(heldGlobalFunction(name)!, heldStringFunction(name), { name, thisless: true }),
+        )
+      : []),
     // (#7934) `Symbol` called through a value.
     ...(holdsFamily(program, "symbol")
       ? [
@@ -480,6 +505,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         )
       : []),
+    ...(holdsFamily(program, "weakHolder")
+      ? WEAK_HOLDERS.flatMap(({ name: holder, methods }) =>
+          methods.map(([name]) =>
+            identityRung(
+              realmMethodId(`${holder}.prototype`, name),
+              (b, call, r) => weakHolderMethod(b, holder, name, call, r),
+              { name },
+            ),
+          ),
+        )
+      : []),
     ...(holdsFamily(program, "generator")
       ? GENERATOR_METHODS.map((name) =>
           identityRung(realmMethodId("GeneratorPrototype", name), (b, call, r) => generatorMethod(b, name, call, r), {
@@ -492,6 +528,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
+    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
+    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]

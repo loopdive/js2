@@ -111,7 +111,7 @@ var out = [
 );
 
 it(
-  "honours @@toPrimitive and still refuses unsupported protocols",
+  "honours @@toPrimitive and (#8589) @@hasInstance",
   async () => {
     await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
@@ -120,12 +120,12 @@ var out = String(o + 1);`,
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       `var H = {};
 H[Symbol.hasInstance] = function () { return true; };
-var is = 1 instanceof H;`,
+var out = String(1 instanceof H);`,
+      true,
       runnerOptions(),
-      "an object's @@hasInstance, which the realm does not honour",
     );
   },
   SLOW,
@@ -225,14 +225,14 @@ var out = seen.join("|") + Object.keys(o).join(",");`,
 );
 
 it(
-  "a Symbol the realm cannot answer for is the run-time abort: an unheld own key, a key's Symbol primitive, a species",
+  "a Symbol the realm cannot answer for is the run-time abort: a key's Symbol primitive, a species",
   async () => {
-    const unheld = (owner: string, name: string) => `the realm does not hold ${owner}[Symbol.${name}]`;
-    await abortsAtRunTime(
+    // (#8589) Array.prototype's @@unscopables is held wherever the program reads the key.
+    await agreesWithNode(
       `var key = Symbol.unscopables, P = Array.prototype;
 var out = typeof Object.getOwnPropertyDescriptor(P, key);`,
+      true,
       runnerOptions(),
-      unheld("%Array.prototype%", "unscopables"),
     );
     await agreesWithNode(`var out = String(Array.prototype.hasOwnProperty(Symbol.iterator));`, true, runnerOptions());
     const keyPrimitive = "ToPropertyKey of an object whose primitive is a Symbol";
