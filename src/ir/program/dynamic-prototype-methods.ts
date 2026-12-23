@@ -11,6 +11,7 @@ import { heldIteratorNexts } from "./dynamic-iterator-protocol.js";
 import { iteratorHelper } from "./dynamic-iterator-helpers.js";
 import { stringIteratorMethod } from "./dynamic-string-iterators.js";
 import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
+import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
 import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
@@ -49,6 +50,7 @@ import {
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
   NATIVE_GETTER_IDS,
+  ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
@@ -125,8 +127,15 @@ import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
+import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import {
+  ERROR_STACK,
+  ERROR_STACK_GETTER_ID,
+  ERROR_STACK_SETTER_ID,
+} from "../../runtime/contracts/realm-error-family.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -245,6 +254,7 @@ const ARRAY_ALGORITHMS = {
   shift: arrayShift,
   unshift: arrayUnshift,
   slice: arraySlice,
+  splice: arraySplice,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),
   keys: arrayIteratorMethod("keys", arrayLikeElements),
@@ -303,7 +313,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "error")
-      ? [identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true })]
+      ? [
+          identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true }),
+          ...(objects.methodValues.has(ERROR_STACK)
+            ? [
+                identityRung(ERROR_STACK_GETTER_ID, errorStackGetter, {}),
+                identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
+              ]
+            : []),
+        ]
       : []),
     ...(holdsFamily(program, "buffer")
       ? [
@@ -430,6 +448,21 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name,
           }),
         )
+      : []),
+    // (#8386) %AsyncGeneratorPrototype%'s methods, the @@asyncIterator it inherits, which answers its `this`, and the
+    // drivers of a generator's queue.
+    ...(holdsFamily(program, "asyncGenerator")
+      ? [
+          ...GENERATOR_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("AsyncGeneratorPrototype", name),
+              (b, call, r) => asyncGeneratorMethod(b, name, call, r),
+              { name },
+            ),
+          ),
+          identityRung(ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {}),
+          ...ASYNC_GENERATOR_ALGORITHMS.map(({ id, algorithm }) => identityRung(id, algorithm, {})),
+        ]
       : []),
     ...heldIteratorNexts(program).map(([id, next]) => identityRung(id, next, { name: "next" })),
     // (#8358) %IteratorPrototype%'s helpers.

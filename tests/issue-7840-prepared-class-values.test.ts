@@ -180,8 +180,7 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    // (#8124) A sync generator method is defined, (#8364) an async method too; an async generator method is not yet.
-    ["an async generator method", "class C { async *g() {} }\nnew C();", "has an async generator method"],
+    // (#8124, #8364, #8386) A generator, an async and an async generator method are defined; its `yield*` is not yet.
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],
     ["a private method", "class C { #m() {} }\nnew C();", "has a private name"],
     ["a read before the class statement", "var c = new C();\nclass C { m() {} }", "is read before its definition"],

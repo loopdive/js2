@@ -4,10 +4,10 @@
 // `lowerCompoundAssignmentValue` in src/ir/from-ast.ts, through the statement form's read-modify-write): prefix yields
 // the new value, postfix ToNumeric of the old one, `op=` the operator's result; the receiver and the key are evaluated
 // once and before the RHS, with one `[[Get]]` and one `[[Set]]`. Every program asserts node's answer (must return) and a
-// wrong one (must throw). `**=` and a logical assignment refuse by name; the ordinary pipeline claims none of it.
+// wrong one (must throw). The ordinary pipeline claims none of it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile as compileOrdinary } from "../src/index.js";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -54,6 +54,11 @@ var out = a + "," + typeof b + b + "," + c + "," + d + "," + o.s + o.n + o.m;`,
 }
 var out = g();`,
   ],
+  [
+    "**= yields the power, of a number, an absent member and a numeric string",
+    `var o = { a: 3, s: "2" }; function k() { return "a"; }
+var out = (o.a **= 2) + "," + o.a + "," + (o.b **= 2) + "," + (o[k()] **= 0.5) + "," + typeof (o.s **= "3") + o.s;`,
+  ],
   // The counters are members: a closure's write of a script var is not this slice's.
   [
     "receiver call and key expression once, one get and one set, receiver and key before the RHS",
@@ -76,17 +81,6 @@ var out = a + "," + b + "," + d + "," + c.recv + "," + c.key + "," + c.gets + ",
 describe("#7690 — a member update or compound assignment as a value", () => {
   // The runner's options: a test262 script writes values its lib types do not admit (`o.n += "z"` on a number).
   it.each(PROGRAMS)("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
-
-  it.each([
-    ["**=", "var o = { x: 2 }; var y = (o.x **= 2);", "dynamic compound **= of"],
-    ["&&=", "var o = { x: 2 }; var y = (o.x &&= 3);", "binary operator '&&=' is capability-deferred"],
-  ])(
-    "refuses %s as a value by name",
-    async (_label, source, reason) => {
-      expect(await refusal(source)).toContain(reason);
-    },
-    SLOW,
-  );
 
   // No new JS-host work: the ordinary pipeline does not claim a member update as a value, on either target.
   it.each([undefined, "standalone" as const])(

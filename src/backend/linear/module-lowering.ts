@@ -16,6 +16,7 @@ import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { i32, i64 } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
+import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
@@ -28,16 +29,19 @@ type NeutralProgram = PhysicalModuleStorage & { readonly neutral?: { readonly re
 /** A program without objects has nothing to lower and is returned as it is. */
 export function lowerToLinearMemory<M extends NeutralProgram>(program: M): M {
   if (!usesObjects(program)) return program;
-  if (program.imports.length || program.tags.length || program.tables.length || program.memories.length)
-    throw new Error("linear backend: a program with objects cannot have an import, a tag, a table or a memory");
+  if (program.imports.length || program.tables.length || program.memories.length)
+    throw new Error("linear backend: a program with objects cannot have an import, a table or a memory");
   return { ...program, ...new ModuleLowering(program).lower() };
 }
 
-function usesObjects({ types, functions }: NeutralProgram): boolean {
+function usesObjects({ types, functions, globals }: NeutralProgram): boolean {
   if (indexPhysicalTypes(types).entries.some(({ definition }) => definition.kind !== "func")) return true;
   let found = false;
-  for (const { body } of functions)
-    walkInstructionDag(body, (stored) => (found ||= isObjectOperation(stored as NeutralInstr)));
+  for (const code of [...functions.map((fn) => fn.body), ...globals.map((global) => global.init)])
+    walkInstructionDag(code, (stored) => {
+      const instr = stored as NeutralInstr;
+      found ||= isObjectOperation(instr) || instr.op === "function.call";
+    });
   return found;
 }
 
@@ -45,6 +49,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   readonly #program: NeutralProgram;
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
+  readonly functions: FunctionTable;
   readonly tests: TypeTests;
   readonly heap: Heap;
   readonly #output: Pick<PhysicalModuleStorage, "types" | "functions" | "globals"> = {
@@ -61,8 +66,9 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     this.#program = program;
     this.types = new DeclaredTypes(program.types, program.neutral?.recordRoles ?? new Map());
     this.layouts = new Layouts(this.types);
-    this.tests = new TypeTests(this.types);
-    this.#image = new StaticImage(this.types, this.layouts);
+    this.functions = new FunctionTable(program, this.types);
+    this.tests = new TypeTests(this.types, this.functions);
+    this.#image = new StaticImage(this.types, this.layouts, this.functions);
     this.#globals = this.#lowerGlobals();
     this.heap = new Heap(this, this.types, this.layouts, this.#image.end);
   }
@@ -76,7 +82,9 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     const pages = Math.ceil(this.#image.end / PAGE_SIZE);
     return {
       ...this.#output,
+      ...this.functions.resources(),
       functions: [...lowered, ...this.#added],
+      tags: this.#program.tags.map((tag) => ({ ...tag, typeIdx: this.signature(this.types.signature(tag.typeIdx)) })),
       exports: this.#program.exports.map(({ name, desc }) => ({
         name,
         desc: desc.kind === "global" ? { ...desc, index: this.global(desc.index).index } : desc,
@@ -89,7 +97,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {
     const declared = locals.map((type, index) => ({ name: `l${index}`, type }));
-    return { name, typeIdx: this.#signature(signature), locals: declared, body, exported: false };
+    return { name, typeIdx: this.signature(signature), locals: declared, body, exported: false };
   }
   addFunction(name: string, type: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): number {
     return this.#program.functions.length + this.#added.push(this.#function(name, type, locals, body)) - 1;
@@ -97,7 +105,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   addGlobal(global: PhysicalModuleStorage["globals"][number]): number {
     return this.#output.globals.push(global) - 1;
   }
-  #signature({ params, results }: FuncTypeDef): number {
+  signature({ params, results }: FuncTypeDef): number {
     const carriers = (types: readonly ValType[]): ValType[] => types.map((type) => this.types.carrier(type));
     const signature: FuncTypeDef = { kind: "func", params: carriers(params), results: carriers(results) };
     const key = JSON.stringify(signature);
@@ -109,6 +117,9 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   callee(handle: number): { index: number; signature: FuncTypeDef } {
     const index = physicalFunctionIndex(this.#program, handle);
     return { index, signature: this.types.signature(this.#program.functions[index]!.typeIdx) };
+  }
+  payload(tag: number): readonly ValType[] {
+    return this.types.signature(this.#program.tags[tag]!.typeIdx).params;
   }
   global(index: number): LoweredGlobal {
     return this.#globals[index]!;
