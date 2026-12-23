@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 depends_on: []
-related: [7354, 7692, 8686]
+related: [7354, 7692, 8133, 8686]
 ---
 
 # #8827 — `e.stackTraceLimit` where `e` is not the Error constructor
@@ -42,12 +42,24 @@ So the realm's answer is node's for every receiver whose chain does not reach `%
 - `src/ir/program/dynamic-member-access.ts`: the constant-key read asks the same contract (`errorStaticRead`) and
   aborts by name where the chain reaches the constructor. A read off an Error constructor's own global stays refused
   at compile time.
-- **Not here**: the values themselves, a method call of `Error.captureStackTrace`, own-key queries of the constructor.
+- **Bound functions**: the realm gives a bound function Function.prototype, not its target's [[Prototype]] (#8133, open),
+  so its chain hides the constructor (`TypeError.bind(null).stackTraceLimit` is 10 in node). `js.object.unheld`
+  counts the constructor's left-out keys past every bound function, so a read or a computed write there is the abort,
+  whatever the target, as on main. #8133 can drop it.
+- **Slimmed**: `primitivePinnedGet` is the one [[Get]] on a primitive's held prototype behind `js.object.unheld`; the
+  computed-key read and `errorStaticRead` each had a copy.
+- **Not here**: the values themselves, and a method call of `Error.captureStackTrace`.
+
+## Known wrong answers, as on main
+
+Own-key queries of the Error constructor answer the specification, not V8: `hasOwnProperty.call(Error,
+"stackTraceLimit")`, `Object.hasOwn`, `Object.getOwnPropertyDescriptor`, `Object.keys(Error)` and `for-in` over it do not
+report the keys node reports. This change neither fixes nor widens that.
 
 ## Acceptance criteria
 
 - Every other receiver answers as node does, own and inherited properties and getters of the program included; no
-  value that inherits V8's key reads as `undefined`.
+  value that inherits V8's key, a bound function included, reads as `undefined`.
 - Programs that neither read such a key nor ask `js.object.unheld` with errors held keep identical bytes.
 - Quality: one source of the rule (`unheldKeysOf`), no second chain walk.
 

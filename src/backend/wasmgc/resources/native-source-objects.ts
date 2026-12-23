@@ -11,12 +11,12 @@
  *     `parse-number-bodies.ts`, `escape-bodies.ts`, `uri-bodies.ts`) over the realm's storage, kernel, descriptor and string-number
  *     packs; or
  *   - binds a realm function as it is (`define-data`, (#7354 O2) `define-accessor`: the descriptor pack's public
- *     defines; (#7354 O4)
- *     `create-type-error`: the invocation substrate's TypeError constructor; (#7354 O1) `create-null`: the storage's
- *     OrdinaryObjectCreate(null)).
+ *     defines; (#7354 O4) `create-type-error`: the invocation substrate's TypeError constructor; (#7354 O1)
+ *     `create-null`: the storage's OrdinaryObjectCreate(null)).
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { ERROR_ID } from "../../../ir/program/builtin-prototype-keys.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -1271,11 +1271,11 @@ const ROWS = {
   "js.object.unheld": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) => {
-      const { kernel, unheld } = dependencies;
-      if (!unheld) fail("missing the realm's unheld keys");
+      const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
       const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
-      return buildSourceObjectUnheldDefinition(operands, {
+      const errorKeys = unheld.objects.find(({ object }) => object === ERROR_ID)?.keys ?? [];
+      return buildSourceObjectUnheldDefinition(operands, errorKeys.map(key), {
         anyReceiver: unheld.anyReceiver.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
           object: heldObject(tx, kernel, object),

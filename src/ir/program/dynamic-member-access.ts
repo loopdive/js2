@@ -478,29 +478,56 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
  * realm's own for every receiver but one whose chain reaches that constructor before an own property of the program's
  * (an Error constructor, a class that extends one), where it is the run-time abort.
  */
-function errorStaticRead(b: MemberAccessBuilders, { instr, recv, key }: MemberSite, plain: Access): Access {
-  const from = (base: IrValueId, r: IrValueId, abort: Abort): IrInstr[] =>
-    unlessUnpinned(
-      b,
-      base,
-      key,
-      "read",
-      (s) => [realmCall("js.object.get", [base, key, recv], s)],
-      (s) => abort(`${plain.operation} of a value that inherits V8's own property of Error`, s),
-      r,
-      b.carrier,
-    );
+function errorStaticRead(b: MemberAccessBuilders, site: MemberSite, plain: Access): Access {
+  const reason = `${plain.operation} of a value that inherits V8's own property of Error`;
+  const read = (r: IrValueId, abort: Abort) => pinnedGet(b, site, site.recv, (s) => abort(reason, s), r);
   return {
     ...plain,
-    object: (r, abort) => from(recv, r, abort),
-    function: (r, _throwTypeError, abort) => from(recv, r, abort),
-    primitive: (kind, r, throwTypeError) => {
-      const prototype = primitiveBase(b, kind);
-      if (prototype === undefined) return plain.primitive(kind, r, throwTypeError);
-      const base = b.fresh();
-      return [...b.realmIntrinsic(prototype, base), ...from(base, r, (why, s) => b.abort(instr, why, s))];
-    },
+    object: read,
+    function: (r, _throwTypeError, abort) => read(r, abort),
+    primitive: (kind, r, throwTypeError) =>
+      primitivePinnedGet(b, site, kind, reason, (s) => plain.primitive(kind, s, throwTypeError), r),
   };
+}
+
+/** The operands of a [[Get]] whose key is a string known only at run time or one the realm may have left out. */
+type PinnedRead = Pick<MemberSite, "instr" | "recv" | "key">;
+
+/** [[Get]] of the key on `base` for the receiver, but `unpinned` where a member the realm left out would answer it. */
+const pinnedGet = (
+  b: MemberAccessBuilders,
+  { recv, key }: PinnedRead,
+  base: IrValueId,
+  unpinned: Arm,
+  r: IrValueId,
+): IrInstr[] =>
+  unlessUnpinned(
+    b,
+    base,
+    key,
+    "read",
+    (s) => [realmCall("js.object.get", [base, key, recv], s)],
+    unpinned,
+    r,
+    b.carrier,
+  );
+
+/**
+ * {@link pinnedGet} on the held prototype of the primitive receiver's `kind`, aborting for `reason`; `unheld` where the
+ * realm holds no such prototype.
+ */
+function primitivePinnedGet(
+  b: MemberAccessBuilders,
+  site: PinnedRead,
+  kind: CarrierKind,
+  reason: string,
+  unheld: Arm,
+  r: IrValueId,
+): IrInstr[] {
+  const prototype = primitiveBase(b, kind);
+  if (prototype === undefined) return unheld(r);
+  const base = b.fresh();
+  return [...b.realmIntrinsic(prototype, base), ...pinnedGet(b, site, base, (s) => b.abort(site.instr, reason, s), r)];
 }
 
 /**
@@ -893,17 +920,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       const byString = (s: IrValueId): IrInstr[] => {
         const [narrowed, key] = keyAs("string");
         // Any name: [[Get]] on the held prototype, behind the abort for a member the realm left out.
-        const read = (t: IrValueId): IrInstr[] => {
-          const prototype = primitiveBase(b, kind);
-          if (prototype === undefined) return abort(t);
-          const base = b.fresh();
-          const get: Arm = (u) => [realmCall("js.object.get", [base, key, recv], u)];
-          const unpinned = (u: IrValueId) => b.abort(instr, UNPINNED_KEY, u);
-          return [
-            ...b.realmIntrinsic(prototype, base),
-            ...unlessUnpinned(b, base, key, "read", get, unpinned, t, resultType),
-          ];
-        };
+        const read: Arm = (t) => primitivePinnedGet(b, { instr, recv, key }, kind, UNPINNED_KEY, abort, t);
         return [narrowed, ...stringKeyRead(b, instr, recv, key, read, s)];
       };
       // (#8129) A Symbol key, where the realm holds String iterators: [[Get]] on String.prototype's chain, as an

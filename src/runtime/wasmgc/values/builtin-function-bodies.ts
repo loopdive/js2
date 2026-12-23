@@ -245,6 +245,21 @@ export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }
 export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
   return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
 }
+/** (#8827) Whether the object in `local` is a bound function: a source closure without a funcref. */
+export const isBoundFunction = (d: BuiltinFunctionBodyOperands, local: number): Instr[] => [
+  get(local),
+  ...hasSourceClosureLayout(d),
+  {
+    op: "if",
+    blockType: { kind: "val", type: { kind: "i32" } },
+    then: [
+      ...builtinRoot(d, local),
+      { op: "struct.get", typeIdx: d.rootTypeIdx, fieldIdx: CLOSURE_FUNC_FIELD_IDX },
+      { op: "ref.is_null" },
+    ],
+    else: [{ op: "i32.const", value: 0 }],
+  },
+];
 /** After a closure-root proof, leave the current block for any builtin metadata layout,
  * including unauthenticated carriers. Only the fallthrough is a source closure. */
 export function branchOnBuiltinMetadata(d: Pick<BuiltinFunctionBodyOperands, "entries">, candidate: number): Instr[] {

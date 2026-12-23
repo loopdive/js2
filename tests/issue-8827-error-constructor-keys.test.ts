@@ -18,6 +18,7 @@ const CALLS = "\nvar k = function () { return 1; }; k();";
 const INHERITS = "member read 'stackTraceLimit' of a value that inherits V8's own property of Error";
 const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";
+const UNPOPULATED = "property presence can depend on unpopulated realm properties";
 
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
 const aborts = (body: string, reason: string) => abortsAtRunTime(body + CALLS, runnerOptions(), reason, freshRealmOut);
@@ -117,6 +118,44 @@ describe("#8827 — a value that reaches the Error constructor", () => {
         UNPINNED_KEY,
       );
     },
+    SLOW,
+  );
+
+  it.each([
+    ["of a native error's constructor", "", "TypeError.bind(null)"],
+    ["of a class that extends Error", "class A extends Error {}", "A.bind(null)"],
+    ["of a bound function", "", "TypeError.bind(null).bind(null)"],
+    ["below a class", "var B = TypeError.bind(null); B.prototype = {}; class C extends B {}", "C"],
+  ])(
+    "aborts for a bound function %s, whose [[Prototype]] is its target's (#8133): constant, computed and `in`",
+    async (_label, setup, value) => {
+      const read = (body: string) => `var e = new Error("x"); ${setup}\nfunction read(o, k) { ${body} }
+var out = String(read(${value}, "stackTraceLimit"));`;
+      await aborts(read("return typeof o.stackTraceLimit;"), INHERITS);
+      await aborts(read("return typeof o[k];"), UNPINNED_KEY);
+      await aborts(read(`return "stackTraceLimit" in o;`), UNPOPULATED);
+      await aborts(read("return k in o;"), UNPOPULATED);
+    },
+    SLOW,
+  );
+
+  it(
+    "aborts for a bound function whose target inherits what the program wrote on Error",
+    () =>
+      aborts(
+        `function limit(v) { return v.stackTraceLimit; } Error.stackTraceLimit = 3; var out = limit(TypeError.bind(null));`,
+        INHERITS,
+      ),
+    SLOW,
+  );
+
+  it(
+    "answers a bound function's own property, and its other absent keys",
+    () =>
+      agrees(`function limit(v) { return v.stackTraceLimit; } function read(o, k) { return o[k]; }
+var f = TypeError.bind(null), g = limit.bind(null); f.stackTraceLimit = 2; g.stackTraceLimit = 4;
+var out = [limit(f), read(f, "stackTraceLimit"), "stackTraceLimit" in f, limit(g), read(g, "absent"), "absent" in f,
+  delete g.stackTraceLimit, new Error("x").message].join();`),
     SLOW,
   );
 
