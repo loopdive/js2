@@ -16,16 +16,10 @@ import type { IrType } from "../core/types.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { bigintOrder } from "./dynamic-numeric-operators.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import {
-  I32,
-  booleanConst,
-  type Arm,
-  type ChainBuilders,
-  type conversionBuilders,
-  type OperatorExpansion,
-} from "./dynamic-value-chains.js";
+import { I32, booleanConst, type Arm, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { numberConst } from "./dynamic-value-types.js";
+import type { OperatorExpansion } from "./shared-operator-site.js";
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];

@@ -41,7 +41,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
-import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { additionBuilder } from "./dynamic-addition.js";
 import { comparisonBuilders } from "./dynamic-comparisons.js";
 import { numericOperatorBuilders } from "./dynamic-numeric-operators.js";
 import {
@@ -133,20 +133,21 @@ import {
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
+  builtinOfHelper,
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
+import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
-  additionBuilder,
   chainBuilders,
+  type ChainBuilders,
   conversionBuilders,
   knownKinds,
   type AbortSite,
@@ -313,6 +314,49 @@ function expandInvocation(
 }
 
 /**
+ * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
+ * from its raw `value`; a value of no kind refuses.
+ */
+const carrierEntry =
+  (
+    { intrinsic }: Pick<ChainBuilders, "intrinsic">,
+    types: ReadonlyMap<IrValueId, IrType>,
+    definitions: ReadonlyMap<IrValueId, IrInstr>,
+  ) =>
+  (instr: IrInstr, value: IrValueId, kind: ReturnType<typeof carrierKindOf>): IrInstr[] => {
+    switch (kind) {
+      case "boolean":
+        return [intrinsic(instr, "js.boolean.box", [value])];
+      // The Null partition has one value, the carrier's null reference.
+      case "null":
+        return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: instr.result, resultType: CARRIER }];
+      case "number":
+        return [intrinsic(instr, "js.number.box", [value])];
+      // (#7354 Str) A native string is its own carrier payload: the externref that wraps it; (#7354 O2) an ordinary
+      // object and (Fa) a function value's packed closure are one already, and (L0a) so is a carrier the realm answered.
+      case "string":
+      case "object":
+      case "function":
+      case "dynamic":
+        return [
+          {
+            kind: "coerce.to_externref",
+            value,
+            result: instr.result,
+            resultType: CARRIER,
+            ...(instr.site === undefined ? {} : { site: instr.site }),
+          },
+        ];
+      default:
+        return gap(
+          instr.kind === "call"
+            ? `${instr.target.name} of ${unadmittedValue(value, types, definitions)}, which is not a packed callable`
+            : "box of a non-primitive value",
+        );
+    }
+  };
+
+/**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
  * run-time abort site, where the build records them.
@@ -334,7 +378,7 @@ export function legalizeDynamicValues(
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
   const { stringOf, keyTextOf, toNumber } = conversions;
-  const addition = additionBuilder(builders, conversions);
+  const addition = additionBuilder(builders, conversions, program);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
     if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
@@ -401,43 +445,7 @@ export function legalizeDynamicValues(
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
   const typeofs = typeofComparisons(fn, useCounts);
-  /**
-   * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
-   * from its raw `value`; a value of no kind refuses.
-   */
-  const intoCarrier = (instr: IrInstr, value: IrValueId, kind: ReturnType<typeof carrierKindOf>): IrInstr[] => {
-    switch (kind) {
-      case "boolean":
-        return [intrinsic(instr, "js.boolean.box", [value])];
-      // The Null partition has one value, the carrier's null reference.
-      case "null":
-        return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: instr.result, resultType: CARRIER }];
-      case "number":
-        return [intrinsic(instr, "js.number.box", [value])];
-      // (#7354 Str) A native string is its own carrier payload: the externref that wraps it; (#7354 O2) an ordinary
-      // object and (Fa) a function value's packed closure are one already, and (L0a) so is a carrier the realm answered.
-      case "string":
-      case "object":
-      case "function":
-      case "dynamic":
-        return [
-          {
-            kind: "coerce.to_externref",
-            value,
-            result: instr.result,
-            resultType: CARRIER,
-            ...(instr.site === undefined ? {} : { site: instr.site }),
-          },
-        ];
-      default:
-        return gap(
-          instr.kind === "call"
-            ? `${instr.target.name} of ${unadmittedValue(value, types, definitions)}, which is not a packed callable`
-            : "box of a non-primitive value",
-        );
-    }
-  };
-
+  const intoCarrier = carrierEntry(builders, types, definitions);
   const typeofOperand = (instr: IrInstr, value: IrValueId) =>
     kinds.kindsOf(value).includes("proxy") ? proxyBase(objectStatics, instr, value) : { base: value, instrs: [] };
   const expand = (instr: IrInstr): readonly IrInstr[] => {
@@ -546,15 +554,16 @@ export function legalizeDynamicValues(
       // `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
-        if (instr.target.binding.kind === "runtime" && instr.target.binding.symbol === IR_DYN_ADD_FN)
-          return addition(instr, instr.args, instr.result!);
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
-        const operator = symbol && (comparisons.expansionOf(symbol) ?? numerics.expansionOf(symbol));
+        const operator =
+          symbol && (addition.expansionOf(symbol) ?? comparisons.expansionOf(symbol) ?? numerics.expansionOf(symbol));
         if (operator) return operator(instr);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
         if (helper !== undefined) return helper(objectStatics, instr);
+        const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
+        if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
