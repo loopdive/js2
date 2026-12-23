@@ -28,7 +28,7 @@ import {
   toEpochNanoseconds,
 } from "./epoch.js";
 import type { Instant } from "./instant.js";
-import { getSlots, setSlots, typeError } from "./intrinsics.js";
+import { requireSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   addDaysToISODate,
@@ -79,9 +79,7 @@ import { SHOW_EVERYTHING, temporalZonedDateTimeToString } from "./zoned-format.j
 
 /** RequireInternalSlot(value, [[InitializedTemporalZonedDateTime]]). */
 function requireZonedDateTime(value: object): ZonedDateTimeSlots {
-  const zoned = getSlots(zonedDateTimeSlots, value);
-  if (zoned === undefined) throw typeError("receiver is not a Temporal.ZonedDateTime");
-  return zoned;
+  return requireSlots(zonedDateTimeSlots, value, "ZonedDateTime");
 }
 
 function getLocalDateTime(zoned: ZonedDateTimeSlots): ISODateTime {

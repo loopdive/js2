@@ -37,7 +37,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   compareISODate,
@@ -73,9 +73,7 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDate]]). */
 function requirePlainDate(value: object): PlainDateSlots {
-  const slots = getSlots(plainDateSlots, value);
-  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainDate");
-  return slots;
+  return requireSlots(plainDateSlots, value, "PlainDate");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */

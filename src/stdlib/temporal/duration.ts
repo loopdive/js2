@@ -15,7 +15,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
 import {
   getOptionsObject,
@@ -31,9 +31,7 @@ import { type TimeUnit, largerOfTwoTemporalUnits } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDuration]]). */
 function requireDuration(value: object): DurationRecord {
-  const duration = getSlots(durationSlots, value);
-  if (duration === undefined) throw typeError("receiver is not a Temporal.Duration");
-  return duration;
+  return requireSlots(durationSlots, value, "Duration");
 }
 
 /** The steps of Temporal.Duration.prototype.toString that follow the options, when they ask for rounding. */

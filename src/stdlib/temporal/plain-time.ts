@@ -6,7 +6,7 @@ import { constructors, createTemporalDuration, createTemporalTime } from "./crea
 import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
 import { toTemporalDurationRecord } from "./duration-record.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import {
   getOptionsObject,
@@ -34,9 +34,7 @@ import { maximumTemporalDurationRoundingIncrement } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalTime]]), answering the slot [[Time]]. */
 function requirePlainTime(value: object): TimeRecord {
-  const time = getSlots(plainTimeSlots, value);
-  if (time === undefined) throw typeError("receiver is not a Temporal.PlainTime");
-  return time;
+  return requireSlots(plainTimeSlots, value, "PlainTime");
 }
 
 export class PlainTime {

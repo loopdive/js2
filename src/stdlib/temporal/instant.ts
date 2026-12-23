@@ -17,7 +17,7 @@ import {
   timeDurationFromEpochDifference,
   toEpochNanoseconds,
 } from "./epoch.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { getSlots, rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, type SecondsPrecision, isoDateTimeToString } from "./iso-format.js";
 import { parseTemporalInstantString } from "./iso-parse.js";
 import {
@@ -47,9 +47,7 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalInstant]]), answering the slot [[EpochNanoseconds]]. */
 function requireInstant(value: object): EpochNanoseconds {
-  const epoch = getSlots(instantSlots, value);
-  if (epoch === undefined) throw typeError("receiver is not a Temporal.Instant");
-  return epoch;
+  return requireSlots(instantSlots, value, "Instant");
 }
 
 /** ToTemporalInstant, up to the creation of the object. */

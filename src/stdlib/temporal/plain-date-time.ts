@@ -28,7 +28,7 @@ import type { Duration } from "./duration.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { type DurationRecord, negateDuration, toTemporalDurationRecord } from "./duration-record.js";
 import { differencePlainDateTimeWithRounding } from "./duration-relative.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   isLeapYear,
@@ -71,9 +71,7 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDateTime]]). */
 function requirePlainDateTime(value: object): PlainDateTimeSlots {
-  const slots = getSlots(plainDateTimeSlots, value);
-  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainDateTime");
-  return slots;
+  return requireSlots(plainDateTimeSlots, value, "PlainDateTime");
 }
 
 /** The date of the receiver of a getter, whose calendar must have arithmetic. */
