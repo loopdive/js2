@@ -18,6 +18,31 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing)) === 0;
 }
 
+/**
+ * `node` is the `X` of a `var X` without an initializer in its file's global scope. A `for (var X in o)` or `of` head
+ * is one too, though its loop writes `X`. Only a function, a static block (§15.7.11) and a namespace have a `var`
+ * scope of their own; a class body needs no test of its own, for its `var`s are in one of its functions or static blocks.
+ */
+export function isValuelessGlobalVar(
+  node: ts.Node,
+): node is ts.VariableDeclaration & { readonly name: ts.Identifier; readonly parent: ts.VariableDeclarationList } {
+  return (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    node.initializer === undefined &&
+    ts.isVariableDeclarationList(node.parent) &&
+    isVarDeclarationList(node.parent) &&
+    (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Ambient) === 0 &&
+    !ts.findAncestor(
+      node.parent,
+      (scope) => ts.isFunctionLike(scope) || ts.isClassStaticBlockDeclaration(scope) || ts.isModuleDeclaration(scope),
+    )
+  );
+}
+
+/** (#7672) The `var`s that repeat a global of the realm and bind nothing, with their names (`valuelessGlobalVars`). */
+export type RepeatedGlobals = ReadonlyMap<ts.Node, string>;
+
 /** A `let` or `const` list: neither a `var` list nor a resource (`using`, `await using`) list. */
 export function isLetOrConstDeclarationList(list: ts.VariableDeclarationList): boolean {
   return (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
