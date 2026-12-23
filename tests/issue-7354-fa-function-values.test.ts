@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
+import { createModuleExports } from "../src/ir/modules/module-export-resolution.js";
 import { programDynamicContracts } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { createIrSourceId } from "../src/ir/identity.js";
 import * as gc from "../src/codegen/index.js";
@@ -133,11 +134,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#8300) A top-level `var` sharing its name with a function declaration stores into the function's home:
     // tests/issue-8300-script-function-bindings.test.ts.
     // Literals without the all-dynamic contract keep the annotated-closure rule.
-    [
-      "an async function",
-      "var f = async function (a) { return a; }; f();",
-      "module-level closure binding 'f' not in module-init Slice 2 scope",
-    ],
     // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
     // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
@@ -229,13 +225,12 @@ describe("#7354 Fa — the closure contracts", () => {
     };
     const program = ts.createProgram(names, { noLib: true, allowJs: true }, host);
     const files = names.map((name) => program.getSourceFile(name)!);
-    const contracts = programDynamicContracts(
-      { checker: program.getTypeChecker(), policy },
-      files,
-      new AllocSiteRegistry(),
-      files,
-      { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: names[0]! }) },
-    );
+    const checker = program.getTypeChecker();
+    const contracts = programDynamicContracts({ checker, policy }, files, new AllocSiteRegistry(), files, {
+      numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: names[0]! }),
+      identity: { moduleInitUnitIdBySourceFile: new Map() },
+      moduleExports: createModuleExports(checker, files),
+    });
     const declarations: ts.VariableDeclaration[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node) && node.initializer && ts.isFunctionExpression(node.initializer))
@@ -265,8 +260,6 @@ describe("#7354 Fa — the closure contracts", () => {
   });
 
   it.each([
-    ["an async generator", "var f = async function* () {};"],
-    ["an async function", "var f = async function () {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
     // nested ones included (`ownedByDescriptorLiteral`).
     [
@@ -285,6 +278,8 @@ describe("#7354 Fa — the closure contracts", () => {
     // (#8383) The entry makes a rest parameter's Array, and the function's `length` stops at it.
     ["a rest parameter", "var f = function (...a) {};", { defaultParamStart: 0 }],
     ["(#8123) a sync generator expression", "var f = function* (a) {};", {}],
+    ["(#8333) an async function", "var f = async function (a) {};", {}],
+    ["(#8386) an async generator", "var f = async function* (a) {};", {}],
   ])("gives %s the all-dynamic signature", (_, source, defaults) => {
     const { resolver, f } = contractsOf([source]);
     expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toEqual({
@@ -313,7 +308,6 @@ describe("#7354 Fa — the closure contracts", () => {
       ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
     ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-    ["initialized with a literal without the contract", ["var f = async function (a) { return a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
     // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.

@@ -71,7 +71,6 @@ Quality criterion: the choice between slot, copy and cell is made in one functio
   No test262 file has that shape. #8490 refuses every such write by name.
 - A closure made before the declaration it reads, and a hoisted function declaration that reads a `let` of its function:
   both need a cell with an uninitialized state made at the block's entry (#8477).
-- A number that becomes a string (`let k = 1; k = "a"`): refused with and without a closure.
 - An async function whose frame would hold a cell stays a named refusal. A generator's frame holds one since main
   0077f74c1a.
 - Refused with and without this change, so nothing here shows that they would be right: BigInt values, classes
