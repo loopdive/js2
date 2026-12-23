@@ -25,6 +25,7 @@ import type {
   PreparedIrBackendOptions,
   PreparedIrProgram,
 } from "../../src/ir/prepared-program/program.js";
+import { gcModule } from "./gc-module.js";
 
 export type ReplayBackend = PreparedIrBackendOptions["backend"];
 
@@ -75,7 +76,7 @@ export async function replayProgram(
   const emitted = emitAcceptedIrProgram(acceptance);
   // WasmEncoder allocates ordinary ArrayBuffers and finish() returns a slice copy.
   // emitBinary's bare Uint8Array return type loses that buffer provenance.
-  const binary = emitBinary(emitted.module) as Uint8Array<ArrayBuffer>;
+  const binary = emitBinary(gcModule(emitted.module)) as Uint8Array<ArrayBuffer>;
   // The DOM import-value union omits Tag despite exposing native tag imports.
   const imports: Record<string, Record<string, WebAssembly.ImportValue | WebAssembly.Tag>> = {};
   const plan = acceptedPhysicalSetupPlan(acceptance);

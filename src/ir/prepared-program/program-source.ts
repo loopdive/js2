@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -969,11 +970,11 @@ function selectNativePromiseDelaySourceProjection(
   const nativeDelay = projection === "standalone-native";
   if (
     (projection !== undefined && projection !== "disabled" && !nativeDelay) ||
-    (nativeDelay && (input.policy.backend !== "wasmgc" || input.policy.target !== "standalone"))
+    (nativeDelay && input.policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "Promise-delay source projection requires an explicit standalone-native request with wasmgc:standalone policy",
+      "Promise-delay source projection requires an explicit standalone-native request with a standalone policy",
     );
   return nativeDelay;
 }
@@ -985,12 +986,11 @@ function selectNativeAsyncFamilyProjection(input: IrProgramSourceInput): boolean
   if (
     projection !== "standalone-native" ||
     input.promiseDelayProjection !== "standalone-native" ||
-    input.policy.backend !== "wasmgc" ||
     input.policy.target !== "standalone"
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native async family source projection requires explicit native delay and wasmgc:standalone policy",
+      "native async family source projection requires explicit native delay and a standalone policy",
     );
   return true;
 }
@@ -1001,10 +1001,10 @@ function selectNativeStringValueProjection(
 ): boolean {
   const projection = input.nativeStringValueProjection;
   if (projection === undefined) return false;
-  if (projection !== "standalone-native" || input.policy.backend !== "wasmgc" || input.policy.target !== "standalone")
+  if (projection !== "standalone-native" || input.policy.target !== "standalone")
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string-value source projection requires an explicit standalone-native request with wasmgc:standalone policy",
+      "native string-value source projection requires an explicit standalone-native request with a standalone policy",
     );
   return true;
 }
@@ -1016,14 +1016,13 @@ function selectNativeStringOutputProjection(
   if (
     nativeStringOutput &&
     (input.nativeStringOutputProjection !== "standalone-native" ||
-      input.policy.backend !== "wasmgc" ||
       input.policy.target !== "standalone" ||
       input.policy.stringConst?.storage !== "native" ||
       input.policy.stringConcat?.concat !== "native")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string output projection requires explicit standalone WasmGC native string policies",
+      "native string output projection requires explicit standalone native string policies",
     );
   return nativeStringOutput;
 }
@@ -1306,7 +1305,10 @@ function sourceInventoryOptions(
     entrySource: input.entrySource,
     checker: input.checker,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
-    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
+    resolvedDependencies: librariesFirst(input.sourceFiles, [
+      ...(input.inventoryOptions?.resolvedDependencies ?? []),
+      ...siteDependencies,
+    ]),
   };
 }
 
@@ -1413,7 +1415,7 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          repeatedGlobals: dynamicContracts.repeatedGlobals,
+          repeatsGlobal: dynamicContracts.repeatsGlobal,
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
@@ -1477,10 +1479,11 @@ export function prepareIrProgramSources(
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
-    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
+    const own = ownSources(sourceFiles);
+    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
-      sourceFiles,
+      own,
       identity,
       dynamicContracts,
       globalByDeclaration,

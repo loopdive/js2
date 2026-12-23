@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { ArgumentVectorLayout } from "./argument-vector-bodies.js";
 import {
   captureInvokerVector,
@@ -24,7 +25,7 @@ export interface FunctionPrototypeInvokerBindings {
   readonly genericCall: FuncHandle;
   readonly typeError: FuncHandle;
   readonly exceptionTag: number;
-  readonly errorMessage: readonly Instr[];
+  readonly errorMessage: readonly NeutralInstr[];
 }
 export type FunctionPrototypeInvoker = "call" | "apply";
 
@@ -34,7 +35,7 @@ export type FunctionPrototypeInvoker = "call" | "apply";
 export function buildFunctionPrototypeInvokerDefinition(
   method: FunctionPrototypeInvoker,
   input: FunctionPrototypeInvokerBindings,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   if (method !== "call" && method !== "apply") throw new Error("Function invoker body: unknown method");
   const roles = [
     "newVector",
@@ -53,10 +54,10 @@ export function buildFunctionPrototypeInvokerDefinition(
   ) as Record<(typeof roles)[number], number>;
   const vector = captureInvokerVector(invokerBodyOwnData(input, "vector"));
   const errorMessage = cloneInvokerOperand(invokerBodyOwnData(input, "errorMessage"), "errorMessage");
-  const castVector: Instr[] = [{ op: "any.convert_extern" }, { op: "ref.cast", typeIdx: vector.objVecTypeIdx }];
-  const readArgument = (index: number): Instr[] => [
+  const castVector: NeutralInstr[] = [{ op: "value.to_object" }, { op: "object.as", type: vector.objVecTypeIdx }];
+  const readArgument = (index: number): NeutralInstr[] => [
     { op: "local.get", index: 1 },
-    { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: vector.objVecTypeIdx, field: 0 },
     { op: "i32.const", value: index },
     { op: "i32.gt_u" },
     {
@@ -64,14 +65,14 @@ export function buildFunctionPrototypeInvokerDefinition(
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [
         { op: "local.get", index: 1 },
-        { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 1 },
+        { op: "record.get", type: vector.objVecTypeIdx, field: 1 },
         { op: "i32.const", value: index },
-        { op: "array.get", typeIdx: vector.objVecArrTypeIdx },
+        { op: "sequence.get", type: vector.objVecArrTypeIdx },
       ],
       else: [{ op: "call", funcIdx: d.undefinedValue }],
     },
   ];
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "call", funcIdx: d.isCallable },
     { op: "i32.eqz" },
@@ -86,7 +87,7 @@ export function buildFunctionPrototypeInvokerDefinition(
   if (method === "call") {
     body.push(
       { op: "local.get", index: 1 },
-      { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 0 },
+      { op: "record.get", type: vector.objVecTypeIdx, field: 0 },
       { op: "local.set", index: 4 },
       { op: "call", funcIdx: d.newVector },
       { op: "local.set", index: 3 },
@@ -106,9 +107,9 @@ export function buildFunctionPrototypeInvokerDefinition(
               { op: "br_if", depth: 1 },
               { op: "local.get", index: 3 },
               { op: "local.get", index: 1 },
-              { op: "struct.get", typeIdx: vector.objVecTypeIdx, fieldIdx: 1 },
+              { op: "record.get", type: vector.objVecTypeIdx, field: 1 },
               { op: "local.get", index: 5 },
-              { op: "array.get", typeIdx: vector.objVecArrTypeIdx },
+              { op: "sequence.get", type: vector.objVecArrTypeIdx },
               { op: "call", funcIdx: d.push },
               { op: "local.get", index: 5 },
               { op: "i32.const", value: 1 },
@@ -156,7 +157,7 @@ export function buildFunctionPrototypeInvokerDefinition(
     { op: "local.get", index: 0 },
     { op: "local.get", index: 2 },
     { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "return_call", funcIdx: d.genericCall },
   );
   return {

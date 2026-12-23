@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { InvocationContextSlots } from "../../../wasm/model/module-records.js";
+import { COMPARABLE_OBJECT } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -613,7 +614,7 @@ function entries(
             kind: "void",
             undefinedValue: [
               { op: "global.get", index: owner.tx.physicalIndex(values.globals.undefined) },
-              { op: "extern.convert_any" },
+              { op: "value.from_object" },
             ],
           },
     };
@@ -625,13 +626,15 @@ function entries(
 }
 
 /**
- * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots.
+ * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots. (#8602) `proxies`: the
+ * realm's proxy carrier, if it holds proxies.
  */
 export function fillNativeInvocationResources(
   tx: PhysicalModuleReservations,
   pack: NativeInvocationReservations,
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
+  proxies?: TypeReservation,
 ): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
@@ -683,6 +686,7 @@ export function fillNativeInvocationResources(
       },
     }),
     ...(pack.builtinCaller ? { builtinCaller: builtinCallerArm(tx, pack, pack.builtinCaller) } : {}),
+    ...(proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {}),
   };
   if (owner.borrowedSubstrate.value === undefined) fillNativeInvocationSubstrateResources(tx, owner.substrate);
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));
@@ -690,12 +694,12 @@ export function fillNativeInvocationResources(
   if (pack.builtinAbort) tx.fillFunction(pack.builtinAbort, { locals: [], body: [{ op: "unreachable" }] });
   const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber: values.functions.boxNumber.handle };
   for (const row of pack.callerCallables) tx.fillFunction(row.function, callerCallableDefinition(row.kind, caller));
-  tx.fillGlobal(pack.globals.currentThis, [{ op: "ref.null.extern" }]);
+  tx.fillGlobal(pack.globals.currentThis, [{ op: "value.null" }]);
   tx.fillGlobal(pack.globals.argc, [{ op: "i32.const", value: -1 }]);
-  tx.fillGlobal(pack.globals.extras, [{ op: "ref.null", typeIdx: pack.arguments.carrier.typeIndex }]);
+  tx.fillGlobal(pack.globals.extras, [{ op: "object.null", type: pack.arguments.carrier.typeIndex }]);
   tx.fillFunction(pack.undefinedValue, {
     locals: [],
-    body: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
+    body: [{ op: "global.get", index: state.undefinedGlobal }, { op: "value.from_object" }],
   });
   if (pack.receiver)
     tx.fillFunction(pack.receiver, { locals: [], body: [{ op: "global.get", index: state.currentThis }] });
@@ -740,7 +744,7 @@ export function fillNativeInvocationResources(
   owner.filled = true;
   return {
     globals: [state.currentThis, state.argc, state.extrasArgv],
-    constructRecord: state.construct ? [state.construct.callee, state.construct.target] : [],
+    constructRecord: state.construct ? [state.construct.target, state.construct.callee] : [],
     sourceMethods: {
       undefinedGlobal: state.undefinedGlobal,
       dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),
@@ -775,13 +779,13 @@ function fillNewTarget(
   invocation: ClosureInvocationState,
 ): void {
   // `state` sets `construct` exactly where the pack reserves `newTarget`.
-  tx.fillGlobal(newTarget.constructTarget, [{ op: "ref.null.eq" }]);
+  tx.fillGlobal(newTarget.constructTarget, [{ op: "object.null", type: COMPARABLE_OBJECT }]);
   const state = {
     constructTarget: invocation.construct!.target,
     constructCallee: invocation.construct!.callee,
     undefinedGlobal: invocation.undefinedGlobal,
   };
-  tx.fillGlobal(newTarget.constructCallee, [{ op: "ref.null.eq" }]);
+  tx.fillGlobal(newTarget.constructCallee, [{ op: "object.null", type: COMPARABLE_OBJECT }]);
   if (newTarget.publish) tx.fillFunction(newTarget.publish, { locals: [], body: buildPublishConstructBody(state) });
   if (newTarget.take) tx.fillFunction(newTarget.take, { locals: [], body: buildTakeNewTargetBody(state) });
 }
@@ -800,7 +804,7 @@ function builtinCallerArm(
   };
 }
 function fillBuiltinCaller(tx: PhysicalModuleReservations, caller: BuiltinCallerReservations): void {
-  tx.fillGlobal(caller.global, [{ op: "ref.null.extern" }]);
+  tx.fillGlobal(caller.global, [{ op: "value.null" }]);
   tx.fillFunction(caller.install, buildInstallBuiltinCallerDefinition(tx.physicalIndex(caller.global)));
 }
 

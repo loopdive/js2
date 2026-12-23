@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -17,7 +17,7 @@ export function buildHtmlQuoteEscape({
   nativeStrDataTypeIdx: strDataTypeIdx,
 }: EscapeLayout): {
   readonly locals: LocalDef[];
-  readonly escaped: Instr[];
+  readonly escaped: NeutralInstr[];
 } {
   const i32 = { kind: "i32" } as const;
   const flatStrRef = { kind: "ref", typeIdx: strTypeIdx } as const;
@@ -39,35 +39,35 @@ export function buildHtmlQuoteEscape({
   const QUOT: number[] = [0x26 /* & */, 0x71 /* q */, 0x75 /* u */, 0x6f /* o */, 0x74 /* t */, 0x3b /* ; */];
 
   // load data[off + i] (zero-extended i16 → i32)
-  const loadUnit = (idxLocal: number): Instr[] => [
+  const loadUnit = (idxLocal: number): NeutralInstr[] => [
     { op: "local.get", index: DATA },
     { op: "local.get", index: OFF },
     { op: "local.get", index: idxLocal },
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
+    { op: "sequence.get_unsigned", type: strDataTypeIdx },
   ];
 
   // Pass-2 store of one QUOT unit at outArr[J + k]. J is advanced by 6 after
   // the run.
-  const storeQuotUnit = (k: number): Instr[] => [
+  const storeQuotUnit = (k: number): NeutralInstr[] => [
     { op: "local.get", index: OUTARR },
     { op: "local.get", index: J },
     { op: "i32.const", value: k },
     { op: "i32.add" },
     { op: "i32.const", value: QUOT[k]! },
-    { op: "array.set", typeIdx: strDataTypeIdx },
+    { op: "sequence.set", type: strDataTypeIdx },
   ];
 
-  const escaped: Instr[] = [
+  const escaped: NeutralInstr[] = [
     // data = flat.data (field 2), off = flat.off (field 1), len = flat.len (field 0)
     { op: "local.get", index: FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    { op: "record.get", type: strTypeIdx, field: 2 },
     { op: "local.set", index: DATA },
     { op: "local.get", index: FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: OFF },
     { op: "local.get", index: FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     { op: "local.set", index: LEN },
 
     // --- pass 1: nq = count of '"' units ---
@@ -119,7 +119,7 @@ export function buildHtmlQuoteEscape({
     { op: "i32.add" },
     { op: "local.set", index: OUTLEN },
     { op: "local.get", index: OUTLEN },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
+    { op: "sequence.new_default", type: strDataTypeIdx },
     { op: "local.set", index: OUTARR },
 
     // --- pass 2: fill ---
@@ -166,7 +166,7 @@ export function buildHtmlQuoteEscape({
                 { op: "local.get", index: OUTARR },
                 { op: "local.get", index: J },
                 { op: "local.get", index: CU },
-                { op: "array.set", typeIdx: strDataTypeIdx },
+                { op: "sequence.set", type: strDataTypeIdx },
                 { op: "local.get", index: J },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
@@ -187,7 +187,7 @@ export function buildHtmlQuoteEscape({
     { op: "local.get", index: OUTLEN },
     { op: "i32.const", value: 0 },
     { op: "local.get", index: OUTARR },
-    { op: "struct.new", typeIdx: strTypeIdx },
+    { op: "record.new", type: strTypeIdx },
   ];
 
   return {
@@ -211,15 +211,15 @@ export function buildHtmlQuoteEscape({
 export function buildStringEscapeQuoteDefinition(
   layout: EscapeLayout & Pick<NativeStringLayout, "anyStrTypeIdx">,
   flatten: FuncHandle,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const { locals, escaped } = buildHtmlQuoteEscape(layout);
   return {
     locals,
     body: [
-      ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten)),
+      ...flattenStringParam(layout.anyStrTypeIdx, flatten),
       { op: "local.set", index: 1 },
       ...escaped,
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ],
   };
 }

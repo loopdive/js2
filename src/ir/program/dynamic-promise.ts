@@ -25,10 +25,12 @@ import {
   callbackCall,
   getNamed,
   operand,
+  ownAllocation,
   realmCall,
   requiresNew,
   typeErrorAnswer,
   vectorOf,
+  type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { PROMISE_FINALLY_ALGORITHMS } from "./dynamic-promise-finally.js";
@@ -41,6 +43,7 @@ export function dynamicPromiseConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
+  allocate: Allocation = ownAllocation,
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, "Promise", result);
@@ -48,12 +51,12 @@ export function dynamicPromiseConstruction(
   const notCallable = (r: IrValueId) => typeErrorAnswer(b, instr, "Promise resolver is not a function", r);
   const [executor] = args;
   if (executor === undefined) return notCallable(result);
-  const callable = b.holds(instr, executor, ["function"]);
+  const callable = b.callable(instr, executor);
   const construct: Arm = (r) => {
     const [promise, absent] = [b.fresh(), b.fresh()];
     const resolving = createResolvingFunctions(b, instr, promise);
     return [
-      realmCall("js.object.create-promise", [], promise),
+      ...allocate((made) => [realmCall("js.object.create-promise", [], made)])(promise),
       ...resolving.instrs,
       b.intrinsic(instr, "js.value.undefined", [], absent),
       attempt(
@@ -77,7 +80,7 @@ function resolveFunction(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, 
   const [promise, record, resolution] = args as [IrValueId, IrValueId, IrValueId];
   const [claimed, self, message, text, error, then] = Array.from({ length: 6 }, b.fresh);
   const object = holdsObject(b, instr, resolution);
-  const callable = b.holds(instr, then, ["function"]);
+  const callable = b.callable(instr, then);
   const read = getNamed(b, resolution, "then", then);
   const fulfil = (): IrInstr[] => settlePromise(b, instr, promise, PROMISE_STATE.fulfilled, resolution);
   const adopt: IrInstr[] = [
@@ -129,7 +132,7 @@ function rejectFunction(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
 
 /** `handler` where it is callable, else `undefined` (PerformPromiseThen steps 3-4), into `result`. */
 function handlerOf(b: ObjectStaticBuilders, instr: IrInstr, handler: IrValueId, result: IrValueId): IrInstr[] {
-  const callable = b.holds(instr, handler, ["function"]);
+  const callable = b.callable(instr, handler);
   return [
     ...callable.instrs,
     b.branch(

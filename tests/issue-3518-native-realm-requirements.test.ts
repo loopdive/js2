@@ -69,6 +69,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object%",
       "%Function%",
       // (#7354 O1) the Object statics whose call form the Prepared path lowers
+      "%Object.assign%",
       "%Object.create%",
       "%Object.defineProperties%",
       "%Object.defineProperty%",
@@ -86,6 +87,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.keys%",
       "%Object.preventExtensions%",
       "%Object.seal%",
+      "%Object.setPrototypeOf%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -101,6 +103,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      "%Function.prototype.toString%",
       // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
       "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
@@ -254,6 +257,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.toISOString%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -287,6 +292,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.atan%",
       "%Math.round%",
       "%Math.sign%",
+      "%Math.sin%",
+      "%Math.cos%",
+      "%Math.tan%",
       "%Math.exp%",
       "%Math.log%",
       "%Math.pow%",
@@ -312,6 +320,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Reflect.ownKeys%",
       "%Reflect.preventExtensions%",
       "%Reflect.set%",
+      "%Reflect.setPrototypeOf%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
       // (#8502) its two statics

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
+import { normalizedOwnRead, shareLocalsAndProfile } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -30,9 +30,9 @@ type PropertyReadSlots = ReadSlots | (ReadSlots & { readonly guard: number; read
 const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
-const local = (index: number): Instr => ({ op: "local.get", index });
-const global = (index: number): Instr => ({ op: "global.get", index });
-const constant = (value: number): Instr => ({ op: "i32.const", value });
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const global = (index: number): PlainInstr => ({ op: "global.get", index });
+const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
 
 /** Only the finalized presentation can supply the native contracts and private normalizer. */
 export function registerPropertyReadSlots(types: readonly TypeDef[], slots: PropertyReadSlots): void {
@@ -45,16 +45,13 @@ export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readon
 }
 
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
-export function fusePropertyReads<M extends PhysicalModuleStorage>(
+export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>(
   original: M,
   closed: M,
   training?: PropertyReadTrainingRequest<M>,
   finalize: (mod: M) => M = (mod) => mod,
 ): M {
-  const withoutSites = (mod: M = closed) => {
-    const complete = finalize(mod);
-    return training ? profileOwnDataReads(complete, training) : complete;
-  };
+  const withoutSites = (mod: M = closed) => shareLocalsAndProfile(finalize(mod), training);
   const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return withoutSites();
 
@@ -110,7 +107,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   if (
     guardInput?.op !== "local.get" ||
     guardInput.index !== 0 ||
-    objectTest?.op !== "ref.test" ||
+    objectTest?.op !== "object.is" ||
     guardBody?.length !== 2 ||
     fast?.op !== "block"
   )
@@ -124,8 +121,8 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     base?.op !== "local.get" ||
     base.index !== 0 ||
     stash?.op !== "local.tee" ||
-    test?.op !== "ref.test" ||
-    test.typeIdx !== objectTest.typeIdx ||
+    test?.op !== "object.is" ||
+    test.type !== objectTest.type ||
     invert?.op !== "i32.eqz" ||
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
@@ -133,7 +130,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     return withoutSites();
 
   let fastUsesReceiver = false;
-  walkInstructionDag([fast], (op) => {
+  walkInstructionDag<NeutralInstr>([fast], (op) => {
     if (isLocalAccess(op) && op.index === 2) fastUsesReceiver = true;
   });
   if (fastUsesReceiver) return withoutSites();
@@ -141,10 +138,10 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const helper = closed.functions.length;
   const tableType = entries.length;
   const table = closed.globals.length;
-  const diagnosticSlots: Instr[] = [];
+  const diagnosticSlots: NeutralInstr[] = [];
   const pairs = new Map<number, Map<number, number>>();
   const isCall = directCallMatcher(closed);
-  const isGlobal = (op: Instr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
+  const isGlobal = (op: NeutralInstr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const diagnosticSlot = (undefinedMessage: number, nullMessage: number) => {
     let second = pairs.get(undefinedMessage);
     if (!second) pairs.set(undefinedMessage, (second = new Map()));
@@ -164,11 +161,11 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
       if (isCall(op, slots.guard)) containsGuard = true;
     });
     if (!containsGuard) return fn;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const existing = memo.get(ops);
       if (existing) return existing;
-      const result: Instr[] = [];
+      const result: NeutralInstr[] = [];
       memo.set(ops, result);
       for (let cursor = 0; cursor < ops.length; cursor++) {
         const op = ops[cursor]!;
@@ -222,17 +219,17 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     return { ...fn, body: rewrite(fn.body) };
   });
   const layout =
-    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
+    slots.receiverLayout && objectTest.type === slots.receiverLayout.object ? slots.receiverLayout : undefined;
   if (!diagnosticSlots.length) return direct(layout);
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
-  const shift = (ops: Instr[]): Instr[] =>
+  const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
-  const readMessage = (offset: number): Instr[] => [
+  const readMessage = (offset: number): NeutralInstr[] => [
     global(table),
     local(2),
     ...(offset ? [constant(offset), { op: "i32.add" } as const] : []),
-    { op: "array.get", typeIdx: tableType },
+    { op: "sequence.get", type: tableType },
   ];
   functions.push({
     name: "__get_with_property_read_base",
@@ -276,13 +273,13 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
         name: "propertyReadMessages",
         type: { kind: "ref", typeIdx: tableType },
         mutable: false,
-        init: [...diagnosticSlots, { op: "array.new_fixed", typeIdx: tableType, length: diagnosticSlots.length }],
+        init: [...diagnosticSlots, { op: "sequence.new_fixed", type: tableType, length: diagnosticSlots.length }],
       },
     ],
   } satisfies M;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
   const consumed = slots.numbers
-    ? fusePropertyConsumers(emitted, slots.numbers, getters, objectTest.typeIdx, rewriteChildren)
+    ? fusePropertyConsumers(emitted, slots.numbers, getters, objectTest.type, rewriteChildren)
     : emitted;
   // Fingerprint the actual uninstrumented module. Only the remaining original
   // owners contribute profiling sites, never the appended layout helpers.
@@ -302,13 +299,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     for (const [original, body] of moved.entries) if (owners.delete(original)) owners.add(body);
     for (const [wrapper, body] of moved.inlined) if (owners.has(body)) owners.add(wrapper);
   }
-  return training
-    ? profileOwnDataReads(complete, training, {
-        fast: result.fast,
-        getter,
-        helper,
-        owners: owners!,
-        rewriteChildren,
-      })
-    : complete;
+  return shareLocalsAndProfile(
+    complete,
+    training,
+    owners && { fast: result.fast, getter, helper, owners, rewriteChildren },
+  );
 }

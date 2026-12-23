@@ -41,7 +41,8 @@ an @@toStringTag of its own. The bug therefore went away as soon as the program 
 
 ### Target structure
 
-- One condition in the existing list in `conversionBuilders`: where the realm holds `Symbol`
+- One condition in the existing list in `conversionBuilders` (since the merge of main, the `tagged` list in its
+  `rootToString` helper): where the realm holds `Symbol`
   (`admitted.includes("symbol")`, the same test that `objectTagOf` uses to decide whether to read the tag), `rootToString`
   is `tagAnswer`. There is no second tag reader and no new module.
 - The line sits away from the lines that the open PRs change in that list (the `disposableStack` addition, the

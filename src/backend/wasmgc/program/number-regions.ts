@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { numericProjection, type NumericProjection } from "./number-projection.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
 interface Demand {
   flag?: number;
   payload?: number;
@@ -20,7 +20,7 @@ type Facts = Map<number, Fact>;
  * instructions are primitive tests on one local and a numeric unbox. The
  * fallback must contain no labels targeting an outer block, since it moves
  * under one additional if. Its calls and writes run in their original order. */
-function conversion(ops: Instr[], start: number, local: number, native: NumericProjection) {
+function conversion(ops: NeutralInstr[], start: number, local: number, native: NumericProjection) {
   let k = start,
     count = 0,
     number = false;
@@ -52,12 +52,12 @@ function conversion(ops: Instr[], start: number, local: number, native: NumericP
 
 /** A child shared by distinct parents has no unique dominating input.
  * Compute the writes for each physical body once, including nested branches. */
-function localEffects(body: Instr[], native: NumericProjection) {
-  const writes = new WeakMap<Instr[], Set<number>>();
-  const shared = new WeakSet<Instr[]>();
+function localEffects(body: NeutralInstr[], native: NumericProjection) {
+  const writes = new WeakMap<NeutralInstr[], Set<number>>();
+  const shared = new WeakSet<NeutralInstr[]>();
   const tested = new Set<number>();
   let boxesLiteral = false;
-  function visit(ops: Instr[]): Set<number> {
+  function visit(ops: NeutralInstr[]): Set<number> {
     const prior = writes.get(ops);
     if (prior) {
       shared.add(ops);
@@ -81,7 +81,7 @@ function localEffects(body: Instr[], native: NumericProjection) {
     tested,
     boxesLiteral,
     shared,
-    invalidate(op: Instr, facts: Facts) {
+    invalidate(op: NeutralInstr, facts: Facts) {
       if (op.op === "local.set" || op.op === "local.tee") facts.delete(op.index);
       walkChildren(op, (child) => {
         for (const index of writes.get(child)!) facts.delete(index);
@@ -90,7 +90,11 @@ function localEffects(body: Instr[], native: NumericProjection) {
   };
 }
 
-function specialize(fn: WasmFunction, paramCount: number, native: NumericProjection): WasmFunction {
+function specialize(
+  fn: WasmFunction<NeutralInstr>,
+  paramCount: number,
+  native: NumericProjection,
+): WasmFunction<NeutralInstr> {
   const { tested, boxesLiteral, shared, invalidate } = localEffects(fn.body, native);
   if (!tested.size && !boxesLiteral) return fn;
   const locals = fn.locals.slice();
@@ -100,12 +104,12 @@ function specialize(fn: WasmFunction, paramCount: number, native: NumericProject
     return index;
   }
 
-  const cache = new WeakMap<Instr[], Instr[]>();
-  function rewrite(ops: Instr[], incoming: Facts): Instr[] {
+  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function rewrite(ops: NeutralInstr[], incoming: Facts): NeutralInstr[] {
     const old = cache.get(ops);
     if (old) return old;
     const facts: Facts = shared.has(ops) ? new Map() : new Map(incoming);
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     // Resolve each producer only after all dominated consumers have been
     // visited. An unrelated unbox of a later definition cannot demand a payload.
     const producers = new Map<number, Demand>();
@@ -134,7 +138,7 @@ function specialize(fn: WasmFunction, paramCount: number, native: NumericProject
         op.value >= -0x40000000 &&
         op.value < 0x40000000
       ) {
-        out.push({ op: "i32.const", value: op.value }, { op: "ref.i31" });
+        out.push({ op: "i32.const", value: op.value }, { op: "integer.box" });
         i++;
         continue;
       }
@@ -176,14 +180,14 @@ function specialize(fn: WasmFunction, paramCount: number, native: NumericProject
           continue;
         }
       }
-      // A backedge or exception can reach the child after a partial write.
+      // A backedge can reach the child after a partial write.
       // All child writes are also barriers at the normal join. Calls cannot
       // mutate this activation's locals or the immutable Number payload.
-      if (op.op === "loop" || op.op === "try" || op.op === "try_table") invalidate(op, facts);
+      if (op.op === "loop") invalidate(op, facts);
       out.push(rewriteChildren(op, (child) => rewrite(child, facts)));
       invalidate(op, facts);
     }
-    const result: Instr[] = [];
+    const result: NeutralInstr[] = [];
     for (let i = 0; i < out.length; i++) {
       const demand = producers.get(i);
       if (demand?.payload !== undefined) result.push(native.project(), { op: "local.set", index: demand.payload });
@@ -198,7 +202,7 @@ function specialize(fn: WasmFunction, paramCount: number, native: NumericProject
 }
 
 /** Share only proven Number projections, never the result of JS coercion. */
-export function specializeNumberRegions<M extends PhysicalModuleStorage>(original: M, closed: M): M {
+export function specializeNumberRegions<M extends PhysicalModuleStorage<NeutralInstr>>(original: M, closed: M): M {
   const native = numericProjection(original, closed);
   if (!native) return closed;
   return native.finish(

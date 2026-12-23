@@ -110,7 +110,6 @@ import {
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { sourceEntryCandidate } from "./function-value-projection.js";
 import { isArray } from "./dynamic-array-species.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
@@ -132,8 +131,8 @@ import { arraySlice } from "./dynamic-array-slice.js";
 import { arrayFrom, arrayOf } from "./dynamic-array-from.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin, arrayToLocaleString } from "./dynamic-array-join.js";
+import { jsonStringify } from "./dynamic-json-format.js";
 import { rawJson } from "./dynamic-raw-json.js";
-import { jsonStringify } from "./dynamic-json-stringify.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
@@ -549,7 +548,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
               name: native,
               thisless: true,
               ids: [objectStaticId(native)],
-              test: (b, call) => objectStaticTest(b, call.instr, native, call.callee, call.args),
+              test: (b, call) => objectStaticTest(b, call, native),
             },
           ];
     }),
@@ -590,42 +589,21 @@ export function dynamicPrototypeMethodCall(
     .map((rung) => () => rung.test(b, call));
   // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
   // The lookup and argument effects have already run; a replacement method uses the original call.
-  if (
-    name === "call" &&
-    (args.length > 0 || b.admitted.includes("proxy")) &&
-    b.program.sharedBuiltinCaller &&
-    b.program.objects.functions
-  ) {
-    const thisArg = operand(b, instr, args[0]);
-    const forwarded = args.slice(1);
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args as [IrValueId, ...IrValueId[]];
     tests.push(() =>
-      functionMethodTest(b, instr, "call", callee, (result) => {
-        const ordinary = (r: IrValueId): IrInstr[] => [
-          {
-            ...instr,
-            target: irClosureMethodReference(forwarded.length),
-            args: [thisArg.value, receiver, ...forwarded],
-            prototypeMethod: guardSourceEntries
-              ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
-              : undefined,
-            result: r,
-            resultType: CARRIER,
-          },
-        ];
-        if (!b.kinds.kindsOf(receiver).includes("proxy")) return [...thisArg.instrs, ...ordinary(result)];
-        return [
-          ...thisArg.instrs,
-          ...b.answeringProxies.splitKinds(
-            instr,
-            receiver,
-            (kind) => kind === "proxy",
-            proxyInvoke(b, instr, receiver, forwarded, thisArg.value),
-            () => ordinary,
-            result,
-            CARRIER,
-          ),
-        ];
-      }),
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg, receiver, ...forwarded],
+          prototypeMethod: guardSourceEntries
+            ? sourceEntryCandidate(definitions.get(uncoerced(receiver, definitions)))
+            : undefined,
+          result,
+          resultType: CARRIER,
+        },
+      ]),
     );
   }
   // With no source dispatcher, a held static may still be a callable with an unavailable algorithm.
@@ -638,11 +616,11 @@ export function dynamicPrototypeMethodCall(
     return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
-    const callable = b.fresh();
+    const callable = b.callable(instr, callee);
     return [
-      ...b.anyKind(instr, ["function"], callee, callable),
+      ...callable.instrs,
       b.branch(
-        callable,
+        callable.cond,
         (s) => b.abort(instr, "call of a different builtin through a method value", s),
         (s) => typeErrorAnswer(b, instr, "Value is not callable", s),
         r,

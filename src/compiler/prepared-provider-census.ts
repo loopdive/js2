@@ -53,6 +53,7 @@ import { RUNTIME_PROVIDERS } from "../ir/runtime/manifest.js";
 import { selectNativeLiteralDemand } from "../backend/wasmgc/program/native-string-values.js";
 import type { NativeStringLiteralSelection } from "../runtime/wasmgc/values/string-literal-bodies.js";
 import { irCallableBindingKey } from "../ir/core/callable-bindings.js";
+import { irVectorCallableDeclaration } from "../ir/runtime/vector-callables.js";
 import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
@@ -64,10 +65,11 @@ import type {
 import type { IrBindingId } from "../shared/contracts/ir-identity.js";
 import { completedFunctionSlot } from "./prepared-physical-signature.js";
 import { generatorFrameCensus } from "./prepared-generator-frame-census.js";
+import { vectorCensus } from "./prepared-vector-census.js";
 import { numberToStringIntegerBeforeScratch } from "../runtime/wasmgc/values/number-format-bodies.js";
 
 /**
- * (#7354) The runtime policy a Prepared presentation selects. On wasmgc standalone the number boundary is the
+ * (#7354) The runtime policy a Prepared presentation selects. On standalone the number boundary is the
  * native value runtime (`__box_number` / `__unbox_number`), which the census below authenticates; every other
  * family and target keeps its default (unsupported). Each further native family the presentation admits is
  * chosen here, beside the census that authenticates it: (#7354 D1) the dynamic value also boxes booleans
@@ -78,16 +80,7 @@ export function preparedPresentationPolicy(
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): RuntimeManifestPolicy {
-  // (#8381) Linear memory has the string operations whose runtime bodies are neutral.
-  if (backend === "linear")
-    return {
-      backend,
-      target,
-      stringConst: { storage: "native" },
-      stringEq: { eq: "native" },
-      stringLen: { len: "native" },
-    };
-  return backend === "wasmgc" && target === "standalone"
+  return target === "standalone"
     ? {
         backend,
         target,
@@ -104,14 +97,13 @@ export function preparedPresentationPolicy(
 
 /**
  * (#7354 Str2) The number formatter's physical policy, which the backend requires once the program formats a
- * number (the support batch exists only on wasmgc standalone): the ordinary pipeline's reading, so both pipelines
+ * number (the support batch exists only on standalone): the ordinary pipeline's reading, so both pipelines
  * fill the same `number_toString` body.
  */
 export function preparedNumberFormatOptions(
-  backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): Pick<PreparedIrBackendOptions, "numberFormat"> {
-  return backend === "wasmgc" && target === "standalone"
+  return target === "standalone"
     ? { numberFormat: { integerBeforeScratch: numberToStringIntegerBeforeScratch() } }
     : {};
 }
@@ -531,8 +523,9 @@ export function runtimeCensus(
   const inline = providers.filter(inlineBackendProvider);
   const nonInline = providers.filter((row) => !isLeaf(row) && !inline.includes(row));
   const frames = generatorFrameCensus(emission, nonInline);
-  if (!frames) return undefined;
-  const natives = nonInline.filter((row) => !frames.providers.includes(row));
+  const vectors = vectorCensus(emission, nonInline);
+  if (!frames || !vectors) return undefined;
+  const natives = nonInline.filter((row) => !frames.providers.includes(row) && !vectors.providers.includes(row));
   const leaves = f64LeafRows(program, emission, providers.filter(isLeaf));
   const plan = emittedPhysicalSetupPlan(emission);
   const setup = plan.nativeStrings;
@@ -546,14 +539,19 @@ export function runtimeCensus(
       : undefined;
   if (!leaves || !inline.every((row) => canonicalProvider(RUNTIME_PROVIDERS, row)) || (!native && natives.length))
     return undefined;
-  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? []), ...frames.rows], realm)) return undefined;
-  if (!native) return {};
+  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? []), ...frames.rows, ...vectors.rows], realm))
+    return undefined;
+  // (#8369) A program whose only references are its vectors has no other setup; its batches still need one to join.
+  if (!native)
+    return vectors.types.size > 0 && !program.runtimeSupport?.batches.length
+      ? { native: { types: vectors.types, globals: new Set() } }
+      : {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>
     new Set([...owned, ...(borrowed ?? [])]);
   return {
     native: {
-      types: union(union(native.slots.types, realm?.types), frames.types),
+      types: union(union(union(native.slots.types, realm?.types), frames.types), vectors.types),
       globals: union(native.slots.globals, realm?.globals),
     },
   };
@@ -572,7 +570,7 @@ type CallableContract = Extract<PreparedIrProgram["abi"]["entries"][number]["con
  * (#7354 Str2-c) the formatter scratch on a canonical kernel (`formatterKernelScratch`), whose slot the census joins.
  * (#7354 Fa) On the native lane (`closureUnit`, the contract's source unit) a lifted closure body also takes its own closure as its
  * first parameter (`__self`), whose type the function-value setup owns; a closure anywhere else in a contract still
- * needs a boundary producer.
+ * needs a boundary producer. (#8369) A vector helper's contract is its canonical declaration, and only bodies call it.
  */
 export function callableCarried(
   program: PreparedIrProgram,
@@ -580,6 +578,7 @@ export function callableCarried(
   carried: (type: IrType) => boolean,
   closureUnit?: IrUnitId,
 ): boolean {
+  if (irVectorCallableDeclaration(contract.ref)) return true;
   const self = program.ir.functions.some((fn) => fn.unitId === closureUnit && fn.closureSubtype !== undefined);
   return [...(self ? contract.params.slice(1) : contract.params), ...contract.results].every(
     (type) => carried(type) || formatterKernelScratch(program, contract.ref, type),

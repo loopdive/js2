@@ -10,11 +10,11 @@
  * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
-import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
 import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
 import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
+import { constructBuiltin } from "./dynamic-builtin-construction.js";
 import {
   describedBy,
   hasProperty,
@@ -25,13 +25,21 @@ import {
   withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
+import { ordinarySetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
 import { withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import {
+  argumentCount,
+  callWithList,
+  namedKey,
+  realmCall,
+  realmConstructorOf,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxyConstruct } from "./dynamic-proxy-invocation.js";
 import { proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
@@ -90,24 +98,12 @@ const apply: Algorithm = (b, call, result) => {
   const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.apply.length);
   const [target, thisArgument, list] = padded.values as [IrValueId, IrValueId, IrValueId];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    kind !== "function"
-      ? typeErrorAnswer(b, instr, "Reflect.apply target is not callable", r)
-      : b.program.objects.functions
-        ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))(r)
-        : b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
-  return [
-    ...padded.instrs,
-    ...b.answeringProxies.kindChain(
-      instr,
-      target,
-      result,
-      (kind, r) =>
-        kind === "proxy" ? proxyInvoke(b, instr, target, [], thisArgument, { arrayLike: list })(r) : arm(kind, r),
-      b.kinds.kindsOf(target),
-      CARRIER,
-    ),
-  ];
+  const callable = b.callable(instr, target);
+  const invoke: Arm = b.program.objects.functions
+    ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))
+    : (r) => b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
+  const notCallable: Arm = (r) => typeErrorAnswer(b, instr, "Reflect.apply target is not callable", r);
+  return [...padded.instrs, ...callable.instrs, b.branch(callable.cond, invoke, notCallable, result, CARRIER)];
 };
 
 /**
@@ -142,17 +138,17 @@ function constructOverArrayLike(
   newTarget: IrValueId | undefined,
 ): Arm {
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const otherwise: Arm = (r) =>
+  const builtin = constructBuiltin(b, instr, realmConstructorOf(target, b.definitions));
+  return (r) =>
     b.answeringProxies.splitKinds(
       instr,
       target,
       (kind) => kind === "proxy",
-      (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
-      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+      proxyConstruct(b, instr, target, withList, newTarget),
+      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, builtin, s),
       r,
       CARRIER,
     );
-  return withTypedArrayTarget(b, instr, target, newTarget, withList, otherwise);
 }
 
 /** §28.1.2 Reflect.construct. */
@@ -344,4 +340,22 @@ export const REFLECT_ALGORITHMS: Readonly<Record<NativeReflectMethod, Algorithm>
   ownKeys: onTarget("ownKeys", ownKeys),
   preventExtensions: onTarget("preventExtensions", preventExtensions),
   set: onTarget("set", set),
+  setPrototypeOf: onTarget("setPrototypeOf", (b, { instr }, target, operands, r) => {
+    const proto = operands[0]!;
+    return withPrototype(b, instr, proto, (s) =>
+      boxedBoolean(
+        b,
+        instr,
+        withProxies(
+          b,
+          instr,
+          target,
+          (proxies, proxy) => (t) => proxies.internal(instr, "setPrototypeOf", proxy, [proto], t),
+          (object) => ordinarySetPrototype(b, instr, object, proto),
+          BOOLEAN,
+        ),
+        s,
+      ),
+    )(r);
+  }),
 };

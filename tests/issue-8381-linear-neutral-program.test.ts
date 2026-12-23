@@ -13,11 +13,11 @@ import {
   nativeStringLiteralInstrs,
   reserveNativeStringLiteralResources,
 } from "../src/backend/wasmgc/resources/native-string-literals.js";
-import { createEmptyModule, type WasmModule } from "../src/ir/types.js";
-import { stringRecordRoles } from "../src/runtime/wasmgc/values/string-layouts.js";
+import { createEmptyModule } from "../src/ir/types.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import type { RecordRole } from "../src/wasm/model/record-roles.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
   BACKENDS,
@@ -66,6 +66,10 @@ describe("#8381 one source on both backends", () => {
       [13, 1],
     ],
     ["no string", `let s = 0; for (let i = 0; i < n; i++) s += i * i; return s;`, [4], [14]],
+    ["concatenation", `const s = n > 1 ? "x" : "yz"; return (s + "abc").length;`, [0, 3], [5, 4]],
+    ["charCodeAt", `return "abc".charCodeAt(n);`, [0, 2], [97, 99]],
+    ["an object", `const o = { x: n }; return o.x;`, [4], [4]],
+    ["an array", `const a = [n]; return a[0];`, [4], [4]],
   ])("%s", async (_name, body, inputs, expected) => {
     const pick = body.includes("pick")
       ? `function pick(n: number): string { return n > 1 ? "über" : n > 0 ? "x" : ""; }`
@@ -80,21 +84,10 @@ describe("#8381 one source on both backends", () => {
       ).toEqual(expected);
     }
   });
-
-  it.each([
-    ["concatenation", `const s = n > 1 ? "x" : "y"; return (s + "abc").length;`, /string\.concat/],
-    ["charCodeAt", `return "abc".charCodeAt(n);`, /charCodeAt/],
-    ["an object", `const o = { x: n }; return o.x;`, /js\.number\.unbox/],
-    ["an array", `const a = [n]; return a[0];`, /array literal/],
-  ])("linear refuses %s", async (_name, body, reason) => {
-    const result = await compileFor("linear", `export function f(n: number): number { ${body} }`);
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toMatch(reason);
-  });
 });
 
 /** `ropes(left, right)`: whether "ab" repeated left + 1 times, hung to the left, equals one hung to the right. */
-function buildRopes(tx: PhysicalModuleReservations, module: WasmModule): void {
+function buildRopes(tx: PhysicalModuleReservations): void {
   const literals = reserveNativeStringLiteralResources(tx, {
     key: "strings",
     utf8Storage: false,
@@ -160,7 +153,6 @@ function buildRopes(tx: PhysicalModuleReservations, module: WasmModule): void {
     ] as Instr[],
   });
   tx.fillFunction(literal, { locals: [], body: ab });
-  module.neutral = { recordRoles: stringRecordRoles(layout) };
 }
 
 describe("#8381 the string runtime on both backends", () => {
@@ -454,19 +446,19 @@ describe("#8381 object operations answer and trap alike", () => {
 describe("#8381 string types", () => {
   const reserveStrings = (tx: PhysicalModuleReservations, start = "off") => {
     const field = (name: string, type: ValType) => ({ name, type, mutable: true });
-    const type = (name: string, fields: ReturnType<typeof field>[], superTypeIdx = -1) =>
-      tx.reserveType(name, { kind: "struct", name, superTypeIdx, fields }).typeIndex;
-    const units = (name: string) =>
-      tx.reserveType(name, { kind: "array", name, element: { kind: "i16" }, mutable: true }).typeIndex;
-    const string = type("string", [field("len", I32)]);
-    const data = units("data");
+    const type = (name: string, fields: ReturnType<typeof field>[], superTypeIdx = -1, role?: RecordRole) =>
+      tx.reserveType(name, { kind: "struct", name, superTypeIdx, fields, role }).typeIndex;
+    const units = (name: string, role?: RecordRole) =>
+      tx.reserveType(name, { kind: "array", name, element: { kind: "i16" }, mutable: true, role }).typeIndex;
+    const string = type("string", [field("len", I32)], -1, "string");
+    const data = units("data", "string-data");
     const slice = [field(start, I32), field("data", { kind: "ref", typeIdx: data })];
-    const flat = type("flat", [field("len", I32), ...slice], string);
+    const flat = type("flat", [field("len", I32), ...slice], string, "flat-string");
     return { string, data, flat, plain: units("plain"), type, field };
   };
   type Strings = ReturnType<typeof reserveStrings>;
   const runStrings = (backend: Backend, write: (types: Strings) => NeutralInstr[], start?: string) =>
-    run(backend, (tx, module) => {
+    run(backend, (tx) => {
       const types = reserveStrings(tx, start);
       const { string, flat, data } = types;
       const body = write(types);
@@ -474,13 +466,6 @@ describe("#8381 string types", () => {
       tx.freezeReservations();
       tx.defineExport("export:f", "f", f);
       tx.fillFunction(f, { locals: [{ name: "units", type: nullable(data) }], body });
-      module.neutral = {
-        recordRoles: new Map([
-          [string, "string"],
-          [flat, "flat-string"],
-          [data, "string-data"],
-        ]),
-      };
     }).f!;
   const three = (type: number): NeutralInstr[] => [
     ...[65, 66, 67].map(constant),
@@ -561,7 +546,11 @@ describe("#8381 the neutral ledger", () => {
       ],
       /field/,
     ],
-    ["a type of another kind", [{ op: "sequence.new_fixed", type: 0, length: 0 }], /reader: sequence\.new_fixed/],
+    [
+      "a type of another kind",
+      [{ op: "sequence.new_fixed", type: 0, length: 0 }],
+      /wrong resource kind for sequence\.new_fixed/,
+    ],
   ])("refuses %s", (_name, body, reason) => {
     expect(() => fill(body)).toThrow(reason);
   });
