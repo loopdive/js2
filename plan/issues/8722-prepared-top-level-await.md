@@ -36,7 +36,8 @@ imports and exports nothing reads `await /1/` as two divisions, and `await [1]` 
 - **End.** After the module-init the queued jobs run until none is left. Then a rejected evaluation promise throws its
   reason (`IR_DYN_ASYNC_OUTCOME`): nothing can handle it any more. The jobs are run once, after the last source that
   runs code, not after each module (§9.5).
-- **Homes.** A binding whose initializer awaits has a dynamic home, whatever TypeScript infers.
+- **Homes.** A binding whose initializer awaits has a dynamic home, whatever TypeScript infers. The provenance rule on
+  main says so already (a kind it does not model may be the dynamic value).
 - **Refused by name.** A module that awaits and that another module imports: its importers have to wait for it
   (§16.2.1.6.1.3). That is the next step.
 - **Reuse / removed:** #8333's coroutine, its driver and the job queue as they are; `suspendsAtAwait` replaces the
@@ -61,8 +62,7 @@ Measured 2026-12-23 with the census of the Prepared path, base `aab80e8382` (#81
   getter, a call and a read of an uninitialized binding stay. So do `dyn.to_string` and `dyn.json_stringify`, which
   `effectsOf` calls pure although they run a user's `toString` or `toJSON`.
 - **Simplified in the touched code:** starting a generator body is one function for closures and modules; one test for
-  `await` (`suspendsAtAwait`) replaces two; the module-binding resolver asks once whether a binding owns a dynamic
-  home. 151 control files of generators, async functions, promises and modules give the same binaries before and after.
+  `await` (`suspendsAtAwait`) replaces two. 151 control files of generators, async functions, promises and modules give the same binaries before and after.
 
 ## Limits
 
