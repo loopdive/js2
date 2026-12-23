@@ -11,7 +11,14 @@
 // write to the realm's error, a read of a key only a built-in prototype holds) is the run-time abort.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nativeObjectPrototypeMethod, OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  gapText,
+  refusal,
+  runnerOptions,
+  throwsAsNode,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -182,6 +189,16 @@ describe("#7354 M1 — refusals that stay", () => {
     expect(await refusal(source)).toContain(reason);
   });
 });
+
+// (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); (#8505) a static the catalog does
+// not mark native is a value whose call is the named abort.
+it("ends G45: an Object static that is not native at the run-time abort", async () => {
+  await abortsAtRunTime(
+    "var o = {}; Object.assign(o, {});",
+    runnerOptions(),
+    "call of a different builtin through a method value",
+  );
+}, 180_000);
 
 it(
   "answers G45: in through ordinary property lookup",
