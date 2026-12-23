@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { OBJECT_OPERATION_ALGORITHMS, proxiesOf } from "./dynamic-proxy.js";
-import { proxyConstruct, proxyBase } from "./dynamic-proxy-invocation.js";
+import { constructThroughProxies, proxyBase } from "./dynamic-proxy-invocation.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -266,33 +266,6 @@ const withSense = (
   ];
 };
 
-/** (#8039) `construct` with its callee's proxy arm first, where the callee may hold one. */
-function constructThroughProxies(
-  b: ObjectStaticBuilders,
-  instr: Extract<IrInstr, { kind: "dyn.construct" }>,
-  construct: (instr: Extract<IrInstr, { kind: "dyn.construct" }>) => IrInstr[],
-): IrInstr[] {
-  if (!b.kinds.kindsOf(instr.callee).includes("proxy")) return construct(instr);
-  const withList = (then: (list: IrValueId) => Arm): Arm => {
-    // The trap's array reads its length, so a call without arguments has a vector too.
-    const [list, absent] = [b.fresh(), b.fresh()];
-    return (r) => [
-      b.intrinsic(instr, "js.value.undefined", [], absent),
-      ...vectorOf(b, [...instr.args, absent], list, instr.args.length),
-      ...then(list)(r),
-    ];
-  };
-  return b.answeringProxies.splitKinds(
-    instr,
-    instr.callee,
-    (kind) => kind === "proxy",
-    proxyConstruct(b, instr, instr.callee, withList),
-    () => (r) => construct({ ...instr, result: r }).map(inCarrierForm),
-    instr.result!,
-    CARRIER,
-  );
-}
-
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
  * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
@@ -505,15 +478,15 @@ export function legalizeDynamicValues(
         const ordinary = (r: IrValueId) => dynamicConstruct(functionOperations, { ...instr, result: r }, candidate);
         // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source, (#8142)
         // and so is a held wrapper constructor.
-        return constructThroughProxies(objectStatics, instr, (held) =>
+        const construct: Arm = (r) =>
           constructHeldThroughValue(
             objectStatics,
-            held,
+            { ...instr, result: r },
             holdsFamily(program, "typedArray") && kinds.kindsOf(instr.callee).includes("function")
-              ? (r) => constructTypedArrayThroughValue(objectStatics, { ...instr, result: r }, ordinary)
+              ? (s) => constructTypedArrayThroughValue(objectStatics, { ...instr, result: s }, ordinary)
               : ordinary,
-          ),
-        );
+          );
+        return constructThroughProxies(objectStatics, instr, instr.callee, instr.args, construct)(instr.result!);
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);

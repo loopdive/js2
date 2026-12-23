@@ -14,8 +14,8 @@ import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { namedKey, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { internalMethod } from "./dynamic-proxy.js";
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
@@ -131,4 +131,27 @@ export function proxyConstruct(
     };
   const collected = withList(construct);
   return whereBaseConstructs(proxy, newTarget === proxy ? collected : whereBaseConstructs(newTarget, collected));
+}
+
+/** (#8039) `construct`, Construct(`callee`, `args`) of a callee that is no proxy, with the proxy's arm first. */
+export function constructThroughProxies(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  construct: Arm,
+): Arm {
+  if (!b.kinds.kindsOf(callee).includes("proxy")) return construct;
+  const withList = (then: (list: IrValueId) => Arm): Arm => {
+    // The trap's array reads its length, so a call without arguments has a vector too.
+    const [list, absent] = [b.fresh(), b.fresh()];
+    return (r) => [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...vectorOf(b, [...args, absent], list, args.length),
+      ...then(list)(r),
+    ];
+  };
+  const isProxy = (kind: CarrierKind) => kind === "proxy";
+  const proxied = proxyConstruct(b, instr, callee, withList);
+  return (r) => b.answeringProxies.splitKinds(instr, callee, isProxy, proxied, () => construct, r, CARRIER);
 }

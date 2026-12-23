@@ -43,4 +43,22 @@ promise.constructor = traced("constructor", Promise);
 promise.then(print);
 print(Promise.resolve(promise) === promise);
 `));
+
+  it("constructs a species or a receiver that is a proxy, or refuses one that is no constructor", () =>
+    printsAsNode(`
+function K(executor) { print("construct"); return new Promise(executor); }
+K.resolve = function (value) { return Promise.resolve(value); };
+function withSpecies(value, species) {
+  var constructor = {};
+  constructor[Symbol.species] = species;
+  value.constructor = new Proxy(constructor, {});
+  return value;
+}
+withSpecies(Promise.resolve(1), new Proxy(K, {})).then(print);
+withSpecies(Promise.resolve(2), new Proxy(K, { construct: function (t, args) { print(args.length); return new t(args[0]); } })).then(print);
+try { withSpecies(Promise.resolve(3), new Proxy({}, {})).then(print); } catch (e) { print(e instanceof TypeError); }
+Promise.all.call(new Proxy(K, {}), [4, 5]).then(function (values) { print(values.join()); });
+function Buffer(length) { print(length); return new ArrayBuffer(length); }
+print(withSpecies(new ArrayBuffer(8), new Proxy(Buffer, {})).slice(2).byteLength);
+`));
 });

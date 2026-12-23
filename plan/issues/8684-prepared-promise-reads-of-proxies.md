@@ -47,9 +47,14 @@ thenable (Session M, 2026-12-23).
   algorithms use: the realm's body where the value is known to be no proxy, else the program's one shared function.
 - **What goes away.** The family no longer uses `getNamed`, so it has one way to read a property.
 
-SpeciesConstructor also serves RegExp and ArrayBuffer; they gain the same read.
+- **A proxy that is constructed.** Read this way, `constructor` and `@@species` can answer a proxy, which the capability
+  and ArrayBuffer's `slice` then construct. The proxy arm of `new` (`constructThroughProxies`) moves from
+  `dynamic-value-legalization.ts` to `dynamic-proxy-invocation.ts` and serves all three.
 
-**Not here:** a proxy as the `items` of a `from` or as an iterator, and elements defined on a proxy. Each is its own
+SpeciesConstructor also serves RegExp's `@@split`, which constructs no species; a proxy is the same abort by name there.
+
+**Not here:** a proxy without a `construct` trap around a built-in constructor, `new Proxy(Promise, {})` included: its
+[[Construct]] stays the abort by name of issue 8602. The species of a TypedArray that is a proxy. A proxy as the `items` of a `from` or as an iterator, and elements defined on a proxy. Each is its own
 issue.
 
 ### Acceptance criteria

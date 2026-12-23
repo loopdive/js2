@@ -8,7 +8,7 @@
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
  * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
- * constructor other than %Promise% is.
+ * constructor other than %Promise% is, or (#8684) a proxy's (`constructThroughProxies`).
  */
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -18,12 +18,13 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructOr } from "./dynamic-function-operations.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
-import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { TO_OBJECT, argumentOf, callbackCall, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { wellKnownSymbol } from "./dynamic-symbol.js";
+import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 export const PROMISE_ID = realmConstructorId("Promise")!.id;
@@ -71,12 +72,13 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
   };
   const notConstructor: Arm = (r) =>
     typeErrorAnswer(b, instr, "Promise capability of a value that is not a constructor", r);
+  const construct = constructOr(b.functionOperations, instr, ctor, [executor], notConstructor);
   const capability: Arm = (r) => vectorOf(b, [promise, resolve.value, reject.value], r);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...vectorOf(b, [absent, absent], record),
     ...promiseFunction(b, instr, "executor", [record], executor),
-    ...constructOr(b.functionOperations, instr, ctor, [executor], notConstructor)(promise),
+    ...constructThroughProxies(b, instr, ctor, [executor], construct)(promise),
     ...resolve.instrs,
     ...reject.instrs,
     ...callable(resolve.value, callable(reject.value, capability))(result),
@@ -200,17 +202,13 @@ export function speciesConstructor(
   result: IrValueId,
   defaultId: string = PROMISE_ID,
 ): IrInstr[] {
-  const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
+  const [ctor, key, species, absent] = Array.from({ length: 4 }, b.fresh);
   const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
-  const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
-    const test = b.holds(instr, value, kinds);
-    return (r) => [...test.instrs, b.branch(test.cond, intrinsic, otherwise, r, CARRIER)];
-  };
   const fromSpecies: Arm = (r) => [
     ...wellKnownSymbol(b, "species", key),
-    objectOperation(b, "get", [ctor, key, ctor], species),
-    ...unset(species, ["undefined", "null"], (s) => [carried(species, s)])(r),
+    ...readSymbolProperty(b, instr, ctor, key, ["undefined", "null"], species, absent),
+    b.branch(absent, intrinsic, (s) => [carried(species, s)], r, CARRIER),
   ];
   const object = holdsObject(b, instr, ctor);
   const defined: Arm = (r) => [
@@ -238,5 +236,6 @@ export function speciesConstructor(
       CARRIER,
     ),
   ];
-  return [...read.instrs, read.get, ...unset(ctor, ["undefined"], defined)(result)];
+  const unset = b.holds(instr, ctor, ["undefined"]);
+  return [...read.instrs, read.get, ...unset.instrs, b.branch(unset.cond, intrinsic, defined, result, CARRIER)];
 }

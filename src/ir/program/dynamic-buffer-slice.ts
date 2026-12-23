@@ -7,6 +7,7 @@ import { constructValue } from "./dynamic-function-operations.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
+import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
@@ -21,7 +22,13 @@ export function bufferSlice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
     const allocate = (s: IrValueId) => [realmCall("js.object.create-array-buffer", [range.count], s)];
     const other = (s: IrValueId) => [
       b.intrinsic(instr, "js.number.box", [range.count], boxed),
-      ...constructValue(b.functionOperations, instr, ctor, [boxed])(s),
+      ...constructThroughProxies(
+        b,
+        instr,
+        ctor,
+        [boxed],
+        constructValue(b.functionOperations, instr, ctor, [boxed]),
+      )(s),
     ];
     b.kinds.learn(target, b.functionOperations.objects);
     const copy = (s: IrValueId) => [

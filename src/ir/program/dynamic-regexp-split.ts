@@ -41,6 +41,10 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
     realmCall("js.object.is-regexp", [rx], brand),
     b.branch(brand, run, unsupported("on a non-RegExp"), r, CARRIER),
   ];
+  const custom = unsupported("with a custom species");
+  const otherConstructor = whereConstructor(b.functionOperations, instr, ctor, custom, (s) =>
+    typeErrorAnswer(b, instr, "RegExp species is not a constructor", s),
+  );
   const object: Arm = (r) => [
     ...argumentString(b, instr, str, subject),
     ...speciesConstructor(b, instr, rx, ctor, REGEXP_ID),
@@ -49,9 +53,16 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
     b.branch(
       same,
       intrinsic,
-      whereConstructor(b.functionOperations, instr, ctor, unsupported("with a custom species"), (s) =>
-        typeErrorAnswer(b, instr, "RegExp species is not a constructor", s),
-      ),
+      (s) =>
+        b.answeringProxies.splitKinds(
+          instr,
+          ctor,
+          (k) => k === "proxy",
+          custom,
+          () => otherConstructor,
+          s,
+          CARRIER,
+        ),
       r,
       CARRIER,
     ),
