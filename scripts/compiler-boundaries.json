@@ -20482,6 +20482,14 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/ir/dynamic/bigint-literal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8335",
+      "nextBoundary": "The front end's BigInt literal lowering (#8335): the TypeScript literal node's digits, then one helper call on the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
+    },
+    {
       "path": "src/backend/linear/bump-allocator.ts",
       "state": "clean",
       "layer": "backend-linear"
