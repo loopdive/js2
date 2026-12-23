@@ -20,6 +20,7 @@ import {
   findInStorage,
   ifSameValue,
   testEachKey,
+  unstoredGlobalKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
@@ -470,11 +471,11 @@ export function buildSourceObjectHasDefinition(d: {
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
  * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
- * error keys on any object, else one of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]]
- * step, met before an object that owns `key` (which answers the access exactly, so a property behind a left-out
- * member never stands in for it). Every key of the object counts at `object` itself and, for a read, past it; past it
- * a write counts only those that stop it creating `object`'s own property (each object's first `blocking`), and a
- * delete none. A link the kernel cannot follow aborts.
+ * error keys on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
+ * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
+ * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
+ * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`),
+ * and a delete and `own` none. A link the kernel cannot follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
@@ -484,18 +485,12 @@ export function buildSourceObjectUnheldDefinition(
   const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
   const tests = (keys: readonly (readonly Instr[])[]): Instr[] =>
     testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
-  /** The tests of `keys` where every key counts (`allKeys`: at `object`, or for a read). */
-  const allKeysTests = (keys: readonly (readonly Instr[])[]): Instr[] =>
-    keys.length === 0
-      ? []
-      : [
-          { op: "local.get", index: allKeys },
-          { op: "if", blockType: { kind: "empty" }, then: tests(keys) },
-        ];
-  const isAccess = (access: number): Instr[] => [
+  const testsWhere = (cond: readonly Instr[], keys: readonly (readonly Instr[])[]): Instr[] =>
+    keys.length === 0 ? [] : [...cond, { op: "if", blockType: { kind: "empty" }, then: tests(keys) }];
+  const compareAccess = (op: "i32.eq" | "i32.ne" | "i32.ge_u", access: number): Instr[] => [
     { op: "local.get", index: selector },
     { op: "i32.const", value: access },
-    { op: "i32.eq" },
+    { op },
   ];
   const abort: Instr[] = [{ op: "unreachable" }];
   return {
@@ -505,7 +500,7 @@ export function buildSourceObjectUnheldDefinition(
       { name: "allKeys", type: { kind: "i32" } },
     ],
     body: [
-      ...tests(unheld.anyReceiver),
+      ...testsWhere(compareAccess("i32.ne", UNHELD_ACCESS.own), unheld.anyReceiver),
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
       { op: "i32.const", value: 1 },
@@ -523,10 +518,12 @@ export function buildSourceObjectUnheldDefinition(
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
             ifSameValue(d.sameValue, cursor, object, [
               ...tests(keys.slice(0, blocking)),
-              ...allKeysTests(keys.slice(blocking)),
+              // Every key counts at `object`, or for a read.
+              ...testsWhere([{ op: "local.get", index: allKeys }], keys.slice(blocking)),
             ]),
           ),
-          ...isAccess(UNHELD_ACCESS.delete),
+          // A delete and `own` stop at `object`.
+          ...compareAccess("i32.ge_u", UNHELD_ACCESS.delete),
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
@@ -534,7 +531,7 @@ export function buildSourceObjectUnheldDefinition(
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           { op: "local.get", index: next },
           { op: "local.set", index: cursor },
-          ...isAccess(UNHELD_ACCESS.read),
+          ...compareAccess("i32.eq", UNHELD_ACCESS.read),
           { op: "local.set", index: allKeys },
           { op: "br", depth: 0 },
         ],
@@ -593,16 +590,19 @@ export function buildSourceObjectIntrinsicDefinition(d: {
 /**
  * (#7354 P1) `js.object.has-own(object, key, selector) -> i32`: HasOwnProperty (§7.3.12) of a canonical key on an
  * ordinary or function object, through the kernel's own-property find (a function's own properties are in its bag);
- * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4).
+ * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4). (#8414) A key the
+ * enumerated global object has without storing it is answered before the find, which aborts on it.
  */
-export function buildSourceObjectHasOwnDefinition(d: {
-  readonly entryTypeIdx: TypeHandle;
-  readonly findOwn: FuncHandle;
-}): SourceObjectDefinition {
+export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const entry = 3;
   return {
     locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
     body: [
+      ...unstoredGlobalKey(
+        d,
+        [{ op: "i32.const", value: 1 }, { op: "return" }],
+        [{ op: "local.get", index: 2 }, { op: "i32.eqz" }, { op: "return" }],
+      ),
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.findOwn },

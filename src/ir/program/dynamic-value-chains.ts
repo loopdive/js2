@@ -2,8 +2,7 @@
 /**
  * (#7354 D1, Str2, Str2-c, O2, O2b, M2) The instruction builders of the dynamic-value legalization
  * (`dynamic-value-legalization.ts`): the kinds a value is proven to hold, the per-kind chains over the carrier, the
- * conversions (ToString, ToNumber) and the dynamic `+`. The pass decides which operation to rewrite; these build its
- * replacement.
+ * conversions (ToString, ToNumber). The pass decides which operation to rewrite; these build its replacement.
  */
 import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
@@ -21,12 +20,15 @@ import {
   toPrimitiveVariantOfHelper,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
-import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import { hasBrand, isArrayLiteralCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import { whereSourceClosure } from "./dynamic-function-operations.js";
+import { keyPathReaches, unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -59,7 +61,7 @@ export function boxedBoolean(
   return [...test(value), b.intrinsic(instr, "js.boolean.box", [value], result)];
 }
 
-const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
+export const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 /** The constant i32 `value` into `result`: a selector, or a flag a realm contract takes as one. */
 export const i32Const = (value: number, result: IrValueId): IrInstr => ({
@@ -409,6 +411,7 @@ const SOURCE_TEXT = {
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
+const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
@@ -446,9 +449,19 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
-      sourceText: (r: IrValueId) =>
-        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+      // ToNumber reads any source text as NaN; ToString and `+` need the text itself. (#8631) A built-in's is the
+      // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
+      // realm lacks it, so cannot tell.
+      sourceText: (r: IrValueId) => {
+        if (hint === "number") return boxedNaN(instr, r);
+        const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
+        if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
+        const native: Arm = (s) => {
+          const string = fresh();
+          return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
+        };
+        return whereSourceClosure({ fresh, branch }, value, unknown, native)(r);
+      },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {
@@ -460,8 +473,15 @@ export function conversionBuilders(
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
-            hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-own", [object, key], 0, r),
+            functionMethod:
+              (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm): Arm =>
+              (r) => {
+                const partial = unmodelledKeyPath(builders, instr, callee, key, false);
+                const walk = keyPathReaches(builders, callee, FUNCTION_PROTOTYPE_ID, key);
+                const known: Arm = (s) => [...walk.instrs, branch(walk.precedes, absent, held, s, CARRIER)];
+                const unknown: Arm = (s) => builders.abort(instr, PARTIAL_FUNCTION, s);
+                return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
+              },
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
@@ -480,13 +500,9 @@ export function conversionBuilders(
                   tagAnswer(builders, program, instr, object, ["object"])(r),
               }
             : {}),
-      ...(holdsFamily(program, "function")
-        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
-        : {}),
       ...(holdsFamily(program, "date")
         ? {
-            isDate: (object: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
+            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
           }
         : {}),
     };
@@ -504,7 +520,7 @@ export function conversionBuilders(
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     if (namesUnheldSymbol(program.objects)) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
-    return [sharedConversionCall(instr, toPrimitiveHelper(variant), value, result, CARRIER)];
+    return [sharedConversionCall(instr, toPrimitiveHelper(variant), [value], result, CARRIER)];
   };
   const toStringArm = (
     instr: IrInstr,
@@ -629,7 +645,7 @@ export function conversionBuilders(
           return convert(r);
         // Keep the program-wide abort id and diagnostic owner at the first conversion site.
         if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
-        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, value, r, F64)];
+        return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
     }
@@ -678,98 +694,4 @@ export function conversionBuilders(
     if (variant !== undefined) return toPrimitiveBody(instr, instr.args[0]!, variant, instr.result!);
   };
   return { stringOf, keyTextOf, toNumber, primitivesOf, sharedConversion };
-}
-
-/**
- * (#7354 Str2-c, F2) The dynamic `+` of two once-evaluated operands (`ADD_ROLE`): each operand's ToPrimitive first
- * (`primitiveOf`, left then right), then a string on either side concatenates their ToStrings, otherwise the ToNumbers
- * are summed; either answer is boxed back into the carrier. An operand of a known kind takes only its own arms: a
- * known string makes the whole addition a concatenation without a test, and only a side that may hold a string is
- * tested.
- */
-export function additionBuilder(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
-  const { kinds, intrinsic, fresh, kindTest, branch, disjunction } = builders;
-  /** The tests of the kinds of `operands` whose `+` role is `role`, each answering into its own value. */
-  const roleTests = (instr: IrInstr, operands: readonly IrValueId[], role: (typeof ADD_ROLE)[CarrierKind]) =>
-    operands.flatMap((value) =>
-      kinds
-        .kindsOf(value)
-        .filter((kind) => ADD_ROLE[kind] === role)
-        .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
-    );
-  const { stringOf, primitivesOf } = conversions;
-  const concat = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
-    const [left, right, text] = [fresh(), fresh(), fresh()];
-    return [
-      ...stringOf(instr, operands[0]!, left),
-      ...stringOf(instr, operands[1]!, right),
-      builders.concat(left, right, text),
-      carried(text, r),
-    ];
-  };
-  const numberSum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
-    const [left, right, total] = [fresh(), fresh(), fresh()];
-    return [
-      intrinsic(instr, "js.number.unbox", [operands[0]!], left),
-      intrinsic(instr, "js.number.unbox", [operands[1]!], right),
-      { kind: "binary", op: "f64.add", lhs: left, rhs: right, result: total, resultType: F64 },
-      intrinsic(instr, "js.number.box", [total], r),
-    ];
-  };
-  /** `otherwise`, unless an operand's `+` role is `role`: then `answer`. */
-  const unlessRole = (
-    instr: IrInstr,
-    operands: readonly IrValueId[],
-    role: (typeof ADD_ROLE)[CarrierKind],
-    answer: Arm,
-    otherwise: Arm,
-  ): Arm => {
-    const tests = roleTests(instr, operands, role);
-    if (tests.length === 0) return otherwise;
-    return (r) => {
-      const { instrs, cond } = disjunction(tests);
-      return [...instrs, branch(cond, answer, otherwise, r, CARRIER)];
-    };
-  };
-  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError, (#7732) a BigInt's the run-time abort.
-  const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] =>
-    unlessRole(
-      instr,
-      operands,
-      "type-error",
-      (s) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, s),
-      unlessRole(
-        instr,
-        operands,
-        "abort",
-        (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
-        (s) => numberSum(instr, operands, s),
-      ),
-    )(r);
-  return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
-    const { instrs: prelude, values: operands } = primitivesOf(instr, values);
-    const roles = operands.map((value) => kinds.kindsOf(value).map((kind) => ADD_ROLE[kind]));
-    if (roles.some((role) => role.every((r) => r === "concat"))) {
-      // A concatenation is a known string to the next `+` of a chain (`"a" + v + "b"`). Legalization meets a value's
-      // definition before its uses, so the next site reads this.
-      kinds.learn(result, ["string"]);
-      return [...prelude, ...concat(instr, operands, result)];
-    }
-    // Only a side that may hold a string is tested. (#7354 L0b) Since the Prepared lane boxes a known primitive (a
-    // `null`, a Boolean) into the `+`, neither side may: then the addition is the sum.
-    const tests = roleTests(instr, operands, "concat");
-    if (tests.length === 0) return [...prelude, ...sum(instr, operands, result)];
-    const { instrs, cond } = disjunction(tests);
-    return [
-      ...prelude,
-      ...instrs,
-      branch(
-        cond,
-        (r) => concat(instr, operands, r),
-        (r) => sum(instr, operands, r),
-        result,
-        CARRIER,
-      ),
-    ];
-  };
 }

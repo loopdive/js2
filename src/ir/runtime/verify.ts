@@ -25,6 +25,7 @@ import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import { asVal, irTypeEquals } from "../core/types.js";
+import { isFrameViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
@@ -1593,6 +1594,7 @@ function collectUses(instr: IrBlock["instrs"][number]): readonly IrValueId[] {
       return [instr.vec];
     // Slice 6 part 3 (#1182) — coercion + iterator protocol ops.
     case "coerce.to_externref":
+    case "coerce.from_externref":
       return [instr.value];
     case "iter.new":
       return [instr.iterable];
@@ -2158,6 +2160,7 @@ export const TYPE_RULE_STATUS: Record<IrInstr["kind"], TypeRuleStatus> = {
   "class.super_init": "checked",
   "class.instanceof": "checked",
   "coerce.to_externref": "checked",
+  "coerce.from_externref": "checked",
   "iter.done": "checked",
   "forof.vec": "checked",
   "forof.iter": "checked",
@@ -2228,7 +2231,16 @@ interface RoadmapRuleCtx {
 /** Kinds whose rule is a fixed or self-declared carrier on the instr itself. */
 type RoadmapCarrierInstr = Extract<
   IrInstr,
-  { kind: "const" | "select" | "if" | "class.instanceof" | "iter.done" | "coerce.to_externref" }
+  {
+    kind:
+      | "const"
+      | "select"
+      | "if"
+      | "class.instanceof"
+      | "iter.done"
+      | "coerce.to_externref"
+      | "coerce.from_externref";
+  }
 >;
 
 /** Kinds whose rule compares a value LIST against a declaration on the instr. */
@@ -2265,6 +2277,7 @@ function checkRoadmapRule(instr: IrInstr, blockId: number, ctx: RoadmapRuleCtx):
     case "class.instanceof":
     case "iter.done":
     case "coerce.to_externref":
+    case "coerce.from_externref":
       checkRoadmapCarrierRule(instr, blockId, ctx);
       return true;
     case "object.new":
@@ -2379,6 +2392,15 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       if (got !== null && got !== "i32") {
         roadmapError(ctx, blockId, `${instr.kind} resultType must be i32 (bool), got ${got}`);
       }
+      return;
+    }
+    case "coerce.from_externref": {
+      // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
+      const from = valKindOf(typeOf, instr.value);
+      if (from !== null && from !== "externref")
+        roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
+      if (instr.resultType && !isFrameViewed(instr.resultType))
+        roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
       return;
     }
     default: {

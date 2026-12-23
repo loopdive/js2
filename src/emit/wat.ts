@@ -532,6 +532,8 @@ function formatInstr(instr: Instr, _depth: number): string {
     case "i32.store":
     case "i32.store8":
     case "i32.store16":
+    case "i64.load":
+    case "i64.store":
     case "f32.load":
     case "f32.store":
     case "f64.load":

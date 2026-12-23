@@ -953,6 +953,12 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** Only a direct carrier read preserves a missing key as undefined, unlike a boxed typed load. */
+  isLastDynamicMemberRead(value: IrValueId): boolean {
+    const last = (this.bodyBuffer ?? this.current?.instrs)?.at(-1);
+    return last?.kind === "dyn.member_get" && last.result === value;
+  }
+
   /**
    * Emit the void, strict statement-position write dual of
    * {@link emitDynMemberGet}. Receiver, key, and value must already use the
@@ -1193,6 +1199,16 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
+    return result;
+  }
+
+  /**
+   * (#8348) The value of `type` whose `externref` view is `view`, a parameter of a body whose native frame holds the
+   * view: the frame producer derives the value again in every helper that reads it (`async-linear-prepare.ts`).
+   */
+  emitFrameHeld(view: IrValueId, type: IrType): IrValueId {
+    const result = this.freshValue(type);
+    this.pushInstr({ kind: "coerce.from_externref", value: view, result, resultType: type });
     return result;
   }
 
@@ -1862,10 +1878,10 @@ export class IrFunctionBuilder {
    * for ensuring `value` has a reference IrType — numeric ValTypes
    * (i32/f64) cannot be coerced and produce an invalid Wasm body.
    */
-  emitCoerceToExternref(value: IrValueId): IrValueId {
+  emitCoerceToExternref(value: IrValueId, frameView?: true): IrValueId {
     const resultType: IrType = irVal({ kind: "externref" });
     const result = this.freshValue(resultType);
-    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType });
+    this.pushInstr({ kind: "coerce.to_externref", value, result, resultType, ...(frameView && { frameView }) });
     return result;
   }
 
