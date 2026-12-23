@@ -90,7 +90,7 @@ export interface InvocationContextSlots {
   /** Pure ToBoolean and the interned, non-allocating Boolean constructor. */
   booleanDemand?: { check: FuncHandle; box: FuncHandle };
   globals: readonly [number, number, number];
-  /** The globals of [[Construct]]'s callee and new target, where the program has them. */
+  /** (#8782) [[Construct]]'s target and callee, where the program has them: an adapter clears them, in this order, on a throw. */
   constructRecord: readonly number[];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
