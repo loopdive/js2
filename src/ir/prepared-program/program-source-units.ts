@@ -41,7 +41,7 @@ import {
 } from "../modules/module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
-import { irDynamic, type IrType } from "../core/types.js";
+import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
@@ -164,9 +164,8 @@ function lowerUnitOnce(
     ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
   });
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    const shorthand =
-      ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
-    let symbol = shorthand ? identifierValueSymbol(input.checker, node) : input.checker.getSymbolAtLocation(node);
+    const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    let symbol = identifierValueSymbol(input.checker, node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
@@ -300,10 +299,10 @@ function lowerUnitOnce(
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
-      const operandType = checkerScalar(input.checker, awaitExpression.expression) ?? {
-        kind: "val" as const,
-        val: { kind: "externref" as const },
-      };
+      const operand = awaitExpression.expression;
+      const operandType = dynamicContracts.lowersDynamic(operand)
+        ? irDynamic()
+        : (checkerScalar(input.checker, operand) ?? irVal({ kind: "externref" }));
       return resultType ? { resultType, operandType } : null;
     },
     ...family?.resolver,
@@ -393,7 +392,7 @@ function lowerUnitOnce(
           resolver.preparedNumberCall,
           resolver.preparedBooleanCall,
         ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedParseCall?.(call) !== undefined ||
+          resolver.preparedStringFunctionCall?.(call) !== undefined ||
           (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
   return { lowered, functions };

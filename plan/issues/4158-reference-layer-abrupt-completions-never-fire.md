@@ -177,3 +177,9 @@ Two arms to check:
   it partly refuted the framing — see the confirmed-repro section above. The
   counts still come from the published baselines and have not been
   re-partitioned against the corrected mechanism.
+
+## More programs (measured on main 6609241946, 2026-12-22)
+
+With `let u: any;`, `u.length` gives 0 on the ordinary and the legacy path, and node throws a TypeError. So
+`for (let i = 0; i < u.length; i++)` ends at once instead of throwing. A loop up to an undeclared name does the same where
+node throws a ReferenceError. Prepared throws in both.

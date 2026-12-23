@@ -95,3 +95,11 @@ a read 30, a write 32. A program with private methods only grows by 22 bytes: th
 
 **Limits.** Refused by name: an auto-accessor, a static block, a private name in a computed key, a logical assignment
 to a private name. `o?.#x` is TypeScript's own error.
+
+**Refused now, compiled before:** a class nothing reads that declares both a private field without an initializer and an
+auto-accessor (`class C { #x; accessor y; }`): the field gives it an initializer unit, and the auto-accessor has no
+lowering. No test262 file has both.
+
+**Not good yet:** adding private elements of many evaluations of one class expression to the same object takes quadratic
+time, since each looks through the ones before it (4,000 evaluations: 96 ms). A method with 2,000 references to private
+names makes a function V8 has no code space for, which ends the process.
