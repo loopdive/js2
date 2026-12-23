@@ -659,19 +659,6 @@ function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet
   return handedOn ? names : spelled;
 }
 
-/**
- * (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
- * Indirect Object(value) takes an arbitrary primitive too.
- */
-function reserveToObjectWrappers(
-  realmFamilies: ReadonlySet<RealmFamily>,
-  wrappers: Set<NativeWrapperConstructor>,
-  methodValues: ReadonlySet<string>,
-): void {
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
-    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
-}
-
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,
   wrappers: Set<NativeWrapperConstructor>,
