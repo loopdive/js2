@@ -37,7 +37,8 @@ difference between the two.
 - `src/ir/program/startup.ts`: `startupScripts(startup)`, the rule of the realm planning, next to `bindsRealm` which it
   uses.
 - `src/ir/program/native-realm-requirements.ts` and `src/ir/program/validation.ts` call it; both own filters go.
-- `createdProperties` keeps its stricter rule (the Script must be the only source at all).
+- `createdProperties` keeps its stricter rule: the Script is the only source at all, or the only one that binds the realm.
+  The two other uses of that exception (`ownsOnlyRealm`) are covered by `startupScripts` and go.
 
 ### Acceptance criteria
 
@@ -53,9 +54,14 @@ difference between the two.
 - The four programs compile, run and agree with node. With the old count all four are refused.
 - `language/comments/hashbang/eval.js` compiles with the self-checks on and off to the same binary, and its run returns.
   On main it throws out of `compile()` either way.
+- 52 test files around eval and startup: no failure that main does not have. One test ran into its time limit on the
+  loaded machine and passes alone, twice.
 - 805 programs of `scripts/prepared-byte-identity.mts`: identical to main, self-checks off and on.
 
-## Also found, not changed here
+## Also found
+
+`tests/issue-7363-prepared-eval-refusal.test.ts` ("a switch let") was red on main: the refusal has a more exact text since
+#8137. The expectation follows. The red hashbang test in `tests/issue-7363-lexical-eval.test.ts` is a real fault, #8753.
 
 `language/statements/class/definition/methods-gen-yield-weak-binding.js` throws "invalid created Script global property"
 out of `compile()` with the self-checks on and off. A refusal should be a diagnostic, not an exception.

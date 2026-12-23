@@ -928,7 +928,6 @@ function calculate(
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ].filter((key) => !scriptProperties.includes(key));
   if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  // (#8143) A literal Function body's source is no Script: its declaration-only unit binds nothing of the realm.
   const scripts = startupScripts(program.startup);
   const script = scripts.length === 1 ? scripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the

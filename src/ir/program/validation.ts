@@ -453,7 +453,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          (scripts.length !== 1 && !ownsOnlyRealm)
+          scripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -476,8 +476,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
         plan.invocation.target !== "standalone" ||
         plan.invocation.kind === "called" ||
-        (sources.length !== 1 && !ownsOnlyRealm));
-    if (invalidRealmKeys(created, scriptProperties, program.startup))
+        sources.length !== 1);
+    if (invalidRealmKeys(created, scriptProperties, ownsOnlyRealm ? [plan] : program.startup))
       invalid(`startup source ${source.id} has an invalid created Script property`);
     if (
       invalidRealmKeys(declared, new Set(), scripts) ||

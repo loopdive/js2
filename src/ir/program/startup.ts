@@ -132,7 +132,10 @@ export function bindsRealm(plan: IrModuleInitPlan): boolean {
   );
 }
 
-/** The Scripts the realm starts with: a called eval binds its names at the call, and an empty eval text binds nothing. */
+/**
+ * The Scripts the realm starts with. A called eval binds its names at the call. An empty eval text and a literal
+ * Function body's source, a declaration-only unit (#8143), bind nothing of the realm.
+ */
 export function startupScripts(startup: readonly IrModuleInitPlan[]): readonly IrModuleInitPlan[] {
   return startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
 }
