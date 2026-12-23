@@ -335,15 +335,19 @@ export function symbolStorageIsComplete(
         { op: "ref.test", typeIdx: d.objectTypeIdx },
         { op: "i32.eqz" },
         { op: "i32.or" },
-        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): Instr[] =>
-          absentSymbolId !== undefined
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolIds }): Instr[] =>
+          absentSymbolIds.length > 0
             ? [
                 get(owner),
                 { op: "global.get", index: singleton },
                 { op: "call", funcIdx: d.sameValue },
                 ...symbolId(),
-                n(absentSymbolId),
-                { op: "i32.eq" },
+                n(LAST_WELL_KNOWN_SYMBOL_ID),
+                { op: "i32.le_u" },
+                { op: "i32.and" },
+                n(absentSymbolIds.reduce((mask, id) => mask | (1 << id), 0)),
+                ...symbolId(),
+                { op: "i32.shr_u" },
                 { op: "i32.and" },
                 { op: "i32.or" },
               ]
