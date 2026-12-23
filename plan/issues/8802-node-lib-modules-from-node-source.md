@@ -318,3 +318,10 @@ Checks of js2's own parts against the real ones:
 
 Causes 5 and 2, then 1 (PR 8532), then 6. 2 and 5 have no owner.
 `util` and `assert` then need the bindings `trace_events` and `errors` and cause 8.
+
+### Refactor
+
+The scan of one source (`sourceFacts` and its helpers) moved from `graph.mts` to
+`scripts/node-tests/source-facts.mts`, without a change: `graph.mts` is 63
+lines shorter and holds the graph only. In `measure.mts` the compile takes one
+`TestProgram` in place of the graph's parts.

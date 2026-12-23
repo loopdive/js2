@@ -9,73 +9,10 @@ import { sep } from "node:path";
 
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
-import { ts } from "../../src/ts-api.ts";
 import { commonJsProgram, type RequireTarget } from "../node-lib/commonjs.mts";
 import type { NodeLibrary } from "../node-lib/lib-source.mts";
 import { missingParts } from "../node-lib/program.mts";
-import { isEsModule, unverifiedBy } from "./unverified.mts";
-
-/** Stands for the unknown module of `require(name)`, which counts as not provided. */
-const COMPUTED_SPECIFIER = "(computed specifier)";
-
-interface ModuleReference {
-  readonly specifier: string;
-  /** Inside a function, a branch or a `try`: the program may load without it. */
-  readonly conditional: boolean;
-  /** Named by a `require` call, not by the ES module loader. */
-  readonly required: boolean;
-}
-
-export interface SourceFacts {
-  /** The modules the source names, in source order. */
-  readonly references: readonly ModuleReference[];
-  readonly unverified: ReadonlySet<string>;
-  readonly esModule: boolean;
-}
-
-const SHORT_CIRCUITS = new Set([
-  ts.SyntaxKind.AmpersandAmpersandToken,
-  ts.SyntaxKind.BarBarToken,
-  ts.SyntaxKind.QuestionQuestionToken,
-]);
-
-const isRequire = (node: ts.Node): boolean =>
-  ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require";
-
-function specifierOf(node: ts.Node): string | undefined {
-  if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
-    return ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : undefined;
-  if (!ts.isCallExpression(node)) return undefined;
-  const loads = node.expression.kind === ts.SyntaxKind.ImportKeyword || isRequire(node);
-  const [argument] = node.arguments;
-  if (!loads || !argument) return undefined;
-  return ts.isStringLiteralLike(argument) ? argument.text : COMPUTED_SPECIFIER;
-}
-
-const runsConditionally = (node: ts.Node): boolean =>
-  ts.isFunctionLike(node) ||
-  ts.isIfStatement(node) ||
-  ts.isConditionalExpression(node) ||
-  (ts.isBinaryExpression(node) && SHORT_CIRCUITS.has(node.operatorToken.kind)) ||
-  ts.isTryStatement(node) ||
-  ts.isSwitchStatement(node) ||
-  ts.isIterationStatement(node, false);
-
-export function sourceFacts(fileName: string, text: string): SourceFacts {
-  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  const inModule = isEsModule(source);
-  const references: ModuleReference[] = [];
-  const unverified = new Set<string>();
-  const visit = (node: ts.Node, conditional: boolean): void => {
-    const specifier = specifierOf(node);
-    if (specifier !== undefined) references.push({ specifier, conditional, required: isRequire(node) });
-    const reason = unverifiedBy(node, inModule);
-    if (reason) unverified.add(reason);
-    ts.forEachChild(node, (child) => visit(child, conditional || runsConditionally(node)));
-  };
-  visit(source, false);
-  return { references, unverified, esModule: inModule };
-}
+import { COMPUTED_SPECIFIER, type ModuleReference, sourceFacts } from "./source-facts.mts";
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
 export interface TestProgram {
