@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { callWithList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import {
   whereConstructor,
@@ -12,11 +11,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { internalMethod, unlessRevoked } from "./dynamic-proxy.js";
+import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { internalMethod, proxyGet, unlessRevoked } from "./dynamic-proxy.js";
+
+/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
+export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
+  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
 
 /** The [[ProxyTarget]] of `proxy`. */
 const targetOf =
@@ -96,7 +98,7 @@ function forwardedConstruct(
       const primitive: Arm = (s) => [...liveProxyBase(b, instr, proxy, "construct").instrs, carried(prototype, s)];
       return [
         ...name.instrs,
-        objectOperation(b, "get", [proxy, name.key, proxy], prototype),
+        ...proxyGet(b, instr, proxy, name.key, proxy)(prototype),
         ...b.answeringProxies.splitKinds(
           instr,
           prototype,
@@ -115,6 +117,14 @@ function forwardedConstruct(
   );
 }
 
+/** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
+export const whereBaseConstructs =
+  (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
+  (r) => {
+    const { base, instrs } = proxyBase(b, instr, value);
+    return [...instrs, ...whereConstructor(b.functionOperations, instr, base, then, otherwise)(r)];
+  };
+
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
@@ -126,7 +136,6 @@ export function proxyConstruct(
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
 ): Arm {
-  const f = b.functionOperations;
   const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
@@ -148,13 +157,8 @@ export function proxyConstruct(
       forward: (target) => forwardedConstruct(b, instr, target, vector, newTarget),
     });
   };
-  /** `then` where the innermost target of `value` is a constructor. */
-  const whereBaseConstructs =
-    (value: IrValueId, then: Arm): Arm =>
-    (r) => {
-      const { base, instrs } = proxyBase(b, instr, value);
-      return [...instrs, ...whereConstructor(f, instr, base, then, notConstructor)(r)];
-    };
   const collected = withList(construct);
-  return whereBaseConstructs(proxy, newTarget === proxy ? collected : whereBaseConstructs(newTarget, collected));
+  const whereBoth =
+    newTarget === proxy ? collected : whereBaseConstructs(b, instr, newTarget, collected, notConstructor);
+  return whereBaseConstructs(b, instr, proxy, whereBoth, notConstructor);
 }

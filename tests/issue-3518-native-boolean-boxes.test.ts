@@ -65,7 +65,7 @@ function execute(mode: "interned" | "allocating") {
   }))
     s.tx.defineExport("export:" + name, name, token);
   expect(complete(s)).toBe(s.pack);
-  expect(s.tx.seal().completedFunctions).toBe(6);
+  expect(s.tx.seal().completedFunctions).toBe(7);
   const wasm = new WebAssembly.Module(emitBinary(s.module) as BufferSource);
   expect(WebAssembly.Module.imports(wasm)).toEqual([]);
   const exports = new WebAssembly.Instance(wasm).exports as unknown as {

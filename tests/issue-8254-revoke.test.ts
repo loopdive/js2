@@ -76,6 +76,9 @@ it("throws from the operations on a revoked proxy, and makes each revoker a plai
     note("concatReads", function () { var n = 0; var i = Proxy.revocable([1], {}); var o = new Proxy(i.proxy, { get get() { n++; return undefined; } }); i.revoke(); try { [].concat(o); } catch (e) { return n + e.name; } });
     note("concatThrows", function () { var i = Proxy.revocable([1], {}); var o = new Proxy(i.proxy, { get: function () { throw new RangeError(); } }); i.revoke(); return [].concat(o); });
     note("concatReceiver", function () { return [].concat.call(new Proxy([1, 2], {}), [3], 4).join(); });
+    note("bound", function () { var r = Proxy.revocable(function () { return 5; }, {}); var f = r.proxy.bind(null); r.revoke(); return f(); });
+    note("ownKeys", function () { return Reflect.ownKeys(revoked({})).length; });
+    note("tag", function () { return Object.prototype.toString.call(revoked([])); });
     note("argument", function () { var r = Proxy.revocable(function (a) { return a; }, {}); return r.proxy((r.revoke(), 3)); });
     var out = log.join("\\n");
   `,
@@ -83,3 +86,19 @@ it("throws from the operations on a revoked proxy, and makes each revoker a plai
     runnerOptions(),
   );
 }, 300000);
+
+it("throws for a revoked proxy as a class heritage, of a constructor and of a function that is none", async () => {
+  await agreesWithNode(
+    `
+    var log = [];
+    for (var target of [function () {}, () => 1]) {
+      var pair = Proxy.revocable(target, {});
+      pair.revoke();
+      try { class C extends pair.proxy {} log.push(typeof C); } catch (e) { log.push(e.name); }
+    }
+    var out = log.join();
+  `,
+    true,
+    runnerOptions(),
+  );
+}, 180000);

@@ -3,7 +3,13 @@
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
+import {
+  bindsRealm,
+  moduleInitPlanFields,
+  startupScripts,
+  type IrModuleInitPlan,
+  type IrModuleInitBindingIntent,
+} from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -236,9 +242,8 @@ function assertIntrinsicProviders(projection: PreparedIrProgramRuntimeProjection
 
 const checkedPrograms = settledChecks<PreparedIrProgram>();
 
-/** Backend acceptance and emission both authenticate the same program. Only reuse a successful
- * default check on an immutable typed transaction. Issuance alone does not imply validation:
- * the compiler can skip its optional stage checks. Decoded data and audits always run in full. */
+/** Only reuse a successful default check on an immutable typed transaction. Issuance alone does not imply
+ * validation: a compile runs this only as a self-check (#7380). Decoded data and audits always run in full. */
 export function assertPreparedIrProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
   if (
     options !== undefined ||
@@ -416,7 +421,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
+  const scripts = startupScripts(program.startup);
   const realmPlans = program.startup.filter(bindsRealm);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
@@ -447,7 +452,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          (startupScripts.length !== 1 && !ownsOnlyRealm)
+          scripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -470,15 +475,15 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
         plan.invocation.target !== "standalone" ||
         plan.invocation.kind === "called" ||
-        (sources.length !== 1 && !ownsOnlyRealm));
-    if (invalidRealmKeys(created, scriptProperties, program.startup))
+        sources.length !== 1);
+    if (invalidRealmKeys(created, scriptProperties, ownsOnlyRealm ? [plan] : program.startup))
       invalid(`startup source ${source.id} has an invalid created Script property`);
     if (
-      invalidRealmKeys(declared, new Set(), startupScripts) ||
+      invalidRealmKeys(declared, new Set(), scripts) ||
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
-    if (plan.readsUndeclaredKeys !== undefined && (plan.readsUndeclaredKeys !== true || declared === undefined))
+    if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
       invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");

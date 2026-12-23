@@ -18,6 +18,7 @@
  * write to the name anywhere in the file.
  */
 
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import type { IrBackendTargetCapability } from "../backend/legality.js";
 import type { OwnPropertyTest } from "../nodes.js";
@@ -209,19 +210,9 @@ function isAssignmentOperator(op: ts.SyntaxKind): boolean {
 function withdrawRewrittenAliases(sourceFile: ts.SourceFile, candidates: Map<string, ObjectAlias>): void {
   const visit = (node: ts.Node): void => {
     if (candidates.size === 0) return;
-    if (
-      ts.isBinaryExpression(node) &&
-      ts.isIdentifier(node.left) &&
-      candidates.has(node.left.text) &&
-      isAssignmentOperator(node.operatorToken.kind)
-    ) {
-      candidates.delete(node.left.text);
-    } else if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      ts.isIdentifier(node.operand) &&
-      candidates.has(node.operand.text)
-    ) {
-      candidates.delete(node.operand.text);
+    const written = directlyWrittenIdentifier(node);
+    if (written) {
+      candidates.delete(written.text);
     } else if (
       node.parent !== undefined &&
       node.parent !== sourceFile &&

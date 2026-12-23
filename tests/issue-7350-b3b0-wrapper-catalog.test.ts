@@ -94,7 +94,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       expect(
         members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
       ).toEqual([
-        ...(name === "String" ? ["%String.fromCharCode%"] : []),
+        ...(name === "String" ? ["%String.fromCharCode%", "%String.fromCodePoint%"] : []),
         ...(name === "String"
           ? [
               "%String.prototype.charAt%",
@@ -117,13 +117,31 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
               "%String.prototype.toLowerCase%",
             ]
           : []),
-        // (#7007) the decimal formats
-        ...(name === "Number" ? ["%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"] : []),
+        ...(name === "Number"
+          ? ["%Number.isFinite%", "%Number.isInteger%", "%Number.isNaN%", "%Number.isSafeInteger%"]
+          : []),
+        // (#7007, #8588) the decimal formats
+        ...(name === "Number"
+          ? ["%Number.prototype.toExponential%", "%Number.prototype.toFixed%", "%Number.prototype.toPrecision%"]
+          : []),
         `%${name}.prototype.toString%`,
-        ...(name === "String" ? ["%String.prototype.toUpperCase%", "%String.prototype.trim%"] : []),
+        // (#8697) trimEnd and trimStart
+        ...(name === "String"
+          ? ["toUpperCase", "trim", "trimEnd", "trimStart"].map((method) => `%String.prototype.${method}%`)
+          : []),
         `%${name}.prototype.valueOf%`,
-        // Annex B's members follow the standard ones.
-        ...(name === "String" ? ["%String.prototype.substr%", "%String.prototype[@@iterator]%"] : []),
+        // Annex B's members follow the standard ones: substr, (#8588) the HTML methods, trimLeft and trimRight.
+        ...(name === "String"
+          ? [
+              "%String.prototype.substr%",
+              ..."anchor big blink bold fixed fontcolor fontsize italics link small strike sub sup"
+                .split(" ")
+                .map((method) => `%String.prototype.${method}%`),
+              "%String.prototype.trimStart%",
+              "%String.prototype.trimEnd%",
+              "%String.prototype[@@iterator]%",
+            ]
+          : []),
       ]);
       expect(modelledRow(prototype)).toBe(prototype);
       expect(modelledRow(ctor).properties.map(({ key }) => key.value)).toEqual(ctor.identityOnly);
@@ -163,9 +181,13 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "EPSILON",
       "MAX_SAFE_INTEGER",
       "MIN_SAFE_INTEGER",
+      "isFinite",
+      "isInteger",
+      "isNaN",
+      "isSafeInteger",
       "prototype",
     ]);
-    expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);
+    expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "fromCodePoint", "prototype"]);
     expect(row("%Boolean%").identityOnly).toEqual(["length", "name", "prototype"]);
   });
 

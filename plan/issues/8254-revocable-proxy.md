@@ -68,6 +68,9 @@ proxy revoked while its `prototype` is read. Left open, each an abort: `Reflect.
 `splice` and `JSON.stringify` of a proxy. Older than this change: a proxy that a `JSON.parse` reviver puts into the holder
 is not walked, and a proxy is no newTarget of an ordinary constructor (#8645).
 
+On top of #8602's second head (4d90e220) also: `Object.prototype.toString` of a revoked proxy throws through the same
+`liveProxyBase`, and so does a class whose heritage is one, where a live proxy of a constructor stays an abort.
+
 ## Scope
 
 This covers the proxy operations implemented by the Prepared trap walk.

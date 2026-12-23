@@ -9,8 +9,7 @@
  * OrdinaryObjectCreate(%Object.prototype%), the allocation an empty object literal uses; an object or a function is
  * itself; a string, number or Boolean is ToObject's wrapper of it (`js.object.create-wrapper`, whose prototype the
  * realm then holds). The argument is already evaluated (the front end, left to right), so an extra one has run and is
- * ignored. Any other callee holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is
- * the run-time abort.
+ * ignored. A call through a value is the same construction (`dynamic-held-constructors.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { WRAPPER_OF_PRIMITIVE, isFamilyPrimitive, realmConstructorId } from "./builtin-prototype-keys.js";
@@ -22,7 +21,14 @@ import {
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
-import { IS_OBJECT, OBJECT_TAG, article, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  OBJECT_TAG,
+  article,
+  canMakeWrapper,
+  type CarrierKind,
+  type ProgramObjects,
+} from "./dynamic-value-kinds.js";
 
 /**
  * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a string, number or Boolean its
@@ -42,6 +48,21 @@ export function toObjectOf(
         wrapper,
         instrs: b.selectorCall("js.object.create-wrapper", [value], realmConstructorId(wrapper)!.selector, result),
       };
+}
+
+/**
+ * (#8399) {@link toObjectOf} where the program may hold the object ({@link canMakeWrapper}); `undefined` where it holds
+ * no such wrapper, or ToObject has none here: the caller's run-time abort.
+ */
+export function heldObjectOf(
+  b: Pick<RealmConstructionBuilders, "selectorCall">,
+  objects: ProgramObjects,
+  value: IrValueId,
+  kind: CarrierKind,
+  result: IrValueId,
+): IrInstr[] | undefined {
+  const object = toObjectOf(b, value, kind, result);
+  return object && canMakeWrapper(objects, object.wrapper) ? object.instrs : undefined;
 }
 
 /** `Object(…args)` or `new Object(…args)`, into the instruction's result. */

@@ -100,7 +100,8 @@ export function leadingEnvironment(
 
 /**
  * A closure's entry: OrdinaryCallBindThis where it reads its own `this` (`thisStrict`), and (#7844) on the Prepared
- * lane, for an observer, the take of [[Construct]]'s record of its own function object (a closure has its `__self`).
+ * lane, for an observer, the take of [[Construct]]'s record of its own function object (a closure has its `__self`);
+ * (#8329) a class constructor's closure is not its class's function object, and receives the take as its unit would.
  * `at` places the entry's code (its source-map site); a closure that binds neither emits none.
  */
 export function enterClosure(
@@ -112,7 +113,8 @@ export function enterClosure(
   builder: IrFunctionBuilder,
   at: (emit: () => void) => void,
 ): void {
-  const takes = onPreparedDynamicLane(resolver) && isNewTargetObserver(fn);
+  const lane = onPreparedDynamicLane(resolver);
+  const takes = lane && isNewTargetObserver(fn) && !newTargetParameter(fn, lane);
   if (thisStrict === undefined && !takes) return;
   at(() => {
     if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
