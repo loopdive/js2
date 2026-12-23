@@ -28,7 +28,9 @@ import {
   isNumericReaderOperator,
 } from "../analysis/operand-admissibility.js";
 import { type EmptyArrayElementInference, inferEmptyArrayElementTypes } from "../arrays/array-element-inference.js";
+import { isSyncGeneratorFunction } from "../async/generator-selection.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
+import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
@@ -91,9 +93,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const node = skipOuterExpressions(expression);
     if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node)) return undefined;
     const fn = enclosingFunction(node) as VectorFunction | undefined;
-    const group = fn?.body && inferenceOf(fn).resultForExpression(node);
+    // A generator's frame, which keeps its locals over a `yield`, has no slot for a vector.
+    if (!fn?.body || isSyncGeneratorFunction(fn)) return undefined;
+    const group = inferenceOf(fn).resultForExpression(node);
     if (group?.kind !== "resolved" || group.elementKind !== "number") return undefined;
-    owners.set(group, fn!);
+    owners.set(group, fn);
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
@@ -172,6 +176,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.length === 0 && initializesName(use);
     const member = use.parent;
+    // `a?.[0]`, and `a.push?.(1)`: from-ast lowers a chain over dynamic values.
+    if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;
     if (ts.isElementAccessExpression(member) && member.expression === use) return isProvenElement(member);
     if (!ts.isPropertyAccessExpression(member) || member.expression !== use) return initializesName(use);
     if (member.name.text === "length") return !isStoreTarget(member) && !ts.isDeleteExpression(member.parent);
@@ -192,7 +198,8 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return ts.isVariableDeclaration(user) && isInitializedLocal(user) && otherWrites(user.name)?.length === 0;
   };
   const isProvenElement = (element: ts.ElementAccessExpression): boolean => {
-    if (!isNumber(element.argumentExpression)) return false;
+    // `[a[0] = 5] = v`: the `=` gives the target a default, and the pattern stores what it reads.
+    if (isAssignedByPatternOrForOfHead(element) || !isNumber(element.argumentExpression)) return false;
     const user = element.parent;
     if (ts.isBinaryExpression(user) && user.left === element && isAssignmentOperatorKind(user.operatorToken.kind))
       return (
