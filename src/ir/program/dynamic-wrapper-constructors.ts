@@ -20,7 +20,7 @@ import { carried } from "./dynamic-value-chains.js";
 import { symbolDescriptiveString } from "./dynamic-symbol.js";
 
 type WrapperBuilders = RealmConstructionBuilders & {
-  readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  readonly numberOfNumeric: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 
 /** `X(v)` or `new X(v)` of the wrapper constructor `ctor`, into the instruction's result. */
@@ -87,7 +87,10 @@ function conversion(
         undefined,
       );
     case "number":
-      return into(value === undefined ? [constant(rule.absent)] : b.toNumber(instr, value, converted), "js.number.box");
+      return into(
+        value === undefined ? [constant(rule.absent)] : b.numberOfNumeric(instr, value, converted),
+        "js.number.box",
+      );
     case "boolean":
       return into(
         value === undefined ? [constant(rule.absent)] : [b.intrinsic(instr, "js.value.to_boolean", [value], converted)],

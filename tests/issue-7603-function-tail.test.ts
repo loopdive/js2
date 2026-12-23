@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { expect, it } from "vitest";
-import { abortBodies, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { it } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it.each([
   ["a trailing var runs its initializer", "var n=0; function g(){var x=(n=2);} g(); var out=String(n);"],
@@ -17,11 +17,10 @@ it.each([
     "a throwing initializer skips later declarators",
     "var n=0; function g(){var x=fail(), y=bump();} function fail(){throw 7;} function bump(){n=2;return 1;} var out='miss'; try{g();}catch(e){out=String(e)+String(n);}",
   ],
+  [
+    "a trailing resource declaration disposes its value on the way out",
+    "var log=''; function g(){log+='a'; using x={[Symbol.dispose](){log+='d';}};} g(); var out=log;",
+  ],
 ])("%s", async (_, source) => {
   await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
-});
-
-it("keeps resource declarations outside the ordinary var tail", async () => {
-  const bodies = await abortBodies("function g(){using x=1;} g();", runnerOptions());
-  expect(bodies).toEqual(["g: ir/from-ast: unsupported tail statement FirstStatement in g"]);
 });

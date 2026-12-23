@@ -7,6 +7,7 @@ import { ts } from "../../ts-api.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
+import { programModuleOf } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers, localExportTargets } from "../modules/module-init-plan.js";
 import { nodeLocation } from "../planning-identity.js";
 import { failureAt, locatedFailure, ownerAt } from "../program/owner.js";
@@ -45,6 +46,7 @@ export function preparedSelectRefusal(
   };
   for (const unit of inventory.terminalUnits)
     if (unit.directFailure) return locatedFailure({ inventory, derivedUnits: [] }, unit.id, unit.directFailure);
+  const moduleOf = programModuleOf(program.checker, [...identity.sourceFileBySourceId.values()]);
   for (const [sourceId, file] of identity.sourceFileBySourceId) {
     if (program.asked?.has(file) === false) continue;
     // (#7499) GlobalDeclarationInstantiation precedes every evaluation of the Script, so this refusal comes first among
@@ -72,7 +74,9 @@ export function preparedSelectRefusal(
         if (!refusal) continue;
         return classFailure(statement, refusal);
       }
-      const unresolved = localExportSpecifiers(statement)?.find(({ localName }) => !targets.has(localName));
+      const unresolved = localExportSpecifiers(statement)?.find(({ localName, indirect }) =>
+        indirect ? moduleOf(indirect.moduleSpecifier) === undefined : !targets.has(localName),
+      );
       if (unresolved)
         return failureAt(
           ownerAt(inventory, null, nodeLocation(sourceId, unresolved.element)),

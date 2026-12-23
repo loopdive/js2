@@ -3,10 +3,10 @@ import type { LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { WIDE_FIELD_MAG, WIDE_FIELD_SIGN } from "./bigint-carrier-layouts.js";
 
-/** Read the carrier's low signed 64 bits. This truncating view is not ToBigInt or value equality. */
-export function buildReadBigIntCarrierBody(type: TypeHandle): NeutralInstr[] {
+/** Read the low signed 64 bits of the carrier in `local`. This truncating view is not ToBigInt or value equality. */
+export function buildReadBigIntCarrierBody(type: TypeHandle, local = 0): NeutralInstr[] {
   return [
-    { op: "local.get", index: 0 },
+    { op: "local.get", index: local },
     { op: "value.to_object" },
     { op: "object.as", type: type },
     { op: "record.get", type: type, field: 0 },

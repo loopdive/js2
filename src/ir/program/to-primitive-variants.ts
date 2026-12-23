@@ -14,10 +14,14 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import {
+  IR_DYN_ADD_FN,
+  NUMERIC_OPERATORS,
+  UNARY_NUMERIC_OPERATORS,
+} from "../../shared/contracts/dynamic-operator-helpers.js";
 import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { F64 } from "./dynamic-value-types.js";
+import { BOOLEAN, F64 } from "./dynamic-value-types.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
@@ -73,6 +77,8 @@ export const NUMBER_FALLBACK_HELPER = "__ir_to_number_slow";
 export const ARRAY_TO_STRING_HELPER = "__ir_array_to_string";
 /** Locale conversion can re-enter itself through a nested array. */
 export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
+/** (#8424) RegExp.prototype.toString of an object, which every variant reaches in a program with a RegExp. */
+export const REGEXP_TO_STRING_HELPER = "__ir_regexp_to_string";
 /**
  * (#8363) §25.5.2.2 SerializeJSONProperty of a value under its key, with the serializer's stack of open containers
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
@@ -80,8 +86,12 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 /** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
 export const JSON_FORMAT_HELPER = "__ir_json_format";
-/** (#8474) The dynamic `+`'s shared algorithm, which a site calls where an operand is no Number. */
-export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
+/** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls where an operand is no Number. */
+export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
+export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
+
+/** (#8835) `==`'s shared algorithm, which a site that may convert an object calls where an operand is no Number. */
+export const SHARED_LOOSE_EQUALITY_HELPER = "__ir_dyn_loose_eq_shared";
 
 /** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
 export const CONSTRUCT_HELPER = "__ir_construct:";
@@ -110,10 +120,19 @@ export interface SharedFunction {
 
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
+const OPERANDS: readonly string[] = ["left", "right"];
+/** (#8378) The rows of the numeric operators of one arity. */
+const operatorRows = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
+  Object.values(operators).map(({ helper }: { readonly helper: string }) => [
+    sharedOperatorHelper(helper),
+    { name: helper.replace("__ir_dyn_", "__numeric_"), parameters },
+  ]);
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
+  [SHARED_LOOSE_EQUALITY_HELPER, { name: "__loose_equals", parameters: ["left", "right"], result: BOOLEAN }],
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
+  [REGEXP_TO_STRING_HELPER, { name: "__regexp_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
   [
     JSON_FORMAT_HELPER,
@@ -123,11 +142,13 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
   [BIND_THIS_HELPER, { name: "__bind_this", parameters: VALUE }],
-  [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
+  [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: OPERANDS }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),
     { name: toPrimitiveName(variant), parameters: VALUE },
   ]),
+  ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
+  ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
   ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 
