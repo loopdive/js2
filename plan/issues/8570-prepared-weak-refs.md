@@ -12,7 +12,7 @@ task_type: feature
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7933, 8331]
+related: [7933, 8331, 8634]
 assignee: "ttraenkler/ir-weak-refs"
 # 2026-12-22: the catalog holds every realm row; the holders' table is in src/shared/contracts/weak-holders.ts and
 # their rows go through the shared familyRows, so what grows here is one row function and its three registrations.
@@ -44,10 +44,11 @@ that branch and does the first row.
 
 ### Target structure
 
-- `src/shared/contracts/weak-holders.ts`: the two constructors with their methods, their brands, and the order in which
+- `src/shared/contracts/weak-holders.ts`: the two constructors with their methods, and the order in which
   `js.object.create-collection` selects what the collection carrier holds.
 - `src/ir/program/dynamic-weak-holders.ts`: the constructors and the three methods, the shape of
   `dynamic-collections.ts`.
+- `src/shared/contracts/realm-brands.ts` (#8634): their brands, the numbers 13 and 14.
 - Reused: the collection carrier and its contracts (no new contract, type or body), `canBeHeldWeakly` as the one
   §9.14 test of all four classes, the entry lookup and the removal of `delete`, `familyRows` for the catalog.
 - The realm family `weakHolder` gates everything else (member rungs, tags, catalog keys), so a program without either

@@ -21,11 +21,11 @@ import {
   type CollectionOperands,
 } from "../../../runtime/wasmgc/values/realm-collection-bodies.js";
 import {
-  COLLECTION_BRAND,
   SIZED_COLLECTIONS,
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../../shared/contracts/keyed-collections.js";
+import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { COLLECTION_CARRIED } from "../../../shared/contracts/weak-holders.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
@@ -75,7 +75,7 @@ export function reserveNativeRealmCollections(
           token,
           buildCollectionSize(
             { collectionTypeIdx, firstSlot: kernel.firstSlot },
-            COLLECTION_BRAND[name],
+            REALM_BRAND[name],
             kernel.boxNumber,
             builtinFailure(kernel),
           ),
@@ -120,14 +120,14 @@ export const COLLECTION_STORAGE_ROWS = {
       const d = storageOperands(dependencies, tx);
       const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
       return buildCollectionCreate(
-        COLLECTION_CARRIED.flatMap(({ name, brand }, selector) => {
+        COLLECTION_CARRIED.flatMap((name, selector) => {
           const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
           if (!prototype) return [];
           const held: Instr[] = [
             { op: "call", funcIdx: initializer },
             { op: "global.get", index: prototype.global },
           ];
-          return [{ selector, create: createRealmCollection(d, held, brand) }];
+          return [{ selector, create: createRealmCollection(d, held, REALM_BRAND[name]) }];
         }),
       );
     },

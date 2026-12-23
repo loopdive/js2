@@ -447,17 +447,17 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      "%get SharedArrayBuffer[@@species]%",
+      "%SharedArrayBuffer%",
+      "%get SharedArrayBuffer.prototype.byteLength%",
+      "%SharedArrayBuffer.prototype.slice%",
       // (#8570) the weak holders
       "%WeakRef%",
       "%WeakRef.prototype.deref%",
       "%FinalizationRegistry%",
       "%FinalizationRegistry.prototype.register%",
       "%FinalizationRegistry.prototype.unregister%",
-      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
-      "%get SharedArrayBuffer[@@species]%",
-      "%SharedArrayBuffer%",
-      "%get SharedArrayBuffer.prototype.byteLength%",
-      "%SharedArrayBuffer.prototype.slice%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

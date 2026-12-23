@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { COLLECTION_BRAND, KEYED_COLLECTIONS } from "./keyed-collections.js";
+import { KEYED_COLLECTIONS } from "./keyed-collections.js";
 import type { RealmMethod } from "./realm-method.js";
 
 /**
@@ -21,14 +21,10 @@ type WeakHolder = (typeof WEAK_HOLDERS)[number];
 export type WeakHolderName = WeakHolder["name"];
 export type WeakHolderMethod = WeakHolder["methods"][number][0];
 
-/** The brand of each holder's internal slots, in the numbering of the catalog's `REALM_BRAND`. */
-export const WEAK_HOLDER_BRAND = { WeakRef: 0x20000000, FinalizationRegistry: 0x40000000 } as const;
-
-/** Every object stored in the collection carrier, in the order of `js.object.create-collection`'s selector. */
-export const COLLECTION_CARRIED: readonly { readonly name: string; readonly brand: number }[] = Object.freeze([
-  ...KEYED_COLLECTIONS.map(({ name }) => ({ name, brand: COLLECTION_BRAND[name] })),
-  ...WEAK_HOLDERS.map(({ name }) => ({ name, brand: WEAK_HOLDER_BRAND[name] })),
+/** The constructors whose objects the collection carrier stores, in the order of `js.object.create-collection`'s selector. */
+export const COLLECTION_CARRIED = Object.freeze([
+  ...KEYED_COLLECTIONS.map(({ name }) => name),
+  ...WEAK_HOLDERS.map(({ name }) => name),
 ]);
 /** The selector of `js.object.create-collection` that creates a `name`. */
-export const weakHolderSelector = (name: WeakHolderName): number =>
-  COLLECTION_CARRIED.findIndex((carried) => carried.name === name);
+export const weakHolderSelector = (name: WeakHolderName): number => COLLECTION_CARRIED.indexOf(name);

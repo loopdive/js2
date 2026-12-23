@@ -316,7 +316,7 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   always: ["valueOf", "toString"],
 }));
 /** (#7933) The keyed collections' prototypes and (#8570) the weak holders'. */
-const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = COLLECTION_CARRIED.map(({ name }, selector) => ({
+const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = COLLECTION_CARRIED.map((name, selector) => ({
   name,
   creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
   always: [],
@@ -614,7 +614,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // constructor the IR reads, alone; its prototype and methods as pinned, with a sized prototype's `size` getter.
   {
     members: [
-      ...familyIntrinsics(COLLECTION_CARRIED.map(({ name }) => name)),
+      ...familyIntrinsics(COLLECTION_CARRIED),
       ...SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name)),
     ],
     contracts: new Set(["js.object.create-collection"]),

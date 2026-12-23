@@ -242,37 +242,7 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
     readonly blocking: number;
   }[];
 }
-/**
- * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no
- * legacy object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object. A collection's is in
- * `COLLECTION_BRAND`, a weak holder's in `WEAK_HOLDER_BRAND`.
- */
-export const REALM_BRAND = {
-  error: 0x800,
-  array: 0x1000,
-  arrayBuffer: 0x2000,
-  regexp: 0x4000,
-  date: 0x8000,
-  dataView: 0x10000,
-  typedArray: 0x20000,
-  arguments: 0x40000,
-  /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
-  generator: 0x80000,
-  /**
-   * (#8038) A generator function, on its bag (`source-function-object-bodies.ts`): (#8130) its [[Prototype]] is
-   * %GeneratorFunction.prototype%.
-   */
-  generatorFunction: 0x100000,
-  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
-  arrayIterator: 0x1000000,
-  /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
-  mapIterator: 0x2000000,
-  setIterator: 0x4000000,
-  /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
-  stringIterator: 0x8000000,
-  /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
-  sharedArrayBuffer: 0x10000000,
-} as const;
+export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */

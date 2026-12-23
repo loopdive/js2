@@ -13,12 +13,8 @@
  * holds its target, a registry's entries are its tokens.
  */
 import { COLLECTION_ENTRY } from "../../shared/contracts/keyed-collections.js";
-import {
-  WEAK_HOLDER_BRAND,
-  weakHolderSelector,
-  type WeakHolderMethod,
-  type WeakHolderName,
-} from "../../shared/contracts/weak-holders.js";
+import { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
+import { weakHolderSelector, type WeakHolderMethod, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -119,7 +115,7 @@ export const weakHolderMethod = (
   call: BuiltinCall,
   result: IrValueId,
 ): IrInstr[] =>
-  requireReceiverBrand(b, call, WEAK_HOLDER_BRAND[name], name, method, (r) => ALGORITHMS[method](b, call, r), result);
+  requireReceiverBrand(b, call, REALM_BRAND[name], name, method, (r) => ALGORITHMS[method](b, call, r), result);
 
 /**
  * §26.1.1.1 `new WeakRef(target)` and §26.2.1.1 `new FinalizationRegistry(cleanupCallback)` at `instr`, into its
