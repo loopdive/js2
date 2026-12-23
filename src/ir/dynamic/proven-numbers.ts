@@ -8,6 +8,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 
 /** A function's own variable that no read sees before its initializer is stored. */
 export type InitializedLocal = ts.VariableDeclaration & {
@@ -25,10 +26,10 @@ export interface NumberSources {
    */
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
-  /** `vector` is one whose elements are numbers, or the open proof assumes it. */
+  /** `vector` is one whose elements are numbers. */
   readonly holdsNumbers: (vector: ts.Expression) => boolean;
-  /** The locals the open proof assumes to hold numbers, because it has begun to check their stores. */
-  readonly assumedLocals: () => Set<ts.VariableDeclaration>;
+  /** The fixpoint `carries` and `holdsNumbers` are answered by. */
+  readonly solved: FixpointQuestions;
 }
 
 export interface ProvenNumbers {
@@ -40,7 +41,7 @@ export interface ProvenNumbers {
 }
 
 export function provenNumbers(sources: NumberSources): ProvenNumbers {
-  const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, assumedLocals } = sources;
+  const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, solved } = sources;
   const isTypedNumber = (value: ts.Expression): boolean =>
     oracle.typeFactOf(value).kind === "number" && !carries(value);
   const isNumber = (value: ts.Expression): boolean => {
@@ -55,12 +56,11 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   };
   const storesNumber = (store: IdentifierWrite): boolean =>
     store.kind === "numeric" || (store.kind === "value" && isNumber(store.expr));
-  const onlyHoldsNumbers = (local: InitializedLocal): boolean => {
-    const assumed = assumedLocals();
-    if (assumed.has(local)) return true;
-    assumed.add(local);
-    return isNumber(local.initializer) && otherWrites(local.name)?.every(storesNumber) === true;
-  };
+  const holdsOther = solved(
+    (local: InitializedLocal): boolean =>
+      !isNumber(local.initializer) || otherWrites(local.name)?.every(storesNumber) !== true,
+  );
+  const onlyHoldsNumbers = (local: InitializedLocal): boolean => !holdsOther(local);
   return { isTypedNumber, isNumber, onlyHoldsNumbers };
 }
 

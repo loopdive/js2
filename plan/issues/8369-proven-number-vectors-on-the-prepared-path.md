@@ -50,7 +50,8 @@ A program may lay an empty array literal out as a vector when nothing in it coul
 1. **Every use is visible.** `EmptyArrayElementInference` (reused, unchanged) closes aliases and escapes. Each name is
    initialized once and read only afterwards.
 2. **Every stored value is a number**, for the checker (from-ast types by it) and for the provenance of the dynamic value.
-   Vectors that read each other, and the locals between them, are proven together: assumed, then each store checked.
+   Vectors that read each other, and the locals, function results and globals between them, are proven together, in one
+   fixpoint with what carries the dynamic value (#8633): each question asks for what is no number.
    A local a pattern assigns is not one: it lives in the dynamic carrier.
 3. **Every index is a number, and every stored one names an element** (`countedLoopProvesElementRead`,
    `staticIntegerRange`), at most 2^20: a store past the end fills the gap, which the realm's hash table does not.
@@ -100,8 +101,7 @@ before the loop fills it, or be the bound itself.
 | `src/ir/arrays/array-length-proof.ts` (new) | the least length of a local array before a node |
 | `src/ir/realm/pristine-prototypes.ts` (new) | the program-wide fact of point 5 |
 | `src/ir/analysis/static-numeric-range.ts` | one reading of a counted `for` header, for the counter's range and the least iterations |
-| `src/ir/dynamic/source-dynamic-provenance.ts` | asks the proof and the rule above: a vector's number is the dynamic value only for a user that may take any |
-| `src/ir/dynamic/source-dynamic-locals.ts` | locals a vector's proof asks about while others are being solved are solved on their own |
+| `src/ir/dynamic/source-dynamic-provenance.ts` | asks the proof and the rule above: a vector's number is the dynamic value only for a user that may take any; one provenance proves the vectors, a second one, for which they are given, answers the program |
 | `src/ir/dynamic/source-dynamic-contracts.ts` | hands from-ast the question of `vector-number-uses.ts` |
 | `src/ir/analysis/carrier-expression.ts` | one list of the operators that yield an operand or a sum |
 | `src/ir/prepared-program/program-source-units.ts`, `prepare-ordinary-object-access.ts` | hand from-ast the vector type of a proven literal, and leave its reads to the vector lowering |

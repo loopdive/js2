@@ -45,7 +45,9 @@ export function vectorNumberForUser(
 
 export interface VectorNumberProgram {
   readonly oracle: TypeOracle;
-  readonly vectors: SourceNumberVectors;
+  readonly vectors: Pick<SourceNumberVectors, "isVector" | "isNumber" | "onlyHoldsNumbers">;
+  /** The value is read out of a number vector. The answer never changes. */
+  readonly readsNumber: (value: ts.Expression) => boolean;
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   /** The source function `call` surely calls. */
   readonly calleeOf: (call: ts.CallExpression) => ts.FunctionDeclaration | undefined;
@@ -73,7 +75,7 @@ type Source = ts.Expression | Place;
 /** Whether a value may be a number out of a vector, passed on by operators, variables and function results. */
 function vectorNumberFlow({
   oracle,
-  vectors,
+  readsNumber,
   otherWrites,
   calleeOf,
 }: VectorNumberProgram): (expression: ts.Expression) => boolean {
@@ -108,7 +110,7 @@ function vectorNumberFlow({
     for (const [node] of met) {
       const known = answers.get(node);
       if (known === false) continue;
-      if (known || (!isPlace(node) && vectors.readsNumber(node))) {
+      if (known || (!isPlace(node) && readsNumber(node))) {
         for (let at: Source | undefined = node; at; at = met.get(at)) answers.set(at, true);
         return true;
       }

@@ -135,6 +135,10 @@ const RESULTS: Record<string, readonly [functions: string, body: string]> = {
     `function f() { const a = []; a.push(5); a.push(6); const low = a[0]; return { low, count: a.length }; }`,
     `const { low, count } = f(); return low * 10 + count;`,
   ],
+  "a sum two arrays and a global give each other": [
+    `var total = 0; function add() { const b = []; b.push(total); total = b[0] + 1; return total; }`,
+    `const a = []; for (let i = 0; i < 4; i++) a.push(add()); return a[3] * 10 + total;`,
+  ],
 };
 
 const REALM_ARRAYS: Record<string, string> = {
@@ -224,6 +228,13 @@ describe("#8369 number vectors", () => {
       return `function f${n}(p) { let x = 1; x = x + ${next}; return x; }`;
     });
     expect((await build(`${chain.join("\n")}\n${program("return f0(1);")}`)).value).toBe(421);
+  });
+
+  it("keeps the realm arrays of a cycle that a string enters elsewhere", async () => {
+    const functions = `var total = 0; function add() { const b = []; b.push(total); total = b[0] + 1; return total; }
+      function spoil() { total = "z"; }`;
+    const body = `const a = []; a.push(add()); spoil(); const x = a[0]; return add() === "z1" ? x : 0;`;
+    expect(await build(`${functions}\n${program(body)}`)).toEqual({ value: 1, vector: false });
   });
 
   it("reads an array empty before the loop that fills it, on the ordinary pipeline", async () => {
