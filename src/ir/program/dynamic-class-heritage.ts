@@ -8,10 +8,10 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { callWithList, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
-import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, article, isOrdinaryObject, sharesConverting, type CarrierKind } from "./dynamic-value-kinds.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
-import { builtinSuperTests } from "./dynamic-builtin-super.js";
+import { builtinSuperTests, type SuperOperands } from "./dynamic-builtin-super.js";
 import {
   getPrototype,
   ordinaryConstruct,
@@ -22,7 +22,8 @@ import {
   type FunctionOperationBuilders,
 } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { whereBaseConstructs } from "./dynamic-proxy-invocation.js";
+import { SUPER_BUILTIN_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
@@ -59,11 +60,8 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   };
   const notConstructor = throwing(f, "Class extends value is not a constructor or null", undefinedInto(f, instr));
   /** (#8693) A proxy has a [[Construct]] where its innermost target has one (§10.5.14). */
-  const ofProxy: Arm = (r) => {
-    const { base, instrs } = proxyBase(b, instr, heritage);
-    const proxyOfConstructor: Arm = (s) => f.abort(instr, "a class heritage that is a proxy of a constructor", s);
-    return [...instrs, ...whereConstructor(f, instr, base, proxyOfConstructor, notConstructor)(r)];
-  };
+  const proxyOfConstructor: Arm = (r) => f.abort(instr, "a class heritage that is a proxy of a constructor", r);
+  const ofProxy = whereBaseConstructs(b, instr, heritage, proxyOfConstructor, notConstructor);
   const evaluated = (kind: CarrierKind): Arm => {
     switch (kind) {
       case "null":
@@ -86,6 +84,33 @@ export function classHeritageAlgorithm(b: ObjectStaticBuilders, instr: Call): Ir
   );
 }
 
+/** The new object of a `super(…)` whose parent is a built-in the program names as a heritage; any other is the abort. */
+function builtinSuper(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
+  const f = b.functionOperations;
+  const unnamed = "super() of a realm built-in constructor no class names as its heritage";
+  const otherwise: Arm = (r) => f.abort(operands.instr, unnamed, r);
+  return builtinMethodChain(f, builtinSuperTests(b, operands), otherwise, CARRIER);
+}
+
+/**
+ * (#8822) {@link builtinSuper} at its site. It holds a construction per built-in the program names, so the program
+ * writes it once, as a shared function (`objects/shared-functions.ts`). Two conditions keep it in place: no class names a
+ * built-in as its heritage, which leaves no such construction to share; or the program reads a `Symbol` that is not the
+ * realm's (`namesUnheldSymbol`), where a construction that converts refuses, and has to refuse at its site.
+ */
+function superOfBuiltin(b: ObjectStaticBuilders, operands: SuperOperands): Arm {
+  if (b.program.objects.builtinHeritages === undefined || !sharesConverting(b.program))
+    return builtinSuper(b, operands);
+  const { instr, parent, prototype, list } = operands;
+  return (r) => [sharedConversionCall(instr, SUPER_BUILTIN_HELPER, [parent, prototype, list], r, CARRIER)];
+}
+
+/** The body of the shared function a call of `SUPER_BUILTIN_HELPER` stands for. */
+export function superBuiltinFunction(b: ObjectStaticBuilders, call: Call): IrInstr[] {
+  const [parent, prototype, list] = call.args as readonly [IrValueId, IrValueId, IrValueId];
+  return builtinSuper(b, { instr: call, parent, prototype, list })(call.result!);
+}
+
 /**
  * `__ir_super_construct(parent, receiver, newTarget, arguments)`: Construct(parent, arguments, newTarget) of a derived
  * constructor's `super(…)`. `receiver` is the object its own [[Construct]] made from newTarget's `prototype`, and no
@@ -104,14 +129,8 @@ export function superConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] 
   const construct = (fn: IrValueId, args: IrValueId, target: IrValueId, prototype: IrValueId): Arm => {
     const invoke = (callee: IrValueId, object: IrValueId, answer: IrValueId) =>
       callWithList(callee, object)(args)(answer);
-    const builtin = builtinMethodChain(
-      f,
-      builtinSuperTests(b, { instr, parent: fn, prototype, list: args }),
-      (s) => f.abort(instr, "super() of a realm built-in constructor no class names as its heritage", s),
-      CARRIER,
-    );
     const source = ordinaryConstruct(f, instr, fn, invoke, target, (r) => [carried(prototype, r)]);
-    return whereSourceClosure(f, fn, source, builtin);
+    return whereSourceClosure(f, fn, source, superOfBuiltin(b, { instr, parent: fn, prototype, list: args }));
   };
   const constructed: Arm = (r) => {
     if (!bindsFunctions(b.program)) return construct(parent, list, newTarget, own)(r);

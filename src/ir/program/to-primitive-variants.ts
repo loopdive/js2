@@ -8,7 +8,7 @@
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
- * `JSON.stringify` and (#8575) the two `from`.
+ * `JSON.stringify`, (#8575) the two `from` and (#8822) `super(…)` of a built-in.
  */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -20,7 +20,7 @@ import { F64 } from "./dynamic-value-types.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
- * `+`). Without a symbol protocol, an ordinary object shares the numeric method order for default.
+ * `+`). Without a symbol protocol or (#8297) a Date, an ordinary object shares the numeric method order for default.
  * A custom method observes the exact hint. A function can also expose its source text, which ToNumber reads as NaN; the
  * relational operators and ToBigInt ask with hint `number` too, but read the text itself, so `order` is their
  * function's variant.
@@ -45,11 +45,14 @@ const VARIANTS: readonly ToPrimitiveVariant[] = [
 /** The hint a program's own conversion method is asked with under `hint`. */
 export const askedHint = (hint: ToPrimitiveHint) => (hint === "order" ? "number" : hint);
 
-/** The variant that converts a value of the object kind `kind` under `hint`. */
-export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, exotic = false): ToPrimitiveVariant {
+/**
+ * The variant that converts a value of the object kind `kind` under `hint`. `hintsDefault`: the program tells the
+ * default hint from the numeric one (a Symbol's `@@toPrimitive`, (#8297) a Date).
+ */
+export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveHint, hintsDefault = false): ToPrimitiveVariant {
   if (kind === "function") return { receiver: "function", hint };
   const asked = askedHint(hint);
-  return { receiver: "object", hint: !exotic && asked === "default" ? "number" : asked };
+  return { receiver: "object", hint: !hintsDefault && asked === "default" ? "number" : asked };
 }
 
 /** The name of a variant's function. */
@@ -80,6 +83,8 @@ export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
 /** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
 export const ARRAY_FROM_HELPER = "__ir_array_from";
 export const TYPED_ARRAY_FROM_HELPER = "__ir_typed_array_from";
+/** (#8822) `super(…)` of a built-in parent: the parent, the new object's prototype and the argument vector. */
+export const SUPER_BUILTIN_HELPER = "__ir_super_builtin";
 
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
@@ -103,6 +108,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
+  [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),

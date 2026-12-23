@@ -2,14 +2,15 @@
 /**
  * (#8547) The own members of the built-ins that the realm catalog's rows leave out, by owner. A key of a catalog row
  * counts in every program: a read of that name may then reach a built-in (`isRealmCatalogKey`). These count only where
- * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No member has an algorithm: each
- * is a function object whose call aborts: "call through a value of a built-in the realm cannot call".
+ * a program lists a built-in's own keys and so holds its complete row (`completeRow`). No function here has an
+ * algorithm: its call aborts, "call through a value of a built-in the realm cannot call".
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
   accessor,
   accessorFunction,
   callable,
+  data,
   legacyProperty,
   realmMethodId,
   reference,
@@ -17,6 +18,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
+import { ITERATOR_OBJECT_KINDS, iteratorPrototypeId } from "./iterator-objects.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
@@ -75,6 +77,12 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
     dataView([`set${element}`, 2, ["SetViewValue"]]),
   ]),
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
+  // V8's additions, not the specification's: Node's and Deno's primordials copy them, and a missing key would be silent.
+  "%Error%": [
+    method("Error")(["captureStackTrace", 2, ["RequireObject"]]),
+    { properties: [data("stackTraceLimit", { kind: "number", value: 10 }, true, true, true)], rows: [] },
+  ],
+  "%IteratorPrototype%": [symbolMethod("IteratorPrototype")("dispose", 0, ["GetMethod", "Call"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],
   "%RegExp.prototype%": [
@@ -99,9 +107,11 @@ const COMPLETE_CONSTRUCTORS = [
   ...["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array"],
   ...["Float32Array", "Float64Array"],
 ];
-/** The rows whose every own key the catalog and this module list: not `Error`'s, which V8 gives more (`V8_ERROR_KEYS`). */
+/** The rows whose every own key the catalog and this module list. */
 export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...COMPLETE_CONSTRUCTORS.flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   // Proxy has no `prototype`.
-  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%"],
+  ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
+  ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
+  ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
 ]);

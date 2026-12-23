@@ -20,12 +20,12 @@ import {
   findInStorage,
   ifSameValue,
   testEachKey,
-  unstoredGlobalKey,
   type AccessorCallOperands,
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { isEnumerableGlobalKey, wherePresentGlobalKey } from "./global-key-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
@@ -80,8 +80,8 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
 }
 
 /**
- * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of a fresh ordinary object, a
- * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8). The caller passes an ordinary object of
+ * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of an ordinary object: a
+ * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8), or (#8211) OrdinarySetPrototypeOf's. The caller passes an ordinary object of
  * this realm, whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
  */
 export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreateOperands): SourceObjectDefinition {
@@ -128,8 +128,8 @@ export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreat
 /**
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
- * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * (`create-default`, `create-with-prototype`, `set-prototype-link`) and the last one is null, so the walk meets no
+ * other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
  */
 export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
@@ -591,18 +591,23 @@ export function buildSourceObjectIntrinsicDefinition(d: {
  * (#7354 P1) `js.object.has-own(object, key, selector) -> i32`: HasOwnProperty (§7.3.12) of a canonical key on an
  * ordinary or function object, through the kernel's own-property find (a function's own properties are in its bag);
  * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4). (#8414) A key the
- * enumerated global object has without storing it is answered before the find, which aborts on it.
+ * global object has without storing it is answered before the find, which aborts on it.
  */
 export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
-  const entry = 3;
+  const [entry, state] = [3, 4];
   return {
-    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    locals: [
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      ...(d.globalObject ? [{ name: "state", type: { kind: "i32" } } as const] : []),
+    ],
     body: [
-      ...unstoredGlobalKey(
-        d,
-        [{ op: "i32.const", value: 1 }, { op: "return" }],
-        [{ op: "local.get", index: 2 }, { op: "i32.eqz" }, { op: "return" }],
-      ),
+      ...wherePresentGlobalKey(d, state, [
+        ...isEnumerableGlobalKey(state),
+        { op: "local.get", index: 2 },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
+        { op: "return" },
+      ]),
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.findOwn },
