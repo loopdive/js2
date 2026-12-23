@@ -79,7 +79,7 @@ more than the getters.
 
 ## Result
 
-With main merged (`97dabd64`, 2026-12-23), **28 of 32** files of `built-ins/Iterator/concat` pass, as
+With the queue train #8731 merged (`899d79c3`, 2026-12-23), **29 of 32** files of `built-ins/Iterator/concat` pass, as
 `scripts/ir-census/prepared-census.mts --harness real` counts them. The numbers below are from before that merge.
 
 **test262**, 1,149 files (`built-ins/Iterator`, the iterator prototypes, `for-of`), `TEST262_COMPILER_PATH=ir`, standalone,

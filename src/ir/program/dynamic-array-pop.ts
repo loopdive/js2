@@ -11,6 +11,7 @@ import {
   unlessRemovedByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { F64, numberConst } from "./dynamic-value-types.js";
@@ -39,7 +40,7 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
               numberConst(1, one),
               { kind: "binary", op: "f64.sub", lhs: length, rhs: one, result: index, resultType: F64 },
               ...indexKey(b, index, key),
-              realmCall("js.object.get", [object, key, object], element),
+              objectOperation(b, "get", [object, key, object], element),
               ...deleteOrThrow(b, METHOD, object, key),
               ...setLength(b, instr, METHOD, object, read.key, index),
             ];

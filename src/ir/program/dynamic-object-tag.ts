@@ -35,6 +35,7 @@ import {
   REALM_OBJECT_ROWS,
 } from "./builtin-prototype-keys.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { hasBrand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
@@ -253,10 +254,12 @@ function initialTag(
         inherited: true,
         answer: (r) => [b.text(`[object ${OBJECT_TAG[kind]}]`, r)],
       });
-  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
-  // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
+  // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8570) §26.1.3.3
+  // and §26.2.3.4, (#8136) ECMA-402 §10.3.2 and its siblings: a collection, buffer, Promise, weak holder or Intl
+  // service prototype's own @@toStringTag.
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
