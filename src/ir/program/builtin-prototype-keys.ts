@@ -91,6 +91,7 @@ import {
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
   type NativeObjectStatic,
+  type ObjectAccessorMethod,
   type NativeRealmProperty,
   type NativeWrapperConstructor,
 } from "../../runtime/contracts/native-realm-catalog.js";
@@ -322,10 +323,24 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("promise", ["Promise"]),
 ]);
 
+/**
+ * (#8663) The constructors a program calls and constructs through a value, in the order the realm tests them. Not among
+ * them: `Function` (dynamic code), `Proxy`, and `Symbol` and `BigInt`, which have no [[Construct]] and are called as
+ * the built-in functions they are (`heldBuiltinRungs`).
+ */
+export const VALUE_CONSTRUCTORS: readonly RealmConstructor[] = [...REALM_CONSTRUCTORS.values()].filter(
+  ({ family }) => family !== "function" && family !== "proxy" && family !== "symbol" && family !== "bigint",
+);
+
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
-export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
+export {
+  FUNCTION_PROTOTYPE_ID,
+  NATIVE_OBJECT_PROTOTYPE_METHODS,
+  type NativeObjectPrototypeMethod,
+  type ObjectAccessorMethod,
+};
 export {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
