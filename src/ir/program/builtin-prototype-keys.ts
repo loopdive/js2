@@ -18,7 +18,7 @@ import {
   isProvidedGlobalName,
 } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_FIELD_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   SIZED_COLLECTIONS,
@@ -56,7 +56,6 @@ import {
   SYMBOL_PROTOTYPE_METHODS,
   BIGINT_STATICS,
   SYMBOL_STATICS,
-  DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -696,6 +695,7 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
   ),
 );
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
+type DateTimeValueMethod = Exclude<(typeof DATE_TIME_METHODS)[number], "valueOf">;
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
  * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
@@ -709,7 +709,9 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   localeString: "toLocaleString",
-  dateTime: DATE_TIME_METHODS,
+  // (#8297) `valueOf` is answered with `toString` by the conversion methods (`conversionMethods`), which
+  // OrdinaryToPrimitive and a call share: a rung here would be a second answer.
+  dateTime: DATE_TIME_METHODS.filter((name): name is DateTimeValueMethod => name !== "valueOf"),
   dataView: DATA_VIEW_METHODS,
   arrayBufferIsView: ARRAY_BUFFER_IS_VIEW,
   errorIsError: ERROR_IS_ERROR,
