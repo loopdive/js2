@@ -252,8 +252,20 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   const identity = asciiPrefixMethodIdentity(fn);
+  const source =
+    !identity &&
+    (ts.isFunctionExpression(fn) ||
+      ts.isArrowFunction(fn) ||
+      (ts.isFunctionDeclaration(fn) && fn.body && !fn.modifiers?.length)) &&
+    fn.pos >= 0 &&
+    (fn.flags & ts.NodeFlags.JavaScriptFile) !== 0
+      ? fn.getText()
+      : undefined;
+  const metadata = identity ?? source;
   builder.emitCall(
-    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
+    irIntrinsicFuncRef(
+      identity ? "js.object.init-ascii-method" : source ? "js.object.init-source-function" : "js.object.init-function",
+    ),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(emitFunctionName(builder, fn, name)),
@@ -263,7 +275,7 @@ export function emitFunctionObjectInit(
       ),
       builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
-      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
+      ...(metadata ? [builder.emitCoerceToExternref(builder.emitStringConst(metadata))] : []),
     ],
     null,
   );
