@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -1304,7 +1305,10 @@ function sourceInventoryOptions(
     entrySource: input.entrySource,
     checker: input.checker,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
-    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
+    resolvedDependencies: librariesFirst(input.sourceFiles, [
+      ...(input.inventoryOptions?.resolvedDependencies ?? []),
+      ...siteDependencies,
+    ]),
   };
 }
 
@@ -1411,7 +1415,7 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          repeatedGlobals: dynamicContracts.repeatedGlobals,
+          repeatsGlobal: dynamicContracts.repeatsGlobal,
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
@@ -1475,10 +1479,11 @@ export function prepareIrProgramSources(
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
-    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
+    const own = ownSources(sourceFiles);
+    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
-      sourceFiles,
+      own,
       identity,
       dynamicContracts,
       globalByDeclaration,

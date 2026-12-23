@@ -18,7 +18,7 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
-import type { ObjectTrap } from "../../shared/contracts/proxy.js";
+import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
@@ -436,6 +436,7 @@ const PROXY_ANSWERS = [
   "preventExtensions",
   "getOwnPropertyDescriptor",
   "defineProperty",
+  "setPrototypeOf",
   "getOwnPropertyDescriptors",
   "getOwnPropertyNames",
   "getOwnPropertySymbols",
@@ -480,6 +481,7 @@ function proxyStatic(
   operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
+  const falsish = `'${name}' on proxy: trap returned falsish`;
   switch (name) {
     case "getPrototypeOf":
       return (r) => proxies.internal(instr, name, proxy, [], r);
@@ -487,7 +489,7 @@ function proxyStatic(
       return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, name, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
+      return orThrow(b, instr, falsish, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
@@ -500,10 +502,15 @@ function proxyStatic(
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, name, proxy, (s) =>
+      const define = orThrow(b, instr, falsish, proxy, (s) =>
         proxies.internal(instr, name, proxy, [key, attributes, "throw"], s),
       );
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
+    }
+    case "setPrototypeOf": {
+      const [proto] = operands as readonly [IrValueId];
+      const set = orThrow(b, instr, falsish, proxy, (s) => proxies.internal(instr, name, proxy, [proto], s));
+      return withPrototype(b, instr, proto, set);
     }
     case "getOwnPropertyDescriptors": {
       const list = proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys");
@@ -516,17 +523,17 @@ function proxyStatic(
   }
 }
 
-/** The Boolean `done` of a proxy's internal method `trap`, then `proxy`, or the TypeError where it answers false. */
-const orThrow =
-  (b: ObjectStaticBuilders, instr: IrInstr, trap: ObjectTrap, proxy: IrValueId, done: Arm): Arm =>
+/** The Boolean `done` of an internal method of `object`, then `object`, or the TypeError `message` where it is false. */
+export const orThrow =
+  (b: ObjectStaticBuilders, instr: IrInstr, message: string, object: IrValueId, done: Arm): Arm =>
   (result) => {
     const answer = b.fresh();
     return [
       ...done(answer),
       b.branch(
         answer,
-        (s) => [carried(proxy, s)],
-        (s) => typeErrorAnswer(b, instr, `'${trap}' on proxy: trap returned falsish`, s),
+        (s) => [carried(object, s)],
+        (s) => typeErrorAnswer(b, instr, message, s),
         result,
         CARRIER,
       ),
@@ -769,6 +776,8 @@ function ordinaryObjectStatic(
         },
         result,
       );
+    case "setPrototypeOf":
+      return objectSetPrototype(b, instr, first, second, result);
     case "getOwnPropertyDescriptors":
       return byConverted(
         first,
@@ -870,7 +879,7 @@ function ordinaryObjectStatic(
           if (create) return [create, ...defineAll(object, second, r, "none")];
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
-            : typeErrorAnswer(b, instr, "Object prototype may only be an Object or null", r);
+            : typeErrorAnswer(b, instr, NOT_A_PROTOTYPE, r);
         },
         b.kinds.kindsOf(first),
         CARRIER,

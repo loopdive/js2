@@ -81,8 +81,8 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
 }
 
 /**
- * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of a fresh ordinary object, a
- * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8). The caller passes an ordinary object of
+ * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of an ordinary object: a
+ * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8), or (#8211) OrdinarySetPrototypeOf's. The caller passes an ordinary object of
  * this realm, whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
  */
 export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreateOperands): SourceObjectDefinition {
@@ -129,8 +129,8 @@ export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreat
 /**
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
- * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * (`create-default`, `create-with-prototype`, `set-prototype-link`) and the last one is null, so the walk meets no
+ * other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
  */
 export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
