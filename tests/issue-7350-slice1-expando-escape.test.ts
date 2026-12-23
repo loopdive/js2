@@ -63,7 +63,7 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
       [`${name}.k = 1;`, name] as const,
       [`Object.defineProperty(${name}, "k", {value: 1});`, name] as const,
     ]),
-  )("an expando statement keeps the name pristine and lets it escape: %s", (source, name) => {
+  )("an expando statement keeps the name pristine and folds no other member: %s", (source, name) => {
     expect(facts(source, name)).toEqual({ pristine: true, fold: false });
   });
 
@@ -84,6 +84,14 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
     ["an alias", "var N = Number; N.isNaN = 1;"],
     ["a parameter", "function w(x) { x.isNaN = 1; } w(Number);"],
     ["an element write", 'Number["isNaN"] = 1;'],
+    ["a shorthand property", "var o = {Number};"],
+    ["a comparison", "var same = Number === Number;"],
+  ])("lets the name escape: %s", (_label, source) => {
+    expect(facts(source, "Number")).toEqual({ pristine: true, fold: false });
+  });
+
+  // The name stays inside these: the key they write stops the fold.
+  it.each([
     ["a compound write", "Number.isNaN += 1;"],
     ["++", "Number.isNaN++;"],
     ["delete", "delete Number.isNaN;"],
@@ -92,9 +100,7 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
     ["a for-in target", "for (Number.isNaN in {a: 1});"],
     ["__defineGetter__", 'Number.__defineGetter__("isNaN", function () {});'],
     ["__defineSetter__", 'Number.__defineSetter__("isNaN", function () {});'],
-    ["a shorthand property", "var o = {Number};"],
-    ["a comparison", "var same = Number === Number;"],
-  ])("lets the name escape: %s", (_label, source) => {
+  ])("writes the key: %s", (_label, source) => {
     expect(facts(source, "Number")).toEqual({ pristine: true, fold: false });
   });
 
@@ -501,7 +507,6 @@ describe("#7350 slice 1 — an expando program agrees with node", () => {
 });
 
 // A writable Number predicate must observe its live value after a write.
-const NOT_REACHABLE = (key: string) => `${key} is not reachable on this path yet (#7350 B3bc)`;
 const F = "function () { return 7; }";
 describe("#7350 slice 1 — an escaping name's writable member does not fold", () => {
   it.each([
@@ -539,12 +544,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   );
 
   it.each([
-    ["String.k = v", "String.k = 1; var out = String(5);", NOT_REACHABLE("String.k")],
-    ["defineProperty(String, …)", 'Object.defineProperty(String, "k", {value: 1});', NOT_REACHABLE("String.k")],
     ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
-    ["Boolean.k = v", "Boolean.k = 1; var out = Boolean(0);", NOT_REACHABLE("Boolean.k")],
-    ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
-    ["delete Boolean.k", "delete Boolean.k;", NOT_REACHABLE("Boolean.k")],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
   ])("%s refuses by name", async (_label, source, expected) => {
@@ -571,13 +571,12 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Object", "var O = Object; O.k = 1;"],
   ])("an alias write of %s aborts", (_label, source) => abortsAtRunTime(source + CALLS, runnerOptions()), SLOW);
 
-  // (#7580) A new key on the identity row aborts.
-  it.each([["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1});']])(
-    "%s aborts",
-    (_label, source) =>
-      abortsAtRunTime(source + CALLS, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
-    SLOW,
-  );
+  // (#8812) No call of a program that writes a member of `Object` folds, so each member is an ordinary property.
+  it.each([
+    ["Object.defineProperty = f", `Object.defineProperty = ${F}; var out = "" + Object.defineProperty({}, "a", {});`],
+    ["Object.keys = f", `Object.keys = ${F}; var out = "" + Object.keys({});`],
+    ["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1}); var out = "" + Object.k;'],
+  ])("%s takes effect", (_label, source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut), SLOW);
 
   // The write sits in a function nothing calls: the module's own call does not fold, (#7580) reads the static `Object`
   // holds and answers as node.
