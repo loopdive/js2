@@ -8,7 +8,7 @@ import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-w
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, type PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { specializeReceiverOwnWrites, type ReceiverOwnSetter } from "./receiver-writes.js";
 
 const empty = { kind: "empty" } as const;
@@ -26,7 +26,18 @@ function select(index: Instr[], arms: Instr[][]): Instr[] {
   return [block(dispatch), { op: "unreachable" }];
 }
 
-interface Owner {
+/** Physical subtyping is ordered. Resolve inherited fields as well as direct extensions. */
+export function objectSubclasses(types: readonly PhysicalTypeEntry[], object: number) {
+  const subclasses = new Set<number>();
+  for (const { typeIndex, definition } of types) {
+    const parent =
+      definition.kind === "sub" ? definition.superType : definition.kind === "struct" ? definition.superTypeIdx : null;
+    if (parent === object || (typeof parent === "number" && subclasses.has(parent))) subclasses.add(typeIndex);
+  }
+  return subclasses;
+}
+
+export interface ReceiverFieldOwner {
   marker: number;
   object: number;
   stores: WeakMap<Instr, Instr[]>;
@@ -104,7 +115,7 @@ function access(
   typeIdx: number,
   size: number,
   write: boolean,
-  owners: ReadonlyMap<number, Owner>,
+  owners: ReadonlyMap<number, ReceiverFieldOwner>,
   nonNull: (slot: number) => boolean,
 ): Instr[] {
   const chunks: Instr[][] = [];
@@ -134,8 +145,8 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
   size: number,
   ownSetter?: ReceiverOwnSetter,
   nestedSlots = 0,
-  candidate?: Owner,
-  batch?: Owner,
+  candidate?: ReceiverFieldOwner,
+  batch?: ReceiverFieldOwner,
 ): M {
   // The receiver layout can reserve 13 nested/store fields and up to four
   // further scanner proof markers, after the existing private fields.
@@ -157,7 +168,7 @@ export function lowerReceiverFieldStorage<M extends PhysicalModuleStorage>(
   if (seed?.mutable !== false || seed.type.kind !== "ref" || seed.type.typeIdx !== element.typeIdx) return mod;
 
   const planned = ownSetter === undefined ? mod : specializeReceiverOwnWrites(mod, ownSetter, size);
-  const owners = new Map<number, Owner>();
+  const owners = new Map<number, ReceiverFieldOwner>();
   for (const owner of [candidate, batch])
     if (owner && owner.object < view && owner.marker >= 0 && owner.marker < size) owners.set(owner.marker, owner);
   if (

@@ -166,3 +166,18 @@ export function localSlotTable<K extends string>(
   });
   return { at, locals: keys.map((key) => table[key]) };
 }
+
+/** Saturation cannot trap. The round trip rejects negative, fractional,
+ * infinite and NaN keys, while either signed zero denotes index zero.
+ * The caller still checks its own bound (including the 2**32 - 1 sentinel). */
+export function exactUnsignedIndex(key: number, index: number, miss: Instr): Instr[] {
+  return [
+    localGet(key),
+    { op: "i32.trunc_sat_f64_u" },
+    localTee(index),
+    { op: "f64.convert_i32_u" },
+    localGet(key),
+    { op: "f64.ne" },
+    miss,
+  ];
+}

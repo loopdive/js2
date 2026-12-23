@@ -3,6 +3,7 @@
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
+import { exactUnsignedIndex } from "./emit-idioms.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { tombstoneOwnEntry } from "./builtin-function-property-bodies.js";
@@ -222,15 +223,7 @@ export function buildArrayTail(
     const indexed = mode.kind === "index";
     const checkedKey: Instr[] = indexed
       ? [
-          // Saturation cannot trap. Round-trip excludes fractional, negative,
-          // infinite and NaN keys, while either signed zero denotes "0".
-          get(1),
-          { op: "i32.trunc_sat_f64_u" },
-          tee(length),
-          { op: "f64.convert_i32_u" },
-          get(1),
-          { op: "f64.ne" },
-          miss,
+          ...exactUnsignedIndex(1, length, miss),
           get(length),
           n(-1),
           { op: "i32.eq" },

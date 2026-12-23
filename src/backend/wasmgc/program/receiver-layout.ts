@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { installNestedProof } from "./nested-field-proof.js";
 import {
   nestedCursorSites,
   type NestedReceiverPlan,
@@ -23,7 +24,7 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
-import { lowerReceiverFieldStorage } from "./receiver-field-storage.js";
+import { lowerReceiverFieldStorage, objectSubclasses } from "./receiver-field-storage.js";
 import { lowerModuleFieldStorage, type ModuleFieldStorage } from "./module-field-storage.js";
 import { specializeModuleFields } from "./module-field-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
@@ -331,7 +332,7 @@ function rewriteFunction(
         i = admitted.end - 1;
       } else if (pair) {
         const view = boundView(pair.owner);
-        if (tags && index !== undefined && witness !== undefined && helper) {
+        if (tags && index !== undefined && (witness !== undefined || dispatchParent !== undefined) && helper) {
           const temp = params + locals.length;
           const region = methodGroup(
             ops,
@@ -347,7 +348,7 @@ function rewriteFunction(
             bodies.module,
             locals,
             rewrite,
-            dispatch && { ...dispatch, checked: temp + 2 },
+            dispatch && { ...dispatch, checked: dispatchParent ?? temp + 2 },
           );
           if (region) {
             local({ kind: "anyref" });
@@ -736,7 +737,15 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
     if (cursorReceiver !== undefined) cursorReceivers.set(i, cursorReceiver);
     const chain =
       signature.results.length === 1
-        ? trailingFieldTests(mod, types, slots, targets.fused, fn.body, method?.reads.get(fn.body), nestedPlan)
+        ? trailingFieldTests(
+            bodies.module,
+            types,
+            slots,
+            targets.fused,
+            fn.body,
+            method?.reads.get(fn.body),
+            nestedPlan,
+          )
         : undefined;
     bodies.module.functions[i] = rewriteFunction(
       fn,
@@ -766,16 +775,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
   }
   let retireParents: number | undefined;
   if (trackParents || slots.sourceCallProbe) {
-    const subclasses = new Set<number>();
-    for (const { typeIndex, definition } of types) {
-      const parent =
-        definition.kind === "sub"
-          ? definition.superType
-          : definition.kind === "struct"
-            ? definition.superTypeIdx
-            : null;
-      if (parent === slots.object || (typeof parent === "number" && subclasses.has(parent))) subclasses.add(typeIndex);
-    }
+    const subclasses = objectSubclasses(types, slots.object);
     retireParents = bodies.retire;
     if (subclasses.size)
       for (const fn of mod.functions)
@@ -792,7 +792,10 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
         });
   }
   installSourceClosureCallProof(bodies.module, slots, object, retireParents);
-  if (retireParents !== undefined) installArrayPushAbsence(bodies.module, slots, retireParents, children);
+  if (retireParents !== undefined) {
+    const arrayProof = installArrayPushAbsence(bodies.module, slots, retireParents, children);
+    if (arrayProof) slots = { ...slots, arrayProof };
+  }
   return {
     module: bodies.module,
     slots,
@@ -825,7 +828,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
           cursorNested?.refill,
         );
       complete = inlineBoundFieldTests(complete, slots, bodies.binder, readers.predicate);
-      const lowered = lowerReceiverFieldStorage(
+      const storage = lowerReceiverFieldStorage(
         bodies.lowerReads(complete, objectIdentity),
         viewMap,
         bodies.sentinel,
@@ -835,6 +838,7 @@ export function specializeReceiverReads<M extends PhysicalModuleStorage>(
         nestedPlan?.owner,
         storeOwner?.active ? storeOwner : undefined,
       );
+      const lowered = nestedPlan ? installNestedProof(storage, slots, nestedPlan) : storage;
       return moduleFields
         ? lowerModuleFieldStorage(lowered, moduleFields, slots.propMap, slots.propEntry, children)
         : lowered;

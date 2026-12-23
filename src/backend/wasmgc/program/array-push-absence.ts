@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { BUILTIN_IDENTITY_ONLY_FLAG } from "../../../runtime/wasmgc/values/builtin-function-layouts.js";
-import { i32Const as n, ifEmpty, localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
+import {
+  i32Const as n,
+  ifEmpty,
+  localGet as get,
+  localSet as set,
+} from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
@@ -84,6 +89,8 @@ function pushPrefix(
       return;
     const bail: Instr = { op: "br_if", depth: 1 };
     return {
+      receiver: receiver.index,
+      indexKey: save.index,
       start: i + 2,
       end: i + 2 + expected.length,
       length,
@@ -108,6 +115,30 @@ function pushPrefix(
   }
 }
 
+type PushProof = NonNullable<NativeReceiverSlots["arrayProof"]>;
+
+/** Both push paths check the live links. Only the ordinary path already has
+ * a key. Packed arrays can defer creating it until a real probe is needed.
+ * The matched sequences are flat. Emit fresh instructions for each path. */
+export function checkArrayPushIndex(proof: PushProof, index: () => Instr[], lazyKey?: number): Instr[] {
+  const { frontier, links, absences, normalParents } = proof;
+  const copy = (ops: readonly Instr[]) => ops.map((op) => ({ ...op }));
+  return [
+    ...copy(links),
+    ...index(),
+    global(frontier),
+    { op: "i32.ge_u" },
+    ifEmpty([
+      ...(lazyKey === undefined ? [] : [...index(), call(lazyKey), set(proof.indexKey)]),
+      ...copy(absences),
+      ...index(),
+      global(frontier),
+      { op: "i32.eq" },
+      ifEmpty([...copy(normalParents), ifEmpty([...index(), n(1), { op: "i32.add" }, put(frontier)])]),
+    ]),
+  ];
+}
+
 /** Cache a contiguous run of checked missing indices on this realm's two
  * intrinsic prototypes. A gap never extends the proof. Only native structural
  * writer coverage permits the cache, and each push still checks both links. */
@@ -116,7 +147,7 @@ export function installArrayPushAbsence(
   slots: NativeReceiverSlots,
   retireParents: number,
   children: (op: Instr, rewrite: (ops: Instr[]) => Instr[]) => Instr,
-): void {
+): NativeReceiverSlots["arrayProof"] {
   const push = slots.arrayPush;
   if (!push || mod.imports.length) return;
   const bindings = [push.arrayPrototype, push.objectPrototype];
@@ -137,24 +168,15 @@ export function installArrayPushAbsence(
   if (!plan) return;
   const frontier = mod.globals.length;
   mod.globals.push({ name: "arrayPushAbsentEnd", type: { kind: "i32" }, mutable: true, init: [n(0)] });
-  const check: Instr[] = [
-    plan.length,
-    global(frontier),
-    { op: "i32.ge_u" },
-    ifEmpty([
-      ...plan.absences,
-      plan.length,
-      global(frontier),
-      { op: "i32.eq" },
-      ifEmpty([...plan.normalParents, ifEmpty([plan.length, n(1), { op: "i32.add" }, put(frontier)])]),
-    ]),
-  ];
+  const { receiver, indexKey, links, absences, normalParents } = plan;
+  const proof = { frontier, receiver, indexKey, links, absences, normalParents };
+  const check = checkArrayPushIndex(proof, () => [get(plan.length.index)]);
   mod.functions[push.function] = {
     ...fn,
     body: [
       {
         ...block,
-        body: [...block.body.slice(0, plan.start), ...plan.links, ...check, ...block.body.slice(plan.end)],
+        body: [...block.body.slice(0, plan.start), ...check, ...block.body.slice(plan.end)],
       },
       ...fn.body.slice(1),
     ],
@@ -186,4 +208,5 @@ export function installArrayPushAbsence(
     children,
     bindings,
   );
+  return proof;
 }

@@ -51,7 +51,7 @@ type KeyLayout = { readonly propEntry: number; readonly hashedString: number };
 // The private cache never adds a property to the Wasm instruction model.
 const storeKeys = new WeakMap<Instr, { key: number; name: string; type: number }>();
 
-function literalName(global: GlobalDef | undefined, slots: KeyLayout) {
+export function literalName(global: GlobalDef | undefined, slots: KeyLayout) {
   const data = nativeWtf16LiteralData(global, slots.hashedString);
   return data?.chars.map((c) => String.fromCharCode(c.value)).join("");
 }

@@ -1286,6 +1286,7 @@ export function requireCompletedNativeRuntimeSlots(
                 wordDispatch: intrinsicIndex("js.object.try-ascii-token-region"),
                 arrayScan: intrinsicIndex("js.object.try-array-backward-mask-scan"),
                 arrayTail: intrinsicIndex("js.object.try-array-tail-read"),
+                indexRead: intrinsicIndex("js.object.try-array-index-read"),
                 ...(k.indexKeys && {
                   indexKeys: {
                     arrayType: k.indexKeys.indexCache.type.typeIndex,
@@ -1337,6 +1338,7 @@ export function requireCompletedNativeRuntimeSlots(
           insert: tx.physicalIndex(k.storage.insert),
           grow: tx.physicalIndex(k.storage.grow),
           arrayCreate: k.arrays && tx.physicalIndex(k.arrays.create),
+          arrayDefine: k.arrays && tx.physicalIndex(k.arrays.define),
           ...(sourceCallProbe !== undefined &&
             sourceInitFunction !== undefined &&
             callKey?.op === "global.get" && {

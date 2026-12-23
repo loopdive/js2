@@ -383,6 +383,7 @@
         "src/backend/wasmgc/program/receiver-layout-bodies.ts",
         "src/backend/wasmgc/program/receiver-layout.ts",
         "src/backend/wasmgc/program/nested-receiver-fields.ts",
+        "src/backend/wasmgc/program/nested-field-proof.ts",
         "src/backend/wasmgc/program/bound-groups.ts",
         "src/backend/wasmgc/program/cursor-method-tags.ts",
         "src/backend/wasmgc/program/method-region.ts",
@@ -2685,6 +2686,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/closed-projection.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/compact-record-appends.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2875,6 +2881,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/packed-array-storage.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/packed-arrays.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/cursor-guard-proofs.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2916,6 +2932,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/literal-property-key.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/live-data-keys.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -2971,6 +2992,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/nested-receiver-fields.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/nested-field-proof.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -16533,6 +16559,31 @@
     },
     {
       "path": "src/wasm/code-immediates.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/typed-branches.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/hot-calls.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/cold-arm-flow.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/cold-arm-types.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/wasm/cold-arms.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },

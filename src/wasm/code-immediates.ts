@@ -4,7 +4,7 @@
  * global, tag and concrete type index immediate with its offset and LEB width.
  * It is written from the binary format's opcode tables, not from
  * `src/emit/binary.ts`, so object tests can check relocation completeness
- * against an independent decode (#8082). SIMD (0xFD) is not decoded.
+ * against an independent decode (#8082). Unknown SIMD instructions fail closed.
  */
 
 export type ImmediateKind = "func" | "global" | "tag" | "type";
@@ -157,6 +157,23 @@ const MISC_OPERANDS = new Map<number, Operand[]>([
   ...range(15, 17, ["u32"]),
 ]);
 
+// Vector operations emitted by the linear string scanner, including after O4.
+// Unlike the GC and misc tables, missing entries here must reject the module.
+const SIMD_OPERANDS = new Map<number, Operand[]>([
+  [0x00, ["memarg"]], // v128.load
+  [0x08, ["memarg"]], // v128.load16_splat
+  [0x1d, ["byte"]], // i64x2.extract_lane
+  [0x2d, []], // i16x8.eq
+  [0x4e, []], // v128.and
+  [0x51, []], // v128.xor
+  [0x53, []], // v128.any_true
+  [0x65, []], // i8x16.narrow_i16x8_s
+]);
+
+export function isDecodedSimdOpcode(sub: number): boolean {
+  return SIMD_OPERANDS.has(sub);
+}
+
 /** Decode every index immediate of a code section payload, in order. */
 export function codeImmediates(
   payload: Uint8Array,
@@ -237,7 +254,12 @@ export function codeImmediates(
     const offset = r.pos;
     const op = r.byte();
     let operands: Operand[] | undefined;
-    if (op === 0xfb || op === 0xfc) {
+    if (op === 0xfd) {
+      const sub = r.u32();
+      operands = SIMD_OPERANDS.get(sub);
+      if (!operands) throw new Error("unsupported SIMD opcode " + sub);
+      visit?.(offset, op, sub, fn);
+    } else if (op === 0xfb || op === 0xfc) {
       const sub = r.u32();
       if (sub > (op === 0xfb ? 30 : 17)) throw new Error("unsupported prefixed Wasm opcode");
       visit?.(offset, op, sub, fn);

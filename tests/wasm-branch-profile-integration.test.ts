@@ -9,7 +9,7 @@ import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { compile, compileMulti, type WasmBranchProfile } from "../src/index.js";
 import { optimizeBinaryAsync } from "../src/optimize.js";
-import { trainWasmBranchContexts } from "../src/emit/branch-hints.js";
+import { inspectWasmCode, trainWasmBranchContexts } from "../src/emit/branch-hints.js";
 
 const i32 = { kind: "i32" } as const;
 const literal = (value: number): Instr => ({ op: "i32.const", value });
@@ -20,7 +20,7 @@ const profile: WasmBranchProfile = {
 const missing: WasmBranchProfile = { ...profile, functions: [{ ...profile.functions[0]!, name: "no-such-function" }] };
 const SECTION = "metadata.code.branch_hint";
 
-function module(withNop = false, functionName = "branch") {
+function module(withNop = false, functionName = "branch", prefix: Instr[] = []) {
   const mod = createEmptyModule();
   mod.types.push({ kind: "func", params: [i32], results: [i32] });
   mod.functions.push({
@@ -31,7 +31,7 @@ function module(withNop = false, functionName = "branch") {
     body: [
       ...(withNop ? [{ op: "nop" } as const] : []),
       { op: "local.get", index: 0 },
-      { op: "if", blockType: { kind: "val", type: i32 }, then: [literal(7)], else: [literal(11)] },
+      { op: "if", blockType: { kind: "val", type: i32 }, then: [...prefix, literal(7)], else: [literal(11)] },
     ],
   });
   mod.exports.push({ name: "branch", desc: { kind: "func", index: 0 } });
@@ -205,5 +205,25 @@ it("forwards profiles through both compiler entries and the Prepared benchmark w
       optimizeWarning: expect.stringMatching(/optimizeLevel/),
     });
     expect(calls()).toEqual(Array.from({ length: 3 }, () => ({ names: true, hints: 0 })));
+  });
+});
+
+it("keeps an outlined arm even if no branch receives a prediction", async () => {
+  const input = module(
+    false,
+    "branch",
+    Array.from({ length: 48 }, () => ({ op: "nop" })),
+  );
+  const { name, opcodes } = inspectWasmCode(input).functions[0]!;
+  await usingOptimizer([input], async () => {
+    const result = await optimizeBinaryAsync(input, {
+      wasmBranchProfile: {
+        schema: profile.schema,
+        functions: [{ name, opcodes, directions: [null], coldArms: [1] }],
+      },
+    });
+    expect(result.warning).toBeUndefined();
+    expect(result.branchHints).toBe(0);
+    expect(inspectWasmCode(result.binary).functions).toHaveLength(2);
   });
 });

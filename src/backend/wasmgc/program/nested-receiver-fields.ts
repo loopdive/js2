@@ -21,6 +21,8 @@ import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { asciiTokenRegionOperand } from "../../../shared/contracts/ascii-token-region.js";
 import { descriptorUse } from "./own-layout-read.js";
 import { checkedMap } from "./literal-field-tests.js";
+import { proofHit, type NestedProof } from "./nested-field-proof.js";
+import type { ReceiverFieldOwner } from "./receiver-field-storage.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 import { boundRead } from "./receiver-written-values.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -61,7 +63,7 @@ export function nestedReceiverCandidates(
   }
   // Reserve one bounded group for a repeatedly traversed root. Singletons
   // can still be hot on a loop edge. Never displace an existing layout slot.
-  function reserve(indices: ReadonlyMap<number, number>, start: number, limit: number) {
+  function reserve(indices: ReadonlyMap<number, number>, start: number, limit: number): NestedReceiverPlan | undefined {
     const total = (keys: Map<number, number>) => [...keys.values()].reduce((a, b) => a + b, 0);
     const best = [...groups]
       .filter(([key, leaves]) => indices.has(key) && leaves.size >= 2 && total(leaves) >= 16)
@@ -91,7 +93,16 @@ export function nestedReceiverCandidates(
   return { count, reserve };
 }
 
-export type NestedReceiverPlan = NonNullable<ReturnType<ReturnType<typeof nestedReceiverCandidates>["reserve"]>>;
+export interface NestedReceiverPlan {
+  root: number;
+  rootSlot: number;
+  marker: number;
+  fields: ReadonlyMap<number, number>;
+  fused: number;
+  owner: Required<ReceiverFieldOwner>;
+  proof?: NestedProof;
+  refill?: number;
+}
 
 function nestedOwner(s: NativeReceiverSlots, plan: NestedReceiverPlan, layout: number, root: number): Instr[] {
   const original: Instr[] = [
@@ -206,6 +217,7 @@ function appendNestedRefill(
   plan: NestedReceiverPlan,
   sentinel: number,
 ) {
+  plan.refill = mod.functions.length;
   const view = receiverViewType(s),
     entry = s.propEntry;
   const store = (slot: number): Instr[] => [get(0), n(slot), get(3), { op: "array.set", typeIdx: view }];
@@ -396,7 +408,9 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage>(
                     funcIdx: reader(key.index, slot, target, predicate, inline),
                   },
                 ];
-                out.push(...ops.slice(i, read.end + 1));
+                const original = ops.slice(i, read.end + 1);
+                const proof = inline && !predicate && read.cached !== read.view ? plan.proof : undefined;
+                if (!proof) out.push(...original);
                 if (inline) {
                   if (predicate) predicateBudget--;
                   else valueBudget--;
@@ -439,11 +453,27 @@ export function lowerNestedReceiverReads<M extends PhysicalModuleStorage>(
                       },
                     );
                   }
-                  out.push({
+                  const slow: Instr = {
                     op: "block",
                     blockType: output,
                     body: [block([...probe, { op: "br", depth: 1 }]), ...resume],
-                  });
+                  };
+                  if (proof) {
+                    proof.live.add(key.index);
+                    out.push(...proofHit(proof, read.view), {
+                      op: "if",
+                      blockType: output,
+                      then: [
+                        ...loadSlot(read.view, plan.rootSlot),
+                        value,
+                        tee(read.cached),
+                        save,
+                        ...loadSlot(read.view, slot),
+                        value,
+                      ],
+                      else: [...original, slow],
+                    });
+                  } else out.push(slow);
                 } else out.push(...resume);
                 i = end;
                 continue;

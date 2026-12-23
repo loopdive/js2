@@ -5,6 +5,7 @@ import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { PhysicalTypeEntry } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { checkedNestedPredicates } from "./nested-field-proof.js";
 import { nestedFalseFields, type NestedReceiverPlan } from "./nested-receiver-fields.js";
 import { emitFalseFieldTests } from "./literal-field-tests.js";
 import { literalPropertyKey } from "./literal-property-key.js";
@@ -21,18 +22,25 @@ const guards = new WeakMap<Instr, { layout: number; scratch: readonly LocalDef[]
 // Physical map exposure reconstructs structured instructions even when their
 // checks are unchanged. Require all straight-line leaves and branch operands
 // to still be the original instructions.
+function sameChecks(left: Instr[] = [], right: Instr[] = []): boolean {
+  return left.length === right.length && left.every((op, i) => sameCheck(op, right[i]));
+}
+
 function sameCheck(original: Instr, current: Instr | undefined): boolean {
   if (original === current) return true;
-  return (
-    original.op === "if" &&
-    current?.op === "if" &&
-    original.blockType.kind === "empty" &&
-    current.blockType.kind === "empty" &&
-    !original.else?.length &&
-    !current.else?.length &&
-    original.then.length === current.then.length &&
-    original.then.every((op, i) => sameCheck(op, current.then[i]))
-  );
+  if (original.op === "block" && current?.op === "block")
+    return (
+      original.blockType.kind === "empty" &&
+      current.blockType.kind === "empty" &&
+      sameChecks(original.body, current.body)
+    );
+  if (original.op !== "if" || current?.op !== "if") return false;
+  const left = original.blockType,
+    right = current.blockType;
+  const sameType =
+    (left.kind === "empty" && right.kind === "empty") ||
+    (left.kind === "val" && right.kind === "val" && left.type.kind === "i32" && right.type.kind === "i32");
+  return sameType && sameChecks(original.then, current.then) && sameChecks(original.else, current.else);
 }
 
 /** This producer owns the entire check block and all of its scratch locals.
@@ -126,17 +134,13 @@ export function trailingFieldTests(
       // (retirement, accessor or null) misses before a binder or getter runs.
       // All miss branches leave this block. The original code stays at its
       // original branch depth and runs once, from the first outstanding Get.
-      const checks = [
+      const source = nestedFalseFields(slots, nested, layout, slot, keys, table.at);
+      const slow = [
         ...boundFieldValue(slots, localGet(layout), slot),
         localSet(table.at.value),
-        ...emitFalseFieldTests(
-          slots,
-          test,
-          table.at,
-          keys,
-          nestedFalseFields(slots, nested, layout, slot, keys, table.at),
-        ),
+        ...emitFalseFieldTests(slots, test, table.at, keys, source),
       ];
+      const checks = source ? checkedNestedPredicates(mod, slots, nested, layout, keys, slow) : slow;
       const block: Block = { op: "block", blockType: { kind: "empty" }, body: [...checks, answer, { op: "return" }] };
       guards.set(checks[0]!, { layout, scratch: table.locals, base, checks });
       return block;

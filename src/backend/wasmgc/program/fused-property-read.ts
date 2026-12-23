@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { liveDataKeys } from "./live-data-keys.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { normalizedOwnRead, profileOwnDataReads } from "./inline-own-data-read.js";
 import { isLocalAccess, walkInstructionDag, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
@@ -30,6 +31,7 @@ import { forwardI32SwitchCalls } from "./i32-switch-calls.js";
 import { outlineBuiltinArms } from "./cold-branches.js";
 import { inlineProfiledMethods } from "./profiled-method-inlining.js";
 import { inlineGuardedMethods, type InlinedGuardSite } from "./inline-guarded-methods.js";
+import { stackTail } from "./packed-arrays.js";
 import { specializeArrayMethodReads } from "./array-method-reads.js";
 import { inlineGuardedArrayTails } from "./inline-array-tail.js";
 import { forwardAsciiWordValues } from "./ascii-word-values.js";
@@ -508,7 +510,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     const tails = inlineGuardedArrayTails(
       source,
       layout,
-      receivers?.tailLayout,
+      receivers?.tailLayout && { ...receivers.tailLayout, packed: result.compactFields?.layout.packed },
       moved?.direct,
       arrayTail === undefined ? undefined : moved?.cursors.get(arrayTail),
       projectedDispatch,
@@ -544,13 +546,27 @@ export function fusePropertyReads<M extends PhysicalModuleStorage & { invocation
     const proven = inlineHeat && new WeakMap<Instr, InlinedGuardSite>();
     const small = inlineGuardedMethods(switches, moved?.direct, proven, typedWrappers, inlineHeat);
     const inlined = inlineProfiledMethods(small, moved?.direct, inlineHeat, proven);
-    return specializeArrayMethodReads(outlineBuiltinArms(inlined, builtinIdentity), layout, helper);
+    const resultArray = specializeArrayMethodReads(
+      outlineBuiltinArms(inlined, builtinIdentity),
+      layout,
+      helper,
+      slots.get,
+      result.compactFields?.layout.packed?.type,
+    );
+    const p = result.compactFields?.layout.packed;
+    if (!layout || arrayTail === undefined || !p) return resultArray;
+    const functions = [...resultArray.functions];
+    const tailBody = moved?.cursors.get(arrayTail) ?? arrayTail;
+    functions[tailBody] = stackTail(functions[tailBody]!, layout, p);
+    return { ...resultArray, functions };
   };
-  if (!training) return inlineSites(withSlots);
+  const projectKeys = (m: M) =>
+    layout && inlineHeat?.size ? liveDataKeys(inlineSites(m), layout.propEntry, layout.hashedString) : inlineSites(m);
+  if (!training) return projectKeys(withSlots);
   const profiled = profileOwnDataReads(
     withSlots,
-    { ...training, fingerprint: (baseline) => training.fingerprint(inlineSites(baseline)) },
+    { ...training, fingerprint: (baseline) => training.fingerprint(projectKeys(baseline)) },
     { fast: result.fast, getter, helpers: profiledHelpers!, owners: owners!, rewriteChildren },
   );
-  return inlineSites(profiled);
+  return projectKeys(profiled);
 }

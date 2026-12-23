@@ -34,8 +34,11 @@ import {
 } from "./receiver-arguments.js";
 import { receiverViewType, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
+import { denseTail, type Packed } from "./packed-arrays.js";
+
 type Direct = NonNullable<ReturnType<typeof passReceiverArguments>>["direct"];
 interface Layout {
+  readonly packed?: Packed;
   readonly receiverType: number;
   readonly receiverField: number;
   readonly ownSlot: (literal: number) => number | undefined;
@@ -183,6 +186,11 @@ export function inlineArrayTail(
     ...buildObjectHintedIndex(hashedString, at.key, [get(at.mask)]),
     { op: "array.get", typeIdx: propMap },
   ];
+  const blockDense = (packed: Packed): Instr => ({
+    op: "block",
+    blockType: empty,
+    body: [...denseTail(slots, packed, at.object), tee(at.value), isNull, miss, get(at.value), { op: "br", depth: 2 }],
+  });
   const checkedTable = (): Instr[] => [
     get(at.object),
     field(object, OBJECT_FIELD.props),
@@ -339,6 +347,7 @@ export function inlineArrayTail(
             { op: "i32.and" },
             eqz,
             miss,
+            ...(layout.packed ? [blockDense(layout.packed)] : []),
             ...checkedTable(),
             ...key(lengthKey),
             ...hintedEntry(),

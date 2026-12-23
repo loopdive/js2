@@ -175,9 +175,12 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage>(
                       miss,
                       ...hintedPropertyCell(slots, probe, probe.key),
                       get(probe.cell),
-                      tee(use.save.index),
                       ...use.check,
                       miss,
+                      // The slow lookup assigns its own result. Publish only a checked
+                      // cell here so the key and descriptor guards stay adjacent.
+                      get(probe.cell),
+                      use.save,
                       { op: "br", depth: 1 },
                     ],
                   },

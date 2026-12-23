@@ -2,6 +2,7 @@
 
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import { deadScratch } from "../src/backend/wasmgc/program/method-region.js";
 import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
@@ -47,6 +48,15 @@ const cases = [
     "delete methods.current; Object.defineProperty(methods,'current',{get:function(){this.trace+=23;return old;}});",
   ],
   ["ok", "scan.current=old; delete scan.current; scan.current=function(){this.trace+=19;return 98;};"],
+  ["ok", "scan.skip = function(){this.trace+=31;this.pos=3;};"],
+  ["ok", "methods.skip = function(){this.trace+=43;this.pos=3;};"],
+  [
+    "ok",
+    "var original = methods.skip; Object.defineProperty(methods,'skip',{get:function(){this.trace++;return original;}});",
+  ],
+  ["ok", "Object.defineProperty(scan,'skip',{get:function(){throw 71;}});"],
+  ["ok", "var original = methods.skip; delete methods.skip; methods.skip = original;"],
+  ["ok", "scan.context.preserve = true; Object.defineProperty(scan,'skip',{get:function(){throw 89;}});"],
 ] as const;
 const subject =
   prefix +
@@ -203,6 +213,8 @@ function observe(mod: WasmModule, forceMiss = false) {
   }
   countProbes(region.body);
   expect(checkedDataProbes).toBeGreaterThan(0);
+  const late = counter(mod, "lateHit");
+  const lateMiss = counter(mod, "lateMiss");
   const hit = counter(mod, "warmPair");
   const fallback = counter(mod, "slowPair");
   walkInstructionDag(region.body, (op) => {
@@ -216,7 +228,15 @@ function observe(mod: WasmModule, forceMiss = false) {
         (o) =>
           o.op === "call" &&
           mod.functions[absoluteFuncIndex(mod, o.funcIdx)]?.name?.startsWith("__resume_method_region_"),
-      ) ||
+      )
+    )
+      return;
+    if (fast.body.filter((o) => o.op === "ref.test").length === 1) {
+      fast.body.splice(-1, 0, ...late);
+      op.body.splice(1, 0, ...lateMiss);
+      return;
+    }
+    if (
       !fast.body.some(
         (o) =>
           o.op === "if" &&
@@ -239,7 +259,8 @@ function observe(mod: WasmModule, forceMiss = false) {
     walkInstructionDag(fast.body, (item) => {
       if (item.op === "ref.test" || item.op === "struct.get") expect(item.typeIdx).not.toBe(receiverType.typeIndex);
     });
-    if (forceMiss) fast.body.splice(-1, 0, { op: "br", depth: 0 });
+    // Force rejection before the parent proof can be published.
+    if (forceMiss) fast.body.unshift({ op: "br", depth: 0 });
     fast.body.splice(-1, 0, ...hit);
     op.body.splice(1, 0, ...fallback);
   });
@@ -256,15 +277,23 @@ it("recovers after deletion, shadowing, reinsertion and accessor conversion", as
   expect(fields.fields.some(({ type }) => type.kind === "ref")).toBe(true);
   for (const force of [false, true]) {
     const mod = observe(structuredClone(captured), force);
+    let baselineMiss = 0;
     for (const [i] of cases.entries()) {
       const count = run(mod, i);
       expect(count("writes")).toBe(3);
       expect(count("fastWrites")).toBe(1);
       expect(count("slowPair")).toBeGreaterThan(0);
-      if (force) expect(count("warmPair")).toBe(0);
-      else {
+      if (force) {
+        expect(count("warmPair")).toBe(0);
+        expect(count("lateHit")).toBe(0);
+      } else {
         expect(count("warmPair"), cases[i]![1] || "unmodified methods").toBeGreaterThan(0);
-        if (i === 0) expect(count("warmPair")).toBe(2);
+        if (i === 0) {
+          expect(count("warmPair")).toBe(2);
+          expect(count("lateHit")).toBeGreaterThan(0);
+        }
+        if (i === 0) baselineMiss = count("lateMiss");
+        if (i >= 14 && i <= 18) expect(count("lateMiss"), cases[i]![1]).toBeGreaterThan(baselineMiss);
         if ([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13].includes(i)) expect(count("slowPair")).toBeGreaterThan(1);
       }
     }
@@ -318,3 +347,15 @@ methods.through = function() { var input = this.input; return this.next(); };
   const fallback = new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
   for (const [i] of cases.entries()) run(fallback, i);
 }, 90000);
+
+it("keeps method scratch live across shared arms and back edges", () => {
+  const blockType = { kind: "empty" } as const;
+  const read: Instr = { op: "local.get", index: 1 };
+  const write: Instr = { op: "local.set", index: 1 };
+  const site: Instr[] = [write];
+  const arm: Instr = { op: "block", blockType, body: site };
+  const parent: Instr = { op: "if", blockType, then: [arm, write, read], else: [arm, read] };
+  expect(deadScratch([parent], site, 1, 1)).toBe(false);
+  expect(deadScratch([arm, write, read], site, 1, 1)).toBe(true);
+  expect(deadScratch([{ op: "loop", blockType, body: site }], site, 1, 1)).toBe(false);
+});

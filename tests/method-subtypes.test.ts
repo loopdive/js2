@@ -194,3 +194,88 @@ it("declines a projection that would merge a final carrier with an existing nonf
   expect(result.types).toHaveLength(input.types.length);
   verify(emitBinary(result));
 });
+
+function environmentFixture() {
+  const input = fixture(true);
+  input.functions[1]!.body = [n(20), { op: "ref.i31" }];
+  const wrapper = input.functions.find((f) => f.name.startsWith("__guarded_method_1_"))!;
+  const block = wrapper.body[0];
+  if (block?.op !== "block") throw Error("missing original method guard");
+  return { input, ops: block.body };
+}
+
+function projectProbe(input: ReturnType<typeof fixture>) {
+  const result = projectMethodSubtypes(input);
+  const hits = result.functions.slice(4).map((fn) => {
+    const block = fn.body[0];
+    if (block?.op !== "block") throw Error("missing projected guard");
+    expect(block.body.some((op) => op.op === "struct.get")).toBe(false);
+    return block.body.slice(4);
+  });
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(emitBinary(result))));
+  const probe = exports.probe as (closure: number, site: number, capture: number) => number;
+  return { hits, probe };
+}
+
+it("drops only an unread environment, including through an equivalent parent type", () => {
+  const { input } = environmentFixture();
+  const { hits, probe } = projectProbe(input);
+  expect(hits.flat().filter((op) => op.op === "ref.null")).toEqual([{ op: "ref.null", typeIdx: 0 }]);
+  expect([probe(1, 1, 7), probe(0, 0, 9), probe(1, 0, 4), probe(0, 1, 3)]).toEqual([20, 19, 99, 99]);
+});
+
+it("retains a capture used only in a nested block", () => {
+  const { input } = environmentFixture();
+  input.functions[1]!.body = [
+    {
+      op: "block",
+      blockType: { kind: "val", type: { kind: "anyref" } },
+      body: [get(0), { op: "struct.get", typeIdx: 0, fieldIdx: 0 }, { op: "ref.i31" }],
+    },
+  ];
+  expect(projectProbe(input).probe(1, 1, 41)).toBe(41);
+});
+
+it("keeps a trapping cast when a different local supplies the environment", () => {
+  const { input, ops } = environmentFixture();
+  ops[10] = get(0);
+  const { probe } = projectProbe(input);
+  expect(() => probe(1, 1, 5)).toThrow(WebAssembly.RuntimeError);
+  expect(probe(0, 1, 5)).toBe(99);
+});
+
+it("keeps a trapping cast to an unrelated environment even on the checked local", () => {
+  const { input, ops } = environmentFixture();
+  const typeIdx = input.types.length;
+  input.types.push({ kind: "struct", name: "unrelated", fields: [] });
+  input.functions[1]!.typeIdx = input.types.length;
+  input.types.push({ kind: "func", params: [{ kind: "ref_null", typeIdx }], results: [{ kind: "anyref" }] });
+  ops[11] = { op: "ref.cast", typeIdx };
+  const { probe } = projectProbe(input);
+  expect(() => probe(1, 1, 7)).toThrow(WebAssembly.RuntimeError);
+  expect(probe(0, 1, 5)).toBe(99);
+});
+
+it("retains the cast for a non-nullable environment parameter", () => {
+  const { input } = environmentFixture();
+  input.functions[1]!.typeIdx = input.types.length;
+  input.types.push({ kind: "func", params: [{ kind: "ref", typeIdx: 0 }], results: [{ kind: "anyref" }] });
+  const { hits, probe } = projectProbe(input);
+  expect(hits.flat().filter((op) => op.op === "ref.cast")).toHaveLength(2);
+  expect(probe(1, 1, 2)).toBe(20);
+});
+
+it("keeps the original stack value when a later argument supplies the environment", () => {
+  const { input, ops } = environmentFixture();
+  const index = input.globals.length;
+  input.globals.push({
+    name: "environment",
+    type: { kind: "ref_null", typeIdx: 0 },
+    mutable: false,
+    init: [{ op: "ref.null", typeIdx: 0 }],
+  });
+  ops.splice(12, 0, { op: "global.get", index });
+  const { hits, probe } = projectProbe(input);
+  expect(hits.flat().filter((op) => op.op === "ref.cast")).toHaveLength(2);
+  expect(probe(1, 1, 2)).toBe(20);
+});

@@ -328,7 +328,8 @@ export async function optimizeBinaryAsync(binary: Uint8Array, options: OptimizeO
       contexts !== undefined
         ? applyWasmBranchContexts(result.binary, contexts)
         : applyWasmBranchProfile(result.binary, profile!);
-    if (!hinted.hints) return warn("Wasm branch profile did not match any branch in the optimized module.");
+    if (!hinted.hints && hinted.binary === result.binary)
+      return warn("Wasm branch profile did not match any branch in the optimized module.");
     if (!validateEmittedBinary(hinted.binary).valid)
       return warn("Wasm branch profile produced invalid metadata; retaining the optimized module without new hints.");
     return { ...result, binary: hinted.binary, branchHints: hinted.hints };

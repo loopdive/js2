@@ -11,6 +11,17 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import {
+  indexRead,
+  stackGet,
+  stackDefine,
+  stackPop,
+  planPacked,
+  packedType,
+  packedAllocation,
+  packedPush,
+  expandPacked,
+} from "./packed-arrays.js";
 import { registerRecordFactory } from "./realm-state.js";
 import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
@@ -177,14 +188,16 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   const tail = table.length,
     shape = tail + 1,
     record = shape + 1;
+  const packed = planPacked(slots, record + 3, mod.functions.length + 2);
   const d = {
+    packed,
     ...slots,
     tail,
     shape,
     record,
     offset: parent.fields.length,
     emptyShape: mod.globals.length,
-    transition: mod.functions.length + 2,
+    transition: mod.functions.length + (packed ? 3 : 2),
     ...(retireParents === undefined ? {} : { appendWitness: true as const }),
   };
   const alloc = allocation(mod.functions[source.create]!, mod, d);
@@ -193,10 +206,6 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
     return old;
   const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
-  const ids = canonicalTypes(types, new Map(), { id: 0 });
-  for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
-    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
-  }
   const functions = [...mod.functions];
   const expand = functions.length,
     absent = expand + 1;
@@ -208,6 +217,37 @@ export function compactRecords<M extends PhysicalModuleStorage>(
       results: [{ kind: "i32" }],
     },
   );
+  if (packed) {
+    const inline = packedType(parent, slots);
+    types.push(
+      inline,
+      {
+        kind: "func",
+        params: [nullable(packed.type)],
+        results: [nullable(d.propMap)],
+      },
+      { kind: "array", name: "$ArrayElements", element: { kind: "anyref" }, mutable: true },
+      {
+        kind: "struct",
+        name: "$DenseArray",
+        final: true,
+        superTypeIdx: packed.type,
+        fields: [...inline.fields, { name: "elements", type: nullable(packed.vector), mutable: true }],
+      },
+    );
+  }
+  const ids = canonicalTypes(types, new Map(), { id: 0 });
+  for (const i of [
+    shape,
+    record,
+    d.object,
+    d.propMap,
+    d.propEntry,
+    d.hashedString,
+    ...(packed ? [packed.type, packed.dense] : []),
+  ]) {
+    if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
+  }
   for (const i of readers) {
     const fn = functions[i]!,
       sig = table[fn.typeIdx]?.definition;
@@ -215,8 +255,28 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     functions[i] = exposeMap(fn, sig.params.length, d, expand, children);
   }
   functions.push(materializer(d, record + 1), absentOnParents(d, record + 2, undefined));
+  if (packed) {
+    const alloc = packedAllocation(mod, functions[packed.create]!, slots, packed);
+    if (!alloc) return old;
+    functions[packed.create] = alloc;
+    const push = packed.push.function;
+    functions[push] = packedPush(functions[push]!, slots, packed);
+    functions.push(expandPacked(slots, packed));
+    functions[getter] = stackGet(functions[getter]!, slots, packed);
+    const read = slots.cursor?.indexRead;
+    if (read !== undefined) functions[read] = indexRead(functions[read]!, slots, packed);
+    if (slots.arrayDefine !== undefined)
+      functions[slots.arrayDefine] = stackDefine(functions[slots.arrayDefine]!, slots, packed);
+    const pop = slots.descriptorWriters?.pop;
+    if (pop !== undefined) functions[pop] = stackPop(functions[pop]!, slots, packed);
+  }
   const globals = [...mod.globals];
-  const initialShape = installRecordShapes(d, { types, globals, functions }, record + 3, string.fields.length);
+  const initialShape = installRecordShapes(
+    d,
+    { types, globals, functions },
+    record + (packed ? 7 : 3),
+    string.fields.length,
+  );
   const cache =
     retireParents === undefined
       ? undefined

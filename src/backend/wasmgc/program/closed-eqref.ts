@@ -1,39 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
-import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
+import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { closedScalarInterface, projectionRewriter } from "./closed-projection.js";
 import { preservesProjectedTypeIdentities } from "./canonical-gc-types.js";
 
 const ANY_HEAP_TYPE = -18;
 const EQ: ValType = { kind: "eqref" };
-const scalar = (t: ValType) => t.kind === "i32" || t.kind === "i64" || t.kind === "f32" || t.kind === "f64";
 const carrier = (heap: number) => heap === EQ_HEAP_TYPE || heap === ANY_HEAP_TYPE;
 
 /** In a closed module the general GC hierarchy can only receive local GC structs,
  * arrays, i31s or null. Function and exception references are disjoint, and the
  * extern conversion would be the only way to manufacture another anyref. */
 export function projectClosedEqref<M extends PhysicalModuleStorage>(mod: M): M {
-  if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
-    return mod;
-  const flat = indexPhysicalTypes(mod.types).entries;
-  const publicTypes = new Set<number>();
+  const boundary = closedScalarInterface(mod);
+  if (!boundary) return mod;
+  const { publicTypes, functionType } = boundary;
   const addressTaken = new Set<number>();
-  const functionType = (index: number) => mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx;
-  for (const { desc } of mod.exports) {
-    if (desc.kind === "memory") continue;
-    if (desc.kind === "global" && scalar(mod.globals[desc.index]!.type)) continue;
-    if (desc.kind !== "func") return mod;
-    const type = functionType(desc.index);
-    const d = flat[type]!.definition;
-    const signature = d.kind === "sub" ? d.type : d;
-    if (signature.kind !== "func" || !signature.params.every(scalar) || !signature.results.every(scalar)) return mod;
-    publicTypes.add(type);
-  }
-
   let eligible = true;
   let changed = false;
   function value(t: ValType): ValType {
@@ -83,60 +68,41 @@ export function projectClosedEqref<M extends PhysicalModuleStorage>(mod: M): M {
   if (!eligible) return mod;
   for (const { funcIndices } of mod.elements) for (const index of funcIndices) addressTaken.add(functionType(index));
 
-  const rewritten = new WeakMap<Instr[], Instr[]>();
-  function body(root: Instr[]): Instr[] {
-    const pending = [root];
-    while (pending.length) {
-      const current = pending.at(-1)!;
-      if (rewritten.has(current)) {
-        pending.pop();
-        continue;
-      }
-      const children = new Set<Instr[]>();
-      for (const op of current)
-        walkChildren(op, (child) => {
-          if (!rewritten.has(child)) children.add(child);
-        });
-      if (children.size) {
-        for (const child of children) pending.push(child);
-        continue;
-      }
-      const out: Instr[] = [];
-      for (const instruction of current) {
-        let op = instruction;
-        // A projected eqref always passes the nullable test. Only inline
-        // a straight-line comparison, so no branch loses its target. The
-        // consumed operand must itself be a removable, effect-free load.
-        if (
-          op.op === "if" &&
-          op.blockType.kind === "val" &&
-          op.blockType.type.kind === "i32" &&
-          out.at(-1)?.op === "ref.test_null.eq" &&
-          out.at(-2)?.op === "local.get"
-        ) {
-          const yes = rewritten.get(op.then)!;
-          if (yes.length === 3 && yes[0]?.op === "local.get" && yes[1]?.op === "local.get" && yes[2]?.op === "ref.eq") {
-            changed = true;
-            out.splice(-2, 2, ...yes);
-            continue;
-          }
+  const body = projectionRewriter((current, child) => {
+    const out: Instr[] = [];
+    for (const instruction of current) {
+      let op = instruction;
+      // A projected eqref always passes the nullable test. Only inline
+      // a straight-line comparison, so no branch loses its target. The
+      // consumed operand must itself be a removable, effect-free load.
+      if (
+        op.op === "if" &&
+        op.blockType.kind === "val" &&
+        op.blockType.type.kind === "i32" &&
+        out.at(-1)?.op === "ref.test_null.eq" &&
+        out.at(-2)?.op === "local.get"
+      ) {
+        const yes = child(op.then);
+        if (yes.length === 3 && yes[0]?.op === "local.get" && yes[1]?.op === "local.get" && yes[2]?.op === "ref.eq") {
+          changed = true;
+          out.splice(-2, 2, ...yes);
+          continue;
         }
-        if ("blockType" in op && op.blockType.kind === "val")
-          op = { ...op, blockType: { kind: "val", type: value(op.blockType.type) } };
-        if ((op.op === "ref.cast" || op.op === "ref.cast_null" || op.op === "ref.test") && carrier(op.typeIdx)) {
-          changed = true;
-          if (op.op === "ref.test")
-            out.push({ op: "ref.is_null", sourcePos: op.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
-          else if (op.op === "ref.cast") out.push({ op: "ref.as_non_null", sourcePos: op.sourcePos });
-        } else if (op.op === "ref.null" && op.typeIdx === ANY_HEAP_TYPE) {
-          changed = true;
-          out.push({ op: "ref.null.eq", sourcePos: op.sourcePos });
-        } else out.push(rewriteChildren(op, (child) => rewritten.get(child)!));
       }
-      rewritten.set(current, out);
+      if ("blockType" in op && op.blockType.kind === "val")
+        op = { ...op, blockType: { kind: "val", type: value(op.blockType.type) } };
+      if ((op.op === "ref.cast" || op.op === "ref.cast_null" || op.op === "ref.test") && carrier(op.typeIdx)) {
+        changed = true;
+        if (op.op === "ref.test")
+          out.push({ op: "ref.is_null", sourcePos: op.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
+        else if (op.op === "ref.cast") out.push({ op: "ref.as_non_null", sourcePos: op.sourcePos });
+      } else if (op.op === "ref.null" && op.typeIdx === ANY_HEAP_TYPE) {
+        changed = true;
+        out.push({ op: "ref.null.eq", sourcePos: op.sourcePos });
+      } else out.push(rewriteChildren(op, child));
     }
-    return rewritten.get(root)!;
-  }
+    return out;
+  });
   const functions = mod.functions.map((f) => ({
     ...f,
     locals: f.locals.map((local) => ({ ...local, type: value(local.type) })),

@@ -129,13 +129,13 @@ export function freshOrdinaryDataEntry(
   key: readonly Instr[],
   value: readonly Instr[],
   attributes: number,
-  sequence: number,
+  sequence: number | Instr,
 ): Instr[] {
   return [
     ...key,
     ...value,
     num(attributes),
-    num(sequence),
+    typeof sequence === "number" ? num(sequence) : sequence,
     { op: "ref.null", typeIdx: flags.noneHeap },
     { op: "ref.null", typeIdx: flags.noneHeap },
     { op: "struct.new", typeIdx },
