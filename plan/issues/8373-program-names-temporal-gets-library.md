@@ -172,7 +172,7 @@ runner that is not in the change.
 | Question | Answer |
 |---|---|
 | The 58 test262 files of the prototype's list, official runner, IR path | 55 pass (4 without the library). `ZonedDateTime/prototype/toJSON/basic` ran out of the worker's 1 GB and passes with 2 GB |
-| The two others | `epochMilliseconds/basic` and `toTemporalInstant/this-value-valid-date` stop at a negated BigInt literal |
+| The two others | `epochMilliseconds/basic` and `toTemporalInstant/this-value-valid-date` stop at a negated BigInt literal. PR 8408 (#8349) brings that operator; both files pass on a tree that contains it (Session K, 2026-12-23) |
 | `Temporal/prop-desc` | passes now; it did not in the prototype, on an older main |
 | Median compile time, three at a time | 20.5 s |
 | 140 random test262 files that name no library key | 94 binaries identical to main, 46 the same refusal |
@@ -181,7 +181,9 @@ runner that is not in the change.
 
 **A limit found:** the TypeScript checker has one global scope. A Script that declares a global the library reads
 (`var Math = ...`) would make the library read the program's variable. Such a program is refused by name
-(`redeclaredLibraryGlobal`). With an image the question does not arise.
+(`redeclaredLibraryGlobal`). With an image the question does not arise. No test262 file does it: #8647's library reads
+12 globals (`Object`, `Date`, `BigInt`, …), and none of the 6,643 files that mention `Temporal` or `toTemporalInstant`
+declares one of them at its top level (counted from the syntax trees, 2026-12-23).
 
 **Left for step 3** (needs #8647 on main): the registry's row for Temporal, the runner's
 `TEST262_REALM_LIBRARIES=temporal`. A program of several files gets no library yet.
