@@ -48,7 +48,7 @@ import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
+import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
@@ -457,7 +457,7 @@ const FUNCTION_WITHOUT_TO_STRING =
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise"] as const;
+const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
@@ -664,10 +664,12 @@ export function conversionBuilders(
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
       const primitive = fresh();
-      if (TO_NUMBER_ARM[kind] === "abort")
-        return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
       if (TO_NUMBER_ARM[kind] === "type-error")
-        return typeErrorThen(errors, SYMBOL_CONVERSION.number, numberConst(NaN, r));
+        return typeErrorThen(
+          errors,
+          kind === "bigint" ? BIGINT_TO_NUMBER : SYMBOL_CONVERSION.number,
+          numberConst(NaN, r),
+        );
       return [
         ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
         ...toNumber(instr, primitive, r, answers),
@@ -688,8 +690,6 @@ export function conversionBuilders(
           !converted.every((kind, i) => kind === slowNumberKinds[i])
         )
           return convert(r);
-        // Keep the program-wide abort id and diagnostic owner at the first conversion site.
-        if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
         return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];

@@ -180,10 +180,7 @@ describe("#7574 — a written static is the one a call finds", () => {
       "a static written through a parameter, then called",
       'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
-    [
-      "a static written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
-    ],
+    ["a static written on the global", "Object.keys = function () { return 1; };\nvar out = String(Object.keys({}));"],
   ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
 });
 
