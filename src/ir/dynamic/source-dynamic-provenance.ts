@@ -41,10 +41,11 @@ import { stringMemberReadLowerable } from "../capability.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
-import type {
-  IrModuleBindingDeclaration,
-  IrModuleBindingResolverOptions,
-  IrScriptVarHome,
+import {
+  bigIntOperandOption,
+  type IrModuleBindingDeclaration,
+  type IrModuleBindingResolverOptions,
+  type IrScriptVarHome,
 } from "../modules/module-bindings.js";
 import { realmConstantRead, realmMathPlan, type RealmGlobals } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
@@ -95,6 +96,7 @@ export function sourceDynamicProvenance(
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
+  const { isBigIntOperand } = bigIntOperandOption(checker);
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
   // read out of a value may be anything, which a store answered in its function does not count. (#8113) An assignment
   // pattern or a for-of head stores the dynamic value it reads, also out of a literal source; (#8135) so does a store
@@ -239,7 +241,9 @@ export function sourceDynamicProvenance(
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
-    if (checker.getTypeAtLocation(node) === any) return true;
+    // (#8349) A value the checker types with a BigInt member is the carrier: a BigInt has no other representation,
+    // whichever operator or binding answers it.
+    if (checker.getTypeAtLocation(node) === any || isBigIntOperand(node)) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
     if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
@@ -281,7 +285,7 @@ export function sourceDynamicProvenance(
       case ts.SyntaxKind.PlusEqualsToken:
         return walk(node.left, question) || walk(node.right, question);
       default:
-        // Every other binary operator answers a number, a BigInt or a Boolean.
+        // Every other binary operator answers a number or a Boolean (a BigInt answer is the checker's, above).
         return false;
     }
   };

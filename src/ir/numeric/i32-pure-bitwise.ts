@@ -243,18 +243,57 @@ function isSignedBoundedBitwiseOpKind(k: ts.SyntaxKind): boolean {
   );
 }
 
+/** Whether an expression may evaluate to a BigInt; none can where the lane has no BigInt value. */
+export type MayBeBigInt = (e: ts.Expression) => boolean;
+
+/** {@link computesWithBigInt}'s answers. A node has one checker, so one answer; each is asked for at every nesting level. */
+const computedWithBigInt = new WeakMap<ts.Expression, boolean>();
+
+/**
+ * Whether an operand `e` is computed from may be a BigInt. `undefined`: the program has no BigInt, and nothing is
+ * asked. An operator's own type is not asked for, only its operands': the checker types a nested operator by typing
+ * everything below it again, which is quadratic in a long chain.
+ */
+export function computesWithBigInt(e: ts.Expression, mayBeBigInt: MayBeBigInt | undefined): boolean {
+  if (mayBeBigInt === undefined) return false;
+  const inner = peel(e);
+  let found = computedWithBigInt.get(inner);
+  if (found === undefined) {
+    found = ts.isBinaryExpression(inner)
+      ? computesWithBigInt(inner.left, mayBeBigInt) || computesWithBigInt(inner.right, mayBeBigInt)
+      : ts.isPrefixUnaryExpression(inner) || ts.isPostfixUnaryExpression(inner)
+        ? computesWithBigInt(inner.operand, mayBeBigInt)
+        : mayBeBigInt(inner);
+    computedWithBigInt.set(inner, found);
+  }
+  return found;
+}
+
 /**
  * True iff `e`, when evaluated, is provably computable via genuine native
  * i32 arithmetic with NO ToInt32 dance anywhere in the subtree — safe to
  * hand to `emitI32PureExpr` (in `ir/from-ast.ts`). See this module's header
  * comment for the wrap-vs-saturate soundness argument.
+ * (#8377) The bitwise leaf holds for Numbers only: over BigInts the operator
+ * answers a BigInt of any size, so `mayBeBigInt` vetoes it. (The names exclude
+ * a BigInt local where they are computed.)
  */
-export function isI32PureExprIR(e: ts.Expression, names: I32PureNames, charReads?: ProvenCharReads): boolean {
-  return i32PureMagnitude(e, names, charReads) < Infinity;
+export function isI32PureExprIR(
+  e: ts.Expression,
+  names: I32PureNames,
+  charReads?: ProvenCharReads,
+  mayBeBigInt?: MayBeBigInt,
+): boolean {
+  return i32PureMagnitude(e, names, charReads, mayBeBigInt) < Infinity;
 }
 
 /** Bound on |value| of an i32-pure expression (every step of it exact in f64), Infinity for any other one. */
-function i32PureMagnitude(e: ts.Expression, names: I32PureNames, charReads?: ProvenCharReads): number {
+function i32PureMagnitude(
+  e: ts.Expression,
+  names: I32PureNames,
+  charReads: ProvenCharReads | undefined,
+  mayBeBigInt: MayBeBigInt | undefined,
+): number {
   const inner = peel(e);
   if (ts.isIdentifier(inner)) return names.has(inner.text) ? INT32_MAGNITUDE : Infinity;
   if (ts.isNumericLiteral(inner)) {
@@ -273,11 +312,11 @@ function i32PureMagnitude(e: ts.Expression, names: I32PureNames, charReads?: Pro
   // its correct computation is independently handled (unchanged) by the
   // existing bitwise lowering, so no recursion into ITS operands is needed
   // here to establish that ITS result is a safe leaf.
-  if (isSignedBoundedBitwiseOpKind(k)) return INT32_MAGNITUDE;
-  const left = i32PureMagnitude(inner.left, names, charReads);
+  if (isSignedBoundedBitwiseOpKind(k)) return computesWithBigInt(inner, mayBeBigInt) ? Infinity : INT32_MAGNITUDE;
+  const left = i32PureMagnitude(inner.left, names, charReads, mayBeBigInt);
   return left === Infinity
     ? Infinity
-    : exactArithmeticMagnitude(k, left, i32PureMagnitude(inner.right, names, charReads));
+    : exactArithmeticMagnitude(k, left, i32PureMagnitude(inner.right, names, charReads, mayBeBigInt));
 }
 
 /** The six bitwise/shift operator token kinds the outer fast-path gate applies to (including `>>>` — the OUTER op's own result-type handling is unchanged/unaffected by this module). */

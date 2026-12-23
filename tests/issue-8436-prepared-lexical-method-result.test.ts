@@ -97,6 +97,18 @@ it("an annotated binding is a contract and stays refused", async () => {
   );
 }, 60_000);
 
-it("a bitwise operator refuses a dynamic operand that may be a BigInt", async () => {
-  expect(await refusal("let x = [1n][0]; let s = 6; var out = s ^ x;", runnerOptions())).toMatch(/BigInt/);
-}, 60_000);
+it("a bitwise operator on a dynamic operand that is a BigInt answers as in node", async () => {
+  await agreesWithNode(
+    `
+var log = [];
+let big = [5n][0], other = [6n][0], one = 1;
+log.push(big ^ other, big | 6n, big << [1n][0], ~big);
+for (const mixed of [() => one ^ big, () => big >> one, () => big >>> [1n][0]])
+  try { log.push(mixed()); } catch (error) { log.push(error.name); }
+big ^= [3n][0];
+log.push(big);
+var out = log.join();`,
+    true,
+    runnerOptions(),
+  );
+}, 600_000);
