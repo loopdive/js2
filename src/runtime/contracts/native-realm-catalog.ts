@@ -1493,7 +1493,8 @@ function regexpRows(): NativeRealmIntrinsic[] {
     {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
-        ...methodProperties("RegExp.prototype", methods),
+        ...methodProperties("RegExp.prototype", regexpMethods),
+        ...methodProperties("RegExp.prototype", [regexpCompileMethod]).map(legacyProperty),
         ...REGEXP_SYMBOL_METHODS.map(({ id, key }) => symbolKeyed(reference("", id), key)),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
@@ -1987,7 +1988,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) =>
     callable &&
     (id.startsWith("%Date.prototype.") || id.startsWith("%RegExp.prototype.")) &&
-    id !== REGEXP_COMPILE_ID && // appended below
     !originalValueIntrinsics.includes(id)
       ? [id]
       : [],
@@ -2054,7 +2054,6 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...BUFFER_TRANSFER_IDS,
   ...NAMED_BUFFER_GETTER_IDS,
   ...REGEXP_SYMBOL_METHODS.map(({ id }) => id),
-  REGEXP_COMPILE_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
   // (#8221) Keep every existing selector stable.

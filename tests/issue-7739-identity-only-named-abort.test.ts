@@ -25,7 +25,6 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 180_000;
 
 it.each([
-  ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
   ["ToString of a constructor", "var s = String(Number);", "%Number%"],
