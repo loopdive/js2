@@ -1,0 +1,56 @@
+---
+id: 8687
+title: "IR path: a proxy is iterated and read as an array-like by its traps"
+status: in-progress
+sprint: current
+created: 2026-12-23
+updated: 2026-12-23
+priority: high
+horizon: s
+feasibility: easy
+reasoning_effort: medium
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+parent: 7354
+assignee: ttraenkler/session-j
+depends_on: [8541, 8602]
+related: [8097, 8098, 8126, 8415, 8642, 8684]
+---
+
+# IR path: iteration of a proxy
+
+## Problem
+
+`for (var v of new Proxy([1, 2], {}))` and `Array.from(new Proxy({ length: 1, 0: 3 }, {}))` stop at run time on the
+Prepared path ("call of a Proxy"). GetIterator dispatches on the kind of its operand and answers no proxy. An iterator,
+or an iterator's result, that is a proxy reaches `js.object.get`, the realm's [[Get]] of an ordinary object, which is
+unreachable for a proxy.
+
+Issue 8541 left the iteration of a proxy out by name. `built-ins/Array/fromAsync/asyncitems-arraylike-promise` needs it
+(its `items` is a proxy that records every read).
+
+## Implementation Plan
+
+- **Dispatch.** `byIterableKind` (`src/ir/program/dynamic-for-of.ts`) passes a proxy on to `iteratorMethodOf`, which
+  reads its `@@iterator` by `objectOperation` (issue 8541), once. A missing one is the caller's array-like or TypeError
+  arm, as for any object.
+- **Its iterator.** `iterationByMethod` treats a proxy as an object without a realm brand, as it does a function:
+  Array.prototype's `values` walks the indices, whose `length` and elements the shared array-like steps already read by
+  trap; any other method is called and runs by the protocol.
+- **The protocol.** `next`, `return`, `throw`, `done` and `value` are read by `getNamedOf`
+  (`dynamic-iterator-protocol.ts`, `dynamic-iterator-record.ts`), and so are `0` and `1` of a Map's entry
+  (`dynamic-collections.ts`).
+- **TypedArray constructors** (`dynamic-typed-array.ts`) send every object to `fromObject`; one that is no ordinary
+  object has no brand to test.
+
+**Not here:** a method of Map.prototype, Set.prototype or a generator called on a proxy, which is a TypeError and stays
+the abort by name; `Array.fromAsync`, which is not on main: its open step takes the same dispatch once PR 8509 meets
+this.
+
+### Acceptance criteria
+
+- The programs of `tests/issue-8687-ir-iterate-proxies.test.ts` print what node prints, the order of trap calls included.
+- A program that holds no proxy compiles to the same bytes.
+- No test262 file that names `Proxy` and iterates is lost.
+- Quality: one arm for a proxy, in `iteratorMethodOf`; no read by name in the protocol that bypasses `getNamedOf`.
