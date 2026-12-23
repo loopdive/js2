@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { updatedIdentifier } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 
 /**
@@ -80,13 +81,9 @@ export function collectDynamicStringLocalWidening(
         if (list) list.push(node.right);
         else writes.set(node.left.text, [node.right]);
       }
-    } else if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      ts.isIdentifier(node.operand) &&
-      candidates.has(node.operand.text) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-    ) {
-      invalid.add(node.operand.text);
+    } else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      const target = updatedIdentifier(node);
+      if (target && candidates.has(target.text)) invalid.add(target.text);
     }
     ts.forEachChild(node, (child) => visit(child, node));
   };

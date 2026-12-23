@@ -142,6 +142,8 @@ export function fillNativeRealmArrays(
   const { kernel, values } = dependencies;
   const d = nativeBuiltinFunctionOperands(tx, kernel);
   const operands: RealmArrayOperands = {
+    kernel: d,
+    read: kernel.functions.get.handle,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
@@ -179,7 +181,7 @@ export function fillNativeIndexKeys(
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
     ...keys.flat(),
-    { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
+    { op: "sequence.new_fixed", type: arrayType, length: keys.length },
   ]);
   tx.fillFunction(
     indexKey,

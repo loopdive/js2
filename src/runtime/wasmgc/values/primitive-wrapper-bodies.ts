@@ -2,17 +2,16 @@
 
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { WRAPPER_DATA, type NativeWrapperConstructor } from "../../contracts/native-realm-catalog.js";
-import {
-  PRIMITIVE_WRAPPER_DATA_FIELD,
-  PRIMITIVE_WRAPPER_KINDS,
-  type PrimitiveWrapperKind,
-} from "./primitive-wrapper-layouts.js";
+import { PRIMITIVE_WRAPPER_KINDS, type PrimitiveWrapperKind } from "./primitive-wrapper-layouts.js";
+import { ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
 interface PrimitiveWrapperStorageTypes {
   readonly objectTypeIdx: number;
   readonly propMapTypeIdx: number;
   readonly wrapperTypeIdx: number;
+  /** (#8480) The index of the first private slot, which holds the payload. */
+  readonly firstSlot: number;
   readonly initialCapacity: number;
   /** Exact state type and realm slot supplied by an authenticated layout owner. */
   readonly realmState?: { readonly stateTypeIdx: number; readonly realmGlobalIdx: number };
@@ -53,7 +52,7 @@ function checkedBindings(input: PrimitiveWrapperBodyBindings) {
   const coordinateKeys = ["objectTypeIdx", "propMapTypeIdx", "wrapperTypeIdx"];
   if (kind === "String") coordinateKeys.push("anyStrTypeIdx");
   if (kind === "Symbol") coordinateKeys.push("symbolTypeIdx");
-  const allowed = ["kind", "initialCapacity", ...coordinateKeys, "realmState"];
+  const allowed = ["kind", "initialCapacity", "firstSlot", ...coordinateKeys, "realmState"];
   if (Reflect.ownKeys(descriptors).some((key) => typeof key !== "string" || !allowed.includes(key)))
     fail("unknown binding");
   const coordinates = coordinateKeys.map((key) => {
@@ -72,6 +71,8 @@ function checkedBindings(input: PrimitiveWrapperBodyBindings) {
     (initialCapacity & (initialCapacity - 1)) !== 0
   )
     fail("initial capacity must be a positive power of two");
+  const firstSlot = value("firstSlot");
+  if (typeof firstSlot !== "number" || !Number.isSafeInteger(firstSlot) || firstSlot < 0) fail("invalid first slot");
   const payload: ValType =
     kind === "Boolean"
       ? { kind: "i32" }
@@ -108,6 +109,7 @@ function checkedBindings(input: PrimitiveWrapperBodyBindings) {
     objectTypeIdx: coordinates[0]!,
     propMapTypeIdx: coordinates[1]!,
     wrapperTypeIdx: coordinates[2]!,
+    firstSlot,
     initialCapacity,
     payload,
     realmState,
@@ -137,12 +139,11 @@ export function buildPrimitiveWrapperAllocationDefinition(
             { op: "any.convert_extern" },
             { op: "ref.cast", typeIdx: d.objectTypeIdx },
           ] as Instr[])),
-      { op: "i32.const", value: d.initialCapacity },
-      { op: "array.new_default", typeIdx: d.propMapTypeIdx },
-      { op: "i32.const", value: 0 }, // count
-      { op: "i32.const", value: 0 }, // tombstones
-      { op: "i32.const", value: d.realmState ? ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype : 0 },
-      { op: "i32.const", value: 0 }, // nextSeq
+      ...ordinaryObjectStorageFields(
+        d.propMapTypeIdx,
+        d.initialCapacity,
+        d.realmState ? ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype : 0,
+      ),
       { op: "local.get", index: 1 },
       ...(d.realmState
         ? ([
@@ -171,7 +172,7 @@ export function buildPrimitiveWrapperDataDefinition(
       { op: "local.get", index: 0 },
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: d.wrapperTypeIdx },
-      { op: "struct.get", typeIdx: d.wrapperTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+      { op: "struct.get", typeIdx: d.wrapperTypeIdx, fieldIdx: d.firstSlot },
     ],
   };
 }
@@ -317,6 +318,23 @@ export interface RealmWrapperMethodKind extends RealmWrapperKind {
   /** Each method's function value and the TypeError of a receiver that is no such value. */
   readonly methods: readonly { readonly value: readonly Instr[]; readonly throwTypeError: readonly Instr[] }[];
 }
+export function wrapperThisValue(d: WrapperRepresentation, kind: RealmWrapperKind, failure: readonly Instr[]): Instr[] {
+  return [
+    local(0),
+    ...SLOT[kind.kind].isPrimitive(d),
+    { op: "if", blockType: { kind: "empty" }, then: [local(0), { op: "return" }] },
+    local(0),
+    asAny,
+    { op: "ref.test", typeIdx: kind.typeIdx },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [local(0), { op: "call", funcIdx: kind.read }, ...SLOT[kind.kind].toCarrier(d), { op: "return" }],
+    },
+    ...failure,
+  ];
+}
+
 export interface WrapperDataOperands extends WrapperRepresentation {
   /** The kinds the realm holds; with none, no wrapper exists and every answer is "no wrapper". */
   readonly kinds: readonly RealmWrapperMethodKind[];
@@ -342,16 +360,11 @@ export function buildWrapperDataDefinition(d: WrapperDataOperands): Body {
     ...test,
     { op: "if", blockType: { kind: "empty" }, then: [...value, { op: "return" }] },
   ];
-  const thisValue = (kind: RealmWrapperMethodKind, method: number): Instr[] => [
-    ...answer([local(0), ...SLOT[kind.kind].isPrimitive(d)], [local(0)]),
-    ...answer(isWrapper(kind), data(kind)),
-    ...kind.methods[method]!.throwTypeError,
-  ];
   const method = (selector: number): Instr[] =>
     d.kinds.flatMap((kind) =>
       answer(
         [local(1), ...kind.methods[selector - 1]!.value, { op: "call", funcIdx: d.sameValue }],
-        thisValue(kind, selector - 1),
+        wrapperThisValue(d, kind, kind.methods[selector - 1]!.throwTypeError),
       ),
     );
   // A method that is no held one falls through to `null`.

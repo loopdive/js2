@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { strict as assert } from "node:assert";
-import { test } from "node:test";
-import { needsIteratorBinding } from "./test262-iterator-binding.mjs";
+import { test } from "vitest";
+import { needsIteratorBinding } from "../scripts/test262-iterator-binding.mjs";
 
 test("messages, tag strings and comments do not require a global Iterator", () => {
   for (const source of [

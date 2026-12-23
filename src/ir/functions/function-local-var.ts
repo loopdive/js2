@@ -43,6 +43,7 @@ function addBindingNames(name: ts.BindingName, counts: Map<string, number>): voi
 function collectBindings(
   body: ts.Node,
   parameterNames: Iterable<string>,
+  separateCatch = false,
 ): { bindingCounts: Map<string, number>; varDeclarations: ts.VariableDeclaration[]; containsForOf: boolean } {
   const bindingCounts = new Map<string, number>();
   for (const name of parameterNames) bindingCounts.set(name, 1);
@@ -57,6 +58,7 @@ function collectBindings(
     }
     if (ts.isForOfStatement(node)) containsForOf = true;
     if (ts.isVariableDeclaration(node)) {
+      if (separateCatch && ts.isCatchClause(node.parent) && ts.isIdentifier(node.name)) return;
       addBindingNames(node.name, bindingCounts);
       if (ts.isVariableDeclarationList(node.parent) && isVarDeclarationList(node.parent)) {
         varDeclarations.push(node);
@@ -64,7 +66,8 @@ function collectBindings(
     } else if (ts.isClassDeclaration(node) && node.name) {
       bindingCounts.set(node.name.text, (bindingCounts.get(node.name.text) ?? 0) + 1);
     } else if (ts.isCatchClause(node) && node.variableDeclaration) {
-      addBindingNames(node.variableDeclaration.name, bindingCounts);
+      if (!separateCatch || !ts.isIdentifier(node.variableDeclaration.name))
+        addBindingNames(node.variableDeclaration.name, bindingCounts);
     }
     forEachChild(node, visit);
   };
@@ -73,26 +76,37 @@ function collectBindings(
 }
 
 const repeatedNames = new WeakMap<ts.Node, ReadonlySet<string>>();
+const repeatedFunctionVars = new WeakMap<ts.Node, ReadonlySet<string>>();
 
 /**
  * (#7354) Whether the `var` `declaration` shares its name with another binding of its function (or script): a
- * second `var` at any block depth, a parameter, a function, class, catch or lexical declaration. Lowering binds a
+ * second `var` at any block depth, a parameter, a function, class, overlapping catch or lexical declaration. Lowering binds a
  * `var` in its own block, so a repeat would open a second, separate local where JavaScript has one hoisted binding.
  */
 export function isRepeatedVarBinding(declaration: ts.VariableDeclaration, name: string): boolean {
   if (!ts.isVariableDeclarationList(declaration.parent) || !isVarDeclarationList(declaration.parent)) return false;
   let owner: ts.Node = declaration;
   while (owner.parent && !isFunctionBoundary(owner)) owner = owner.parent;
-  let names = repeatedNames.get(owner);
+  // A var declared directly in the function body cannot be inside the catch
+  // whose parameter shadows it. The handler installs a fresh payload slot
+  // and restores the enclosing scope on exit. Keep the conservative count
+  // for nested vars, especially var initializers within a same-name catch.
+  const statement = declaration.parent.parent;
+  const separateCatch =
+    isFunctionBoundary(owner) &&
+    ts.isVariableStatement(statement) &&
+    statement.parent === (owner as ts.FunctionLikeDeclaration).body;
+  const cache = separateCatch ? repeatedFunctionVars : repeatedNames;
+  let names = cache.get(owner);
   if (!names) {
     const body = isFunctionBoundary(owner) ? (owner as ts.FunctionLikeDeclaration).body! : owner;
     const parameters = new Map<string, number>();
     if (isFunctionBoundary(owner))
       for (const parameter of (owner as ts.FunctionLikeDeclaration).parameters)
         addBindingNames(parameter.name, parameters);
-    const { bindingCounts } = collectBindings(body, parameters.keys());
+    const { bindingCounts } = collectBindings(body, parameters.keys(), separateCatch);
     names = new Set([...bindingCounts].flatMap(([name, count]) => (count > 1 ? [name] : [])));
-    repeatedNames.set(owner, names);
+    cache.set(owner, names);
   }
   return names.has(name);
 }

@@ -2,8 +2,10 @@
 
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
+import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import {
   createsFunctionObjects,
+  nativeDynamicLane,
   programDynamicContracts,
   type DynamicSourceInput,
 } from "../dynamic/source-dynamic-contracts.js";
@@ -45,7 +47,7 @@ import { createModuleExports } from "../modules/module-export-resolution.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
-import { prepareSourceGlobals } from "./program-source-globals.js";
+import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "../runtime/contracts/prepared.js";
@@ -1335,6 +1337,7 @@ export function prepareIrProgramSources(
     checker: input.checker,
     identity,
     functionObjects: createsFunctionObjects(input.policy),
+    scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
   if (refused) return refused;
   const sourceMapCatalog =
@@ -1395,7 +1398,6 @@ export function prepareIrProgramSources(
         numberStorage: "f64",
         allowHostExterns: input.policy.target === "host",
         allowBuiltinMapExtern: input.policy.target === "host" && input.policy.stringConst?.storage !== "native",
-        allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         ...dynamicContracts.bindingHomes,
         scriptVarModel: "with-for-in-of-heads",
@@ -1417,6 +1419,7 @@ export function prepareIrProgramSources(
           declarationValues: dynamicContracts.declarationValues.filter((node) => node.getSourceFile() === sourceFile),
           carrierExports: input,
           called: code.calledSources.has(sourceFile),
+          scriptEntry: input.entrySourceGoal === "script" && sourceFile === input.entrySource,
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
@@ -1482,10 +1485,7 @@ export function prepareIrProgramSources(
       signatures,
       diagnostic,
     );
-    for (const value of values) {
-      globalById.set(value.home.globalRef.binding.bindingId, value.global);
-      globalByDeclaration.set(value.declaration, value.global);
-    }
+    prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
     diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
@@ -1519,6 +1519,9 @@ export function prepareIrProgramSources(
       identity,
       allocations,
       dynamicContracts,
+      objectCreate: nativeDynamicLane(input.policy)
+        ? prepareObjectCreateProof(input.checker, input.sourceFiles)
+        : undefined,
       signatures,
       bodyResults,
       globals,
