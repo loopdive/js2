@@ -7,8 +7,10 @@
  *   - the Date Time String Format (§21.4.1.32): `YYYY[-MM[-DD]]` (or a ±YYYYYY expanded year), then optionally
  *     `THH:mm[:ss[.sss]]` and `Z` or `±HH:mm`;
  *   - a string that starts with a letter: the RFC 2822 / toString / toDateString forms the formatters write
- *     (`date-format-body.ts`): an optional weekday, `DD Mon YYYY` or `Mon DD YYYY`, an optional `HH:mm[:ss]`, an
- *     optional `GMT` / `UTC` / `±HHMM` zone, any trailing text (a `(Coordinated Universal Time)` suffix).
+ *     (`date-format-body.ts`): an optional weekday, `DD Mon YYYY` or `Mon DD YYYY` with a year of four to six digits, an
+ *     optional `HH:mm[:ss]` with `AM` / `PM`, an optional zone by name (`ZONE_WORDS`) and by `±HHMM`, and an optional
+ *     comment in parentheses (a `(Coordinated Universal Time)` suffix). Any other text is no date: skipping it would
+ *     give a wrong time.
  * Without a host there is no timezone database, so local time is UTC (offset 0).
  */
 import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
@@ -28,6 +30,24 @@ const C_ZERO = 48;
 const C_NINE = 57;
 const C_SPACE = 32;
 const C_COMMA = 44;
+const C_OPEN = 40;
+const C_CLOSE = 41;
+
+/** The zones RFC 2822 names (§4.3), as hours from UTC. */
+const ZONE_WORDS: readonly (readonly [string, number])[] = [
+  ["GMT", 0],
+  ["UTC", 0],
+  ["UT", 0],
+  ["Z", 0],
+  ["EST", -5],
+  ["EDT", -4],
+  ["CST", -6],
+  ["CDT", -5],
+  ["MST", -7],
+  ["MDT", -6],
+  ["PST", -8],
+  ["PDT", -7],
+];
 
 type ParseLayout = Pick<NativeStringLayout, "anyStrTypeIdx" | "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
 
@@ -51,7 +71,7 @@ const L_TZM = 16;
 const L_FAIL = 17;
 const L_ACC = 18;
 const L_DAYS = 19;
-// The lowercased letters of a month name.
+// The lowercased letters of a word (`readWord`), 0 where it is shorter.
 const L_M0 = 20;
 const L_M1 = 21;
 const L_M2 = 22;
@@ -124,6 +144,9 @@ function scanner(dataTypeIdx: number) {
   ];
   // Leaves an i32 bool: (i<len) && data[i]==code.
   const peekIs = (code: number): NeutralInstr[] => ifMore([getI(L_C), i32c(code), { op: "i32.eq" }], [i32c(0)], "i32");
+  // Leaves an i32 bool: (i<len) && data[i]!=code.
+  const peekOther = (code: number): NeutralInstr[] =>
+    ifMore([getI(L_C), i32c(code), { op: "i32.ne" }], [i32c(0)], "i32");
   // Leaves an i32 bool: (i<len) && isAlpha(data[i]).
   const peekLetter = (): NeutralInstr[] => ifMore(cIsAlpha(), [i32c(0)], "i32");
   // `then` where the next code unit is a digit (not consumed).
@@ -182,7 +205,7 @@ function scanner(dataTypeIdx: number) {
       ],
       fail(),
     );
-  return { loadAt, peekIs, peekSign, peekLetter, ifDigitNext, ifNext, skipWhile, readDigits, expectChar };
+  return { loadAt, peekIs, peekOther, peekSign, peekLetter, ifDigitNext, ifNext, skipWhile, readDigits, expectChar };
 }
 type Scanner = ReturnType<typeof scanner>;
 
@@ -302,57 +325,76 @@ function isoFields(s: Scanner): NeutralInstr[] {
     ]),
   ];
 }
-/** The month named by the three letters at `i` (any case) into `month`, consumed; any other name sets `fail`. */
-function monthName(s: Scanner): NeutralInstr[] {
-  // c lowercased into `reg`: select(c+32, c, isUpper), branch-free.
-  const lowercase = (reg: number): NeutralInstr[] => [
-    getI(L_C),
-    i32c(32),
-    { op: "i32.add" },
-    getI(L_C),
-    ...cInRange(65, 90),
-    { op: "select" },
-    setI(reg),
-  ];
-  const named = (name: string, month: number, otherwise: NeutralInstr[]): NeutralInstr[] => [
-    ...[L_M0, L_M1, L_M2].flatMap((reg, index): NeutralInstr[] => [
-      getI(reg),
-      i32c(name.charCodeAt(index)),
-      { op: "i32.eq" },
-      ...(index > 0 ? [{ op: "i32.and" } satisfies NeutralInstr] : []),
-    ]),
-    { op: "if", blockType: { kind: "empty" }, then: [i64c(BigInt(month)), setI(L_MONTH)], else: otherwise },
-  ];
-  return guarded([
-    // i+3 <= len
-    getI(L_I),
-    i32c(3),
-    { op: "i32.add" },
-    getI(L_LEN),
-    { op: "i32.gt_s" },
+/** The letters at `i` lowercased into `m0`..`m2`, consumed. A fourth letter stays, and no form goes on with one. */
+const readWord = (s: Scanner): NeutralInstr[] => [
+  ...[L_M0, L_M1, L_M2].flatMap((reg) => [i32c(0), setI(reg)]),
+  ...[L_M0, L_M1, L_M2].flatMap((reg): NeutralInstr[] => [
+    ...s.peekLetter(),
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: fail(),
-      else: [
-        ...[L_M0, L_M1, L_M2].flatMap((reg, k) => [...s.loadAt(k), ...lowercase(reg)]),
-        ...DATE_MONTH_ABBR.reduceRight(
-          (otherwise: NeutralInstr[], name, index) => named(name.toLowerCase(), index + 1, otherwise),
-          fail(),
-        ),
-        ...guarded(advance(3)),
-      ],
+      // An ASCII letter's lower case has bit 5 set.
+      then: [getI(L_C), i32c(32), { op: "i32.or" }, setI(reg), ...advance(1)],
     },
+  ]),
+];
+
+/** The instructions `words` has for the word `readWord` read, else `otherwise`. */
+const byWord = (words: readonly (readonly [string, NeutralInstr[]])[], otherwise: NeutralInstr[]): NeutralInstr[] =>
+  words.reduceRight<NeutralInstr[]>(
+    (rest, [word, then]) => [
+      ...[L_M0, L_M1, L_M2].flatMap((reg, index): NeutralInstr[] => [
+        getI(reg),
+        i32c(index < word.length ? word.toLowerCase().charCodeAt(index) : 0),
+        { op: "i32.eq" },
+        ...(index > 0 ? [{ op: "i32.and" } satisfies NeutralInstr] : []),
+      ]),
+      { op: "if", blockType: { kind: "empty" }, then, else: rest },
+    ],
+    otherwise,
+  );
+
+/** The month named by the word at `i` (any case) into `month`; any other word sets `fail`. */
+const monthName = (s: Scanner): NeutralInstr[] =>
+  guarded([
+    ...readWord(s),
+    ...byWord(
+      DATE_MONTH_ABBR.map((name, index) => [name, [i64c(BigInt(index + 1)), setI(L_MONTH)]]),
+      fail(),
+    ),
   ]);
-}
+
+/** The zone `hours` from UTC. */
+const zoneOf = (hours: number): NeutralInstr[] => [
+  i64c(BigInt(Math.sign(hours))),
+  setI(L_TZSIGN),
+  i64c(BigInt(Math.abs(hours))),
+  setI(L_TZH),
+];
+
+/** `hour` of a twelve-hour clock, 0 to 12, on a clock of 24: 12 is the half day's start at `offset`. */
+const halfDay = (offset: bigint): NeutralInstr[] => [
+  getI(L_HOUR),
+  i64c(12n),
+  { op: "i64.gt_s" },
+  { op: "if", blockType: { kind: "empty" }, then: fail() },
+  getI(L_HOUR),
+  i64c(12n),
+  { op: "i64.rem_s" },
+  i64c(offset),
+  { op: "i64.add" },
+  setI(L_HOUR),
+];
 
 /** The RFC 2822 / toString / toDateString forms' fields. */
 function rfcFields(s: Scanner): NeutralInstr[] {
-  // A 1- or 2-digit day of the month.
-  const day = (): NeutralInstr[] => [
-    ...s.readDigits(1, L_DAY),
-    ...guarded(s.ifDigitNext([...accumulate(L_DAY), ...advance(1)])),
+  // `least` to `most` digits into `dest`.
+  const digits = (least: number, most: number, dest: number): NeutralInstr[] => [
+    ...s.readDigits(least, dest),
+    ...Array.from({ length: most - least }, () => s.ifDigitNext([...accumulate(dest), ...advance(1)])).flat(),
   ];
+  const day = (): NeutralInstr[] => guarded(digits(1, 2, L_DAY));
+  const year = (): NeutralInstr[] => guarded(digits(4, 6, L_YEAR));
   const skipSpaces = (): NeutralInstr => s.skipWhile(() => s.peekIs(C_SPACE));
   return [
     // An optional weekday: three letters followed by ',' (toUTCString) or by ' ' and a letter (toString); a leading
@@ -401,24 +443,33 @@ function rfcFields(s: Scanner): NeutralInstr[] {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...monthName(s), skipSpaces(), ...day(), skipSpaces(), ...s.readDigits(4, L_YEAR)],
-        else: [...day(), skipSpaces(), ...monthName(s), skipSpaces(), ...s.readDigits(4, L_YEAR)],
+        then: [...monthName(s), skipSpaces(), ...day(), skipSpaces(), ...year()],
+        else: [...day(), skipSpaces(), ...monthName(s), skipSpaces(), ...year()],
       },
     ]),
     // An optional HH:mm[:ss].
     ...guarded([
       skipSpaces(),
       ...s.ifDigitNext([
-        ...s.readDigits(2, L_HOUR),
+        ...digits(1, 2, L_HOUR),
         ...s.expectChar(C_COLON),
         ...s.readDigits(2, L_MIN),
         ...guarded(s.ifNext(C_COLON, s.readDigits(2, L_SEC))),
       ]),
     ]),
-    // An optional zone: letters (GMT / UTC / Z) skipped, then an optional ±HH[:]MM.
+    // An optional AM or PM, then an optional zone: a word, ±HH[:]MM, or both (`GMT+0100`), where the number counts.
     ...guarded([
       skipSpaces(),
-      ...guarded([...s.peekLetter(), { op: "if", blockType: { kind: "empty" }, then: [s.skipWhile(s.peekLetter)] }]),
+      ...readWord(s),
+      ...byWord(
+        [
+          ["AM", [...halfDay(0n), skipSpaces(), ...readWord(s)]],
+          ["PM", [...halfDay(12n), skipSpaces(), ...readWord(s)]],
+        ],
+        [],
+      ),
+      ...byWord([["", []], ...ZONE_WORDS.map(([word, hours]) => [word, zoneOf(hours)] as const)], fail()),
+      skipSpaces(),
       ...guarded([
         ...s.peekSign(),
         {
@@ -428,8 +479,11 @@ function rfcFields(s: Scanner): NeutralInstr[] {
         },
       ]),
     ]),
-    // Any trailing text: advance `i` to `len`.
-    ...guarded([getI(L_LEN), setI(L_I)]),
+    // An optional comment in parentheses.
+    ...guarded([
+      skipSpaces(),
+      ...s.ifNext(C_OPEN, [s.skipWhile(() => s.peekOther(C_CLOSE)), ...s.ifNext(C_CLOSE), skipSpaces()]),
+    ]),
   ];
 }
 
