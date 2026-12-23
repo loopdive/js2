@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** (#8845) `Date.UTC`'s MakeDay, MakeTime, MakeDate and TimeClip (ECMA-262 §21.4.1), compiled by the compiler itself. */
+/**
+ * (#8845, #8852) The calendar of Date (ECMA-262 §21.4.1), compiled by the compiler itself: `Date.UTC`'s MakeDay,
+ * MakeTime, MakeDate and TimeClip, and the fields of a time value.
+ */
+import { DATE_COMPONENTS, type DateComponent } from "../../shared/contracts/date-components.js";
 import { F64, I32, type LibraryFunction } from "../library-function.js";
 
 /**
@@ -64,6 +68,82 @@ export function Date_utc(
     Math.trunc(hours) * 3600000 + Math.trunc(minutes) * 60000 + Math.trunc(seconds) * 1000 + Math.trunc(ms);
   const clipped: number = date * 86400000 + time;
   return Math.abs(clipped) <= 8.64e15 ? clipped + 0 : 0 / 0;
+}
+`,
+};
+
+const at = (component: DateComponent): number => DATE_COMPONENTS.indexOf(component);
+
+/** Eras of 400 years that make the day number of every time value positive, and four times it still an int32. */
+const ERAS = 680;
+const DAYS_PER_ERA = 146097;
+
+/** The `field` for which {@link CIVIL_FIELD} answers the whole date, `year * 10000 + month * 100 + date` from month 1. */
+export const PACKED_CIVIL = DATE_COMPONENTS.length;
+
+/**
+ * The year, month or date (`field`, its position in `DATE_COMPONENTS`) of a day number of a time value, by Neri and
+ * Schneider: the year begins in March, so its days from 306 on are the next year's January and February.
+ */
+export const CIVIL_FIELD: LibraryFunction = {
+  name: "Date_civilField",
+  params: [F64, I32],
+  callees: [],
+  source: `
+export function Date_civilField(days: number, field): number {
+  const n: number = (4 * (days | 0) + ${4 * (719468 + ERAS * DAYS_PER_ERA) + 3}) | 0;
+  const century: number = (n / ${DAYS_PER_ERA}) | 0;
+  const k: number = (n - century * ${DAYS_PER_ERA}) | 3;
+  const yearOfCentury: number = (k / 1461) | 0;
+  const dayOfYear: number = (k - yearOfCentury * 1461) >> 2;
+  const wraps: boolean = dayOfYear >= 306;
+  const year: number = 100 * century + yearOfCentury - ${400 * ERAS} + (wraps ? 1 : 0);
+  const f: number = (2141 * dayOfYear + 197913) | 0;
+  const marchBased: number = f >> 16;
+  const month: number = wraps ? marchBased - 13 : marchBased - 1;
+  const date: number = (((f & 65535) / 2141) | 0) + 1;
+  switch (field) {
+    case ${at("year")}: return year;
+    case ${at("month")}: return month;
+    case ${at("date")}: return date;
+    default: return year * 10000 + (month + 1) * 100 + date;
+  }
+}
+`,
+};
+
+/**
+ * One field of a time value (ECMA-262 §21.4.1.3 to 14) by its position in `DATE_COMPONENTS`, NaN for an invalid time.
+ * Local time is UTC, as for every native Date: no realm holds a time-zone capability.
+ */
+export const DATE_COMPONENT: LibraryFunction = {
+  name: "Date_component",
+  params: [F64, I32],
+  callees: [CIVIL_FIELD],
+  source: `
+export function Date_component(time: number, component): number {
+  if (time !== time) return time;
+  const days: number = Math.floor(time / 86400000);
+  const ms: number = time - days * 86400000;
+  switch (component) {
+    case ${at("year")}: case ${at("month")}: case ${at("date")}: return Date_civilField(days, component);
+    case ${at("hours")}: return ${over("ms", 3600000)};
+    case ${at("minutes")}: {
+      const minutes: number = ${over("ms", 60000)};
+      return minutes - ${over("minutes", 60)} * 60;
+    }
+    case ${at("seconds")}: {
+      const seconds: number = ${over("ms", 1000)};
+      return seconds - ${over("seconds", 60)} * 60;
+    }
+    case ${at("milliseconds")}: return ms - ${over("ms", 1000)} * 1000;
+    case ${at("day")}: {
+      const fromSunday: number = days + 4;
+      return fromSunday - ${over("fromSunday", 7)} * 7;
+    }
+    // timezoneOffset
+    default: return 0;
+  }
 }
 `,
 };

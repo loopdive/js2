@@ -22,12 +22,22 @@ const calleesOf =
     return handle;
   };
 
-const libraryHelper = (fn: LibraryFunction): NativeSourceObjectOwnHelper => ({
-  name: fn.name,
-  signature: signature(fn),
-  needs: fn.callees.map(libraryHelper),
-  body: (_dependencies, _tx, needs, lower) => lower(fn, calleesOf(fn, needs)),
-});
+const helpers = new Map<LibraryFunction, NativeSourceObjectOwnHelper>();
+
+/** The one helper of a library function: a realm reserves a helper once, however many rows and helpers call it. */
+export function libraryHelper(fn: LibraryFunction): NativeSourceObjectOwnHelper {
+  let helper = helpers.get(fn);
+  if (!helper) {
+    helper = {
+      name: fn.name,
+      signature: signature(fn),
+      needs: fn.callees.map(libraryHelper),
+      body: (_dependencies, _tx, needs, lower) => lower(fn, calleesOf(fn, needs)),
+    };
+    helpers.set(fn, helper);
+  }
+  return helper;
+}
 
 export const libraryRow = (fn: LibraryFunction): NativeSourceObjectRow => ({
   signature: signature(fn),
