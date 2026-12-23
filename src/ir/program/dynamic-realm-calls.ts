@@ -8,6 +8,7 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
@@ -232,16 +233,18 @@ export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string)
 
 /**
  * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
- * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`.
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
+ * object whose properties nothing inherited joins: a property descriptor.
  */
 export function dataObject(
   b: Pick<ChainBuilders, "fresh" | "text">,
   properties: readonly (readonly [name: string, value: IrValueId])[],
   result: IrValueId,
+  create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall("js.object.create-default", [], result),
+    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
@@ -576,6 +579,14 @@ export function accessFunctionArguments(
     b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, resultType),
   ];
 }
+
+/** (#8634) Whether (a boolean) the ordinary object `value` has the realm brand `brand`, into `result`. */
+export const hasBrand = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  value: IrValueId,
+  brand: RealmBrand,
+  result: IrValueId,
+): IrInstr[] => b.selectorCall("js.object.has-brand", [value], brand, result);
 
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
