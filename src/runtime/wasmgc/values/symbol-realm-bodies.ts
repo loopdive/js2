@@ -289,10 +289,17 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
   return { locals: scan.locals, body: [...scan.body, { op: "ref.null.extern" }] };
 }
 
-/** An initial built-in property can only have a string or well-known Symbol key.
- * A program-created Symbol can still name an actual stored descriptor. */
-export function programSymbolOnPartialShape(
-  d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "sameValue">,
+/**
+ * `[] -> [i32]`: whether the storage of the identity-only object in local `owner`, which has missed the Symbol key in
+ * local `key`, holds every such key the object owns, so the miss is certain. A program-created Symbol is absent on every
+ * partial prototype, a well-known one only with a proof for that owner and key. (#8350) A constructor's Symbol keys are
+ * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
+ */
+export function symbolStorageIsComplete(
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
+  >,
   owner: number,
   key: number,
 ): Instr[] {
@@ -300,6 +307,11 @@ export function programSymbolOnPartialShape(
   const n = (value: number): Instr => ({ op: "i32.const", value });
   const symbol = d.propertySymbolType;
   const value: Instr[] = [get(key), { op: "any.convert_extern" }];
+  const symbolId = (): Instr[] => [
+    ...structuredClone(value),
+    { op: "ref.cast", typeIdx: symbol },
+    { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+  ];
   return [
     ...value,
     { op: "ref.test", typeIdx: symbol },
@@ -307,9 +319,7 @@ export function programSymbolOnPartialShape(
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
-        ...structuredClone(value),
-        { op: "ref.cast", typeIdx: symbol },
-        { op: "struct.get", typeIdx: symbol, fieldIdx: ID_FIELD },
+        ...symbolId(),
         n(LAST_WELL_KNOWN_SYMBOL_ID),
         { op: "i32.gt_u" },
         n(0),
@@ -320,6 +330,25 @@ export function programSymbolOnPartialShape(
           { op: "i32.or" },
         ]),
         { op: "i32.and" },
+        get(owner),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: d.objectTypeIdx },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): Instr[] =>
+          absentSymbolId !== undefined
+            ? [
+                get(owner),
+                { op: "global.get", index: singleton },
+                { op: "call", funcIdx: d.sameValue },
+                ...symbolId(),
+                n(absentSymbolId),
+                { op: "i32.eq" },
+                { op: "i32.and" },
+                { op: "i32.or" },
+              ]
+            : [],
+        ),
       ],
       else: [n(0)],
     },

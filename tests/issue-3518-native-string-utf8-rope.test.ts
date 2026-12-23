@@ -22,6 +22,7 @@ import {
   buildStringCopyTreeDefinition,
   buildStringFlattenDefinition,
 } from "../src/runtime/wasmgc/values/string-flatten-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 import { buildStringUtf8ToFlatDefinition } from "../src/runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { projectFlattenAdapterStaging } from "../scripts/verify-native-scanner-source-preservation.mjs";
 import { emitBinary } from "../src/emit/binary.js";
@@ -29,7 +30,7 @@ import { emitWat } from "../src/emit/wat.js";
 import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import { makeNativeStrShared } from "../src/codegen/native-strings-shared.js";
 import { addFuncType, getOrRegisterArrayType } from "../src/codegen/registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
+import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "../src/codegen/func-space.js";
 import { nativeStringLiteralInstrs } from "../src/codegen/native-strings.js";
 import { compile } from "../src/index.js";
 
@@ -219,7 +220,7 @@ function buildModule(importCount: number) {
     kind: "present",
     handle: pack.utf8Decoder!.handle,
   });
-  expect(pack.copyTree.object.body).toEqual(canonical.body);
+  expect(pack.copyTree.object.body).toEqual(neutralToGc(canonical.body));
   expect(pack.copyTree.object.locals).toEqual(canonical.locals);
   for (const entry of entries) {
     tx.fillFunction(entry.token, probeDefinition(entry.tree, entry.mode, state));
@@ -355,7 +356,13 @@ function legacy(utf8Storage: boolean, options: { stale?: boolean; throwDecoder?:
   };
   const selections: unknown[] = [],
     worklists: number[] = [];
+  const recordPush = (fn: WasmFunction) => {
+    events.push("push:" + fn.name);
+    captured.push(fn);
+    pending.push({ name: fn.name!, body: fn.body.length, locals: fn.locals.length });
+  };
   const dependencies = {
+    neutralToGc,
     addFuncType: (...args: Parameters<typeof addFuncType>) => {
       events.push("type");
       return addFuncType(...args);
@@ -369,11 +376,13 @@ function legacy(utf8Storage: boolean, options: { stale?: boolean; throwDecoder?:
       return mintDefinedFunc(...args);
     },
     pushDefinedFunc: (context: typeof ctx, handle: number, fn: WasmFunction) => {
-      events.push("push:" + fn.name);
-      captured.push(fn);
-      pending.push({ name: fn.name!, body: fn.body.length, locals: fn.locals.length });
+      recordPush(fn);
       pushDefinedFunc(context, handle, fn);
       expect(ctx.mod.functions.at(-1)).toBe(fn);
+    },
+    pushNeutralFunc: (...args: Parameters<typeof pushNeutralFunc>) => {
+      pushNeutralFunc(...args);
+      recordPush(ctx.mod.functions.at(-1)!);
     },
     nativeStringLiteralInstrs: (...args: Parameters<typeof nativeStringLiteralInstrs>) => {
       events.push("empty");
