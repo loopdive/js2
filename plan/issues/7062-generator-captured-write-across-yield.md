@@ -41,3 +41,12 @@ function* gen(){ for (let i = 0; i < 3; i++) yield () => i; }   // compile failu
 
 
 > Filed from the 2026-10-15 compiler audit follow-ups (surfaced by the #6991–#7001 implementation PRs). Under `plan/method/ir-only-development-freeze.md` a direct-AST semantic fix needs a specific user disposition; IR/shared-runtime work does not.
+
+## More programs (measured on main 6609241946, 2026-12-22)
+
+The ordinary and the legacy path give NaN, not only a stale value, when the generator itself writes the captured variable
+after a `yield`. Node gives 2, then 5:
+
+```js
+function* g() { let s = 0; const f = () => s; s += 2; yield 1; s += 3; yield s; }   // the second value is NaN
+```

@@ -23,7 +23,7 @@ import {
 } from "../modules/imported-functions.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
+import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "../planning-identity.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
@@ -86,7 +86,7 @@ export function prepareSourceDirectCalls(
       declaration !== undefined &&
       ts.isFunctionDeclaration(declaration) &&
       declaration.name !== undefined &&
-      (preparedBindingRewritten(checker, declaration.name) ||
+      (callReadsBinding(checker, declaration) ||
         (declarationValues.has(declaration) && codeStrictness(declaration).ambientThisStrict !== undefined))
     );
   };
