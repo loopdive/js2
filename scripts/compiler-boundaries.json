@@ -15600,6 +15600,14 @@
       "nextBoundary": "Separate TypeScript member-name classification from the ordered IR key conversion shared by object and class definitions."
     },
     {
+      "path": "src/ir/objects/literal-super.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8309",
+      "nextBoundary": "Move object method super admission into the frontend while retaining home object lowering in IR core."
+    },
+    {
       "path": "src/ir/objects/literal-descriptors.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
