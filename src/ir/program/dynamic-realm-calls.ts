@@ -16,6 +16,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
+import type { SharedFunction } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -268,6 +269,9 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
+/** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
+export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
+
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
@@ -332,9 +336,25 @@ export function unlessUndefined(
 /**
  * (#7557) The front end's helper symbol for the realm's built-in caller's body (`realm-builtin-caller.ts`): its
  * operands are the built-in, the call's `this` and the argument vector; the legalization writes the built-ins'
- * algorithms (`dynamic-builtin-call.ts`).
+ * identity ladder (`dynamic-builtin-call.ts`).
  */
 export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
+export const BUILTIN_CALL_PARAMETERS = ["callee", "receiver", "args"] as const;
+
+/**
+ * (#8455) The helper symbol of the shared function that answers a call of a held built-in with the caller's operands
+ * (`src/ir/objects/shared-functions.ts`), so the caller's body holds the identity tests and no algorithm. `key` names
+ * the algorithm alone, never what else the program holds: a program image is linked by it (#8374).
+ */
+const BUILTIN_FUNCTION_HELPER = "__ir_realm_builtin:";
+export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_HELPER + key;
+export const builtinOfHelper = (symbol: string): string | undefined =>
+  symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
+
+export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
+  const key = builtinOfHelper(symbol);
+  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
+};
 
 /**
  * (#8071) The front end's helper symbol the initializer of a program holding promises ends with: the legalization
