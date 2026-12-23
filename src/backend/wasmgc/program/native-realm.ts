@@ -629,7 +629,8 @@ function reserveKernelRegExp(
   { features }: HeldFamilies,
   { layouts }: KernelLayouts,
 ) {
-  const { key, intrinsics } = pack.requirements.description;
+  const { key, intrinsics } = pack.requirements.description,
+    regexpLiterals = pack.strings.regexp?.literals;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
@@ -647,11 +648,11 @@ function reserveKernelRegExp(
           refusesUnbuiltMatchParts: regexpUses.exec || regexpUses.replace,
         })
       : undefined;
-  const regexp = pack.strings.regexp
+  const regexp = regexpLiterals
     ? reserveNativeRealmRegExpResources(tx, key + ":regexp", {
         object: layouts.object,
         propMap: layouts.propMap,
-        matcher: pack.strings.regexp.literals.carrier,
+        matcher: regexpLiterals.carrier,
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
       })
     : undefined;
