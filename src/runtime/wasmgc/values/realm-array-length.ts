@@ -3,7 +3,7 @@ import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../contracts/well-known-symbols.js";
 import { buildAccessorCall, type BuiltinFunctionPropertyOperands } from "./builtin-function-property-bodies.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
-import { kernelGetInto } from "./kernel-get-body.js";
+import { kernelGetInto, ROOT_MISS } from "./kernel-get-body.js";
 import type { RealmArrayOperands } from "./realm-array-bodies.js";
 import { localGet as get, localSet as set, i32Const as n } from "./emit-idioms.js";
 
@@ -12,7 +12,7 @@ export interface LengthConversion {
   readonly read: FuncHandle;
 }
 type Slots = Record<
-  "writable" | "value" | "method" | "answer" | "length" | "newLength" | "lengthEntry" | "obj",
+  "writable" | "value" | "method" | "answer" | "length" | "newLength" | "lengthEntry" | "obj" | "cursor",
   number
 >;
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
@@ -29,7 +29,10 @@ const test = (index: number, typeIdx: number): Instr[] => [
 function convert(d: RealmArrayOperands, l: Slots): Instr[] {
   const k = d.kernel;
   if (k.boxFamilySymbol === undefined) return [{ op: "unreachable" }];
-  const lookup = (key: Instr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method);
+  // The deletion cursor is free until the subsequent shrink algorithm.
+  const status = l.cursor;
+  const lookup = (key: Instr[]) => kernelGetInto(d.read, [get(l.value), ...key, get(l.value)], l.method, status);
+  const wellKnown = (id: number) => lookup([n(id), call(k.boxFamilySymbol!)]);
   const primitive = (): Instr[] => [
     get(l.answer),
     { op: "ref.is_null" },
@@ -64,8 +67,28 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
       ],
     },
   ];
+  // A realm that does not hold the root's own `toString` misses it there. Its text, "[object " and the tag, is no
+  // number whatever the tag is, so only the read of the tag is left to do. The root's `valueOf` answers the object
+  // itself, which goes on to `toString` as the miss does.
+  const rootToString: Instr[] = k.rootProperties.some(({ key }) => key === "toString")
+    ? []
+    : [
+        get(status),
+        n(ROOT_MISS),
+        { op: "i32.eq" },
+        {
+          op: "if",
+          blockType: empty,
+          then: [
+            ...wellKnown(WELL_KNOWN_SYMBOL_IDS.toStringTag),
+            { op: "global.get", index: k.undefinedGlobal },
+            set(l.answer),
+            { op: "br", depth: 1 },
+          ],
+        },
+      ];
   return [
-    ...lookup([n(WELL_KNOWN_SYMBOL_IDS.toPrimitive), call(k.boxFamilySymbol)]),
+    ...wellKnown(WELL_KNOWN_SYMBOL_IDS.toPrimitive),
     get(l.method),
     { op: "ref.is_null" },
     ...buildClosureUndefinedTest(l.method, d.anyValueTypeIdx),
@@ -92,6 +115,7 @@ function convert(d: RealmArrayOperands, l: Slots): Instr[] {
           body: [
             ...attempt("valueOf"),
             ...attempt("toString"),
+            ...rootToString,
             ...d.throwTypeError("Cannot convert object to primitive value"),
           ],
         },
