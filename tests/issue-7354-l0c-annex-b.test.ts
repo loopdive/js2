@@ -125,6 +125,9 @@ describe("#7354 L0c — block functions in dead code", () => {
   });
 
   it("holds a cell whose capturing closure is dead code", async () => {
-    await agrees("function t(){ if (false) { function g(){ x; } } var x = 1; return typeof x; }\nvar out = t();");
+    await agrees(
+      "function t(n){ if (false) { function g(){ x; } } var x = n; return typeof x + x; }\n" +
+        "var out = t(1) + t('a');",
+    );
   });
 });

@@ -113,7 +113,9 @@ After the review of 9657aa738a (2026-12-23), four errors of this change and an o
 - An annotated function that writes such a binding threw out of the compile. Closures, nested functions and calls now
   pass and bind a capture in one place each (`captureArgument`, `bindCapture`); the program is refused, as on main.
 - A program with such a binding and no closure at all was refused as a whole ("a mutable capture cell needs a closure
-  root"). The refusal had no reason left: cell types are reserved on their own. It is gone.
+  root"). The refusal had no reason left: cell types are reserved on their own. It is gone. A program that takes nothing
+  from the native runtime, not even a string, can still be refused, now with "nondefaultable reference widening …"
+  (`function t() { if (false) { function g() { x; } } var x = 1; return x; } if (t() !== 1) throw 1;`).
 - **Older, on main too:** a call of an annotated nested function looked its captures up by name where the call stands.
   `const a = x; function g(): number { return a; } { const a = 50; return g(); }` answered 50. The call passes the
   binding that the function captured.
@@ -122,11 +124,5 @@ Tests outside this issue's own file:
 
 - `tests/issue-7354-l0c-annex-b.test.ts`: the row that expected the closure-root refusal agrees with node.
 - `tests/issue-8137-ir-generator-yield-try.test.ts`: a generator that reads another clause's binding agrees with node.
-
 - `tests/issue-8489.test.ts` loses its row "refuses a closure made before the declaration"; the program agrees with
   node now, as a row of `tests/issue-8477.test.ts`. With main merged in, "a number that becomes a string" agrees too.
-- `tests/issue-7354-fa-function-values.test.ts`: an annotated declaration that calls a constant closure of the body
-  around it is still refused, with another reason. A second row of that file was red on main already: since #8143 a
-  script `var` is a property of an escaping global object, so its closure is not static. The row moves to the table of
-  refusals, in the same words as PR 8376. Three rows about a rest parameter are red on main since #8383: two go, one
-  names another literal without the contract.

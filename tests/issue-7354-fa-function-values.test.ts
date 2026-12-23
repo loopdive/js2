@@ -181,16 +181,16 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   it("binds a sloppy function value's `this` without a receiver to the global object", () =>
     agreesWithNode("var f = function () { return this; }; var out = typeof f();"));
 
-  // (#8477) The nested declaration finds the constant, which its body's entry binds as a dynamic value: the call's
-  // result reaches the annotated `number` with no conversion the source wrote.
+  // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
+  // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.
   it(
-    "refuses an annotated declaration that calls a constant closure of the body around it",
+    "refuses a closure in a callable contract anywhere but a closure body's `__self`",
     async () => {
       const program =
         "function g(): number { const f = (a: number): number => a + 1; function inner(): number { return f(1); } " +
         "return inner(); } if (g() !== 2) throw 1;";
       expect(await refusal(program, "standalone", "test.ts")).toContain(
-        "a dynamic value flows into number without a conversion",
+        "promise/reference callable contracts require an explicit boundary producer",
       );
     },
     SLOW,
