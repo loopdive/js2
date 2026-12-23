@@ -2,15 +2,10 @@
 
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
+import { constantName } from "./dynamic-property-errors.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import type { CarrierKind, LegalizationProgram } from "./dynamic-value-kinds.js";
+import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
-
-export const propertyReadError = (kind: CarrierKind, name: string) =>
-  `Cannot read properties of ${kind} (reading '${name}')`;
-
-/** (#8577) An access of `kind` whose key is an object or a function: V8 names it by a rendering the realm lacks. */
-export const unnamedAccessError = (verb: "read" | "set", kind: CarrierKind) => `Cannot ${verb} properties of ${kind}`;
 
 /** One function's use of the program's selector: its call target, and the record that the function called it. */
 export function propertyReadBaseDemand(shared: LegalizationProgram["propertyReadBase"]) {
@@ -28,7 +23,7 @@ export function propertyReadBaseDemand(shared: LegalizationProgram["propertyRead
   };
 }
 
-/** Called only in the nonordinary branch, so the common receiver reads neither message. */
+/** The base of the read of the constant key `name` off a receiver that is no ordinary object. */
 export function callPropertyReadBase(
   b: Pick<ChainBuilders, "fresh" | "text">,
   receiver: IrValueId,
@@ -36,11 +31,6 @@ export function callPropertyReadBase(
   target: IrFuncRef,
   result: IrValueId,
 ): IrInstr[] {
-  const undefinedMessage = b.fresh();
-  const nullMessage = b.fresh();
-  return [
-    b.text(propertyReadError("undefined", name), undefinedMessage),
-    b.text(propertyReadError("null", name), nullMessage),
-    { kind: "call", target, args: [receiver, undefinedMessage, nullMessage], result, resultType: CARRIER },
-  ];
+  const key = constantName(b, name);
+  return [...key.instrs, { kind: "call", target, args: [receiver, key.value], result, resultType: CARRIER }];
 }

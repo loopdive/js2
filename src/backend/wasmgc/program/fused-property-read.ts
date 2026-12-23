@@ -31,8 +31,11 @@ const slotsByTypes = new WeakMap<readonly TypeDef[], PropertyReadSlots>();
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const local = (index: number): PlainInstr => ({ op: "local.get", index });
-const global = (index: number): PlainInstr => ({ op: "global.get", index });
-const constant = (value: number): PlainInstr => ({ op: "i32.const", value });
+/**
+ * The third operand of a fused read's call, where a plain Get passes its receiver again: the passes that specialize a
+ * read tell the two calls apart by it (`receiver-layout.ts`, `inline-own-data-read.ts`).
+ */
+const FUSED_READ: PlainInstr = { op: "i32.const", value: 0 };
 
 /** Only the finalized presentation can supply the native contracts and private normalizer. */
 export function registerPropertyReadSlots(types: readonly TypeDef[], slots: PropertyReadSlots): void {
@@ -71,7 +74,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
   )
     return withoutSites();
 
-  // A direct Get retains its receiver and needs no normalization or diagnostic table.
+  // A direct Get retains its receiver and needs no normalization.
   const receiverReads = (mod: M, layout: NativeReceiverSlots | undefined, fused?: number) =>
     layout && !layout.recordsOnly
       ? specializeReceiverReads(mod, layout, { get: slots.get, fused }, rewriteChildren)
@@ -88,16 +91,11 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
   if (!("guard" in slots)) return direct(slots.receiverLayout);
 
   const normalizeType = signature(slots.normalize);
-  const message = normalizeType?.params[1];
-  const otherMessage = normalizeType?.params[2];
   if (
-    normalizeType?.params.length !== 3 ||
-    normalizeType.params[0]?.kind !== "anyref" ||
+    normalizeType?.params.length !== 2 ||
+    normalizeType.params.some((param) => param.kind !== "anyref") ||
     normalizeType.results.length !== 1 ||
-    normalizeType.results[0]?.kind !== "anyref" ||
-    message?.kind !== "ref_null" ||
-    otherMessage?.kind !== "ref_null" ||
-    message.typeIdx !== otherMessage.typeIdx
+    normalizeType.results[0]?.kind !== "anyref"
   )
     return withoutSites();
 
@@ -136,22 +134,11 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
   if (fastUsesReceiver) return withoutSites();
 
   const helper = closed.functions.length;
-  const tableType = entries.length;
-  const table = closed.globals.length;
-  const diagnosticSlots: NeutralInstr[] = [];
-  const pairs = new Map<number, Map<number, number>>();
+  const helperType = entries.length;
+  let fusesReads = false;
   const isCall = directCallMatcher(closed);
-  const isGlobal = (op: NeutralInstr | undefined) => op?.op === "global.get" && !closed.globals[op.index]?.mutable;
-  const diagnosticSlot = (undefinedMessage: number, nullMessage: number) => {
-    let second = pairs.get(undefinedMessage);
-    if (!second) pairs.set(undefinedMessage, (second = new Map()));
-    const existing = second.get(nullMessage);
-    if (existing !== undefined) return existing;
-    const index = diagnosticSlots.length;
-    second.set(nullMessage, index);
-    diagnosticSlots.push(global(undefinedMessage), global(nullMessage));
-    return index;
-  };
+  const isGlobal = (op: NeutralInstr | undefined): op is Extract<PlainInstr, { op: "global.get" }> =>
+    op?.op === "global.get" && !closed.globals[op.index]?.mutable;
   const owners = training && new Set<number>();
   const functions = closed.functions.map((fn, functionIndex) => {
     const reads = new Map<number, number>();
@@ -183,31 +170,28 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
           branch.then.length === 1 &&
           branch.then[0]?.op === "local.get" &&
           branch.then[0].index === op.index &&
-          branch.else?.length === 6 &&
+          branch.else?.length === 5 &&
           (key?.op === "local.get" || isGlobal(key)) &&
           receiver?.op === "local.get" &&
           receiver.index === op.index &&
           isCall(get, slots.get)
         ) {
-          const [raw, undef, nil, normalize, store, read] = branch.else;
+          const [raw, name, normalize, store, read] = branch.else;
           if (
             raw?.op === "local.get" &&
             raw.index === op.index &&
-            undef?.op === "global.get" &&
-            isGlobal(undef) &&
-            nil?.op === "global.get" &&
-            isGlobal(nil) &&
+            name?.op === key.op &&
+            name.index === key.index &&
             isCall(normalize, slots.normalize) &&
             store?.op === "local.set" &&
             read?.op === "local.get" &&
             read.index === store.index &&
             reads.get(read.index) === 1 &&
-            (key?.op !== "local.get" || key.index !== store.index) &&
-            diagnosticSlots.length < 4096
+            (key.op !== "local.get" || key.index !== store.index)
           ) {
             owners?.add(functionIndex);
-            const index = diagnosticSlot(undef.index, nil.index);
-            result.push(op, key!, constant(index), { ...get, funcIdx: helper });
+            fusesReads = true;
+            result.push(op, key, FUSED_READ, { ...get, funcIdx: helper });
             cursor += 5;
             continue;
           }
@@ -220,20 +204,14 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
   });
   const layout =
     slots.receiverLayout && objectTest.type === slots.receiverLayout.object ? slots.receiverLayout : undefined;
-  if (!diagnosticSlots.length) return direct(layout);
+  if (!fusesReads) return direct(layout);
 
-  // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
+  // Parameter two is the mark of a fused read. Its former receiver moves to the first local.
   const shift = (ops: NeutralInstr[]): NeutralInstr[] =>
     ops.map((op) => (isLocalAccess(op) && op.index >= 2 ? { ...op, index: op.index + 1 } : rewriteChildren(op, shift)));
-  const readMessage = (offset: number): NeutralInstr[] => [
-    global(table),
-    local(2),
-    ...(offset ? [constant(offset), { op: "i32.add" } as const] : []),
-    { op: "sequence.get", type: tableType },
-  ];
   functions.push({
     name: "__get_with_property_read_base",
-    typeIdx: tableType + 1,
+    typeIdx: helperType,
     locals: [{ name: "originalReceiver", type: anyref }, ...getter.locals],
     body: [
       ...shift([fast]),
@@ -247,8 +225,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
         blockType: { kind: "empty" },
         then: [
           local(0),
-          ...readMessage(0),
-          ...readMessage(1),
+          local(1),
           { op: "call", funcIdx: slots.normalize },
           { op: "local.set", index: 0 },
           // The selected base can now have an own data hit. Keep the receiver in local 3.
@@ -262,20 +239,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
   const emitted = {
     ...closed,
     functions,
-    types: [
-      ...closed.types,
-      { kind: "array", name: "PropertyReadMessages", element: message, mutable: false },
-      { kind: "func", params: [anyref, anyref, i32], results: [anyref] },
-    ],
-    globals: [
-      ...closed.globals,
-      {
-        name: "propertyReadMessages",
-        type: { kind: "ref", typeIdx: tableType },
-        mutable: false,
-        init: [...diagnosticSlots, { op: "sequence.new_fixed", type: tableType, length: diagnosticSlots.length }],
-      },
-    ],
+    types: [...closed.types, { kind: "func", params: [anyref, anyref, i32], results: [anyref] }],
   } satisfies M;
   const getters = [slots.get, helper, ...(slots.probes ?? [])];
   const consumed = slots.numbers

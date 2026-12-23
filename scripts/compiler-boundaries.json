@@ -20753,6 +20753,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-property-errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-property-read-base.ts",
       "state": "clean",
       "layer": "ir-program"

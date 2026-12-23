@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7756) A program's shared property read base: one derived function of the entry's first unit,
- * `(receiver, undefinedMessage, nullMessage) -> base`, which the eligible constant-key reads call for a receiver that is
+ * `(receiver, key) -> base`, which the eligible constant-key reads call for a receiver that is
  * no ordinary object (`program/dynamic-property-read-base.ts`). It is built once every unit is lowered, and only where
  * one of them called it.
  */
@@ -11,7 +11,7 @@ import { irValueTypes } from "../analysis/value-types.js";
 import { IrFunctionBuilder } from "../builder.js";
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 import { primitiveBase } from "../program/dynamic-member-reads.js";
-import { typeErrorOf } from "../program/dynamic-realm-calls.js";
+import { throwPropertyError } from "../program/dynamic-property-errors.js";
 import { chainBuilders, knownKinds } from "../program/dynamic-value-chains.js";
 import {
   admittedKinds,
@@ -19,7 +19,7 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "../program/dynamic-value-kinds.js";
-import { CARRIER, STRING, carried } from "../program/dynamic-value-types.js";
+import { CARRIER, carried } from "../program/dynamic-value-types.js";
 
 /** One cold base selector for sites whose complete admitted kind set uses the same [[Get]]. */
 export function buildSharedPropertyReadBase(
@@ -29,8 +29,7 @@ export function buildSharedPropertyReadBase(
 ): IrFunction {
   const shape = new IrFunctionBuilder(identity, [CARRIER], false, allocations);
   const receiver = shape.addParam("receiver", CARRIER);
-  const undefinedMessage = shape.addParam("undefinedMessage", STRING);
-  const nullMessage = shape.addParam("nullMessage", STRING);
+  const key = shape.addParam("key", CARRIER);
   shape.openBlock();
   shape.terminate({ kind: "return", values: [receiver] });
   const fn = shape.finish();
@@ -44,7 +43,7 @@ export function buildSharedPropertyReadBase(
     if (kind === "object" || kind === "function") return [carried(receiver, value)];
     if (kind === "undefined" || kind === "null")
       return [
-        ...typeErrorOf(b, kind === "undefined" ? undefinedMessage : nullMessage),
+        ...throwPropertyError(b, site, { access: "read", kind, name: key }, program.sharedToPrimitive === true),
         b.intrinsic(site, "js.value.undefined", [], value),
       ];
     return b.realmIntrinsic(primitiveBase(prototypes, kind)!, value);
