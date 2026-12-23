@@ -689,3 +689,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";
