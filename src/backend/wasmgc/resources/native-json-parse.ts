@@ -10,7 +10,6 @@ import {
   decimalRounded,
   decimalFromSpan,
 } from "../../../runtime/wasmgc/values/decimal-to-binary64.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
 import {
   CREATE_DATA_PROPERTY as DATA,
@@ -22,6 +21,7 @@ import type { PhysicalModuleReservations } from "../../../wasm/physical/module-r
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 
 const extern: ValType = { kind: "externref" },
   any: ValType = { kind: "anyref" },
@@ -84,7 +84,7 @@ export function fillJsonParser(
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   if (!arrays?.indexKey || !kernel.errorCreate)
     throw new Error("JSON.parse requires the realm's Array and SyntaxError");
-  const createError = kernel.errorCreate.handle;
+  const throwSyntaxError = realmErrorThrow("SyntaxError")(k, kernel);
   const { f, decimal } = p;
   const bindings = {
     limbs: p.limbs.typeIndex,
@@ -117,13 +117,7 @@ export function fillJsonParser(
     flattenIdx: flatten.flatten.handle,
     valueFuncIdx: f.value.handle,
     strParseFuncIdx: f.string.handle,
-    throwSyntaxError: (message) => [
-      ...k.text(message),
-      { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf("SyntaxError") },
-      call(createError),
-      { op: "throw", tagIdx: k.exceptionTag },
-      { op: "unreachable" },
-    ],
+    throwSyntaxError: (message) => [...throwSyntaxError(message), { op: "unreachable" }],
   });
   for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
   const record = p.reviver.record.typeIndex;

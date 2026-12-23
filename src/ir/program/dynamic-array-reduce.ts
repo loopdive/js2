@@ -46,7 +46,7 @@ export const arrayReduce = (method: string, direction: Direction) => (elementsOf
           (index) => {
             const [has, value, previous, answer] = Array.from({ length: 4 }, b.fresh);
             return [
-              v.present(index, has),
+              ...v.present(index, has),
               statementIf(has, [
                 readSlot(accumulator, previous, CARRIER),
                 ...v.call(index, value, answer, [previous]),
@@ -98,11 +98,11 @@ function seed(b: ObjectStaticBuilders, call: BuiltinCall, s: Seeding, seeded: Ir
   ];
   const fromElements = (r: IrValueId): IrInstr[] => {
     const [stopped, found] = [b.fresh(), b.fresh()];
-    const present = (index: IrValueId, has: IrValueId) => [s.v.present(index, has)];
+    const present = (index: IrValueId, has: IrValueId) => s.v.present(index, has);
     const take = (t: IrValueId): IrInstr[] => {
       const [value, after] = [b.fresh(), b.fresh()];
       return [
-        getIndex(s.v.object, stopped, value),
+        ...getIndex(b, s.v.object, stopped, value),
         writeSlot(s.accumulator, value),
         ...successor(b, stopped, after, s.direction),
         writeSlot(s.next, after),

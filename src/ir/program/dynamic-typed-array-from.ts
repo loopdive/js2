@@ -44,7 +44,7 @@ const filled =
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
         const [value, mapped] = [b.fresh(), b.fresh()];
         return [
-          getIndex(items, index, value),
+          ...getIndex(b, items, index, value),
           ...map(value, index, mapped),
           ...setTypedArrayElement(b, call.instr, target, index, mapped),
         ];

@@ -7,8 +7,9 @@
  * `js.object.json-quote`, the native QuoteJSONString body the legacy codec also uses (`json-bodies.ts`). A replacer
  * or gap is the run-time abort.
  */
+import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, brandOfKind, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -157,7 +158,7 @@ function ofKind(
     case "symbol":
       return [b.intrinsic(instr, "js.value.undefined", [], result)];
     default:
-      return container(b, instr, value, kind, stack, result);
+      return ofObject(b, instr, value, kind, stack, result);
   }
 }
 
@@ -214,7 +215,7 @@ function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stac
   const compare = (index: IrValueId): IrInstr[] => {
     const [open, same] = Array.from({ length: 2 }, b.fresh);
     return [
-      getIndex(stack, index, open),
+      ...getIndex(b, stack, index, open),
       b.intrinsic(instr, "js.value.strict_eq", [open, object], same),
       statementIf(same, typeError({ ...b, carrier: CARRIER }, "Converting circular structure to JSON")),
     ];
@@ -247,7 +248,7 @@ const element =
       // A `toJSON` receives the index as its text.
       { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: indexText, resultType: STRING },
       carried(indexText, key),
-      getIndex(array, index, value),
+      ...getIndex(b, array, index, value),
       ...str.instrs,
       b.branch(
         str.missing,
@@ -319,6 +320,25 @@ function container(
     ...open.close,
     text.read(result),
   ];
+}
+
+/** The JSON text of `object`, of `kind`: (#8360) a raw JSON object's own, else its {@link container}'s. */
+function ofObject(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  kind: CarrierKind,
+  stack: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const members: Arm = (r) => container(b, instr, object, kind, stack, r);
+  if (!b.program.objects.rawJson) return members(result);
+  const raw = b.fresh();
+  const itsText: Arm = (r) => {
+    const text = getNamed(b, object, "rawJSON", r);
+    return [...text.instrs, text.get];
+  };
+  return [...brandOfKind(b, object, kind, REALM_BRAND.rawJson)(raw), b.branch(raw, itsText, members, result, CARRIER)];
 }
 
 /** `JSON_SERIALIZE_HELPER(value, key, stack)`, the shared function's body: Str of `value` under `key`. */

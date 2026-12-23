@@ -56,7 +56,7 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
             const [zero, one, last] = Array.from({ length: 3 }, b.fresh);
             return [
               numberConst(0, zero),
-              getIndex(object, zero, first),
+              ...getIndex(b, object, zero, first),
               numberConst(1, one),
               difference(length, one, last),
               ...indexLoop(b, "shift index", zero, last, (to) => {

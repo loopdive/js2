@@ -46,9 +46,9 @@ export interface ClosureInvocationFailure {
    * its dispatch arm, so a closure-root callee that reaches the failure is a built-in, which the dispatcher cannot run:
    * the run-time abort, never the TypeError a value that is not callable gets. (#7354 O2) Likewise where the realm
    * calls accessor halves: there the arms are the signatures of the dispatchable source closures, and a closure of any
-   * other signature aborts.
+   * other signature aborts. (#8511) `abort` is that abort's function, whose name says so in the trap's innermost frame.
    */
-  readonly builtinRootTypeIdx?: number;
+  readonly builtins?: { readonly rootTypeIdx: number; readonly abort: FuncHandle };
   /** (#7557) Where module-init installs the realm's built-in caller: a built-in callee is the caller's call. */
   readonly builtinCaller?: BuiltinCallerArm;
 }
@@ -69,11 +69,12 @@ export function buildClosureInvocationFailure(
     { op: "call", funcIdx: failure.newTypeError },
     { op: "throw", tagIdx: failure.exceptionTag },
   ];
-  if (failure.builtinRootTypeIdx === undefined) return typeError;
-  const root = buildClosureRootTest(callee, failure.builtinRootTypeIdx);
+  if (failure.builtins === undefined) return typeError;
+  const root = buildClosureRootTest(callee, failure.builtins.rootTypeIdx);
+  const abort: NeutralInstr[] = [{ op: "call", funcIdx: failure.builtins.abort }, { op: "unreachable" }];
   if (!failure.builtinCaller || !site)
-    return [...root, { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }, ...typeError];
-  const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, [{ op: "unreachable" }]);
+    return [...root, { op: "if", blockType: { kind: "empty" }, then: abort }, ...typeError];
+  const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, abort);
   return [...root, { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError }];
 }
 

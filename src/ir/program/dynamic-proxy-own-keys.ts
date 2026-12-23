@@ -32,7 +32,7 @@ function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId
       ...indexLoop(b, "answered key", zero, length, (index) => {
         const [key, isKey] = [b.fresh(), b.fresh()];
         return [
-          getIndex(answer, index, key),
+          ...getIndex(b, answer, index, key),
           ...b.anyKind(instr, PROPERTY_KEYS, key, isKey),
           statementIf(
             isKey,

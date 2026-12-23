@@ -23,6 +23,7 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { DenseArrayTypes } from "./dense-array-bodies.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
@@ -35,12 +36,12 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   /**
    * The prototype and initial string shape of these ordinary, partially materialized realm objects are known; (#8138)
    * `whole`: a row that lists every own key (`NativeRealmIntrinsic.listsEveryOwnKey`) with none hidden, whose stored
-   * keys are its own keys.
+   * keys are its own keys. (#8718) The global object's keys are its table's and its `keyState`'s, not `hiddenKeys`.
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** A well-known key proven absent initially. Live descriptors take precedence. */
-    readonly absentSymbolId?: number;
+    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly NeutralInstr[][];
     readonly whole?: true;
   }[];
@@ -160,14 +161,18 @@ export function abortIfUnmodelled(
     known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
   );
 }
-/** (#8138) The branch out of the block around it where the object in `local` is a partial shape seeded whole. */
-const branchIfWholeShape = (
-  d: Pick<BuiltinFunctionPropertyOperands, "partialObjectShapes" | "sameValue">,
+/** The branch out of the block around it where the object in `local` is one of `shapes`. */
+export const branchIfShape = (
+  { sameValue }: Pick<BuiltinFunctionPropertyOperands, "sameValue">,
   local: number,
+  shapes: BuiltinFunctionPropertyOperands["partialObjectShapes"],
 ): NeutralInstr[] =>
-  d.partialObjectShapes.flatMap(({ singleton, whole }): NeutralInstr[] =>
-    whole ? [get(local), { op: "global.get", index: singleton }, call(d.sameValue), { op: "br_if", depth: 0 }] : [],
-  );
+  shapes.flatMap(({ singleton }): NeutralInstr[] => [
+    get(local),
+    { op: "global.get", index: singleton },
+    call(sameValue),
+    { op: "br_if", depth: 0 },
+  ]);
 export type StorageLookupOperands = Pick<
   BuiltinFunctionPropertyOperands,
   "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
@@ -216,7 +221,7 @@ export function findInStorage(d: StorageLookupOperands, storage: number, key: nu
  * (#7739) The abort of what the realm does not model of the identity-only or fixed storage (an `$Object`) `storage`
  * leaves: the kernel's dispatch to the named abort of the row it is (`buildUnmodelledDispatch`).
  */
-function abortUnmodelledRow(
+export function abortUnmodelledRow(
   d: Pick<BuiltinFunctionPropertyOperands, "unmodelled">,
   storage: readonly NeutralInstr[],
 ): NeutralInstr[] {
@@ -279,73 +284,8 @@ export const testEachKey = (
     call(sameValue),
     ...structuredClone(matched),
   ]);
-/**
- * (#8045) The global object a for-in can walk (`globalEnumeration`), where the realm holds it: its storage global, its
- * declared keys, and the hidden keys it does not store (storage answers a stored one, which a script can delete).
- */
-export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objects">) {
-  const object = d.objects.find(({ globalEnumeration }) => globalEnumeration);
-  if (!object) return undefined;
-  const { declared, hidden } = object.globalEnumeration!;
-  const stored = new Set(object.properties.map(({ key }) => key));
-  return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
-}
-/**
- * (#8414) `declared` or `hidden` where the object in local 0 is the enumerated global object and the key in local 1 is
- * one it has whatever its storage says: a declaration's (enumerable) or a realm global's (not enumerable). No program
- * changes either answer: a declaration's property is not configurable, and a delete or define of a key the storage
- * lacks aborts.
- */
-export function unstoredGlobalKey(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
-  declared: NeutralInstr[],
-  hidden: NeutralInstr[],
-): NeutralInstr[] {
-  const enumerated = enumeratedGlobal(d);
-  if (!enumerated) return [];
-  const where = (keys: readonly string[], then: NeutralInstr[]) =>
-    testEachKey(d.sameValue, 1, keys.map(d.text), [{ op: "if", blockType: empty, then }]);
-  return ifSameValue(
-    d.sameValue,
-    0,
-    [{ op: "global.get", index: enumerated.global }],
-    [...where(enumerated.declared, declared), ...where(enumerated.hidden, hidden)],
-  );
-}
-/**
- * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
- * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
- * exists on the object or its chain.
- */
-export function createdKeyMiss(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
-  storage: number,
-  key: number,
-  depth: number,
-): NeutralInstr[] {
-  return d.objects.flatMap(({ global: object, createdProperties }): NeutralInstr[] =>
-    createdProperties
-      ? [
-          get(storage),
-          { op: "global.get", index: object },
-          call(d.sameValue),
-          {
-            op: "if",
-            blockType: empty,
-            then: createdProperties.flatMap((name): NeutralInstr[] => [
-              get(key),
-              ...d.text(name),
-              call(d.sameValue),
-              { op: "br_if", depth: depth + 1 },
-            ]),
-          },
-        ]
-      : [],
-  );
-}
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
+/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a known shape's miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
-  const created = createdKeyMiss(d, 0, 1, 0);
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): NeutralInstr[] => [
     get(0),
     { op: "global.get", index: singleton },
@@ -397,7 +337,14 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         { op: "object.is", type: d.propertyStringType },
         { op: "i32.eqz" },
         { op: "br_if", depth: 0 },
-        ...hiddenKeys.flatMap((key): NeutralInstr[] => [get(1), ...key, call(d.sameValue), { op: "br_if", depth: 0 }]),
+        ...(singleton === d.globalObject?.object
+          ? [...mayHaveUnstoredKey(d.globalObject, 1), { op: "br_if", depth: 0 } satisfies NeutralInstr]
+          : hiddenKeys.flatMap((key): NeutralInstr[] => [
+              get(1),
+              ...key,
+              call(d.sameValue),
+              { op: "br_if", depth: 0 },
+            ])),
         { op: "br", depth: 1 },
       ],
     },
@@ -411,7 +358,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         ...symbolStorageIsComplete(d, 0, 1),
         { op: "br_if", depth: 0 },
         ...proven,
-        ...created,
         ...shapeMiss,
         ...abortUnmodelledRow(d, storage),
       ],
@@ -775,6 +721,7 @@ export function buildBuiltinFunctionOwnKeys(
         }),
       ]
     : [];
+  const wholeShapes = d.partialObjectShapes.filter(({ whole }) => whole);
   return {
     locals: [
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
@@ -787,7 +734,7 @@ export function buildBuiltinFunctionOwnKeys(
       ...stored.locals,
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(d, 0, wholeShapes)) : []),
       ...bag(d),
       { op: "record.get", type: d.objectTypeIdx, field: 1 },
       set(1),

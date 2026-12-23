@@ -182,7 +182,7 @@ const indexedValues =
       ...slotLoop(b, b.slot(`${what} index`, { kind: "f64" }), zero, below, (index, next) => {
         const value = b.fresh();
         return [
-          getIndex(object, index, value),
+          ...getIndex(b, object, index, value),
           ...closingDefaultIterator(b, instr, what, step(value, index)),
           ...successor(b, index, next),
         ];

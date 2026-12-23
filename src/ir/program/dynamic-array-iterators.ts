@@ -53,7 +53,7 @@ const ARRAY_SOURCE: IterationSource = {
     };
   },
   key: (b, instr, _object, index) => (r) => [b.intrinsic(instr, "js.number.box", [index], r)],
-  value: (b, _instr, object, index) => (r) => [getIndex(object, index, r)],
+  value: (b, _instr, object, index) => (r) => getIndex(b, object, index, r),
 };
 
 /** %ArrayIteratorPrototype%.next (§23.1.5.2.1) called on the receiver of `call`, into `result`. */

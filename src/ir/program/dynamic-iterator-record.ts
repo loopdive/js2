@@ -168,7 +168,7 @@ function indexedStep(b: ObjectStaticBuilders, instr: IrInstr, slots: IterationSl
     ...iteratedLength(b, instr, family)(object, end),
     booleanOf("f64.lt", index, end, below),
     statementIf(below, [
-      getIndex(object, index, value),
+      ...getIndex(b, object, index, value),
       writeSlot(slots.value, value),
       ...successor(b, index, following),
       writeSlot(slots.index, following),

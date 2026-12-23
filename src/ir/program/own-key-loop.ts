@@ -29,7 +29,7 @@ export function forEachKey(
     numberConst(0, zero),
     ...indexLoop(b, name, zero, length, (index) => {
       const key = b.fresh();
-      return [getIndex(keys, index, key), ...visit(key)];
+      return [...getIndex(b, keys, index, key), ...visit(key)];
     }),
   ];
 }

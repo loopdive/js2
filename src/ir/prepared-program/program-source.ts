@@ -1411,8 +1411,8 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          createdProperties: scriptVarProperties?.createdIn(sourceFile, ambientThisMayBeGlobal),
-          ...scriptVarProperties?.declaredIn(sourceFile),
+          repeatedGlobals: dynamicContracts.repeatedGlobals,
+          ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
       );

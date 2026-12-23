@@ -115,7 +115,7 @@ function listElementTest(
       return [
         ...argument.instrs,
         b.intrinsic(instr, "js.number.unbox", [argument.value], index),
-        getIndex(receiver, index, r),
+        ...getIndex(b, receiver, index, r),
       ];
     },
   };

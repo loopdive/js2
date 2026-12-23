@@ -31,7 +31,9 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
 >) {
   const init = mod.functions.find((fn) => fn.name === "<module-init>")!;
   const ops = init.body;
-  const i = ops.findIndex((op) => op.op === "call" && physicalFunctionIndex(mod, op.funcIdx) === records.initFunction);
+  const i = ops.findIndex(
+    (op) => op.op === "call" && records.initFunctions.includes(physicalFunctionIndex(mod, op.funcIdx)),
+  );
   const call = ops[i],
     read = ops[i + 1],
     store = ops[i + 2];

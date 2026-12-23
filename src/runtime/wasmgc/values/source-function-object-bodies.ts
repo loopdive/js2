@@ -24,7 +24,7 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
-/** Anyref keeps this layout structurally distinct from the externref ASCII authorization slot. */
+/** (#8327) Whether a function has a source text (`check`), or the text. */
 export function sourceTextBody(
   k: BuiltinFunctionPrototypeOperands,
   bag: number,
@@ -54,12 +54,7 @@ export function sourceTextBody(
     };
   return {
     locals: [],
-    body: [
-      ...object,
-      { op: "object.as", type: bag },
-      { op: "record.get", type: bag, field: k.firstSlot },
-      { op: "value.from_object" },
-    ],
+    body: [...object, { op: "object.as", type: bag }, { op: "record.get", type: bag, field: k.firstSlot }],
   };
 }
 const get = (index: number): PlainInstr => ({ op: "local.get", index });
@@ -110,7 +105,6 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly prototypeKey: readonly NeutralInstr[];
   readonly constructorKey: readonly NeutralInstr[];
   readonly callerKey: readonly NeutralInstr[];
-  readonly sourceText?: boolean;
   readonly methodBagType?: number;
   /** (#8038) Where the realm holds generator functions: the global of %GeneratorPrototype%. */
   readonly generatorPrototype?: number;
@@ -129,7 +123,6 @@ export function buildSourceFunctionInitDefinition(d: {
             ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype,
           ),
           get(5),
-          ...(d.sourceText ? [{ op: "value.to_object" } as NeutralInstr] : []),
           { op: "record.new", type: methodBagType },
           { op: "value.from_object" },
         ];

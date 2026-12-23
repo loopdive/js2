@@ -30,7 +30,8 @@ export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
     readonly fresh: number;
-    readonly initFunction: number;
+    /** What makes a new closure a source function object. */
+    readonly initFunctions: readonly number[];
     readonly prototypeKey: number;
     readonly construction?: {
       readonly constructible: number;
@@ -52,7 +53,7 @@ export interface NativeReceiverSlots {
     /** (#8480) The field of the method bag that holds the method's identity. */
     readonly firstSlot: number;
     readonly initAscii?: number;
-    readonly initFunction?: number;
+    readonly initFunctions: readonly number[];
     readonly sameValue: number;
   };
   readonly fieldTest?: { readonly truth: number; readonly boolean: number };
