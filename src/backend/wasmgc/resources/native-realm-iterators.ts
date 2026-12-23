@@ -19,7 +19,11 @@ import {
   type IteratorOperands,
 } from "../../../runtime/wasmgc/values/realm-iterator-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import { firstSlot, reserveSlotCarrier } from "./native-slot-carriers.js";
 
@@ -66,15 +70,12 @@ const createRow = (kind: IteratorObjectKind) => ({
   signature: { params: [EXT, I32], results: [EXT] },
   body: (dependencies: IteratorStorageDependencies, tx: PhysicalModuleReservations) => {
     const { objects, initializer } = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-    const id = iteratorPrototypeId(kind);
-    const prototype = objects.find((object) => object.id === id);
-    if (!prototype) throw new Error(`native realm iterators: ${id} is not held`);
     return buildIteratorCreate({
       ...storageOperands(dependencies, tx),
       objectTypeIdx: dependencies.layouts.object.typeIndex,
       mapTypeIdx: dependencies.layouts.propMap.typeIndex,
       initializer,
-      prototype: prototype.global,
+      prototype: heldPrototype(objects, iteratorPrototypeId(kind)),
       brand: REALM_BRAND[ITERATOR_OBJECTS[kind].brand],
     });
   },
