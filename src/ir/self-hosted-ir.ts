@@ -18,6 +18,8 @@ import { prepareIrRuntimeManifest } from "./intrinsic-support.js";
 import { lowerIrFunctionToWasm } from "./lower.js";
 import { irVal, type IrFunction, type IrType } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
+import { deadCode } from "./passes/dead-code.js";
+import { forwardInt32Words } from "./passes/forward-int32-words.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -244,7 +246,8 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     ),
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
-  const template = selfHostedTemplate(ir);
+  // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
+  const template = selfHostedTemplate(deadCode(forwardInt32Words(ir)));
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }

@@ -4,7 +4,7 @@ import type { ValType } from "../wasm/model/instructions.js";
 export const F64: ValType = { kind: "f64" };
 export const I32: ValType = { kind: "i32" };
 
-/** Each library function takes numbers and booleans (`I32`) and answers a number. */
+/** A library function takes numbers and booleans or selectors of a `switch` (`I32`), and answers a number. */
 export interface LibrarySignature {
   readonly name: string;
   readonly params: readonly ValType[];
