@@ -20,7 +20,7 @@ import {
   toPrimitiveVariantOfHelper,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
-import { isArrayLiteralCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { hasBrand, isArrayLiteralCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
@@ -449,9 +449,9 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself. (#8631) A built-in's is the
-      // NativeFunction text, but where the program may delete Function.prototype's `toString` (Reflect's too): the
-      // realm lacks it, so cannot tell.
+      // ToNumber reads any source text as NaN; ToString and `+` need the text itself: (#8327) the one a source function
+      // keeps, (#8631) a built-in's NativeFunction text, else the abort (a bound function, a class). Where the program
+      // may delete Function.prototype's `toString` (Reflect's too) the realm lacks it, so cannot tell.
       sourceText: (r: IrValueId) => {
         if (hint === "number") return boxedNaN(instr, r);
         const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
@@ -460,7 +460,12 @@ export function conversionBuilders(
           const string = fresh();
           return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
         };
-        return whereSourceClosure({ fresh, branch }, value, unknown, native)(r);
+        const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+        const hasText = fresh();
+        return [
+          realmCall("js.object.has-source-text", [value], hasText),
+          branch(hasText, kept, whereSourceClosure({ fresh, branch }, value, unknown, native), r, CARRIER),
+        ];
       },
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
@@ -489,6 +494,7 @@ export function conversionBuilders(
               program.objects.argumentsObjects ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
+              holdsFamily(program, "weakHolder") ||
               holdsFamily(program, "buffer") ||
               holdsFamily(program, "generator") ||
               holdsFamily(program, "promise")
@@ -502,8 +508,7 @@ export function conversionBuilders(
             : {}),
       ...(holdsFamily(program, "date")
         ? {
-            isDate: (object: IrValueId, r: IrValueId) =>
-              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
+            isDate: (object: IrValueId, r: IrValueId) => hasBrand(builders, object, REALM_BRAND.date, r),
           }
         : {}),
     };

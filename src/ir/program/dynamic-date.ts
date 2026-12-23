@@ -5,6 +5,7 @@ import {
   DATE_COMPONENTS,
   DATE_LEGACY_YEAR_BASE,
   DATE_SET_YEAR,
+  DATE_TO_ISO_STRING,
   type DateComponent,
   type DateComponentGetter,
   type DateComponentSetter,
@@ -17,7 +18,14 @@ import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, closureCall, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  argumentCount,
+  closureCall,
+  hasBrand,
+  rangeErrorAnswer,
+  realmCall,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
@@ -134,7 +142,7 @@ export function dynamicDateConstruction(
       if (!isOrdinaryObject(kind)) return unsupported(r);
       const date = b.fresh();
       return [
-        ...b.selectorCall("js.object.has-brand", [input], REALM_BRAND.date, date),
+        ...hasBrand(b, input, REALM_BRAND.date, date),
         b.branch(
           date,
           (s) => [realmCall("js.object.date-time", [input], time), { ...create, result: s }],
@@ -264,9 +272,23 @@ function setComponents(
   ];
 }
 
+/** `toISOString` (§21.4.4.36): the text of the time value's fields, or an invalid time's RangeError. */
+function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, result: IrValueId): IrInstr[] {
+  const valid = b.fresh();
+  const text = (r: IrValueId): IrInstr[] => {
+    const parts = DATE_UTC_DEFAULTS.map(() => b.fresh());
+    return [
+      ...parts.flatMap((part, index) => component(b, time, DATE_COMPONENTS[index]!, part)),
+      realmCall("js.object.date-iso-string", parts, r),
+    ];
+  };
+  const invalid = (r: IrValueId) => rangeErrorAnswer(b, instr, "Invalid time value", r);
+  return [booleanOf("f64.eq", time, time, valid), b.branch(valid, text, invalid, result, CARRIER)];
+}
+
 const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
 
-/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's pair included. */
+/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713) `toISOString`. */
 export function dateFieldMethod(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
@@ -278,8 +300,10 @@ export function dateFieldMethod(
     call,
     (r) => {
       const [time, value] = [b.fresh(), b.fresh()];
+      const read = realmCall("js.object.date-time", [call.receiver], time);
+      if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
       return [
-        realmCall("js.object.date-time", [call.receiver], time),
+        read,
         ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),
         b.intrinsic(call.instr, "js.number.box", [value], r),
       ];

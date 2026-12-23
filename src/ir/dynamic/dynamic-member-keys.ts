@@ -9,7 +9,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { heldType } from "../functions/closure-captures.js";
-import { isFunctionObjectValue, onPreparedDynamicLane } from "../functions/function-object-lowering.js";
+import { isFunctionObjectValue, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irTypeIsBoolean } from "../core/types.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";

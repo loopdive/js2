@@ -14,7 +14,7 @@ import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructio
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
-  markObjectFlag,
+  markBrand,
 } from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
@@ -123,7 +123,7 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
       f64(flags.writable | WHOLE),
       call(d.defineDataBody),
       { op: "drop" },
-      ...markObjectFlag(d.objectTypeIdx, [get(array)], flags.arrayExotic),
+      ...markBrand(d.objectTypeIdx, [get(array)], flags.arrayExotic),
       get(array),
     ],
   };
