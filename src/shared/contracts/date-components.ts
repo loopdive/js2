@@ -69,10 +69,14 @@ export type DateComponentSetter = keyof typeof DATE_COMPONENT_SETTERS;
 /** Annex B's `setYear` (§B.2.3.2): `setFullYear` of a year alone, 0 to 99 counting from 1900. */
 export const DATE_SET_YEAR = "setYear";
 
+/** The text of the time value's fields (§21.4.4.36). */
+export const DATE_TO_ISO_STRING = "toISOString";
+
 /** The Date.prototype methods the Prepared path answers beyond the time value's own (`DATE_TIME_METHODS`). */
 export const DATE_FIELD_METHODS = [
   ...(Object.keys(DATE_COMPONENT_GETTERS) as DateComponentGetter[]),
   DATE_SET_YEAR,
+  DATE_TO_ISO_STRING,
   ...(Object.keys(DATE_COMPONENT_SETTERS) as DateComponentSetter[]),
 ] as const;
 export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];

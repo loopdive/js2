@@ -36,8 +36,8 @@ import { JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-vari
 const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
 const SERIALIZED: readonly CarrierKind[] = ["string", "undefined"];
-/** The realm's `Date.prototype.toJSON` has no body: its ToISOString is not written yet (#8363, "Not done"). */
-const DATE_UNAVAILABLE = `${METHOD} of a Date needs Date.prototype.toISOString`;
+/** The realm's `Date.prototype.toJSON` has no body: its ToPrimitive of a Date is not written yet. */
+const DATE_UNAVAILABLE = `${METHOD} of a Date needs Date.prototype.toJSON`;
 
 /** A value after a step of Str, and the instructions that compute it. */
 interface Step {

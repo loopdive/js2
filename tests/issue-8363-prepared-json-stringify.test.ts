@@ -122,12 +122,12 @@ it("aborts at run time by name for a Date, whose built-in toJSON the realm has n
   await abortsAtRunTime(
     `${JSON_OF}${closures}json(new Date(0));`,
     runnerOptions(),
-    "JSON.stringify of a Date needs Date.prototype.toISOString",
+    "JSON.stringify of a Date needs Date.prototype.toJSON",
   );
   await abortsAtRunTime(
     `${JSON_OF}${closures}json({ when: [new Date(0)] });`,
     runnerOptions(),
-    "JSON.stringify of a Date needs Date.prototype.toISOString",
+    "JSON.stringify of a Date needs Date.prototype.toJSON",
   );
 }, 360000);
 

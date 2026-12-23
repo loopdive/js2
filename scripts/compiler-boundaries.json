@@ -19803,6 +19803,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/date-iso-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-arrays.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
