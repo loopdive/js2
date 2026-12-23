@@ -996,7 +996,10 @@ function calculate(
     declared &&
     held.has(GLOBAL_OBJECT_ID) &&
     (readsNames || script?.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(declared, { names: readsNames, bigintArrays: held.has(BIGINT_ARRAY_PROTOTYPE_ID) })
+      ? globalObjectEnumeration(declared, createdProperties, {
+          names: readsNames,
+          bigintArrays: held.has(BIGINT_ARRAY_PROTOTYPE_ID),
+        })
       : undefined;
   if (
     !selectedSource &&

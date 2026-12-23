@@ -664,18 +664,21 @@ const UNMODELLED_GLOBAL_NAMES = [
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
  * of its globals, whose existing property the declaration binds without making it enumerable. `holds` says what the
  * realm holds: (#8551) the global object's built-ins by name ({@link GLOBAL_NAME_PROPERTIES}), and (#8653) the BigInt
- * arrays, whose names are hidden only then: a program that names neither carries no text of theirs.
+ * arrays, whose names are hidden only then: a program that names neither carries no text of theirs. A name of `created`,
+ * which only a write of the program gives the object, is an own miss before it, so none of the unmodelled ones.
  */
 export function globalObjectEnumeration(
   declared: readonly string[],
+  created: readonly string[],
   holds: { readonly names: boolean; readonly bigintArrays: boolean },
 ): GlobalObjectEnumeration | undefined {
   if (declared.some(realmOwnsGlobal)) return undefined;
+  const own: ReadonlySet<string> = new Set([...declared, ...created]);
   const unnamed: ReadonlySet<string> = new Set(holds.bigintArrays ? [] : BIGINT_ARRAY_CONSTRUCTORS);
   return {
     declared,
     hidden: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.has(name)),
-    ...(holds.names && { unmodelled: UNMODELLED_GLOBAL_NAMES.filter((name) => !declared.includes(name)) }),
+    ...(holds.names && { unmodelled: UNMODELLED_GLOBAL_NAMES.filter((name) => !own.has(name)) }),
   };
 }
 

@@ -23,7 +23,7 @@ const MODELLED = [
   "SuppressedError",
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
-  ...["BigInt64Array", "BigUint64Array"],
+  ...["BigInt64Array", "BigUint64Array", "WeakRef", "FinalizationRegistry"],
   ...["SharedArrayBuffer", "Math", "JSON", "Reflect", "Intl", "Atomics", "globalThis"],
 ];
 
@@ -65,7 +65,7 @@ describe("#8551 a computed read of the global object", () => {
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      const unmodelled = ["WeakRef", "Float16Array", "parseInt", "eval", "queueMicrotask", "Iterator"];
+      const unmodelled = ["Temporal", "Float16Array", "parseInt", "eval", "queueMicrotask", "Iterator"];
       const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, "DisposableStack"];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
@@ -123,6 +123,21 @@ function answer(index) {
       await agreesWithNode(
         `var own = 7; var out = ""; var list = [0]; list.push(1); function read(k) { return globalThis[k]; }
 out += read("own"); own = 8; out += read("own"); out += read("owner"); out += read("Set") === Set;`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "compiles beside a guarded call of a host's global, which only a write of the program could create",
+    async () => {
+      await agreesWithNode(
+        `var out = ""; var list = [0]; list.push(1); function read(k) { return globalThis[k]; }
+if (typeof structuredClone === "function") structuredClone(1); else out += "none";
+out += read("S" + "et") === Set;`,
         true,
         runnerOptions(),
         freshRealmOut,

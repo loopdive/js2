@@ -150,8 +150,9 @@ of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `
 
 ### Still open
 
-- Abort by name: `Float16Array`, `WeakRef`, `FinalizationRegistry`,
-  `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `decodeURI`,
+- A program that writes a host's or a later edition's name through the global object (`this.setTimeout = f`) aborts at
+  the write beside a computed read.
+- Abort by name: `Float16Array`, `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `decodeURI`,
   `eval`, …), the hosts' names (`setTimeout`, `process`, …), and `console` unless the source names a member it models.
 - Other host names (`URL`, `Buffer`, `fetch`) miss, as `typeof URL` answers "undefined": a standalone realm has none.
 - `globalThis.Map` and `globalThis["Map"]` in a program without a computed read, `this[name]`, and an alias
