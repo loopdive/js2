@@ -38,9 +38,11 @@ them.
 **Option B: a self-hosted Temporal library**, our own modules in
 `src/stdlib/temporal/`, compiled by the same Prepared front end as user code and
 added to a program only when the program reads `Temporal` or
-`toTemporalInstant`. It is ported from the polyfill's TypeScript source where
-that saves work (`@js-temporal/polyfill` is ISC-licensed, its `lib/*.ts` ships
-in the pinned tarball), not written from the specification from scratch.
+`toTemporalInstant`. It is written from the text of the specification. The first
+plan was to port the polyfill where that saves work; that was not done, and
+nothing is copied or ported from one. `@js-temporal/polyfill` 0.5.1 ran in Node
+as a comparison, and one review of PlainDateTime read a passage of the
+proposal's own polyfill to check a result.
 
 Why, in one line each (measurements below):
 
@@ -502,8 +504,8 @@ shared function asks for it instead of adding a private copy.
 - No file over the LOC budget and no function over the function budget,
   without grants: a type that does not fit is split by concern (construction,
   arithmetic, conversion, formatting).
-- Each child issue's plan names the polyfill source it was ported from and
-  what was changed; ported code is rewritten to this structure, not pasted.
+- No code is copied or ported from a polyfill. Each child issue names the
+  differences that the comparison with `@js-temporal/polyfill` 0.5.1 showed.
 - Each child PR passes the adversarial review of the IR quality rule before
   its hold is released.
 

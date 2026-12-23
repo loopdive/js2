@@ -84,7 +84,10 @@ export function isoYearMonthWithinLimits(date: ISODate): boolean {
   return months >= -271821 * 12 + 4 && months <= 275760 * 12 + 9;
 }
 
-/** The ISO date of a day counted from the epoch, the inverse of ISODateToEpochDays. The year begins in March here too. */
+/**
+ * The ISO date of a day counted from the epoch, the inverse of ISODateToEpochDays. The year begins in March here too. This is
+ * `civil_from_days` from "chrono-Compatible Low-Level Date Algorithms" by Howard Hinnant.
+ */
 export function epochDaysToISODate(epochDays: number): ISODate {
   const days = epochDays + 719468;
   const era = floor(days / 146097);
