@@ -47,6 +47,7 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
+import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
@@ -392,8 +393,22 @@ export function exportCarrierProjection(
   return nativeDynamicLane(policy) && !wit ? "standalone-native" : undefined;
 }
 
+/** The program's direct calls of the built-in conversions. */
+const programConversions = (
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  isPristineGlobal: (id: ts.Identifier) => boolean,
+) =>
+  prepareConversionResolvers(
+    checker,
+    sourceFiles,
+    sourceFiles.flatMap((file) => [...file.statements]),
+    isPristineGlobal,
+  );
+
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly conversions: ReturnType<typeof programConversions>;
   readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
@@ -639,6 +654,7 @@ export function programDynamicContracts(
     ownsGlobalObject && isScript ? valuelessGlobalVars(entry, sourceFiles) : new Map();
   const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, repeatedGlobals);
   const { globals, isolatedSymbolBinding } = absent;
+  const conversions = programConversions(checker, sourceFiles, globals.isPristineGlobal);
   const topLevelThis = planTopLevelThis(sourceGoal);
   const evalGlobalNames = new Set(
     [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
@@ -725,6 +741,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    conversions,
     sharedFunctionOwner,
     evalGlobalNames,
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },

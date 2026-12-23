@@ -118,18 +118,34 @@ function provenanceWith(
   const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
     alwaysCarries(write) ||
     (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
-  // Every store after the first value. Fail-closed: without a write list (`with`, direct `eval`) anything may be
-  // stored. (#7372 2a-3) An Annex B block function of the name stores a function object. A later assignment of another
-  // JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
-  const laterStoresCarry = (declaration: ts.VariableDeclaration): boolean =>
+  // A store the write list does not show: a later assignment of another JavaScript type retypes the binding (the
+  // resolver's own verdict, asked of its oracle), and (#7372 2a-3) an Annex B block function of the name stores a
+  // function object.
+  const storesAnotherType = (declaration: ts.VariableDeclaration): boolean =>
     heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
     (ts.isIdentifier(declaration.name) &&
-      annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text)) ||
-    (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true);
-  // (#8466) A write to a `const` throws and stores nothing, so its first value is its only store.
-  const storesCarry = (declaration: ts.VariableDeclaration): boolean =>
-    (declaration.initializer !== undefined && walk(declaration.initializer, "may-carry")) ||
-    ((moduleBindingLexicalFlags(declaration) & ts.NodeFlags.Const) === 0 && laterStoresCarry(declaration));
+      annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text));
+  // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
+  // may be stored.
+  const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
+    const lexical = moduleBindingLexicalFlags(declaration);
+    if (lexical === 0)
+      return (
+        storesAnotherType(declaration) ||
+        (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true)
+      );
+    // The initializer of a `let` or `const` is none of its writes. (#8466) A write to a `const` throws and stores
+    // nothing. `with` and direct `eval` refuse at their own site, so they do not cost a binding of numbers its typed
+    // global.
+    const { initializer, name } = declaration;
+    if (initializer !== undefined && walk(initializer, "may-carry")) return true;
+    if ((lexical & ts.NodeFlags.Const) !== 0) return false;
+    return (
+      storesAnotherType(declaration) ||
+      !ts.isIdentifier(name) ||
+      (preparedOtherWrites(checker, name)?.some((write) => storeCarries(write, "may-carry")) ?? true)
+    );
+  };
   const classify = irOwnedScriptVarHome(
     checker,
     startupSources,
@@ -184,10 +200,8 @@ function provenanceWith(
     // parameter contract says whether it holds the dynamic value, (#8049) a closure's as a declaration's.
     if (ts.isParameter(declaration)) return parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
-    // A module-init global's storage is a global, whose home the classifier names: only a `var` or (#7831) an
-    // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
-    // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
-    // `var` nested in top-level code. Any other variable is a local.
+    // A module-init global holds the dynamic value where the classifier gives it the dynamic home: a `var`, (#8433) a
+    // `let` or `const`, (#7372) a `var` nested in top-level code. Any other variable is a local.
     return question === "lowers-dynamic" && isLocal(declaration) ? locals.carries(declaration) : mayCarry(declaration);
   };
   const answersNumber = sourceNumberAnswers({

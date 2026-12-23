@@ -26,6 +26,8 @@ written = "7"; table[["b", "c"][late - 3]] = "x";
 function readsEarly() { var t = 1; t = late; return t; }
 function readsLate() { var t = 1; t += late; return t; }
 function readsWritten() { var t = 1; t += written; return t; }
+let lexical = 1; lexical = "l";
+function readsLexical() { var t = 1; t = lexical; return t; }
 function throughLocal() { var u = written, t = 1; t = u; return t; }
 function member() { var t = 1; t += table.a; return t; }
 function rewritten(a) { return a; }
@@ -41,7 +43,7 @@ function closures(v) {
   var s = 0; s += nested(v); s += expression(v); s += arrow(v); s += (function () { return v; })();
   return s;
 }
-out += show(early) + show(readsLate()) + show(readsWritten()) + show(throughLocal()) + show(member());
+out += show(early) + show(readsLate()) + show(readsWritten()) + show(throughLocal()) + show(readsLexical()) + show(member());
 out += show(callsRewritten()) + show(callsNumberOnly()) + show(closures(2)) + show(closures("a"));
 out += show(shadowed({ min: function (v) { return v + "s"; } }, 1));`;
 
@@ -123,19 +125,16 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
   }, 240_000);
 
   it("keeps an f64 whose stores are numbers, whatever they read", async () => {
+    // One local per function: of locals that share a slot (#8757) only one keeps its name.
     const source = `var count = 3, text = "5"; text = 5;
       function k() { return 4; }
-      function f(v) {
-        var fromHome = 0; fromHome = count; fromHome += k();
-        var fromMath = 0; fromMath = Math.max(v, text); fromMath += Math.log(v);
-        var compound = 1; compound *= text; compound -= v;
-        var converted = 0; converted = +text; converted = parseInt(v); converted = v | 0;
-        var constant = 0; constant = Number.MAX_VALUE; constant = v ? 1 : 2;
-        var fromCall = 0; fromCall = Number(v); fromCall = NaN; fromCall = Infinity;
-        return fromHome + fromMath + compound + converted + constant + fromCall;
-      }
-      var r = f(1);`;
-    const locals = ["f.fromHome", "f.fromMath", "f.compound", "f.converted", "f.constant", "f.fromCall"];
+      function home() { var n = 0; n = count; n += k(); return n; }
+      function math(v) { var n = 0; n = Math.max(v, text); n += Math.log(v); return n; }
+      function compound(v) { var n = 1; n *= text; n -= v; return n; }
+      function converted(v) { var n = 0; n = +text; n = parseInt(v); n = Number(v); n = v | 0; return n; }
+      function constant(v) { var n = 0; n = Number.MAX_VALUE; n = NaN; n = Infinity; n = v ? 1 : 2; return n; }
+      var r = home() + math(1) + compound(1) + converted(1) + constant(1);`;
+    const locals = ["home.n", "math.n", "compound.n", "converted.n", "constant.n"];
     expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
   }, 120_000);
 });

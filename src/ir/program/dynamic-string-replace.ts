@@ -120,7 +120,7 @@ const regexpReplace =
     const conversion = argumentString(b, instr, receiver, subject);
     if (replacement === undefined) return [...conversion, ...templated(result)];
     // The kinds of a carried string literal cannot rule a function out: the arm it takes is the program's.
-    const callable = b.holds(instr, replacement, ["function"]);
+    const callable = b.callable(instr, replacement);
     return [
       ...conversion,
       ...(callable.known === false
@@ -213,7 +213,7 @@ function stringReplace(
     carried(needleText, needle),
   ];
   if (replacement === undefined) return [...conversions, ...templated(result)];
-  const callable = b.holds(instr, replacement, ["function"]);
+  const callable = b.callable(instr, replacement);
   return [
     ...conversions,
     ...(callable.known === false
