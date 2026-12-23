@@ -53,8 +53,11 @@ export function leastFixpoint<K>(answer: (key: K) => boolean): (key: K) => boole
   };
 }
 
+/** Makes a yes/no question one of a fixpoint's: the answer to `question`, settled once per key. */
+export type FixpointQuestions = <K>(question: (key: K) => boolean) => (key: K) => boolean;
+
 /** Several yes/no questions that ask one another: each `question` answers its own keys, all by one fixpoint. */
-export function leastFixpointOfQuestions(): <K>(question: (key: K) => boolean) => (key: K) => boolean {
+export function leastFixpointOfQuestions(): FixpointQuestions {
   const solved = leastFixpoint((asked: () => boolean) => asked());
   return <K>(question: (key: K) => boolean) => {
     const asked = new Map<K, () => boolean>();

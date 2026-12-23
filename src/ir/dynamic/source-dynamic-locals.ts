@@ -19,8 +19,8 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
-import type { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -34,12 +34,13 @@ export interface SourceDynamicLocals {
 
 /**
  * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
- * is the program's fixpoint: a store may ask what a function answers, which rests on that function's locals.
+ * is the program's fixpoint: a store may ask what a function answers, which rests on that function's locals, or the plan
+ * of a member read, which rests on what the object's literal stores.
  */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   dynamicCarrier: boolean,
-  solved: ReturnType<typeof leastFixpointOfQuestions>,
+  solved: FixpointQuestions,
   initialCarries: (initializer: ts.Expression) => boolean,
   storeCarries: (write: IdentifierWrite) => boolean,
   storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,

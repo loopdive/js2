@@ -17,9 +17,10 @@
  * stores typed, while one left typed only lets from-ast refuse a mismatched store by name.
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
- * returned), so they are answered together (`leastFixpointOfQuestions`): bindings that only store each other's numbers
- * (`t = a + b; a = b; b = t`), and functions that only return each other's, are typed, and a dynamic value that
- * enters such a cycle anywhere widens all of it.
+ * returned, (#8633) the plan of a member read on what the object's literal stores), so they are answered together
+ * (`leastFixpoint`): bindings that only store each other's numbers (`t = a + b; a = b; b = t`, `v = { x: x + 1 };
+ * x = v.x`), and functions that only return each other's, are typed, and a dynamic value that enters such a cycle
+ * anywhere widens all of it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import {
@@ -205,6 +206,12 @@ export function sourceDynamicProvenance(
     if (stringMemberReadLowerable(node.name.text) && isTypedString(node.expression)) return true;
     return !readsNoNumber(node);
   };
+  // Asked for "no number", because a "yes" of the fixpoint must stand for the dynamic value: a read met again while it is
+  // being answered counts as a number.
+  const readsNoNumber = solved((read: ts.PropertyAccessExpression): boolean => {
+    const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
+    return result?.kind !== "val" || result.val.kind !== "f64";
+  });
   const isTypedString = (receiver: ts.Expression): boolean =>
     (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
   const walk = (expression: ts.Expression, question: Question): boolean => {
@@ -272,11 +279,6 @@ export function sourceDynamicProvenance(
     returnsDynamic: (getter) => someReturnedValue(getter.body!, carries),
     needsDynamicCarrier: localNeedsDynamicCarrier,
     realmOwnsLiterals: dynamicCarrier,
-  });
-  // A plan rests on the values the literal holds, which may be such reads again.
-  const readsNoNumber = solved((read: ts.PropertyAccessExpression): boolean => {
-    const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
-    return result?.kind !== "val" || result.val.kind !== "f64";
   });
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
