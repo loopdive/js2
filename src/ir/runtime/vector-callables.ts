@@ -58,9 +58,13 @@ export const VECTOR_CALLABLE_DECLARATIONS = Object.freeze({
 /** Every helper, in the order a plan names them. */
 export const VECTOR_CALLABLES = Object.freeze(Object.keys(VECTOR_CALLABLE_DECLARATIONS) as VectorCallable[]);
 
-export function vectorCallableElement(callable: VectorCallable): VectorCallableElement {
-  return VECTOR_CALLABLE_ELEMENTS.find((element) => callable.endsWith(`.${element}`))!;
-}
+export const VECTOR_CALLABLE_ELEMENT: Readonly<Record<VectorCallable, VectorCallableElement>> = Object.freeze({
+  "elem-set.f64": "f64",
+  "elem-set.externref": "externref",
+  "slice.f64": "f64",
+  "fill.f64": "f64",
+  "reverse.f64": "f64",
+});
 
 const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.values(VECTOR_CALLABLE_DECLARATIONS);
 

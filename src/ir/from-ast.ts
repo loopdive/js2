@@ -9032,6 +9032,7 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   const operands = mathParameters(plan, args, nan);
   return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
 }
+
 function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);

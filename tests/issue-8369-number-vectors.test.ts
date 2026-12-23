@@ -200,7 +200,8 @@ describe("#8369 number vectors", () => {
       return `function f${n}(p) { let x = 1; x = x + ${next}; return x; }`;
     });
     expect((await build(`${chain.join("\n")}\n${program("return f0(1);")}`)).value).toBe(421);
-  });
+    // About 4 s of CPU time without the checks a test switches on, and 35 s of wall time with them on a busy machine.
+  }, 180_000);
 
   it("reads an array empty before the loop that fills it, on the ordinary pipeline", async () => {
     const body = `const a: number[] = [], m = a.length; for (let i = 0; i < 5; i++) a[i] = i; return m * 100 + a.length;`;

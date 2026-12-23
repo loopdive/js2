@@ -67,7 +67,9 @@ around it (`functions/function-hoisting.ts`), not cells.
 
 Order: the table with the methods without a callback, then the callbacks, then `sort`.
 
-Quality: `READ_OR_PUSH_METHODS` in `array-element-inference.ts` goes into the table; no second list of method names stays.
+Quality: the table is the only list of the methods of a number vector, and `push` is told by its effect there. What every lane
+lowers on a vector of any type (`push`, `indexOf`, `includes`, `join`) is a set of its own beside it, because a number vector has
+no `join`.
 
 ### What the proof assumes today and a method can break
 
@@ -90,10 +92,10 @@ Named by the session that wrote the proof, read from the code and not yet tried 
 ### Acceptance
 
 - `array/*` at most 5 times as long as V8 on both backends.
-- Random programs agree with JavaScript, also with NaN, -0, an empty vector, and a comparison function for `sort` that is not
-  consistent.
+- Random programs agree with JavaScript, also with NaN, -0 and an empty vector. With a comparison function for `sort` that is not
+  consistent, the result is some order of the same elements.
 - A method the table does not name keeps the realm array, with the result of today.
-- Quality: the table is the only place that knows the methods.
+- Quality: the table is the only place that knows the methods of a number vector.
 
 ## Baseline
 
@@ -149,15 +151,25 @@ time per run. All nine benchmarks are at most 3.5 times as long as V8 on both ba
 Each of these gives today's result, and none is made worse:
 
 - `pop` on an array with a second name, for example `const b = a.reverse(); b.pop();`.
-- An element of the array read inside a callback (`a.map((x, i) => a[i + 1])`): the checker gives it the type `any`.
+- An element of the array read inside a callback (`a.map((x, i) => a[i + 1])`), and a `reduce` of another array inside one
+  (`a.forEach((x) => { n += b.reduce((s, y) => s + y, 0) * x; })`, which makes both realm arrays): the checker gives these values
+  the type `any` (issue 8702).
 - A comparison function that answers a Boolean (`(x, y) => x > y`).
 - A callback that is not a function literal at the call, uses `this`, `arguments` or `with`, contains a function of its own, has a
   parameter with an initializer, or writes its parameter.
 - A callback that reads a `let`, `const` or class declared behind the call.
 - An array filled with the result of a call (`a.push(Math.sin(i))`).
 
+### `sort` with a comparison function that contradicts itself
+
+ECMAScript leaves the order open for `(x, y) => (x > y ? 1 : 0)` or `() => 1`. V8's order comes from its own algorithm, ours from a
+merge sort, before and after this change alike: `0,2,4,1,3` stays as it is in V8 and becomes `0,1,2,3,4` here. The random
+programs use consistent functions only.
+
 ### Found on the way, not part of this
 
+- A call like `Math.sqrt(4)` traps once the program stores into the result of `slice()` by a computed index, on `main` too
+  (issue 8724).
 - With `Array[Symbol.species]` defined by the program, `a.slice(1)` on a realm array traps (`unreachable`) on both backends. The
   same without this change.
 - The realm array refuses some programs that call `sort` after `pop`. The same without this change. (Its missing `fill` is
