@@ -288,8 +288,8 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
-/** (#8328) §22.1.2.1-2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
-export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint"] as const;
+/** (#8328, #8215) §22.1.2: String's statics the realm calls natively over their argument vector (`dynamic-string-statics.ts`). */
+export const NATIVE_STRING_STATICS = ["fromCharCode", "fromCodePoint", "raw"] as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 /** The catalog id of `next` of the iterator objects of `kind`. */
@@ -575,6 +575,8 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+/** (#8215) The catalog id of `String.raw`, which a selector names. */
+export const STRING_RAW_ID = realmMethodId("String", "raw");
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -2063,6 +2065,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   HAS_INSTANCE_ID,
   // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
   ARRAY_UNSCOPABLES_ID,
+  // (#8215) Appended alike.
+  STRING_RAW_ID,
   // (#8361) Appended, so no earlier selector moves.
   ITERATOR_ID,
   ...ITERATOR_STATIC_IDS,
