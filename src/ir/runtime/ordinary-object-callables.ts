@@ -72,6 +72,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
@@ -368,6 +369,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
+  "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
@@ -425,6 +428,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.symbol-create": declaration("js.object.symbol-create", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-for": declaration("js.object.symbol-for", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-key-for": declaration("js.object.symbol-key-for", [EXTERNAL], [EXTERNAL]),
+  // (#8359) Math.sumPrecise's exact sum: a new state, a Number added to it, its rounded sum.
+  "js.object.sum-precise-new": declaration("js.object.sum-precise-new", [], [EXTERNAL]),
+  "js.object.sum-precise-add": declaration("js.object.sum-precise-add", [EXTERNAL, FLAGS], []),
+  "js.object.sum-precise-result": declaration("js.object.sum-precise-result", [EXTERNAL], [FLAGS]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

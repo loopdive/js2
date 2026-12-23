@@ -53,7 +53,7 @@ One algorithm, one name list, one contract table. Nothing here asks for a single
 | names | `src/shared/contracts/realm-string-functions.ts` | `HELD_STRING_FUNCTION_NAMES`: the functions of a string the realm also holds as values |
 | contracts | `manifest.ts`, `ordinary-object-callables.ts`, new `src/ir/program/realm-string-function-contracts.ts` | four contracts `(externref) -> externref`; the name to contract table leaves `realm-static-call.ts`, because the call through a value needs it too |
 | backend | `native-source-objects.ts`, new `native-realm-error-throw.ts` | one row maker for the four; `realmRangeError` becomes `realmErrorThrow(name)`, which also replaces the JSON parser's own copy |
-| catalog | `native-realm-catalog.ts` | four callable rows (length 1), their properties on the global object, their selectors at the end of the list |
+| catalog | `native-realm-catalog.ts` | four callable rows (length 1), their properties on the global object, their selectors after the second `%Object%` |
 | source walk | `source-plain-objects.ts` | the family `globalFunction`: held where the program reads one as a value, or holds the global object and spells a name |
 | realm | `native-realm-requirements.ts` | the family with its contracts; it throws `%URIError%`, as the Array family throws `%RangeError%` |
 | calls | `dynamic-prototype-methods.ts`, `builtin-method-algorithms.ts` | one rung per name, one algorithm: ToString of the first argument, then the contract |
@@ -71,7 +71,7 @@ A later function of a string becomes a value by moving its name into `HELD_STRIN
 
 ## Result (2026-12-22, branch `claude/ir-uri-functions`)
 
-The branch contains #8400 (PR 8445), whose arm it extends, and main `0c28e608c4`. Runs are local
+Measured with #8400 (PR 8445, on main since `ce774dd13b`) and main `0c28e608c4` merged. Runs are local
 (`scripts/ir-census/prepared-census.mts --harness real`, standalone).
 
 | tree | files passing of 173 | how known |

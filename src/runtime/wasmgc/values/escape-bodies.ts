@@ -12,7 +12,7 @@
  *   unit they spell; otherwise the `%` is copied. Hex digits match in either case.
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { i32Const, i32Local, ifEmpty, localGet, localSet } from "./emit-idioms.js";
+import { equals, i32Const, i32Local, ifEmpty, increment, localGet, localSet, shifted } from "./emit-idioms.js";
 import { hexDigitCodeUnit, hexDigitValue } from "./string-number-grammar.js";
 import {
   ALPHANUMERIC,
@@ -43,13 +43,7 @@ export function buildEscapeDefinition(bindings: StringScanBindings): StringScanD
   const scan = stringScan(bindings, {});
   const { c } = scan.at;
   /** The hex digit of `c`'s nibble `shift` bits up, as a code unit. */
-  const hex = (shift: number): Instr[] =>
-    hexDigitCodeUnit([
-      localGet(c),
-      ...(shift === 0 ? [] : [i32Const(shift), { op: "i32.shr_u" } as Instr]),
-      i32Const(0xf),
-      { op: "i32.and" },
-    ]);
+  const hex = (shift: number): Instr[] => hexDigitCodeUnit(shifted(c, shift, 0xf));
   const percent = (...units: readonly Instr[][]): Instr[] => [[i32Const(PERCENT)], ...units].flatMap(scan.put);
   return {
     locals: scan.locals,
@@ -112,10 +106,7 @@ export function buildUnescapeDefinition(bindings: StringScanBindings): StringSca
           ...(k === 0 ? [] : [{ op: "i32.or" } as Instr]),
         ]),
         localSet(c),
-        localGet(i),
-        i32Const(first + count - 1),
-        { op: "i32.add" },
-        localSet(i),
+        ...increment(i, first + count - 1),
         ...then,
       ]),
     ];
@@ -126,9 +117,7 @@ export function buildUnescapeDefinition(bindings: StringScanBindings): StringSca
       // The answer is never longer than the input.
       ...scan.prelude([]),
       ...scan.loop([
-        localGet(c),
-        i32Const(PERCENT),
-        { op: "i32.eq" },
+        ...equals(c, PERCENT),
         ifEmpty([
           i32Const(0),
           localSet(done),

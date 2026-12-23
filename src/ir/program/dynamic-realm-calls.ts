@@ -277,6 +277,11 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
 /**
+ * The front end's helper symbol for a computed key an object pattern evaluates (`dynamic-binding-pattern.ts`): the
+ * observable half of ToPropertyKey, an object's conversion, with a primitive left as it is (`dynamicEvaluatedKey`).
+ */
+export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
+/**
  * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and
  * its `prototype`'s link (`class-values.ts`), the parent's [[Construct]] of `super(…)` and the check of a derived
  * constructor's completion value (`derived-constructors.ts`).
@@ -289,6 +294,14 @@ export const DERIVED_RESULT_HELPER = "__ir_derived_result";
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
  */
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
+
+/**
+ * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): the object it reads for a source, or `undefined` where the source has nothing to copy
+ * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ */
+export const COPY_SOURCE_HELPER = "__ir_copy_source";
+export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
