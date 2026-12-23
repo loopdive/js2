@@ -8,7 +8,14 @@
 import { buildSelfHostedIrBody } from "../frontend/builtins/build-ir.js";
 import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
-import type { LibrarySignature, LibrarySource } from "../stdlib/library-function.js";
+import {
+  INT32,
+  libraryResults,
+  TEXT_BUFFER,
+  type LibrarySignature,
+  type LibrarySource,
+  type LibraryType,
+} from "../stdlib/library-function.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
 import type { NeutralFunction, NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
@@ -16,10 +23,14 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { createDerivedIrUnitId, createIrSourceId, type IrSyntheticUnitRole, type IrUnitId } from "./identity.js";
 import { prepareIrRuntimeManifest } from "./intrinsic-support.js";
 import { lowerIrFunctionToWasm } from "./lower.js";
+import { irSupportTypeRef } from "./core/type-references.js";
+import { irSupportRef } from "./core/types.js";
 import { irVal, type IrFunction, type IrType } from "./nodes.js";
 import { IrInvariantError } from "./outcomes.js";
 import { deadCode } from "./passes/dead-code.js";
 import { forwardInt32Words } from "./passes/forward-int32-words.js";
+import { libraryWords, type LibraryWords } from "./passes/library-words.js";
+import { narrowCounters } from "./passes/narrow-counters.js";
 import {
   BOOLEAN_BOUNDARY_POLICY_DISABLED,
   EXTERN_IS_UNDEFINED_POLICY_DISABLED,
@@ -109,6 +120,12 @@ const SELF_HOSTED_SOURCE_ID = createIrSourceId({
   sourceKey: "@compiler/stdlib-selfhost",
 });
 
+/** The buffer a library function writes a text into. The module that takes the function's body answers its index. */
+const LIBRARY_TEXT_BUFFER = irSupportRef(
+  irSupportTypeRef(SELF_HOSTED_SOURCE_ID, "library:text-buffer", "library text buffer"),
+  false,
+);
+
 /** Stable non-source artifact ID for one self-hosted runtime-support role. */
 function createSelfHostedIrUnitId(role: string): IrUnitId {
   if (role.length === 0) throw new Error("stdlib-selfhost: artifact role must not be empty");
@@ -162,8 +179,8 @@ function irTypeContainsContextIndex(type: IrType, seen = new Set<object>()): boo
     case "boxed":
       return irTypeContainsContextIndex(type.inner, seen);
     case "support-ref":
-      // Program-qualified support references must never enter the process cache.
-      return true;
+      // Program-qualified support references must never enter the process cache. The library's own is no program's.
+      return type.ref.binding.bindingId !== LIBRARY_TEXT_BUFFER.ref.binding.bindingId;
     case "fnctor":
       // Fnctor shapes are nominal, backend-neutral leaves here. Their
       // reserved layout and constructor target are symbolic bindings rather
@@ -247,20 +264,43 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
     resolver: fromAst ?? (def.dialect === "native-strings" ? NATIVE_STRINGS_FROMAST_RESOLVER : undefined),
   });
   // The passes of a program do not see a library function, so its int32 steps (the calendar's) get theirs here.
-  const template = selfHostedTemplate(deadCode(forwardInt32Words(ir)));
+  const template = selfHostedTemplate(
+    def.words === undefined ? deadCode(forwardInt32Words(ir)) : overInt32Words(ir, def.words),
+  );
   if (def.memoKey !== undefined) irCache.set(def.memoKey, { fingerprint: fingerprint!, template });
   return materializeSelfHostedIr(template, unitId);
 }
 
+/** The type a library function's source sees. */
+function libraryIrType(type: LibraryType): IrType {
+  if (type.kind === TEXT_BUFFER.kind) return LIBRARY_TEXT_BUFFER;
+  return type.kind === INT32.kind ? F64 : irVal(type);
+}
+
+/** A library function whose int32 numbers are words, and the comparisons and steps that see only words, too. */
+const overInt32Words = (ir: IrFunction, words: LibraryWords): IrFunction =>
+  deadCode(narrowCounters(deadCode(forwardInt32Words(libraryWords(ir, words)))));
+
 /** The typed def of a library function. It carries no context-relative type, so its IR is memoized under its name. */
-function libraryDef({ name, source, params, callees }: LibrarySource): SelfHostedFuncDef {
-  const signature = (of: LibrarySignature) => ({ params: of.params.map(irVal), returnType: F64 });
+function libraryDef(fn: LibrarySource): SelfHostedFuncDef {
+  const { name, source, callees } = fn;
+  const signature = (of: LibrarySignature) => ({
+    params: of.params.map(libraryIrType),
+    returnType: libraryResults(of).map(libraryIrType)[0] ?? null,
+  });
+  const isWord = ({ kind }: LibraryType): boolean => kind === INT32.kind;
+  const words = (of: LibrarySignature) => ({ params: of.params.map(isWord), result: libraryResults(of).some(isWord) });
+  const { params: paramTypes, returnType } = signature(fn);
+  const passesWords = [fn, ...callees].some((of) => [...of.params, ...libraryResults(of)].some(isWord));
   return {
     name,
     source,
-    paramTypes: params.map(irVal),
-    returnType: F64,
+    paramTypes,
+    returnType,
     calleeTypes: new Map(callees.map((callee) => [callee.name, signature(callee)])),
+    words: passesWords
+      ? { ...words(fn), callees: new Map(callees.map((callee) => [callee.name, words(callee)])) }
+      : undefined,
     memoKey: name,
   };
 }
@@ -322,11 +362,16 @@ export function providerAttachedIr(
 /**
  * The body of a library function written as source, for a module that owns its
  * function space itself: `calleeHandle` answers the function of a callee by
- * name. A body reaches nothing else, so every other reference is an invariant
- * failure. A body over numbers alone selects the same providers on every target
- * and has no instruction of one backend.
+ * name, `textBuffer` the type of the arrays its strings hold. A body reaches
+ * nothing else, so every other reference is an invariant failure. A body over
+ * numbers and text buffers selects the same providers on every target and has no
+ * instruction of one backend.
  */
-export function lowerLibraryFunction(fn: LibrarySource, calleeHandle: (name: string) => number): NeutralFunction {
+export function lowerLibraryFunction(
+  fn: LibrarySource,
+  calleeHandle: (name: string) => number,
+  textBuffer?: () => number,
+): NeutralFunction {
   const foreign = (what: string) => (): never => {
     throw new IrInvariantError(
       "selection-preparation-mismatch",
@@ -337,7 +382,8 @@ export function lowerLibraryFunction(fn: LibrarySource, calleeHandle: (name: str
   const { locals, body } = lowerIrFunctionToWasm(providerAttachedIr(libraryDef(fn), "standalone", undefined), {
     resolveFunc: ({ name }) => calleeHandle(name),
     resolveGlobal: foreign("global"),
-    resolveType: foreign("type"),
+    // The only type a library signature can name beside the scalars.
+    resolveType: textBuffer ?? foreign("type"),
     // Only the function's own type, which is dropped here: the module reserved it with the function.
     internFuncType: () => 0,
   }).func;

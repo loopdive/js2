@@ -499,7 +499,6 @@
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
         "src/runtime/wasmgc/values/string-html-escape-body.ts",
-        "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/number-shortest-exponential-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -15173,6 +15172,14 @@
       "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
     },
     {
+      "path": "src/ir/passes/library-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8884",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-bitwise-results.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17752,11 +17759,6 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20794,6 +20796,21 @@
     },
     {
       "path": "src/runtime/wasmgc/values/date-iso-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/date/text.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/number/exact-decimal.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/text.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

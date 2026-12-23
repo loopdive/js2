@@ -4,7 +4,7 @@
  * MakeTime, MakeDate and TimeClip, and the fields of a time value.
  */
 import { DATE_COMPONENTS, type DateComponent } from "../../shared/contracts/date-components.js";
-import { F64, I32, type LibraryFunction } from "../library-function.js";
+import { F64, I32, INT32, type LibraryEntry, type LibraryFunction } from "../library-function.js";
 
 /**
  * `Math.floor(x / n)` for an integral `x` below 2^51, without the slow division: `(x + 0.5) / n` stays at least
@@ -41,7 +41,7 @@ const SPAN_MONTHS = 12 * 2 ** 20;
  * 2^53, so its years are taken in spans (whose count need not be the exact floor) and then singly. So is the day
  * number, which stays below 2^53 for a year up to 2^44.
  */
-export const DATE_UTC: LibraryFunction = {
+export const DATE_UTC: LibraryEntry = {
   name: "Date_utc",
   params: [F64, F64, F64, F64, F64, F64, F64, I32],
   callees: [DAYS_FROM_CIVIL],
@@ -78,36 +78,29 @@ const at = (component: DateComponent): number => DATE_COMPONENTS.indexOf(compone
 const ERAS = 680;
 const DAYS_PER_ERA = 146097;
 
-/** The `field` for which {@link CIVIL_FIELD} answers the whole date, `year * 10000 + month * 100 + date` from month 1. */
-export const PACKED_CIVIL = DATE_COMPONENTS.length;
-
 /**
- * The year, month or date (`field`, its position in `DATE_COMPONENTS`) of a day number of a time value, by Neri and
- * Schneider: the year begins in March, so its days from 306 on are the next year's January and February.
+ * The civil date of a day number of a time value in one word, `year << 9 | month << 5 | date` with the month from 1, by
+ * Neri and Schneider: the year begins in March, so its days from 306 on are the next year's January and February.
  */
-export const CIVIL_FIELD: LibraryFunction = {
-  name: "Date_civilField",
-  params: [F64, I32],
+export const CIVIL_DATE: LibraryFunction = {
+  name: "Date_civilDate",
+  params: [INT32],
+  result: INT32,
   callees: [],
   source: `
-export function Date_civilField(days: number, field): number {
-  const n: number = (4 * (days | 0) + ${4 * (719468 + ERAS * DAYS_PER_ERA) + 3}) | 0;
-  const century: number = (n / ${DAYS_PER_ERA}) | 0;
-  const k: number = (n - century * ${DAYS_PER_ERA}) | 3;
-  const yearOfCentury: number = (k / 1461) | 0;
-  const dayOfYear: number = (k - yearOfCentury * 1461) >> 2;
-  const wraps: boolean = dayOfYear >= 306;
-  const year: number = 100 * century + yearOfCentury - ${400 * ERAS} + (wraps ? 1 : 0);
-  const f: number = (2141 * dayOfYear + 197913) | 0;
-  const marchBased: number = f >> 16;
-  const month: number = wraps ? marchBased - 13 : marchBased - 1;
-  const date: number = (((f & 65535) / 2141) | 0) + 1;
-  switch (field) {
-    case ${at("year")}: return year;
-    case ${at("month")}: return month;
-    case ${at("date")}: return date;
-    default: return year * 10000 + (month + 1) * 100 + date;
-  }
+export function Date_civilDate(days: number): number {
+  const n = (4 * days + ${4 * (719468 + ERAS * DAYS_PER_ERA) + 3}) | 0;
+  const century = (n / ${DAYS_PER_ERA}) | 0;
+  const k = (n - century * ${DAYS_PER_ERA}) | 3;
+  const yearOfCentury = (k / 1461) | 0;
+  const dayOfYear = (k - yearOfCentury * 1461) >> 2;
+  // 1 from day 306 on, 0 before: no day of a year reaches ${1024 - 206}.
+  const wraps = (dayOfYear + ${512 - 306}) >> 9;
+  const year = (100 * century + yearOfCentury - ${400 * ERAS} + wraps) | 0;
+  const f = (2141 * dayOfYear + 197913) | 0;
+  const month = ((f >> 16) - wraps * 12) | 0;
+  const date = (((f & 65535) / 2141) | 0) + 1;
+  return (year * 16 + month) * 32 + date;
 }
 `,
 };
@@ -116,17 +109,19 @@ export function Date_civilField(days: number, field): number {
  * One field of a time value (ECMA-262 §21.4.1.3 to 14) by its position in `DATE_COMPONENTS`, NaN for an invalid time.
  * Local time is UTC, as for every native Date: no realm holds a time-zone capability.
  */
-export const DATE_COMPONENT: LibraryFunction = {
+export const DATE_COMPONENT: LibraryEntry = {
   name: "Date_component",
   params: [F64, I32],
-  callees: [CIVIL_FIELD],
+  callees: [CIVIL_DATE],
   source: `
 export function Date_component(time: number, component): number {
   if (time !== time) return time;
   const days: number = Math.floor(time / 86400000);
   const ms: number = time - days * 86400000;
   switch (component) {
-    case ${at("year")}: case ${at("month")}: case ${at("date")}: return Date_civilField(days, component);
+    case ${at("year")}: return Date_civilDate(days) >> 9;
+    case ${at("month")}: return ((Date_civilDate(days) >> 5) & 15) - 1;
+    case ${at("date")}: return Date_civilDate(days) & 31;
     case ${at("hours")}: return ${over("ms", 3600000)};
     case ${at("minutes")}: {
       const minutes: number = ${over("ms", 60000)};

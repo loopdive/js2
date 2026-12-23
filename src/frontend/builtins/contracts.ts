@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrType } from "../../ir/core/types.js";
+import type { LibraryWords } from "../../ir/passes/library-words.js";
 
 /**
  * #3161 — a self-hosted builtin with an explicit typed signature. The
@@ -26,6 +27,8 @@ export interface SelfHostedFuncDef {
   readonly returnType: IrType | null;
   /** Typed signatures for every direct callee in `source`. */
   readonly calleeTypes: ReadonlyMap<string, { params: readonly IrType[]; returnType: IrType | null }>;
+  /** For a library function: its int32 numbers and those of its callees (`libraryWords`). */
+  readonly words?: LibraryWords;
   /**
    * Optional process-lifetime memo key. Set ONLY for a CONTEXT-FREE def —
    * one whose `paramTypes` / `returnType` / callee sigs carry no ctx-bound
