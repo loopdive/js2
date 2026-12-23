@@ -15,6 +15,7 @@ import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
   collectNativeStringValueDemands,
   indexNativeStringValueOwners,
+  type NativeStringValueBuffer,
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
 } from "./native-string-value-demands.js";
@@ -183,10 +184,13 @@ function operationRows(
       return [];
     const declaration = irOrdinaryObjectCallableDeclaration(row.instruction.target);
     if (!declaration) return [];
-    const { root, path } = buffer;
-    const region = { root: root.kind === "async-runtime" ? { ...root, kind: "async-plan" } : root, path };
-    return [{ occurrence, call: row.instruction, feature: declaration.feature, region }];
+    return [{ occurrence, call: row.instruction, feature: declaration.feature, buffer }];
   });
+}
+
+/** Where a buffer's operations are, with an async runtime body named as the plan it projects. */
+function bufferRegion({ root, path }: NativeStringValueBuffer) {
+  return { root: root.kind === "async-runtime" ? { ...root, kind: "async-plan" } : root, path };
 }
 
 function pairOperations(
@@ -197,10 +201,19 @@ function pairOperations(
   projectedDefs: ReadonlyMap<IrValueId, Definition>,
 ): readonly (readonly [number, number])[] {
   if (semantic.length !== projected.length) fail("semantic/projection property operation population differs");
+  const compared = new Map<NativeStringValueBuffer, NativeStringValueBuffer>();
   return projected.map((row, index) => {
     const original = semantic[index]!;
     if (row.feature !== original.feature) fail("semantic/projection property operation order differs");
-    same(row.region, original.region, "property operation region changed across projection");
+    // All operations of a buffer share its region, so only a new pair of buffers needs the comparison.
+    if (compared.get(row.buffer) !== original.buffer) {
+      same(
+        bufferRegion(row.buffer),
+        bufferRegion(original.buffer),
+        "property operation region changed across projection",
+      );
+      compared.set(row.buffer, original.buffer);
+    }
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
     if (row.feature === "js.object.bind-argument") {

@@ -300,8 +300,8 @@ function readsDescriptor(
 /** Adds the families that come with those of `families`: a value of one is, or reaches, a value of the others. */
 function addImpliedFamilies(families: Set<RealmFamily>): void {
   if (families.has("bigintArray")) families.add("typedArray").add("bigint");
-  if (families.has("typedArray")) families.add("buffer").add("array");
-  if (families.has("proxy")) families.add("array"); // [[Call]] and [[Construct]] trap argument lists
+  if (families.has("typedArray") || families.has("sharedBuffer")) families.add("buffer");
+  if (families.has("typedArray") || families.has("proxy")) families.add("array"); // proxy trap arguments
 }
 
 /** Whether `read` names a member of Reflect that `reaches` holds for, or reads Reflect as a value, which may reach any. */
@@ -311,13 +311,19 @@ const mayReadReflect = (
 ): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
 
 /**
- * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
- * an object rest element lists its source's own keys in one.
+ * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
+ * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
+ * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
  */
-const makesArray = (node: ts.Node): boolean =>
-  ts.isArrayLiteralExpression(node) ||
-  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
-  copiesDataProperties(node);
+function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
+  if (ts.isBigIntLiteral(node)) return "bigint";
+  if (ts.isRegularExpressionLiteral(node)) return "regexp";
+  const makesArray =
+    ts.isArrayLiteralExpression(node) ||
+    (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+    copiesDataProperties(node);
+  return makesArray ? "array" : undefined;
+}
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -446,17 +452,16 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    if (makesArray(node)) realmFamilies.add("array");
+    const written = writtenFamily(node);
+    if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
     const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
-    if (ts.isRegularExpressionLiteral(node)) {
-      realmFamilies.add("regexp");
+    if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
-    }
     if (ctor?.family === "wrapper") {
       const use = wrapperUse(node as ts.Identifier, read?.member);
       if (use !== undefined) wrappers.add(ctor.name);

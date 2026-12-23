@@ -64,7 +64,8 @@ compared with Node).
 test262, `TEST262_COMPILER_PATH=ir`, standalone, 74 files that name a BigInt array or the TypedArray harness (24 under
 `BigInt/`, the 27 that loop over all constructors, 23 of the Number arrays), run on 2026-12-23 on this branch and on its
 base 8543235393: 9 files move from fail to pass, none leaves pass. Of the 24 BigInt files, those still failing stop at a
-BigInt literal (`1n`, open PR 8397), SharedArrayBuffer (open PR 8529) or an exception the harness does not name.
+BigInt literal (`1n`, on main since with PR 8397), SharedArrayBuffer (PR 8529, likewise) or an exception the harness
+does not name; the sample was not run again after those landed.
 
 Also changed, beside the arrays:
 
@@ -98,6 +99,7 @@ The code this change touches, in a commit of its own (five files, 23 lines fewer
   global object for every deleted built-in, not one for this family.
 - The message of the SyntaxError for a function written to a BigInt element names no source text, which a closure does
   not carry: `Cannot convert function () { [native code] } to a BigInt`.
+- A realm constructor written to an element (`a[0] = Array`) aborts, as it does for an Int8Array on main.
 - A program that names neither constructor and computes the key (`globalThis["BigInt" + "64Array"]`) still misses it, as
   on main; the name is not in the hidden-globals list there, so those programs keep their bytes.
 - As for the Number arrays on main: `Object.keys`, `getOwnPropertyDescriptor` and `defineProperty` on a TypedArray's
