@@ -38,9 +38,9 @@ const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =
     (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
     ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
-/** A direct member call or definition does not take the method as a value. */
 const CONSTRUCTOR_NAMES: ReadonlySet<string> = new Set(VALUE_CONSTRUCTORS.map(({ name }) => name));
 
+/** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
   if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;

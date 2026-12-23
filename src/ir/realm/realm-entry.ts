@@ -20,8 +20,8 @@ import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 const counts = new WeakMap<ts.SourceFile, number>();
 
 /**
- * The realms `file` makes: its `….createRealm(…)` calls, of which none calls it on a realm it made, where it names the
- * entry; none elsewhere.
+ * The realms `file` makes, where it names the entry: its `….createRealm(…)` call sites, a bound, since a site runs once
+ * per copy at most (a site that runs again stops, `realm-copies.ts`); none elsewhere.
  */
 export function realmCopyCount(file: ts.SourceFile): number {
   let count = counts.get(file);

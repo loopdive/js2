@@ -20328,7 +20328,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "8781",
-      "nextBoundary": "The Test262 host's private realm entry (#8781): its front end reads the TS source and builds with builder.ts, its legalization arm writes an ir-program realm call, so it cannot be ir-core; splits with function-object-lowering's host entries."
+      "nextBoundary": "The Test262 host's private realm entry (#8781): its front end reads the TS source and builds with builder.ts, and it names the realm's built-in caller, so it cannot be ir-core; splits with function-object-lowering's host entries."
     },
     {
       "path": "src/ir/program/dynamic-builtin-call.ts",
