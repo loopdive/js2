@@ -9,6 +9,10 @@
  * it is strict as all class code. So a unit is lowered from a synthetic function without a statement (`makeUnitSynthetic`)
  * and takes what `class-initializer-units.ts` says.
  *
+ * (#8329) Only a top-level class declaration's initializers are units. A nested class's are closures of the code that
+ * evaluates its definition ({@link emitInitializerClosure}), with the same contract and body, as its members are; its
+ * function object's trampoline holds the instance one, or its derived constructor captures it.
+ *
  * - The static unit runs at the end of the class's definition (§15.7.14 step 31, `class-values.ts`).
  * - The instance unit is InitializeInstanceElements (§7.3.34). A base class's [[Construct]] runs it before the
  *   constructor's code (§10.2.2 step 6), so its trampoline does (`function-declaration-values.ts`), and an implicit
@@ -22,16 +26,61 @@ import { ts } from "../../ts-api.js";
 import { classFields, classHeritage, evaluatedKey, isPrivateField, privateMethods } from "../../shared/class-syntax.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import type { IrValueId } from "../nodes.js";
+import type { ScopeBinding } from "../from-ast.js";
+import {
+  captureArguments,
+  initializerCaptures,
+  lowerClosureCaptureBindings,
+  type CaptureAnalysisHost,
+  type CaptureCellContext,
+} from "../functions/closure-captures.js";
+import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import { irDynamic, type IrValueId } from "../nodes.js";
 import { elementKeyFunctionName } from "../objects/element-key.js";
 import { recordSlot } from "../objects/realm-record.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
-import type { ClassInitializer } from "./class-initializer-units.js";
+import { classInitializerContract, classInitializerNames, type ClassInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import { defineElement, fieldKeySlot, literalNameKey } from "./class-values.js";
 import type { FrameScope } from "./derived-constructors.js";
 import { addPrivateMethods } from "./private-elements.js";
 import { addPrivateField } from "./private-fields.js";
+
+/** A field initializer's value; an anonymous function whose key was evaluated takes `functionName`. */
+export type FieldValue = (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId;
+
+/** The part of a lowering context an initializer closure's body has of its own. */
+interface InitializerBody {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: Map<string, ScopeBinding>;
+  readonly funcName: string;
+}
+
+/**
+ * (#8329) The initializer of a nested class as a callable: a closure of its unit's body ({@link emitClassInitializer})
+ * over the bindings of `cx` its field initializers read. `valueIn` lowers a field's value in that body.
+ */
+export function emitInitializerClosure(
+  cx: LiftedFunctionHost & CaptureAnalysisHost & CaptureCellContext,
+  initializer: ClassInitializer,
+  valueIn: (body: InitializerBody) => FieldValue,
+): IrValueId {
+  const signature = { params: classInitializerContract(initializer).params, returnType: irDynamic() };
+  const captures = initializerCaptures(initializer, cx);
+  const { types, values } = captureArguments(captures, cx);
+  const funcName = `${cx.funcName}__${initializer.placement}_fields`;
+  const parameters = classInitializerNames(initializer).map((name) => [name, irDynamic()] as const);
+  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => {
+    const scope = new Map<string, ScopeBinding>(
+      parameters.map(([name, type], index) => [name, { kind: "local", value: args[index]!, type }]),
+    );
+    lowerClosureCaptureBindings(captures, types, self!, builder, scope);
+    emitClassInitializer(builder, initializer, scope, valueIn({ builder, scope, funcName }));
+    return [builder.emitDynUndefined()];
+  };
+  const target = liftFunction(cx, funcName, parameters, [irDynamic()], fill, signature, types);
+  return cx.builder.emitCallablePack(cx.builder.emitClosureNew(target, signature, types, values), signature);
+}
 
 /**
  * An initializer unit's body: (#8385) PrivateMethodOrAccessorAdd of its placement's private methods and accessors, then
@@ -41,8 +90,7 @@ export function emitClassInitializer(
   b: IrFunctionBuilder,
   { node, placement }: ClassInitializer,
   scope: FrameScope,
-  /** The initializer's value; an anonymous function whose key was evaluated takes `functionName`. */
-  initializerValue: (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId,
+  initializerValue: FieldValue,
 ): void {
   const home = b.emitCoerceToExternref(scope.get("this")!.value!);
   const record = scope.get(classRecordName(node))?.value;
