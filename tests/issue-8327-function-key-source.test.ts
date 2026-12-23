@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it, expect } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 import { runInNewContext, constants } from "node:vm";
 
 it.each([
@@ -10,6 +10,8 @@ it.each([
   "var f=function /* exact */ ( ) { return 1; }; if(String(f)!=='function /* exact */ ( ) { return 1; }') throw 1;",
   "var f=() => 5; if(String(f)!=='() => 5') throw 1;",
   "class C { [function () {}](){return 2;} static [() => 4](){return 3;} } if(new C()['function () {}']()!==2 || C['() => 4']()!==3)throw 1;",
+  // (#8825) A class definition that is the script's only startup work.
+  "class C { [function () { throw 1; }](){} }",
   "var f=function () {}; f.toString=function(){return 'own';}; if(String(f)!=='own')throw 1;",
   "Function.prototype.toString=function(){return 'inherited';}; var f=function () {}; if(String(f)!=='inherited')throw 1;",
   "var n=0; var f=function () {}; f.toString=function(){n++;throw 7;}; try{String(f);throw 2;}catch(e){if(e!==7 || n!==1)throw 3;}",
@@ -23,11 +25,6 @@ it.each([
   180000,
 );
 
-it("refuses a computed function key without a startup unit", async () => {
-  expect(await preparedScriptRefusal("class C { [function(){}](){} }", "test.js", TEST262_SCRIPT)).toContain(
-    "computed function key without an enclosing initializer",
-  );
-});
 it("does not assume the standard conversion survives a reflective deletion", async () => {
   const source = `var f=function(){}; Function.prototype.toString=function(){return 'own';}; Reflect.deleteProperty(Function.prototype,'toString'); if(String(f)!=='[object Function]')throw 1;`;
   await abortsAtRunTime(source, runnerOptions(), "call through a value of a built-in the realm cannot call", (text) =>

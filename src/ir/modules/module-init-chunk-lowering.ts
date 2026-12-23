@@ -57,8 +57,11 @@ export interface ModuleInitResolver {
   endsStartup?(): boolean;
   /** (#8722) An error this initializer throws ends the program: a module's, not that of a text `eval` runs. */
   errorEndsStartup?(): boolean;
-  /** (#8093) The `*default*` home an importer reads an `export default <expression>`'s value from, if one does. */
-  defaultExportHome?(statement: ts.ExportAssignment): ModuleBindingGlobal | undefined;
+  /**
+   * The home a read of the binding `statement` initializes reads, if there is one: (#8093) the `*default*` binding of an
+   * `export default <expression>`, (#7840) a class declaration's.
+   */
+  declarationHome?(statement: ts.ExportAssignment | ts.ClassDeclaration): ModuleBindingGlobal | undefined;
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
