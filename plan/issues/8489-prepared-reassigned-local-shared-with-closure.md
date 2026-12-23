@@ -16,6 +16,10 @@ language_feature: closures
 goal: ir-full-coverage
 sprint: current
 related: [7354, 8490, 8477, 8466, 8471, 8348]
+# 2026-12-23 (#8489): `lowerBitwiseOperands`, 16 lines net, taken over word for word from #8471 so that both meet; it
+# belongs beside `lowerBitwiseOperand`, its one callee.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #8489 — `let k = 1; const g = () => k; k = 2;`
