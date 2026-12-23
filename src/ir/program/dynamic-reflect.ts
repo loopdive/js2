@@ -33,7 +33,7 @@ import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, objectKinds } from "./dynamic-value-kinds.js";
 import { proxyConstruct } from "./dynamic-proxy-invocation.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 

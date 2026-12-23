@@ -414,7 +414,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         (s) => [
           // The named Get needs the root descriptor even when the source reference to Object was folded.
           ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
-          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+          // (#8338) `toString` may be deleted from Function.prototype: the root's own is behind it.
+          ...objectRead(b, { recv: instr.recv, key: instr.key, kind: "function", name }, s, abort),
         ],
         abort,
       ),
