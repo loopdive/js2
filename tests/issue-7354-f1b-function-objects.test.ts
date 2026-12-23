@@ -97,7 +97,7 @@ describe("#7354 F1b — function objects", () => {
     "(#8600) reads Object.prototype's valueOf off a function",
     () =>
       agreesWithNode(
-        "function a() {} var c = a.valueOf; var out = typeof c + (c === Object.prototype.valueOf);",
+        "function a() {} var c = a.valueOf; var out = typeof c + (c === ({}).valueOf);",
         true,
         runnerOptions(),
       ),

@@ -56,10 +56,18 @@ function hasOwnMember(checker: ts.TypeChecker, receiver: ts.Expression, name: ts
  * Whether the value of `expression` has the type the checker gives it: it is made right here, a guard or an assignment
  * narrowed an `any` to it, or its binding has a TypeScript annotation or holds nothing but such an initializer. A
  * binding's inferred type is no proof: `var x = [1]; x = {};`, `var x = [1]; var x = {};` and a call `f({})` of
- * `function f(x = 1) {}` all run. Neither is a literal's that spreads another value, whose type may be as wrong.
+ * `function f(x = 1) {}` all run. Neither is a literal's that spreads another value, whose type may be as wrong, nor
+ * `new C()` where `C`, or a class it extends, is such a binding.
  */
-function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression): boolean {
+function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression, asked: readonly ts.Node[] = []): boolean {
   const value = skipOuterExpressions(expression);
+  const holds = (inner: ts.Expression): boolean => holdsItsType(checker, inner, [...asked, value]);
+  const inherits = (node: ts.ClassLikeDeclaration): boolean => {
+    const base = heritageOf(node);
+    return base === undefined || (!asked.includes(node) && holdsItsType(checker, base.expression, [...asked, node]));
+  };
+  if (ts.isClassExpression(value)) return inherits(value);
+  if (ts.isNewExpression(value)) return holds(value.expression);
   if (!ts.isIdentifier(value))
     return ts.isObjectLiteralExpression(value)
       ? !value.properties.some(ts.isSpreadAssignment)
@@ -67,26 +75,38 @@ function holdsItsType(checker: ts.TypeChecker, expression: ts.Expression): boole
   const symbol = checker.getSymbolAtLocation(value);
   const declaration = symbol?.valueDeclaration;
   if (declaration === undefined) return false;
-  if (checker.getTypeOfSymbol(symbol!) === checker.getAnyType()) return true;
-  if (ts.isClassDeclaration(declaration)) return true;
+  if (checker.getTypeOfSymbol(symbol!) === checker.getAnyType()) {
+    const made = checker.getTypeAtLocation(value).getSymbol()?.valueDeclaration;
+    if (made === undefined || !ts.isClassLike(made)) return true;
+    return ts.isClassDeclaration(made) ? inherits(made) : isOnlyValueOfItsName(made, holds);
+  }
+  if (ts.isClassDeclaration(declaration)) return inherits(declaration);
   if (!ts.isVariableDeclaration(declaration) && !ts.isParameter(declaration)) return false;
+  // A script's `var Error` merges with the lib's declaration.
+  if (symbol!.declarations!.some(isLibDeclaration) && !symbol!.declarations!.every(isLibDeclaration)) return false;
   if (syntacticAnnotation(declaration) !== undefined) return true;
   return (
     ts.isVariableDeclaration(declaration) &&
     ts.isIdentifier(declaration.name) &&
     symbol!.declarations!.length === 1 &&
     declaration.initializer !== undefined &&
-    holdsItsType(checker, declaration.initializer) &&
+    !asked.includes(value) &&
+    holds(declaration.initializer) &&
     !preparedBindingRewritten(checker, declaration.name)
   );
 }
 
+/** Whether the class expression `made` is what the variable it initializes always holds. */
+const isOnlyValueOfItsName = (made: ts.ClassExpression, holds: (name: ts.Expression) => boolean): boolean =>
+  ts.isVariableDeclaration(made.parent) && ts.isIdentifier(made.parent.name) && holds(made.parent.name);
+
+const heritageOf = (node: ts.ClassLikeDeclaration): ts.ExpressionWithTypeArguments | undefined =>
+  node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+
 const MAKES_ITS_VALUE: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.ArrayLiteralExpression,
-  ts.SyntaxKind.NewExpression,
   ts.SyntaxKind.FunctionExpression,
   ts.SyntaxKind.ArrowFunction,
-  ts.SyntaxKind.ClassExpression,
   ts.SyntaxKind.TrueKeyword,
   ts.SyntaxKind.FalseKeyword,
 ]);

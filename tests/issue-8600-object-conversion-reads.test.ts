@@ -66,6 +66,16 @@ out += e.toString() + f() + p.toString() + q.toString();`,
 var w = { ...(x.a ? {} : { toString() { return "w"; } }) }, out = y.toString() + z.toString() + w.toString();`,
     ],
     [
+      "an instance of a class name that holds another class",
+      `var C = class { toString() { return "C"; } }; var C = class {};
+function f(D = class { toString() { return "D"; } }) { return new D().toString(); }
+var A = class { toString() { return "A"; } }; var A = class {}; class B extends A {}
+var ns = { E: class { toString() { return "E"; } } }; ns.E = class {};
+function g(F = Error) { return new F("a").toString(); }
+function h(x) { return x instanceof C ? x.toString() : "no"; }
+var out = new C().toString() + f(class {}) + new B().toString() + new ns.E().toString() + g(function () {}) + h(new C());`,
+    ],
+    [
       "a name narrowed to a Symbol and then changed",
       `var m = Symbol("s"), out = ""; function change() { m = { a: 1 }; }
 if (typeof m === "symbol") { change(); out = m.toString(); }`,
@@ -102,6 +112,18 @@ it.each([
   ["a compound write", "export const o: any = {}; o.toString += 5;", true],
   ["an optional own method", "export const o: { toString?(): string } = {}; export const v = o.toString;", true],
   ["a class's own method", 'class A { toString() { return "A"; } } export const v = new A().toString();', false],
+  [
+    "a class's inherited method",
+    "class A { toString() {} } class B extends A {} export const v = new B().toString();",
+    false,
+  ],
+  ["a class in a variable", "const A = class { toString() {} }; export const v = new A().toString();", false],
+  [
+    "a redeclared class",
+    "export {}; var A = class { toString() {} }; var A: any = class {}; new A().toString();",
+    true,
+  ],
+  ["a class of itself", "var A = class extends A { toString() {} }; export const v = new A().toString();", true],
   ["an error's method", 'export const e = new TypeError("a"); export const v = e.toString();', false],
   ["a RegExp's method", 'export const v = new RegExp("a").toString();', false],
   ["a pattern's element", "const { valueOf: v } = {} as any; export { v };", true],
