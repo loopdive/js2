@@ -20,7 +20,6 @@ describe("#8758 an array's length set to an object", () => {
     ["an array", "list.length = [2];"],
     ["a child of an array", "list.length = Object.create([2]);"],
     ["a valueOf that answers an object", "list.length = { valueOf: function () { return {}; } };"],
-    ["a deleted root toString", "delete Object.getPrototypeOf({}).toString; list.length = {};"],
     ["a define", 'Object.defineProperty(list, "length", { value: {} });'],
   ])(
     "aborts where the realm does not hold the toString it needs: %s",

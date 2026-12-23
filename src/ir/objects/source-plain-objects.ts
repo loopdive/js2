@@ -27,7 +27,7 @@ import {
 } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
-import { computedReadKey } from "../realm/realm-member-writes.js";
+import { computedReadKey, memberWrites } from "../realm/realm-member-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import {
   holdsRegExpExec,
@@ -54,6 +54,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
   isHeritageConstructor,
+  objectPrototypeConversion,
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
@@ -292,6 +293,19 @@ function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
 }
 
 /**
+ * (#8784) `delete o.toString` and the root's other conversion methods. `o` can be the root, reached through a chain
+ * (`Object.getPrototypeOf({})`): only a root that holds the method can lose it.
+ */
+function deletesRootConversion(node: ts.Node): boolean {
+  if (!ts.isDeleteExpression(node)) return false;
+  let conversion = false;
+  memberWrites(skipOuterExpressions(node.expression), (write) => {
+    conversion ||= "key" in write && write.key !== undefined && objectPrototypeConversion(write.key) !== undefined;
+  });
+  return conversion;
+}
+
+/**
  * (#7557) Whether a node is the `toString` or the `call` of the object tag the front end folds
  * (`objectTagCallReceiver`). It names no member the program reads: the fold answers the tag.
  */
@@ -509,6 +523,7 @@ export function programObjects(
     if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
     listsOwnKeys ||= objectStatic === DESCRIPTORS_READ || staticValues.has(DESCRIPTORS_READ);
     deletes ||= ts.isDeleteExpression(node);
+    if (deletesRootConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
