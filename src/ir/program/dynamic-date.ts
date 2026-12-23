@@ -17,7 +17,7 @@ import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, closureCall, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { argumentCount, closureCall, hasBrand, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
@@ -134,7 +134,7 @@ export function dynamicDateConstruction(
       if (!isOrdinaryObject(kind)) return unsupported(r);
       const date = b.fresh();
       return [
-        ...b.selectorCall("js.object.has-brand", [input], REALM_BRAND.date, date),
+        ...hasBrand(b, input, REALM_BRAND.date, date),
         b.branch(
           date,
           (s) => [realmCall("js.object.date-time", [input], time), { ...create, result: s }],
