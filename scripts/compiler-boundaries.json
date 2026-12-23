@@ -296,6 +296,7 @@
         "src/runtime/contracts/collection-kind.ts",
         "src/runtime/contracts/js-value-tags.ts",
         "src/runtime/contracts/native-realm-catalog.ts",
+        "src/runtime/contracts/absent-symbols.ts",
         "src/runtime/contracts/well-known-symbols.ts",
         "src/runtime/contracts/regexp-bytecode.ts"
       ],
@@ -1988,6 +1989,11 @@
     {
       "layer": "ir-runtime",
       "entries": ["src/ir/runtime/generator-support.ts"],
+      "minModules": 1
+    },
+    {
+      "layer": "runtime-contracts",
+      "entries": ["src/runtime/contracts/absent-symbols.ts"],
       "minModules": 1
     },
     {
@@ -19454,6 +19460,11 @@
       "path": "src/ir/runtime/generator-support.ts",
       "state": "clean",
       "layer": "ir-runtime"
+    },
+    {
+      "path": "src/runtime/contracts/absent-symbols.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
     },
     {
       "path": "src/runtime/contracts/well-known-symbols.ts",
