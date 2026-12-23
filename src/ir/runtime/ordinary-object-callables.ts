@@ -112,11 +112,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
   "js.object.date-time": declaration("js.object.date-time", [EXTERNAL], [FLAGS]),
   "js.object.set-date-time": declaration("js.object.set-date-time", [EXTERNAL, FLAGS], [FLAGS]),
-  "js.object.date-utc": declaration(
-    "js.object.date-utc",
-    DATE_UTC_DEFAULTS.map(() => FLAGS),
-    [FLAGS],
-  ),
+  // The clipped time of seven fields; the flag: whether the years 0 to 99 count from 1900 (MakeFullYear).
+  "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
   // One field of a time value, by its position in `DATE_COMPONENTS`.
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
   // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
