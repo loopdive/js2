@@ -646,7 +646,7 @@ export function programObjects(
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
-    namesSymbol: namesSymbol || realmFamilies.has("symbol"),
+    namesSymbol,
     prototypeMethodNames,
     methodValues,
     globalObject,
