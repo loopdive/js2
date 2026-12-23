@@ -217,18 +217,15 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
       "Number.isNaN is not reachable",
     ],
     // (#7354 L0a) Loose equality with a wrapper is IsLooselyEqual over the carrier now (dynamic-comparisons.ts).
-    ["a static of a constructor read", "var p = String.fromCodePoint;", "String.fromCodePoint is not reachable"],
+    ["a static of a constructor read", "var p = String.raw;", "String.raw is not reachable"],
     ["an unmodelled own property deleted", "var out = delete Number.isNaN;", "Number.isNaN is not reachable"],
   ])("refuses %s", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
 
-  // Descriptor writes and descriptor maps still need their exotic operations.
+  // A descriptor write still needs its exotic operation.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\n`;
-  it.each([
-    ["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});'],
-    ["a String wrapper as a properties map", 'Object.defineProperties({}, new String("ab"));'],
-  ])(
+  it.each([["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});']])(
     "aborts %s",
     (_label, statement) =>
       abortsAtRunTime(`${CHECK}var out = check(function () { ${statement} });${CALLS}`, runnerOptions()),
