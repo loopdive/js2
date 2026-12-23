@@ -92,6 +92,7 @@ function fromObject(
       return [...listOf(b, values, list), ...copy(list)(r)];
     };
   const iterate = iteratorMethodOf(b, instr, source, kind, "a TypedArray", listed, copy(source));
+  // A function or a proxy has no internal slot of a TypedArray or an ArrayBuffer.
   if (!isOrdinaryObject(kind)) return iterate(result);
   // InitializeTypedArrayFromTypedArray uses internal slots even when the
   // source shadows length or @@iterator. Equal element types copy raw bytes.
@@ -111,7 +112,7 @@ function fromObject(
 
 /**
  * `new` of the TypedArray constructor whose element type is the i32 `element`: without an argument or with a
- * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object (a function too),
+ * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object (a function or a proxy too),
  * {@link fromObject}.
  */
 function typedArrayConstruction(

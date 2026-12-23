@@ -35,7 +35,6 @@ import {
 import { iterResult } from "./dynamic-generators.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
-import { getNamed } from "./dynamic-realm-calls.js";
 import { I32, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";

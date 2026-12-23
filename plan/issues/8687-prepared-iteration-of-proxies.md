@@ -37,20 +37,27 @@ Issue 8541 left the iteration of a proxy out by name. `built-ins/Array/fromAsync
   arm, as for any object.
 - **Its iterator.** `iterationByMethod` treats a proxy as an object without a realm brand, as it does a function:
   Array.prototype's `values` walks the indices, whose `length` and elements the shared array-like steps already read by
-  trap; any other method is called and runs by the protocol.
+  trap; any other method but String.prototype's is called and runs by the protocol.
 - **The protocol.** `next`, `return`, `throw`, `done` and `value` are read by `getNamedOf`
   (`dynamic-iterator-protocol.ts`, `dynamic-iterator-record.ts`), and so are `0` and `1` of a Map's entry
   (`dynamic-collections.ts`).
 - **TypedArray constructors** (`dynamic-typed-array.ts`) send every object to `fromObject`; one that is no ordinary
   object has no brand to test.
 
-**Not here:** a method of Map.prototype, Set.prototype or a generator called on a proxy, which is a TypeError and stays
-the abort by name; `Array.fromAsync`, which is not on main: its open step takes the same dispatch once PR 8509 meets
-this.
+**Not here,** each a stop by name as before:
+
+- a method of Map.prototype, Set.prototype, a generator, an array iterator or %TypedArray%.prototype called on a proxy of
+  such an object, which is a TypeError;
+- String.prototype's `@@iterator` as a proxy's method, and a TypedArray constructor on a proxy of an ArrayBuffer;
+- `Array.fromAsync`, which is not on main: its open step takes the same dispatch once PR 8509 meets this.
+
+An older fault that a proxy can now show: a hole in an array pattern (`var [, a] = o`) reads `value` of the result it
+skips, for a plain iterator as well.
 
 ### Acceptance criteria
 
 - The programs of `tests/issue-8687-ir-iterate-proxies.test.ts` print what node prints, the order of trap calls included.
 - A program that holds no proxy compiles to the same bytes.
 - No test262 file that names `Proxy` and iterates is lost.
-- Quality: one arm for a proxy, in `iteratorMethodOf`; no read by name in the protocol that bypasses `getNamedOf`.
+- Quality: the read of `@@iterator` by trap is written once, in `iteratorMethodOf`; elsewhere a proxy is an object as
+  a function is (`IS_OBJECT`); no read by name in the protocol that bypasses `getNamedOf`.
