@@ -19420,6 +19420,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/primitive-object-constructors.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-catalog-rows.ts",
       "state": "clean",
       "layer": "runtime-contracts"
