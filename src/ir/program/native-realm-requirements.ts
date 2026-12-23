@@ -6,9 +6,9 @@ import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contra
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
-import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./builtin-prototype-keys.js";
-import { startupScripts } from "./startup.js";
-import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
+import { realmGlobalMayHold, rowsHeldWith, STANDALONE_GLOBAL_NAMES } from "./builtin-prototype-keys.js";
+import type { IrModuleInitPlan } from "./startup.js";
+import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
@@ -137,14 +137,8 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
-  readonly scriptProperties?: readonly string[];
-  /**
-   * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
-   * one only a global direct eval's `var` instantiates. Each is proven absent until that write or eval runs.
-   */
-  readonly createdProperties?: readonly string[];
-  /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
-  readonly globalEnumeration?: GlobalObjectEnumeration;
+  /** (#8718) The held global object's own keys at the start. */
+  readonly globalKeys?: GlobalObjectKeys;
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -953,6 +947,31 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ),
   ];
 }
+/**
+ * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
+ * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
+ * one they name is an own property; elsewhere only the stored keys matter.
+ */
+function globalObjectKeys(
+  startup: readonly IrModuleInitPlan[],
+  uses: NativeObjectAccessRequirements["uses"],
+  held: Set<string>,
+): GlobalObjectKeys | undefined {
+  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
+  // by its constant key.
+  const bindingKeys = uses.flatMap(({ feature, constantKey }) =>
+    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+  );
+  if (bindingKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
+  const declared = startup.flatMap((plan) => plan.globalKeys ?? []);
+  const stored = declared.filter(({ state }) => state === "stored");
+  const readsUnstored = bindingKeys.length > 0 || startup.some((plan) => plan.readsUnstoredGlobalKey);
+  if (stored.length || readsUnstored) held.add(GLOBAL_OBJECT_ID);
+  if (!held.has(GLOBAL_OBJECT_ID)) return undefined;
+  return readsUnstored || uses.some(({ feature }) => feature === "js.object.for-in-keys")
+    ? { declared, realm: STANDALONE_GLOBAL_NAMES }
+    : { declared: stored };
+}
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -977,39 +996,8 @@ function calculate(
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
   const completeRows = reachCompleteRows(access.uses, held);
-  const scriptProperties = program.startup.flatMap(({ bindings }) =>
-    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
-  );
-  // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
-  // by its constant key.
-  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
-    feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
-  );
-  if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
-  // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
-  const createdProperties = [
-    ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
-  ].filter((key) => !scriptProperties.includes(key));
-  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
-  const scripts = startupScripts(program.startup);
-  const script = scripts.length === 1 ? scripts[0]! : undefined;
-  // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss, and (#8414) one they name is an own property.
-  const globalEnumeration =
-    script?.declaredProperties &&
-    held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(script.declaredProperties)
-      : undefined;
-  if (
-    !selectedSource &&
-    !access.uses.length &&
-    !numbers &&
-    !scriptProperties.length &&
-    !createdProperties.length &&
-    !ownsGenerator(program)
-  )
-    return undefined;
+  const globalKeys = globalObjectKeys(program.startup, access.uses, held);
+  if (!selectedSource && !access.uses.length && !numbers && !globalKeys && !ownsGenerator(program)) return undefined;
   return {
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
@@ -1022,9 +1010,7 @@ function calculate(
     ...(completeRows.length ? { completeRows } : {}),
     restrictedFunctionAccessors:
       access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
-    ...(scriptProperties.length ? { scriptProperties } : {}),
-    ...(createdProperties.length ? { createdProperties } : {}),
-    ...(globalEnumeration ? { globalEnumeration } : {}),
+    ...(globalKeys ? { globalKeys } : {}),
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],

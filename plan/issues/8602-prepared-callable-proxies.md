@@ -122,3 +122,6 @@ Session O found one more wrong answer: `instanceof` with a proxy on the right sa
 still asked for a function value. It now asks `callable` and reads `prototype` through the proxy. A proxy on the left stays
 a named abort. `Array.of` and `Array.from` with a proxy of a constructor as `this` make a plain array, on the base too:
 issue 8645.
+
+**With #8360 (2026-12-23, main 63868a62).** `js.object.json-parse` takes `null` for "no reviver" since this change;
+`JSON.rawJSON`, which landed meanwhile, passed `undefined` and threw. It passes `null` now.

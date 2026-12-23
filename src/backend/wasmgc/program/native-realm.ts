@@ -420,7 +420,8 @@ function beginRealm(
   const builtinRows = {
     key: key + ":builtins",
     intrinsics,
-    ...familyObjects(held, entryOf, requirements.description),
+    ...familyObjects(held, entryOf),
+    ...(requirements.description.globalKeys && { globalKeys: requirements.description.globalKeys }),
   };
   const uses = (...features: readonly string[]) =>
     requirements.description.features.some((feature) => features.includes(feature));
@@ -432,7 +433,7 @@ function beginRealm(
       ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
-      ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
+      ...(uses("js.object.prevent-extensions", "js.object.set-integrity", "js.object.create-raw-json")
         ? { nonExtensibleObjects: true as const }
         : {}),
       ...(uses("js.object.for-in-keys") ? { forInKeys: true as const } : {}),
@@ -493,13 +494,16 @@ export function reserveNativeProgramFoundation(
 }
 
 /**
- * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the source function bag, the ASCII method bag,
- * (#8167) a derived constructor's bag, Date's time value.
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: (#8327) the bag of a
+ * source function that keeps its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * A cast sees their structure alone, also after `internalGcCarriers` has turned externref into anyref. So the text's
+ * slot is mutable, though nothing writes it: no other carrier has that layout. The method's and the constructor's bag
+ * do share theirs, which is a defect (#8842).
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
     name: "$SourceFunctionBag",
-    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: false },
+    slot: { name: "[[SourceText]]", type: { kind: "externref" }, mutable: true },
   },
   "ascii-method-bag": {
     name: "$AsciiMethodBag",
@@ -1272,14 +1276,17 @@ export function requireCompletedNativeRuntimeSlots(
         }
       : undefined;
   const initAscii = sourceObjects.find((row) => row.feature === "js.object.init-ascii-method");
-  const initFunction = sourceObjects.find((row) => row.feature === "js.object.init-function");
+  // (#8327) A function of a JavaScript file keeps its text and has an initializer of its own.
+  const initFunctions = sourceObjects
+    .filter(({ feature }) => feature === "js.object.init-function" || feature === "js.object.init-source-function")
+    .map(({ token }) => tx.physicalIndex(token));
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
-    create && fresh && set && values && initFunction && prototypeKey?.kind === "global"
+    create && fresh && set && values && initFunctions.length > 0 && prototypeKey?.kind === "global"
       ? {
           create: tx.physicalIndex(create.token),
           fresh: tx.physicalIndex(fresh.token),
-          initFunction: tx.physicalIndex(initFunction.token),
+          initFunctions,
           construction,
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           copy: copy && tx.physicalIndex(copy.token),
@@ -1313,7 +1320,7 @@ export function requireCompletedNativeRuntimeSlots(
               methodBag: k.asciiMethodBag?.typeIndex,
               firstSlot: firstSlot(k.layouts.object),
               initAscii: initAscii && tx.physicalIndex(initAscii.token),
-              initFunction: initFunction && tx.physicalIndex(initFunction.token),
+              initFunctions,
               sameValue: tx.physicalIndex(k.sameValue.sameValue),
             },
           }),
