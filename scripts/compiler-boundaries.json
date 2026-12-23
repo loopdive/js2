@@ -15435,6 +15435,14 @@
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/prepared-program/startup-prologues.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8855",
+      "nextBoundary": "The sources whose initializer has a prologue (#8855); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/early-global-var-read.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

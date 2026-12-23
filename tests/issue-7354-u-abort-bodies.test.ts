@@ -179,11 +179,6 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
       `var x = 0, y; if (x) { y = ${UNLOWERABLE}; } var out = typeof y;`,
       REGEXP_REFUSAL("<module-init>"),
     ],
-    [
-      "a generator in a script without top-level code",
-      `function* g(){ yield ${UNLOWERABLE}; }`,
-      "function declaration 'g' read as a value is in a script that runs no top-level code",
-    ],
     ["an async function", `async function a(){ return ${UNLOWERABLE}; }`, "complete synchronous numeric or Boolean"],
     ["an early error in a function body", `function g(){ "use strict"; var eval = 1; }`, "'eval' in strict mode"],
   ])("%s", async (_label, source, text) => {

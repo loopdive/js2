@@ -100,12 +100,19 @@ export interface IrModuleInitPlan {
    * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
   readonly readsUnstoredGlobalKey?: true;
+  /**
+   * (#8855) The initializer runs for its prologue alone, which no statement of the source asks for: it makes the
+   * source's function objects or installs the realm's built-in caller (`startup-prologues.ts`).
+   */
+  readonly prologue?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey"].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "prologue"].filter((field) =>
+    Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -137,7 +144,12 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
 
 /** GlobalDeclarationInstantiation can throw even when there are no initializers. */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "prologue">,
 ): boolean {
-  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
+  return (
+    plan.evaluations.length > 0 ||
+    plan.liveSeeds.length > 0 ||
+    plan.restrictedGlobalConflict === true ||
+    plan.prologue === true
+  );
 }

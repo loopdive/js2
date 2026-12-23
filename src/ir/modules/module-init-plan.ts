@@ -96,6 +96,8 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  /** (#8855) The initializer has a prologue (`IrModuleInitPlan.prologue`). */
+  readonly prologue?: boolean;
   readonly repeatedGlobals?: RepeatedGlobals;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
@@ -532,7 +534,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   collectLiveSeeds(input, liveSeeds);
   // A bare "let undefined;" throws even though it has no initializer to evaluate.
   const restrictedGlobalConflict = input.scriptEntry && restrictedGlobalLexicalName(sourceFile) ? true : undefined;
-  const executable = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
+  const runsCode = hasStartupWork({ liveSeeds, evaluations, restrictedGlobalConflict });
+  const executable = runsCode || input.prologue === true;
   const unitId = identityContext.moduleInitUnitIdBySourceFile.get(sourceFile) ?? null;
   if (executable && unitId === null) {
     gaps.push(
@@ -557,6 +560,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     gaps: Object.freeze(gaps),
     ...(input.globalKeys?.length ? { globalKeys: Object.freeze(input.globalKeys.map(frozen)) } : {}),
     ...(input.readsUnstoredGlobalKey ? { readsUnstoredGlobalKey: true as const } : {}),
+    ...(executable && !runsCode ? { prologue: true as const } : {}),
   });
   verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;
