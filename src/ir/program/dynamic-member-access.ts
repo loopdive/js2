@@ -464,8 +464,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     return [...element.instrs, ...memberAccess(b, site, { ...access, object: read, function: read }, result, kinds)];
   }
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
-  // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) a Symbol's
-  // `description`. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
+  // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys, (#8659) a Symbol's
+  // `description` and (#8827) V8's own keys of Error. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
   // first test keeps out.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
