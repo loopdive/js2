@@ -72,6 +72,7 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
@@ -99,7 +100,6 @@ import {
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
-import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
 import { planSourceGoal, planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
@@ -300,8 +300,8 @@ function sourceDynamicClosureSignature(
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
   if (!allDynamicClosure(policy, expression)) return undefined;
-  if (isObjectLiteralMethod(expression) && referencesOwnSuper(expression))
-    throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
+  if (unsupportedLiteralSuper(expression))
+    throw new IrUnsupportedError("body-shape-rejected", "build", "unsupported object literal super reference");
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
     params: expression.parameters.map(() => DYNAMIC),
@@ -336,12 +336,6 @@ function staticFunctionValue(
   )
     return false;
   return !preparedBindingRewritten(checker, name);
-}
-
-/** Whether `method`'s own code holds a `super`: (#8329) not one of a class inside it, which has its own home. */
-function referencesOwnSuper(method: ts.MethodDeclaration): boolean {
-  const isSuper = (node: ts.Node) => node.kind === ts.SyntaxKind.SuperKeyword;
-  return forEachOwnScopeUse([...method.parameters, method.body!], isSuper, () => true) === true;
 }
 
 /** The lane has the native dynamic carrier (wasmgc standalone). */
@@ -665,6 +659,7 @@ export function programDynamicContracts(
           [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
             file.statements.some(ts.isFunctionDeclaration),
           ))),
+    runsTopLevelCode: identity.moduleInitUnitIdBySourceFile.size > 0,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
