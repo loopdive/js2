@@ -235,10 +235,11 @@ it("actual issued-plan scanner/value producers match their complete recipes", ()
     values.functions.boxNumber,
     values.functions.unboxNumber,
     values.functions.isNumber,
+    values.functions.unboxNumberRest,
   ];
   const declarations = [
-    ...declareNativeStringNumberResources(plan.anchor).declarations,
-    ...declareNativeValueResources(plan.anchor).declarations,
+    ...declareNativeStringNumberResources().declarations,
+    ...declareNativeValueResources().declarations,
   ];
   expect(tokens.map((token) => token.key)).toStrictEqual(declarations.map((row) => row.key));
   const types = new Map(tokens.filter((token) => token.kind === "type").map((token) => [token.key, token]));
@@ -368,11 +369,11 @@ it.each([false, true])(
 
 it("retains scanner function/type/global order and values explicit intern cache hits", () => {
   const { tx, module } = fixture();
-  const scanner = declareNativeStringNumberResources("entry");
+  const scanner = declareNativeStringNumberResources();
   expect(scanner.declarations.map((row) => row.space)).toStrictEqual(["function", "type", "global"]);
   const records = executeNativeResourceRecipe(tx, scanner);
   expect([...records.keys()]).toStrictEqual(scanner.declarations.map((row) => row.key));
-  const values = declareNativeValueResources("entry");
+  const values = declareNativeValueResources();
   expect(values.reservationSteps.map((step) => step.kind)).toStrictEqual([
     "reserve",
     "reserve",
@@ -381,6 +382,7 @@ it("retains scanner function/type/global order and values explicit intern cache 
     "intern-signature",
     "intern-signature",
     "intern-signature",
+    "reserve",
     "reserve",
     "reserve",
     "reserve",
