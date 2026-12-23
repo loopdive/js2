@@ -18,6 +18,7 @@ import {
 import { isUnshadowedUndefined } from "../../shared/ambient-intrinsics.js";
 import { ts } from "../../ts-api.js";
 import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { emitNullishTest } from "../control-flow/logical-select.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ast-lowering-plans.js";
 import type { IrFunctionMemberClosures } from "./function-member-closure-plan.js";
@@ -47,7 +48,15 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { CONSTRUCT_SPREAD_HELPER, realmIntrinsicHelper } from "../program/dynamic-realm-calls.js";
 import { DETACH_ARRAY_BUFFER_ENTRY } from "../program/dynamic-buffer.js";
 import { realmHoldsStatic } from "../program/builtin-prototype-keys.js";
+import {
+  createsFunctionObjects,
+  isFunctionObjectValue,
+  onPreparedDynamicLane,
+  type LaneResolver,
+} from "./prepared-lane.js";
 import { hasSpread, spreadArgumentList, spreadArguments } from "./spread-arguments.js";
+
+export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
 /** Source-owned plan values shared by top-level and lifted lowering contexts. */
 export interface FunctionValueLoweringPlans {
@@ -261,27 +270,6 @@ export function emitFunctionObjectInit(
 }
 
 /**
- * (#7354 F1b) Whether a closure is a function value with properties on this lane: the Prepared native dynamic lane
- * with native strings (`source-dynamic-contracts.ts`). There every closure literal that can become a value is created
- * as a function object (`emitFunctionObjectInit`) and may be stored as a member.
- */
-export function createsFunctionObjects(resolver: LaneResolver): boolean {
-  return resolver?.createsFunctionObjects?.() === true;
-}
-
-/** The resolver (or host) answer both predicates read. */
-export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
-
-/**
- * (#7354 L0a, L0b) Whether the program is lowered on the Prepared dynamic-value lane, where the front end puts what it
- * cannot type into the carrier and its legalization implements JavaScript's conversions. That lane is exactly where
- * closures are function objects (one resolver answer, above); this name is for the sites that ask about the lane.
- */
-export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
-  return createsFunctionObjects(resolver);
-}
-
-/**
  * (#7354 C2, #8383) Whether a call of a local closure binding is the dispatcher's, not the closure's direct call: where
  * a closure may read a receiver, which only the dispatcher installs, and on the Prepared lane with more arguments than
  * the signature has parameters, which only the dispatcher hands on as extras (a rest parameter's, `arguments`').
@@ -450,6 +438,23 @@ export function carrierOperand(
   return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
 }
 
+/** An `&&` / `||` / `??` operand on the carrier ({@link storedCarrierValue}). A value with no carrier refuses by name. */
+export function logicalOperandCarrier(
+  value: IrValueId,
+  operand: ts.Expression,
+  side: "left" | "right",
+  opName: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return (
+    carrierOperand(value, operand, cx) ??
+    demoteToLegacy(
+      "logical-value-unsupported",
+      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
+    )
+  );
+}
+
 /**
  * A dynamic member store's key or value, or (#7354 C2) a dynamic construct's argument (`role`), onto the carrier
  * ({@link storedCarrierValue}). A value with no carrier refuses by name.
@@ -522,6 +527,20 @@ export function lowerDynamicInstanceOf(expr: ts.BinaryExpression, cx: FunctionOb
   return cx.builder.emitDynInstanceOf(value, target);
 }
 
+/** The [[Get]] of `access` on `receiver`, a dynamic value already evaluated; an element access's key runs after it. */
+export function dynamicMemberRead(
+  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
+  receiver: IrValueId,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  return ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
+      );
+}
+
 export function lowerFunctionObjectMemberCall(
   expr: ts.CallExpression,
   access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
@@ -551,12 +570,7 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const callee = ts.isPropertyAccessExpression(access)
-    ? namedMemberRead(cx.builder, receiver, access.name.text)
-    : cx.builder.emitDynMemberGet(
-        receiver,
-        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
-      );
+  const callee = dynamicMemberRead(access, receiver, cx);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
   const plan = planRegExpLineTerminatorRange(expr);
@@ -796,14 +810,8 @@ function applyDynamicCallee(
     notCallableMessages.nullish === notCallableMessages.other
       ? throwNotCallable(notCallableMessages.other)
       : cx.builder.collectBodyInstrs(() => {
-          const nullish = cx.builder.emitBinary(
-            "i32.or",
-            cx.builder.emitTagTest(callee, JS_TAG_IDS.Undefined),
-            cx.builder.emitTagTest(callee, JS_TAG_IDS.Null),
-            irVal({ kind: "i32" }),
-          );
           cx.builder.emitIfStmt({
-            cond: nullish,
+            cond: emitNullishTest(cx.builder, callee),
             then: throwNotCallable(notCallableMessages.nullish),
             else: throwNotCallable(notCallableMessages.other),
           });
@@ -831,7 +839,7 @@ function applyDynamicCallee(
  * extra ones by the callee's arity, and throws its catchable TypeError for a value that is not a source closure. Its
  * result is a dynamic value whose kind only the callee knows.
  */
-function nativeClosureCall(
+export function nativeClosureCall(
   callee: IrValueId,
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],

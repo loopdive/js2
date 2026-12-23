@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import { trimStringBounds } from "./string-whitespace.js";
 
@@ -24,7 +25,7 @@ export function buildStringTrimDefinition(
       { name: "code", type: { kind: "i32" } },
     ],
     body: [
-      ...flattenStringParam(layout.anyStrTypeIdx, flatten),
+      ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten)),
       { op: "local.set", index: 1 },
       { op: "local.get", index: 1 },
       { op: "struct.get", typeIdx: flat, fieldIdx: 2 },

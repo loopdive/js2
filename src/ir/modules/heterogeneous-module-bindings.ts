@@ -13,8 +13,18 @@
  * The analysis is registry-free and queries only the TypeOracle. That keeps it
  * usable by both checker and in-house oracle lanes without importing codegen
  * into IR.
+ *
+ * (#8391) The function-level locals (`dynamic/source-dynamic-locals.ts`) ask
+ * the one-store question here too: {@link storeRetypes}.
  */
-import { identifierWriteTag, checkerOracleOf, type JsTag, type TypeOracle } from "../../checker/oracle.js";
+import {
+  identifierWriteFact,
+  identifierWriteTag,
+  checkerOracleOf,
+  jsTagsOfFact,
+  type JsTag,
+  type TypeOracle,
+} from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import { identifierWritesOf, type IdentifierWrite } from "../../shared/binding-writes.js";
 
@@ -73,6 +83,25 @@ function assignmentWidens(
   const assignedTag = identifierWriteTag(oracle, write, declTag, annotated);
   // `mixed` is unconstrainable, not evidence that the value keeps declTag.
   return assignedTag === "mixed" || assignedTag !== declTag;
+}
+
+/**
+ * (#8391) `initializer` is of one JavaScript type, and `write` stores a value known to be of another, on some path at
+ * least. Unlike in {@link assignmentWidens} a value of unknown type is no evidence: the locals ask separately whether
+ * a store is the dynamic value.
+ */
+export function storeRetypes(
+  source: HeterogeneousBindingQuerySource,
+  initializer: ts.Expression,
+  write: IdentifierWrite,
+): boolean {
+  const oracle = queryOracle(source);
+  const [initialTag, ...otherTags] = jsTagsOfFact(oracle.typeFactOf(initializer));
+  if (initialTag === undefined || otherTags.length > 0) return false;
+  const stored = identifierWriteFact(oracle, write);
+  const storedTags =
+    stored === undefined ? [identifierWriteTag(oracle, write, initialTag, false)] : [...jsTagsOfFact(stored)];
+  return storedTags.some((tag) => tag !== "mixed" && tag !== initialTag);
 }
 
 /** True when `expression` is a literal `void <expr>`, ignoring parentheses. */

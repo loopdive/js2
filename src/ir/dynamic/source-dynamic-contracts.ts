@@ -53,7 +53,7 @@ import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
-import { isTypedByAssignmentPattern } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
@@ -83,7 +83,7 @@ import {
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
-import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
+import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
@@ -93,6 +93,7 @@ import {
   exportLeavesProgram,
   exportsAsValue,
   functionName,
+  isFunctionLocalDeclaration,
   type ValueDeclaration,
 } from "../functions/function-declaration-values.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
@@ -187,6 +188,18 @@ export const stringTypedOf =
     mayBeString(checker.getTypeAtLocation(node));
 
 /**
+ * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
+ * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
+ * resolves the lib's String member.
+ */
+export const declaresMemberOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    return declarations.length > 0 && declarations.every((declaration) => !declaration.getSourceFile().hasNoDefaultLib);
+  };
+
+/**
  * Whether `declaration`'s contracts are on the native lane, which is for synchronous functions no host calls: an
  * `export` modifier (also `export default`) leaves it here, unless (#7833) the export is the declaration's function
  * value or (#8050) the export does not leave the program. A function exported by name (`export { f }`) keeps the
@@ -273,7 +286,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       objectMember) &&
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
-    (expression.asteriskToken === undefined || ts.isFunctionExpression(expression) || objectMember) &&
+    (expression.asteriskToken === undefined ||
+      !ts.isFunctionDeclaration(expression) ||
+      isFunctionLocalDeclaration(expression)) &&
     !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
@@ -285,9 +300,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
- * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a generator other than a
- * function expression or an object method have no such contract; (#8123) a sync generator expression and (#8124)
- * generator method have it (`generator-closures.ts`).
+ * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a top-level generator
+ * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) generator method
+ * and (#8491) nested generator declaration have it (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -365,7 +380,7 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
-  readonly toPrimitiveOwner?: IrUnitId;
+  readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** An implementation is needed only if a retained lowered function actually called it. */
@@ -521,7 +536,7 @@ export interface DynamicSourceInput {
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
- * (#7777) `conversionFallback` owns recursive conversion helpers when the entry lacks an initializer.
+ * (#7777, #8455) `sharedFunctionFallback` owns the shared functions that a program without an entry initializer needs.
  * (#8093) `moduleExports`: the program's export resolution, which
  * names the binding a namespace import's member reads.
  */
@@ -533,14 +548,14 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
-    conversionFallback,
+    sharedFunctionFallback,
     identity,
     propertyReadBase,
     moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
-    readonly conversionFallback?: IrUnitId;
+    readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
@@ -637,6 +652,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      declaresMember: declaresMemberOf(checker),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -685,26 +701,29 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
-  // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
-  const toPrimitiveOwner =
+  // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
+  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
+  // a lifted call breaks; and the built-in caller, made by every module's initializer, calls shared functions alone.
+  // Other such programs still convert in place.
+  const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+    (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
+      ? sharedFunctionFallback
+      : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
-      sharedToPrimitive: toPrimitiveOwner !== undefined,
+      sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: receivers.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
   return {
     ...provenance,
-    toPrimitiveOwner,
+    sharedFunctionOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
     declarationValues,
@@ -725,19 +744,7 @@ export function programDynamicContracts(
               excludedGlobalKey(id.text)
             )
               return false;
-            const symbol = checker.resolveName(id.text, outer, ts.SymbolFlags.Value, false);
-            return (
-              !symbol ||
-              (!!symbol.declarations?.length &&
-                symbol.declarations.every(
-                  (d) =>
-                    ts.isBinaryExpression(d) &&
-                    d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-                    ts.isPropertyAccessExpression(d.left) &&
-                    d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
-                    d.left.name.text === id.text,
-                ))
-            );
+            return declaredOnlyByThisWrites(checker, id.text, outer);
           },
           unboundGlobalName: unboundProgramGlobal(
             checker,
@@ -775,17 +782,7 @@ export function programDynamicContracts(
     result: (declaration) =>
       sourceDynamicResult(checker, policy, declaration, provenance.carries) ??
       sourceBooleanResult(checker, policy, declaration),
-    propagatedResult: (declaration, propagated) => {
-      if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
-      const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
-      // `return undefined;` is the void result a call reads as `undefined`.
-      if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
-      throw new IrUnsupportedError(
-        "type-resolution-unsupported",
-        "build",
-        `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
-      );
-    },
+    propagatedResult: (declaration, propagated) => propagatedResult(checker, declaration, propagated),
     ...(readBase && propertyReadBase
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
@@ -821,6 +818,40 @@ export function programDynamicContracts(
       return legalized;
     },
   };
+}
+
+/** Whether no declaration but writes of `this.name = …` binds `name` in the scope of `outer`. */
+function declaredOnlyByThisWrites(checker: ts.TypeChecker, name: string, outer: ts.Node): boolean {
+  const symbol = checker.resolveName(name, outer, ts.SymbolFlags.Value, false);
+  return (
+    !symbol ||
+    (!!symbol.declarations?.length &&
+      symbol.declarations.every(
+        (d) =>
+          ts.isBinaryExpression(d) &&
+          d.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(d.left) &&
+          d.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          d.left.name.text === name,
+      ))
+  );
+}
+
+/** {@link ProgramDynamicContracts.propagatedResult} */
+function propagatedResult(
+  checker: ts.TypeChecker,
+  declaration: ts.FunctionDeclaration,
+  propagated: IrType | null | undefined,
+): IrType | null {
+  if (propagated || !irFunctionBodyReturnsValue(declaration.body!)) return propagated ?? null;
+  const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+  // `return undefined;` is the void result a call reads as `undefined`.
+  if (result.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) return null;
+  throw new IrUnsupportedError(
+    "type-resolution-unsupported",
+    "build",
+    `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
+  );
 }
 
 /**
@@ -934,14 +965,15 @@ function receiverBindings(
  * value that may be dynamic (`carries`: a checker `any`, or since #7354 H a
  * value read from a dynamic home) whose contextual type is not `any` (an
  * argument for a typed parameter, the value returned from a typed result, the
- * initializer or assigned value of a typed binding, a property or element of a
- * typed literal) would cross into that type with no conversion the source
- * wrote. The Prepared path has no checked unbox yet (a mismatch must convert or
- * throw, never pass), so the flow refuses by name. A store into a binding that
- * itself holds the dynamic value is no such flow, whatever the checker types
- * that binding (`landsInCarrier`). An operator that converts explicitly (`+v`,
- * `v * 2`, `v === w`) gives its operand no contextual type; the legalization
- * expresses it or refuses it by name.
+ * initializer or assigned value of a typed binding) would cross into that type
+ * with no conversion the source wrote. The Prepared path has no checked unbox
+ * yet (a mismatch must convert or throw, never pass), so the flow refuses by
+ * name. A store into a binding that itself holds the dynamic value is no such
+ * flow, whatever the checker types that binding (`landsInCarrier`). An object
+ * spread's source is read by CopyDataProperties, whatever type the literal
+ * lands in. An operator that converts explicitly (`+v`, `v * 2`, `v === w`)
+ * gives its operand no contextual type; the legalization expresses it or
+ * refuses it by name.
  */
 function refuseImplicitDynamicFlows(
   checker: ts.TypeChecker,
@@ -960,13 +992,12 @@ function refuseImplicitDynamicFlows(
     const converted =
       (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression !== node && converts(parent);
     const exempt = (e: ts.Expression) =>
-      // A non-computed property name is a key, not a read of a same-named binding.
-      (ts.isPropertyAssignment(parent) && parent.name === e) ||
       passedOn(e) ||
       converted ||
       ((ts.isCallExpression(e) || ts.isNewExpression(e)) && converts(e)) ||
       realmBuiltinOperand(e, globals) ||
-      isTypedByAssignmentPattern(e);
+      ts.isSpreadAssignment(parent) ||
+      isAssignmentPatternPart(e);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
@@ -1005,18 +1036,27 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
 
 /**
  * `node`'s value is its parent's (a parenthesis, a conditional's branch, a comma's result, since #7354 T an
- * operand of `||`/`&&`, which yields one of its operands): the parent's flow counts. A conditional's test has no
- * contextual type, so skipping it too loses no check.
+ * operand of `||`/`&&`/`??`, which yields one of its operands): the parent's flow counts. A conditional's test has no
+ * contextual type, so skipping it too loses no check. (#8622) An element or a property of a literal is held by the
+ * realm's array or object as the carrier: only the place the literal itself flows into can type it.
  */
 function passedOn(node: ts.Expression): boolean {
   const { parent } = node;
-  if (ts.isParenthesizedExpression(parent) || ts.isConditionalExpression(parent)) return true;
+  if (
+    ts.isParenthesizedExpression(parent) ||
+    ts.isConditionalExpression(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isPropertyAssignment(parent)
+  )
+    return true;
+  if (ts.isShorthandPropertyAssignment(parent)) return parent.name === node;
   if (!ts.isBinaryExpression(parent)) return false;
   const operator = parent.operatorToken.kind;
   return (
     (operator === ts.SyntaxKind.CommaToken && parent.right === node) ||
     operator === ts.SyntaxKind.BarBarToken ||
-    operator === ts.SyntaxKind.AmpersandAmpersandToken
+    operator === ts.SyntaxKind.AmpersandAmpersandToken ||
+    operator === ts.SyntaxKind.QuestionQuestionToken
   );
 }
 
@@ -1024,34 +1064,11 @@ function passedOn(node: ts.Expression): boolean {
  * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
  * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
  * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
- * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
- * property of the object the call receives. (#7961) `new` of a dynamic value is the dispatcher's [[Construct]], and an
- * element of an array literal passed to either is an element of the array the call receives (a pattern parameter's
- * implied tuple type is the checker's, not a contract).
+ * not (its parameters keep their contracts). (#7961) `new` of a dynamic value is the dispatcher's [[Construct]].
  */
-function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries, policy: LanePolicy): boolean {
-  let argument = value;
-  for (;;) {
-    const { parent } = argument;
-    if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) argument = parent.parent;
-    else if (ts.isArrayLiteralExpression(parent)) argument = parent;
-    else break;
-  }
-  const call = argument.parent;
-  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
-  // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
-  if (argument !== value && ts.isCallExpression(call) && !call.arguments.some(ts.isSpreadElement)) {
-    const fn = sourceFunctionCallee(checker, call);
-    const parameter = fn?.parameters[call.arguments.indexOf(argument)];
-    if (
-      fn &&
-      parameter &&
-      !parameter.dotDotDotToken &&
-      !ts.isIdentifier(parameter.name) &&
-      sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic"
-    )
-      return true;
-  }
+function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+  const call = value.parent;
+  if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(value)) return false;
   const callee = call.expression;
   return (
     (carries(callee) && (ts.isNewExpression(call) || sourceFunctionCallee(checker, call) === undefined)) ||
@@ -1060,35 +1077,27 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
 }
 
 /**
- * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
- * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
- * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
- * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
- * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
- * For a return, use its lowered source signature to check where the value lands.
- */
-/**
  * (#7928) A value a binding pattern reads by [[Get]]s (`lowerDynamicBindingPattern`) as a dynamic value: a pattern's
- * initializer, a pattern element's default, or a property or element of a literal in one, whose contextual type is
- * the pattern's implied type.
+ * initializer or a pattern element's default, whose contextual type is the pattern's implied type.
  */
 function destructuredValue(value: ts.Expression): boolean {
-  let node: ts.Node = value;
-  while (
-    ts.isPropertyAssignment(node.parent) ||
-    ts.isObjectLiteralExpression(node.parent) ||
-    ts.isArrayLiteralExpression(node.parent)
-  )
-    node = node.parent;
-  const { parent } = node;
-  if (ts.isBindingElement(parent)) return parent.initializer === node;
+  const { parent } = value;
+  if (ts.isBindingElement(parent)) return parent.initializer === value;
   return (
     (ts.isVariableDeclaration(parent) || ts.isParameter(parent)) &&
-    parent.initializer === node &&
+    parent.initializer === value &&
     !ts.isIdentifier(parent.name)
   );
 }
 
+/**
+ * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
+ * assignment into a binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker
+ * types an unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
+ * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
+ * For a return, use its lowered source signature to check where the value lands.
+ */
 function landsInCarrier(
   value: ts.Expression,
   checker: ts.TypeChecker,
@@ -1098,18 +1107,7 @@ function landsInCarrier(
 ) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
-    return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
-  // (#8316) A contextual call signature (e.g. Iterator.next) does not give
-  // an ordinary literal a typed field. Its own data property stores the
-  // source function object, and the call site still dispatches that value.
-  if (
-    ts.isPropertyAssignment(parent) &&
-    parent.initializer === value &&
-    (ts.isFunctionExpression(value) || ts.isArrowFunction(value)) &&
-    ts.isObjectLiteralExpression(parent.parent) &&
-    checker.getContextualType(value)?.getCallSignatures().length
-  )
-    return true;
+    return parent.right === value && storesRightOperand(parent.operatorToken.kind) && carries(parent.left);
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
@@ -1118,7 +1116,7 @@ function landsInCarrier(
   }
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landingReturns.has(parent);
-  if (carrierArgument(value, checker, carries, policy)) return true;
+  if (carrierArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;

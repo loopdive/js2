@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { neutralToGc } from "../../src/wasm/physical/neutral-to-gc.js";
 import { planNativeStringLiteral } from "../../src/runtime/wasmgc/values/string-literal-bodies.js";
 import { createEmptyModule } from "../../src/ir/types.js";
 import { emitBinary } from "../../src/emit/binary.js";
@@ -243,7 +244,6 @@ export function builtinFunctionFixture(
     errorDependencies = { strings, typeErrorTag: -11 };
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -277,6 +277,7 @@ export function builtinFunctionFixture(
   }
   const dependencies = {
     access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,
@@ -541,7 +542,7 @@ export function builtinFunctionRuntime(offset = false, withTransportControls = f
   });
   const hintedKey = planNativeStringLiteral(f.strings.layout, false, "added5", "wtf16");
   if (hintedKey.kind !== "global") throw new Error("expected inline hashed key");
-  fill("hintedKey", [...hintedKey.init, { op: "extern.convert_any" }]);
+  fill("hintedKey", [...neutralToGc(hintedKey.init), { op: "extern.convert_any" }]);
   fill("undefinedValue", [
     { op: "global.get", index: tx.physicalIndex(f.values.globals.undefined) },
     { op: "extern.convert_any" },
