@@ -17,7 +17,6 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 
@@ -754,7 +753,7 @@ export function buildBuiltinFunctionOwnKeys(
             then: [
               ...bag(d),
               { op: "ref.cast", typeIdx: stringKeys.wrapperTypeIdx },
-              { op: "struct.get", typeIdx: stringKeys.wrapperTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+              { op: "struct.get", typeIdx: stringKeys.wrapperTypeIdx, fieldIdx: d.firstSlot },
               { op: "struct.get", typeIdx: stringKeys.anyStrTypeIdx, fieldIdx: 0 },
               set(7),
               {

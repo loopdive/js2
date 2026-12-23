@@ -28,7 +28,6 @@ export interface NativeVectorHelperPlan {
 }
 
 export interface NativeVectorResourcePlan {
-  readonly anchor: string;
   readonly layouts: readonly VectorCallableElement[];
   /** Complete semantic owner population, including owners with no vector calls. */
   readonly demands: readonly IrVectorCallableDemand[];
@@ -42,7 +41,6 @@ function fail(detail: string): never {
 }
 
 export interface NativeVectorResourceInput {
-  readonly anchor: string;
   readonly functions: readonly IrFunction[];
   readonly abiEntries: readonly PreparedIrAbiEntry[];
   readonly policy: RuntimeManifestPolicy;
@@ -92,7 +90,6 @@ function vectorHelperPlan(element: VectorCallableElement, input: NativeVectorRes
 
 /** Pure bounded discovery, not program authentication or an emission acceptance capability. */
 export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput): NativeVectorResourcePlan {
-  if (!input.anchor) fail("missing entry-source anchor");
   const demands = collectVectorCallableDemands(input.functions);
   const layouts = new Set<VectorCallableElement>();
   const supported = input.backend === "wasmgc" && input.target === "standalone";
@@ -130,7 +127,6 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
     : [];
   helpers.forEach((helper) => layouts.add(helper.element));
   return freezePreparedIrValue({
-    anchor: input.anchor,
     layouts: VECTOR_CALLABLE_ELEMENTS.filter((element) => layouts.has(element)),
     demands,
     helpers,

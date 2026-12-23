@@ -92,8 +92,8 @@ function isNonNegativeStaticI32Expression(expr: ts.Expression, oracle: TypeOracl
  *              function-body.ts — the scalar-local sibling, now aligned on
  *              the #2789 unary-minus verdict V1);
  *   Q-WRAP   — evaluate-in-i32 wrap-equivalence UNDER a ToInt32 context
- *              (`isI32PureExpr`/`isI32MulSafe`, binary-ops.ts) — accepts
- *              `+`/`-`/gated `*` and `>>>` that Q-CANON must reject (V2/V3);
+ *              (`isI32PureExpr`, binary-ops.ts) — accepts
+ *              `+`/`-`/`*` within 2^53 and `>>>` that Q-CANON must reject (V2/V3);
  *   Q-TAG    — static JS tag (oracle `isBooleanProducing` /
  *              `isSyntacticallyBooleanExpr`, src/checker/oracle.ts).
  * These CANNOT merge into one predicate — `a + b` is Q-WRAP-safe but
