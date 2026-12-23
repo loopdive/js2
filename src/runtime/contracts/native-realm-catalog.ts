@@ -18,6 +18,7 @@ import {
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
+import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
@@ -235,9 +236,9 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (OrdinaryDelete, §10.1.10.1).
+ * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
  */
-export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2 } as const;
+export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 /**
  * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
  * catalog data (keys, catalog ids) or as the instructions pushing each.
@@ -1855,6 +1856,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
+    ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
   ]);
   return rows.map((row) => ({
@@ -1954,6 +1956,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
+  ...plainObjectIds(ATOMICS),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
   // (#8154) Appended, so no earlier selector moves.
