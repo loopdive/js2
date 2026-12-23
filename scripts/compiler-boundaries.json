@@ -551,6 +551,7 @@
         "src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-data.ts",
         "src/runtime/wasmgc/values/ordinary-object-key-definitions.ts",
+        "src/runtime/wasmgc/values/ordered-own-keys.ts",
         "src/runtime/wasmgc/values/ordinary-object-storage-bodies.ts",
         "src/runtime/wasmgc/values/ordinary-object-storage-definitions.ts",
         "src/runtime/wasmgc/values/prototype-companion-body.ts",
@@ -3103,6 +3104,11 @@
     },
     {
       "path": "src/shared/contracts/function-source-text.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/native-function-source.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -13079,14 +13085,6 @@
       "nextBoundary": "Pure: no TypeScript or codegen import. It moves to ir-core with the selector's other option modules."
     },
     {
-      "path": "src/ir/async/frame-pattern-leaves.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "8412",
-      "nextBoundary": "Reads from-ast's scope binding type, as generator-closures.ts does; clean once from-ast's scope types live in their own module."
-    },
-    {
       "path": "src/ir/async-semantic-runtime.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13663,6 +13661,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/block-publication.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8317",
+      "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/global-var-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13701,6 +13707,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/eval/switch-completion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8284",
+      "nextBoundary": "Move the TypeScript switch completion proof with literal eval admission into the frontend."
     },
     {
       "path": "src/legacy/ir-bridge/extern-support.ts",
@@ -17160,6 +17174,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/ordered-own-keys.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/ordinary-object-storage-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19647,12 +19666,12 @@
       "nextBoundary": "The shared lift of a derived function (#7777): allocate, record provenance, build and finish; clean once builder.ts and identity.ts are."
     },
     {
-      "path": "src/ir/objects/to-primitive-helpers.ts",
+      "path": "src/ir/objects/shared-functions.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
-      "nextBoundary": "The Prepared program's shared OrdinaryToPrimitive helpers (#7777): lifts the variants a program calls and names the ir-program helper they are legalized from, like realm-builtin-caller.ts; moves with it."
+      "nextBoundary": "The Prepared program's shared functions (#7777, #8455): lifts the conversions and built-ins a program calls and names the ir-program helper each is legalized from, like realm-builtin-caller.ts; moves with it."
     },
     {
       "path": "src/ir/objects/property-read-base-helper.ts",
@@ -19660,7 +19679,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7756",
-      "nextBoundary": "The Prepared program's shared property read base (#7756): builds the derived function with builder.ts and writes its body with the ir-program chain builders, so it cannot be ir-core; clean once builder.ts is, moving with to-primitive-helpers.ts."
+      "nextBoundary": "The Prepared program's shared property read base (#7756): builds the derived function with builder.ts and writes its body with the ir-program chain builders, so it cannot be ir-core; clean once builder.ts is, moving with shared-functions.ts."
     },
     {
       "path": "src/ir/realm/realm-builtin-caller.ts",
