@@ -273,6 +273,7 @@ const mayReadReflect = (
  */
 const makesArray = (node: ts.Node): boolean =>
   ts.isArrayLiteralExpression(node) ||
+  ts.isTaggedTemplateExpression(node) ||
   (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
   copiesDataProperties(node);
 
