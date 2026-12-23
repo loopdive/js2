@@ -42,3 +42,14 @@ Compare identity, name, length, prototype, local and with bindings, alias
 mutation, deletion and direct parser calls with Node. Replay the ES5 with
 group, global function suites, eval controls and existing pristine-binding
 failures. Measure the combined result with the exit and script fixes separately.
+
+## Merge-queue fix: exact indirect eval (2026-12-23)
+
+The merge-group park (`tests/issue-7354-t2-isnan.test.ts`) also hid
+`tests/issue-8042-…` ("refuses a text that declares a var"), which the
+changed-test gate did not run. `(0, eval)(source)` read `eval` as a value. A
+text that the literal eval path refuses then compiled into a call through the
+realm's eval row, and that call trapped at run time (`__js_value_unsupported_at`)
+instead of being refused. `isGlobalFunctionValueSite` now leaves the exact
+`(0, eval)(source)` callee (`exactGlobalEvalCall`) to its own lowering, as it
+already did for direct calls.
