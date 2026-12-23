@@ -23,5 +23,5 @@ each operation once, and runs its analyses on one dataflow framework. We have ha
 |---|---|
 | 8838 | A source file with its IR as comments behind each line, and small programs kept that way as tests |
 | 8839 | The same view for types: what the compiler proves, what stays open and why, with a count |
-| 8840 | The remaining lists of operand fields (`runtime/verify.ts`, `passes/inline-small.ts`) and the JSON schema read the table from 8838 |
+| 8840 | The remaining lists of operand fields (`runtime/verify.ts`, `passes/inline-small.ts`, `async/async-linear-prepare.ts`) read the table from 8838 |
 | not filed yet | One flow analysis on the finished IR in place of several |

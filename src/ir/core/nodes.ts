@@ -15,7 +15,14 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
-import { bufferFields, isBufferList, operandFields, type BufferValue } from "./instruction-fields.js";
+import {
+  bufferFields,
+  isBufferList,
+  mapFields,
+  operandFields,
+  type BufferValue,
+  type OperandValue,
+} from "./instruction-fields.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
 // sanctioned core->dialect import; `scripts/check-ir-dialect.mjs` fails the
 // build on any other. Type-only, so the core<->dialect cycle has no runtime edge.
@@ -2100,7 +2107,8 @@ export function mapNestedBuffers(
   instr: IrInstr,
   mapBuffer: (buffer: readonly IrInstr[]) => readonly IrInstr[],
 ): IrInstr {
-  const mapField = (name: string, field: BufferValue): BufferValue => {
+  return mapFields<BufferValue | undefined>(instr, bufferFields(instr.kind), (field, name) => {
+    if (field === undefined) return field;
     if (isBufferList(name, field)) {
       const buffers = field.map((buffer) => mapBuffer(buffer));
       return buffers.every((buffer, index) => buffer === field[index]) ? field : buffers;
@@ -2108,32 +2116,24 @@ export function mapNestedBuffers(
     if (!("body" in field)) return mapBuffer(field);
     const body = mapBuffer(field.body);
     return body === field.body ? field : { ...field, body };
-  };
-  let changed: Record<string, BufferValue> | undefined;
-  for (const name of bufferFields(instr.kind)) {
-    const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
-    const mapped = field && mapField(name, field);
-    if (mapped && mapped !== field) (changed ??= {})[name] = mapped;
-  }
-  return changed ? ({ ...instr, ...changed } as IrInstr) : instr;
+  });
 }
 
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
- * level, NOT including operands buried in nested buffers. This is the canonical
- * single-count mapping used by the verifier and DCE (so e.g. `closure.call`'s
- * callee is counted once; the lowering use-counter's intentional double-count
- * for Wasm-local materialisation stays local to lower.ts).
+ * level, NOT including operands buried in nested buffers (`collectUses` with
+ * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
+ * use-counter's intentional double-count for Wasm-local materialisation stays
+ * local to `lowering/buffer-walks.ts`.
  *
- * For buffer-bearing control-flow instrs, the operands surfaced here are only
- * the ones evaluated at the instr's own level: `if` → cond; `while/for` →
- * condValue; `forof.*` → the iterable/vec/str; `try` → none. Buffer-interior
- * uses are reached via `collectUses(instr, { deep: true })`.
+ * Three kinds list an operand that one of their own buffers defines: an `if`
+ * its `thenValue` and `elseValue`, a `while.loop` and a `for.loop` their
+ * `condValue`.
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
   const uses: IrValueId[] = [];
   for (const name of operandFields(instr.kind)) {
-    const operand = (instr as unknown as FieldsOf<IrValueId | null | readonly IrValueId[]>)[name];
+    const operand = (instr as unknown as FieldsOf<OperandValue>)[name];
     if (typeof operand === "number") uses.push(operand);
     else if (operand) for (const use of operand) uses.push(use);
   }

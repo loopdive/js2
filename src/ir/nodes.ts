@@ -180,6 +180,7 @@ export {
   collectTerminatorUses,
   IrValueIdAllocator,
 } from "./core/nodes.js";
+export { mapDirectUses } from "./core/instruction-fields.js";
 export type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "./async-plan.js";
 
 /** (#7339) The two `Object.prototype` own-property tests `dyn.own_property` answers. */
