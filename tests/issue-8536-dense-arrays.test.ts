@@ -2,6 +2,7 @@
 //
 // (#8536) Whatever happens to an array, a program answers what JavaScript answers, however the elements are stored.
 import { beforeAll, describe, expect, it } from "vitest";
+import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
 import { RANDOM_PROGRAMS } from "./helpers/array-actions.js";
 import { CASE_PROGRAMS, WAYS } from "./helpers/array-cases.js";
@@ -13,6 +14,7 @@ import {
   randomNumbers,
   smallestDifference,
 } from "./helpers/array-program.js";
+import { instantiate } from "./helpers/neutral-programs.js";
 
 const COMPILE_LIMIT = 600_000;
 const SEED = Number(process.env.ARRAY_SEED ?? 1);
@@ -49,4 +51,13 @@ describe.each(["standalone", "linear"] as const)("#8536 arrays compiled for %s",
     },
     COMPILE_LIMIT,
   );
+
+  it("gives a long array room for what it holds", async () => {
+    const source = `export function run() { let sum = 0; for (let i = 0; i < 10000; i++) {
+      const a = new Array(100000); a[5] = i; sum = sum + a[5]; } return sum; }`;
+    const built = await compilePreparedBenchmark(typedEntryProgram(source, [{ name: "run", arity: 0 }]), { target });
+    if (!built.ok) throw new Error(built.error);
+    // With room for all of their elements they need 8 GB, more than a linear memory has.
+    expect(instantiate(built.binary).run!()).toBe(49_995_000);
+  });
 });

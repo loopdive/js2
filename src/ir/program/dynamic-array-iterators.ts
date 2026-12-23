@@ -10,7 +10,8 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IterationKind } from "./builtin-prototype-keys.js";
 import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
-import { byIndexedFamily, elementAt, iteratedLength, type ElementsOf } from "./dynamic-array-like.js";
+import { byIndexedFamily, iteratedLength, type ElementsOf } from "./dynamic-array-like.js";
+import { getIndex } from "./dynamic-index-operations.js";
 import { createIteratorObject, iteratorObjectNext, type IterationSource } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { F64, booleanOf } from "./dynamic-value-types.js";
@@ -54,7 +55,7 @@ const ARRAY_SOURCE: IterationSource = {
     };
   },
   key: (b, instr, _object, index) => (r) => [b.intrinsic(instr, "js.number.box", [index], r)],
-  value: (b, _instr, object, index) => (r) => elementAt(b, object, index, r),
+  value: (b, _instr, object, index) => (r) => [getIndex(object, index, r)],
 };
 
 /** %ArrayIteratorPrototype%.next (§23.1.5.2.1) called on the receiver of `call`, into `result`. */

@@ -251,6 +251,25 @@ export function buildDenseArrayAppend(d: DenseArrayTypes): Definition {
   };
 }
 
+/** What {@link appendToFreshArray} takes from the {@link DenseArrayOperations}. */
+export type FreshArrayAppend = Pick<DenseArrayOperations, "arrayTypeIdx" | "append">;
+
+/**
+ * Appends `value` to the array that `array` pushes as an externref. The caller has just made it, so no code but the
+ * caller's has seen it: it is dense and nothing can hold a property behind its last element.
+ */
+export const appendToFreshArray = (
+  d: FreshArrayAppend,
+  array: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+): NeutralInstr[] => [
+  ...array,
+  { op: "value.to_object" },
+  { op: "object.as", type: d.arrayTypeIdx },
+  ...value,
+  call(d.append),
+];
+
 /** The element at the index in the local `index`, the last one, goes. The length stays, so its place becomes a hole. */
 export const dropLastElement = (
   d: DenseArrayTypes,
@@ -393,8 +412,8 @@ export function buildIndexFreeChain(d: {
   };
 }
 
-/** A new sequence holds at most this many elements before they exist, so `new Array(1e9)` costs no memory. */
-const LARGEST_FIRST_SEQUENCE = 1 << 16;
+/** A new sequence has room for at most this many elements: many a `new Array(1000)` never holds that many. */
+const LARGEST_FIRST_SEQUENCE = 16;
 /** The table of a new array holds `length` alone and one free place. */
 const FIRST_TABLE = 2;
 

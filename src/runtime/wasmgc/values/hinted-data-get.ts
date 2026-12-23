@@ -124,7 +124,8 @@ export function buildHintedDataGet(
       ...checkedKey(),
       ...(holdsIdentityOnlyObject(d) ? rejectIdentityOnly() : []),
       ...readTable(),
-      // A string wrapper and an array might have the own index, even on an empty-table miss.
+      // A string wrapper and an array might have the own index, even on an empty-table miss. Today's callers ask
+      // `js.object.has` first, which moves an array's elements into its table; this Get does not rely on that.
       ...rejectStringWrapper(),
       ...rejectElement,
       ...requireAbsent(),
