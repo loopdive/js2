@@ -119,7 +119,7 @@ async function instantiate(bytes: Uint8Array): Promise<(...values: number[]) => 
   const instance = await WebAssembly.instantiate(new WebAssembly.Module(Uint8Array.from(bytes)), {});
   return instance.exports.invoke as (...values: number[]) => number;
 }
-const scratch: int32.WasmInt32CoercionScratch = { bits: 3, exponent: 4, significand: 5, magnitude: 6 };
+const scratch: int32.WasmInt32CoercionScratch = { bits: 3, exponent: 4, sign: 5 };
 const intEdges = [
   0,
   -0,
@@ -210,30 +210,41 @@ describe("exact emitted integer operations", () => {
         expect(body.slice(-3)).toEqual([{ op: "local.get", index: 7 }, { op: "i32.mul" }, { op: "f64.convert_i32_s" }]);
     },
   );
-  it("retains independent bit decomposition constants, scratch indices and sign branches", () => {
+  it("converts in hardware below 2**63 and shifts the significand from there on", () => {
     const out: Instr[] = [];
     int32.emitWasmInt32Coercion(out, scratch);
-    expect(out.slice(0, 10)).toEqual([
+    expect(out.slice(0, -1)).toEqual([
       { op: "i64.reinterpret_f64" },
-      { op: "local.set", index: 3 },
-      { op: "local.get", index: 3 },
+      { op: "local.tee", index: 3 },
       { op: "i64.const", value: 52n },
       { op: "i64.shr_u" },
       { op: "i64.const", value: 0x7ffn },
       { op: "i64.and" },
-      { op: "i64.const", value: 1023n },
-      { op: "i64.sub" },
-      { op: "local.set", index: 4 },
+      { op: "local.tee", index: 4 },
+      { op: "i64.const", value: 1086n },
+      { op: "i64.lt_u" },
     ]);
-    expect(out.at(-1)).toEqual({
+    expect(out.at(-1)).toMatchObject({
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: 0 }, { op: "local.get", index: 6 }, { op: "i32.wrap_i64" }, { op: "i32.sub" }],
-      else: [{ op: "local.get", index: 6 }, { op: "i32.wrap_i64" }],
+      then: [
+        { op: "local.get", index: 3 },
+        { op: "f64.reinterpret_i64" },
+        { op: "i64.trunc_sat_f64_s" },
+        { op: "i32.wrap_i64" },
+      ],
     });
-    expect(out).toContainEqual({ op: "i64.const", value: 83n });
-    expect(out).toContainEqual({ op: "i64.const", value: 0xfffffffffffffn });
-    expect(out).toContainEqual({ op: "i64.const", value: 0x10000000000000n });
+  });
+  it("takes an i32 that was just widened, or a constant, as it is", () => {
+    const coerced = (...producer: Instr[]): Instr[] => {
+      int32.emitWasmInt32Coercion(producer, scratch);
+      return producer;
+    };
+    const read: Instr = { op: "local.get", index: 9 };
+    expect(coerced(read, { op: "f64.convert_i32_s" })).toEqual([read]);
+    expect(coerced(read, { op: "f64.convert_i32_u" })).toEqual([read]);
+    expect(coerced({ op: "f64.const", value: 4294967295.5 })).toEqual([{ op: "i32.const", value: -1 }]);
+    expect(coerced({ op: "f64.const", value: NaN })).toEqual([{ op: "i32.const", value: 0 }]);
   });
   it("executes exact signed and unsigned low32 patterns through real Wasm", async () => {
     const invoke = await instantiate(integerBinary(int32, "coercion"));
