@@ -187,6 +187,10 @@ export const stringTypedOf =
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
 
+/** The declarations `checker` finds of the member `name` names: none where its receiver is untyped. */
+const memberDeclarations = (checker: ts.TypeChecker, name: ts.Node): readonly ts.Declaration[] =>
+  checker.getSymbolAtLocation(name)?.declarations ?? [];
+
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
  * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
@@ -195,8 +199,26 @@ export const stringTypedOf =
 export const declaresMemberOf =
   (checker: ts.TypeChecker) =>
   (name: ts.Node): boolean => {
-    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    const declarations = memberDeclarations(checker, name);
     return declarations.length > 0 && declarations.every((declaration) => !declaration.getSourceFile().hasNoDefaultLib);
+  };
+
+/** The interfaces that declare the members of an iterator and of %Iterator%. */
+const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorObject", "IteratorConstructor"]);
+/**
+ * (#8361) Whether the member `name` names may be one of an iterator's or of %Iterator%'s: not where `checker` finds it
+ * declared by another type (an Array's `concat`, a String's, a property of the program's). Where the value is an
+ * iterator all the same, its call aborts: by name where the program holds the built-in caller, else by a bare
+ * `unreachable`.
+ */
+const mayReadIteratorMember =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = memberDeclarations(checker, name);
+    return (
+      declarations.length === 0 ||
+      declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && ITERATOR_INTERFACES.has(parent.name.text))
+    );
   };
 
 /**
@@ -677,6 +699,7 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      mayReadIteratorMember: mayReadIteratorMember(checker),
     },
   });
   const { held: objects, costs } = facts;
@@ -690,11 +713,13 @@ export function programDynamicContracts(
     functionObjects && objects.functions,
     literalCode.isolatedEvalOwners,
   );
+  const closureIsDynamic = (declaration: ts.SignatureDeclaration): boolean =>
+    allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration);
   const provenance = sourceDynamicProvenance(
     input,
     sourceFiles,
     startupSources,
-    globals,
+    { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
     nativeDynamicLane(policy),
     moduleExports,
     input.entrySource,
@@ -707,7 +732,8 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : isClassMemberDeclaration(declaration)
           ? nativeDynamicLane(policy)
-          : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+          : closureIsDynamic(declaration),
+    closureIsDynamic,
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
@@ -815,7 +841,7 @@ export function programDynamicContracts(
       ? {
           propertyReadBase: (functions: readonly IrFunction[]) =>
             functions.some((fn) => readBase.usedBy.has(fn))
-              ? buildSharedPropertyReadBase(propertyReadBase, allocations, { objects, catches: false })
+              ? buildSharedPropertyReadBase(propertyReadBase, allocations, { ...legalizationProgram(), catches: false })
               : undefined,
         }
       : {}),

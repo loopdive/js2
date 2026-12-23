@@ -59,8 +59,16 @@ export const mayBeProxy = (b: ObjectStaticBuilders, value: IrValueId): boolean =
 export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
   mayBeProxy(b, value) ? proxyBase(b, instr, value) : { base: value, instrs: [] };
 
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
+/** The [[ProxyTarget]] of `proxy`. */
+export const targetOf =
+  (proxy: IrValueId): Arm =>
+  (r) => [realmCall("js.object.proxy-target", [proxy], r)];
+
+/**
+ * Peel proxy layers without observing handlers, each by `peel`. Both internal capabilities are inherited from the
+ * ultimate target.
+ */
+export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, peel = targetOf) {
   const slot = b.slot("proxy base", VALUE);
   const object = b.fresh(),
     target = b.fresh(),
@@ -74,7 +82,7 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
     kind: "while.loop",
     cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
     condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
+    body: [...peel(object)(target), writeSlot(slot, target)],
     result: null,
     resultType: null,
   };

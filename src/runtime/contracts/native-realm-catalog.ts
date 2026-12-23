@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
   EAGER_ITERATOR_HELPERS,
+  HELPER_OBJECT_KINDS,
   ITERATOR_HELPERS,
   ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSORS,
@@ -49,7 +50,7 @@ import {
   intlServicePath,
   type IntlServiceName,
 } from "../../shared/contracts/intl-services.js";
-import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
+import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS, REVOKER_ID } from "../../shared/contracts/proxy.js";
 import {
   SPECIES_CONSTRUCTORS,
   speciesGetterId,
@@ -83,6 +84,13 @@ import {
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECT_METHODS,
+  LAZY_ITERATOR_KINDS,
+  LAZY_ITERATOR_METHODS,
+  LAZY_ITERATOR_OBJECTS,
+  lazyIteratorPrototypeId,
+  type IteratorObjectFamily,
+  type LazyIteratorKind,
+  type LazyIteratorMethod,
   iteratorPrototypeId,
   type IteratorObjectKind,
 } from "./iterator-objects.js";
@@ -294,6 +302,9 @@ export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
 export const iteratorNextId = (kind: IteratorObjectKind): string =>
   realmMethodId(ITERATOR_OBJECTS[kind].prototype, ...ITERATOR_OBJECT_METHODS);
 export const ARRAY_ITERATOR_PROTOTYPE_ID = iteratorPrototypeId("Array");
+/** (#8361) The catalog id of the method `name` of the iterators made over another. */
+export const lazyIteratorMethodId = (kind: LazyIteratorKind, name: LazyIteratorMethod): string =>
+  realmMethodId(LAZY_ITERATOR_OBJECTS[kind].prototype, name);
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
   "push",
@@ -509,6 +520,8 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Uint8Array: UINT8_ARRAY_STATICS,
   "Uint8Array.prototype": UINT8_ARRAY_METHODS,
   GeneratorPrototype: GENERATOR_METHODS,
+  Iterator: HELPER_OBJECT_KINDS,
+  IteratorHelperPrototype: LAZY_ITERATOR_METHODS,
   AsyncGeneratorPrototype: GENERATOR_METHODS,
   IteratorPrototype: EAGER_ITERATOR_HELPERS,
   ArrayIteratorPrototype: ITERATOR_OBJECT_METHODS,
@@ -517,6 +530,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
+  Proxy: PROXY_STATICS.map(([name]) => name),
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -545,7 +559,12 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const ARRAY_ITERATOR_NEXT_ID = iteratorNextId("Array");
-const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
+/** (#8361) The prototypes of the iterators made over another, with their methods. */
+export const LAZY_ITERATOR_IDS = LAZY_ITERATOR_KINDS.flatMap((kind) => [
+  lazyIteratorPrototypeId(kind),
+  ...LAZY_ITERATOR_METHODS.map((name) => lazyIteratorMethodId(kind, name)),
+]);
+export const ITERATOR_STATIC_IDS = ITERATOR_STATICS.map(([name]) => realmMethodId("Iterator", name));
 const ITERATOR_HELPER_IDS = ITERATOR_HELPERS.map(([name]) => realmMethodId("IteratorPrototype", name));
 export const GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) => realmMethodId("GeneratorPrototype", name));
 export const ASYNC_GENERATOR_METHOD_IDS = GENERATOR_METHODS.map((name) =>
@@ -1516,7 +1535,7 @@ const weakHolderRows = (): NativeRealmIntrinsic[] =>
   WEAK_HOLDERS.flatMap(({ name, methods }) =>
     familyRows(name, 1, ["CanBeHeldWeakly", "IsCallable", "OrdinaryCreateFromConstructor"], [], methods),
   );
-/** (#8039) §28.2: the Proxy constructor, which has no `prototype`, and `revocable`, held with it. */
+/** (#8039) §28.2: the Proxy constructor, without a `prototype`, `revocable` and (#8254) the revokers' algorithm. */
 function proxyRows(): NativeRealmIntrinsic[] {
   const statics = methodProperties("Proxy", PROXY_STATICS);
   return [
@@ -1526,6 +1545,7 @@ function proxyRows(): NativeRealmIntrinsic[] {
       identityOnly: ["length", "name", ...PROXY_STATICS.map(([name]) => name)],
     },
     ...members("Proxy", PROXY_STATICS),
+    callable(REVOKER_ID, "revoker", 0, "Proxy revocation functions", [], [], false, "native"),
   ].map((row) => ({ ...row, heldWith: PROXY_ID }));
 }
 /** (#7557, #8138) %Function% or %GeneratorFunction%: its call and construction (dynamic code) refuse. */
@@ -1689,23 +1709,30 @@ function generatorRows(): NativeRealmIntrinsic[] {
     ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+interface IteratorObjectMethods {
+  readonly names?: readonly string[];
+  /** What a method requires of the objects it iterates over. */
+  readonly iterates?: readonly string[];
+}
 /**
  * (#8114) §23.1.5.2: %ArrayIteratorPrototype%, whose own properties are `next` and its @@toStringTag, and the row of
  * `next`, each held on its own; (#8126) §24.1.5.2, §24.2.5.2: %MapIteratorPrototype% and %SetIteratorPrototype% alike;
- * (#8129) §22.1.5.1: %StringIteratorPrototype% alike.
+ * (#8129) §22.1.5.1: %StringIteratorPrototype% alike; (#8361) the iterators made over another, with `return`.
  */
-function iteratorObjectRows(kind: IteratorObjectKind): NativeRealmIntrinsic[] {
-  const { prototype, tag } = ITERATOR_OBJECTS[kind];
-  const requires = ["RequireInternalSlot", ...(kind === "Array" ? ["TypedArrayLength"] : []), "CreateIterResultObject"];
-  const next = ITERATOR_OBJECT_METHODS.map((name): Method => [name, 0, requires]);
+function iteratorObjectRows(
+  { prototype, tag }: IteratorObjectFamily,
+  { names = ITERATOR_OBJECT_METHODS, iterates = [] }: IteratorObjectMethods = {},
+): NativeRealmIntrinsic[] {
+  const requires = ["RequireInternalSlot", ...iterates, "CreateIterResultObject"];
+  const methods = names.map((name): Method => [name, 0, requires]);
   return [
     ordinaryObject(
-      iteratorPrototypeId(kind),
+      `%${prototype}%`,
       ITERATOR_PROTOTYPE_ID,
-      [...methodProperties(prototype, next), toStringTag(tag)],
-      ITERATOR_OBJECT_METHODS,
+      [...methodProperties(prototype, methods), toStringTag(tag)],
+      names,
     ),
-    ...members(prototype, next),
+    ...members(prototype, methods),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 /** A buffer constructor's own row: its length, what it requires, (#8168) its statics and its aliases. */
@@ -1918,7 +1945,12 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...regexpRows(),
     ...KEYED_COLLECTIONS.flatMap(collectionRows),
     ...generatorRows(),
-    ...ITERATOR_OBJECT_KINDS.flatMap(iteratorObjectRows),
+    ...Object.entries(ITERATOR_OBJECTS).flatMap(([kind, family]) =>
+      iteratorObjectRows(family, kind === "Array" ? { iterates: ["TypedArrayLength"] } : {}),
+    ),
+    ...Object.values(LAZY_ITERATOR_OBJECTS).flatMap((family) =>
+      iteratorObjectRows(family, { names: LAZY_ITERATOR_METHODS }),
+    ),
     ...proxyRows(),
     ...bufferRows(
       "ArrayBuffer",
@@ -2034,7 +2066,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   // (#8358) With the iterator helpers: only the selectors up to the second "%Object%" keep their place.
   ITERATOR_ID,
-  ...ITERATOR_STATIC_IDS,
+  realmMethodId("Iterator", "from"),
   // (#8126) Appended, so no earlier selector moves.
   ...COLLECTION_ITERATOR_KINDS.flatMap((kind) => [iteratorPrototypeId(kind), iteratorNextId(kind)]),
   // (#8570) Beside the collections, whose carrier stores a weak holder.
@@ -2083,6 +2115,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ARRAY_UNSCOPABLES_ID,
   // (#8215) Appended alike.
   STRING_RAW_ID,
+  // (#8361) Appended, so no earlier selector moves.
+  ...HELPER_OBJECT_KINDS.map((name) => realmMethodId("Iterator", name)),
+  ...LAZY_ITERATOR_IDS,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

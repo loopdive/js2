@@ -1337,9 +1337,7 @@ export function prepareIrProgramSources(
   });
   if (refused) return refused;
   const sourceMapCatalog =
-    sourceMapRequest === undefined
-      ? undefined
-      : buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
+    sourceMapRequest && buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
   const derivedSourceRows = sourceMapRequest === undefined ? undefined : new Map<IrUnitId, IrSourceMapDerivedSource>();
   const startup: IrModuleInitPlan[] = [];
   const allocations = new AllocSiteRegistry();
@@ -1403,6 +1401,15 @@ export function prepareIrProgramSources(
     const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
       code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
+    const undefinedStores = prepareSourceGlobals(
+      sourceFiles,
+      identity,
+      moduleResolver,
+      globalById,
+      globalByDeclaration,
+      diagnostic,
+      propertyBackedDeclaration,
+    );
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       startup.push(
@@ -1422,6 +1429,7 @@ export function prepareIrProgramSources(
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
           repeatsGlobal: dynamicContracts.repeatsGlobal,
+          storesUndefined: undefinedStores.has(sourceFile),
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
@@ -1462,15 +1470,6 @@ export function prepareIrProgramSources(
       bodyResults,
       dynamicContracts,
       diagnostic,
-    );
-    prepareSourceGlobals(
-      sourceFiles,
-      identity,
-      moduleResolver,
-      globalById,
-      globalByDeclaration,
-      diagnostic,
-      propertyBackedDeclaration,
     );
     const values = declarationValues(
       input.checker,
@@ -1587,9 +1586,7 @@ export function prepareIrProgramSources(
         diagnostic,
       );
     const sourceMap =
-      sourceMapProjector === undefined
-        ? undefined
-        : finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
+      sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
     const dynamic = legalizeDynamicGlobals(functions, globals);
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
