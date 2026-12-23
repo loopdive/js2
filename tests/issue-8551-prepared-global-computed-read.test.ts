@@ -20,6 +20,7 @@ const ABORT = "unmodelled:%GlobalObject%";
 const MODELLED = [
   ...["Object", "Function", "Boolean", "Number", "String", "Symbol", "BigInt", "Array", "Date", "RegExp", "Proxy"],
   ...["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"],
+  "SuppressedError",
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
   ...["Math", "JSON", "Reflect", "Intl", "globalThis"],
@@ -64,7 +65,7 @@ describe("#8551 a computed read of the global object", () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
       const unmodelled = ["WeakRef", "BigInt64Array", "Atomics", "parseInt", "eval", "queueMicrotask", "Iterator"];
-      const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, "SuppressedError"];
+      const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, "DisposableStack"];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
 const names = ${JSON.stringify(names)};
@@ -78,8 +79,9 @@ function answer(index) {
 }`);
       expect(run(names.length)).toBe(1);
       for (const [index, name] of names.entries()) {
-        const absent = [...unmodelled, "SuppressedError"].includes(name);
-        const node = inNode("return globalThis[k] === undefined ? 0 : 1;", name);
+        const absent = [...unmodelled, "DisposableStack"].includes(name);
+        // node 22 lacks SuppressedError, a global of the standard the realm models.
+        const node = name === "SuppressedError" ? 1 : inNode("return globalThis[k] === undefined ? 0 : 1;", name);
         expect(run(index), name).toBe(absent ? ABORT : node);
       }
     },
