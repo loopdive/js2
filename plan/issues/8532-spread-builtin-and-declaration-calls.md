@@ -68,8 +68,8 @@ Measured 2026-12-22.
   after: 41 to 43 pass, none lost, 63 are negative tests, which the census skips. New:
   `Array/prototype/toLocaleString/invoke-element-tolocalestring` and
   `arguments-object/func-decl-args-trailing-comma-spread-operator`.
-- The reviews' programs (2026-12-23, this change with main c4b60d2dd7): of the 436 with a recorded result on main
-  e28ee648be, 210 agreed with node there and 358 do here, none lost. A hot `f(...[a, b])` stays main's direct call: 20,000 of them in 0.2 ms, the program's size unchanged.
+- The reviews' programs (2026-12-23, b848d5bfd5, which holds main c4b60d2dd7): of the 436 with a recorded result on main
+  e28ee648be, 210 agreed with node there and 359 do here, none lost. A hot `f(...[a, b])` stays main's direct call: 20,000 of them in 0.2 ms, the program's size unchanged.
 - 803 of the 805 programs of `prepared-byte-identity.mts` keep their bytes against main c4b60d2dd7 (2026-12-23). The
   other two hold `function f(n) { if (n === 0) return 0; return f(n - 1); }`: its result is a Number now, not a carrier,
   and the program is 29 bytes smaller.
@@ -91,7 +91,10 @@ Measured 2026-12-22.
   a typed parameter, and where its module imports another or runs no top-level code, since such a function has no value
   home: #8620.
 - A literal in a pattern ignores a replaced array iterator, and a spread literal does where another file of the program
-  replaces it: #8604. Where the file itself writes a member of `Array.prototype`, its spread literals ask the iterator.
+  replaces it, or where the program replaces `%ArrayIteratorPrototype%.next`: #8604. Where the file itself writes a
+  member of `Array.prototype`, its spread literals ask the iterator.
+- A recursive function that returns a number on one path and nothing on another is refused, as on main ("returns number |
+  undefined, which has no Prepared result contract").
 - `f(...[k, 1])` with a dynamic `k` that holds a string and a typed `function f(a: number, b: number)` takes the element
-  as a Number unchecked and answers wrongly, as on main e28ee648be since #8622; `f(k, 1)` aborts by name.
+  as a Number unchecked and answers wrongly, as on main e28ee648be since #8622; `f(k, 1)` aborts by name: #8721.
 - `r += sq(i)`, where `sq` is a closure without annotations, aborts as on main: #8609.
