@@ -84,7 +84,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
-import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
+import { OWN_KEY_LIST_CONTRACTS, WHOLE_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -346,11 +346,7 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
   always: [],
 };
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
-const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([
-  "js.object.own-names",
-  "js.object.own-keys",
-  "js.object.set-integrity",
-]);
+const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -412,7 +408,9 @@ const pinnedMembers =
         // (#8150) The constructor's own members its keys name stay reachable either way.
         const statics = methods(ctor, "named");
         if (!addressesPrototype && !queriesPrototype) return statics;
-        if (!readsPrototype) return [prototype, ...statics];
+        // A held wrapper prototype needs its implicit conversion methods
+        // even when a descriptor write, rather than a read, exposes it.
+        if (!readsPrototype) return [prototype, ...statics, ...methods(prototype, "named", always)];
       }
       return [
         ctor,
