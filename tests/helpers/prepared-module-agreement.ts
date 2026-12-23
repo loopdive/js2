@@ -28,7 +28,8 @@ const options = (entry: string): Test262CompileOptions => ({
   fileName: entry,
   scriptGoal: false,
   inferModuleStrictArguments: true,
-  moduleGoal: true,
+  // A plain `.js` name leaves the goal to the text, as a caller that does not know it does.
+  moduleGoal: !entry.endsWith(".js"),
 });
 
 const withEntryTail = (files: ModuleFiles, tail: string): ModuleFiles => ({
@@ -83,12 +84,14 @@ const returns = async (files: Readonly<Record<string, string>>, entry?: string):
 
 /**
  * The evaluation of `files`, whose modules print through `console.log`, fails in Node and on the Prepared path, which
- * print the same lines before it: those of the jobs the modules enqueued among them.
+ * print the same lines before it: those of the jobs the modules enqueued among them. `entry` names the entry otherwise
+ * for the compiler.
  */
-export async function modulesFailAsInNode(files: ModuleFiles): Promise<void> {
+export async function modulesFailAsInNode(files: ModuleFiles, entry: string = ENTRY): Promise<void> {
   const node = runInNode(files);
   expect(node.status).not.toBe(0);
-  const { exports, run } = await instance(files);
+  const { [ENTRY]: text, ...others } = files;
+  const { exports, run } = await instance({ ...others, [entry]: text }, entry);
   expect(run()).toBe(false);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));

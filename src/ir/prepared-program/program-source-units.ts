@@ -20,7 +20,7 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "../dynamic/source-dynamic-contracts.js";
-import { generatorLoweringOption } from "../async/generator-selection.js";
+import { generatorLoweringOption, suspendsAtAwait } from "../async/generator-selection.js";
 import type { IrDerivedUnitProvenance } from "../identity.js";
 import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
 import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
@@ -325,7 +325,9 @@ function lowerUnitOnce(
     ...family?.resolver,
     ...dynamicContracts.resolver,
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
-    errorEndsStartup: () => ts.isExternalModule(source) && startupSourcesOf(lowering).includes(source),
+    // A source that awaits is a module, also without an import or export.
+    errorEndsStartup: () =>
+      (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
   };
   const moduleInit = unit.kind === "module-init";

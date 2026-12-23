@@ -82,7 +82,8 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
     await modulesFailAsInNode({ "leaf.mjs": `${leaf} throw new Error("leaf");`, "entry.mjs": `import "./leaf.mjs";` });
     const job = `Promise.resolve().then(() => { console.log("job"); }); console.log("code");`;
     await modulesFailAsInNode({ "entry.mjs": `${job} throw new RangeError("alone");` });
-    await modulesFailAsInNode({ "entry.mjs": `${job} if (globalThis) throw new RangeError("before"); await 0;` });
+    const awaits = { "entry.mjs": `${job} if (globalThis) throw new RangeError("before"); await 0;` };
+    for (const entry of ["entry.mjs", "entry.js"]) await modulesFailAsInNode(awaits, entry);
     await modulesFailAsInNode({
       "entry.mjs": `${job} await 0; console.log("resumed"); throw new RangeError("after");`,
     });

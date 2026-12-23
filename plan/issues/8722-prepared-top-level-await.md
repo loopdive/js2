@@ -56,7 +56,8 @@ imports and exports nothing reads `await /1/` as two divisions, and `await [1]` 
 
 Each program of `tests/issue-8722.test.ts` answers as Node does or refuses by name; no pass lost among the module
 controls and a sample of the generator and async function files. A program without top-level await keeps its bytes, except a module with
-promises, whose initializer runs in a `try`, and a program of several modules with promises, whose jobs run once.
+promises, whose initializer runs in a `try`, a program of several modules with promises, whose jobs run once, and a program with
+promises and an indirect eval, whose text no longer runs the queued jobs: they wait for the end of the script, as in Node.
 
 
 ## Result
@@ -72,6 +73,9 @@ Measured 2026-12-23 with the census of the Prepared path, base main `3d4df07838`
 
 ## Limits
 
+- A module that throws runs every queued job, also those that a job queues. Node stops partway: of nine chained jobs before a `throw`
+  it runs four. The specification does not say when a host stops.
+- Modules run in the order of their file names, not of their imports, so which one throws first can differ from Node. It is so on main.
 - Three files that passed for a wrong reason no longer do:
   `syntax/export-dflt-assign-expr-await-expr-{func-expression,new-expr,obj-literal}.js`. Before, an
   `export default await …` that nothing imports was left out without a word: `export default await (print("x"), 1);`
