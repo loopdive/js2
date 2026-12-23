@@ -1,12 +1,17 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Arithmetic on ranges of integers: shared by the proof on the source and the one on the IR (#8382, #8667). */
 
+import { fitsInt32 } from "./counter-bounds.js";
+
 export interface IntegerRange {
   readonly min: number;
   readonly max: number;
 }
 
-/** Past the safe integers an f64 result is rounded, so the ends say nothing about what lies between them. */
+/**
+ * The range of an f64 result that is exact. Past the safe integers it is rounded, and i32 arithmetic, which keeps the value
+ * modulo 2^32, would no longer agree with it (`int32ExactRange`).
+ */
 function exactRange(min: number, max: number): IntegerRange | undefined {
   return Number.isSafeInteger(min) && Number.isSafeInteger(max) ? { min, max } : undefined;
 }
@@ -22,4 +27,9 @@ export function subtractRanges(left: IntegerRange, right: IntegerRange): Integer
 export function multiplyRanges(left: IntegerRange, right: IntegerRange): IntegerRange | undefined {
   const products = [left.min * right.min, left.min * right.max, left.max * right.min, left.max * right.max];
   return exactRange(Math.min(...products), Math.max(...products));
+}
+
+/** `range` when every integer in it is an int32. */
+export function int32Range(range: IntegerRange | undefined): IntegerRange | undefined {
+  return range && fitsInt32(range.min) && fitsInt32(range.max) ? range : undefined;
 }

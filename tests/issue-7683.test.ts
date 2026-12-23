@@ -9,7 +9,8 @@
  * same function evaluated as JavaScript.
  */
 import { describe, expect, it } from "vitest";
-import { countersOf, definitionsOf, IntegerRanges } from "../src/ir/analysis/induction.js";
+import { countersOf } from "../src/ir/analysis/induction.js";
+import { definitionsOf, IntegerRanges } from "../src/ir/analysis/value-ranges.js";
 import { slotSsaOf, type SlotDef } from "../src/ir/analysis/slot-ssa.js";
 import {
   asBlockId,

@@ -155,6 +155,7 @@
         "src/ir/analysis/slot-ssa.ts",
         "src/ir/analysis/integer-range.ts",
         "src/ir/analysis/counter-bounds.ts",
+        "src/ir/analysis/value-ranges.ts",
         "src/ir/analysis/induction.ts",
         "src/ir/analysis/affine-index.ts",
         "src/ir/analysis/counted-loop.ts",
@@ -19682,6 +19683,11 @@
     },
     {
       "path": "src/ir/analysis/counter-bounds.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/value-ranges.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

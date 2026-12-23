@@ -2,7 +2,7 @@
 import { identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { checkerOracleOf, type TypeOracle } from "../../checker/oracle.js";
-import { addRanges, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
+import { addRanges, int32Range, multiplyRanges, subtractRanges, type IntegerRange } from "./integer-range.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
@@ -36,17 +36,13 @@ export function int32ExactRange(
   ctx: StaticIntegerRangeContext | undefined,
   expression: ts.Expression,
 ): StaticIntegerRange | undefined {
-  const int32Range = (operand: ts.Expression): StaticIntegerRange | undefined => {
-    const range = ctx && staticIntegerRange(ctx, operand);
-    return range && range.min >= -(2 ** 31) && range.max < 2 ** 31 ? range : undefined;
-  };
   const startsFromInt32 = (operand: ts.Expression): boolean => {
     if (ts.isParenthesizedExpression(operand)) return startsFromInt32(operand.expression);
     return ts.isBinaryExpression(operand) && WRAPPING_ARITHMETIC.has(operand.operatorToken.kind)
       ? startsFromInt32(operand.left) && startsFromInt32(operand.right)
-      : int32Range(operand) !== undefined;
+      : int32Range(staticIntegerRange(ctx, operand)) !== undefined;
   };
-  const range = int32Range(expression);
+  const range = int32Range(staticIntegerRange(ctx, expression));
   return range && startsFromInt32(expression) ? range : undefined;
 }
 

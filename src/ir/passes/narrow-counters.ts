@@ -20,8 +20,10 @@
 // following hygiene round.
 
 import { signedNumberComparison } from "../../shared/contracts/dynamic-operator-helpers.js";
-import { countersOf, definitionsOf, int32Constant, int32Range, IntegerRanges } from "../analysis/induction.js";
+import { countersOf } from "../analysis/induction.js";
+import { int32Range } from "../analysis/integer-range.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
+import { definitionsOf, int32Constant, IntegerRanges } from "../analysis/value-ranges.js";
 import {
   asValueId,
   mapNestedBuffers,

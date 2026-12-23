@@ -14,6 +14,9 @@ const TARGETS = ["standalone", "linear"] as const;
 
 const FILL = "const n = 90; const p = []; for (let k = 0; k < n; k = k + 1) p.push(k * 7919 % 101);";
 
+/** Loops whose counter the front end stores as an i32 itself. */
+const INT32_HEADS = ["i = 0; i < 90; i++", "i = 0; i <= 90; i++", "i = 90; i > 0; i--", "i = 90; i >= 0; i--"];
+
 /** Each has one innermost loop, which is the last one. */
 const INTEGER_LOOPS: Record<string, string> = {
   sieve: `${FILL} for (let i = 2; i * i < n; i = i + 1) if (p[i] > 1) for (let j = i * i; j < n; j = j + i) p[j] = 0; return p[89];`,
@@ -21,6 +24,12 @@ const INTEGER_LOOPS: Record<string, string> = {
   "a triangle": `${FILL} for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (p[j] > p[i]) p[j] = 0; return p[89];`,
   "a triangle from the end": `let s = 0; for (let i = 89; i >= 0; i--) for (let j = i; j >= 0; j = j - 1) if (j === 50) s = 1; return s;`,
   "a bound that shrinks": `${FILL} for (let i = 0; i < n; i++) for (let j = 0; j < n - i - 1; j++) if (p[j] > p[j + 1]) p[j] = 0; return p[89];`,
+  ...Object.fromEntries(
+    INT32_HEADS.map((head) => [
+      `a start from the counter of (${head})`,
+      `let s = 0; for (let ${head}) for (let j = i * 2; j < 300; j = j + 1) if (j === 50) s = 1; return s;`,
+    ]),
+  ),
 };
 
 const PROGRAMS: Record<string, string> = {
@@ -88,6 +97,15 @@ const PROGRAMS: Record<string, string> = {
   "nested loops up to the length of a string": `const t = "a,bc,,d"; let s = 0; for (let i = 0; i < t.length; i = i + 1) { let j = i; for (; j < t.length; j = j + 1) { if (t.charCodeAt(j) === 44) break; s = s * 3 % 100003 + t.charCodeAt(j); } i = j; } return s;`,
   "two counters that need each other": `let i = 1; let j = 1; let n = 0; while (i < 3000000000) { i = i + j; const t = i; i = j; j = t; n = n + 1; if (n > 90) break; } return n * 1e11 + i;`,
   "a counter as an f64 in its loop": `let s = 0; for (let i = 3; i > -4; i = i - 1) for (let j = i; j < 3; j = j + 2) s = s * 3 % 100003 + j % 4 + 1 / (j + 10); return s;`,
+  "a value behind a loop that another write can make negative": `let s = 0; let n = 0; let i = -5; while (i < 10) { n = n + 1; if (n > 40) break; if (n % 5 === 4) i = 3; else i = i + 1; for (let j = i * 0; j < 1; j = j + 1) s = s * 3 % 100003 + (1 / j < 0 ? 1 : 2); } return s;`,
+  "a counter that starts where a long last step ended": `let s = 0; for (let k = 1; k < 4; k = k + 1) { let j = 2147483640; for (; j < 2147483647; j = j + k) s = s + 1; let m = j; for (; m > 2147483000; m = m - 200) s = s + m % 1000; } return s;`,
+  "a counter that starts where a long last step down ended": `let s = 0; for (let k = 1; k < 4; k = k + 1) { let j = -2147483640; for (; j > -2147483648; j = j - k) s = s + 1; let m = j; for (; m < -2147483000; m = m + 200) s = s + m % 1000; } return s;`,
+  "a start at the greatest square its bound lets through": `let s = 0; for (let i = 46330; i * i <= 2147488281; i = i + 1) { let j = i * i; for (; j > 2140000000; j = j - 3000000) s = s + 1; s = s * 3 % 100003 + j; } return s;`,
+  "counters that take each other's value, one of them a fraction": `let s = 0; let n = 0; let i = 0; let j = 0; while (i < 10) { n = n + 1; if (n > 40) break; if (n % 3 === 1) j = i; i = i + 1; if (n % 7 === 3) i = 2.5; if (n % 4 === 1) i = j; for (let m = j; m < 9; m = m + 1) s = (s * 3 + m) % 100003; } return s * 100 + i;`,
+  "a product past 2^31 stored behind the loop": `let s = 0; let j = 0; for (let k = 1; k < 4; k = k + 1) { for (j = 0; j < 10; j = j + 1) s = s + j; j = k * 1000000000; s = s + j / 8; } return s + j;`,
+  "a sum past 2^31 that is only compared": `let s = 0; for (let i = 0; i < 1000; i = i + 1) if (i + 2147483000 > 2147483500) s = s + 1; return s;`,
+  "a difference that fits, of a sum that does not": `let s = 0; for (let j = 2000000000; j < 2000000010; j = j + 3) for (let i = 0; i < 3; i = i + 1) { if ((i + 2000000000 + 2000000000) - j > 1999999995) s = s + 1; s = s * 3 % 100003; } return s;`,
+  "a product of a negative and a positive counter": `let s = 0; for (let i = -60000; i < 10; i = i + 10000) for (let k = 1; k < 50001; k = k + 9999) if (i * k < -2000000000) s = s + 1; return s;`,
 };
 
 const RANDOM_FUNCTIONS = 16;
@@ -101,6 +119,26 @@ describe.each(TARGETS)("#8667 counters bounded by other counters on %s", (target
     module.dispose();
     expect(inner).toMatch(/i32\.(lt|ge)_s/);
     expect(inner).not.toMatch(/f64\.(convert|add|sub|mul|lt|le|ge)|i32\.trunc/);
+  });
+
+  it("computes a start from a product and a difference in i32", async () => {
+    const source = program(
+      `let n = 0; for (let i = 2; i < 40; i = i + 1) for (let j = i * i - i; j < 2000; j = j + i) n = n + 1; return n;`,
+    );
+    const { values, binary } = await runAll(source, ["run"], target);
+    expect(values).toEqual([expected(source)]);
+    const module = binaryen.readBinary(binary);
+    const text = watFunction(module.emitText(), "run");
+    module.dispose();
+    expect(text).toMatch(/i32\.mul/);
+    expect(text).not.toMatch(/f64\.(mul|sub|lt|ge)/);
+  });
+
+  it("compiles a loop that starts behind 1,500 assignments", async () => {
+    const source = program(
+      `let a = 0; ${"a = a + 1; ".repeat(1500)} let s = 0; for (let j = a; j < 9000; j = j + 1000) s = s + j; return s;`,
+    );
+    expect((await runAll(source, ["run"], target)).values).toEqual([expected(source)]);
   });
 
   it("answers what the JS engine does where an int32 and a number part", async () => {

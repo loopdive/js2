@@ -41,7 +41,8 @@ start, an i32 addition one.
 1. `src/ir/analysis/counter-bounds.ts` and the version of `induction.ts` that uses it come from PR 8486, unchanged and in a
    commit of their own: how far a condition lets a counter go is asked in one place, by the proof on the source and the one on
    the IR.
-2. `src/ir/analysis/induction.ts`: the proof answers a **range** instead of asking for a constant. `IntegerRanges.rangeOf`
+2. `src/ir/analysis/value-ranges.ts`: the proof answers a **range** instead of asking for a constant. `induction.ts` keeps the
+   question which slots are counters. `IntegerRanges.rangeOf`
    gives the integer range of a value from its definition: a constant, a length, a sum, difference or product of two ranges,
    and a read of a slot. A read takes everything that flows to it in the SSA view: a step ends one step behind the last value
    its loop's condition lets through, every other write brings the range of what it stores. A product that may be `-0` (zero
@@ -51,8 +52,8 @@ start, an i32 addition one.
    square: `i * i <= L` leaves `i` between `-floor(sqrt(L))` and `floor(sqrt(L))`, whatever its sign and its way, and also
    where the f64 square is rounded. A slot the front end already stores as i32 has a range too, so
    `j = i + 1` below `i++` is covered.
-4. `src/ir/analysis/integer-range.ts`: the arithmetic on ranges moves out of `static-numeric-range.ts` (the proof on the source)
-   and serves both.
+4. `src/ir/analysis/integer-range.ts`: the arithmetic on ranges and the check for an int32 move out of `static-numeric-range.ts`
+   (the proof on the source) and serve both.
 5. `src/ir/passes/narrow-counters.ts`: an f64 sum, difference or product that always is an int32 gets an i32 twin, and steps,
    comparisons and truncations use it. This replaces the roles of `CounterWrite`.
 6. Nothing else learns of this. No second range proof on the source, no new pass.
@@ -68,8 +69,8 @@ start, an i32 addition one.
 
 ## Result (2026-12-23)
 
-Both counters of `mixed/sieve` are i32 on both backends. Its inner loop is one comparison, one store and one addition, without
-f64 and without a conversion. The same holds for a triangle (`j = i + 1; j < n`), a loop from the end and a bound that shrinks
+Both counters of `mixed/sieve` are i32 on both backends. Its inner loop is one comparison, one store with its bounds
+check and one addition, without f64 and without a conversion. The same holds for a triangle (`j = i + 1; j < n`), a loop from the end and a bound that shrinks
 (`j < n - i - 1`).
 
 Thread CPU time per call in ms, before and after in turns (`.tmp/pair.mjs`, 31 rounds, Node 25.9, 2026-12-23, on a machine with
@@ -97,14 +98,17 @@ change; they get 39 to 43 bytes smaller.
 
 ### Checks
 
-- `tests/issue-8667-counter-ranges.test.ts`: five loop shapes without f64, 64 programs at the edges and 16 random functions,
-  on both backends.
+- `tests/issue-8667-counter-ranges.test.ts`: nine loop shapes without f64, 73 programs at the edges, a start computed in i32, a loop
+  behind 1,500 assignments and 16 random functions, on both backends.
 - Random loops with other seeds against the JS engine, on both backends: 400 functions with the committed code (seeds 10000 to
   10399) and 800 with earlier states of the proof and the generator, none wrong and none refused. In 400 more, from the first
   generator, one was wrong, and it was wrong before this change too (see "Found on the way").
-- 18 deliberate mistakes in the proof, the pass and the arithmetic on ranges: the new test fails for each. In the first round of
-  17, neither test file noticed seven. Two of them were conditions on squares that the proof does not need, and they are gone
-  (step 3 of the plan). The other five gave new programs.
+- Deliberate mistakes in the proof, the pass and the arithmetic on ranges: 18 by the author, each noticed. The review made 43 more
+  and found ten that no test noticed though they matter. Its programs are tests now, and with them the ten are noticed, as are
+  mistakes in the i32 product, the i32 difference and the comparisons in i32.
+- A review with fresh context: 1,237 random functions and 76 programs of its own against V8, and a run of 750 functions in which
+  every value is checked against its proven range (over 11,600 values). None left its range, none was wrong because of this
+  change.
 - That the root of a rounded square is its number: 189 million pairs of an int32 and a limit next to its square, none wrong.
 - Acorn: 23/23 files and 2/2 API cases on both backends.
 - Compile time of long functions (800 assignments, branches, loops or counters that depend on each other) is the same as before.
@@ -120,8 +124,13 @@ A counter stays f64, and is right, in these cases:
 - A square is bounded from below (`i * i > n`).
 - The counter is written in a `try`, a `switch` or a `for-of` inside its loop.
 
+- `p[b + j]` with a `let b` that is written again: a comparison of a value with itself stays in the inner loop without `-O3`.
+  Before, a costlier f64 comparison stood there.
+
+The pass for nested loops (#8394) takes more nests now, 89 instead of 75 of the 168 the review tried.
+
 ### Found on the way
 
 - In `for (let i = 2147483646; i <= 2147483647; i++)` the counter wraps to -2^31 on both backends, and the loop goes on, before
   and after this change: the matcher on the source (`detectI32LoopVar`) takes `i` for an int32. #3760 describes it, and
-  PR 8486 replaces the matcher.
+  PR 8486, which landed on 2026-12-23, replaces the matcher.
