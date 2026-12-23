@@ -582,6 +582,7 @@ function reserveKernelResources(
         ? { extensible: true as const }
         : {}),
       ...(usesPrivateElements(features) ? { privateElements: true as const } : {}),
+      ...(holdsCollections ? { identityHash: true as const } : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
@@ -773,7 +774,7 @@ function reserveKernelResources(
     ...(regexpMatch ? { regexpMatch } : {}),
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
     ...(asciiMethodBag ? { asciiMethodBag } : {}),
-    ...(collections ? { collections: collections.carrier } : {}),
+    ...(collections ? { collections } : {}),
     ...(generators ? { generators } : {}),
     ...(iterators ? { iterators } : {}),
     ...(proxies ? { proxies } : {}),
@@ -911,7 +912,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.types,
     ...nativeSourceObjectTypes(tx, k.sourceObjects),
     ...(k.date ? [k.date] : []),
-    ...(k.collections ? [k.collections.carrier] : []),
+    ...(k.collections?.types ?? []),
     ...(k.generators ? [k.generators.carrier] : []),
     ...(k.iterators ? [k.iterators] : []),
     ...(k.proxies ? [k.proxies] : []),
@@ -932,6 +933,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
     ...(k.promises ? [k.promises.queue] : []),
+    ...(k.collections?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -1036,7 +1038,18 @@ export function fillNativeRealmResources(
       layout: pack.strings.number!.flatten.stringPack.layout,
       ...(k.regexp ? { regexp: k.regexp } : {}),
     });
-    k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
+    const kernelOperands = nativeBuiltinFunctionOperands(tx, k.kernel);
+    k.collections?.fill(kernelOperands, {
+      objectTypeIdx: kernelOperands.objectTypeIdx,
+      closureRootTypeIdx: kernelOperands.rootTypeIdx,
+      ...(k.proxies && { proxyTypeIdx: tx.physicalIndex(k.proxies) }),
+      anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
+      symbolTypeIdx: k.symbols.types.symbol.typeIndex,
+      bigintTypeIdx: k.bigints.type.typeIndex,
+      isNumber: pack.strings.number!.values.functions.isNumber.handle,
+      unboxNumber: pack.strings.number!.values.functions.unboxNumber.handle,
+      propertyKeyHash: k.lookup.hash.handle,
+    });
     k.generators?.fill(k.kernel, k.layouts);
     k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {

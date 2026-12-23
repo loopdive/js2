@@ -35,15 +35,29 @@ export const OBJECT_FIELD = Object.freeze({
   nextSeq: 5,
 } as const);
 
-/** How many fields an ordinary object has without private elements ({@link OpenObjectTypeKeys}). */
+/**
+ * The names of the fields an ordinary object has only in a program that needs them, after those of {@link OBJECT_FIELD}
+ * and in this order. Each holds a reference and is null in a new object, so one rule makes the initial values of every
+ * layout. That is why the identity's number is an i31 and not an i32: it has one bit less, and two objects that share a
+ * number cost a comparison.
+ */
+export const OPTIONAL_OBJECT_FIELD = Object.freeze({
+  privateElements: "[[PrivateElements]]",
+  identityHash: "[[IdentityHash]]",
+} as const);
+export type OptionalObjectField = keyof typeof OPTIONAL_OBJECT_FIELD;
+
+/** How many fields an ordinary object has without the optional ones. */
 export const OBJECT_FIELD_COUNT = Object.keys(OBJECT_FIELD).length;
 
-/** The types an ordinary object's fields refer to. */
+/** The types an ordinary object's fields refer to, and which optional fields it has. */
 export interface OpenObjectTypeKeys {
   readonly object: string;
   readonly propMap: string;
   /** (#8385) Where the program has private elements: the type of an object's list of them, one more field. */
   readonly privateElements?: string;
+  /** (#8482) Where the program has keyed collections: the number that stands for the object's identity, an i31. */
+  readonly identityHash?: true;
 }
 
 /** Self is symbolic until the physical ledger issues this final, parentless type. */
@@ -51,6 +65,7 @@ export function createOpenObjectDeclaration({
   object: objectKey,
   propMap: mapKey,
   privateElements,
+  identityHash,
 }: OpenObjectTypeKeys): NativeDeclaredType {
   return {
     kind: "struct",
@@ -66,11 +81,14 @@ export function createOpenObjectDeclaration({
         ? []
         : [
             {
-              name: "[[PrivateElements]]",
+              name: OPTIONAL_OBJECT_FIELD.privateElements,
               type: { kind: "ref_null" as const, typeKey: privateElements },
               mutable: true,
             },
           ]),
+      ...(identityHash
+        ? [{ name: OPTIONAL_OBJECT_FIELD.identityHash, type: { kind: "eqref" as const }, mutable: true }]
+        : []),
     ],
   };
 }

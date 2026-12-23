@@ -10,18 +10,14 @@
  * object for its [[Prototype]]. It dies with the object, and its length is the number of classes the object was
  * initialized by, not of their elements.
  */
-import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import type { NativeDeclaredType } from "./native-resource-declaration-types.js";
-import { OBJECT_FIELD_COUNT, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+import { holderOfObject, type ObjectHolderOperands } from "./object-holder-bodies.js";
+import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { PROXY_FIELD } from "./proxy-realm-bodies.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
-/** The list's field of an ordinary object, after the {@link OBJECT_FIELD_COUNT} fields every program has. */
-const LIST_FIELD = OBJECT_FIELD_COUNT;
 const NODE_FIELD = { key: 0, fields: 1, next: 2 } as const;
 
 export const createPrivateElementsDeclaration = (nodeKey: string, propMapKey: string): NativeDeclaredType => ({
@@ -35,16 +31,13 @@ export const createPrivateElementsDeclaration = (nodeKey: string, propMapKey: st
   ],
 });
 
-export interface PrivateElementOperands {
+export interface PrivateElementOperands extends ObjectHolderOperands {
   readonly nodeTypeIdx: number;
-  readonly objectTypeIdx: number;
+  /** The index of the list's field of an ordinary object. */
+  readonly listField: number;
   /** A property's storage, which a private field's is too, and an array of them. */
   readonly propEntryTypeIdx: number;
   readonly propMapTypeIdx: number;
-  /** The root type of every closure. */
-  readonly closureRootTypeIdx: TypeHandle;
-  /** Where the realm holds proxies: their carrier. */
-  readonly proxyTypeIdx?: number;
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -67,7 +60,7 @@ const nodeField = (d: PrivateElementOperands, { node }: NodeLocals, field: keyof
 ];
 const listOfHolder = (d: PrivateElementOperands, { holder }: NodeLocals): Instr[] => [
   get(holder),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: LIST_FIELD },
+  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: d.listField },
 ];
 const unlessNull = (value: Instr[], then: Instr[]): Instr[] => [
   ...value,
@@ -82,38 +75,9 @@ const whereNull = (value: Instr[], then: Instr[]): Instr[] => [
 ];
 const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
 
-/**
- * The ordinary object that holds the list of `object`, null where that is no object: an ordinary object itself, and
- * for a function or a proxy the ordinary object its carrier holds.
- */
-function holderOfObject(d: PrivateElementOperands, { value }: NodeLocals): Instr[] {
-  const object: ValType = { kind: "ref_null", typeIdx: d.objectTypeIdx };
-  /** `then` of the value where it is a `typeIdx`, else `otherwise`. */
-  const where = (typeIdx: TypeHandle, then: Instr[], otherwise: Instr[]): Instr[] => [
-    get(value),
-    { op: "ref.test", typeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: object },
-      then: [get(value), { op: "ref.cast", typeIdx }, ...then],
-      else: otherwise,
-    },
-  ];
-  const carried = (typeIdx: TypeHandle, fieldIdx: number, otherwise: Instr[]): Instr[] =>
-    where(typeIdx, [{ op: "struct.get", typeIdx, fieldIdx }, ...asOrdinaryObject(d.objectTypeIdx)], otherwise);
-  const none: Instr[] = [{ op: "ref.null", typeIdx: d.objectTypeIdx }];
-  const ofProxy = d.proxyTypeIdx === undefined ? none : carried(d.proxyTypeIdx, PROXY_FIELD.elements, none);
-  return [
-    get(OBJECT),
-    { op: "any.convert_extern" },
-    set(value),
-    ...where(d.objectTypeIdx, [], carried(d.closureRootTypeIdx, CLOSURE_BAG_FIELD_IDX, ofProxy)),
-  ];
-}
-
 /** Sets `holder`, and `node` to the holder's node of the class, null without one. */
 const findNode = (d: PrivateElementOperands, at: NodeLocals): Instr[] => [
-  ...holderOfObject(d, at),
+  ...holderOfObject(d, [get(OBJECT)], at.value),
   set(at.holder),
   ...unlessNull(
     [get(at.holder)],
@@ -150,7 +114,7 @@ const addNode = (d: PrivateElementOperands, at: NodeLocals): Instr[] => [
   ...listOfHolder(d, at),
   { op: "struct.new", typeIdx: d.nodeTypeIdx },
   { op: "local.tee", index: at.node },
-  { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: LIST_FIELD },
+  { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: d.listField },
 ];
 
 /** `(value, class) -> i32`: whether `value` is an object with a node of that class evaluation. */

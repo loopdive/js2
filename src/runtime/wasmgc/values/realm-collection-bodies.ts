@@ -1,21 +1,29 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7933) The storage of a keyed collection (§24.1-24.4), the bodies of `js.object.collection-*`. A collection is an
- * ordinary object with three private slots: its keys and its values, two vectors appended in insertion order, and the
- * count of its live entries. A removed entry stays in place with a tombstone as its key (the keys vector itself, which
- * is no program value), so an entry's index never changes and an iteration in progress passes over it; the vectors
- * only grow. Keys are compared by SameValue: the caller canonicalizes -0.
+ * ordinary object with private slots: its keys and its values, two vectors appended in insertion order, the count of its
+ * live entries and (#8482) of the removed ones before the first live, and the hash index of its entries
+ * (`collection-index-bodies.ts`). A removed entry stays in place with a tombstone as its key (the keys vector itself,
+ * which is no program value), so an entry's index never changes and an iteration in progress passes over it; the
+ * vectors only grow. Keys are compared by SameValue: the caller canonicalizes -0.
  */
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import {
+  findIndexed,
+  indexLastEntry,
+  indexLastEntryLocals,
+  type CollectionIndexOperands,
+  type IndexedCollection,
+} from "./collection-index-bodies.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 /** The private slots in field order, as offsets from the carrier's first. */
-export const COLLECTION_SLOT = Object.freeze({ keys: 0, values: 1, size: 2 } as const);
+export const COLLECTION_SLOT = Object.freeze({ keys: 0, values: 1, size: 2, first: 3, index: 4, filled: 5 } as const);
 const VECTOR_FIELD = { length: 0, data: 1 } as const;
 
-export interface CollectionOperands {
+export interface CollectionOperands extends CollectionIndexOperands {
   readonly collectionTypeIdx: number;
   /** (#8480) The index of the carrier's first private slot. */
   readonly firstSlot: number;
@@ -41,32 +49,38 @@ const collection = (d: CollectionOperands): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.collectionTypeIdx },
 ];
-/** The collection's vector in the slot `slot`. */
-const vector = (d: CollectionOperands, slot: number): Instr[] => [
+const vectorData = (d: CollectionOperands, slot: number): Instr[] => [
+  ...readSlot(d, slot),
+  { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.data },
+];
+const readSlot = (d: CollectionOperands, slot: number): Instr[] => [
   ...collection(d),
   { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
 ];
-const vectorData = (d: CollectionOperands, slot: number): Instr[] => [
-  ...vector(d, slot),
-  { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.data },
+const writeSlot = (d: CollectionOperands, slot: number, value: Instr[]): Instr[] => [
+  ...collection(d),
+  ...value,
+  { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
 ];
 /** The number of entries ever appended, live or removed. */
 const used = (d: CollectionOperands): Instr[] => [
-  ...vector(d, COLLECTION_SLOT.keys),
+  ...readSlot(d, COLLECTION_SLOT.keys),
   { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.length },
 ];
-const keyAt = (d: CollectionOperands, index: number): Instr[] => [
+const keyAt = (d: CollectionOperands, index: Instr[]): Instr[] => [
   ...vectorData(d, COLLECTION_SLOT.keys),
-  get(index),
+  ...index,
   { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
 ];
-/** Whether the key on the stack is a tombstone. */
-const isTombstone = (d: CollectionOperands): Instr[] => [
+/** Whether the entry at the index `index` pushes is live: its key is no tombstone. */
+const isLive = (d: CollectionOperands, index: Instr[]): Instr[] => [
+  ...keyAt(d, index),
   { op: "any.convert_extern" },
   { op: "ref.test", typeIdx: d.vectorTypeIdx },
+  { op: "i32.eqz" },
 ];
 const tombstone = (d: CollectionOperands): Instr[] => [
-  ...vector(d, COLLECTION_SLOT.keys),
+  ...readSlot(d, COLLECTION_SLOT.keys),
   { op: "extern.convert_any" },
 ];
 /** Store `value` at the i32 local `index` of the vector in the slot `slot`. */
@@ -77,14 +91,20 @@ const store = (d: CollectionOperands, slot: number, index: number, value: Instr[
   { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
 ];
 /** Add `delta` to the count of live entries. */
-const resize = (d: CollectionOperands, delta: number): Instr[] => [
-  ...collection(d),
-  ...collection(d),
-  { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
-  i32(delta),
-  { op: "i32.add" },
-  { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
-];
+const resize = (d: CollectionOperands, delta: number): Instr[] =>
+  writeSlot(d, COLLECTION_SLOT.size, [...readSlot(d, COLLECTION_SLOT.size), i32(delta), { op: "i32.add" }]);
+/** The collection as its index's bodies see it. */
+const indexed = (d: CollectionOperands): IndexedCollection => ({
+  table: readSlot(d, COLLECTION_SLOT.index),
+  filled: readSlot(d, COLLECTION_SLOT.filled),
+  first: readSlot(d, COLLECTION_SLOT.first),
+  size: readSlot(d, COLLECTION_SLOT.size),
+  used: used(d),
+  setTable: (value) => writeSlot(d, COLLECTION_SLOT.index, value),
+  setFilled: (value) => writeSlot(d, COLLECTION_SLOT.filled, value),
+  keyAt: (index) => keyAt(d, index),
+  isLive: (index) => isLive(d, index),
+});
 /** Turn the entry at the i32 local `index` into a tombstone that holds no value. */
 const bury = (d: CollectionOperands, index: number): Instr[] => [
   ...store(d, COLLECTION_SLOT.keys, index, tombstone(d)),
@@ -137,6 +157,9 @@ export function createRealmCollection(d: CollectionOperands, prototype: readonly
     ...newVector(d),
     ...newVector(d),
     i32(0),
+    i32(0),
+    { op: "ref.null", typeIdx: d.indexTypeIdx },
+    i32(0),
     { op: "struct.new", typeIdx: d.collectionTypeIdx },
     { op: "extern.convert_any" },
   ];
@@ -164,25 +187,31 @@ export function buildCollectionCreate(
 
 /** `(collection, key) -> index`: the live entry whose key is SameValue to `key`, or -1. */
 export function buildCollectionFind(d: CollectionOperands): SourceObjectDefinition {
-  const INDEX = 2;
+  const [KEY, INDEX, TABLE, HASH, AT] = [1, 2, 3, 4, 5] as const;
+  // A tombstone equals no key.
+  const equals: Instr[] = [...keyAt(d, [get(INDEX)]), get(KEY), { op: "call", funcIdx: d.sameValue }];
+  const found = answerIndex(INDEX);
   return {
-    locals: [I32_LOCAL("index")],
+    locals: [
+      I32_LOCAL("index"),
+      { name: "table", type: { kind: "ref_null", typeIdx: d.indexTypeIdx } },
+      I32_LOCAL("hash"),
+      I32_LOCAL("at"),
+    ],
     body: [
-      ...scan(d, INDEX, [
-        ...keyAt(d, INDEX),
-        ...isTombstone(d),
-        { op: "i32.eqz" },
-        {
-          op: "if",
-          blockType: EMPTY,
-          then: [
-            ...keyAt(d, INDEX),
-            get(1),
-            { op: "call", funcIdx: d.sameValue },
-            { op: "if", blockType: EMPTY, then: answerIndex(INDEX) },
-          ],
-        },
-      ]),
+      ...readSlot(d, COLLECTION_SLOT.index),
+      { op: "local.tee", index: TABLE },
+      { op: "ref.is_null" },
+      {
+        op: "if",
+        blockType: EMPTY,
+        then: [
+          ...readSlot(d, COLLECTION_SLOT.first),
+          set(INDEX),
+          ...scan(d, INDEX, [...equals, { op: "if", blockType: EMPTY, then: found }]),
+        ],
+        else: findIndexed(d, { table: TABLE, hash: HASH, at: AT, entry: INDEX }, [get(KEY)], equals, found),
+      },
       NONE,
     ],
   };
@@ -191,16 +220,16 @@ export function buildCollectionFind(d: CollectionOperands): SourceObjectDefiniti
 /** `(collection, from) -> index`: the first live entry at or after `from`, or -1. */
 export function buildCollectionNext(d: CollectionOperands): SourceObjectDefinition {
   const INDEX = 2;
+  const first = readSlot(d, COLLECTION_SLOT.first);
   return {
     locals: [I32_LOCAL("index")],
     body: [
       ...toIndex(1, INDEX),
-      ...scan(d, INDEX, [
-        ...keyAt(d, INDEX),
-        ...isTombstone(d),
-        { op: "i32.eqz" },
-        { op: "if", blockType: EMPTY, then: answerIndex(INDEX) },
-      ]),
+      get(INDEX),
+      ...first,
+      { op: "i32.lt_s" },
+      { op: "if", blockType: EMPTY, then: [...first, set(INDEX)] },
+      ...scan(d, INDEX, [...isLive(d, [get(INDEX)]), { op: "if", blockType: EMPTY, then: answerIndex(INDEX) }]),
       NONE,
     ],
   };
@@ -229,32 +258,48 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
 export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinition {
   const INDEX = 4;
   const append = (slot: number, value: number): Instr[] => [
-    ...vector(d, slot),
+    ...readSlot(d, slot),
     { op: "extern.convert_any" },
     get(value),
     { op: "call", funcIdx: d.push },
   ];
   return {
-    locals: [I32_LOCAL("index")],
+    locals: [I32_LOCAL("index"), ...indexLastEntryLocals(d)],
     body: [
       ...toIndex(1, INDEX),
       get(INDEX),
       i32(0),
-      { op: "i32.lt_s" },
+      { op: "i32.ge_s" },
       {
         op: "if",
         blockType: EMPTY,
-        then: [...append(COLLECTION_SLOT.keys, 2), ...append(COLLECTION_SLOT.values, 3), ...resize(d, 1)],
-        else: store(d, COLLECTION_SLOT.values, INDEX, [get(3)]),
+        then: [...store(d, COLLECTION_SLOT.values, INDEX, [get(3)]), { op: "return" }],
       },
+      ...append(COLLECTION_SLOT.keys, 2),
+      ...append(COLLECTION_SLOT.values, 3),
+      ...resize(d, 1),
+      ...indexLastEntry(d, indexed(d), INDEX + 1),
     ],
   };
 }
 
-/** `(collection, index)`: remove the live entry `index`. */
+/** `(collection, index)`: remove the live entry `index`; where it was the first, the next live one is. */
 export function buildCollectionRemove(d: CollectionOperands): SourceObjectDefinition {
   const INDEX = 2;
-  return { locals: [I32_LOCAL("index")], body: [...toIndex(1, INDEX), ...bury(d, INDEX), ...resize(d, -1)] };
+  return {
+    locals: [I32_LOCAL("index")],
+    body: [
+      ...toIndex(1, INDEX),
+      ...bury(d, INDEX),
+      ...resize(d, -1),
+      get(INDEX),
+      ...readSlot(d, COLLECTION_SLOT.first),
+      { op: "i32.ne" },
+      { op: "if", blockType: EMPTY, then: [{ op: "return" }] },
+      ...scan(d, INDEX, [...isLive(d, [get(INDEX)]), { op: "br_if", depth: 1 }]),
+      ...writeSlot(d, COLLECTION_SLOT.first, [get(INDEX)]),
+    ],
+  };
 }
 
 /** `(collection)`: remove every entry. */
@@ -263,10 +308,13 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
   return {
     locals: [I32_LOCAL("index")],
     body: [
+      ...readSlot(d, COLLECTION_SLOT.first),
+      set(INDEX),
       ...scan(d, INDEX, bury(d, INDEX)),
-      ...collection(d),
-      i32(0),
-      { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
+      ...writeSlot(d, COLLECTION_SLOT.first, [get(INDEX)]),
+      ...writeSlot(d, COLLECTION_SLOT.size, [i32(0)]),
+      ...writeSlot(d, COLLECTION_SLOT.index, [{ op: "ref.null", typeIdx: d.indexTypeIdx }]),
+      ...writeSlot(d, COLLECTION_SLOT.filled, [i32(0)]),
     ],
   };
 }

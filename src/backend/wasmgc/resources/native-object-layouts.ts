@@ -24,6 +24,8 @@ export interface NativeObjectLayoutRequirements {
   readonly extensible?: true;
   /** (#8385) The program has private elements: each object holds a list of them. */
   readonly privateElements?: true;
+  /** (#8482) The program has keyed collections: each object holds the hash of its identity. */
+  readonly identityHash?: true;
 }
 export interface NativeObjectLayoutDeclarationPlan extends NativeResourceRecipe {
   readonly key: string;
@@ -35,6 +37,8 @@ export interface NativeObjectLayoutReservations {
   readonly object: TypeReservation;
   /** (#8385) Where the program has private elements: the type of an object's list of them. */
   readonly privateElements?: TypeReservation;
+  /** (#8482) Where the program has keyed collections. */
+  readonly identityHash?: true;
 }
 /** The types an ordinary object's fields refer to, which a declaration of a subtype repeats. */
 export const openObjectTypes = (pack: NativeObjectLayoutReservations): TypeReservation[] => [
@@ -47,7 +51,11 @@ export const openObjectTypeKeys = (pack: NativeObjectLayoutReservations): OpenOb
   object: pack.object.key,
   propMap: pack.propMap.key,
   ...(pack.privateElements && { privateElements: pack.privateElements.key }),
+  ...(pack.identityHash && { identityHash: true }),
 });
+/** Whether the program's ordinary object has an optional field, which a proxy then needs an object of its own for. */
+export const hasOptionalFields = (pack: NativeObjectLayoutReservations): boolean =>
+  pack.privateElements !== undefined || pack.identityHash === true;
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly requirements: NativeObjectLayoutRequirements;
@@ -86,6 +94,7 @@ export function declareNativeObjectLayouts(
     propMap: key + ":map",
     object: key + ":object",
     ...(privateElements && { privateElements }),
+    ...(requirements.identityHash && { identityHash: true as const }),
   };
   const declarations = [
     {
@@ -138,12 +147,13 @@ export function reserveNativeObjectLayouts(
   same(declareNativeObjectLayouts(requirements), plan, "substituted declaration plan");
   const retainedPlan = freezeNativeResourceRecipe(plan);
   const records = executeNativeResourceRecipe(tx, retainedPlan);
-  const { privateElements } = retainedPlan.types;
+  const { privateElements, identityHash } = retainedPlan.types;
   const pack = Object.freeze({
     propEntry: requireNativeDeclaredReservation(records, retainedPlan.types.propEntry, "type"),
     propMap: requireNativeDeclaredReservation(records, retainedPlan.types.propMap, "type"),
     object: requireNativeDeclaredReservation(records, retainedPlan.types.object, "type"),
     ...(privateElements && { privateElements: requireNativeDeclaredReservation(records, privateElements, "type") }),
+    ...(identityHash && { identityHash }),
   });
   owners.set(pack, {
     tx,

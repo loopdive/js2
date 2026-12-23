@@ -10,7 +10,7 @@ import {
   createProxyCarrierType,
 } from "../../../runtime/wasmgc/values/proxy-realm-bodies.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
 const EXT = { kind: "externref" } as const;
@@ -23,8 +23,8 @@ export const usesProxies = (features: readonly string[]): boolean =>
 export const reserveNativeRealmProxies = (
   tx: PhysicalModuleReservations,
   key: string,
-  { privateElements }: NativeObjectLayoutReservations,
-): TypeReservation => tx.reserveType(key, createProxyCarrierType(privateElements !== undefined));
+  layouts: NativeObjectLayoutReservations,
+): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
 
 /** What the proxy rows read of the source objects' dependencies. */
 export interface ProxyDependencies {
@@ -50,7 +50,7 @@ export const PROXY_ROWS = {
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
       buildProxyCreateDefinition(
         carrier(d, tx),
-        d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+        hasOptionalFields(d.layouts) ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
       ),
   },
   "js.object.proxy-target": {

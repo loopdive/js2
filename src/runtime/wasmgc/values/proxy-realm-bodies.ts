@@ -10,18 +10,16 @@ import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
-/** `elements`, in a program with private elements alone: the ordinary object that holds the proxy's own (#8385). */
-export const PROXY_FIELD = { target: 0, handler: 1, elements: 2 } as const;
+/** `holder`, only where ordinary objects have optional fields: the object that has the proxy's (`object-holder-bodies.ts`). */
+export const PROXY_FIELD = { target: 0, handler: 1, holder: 2 } as const;
 
-export const createProxyCarrierType = (holdsPrivateElements: boolean): StructTypeDef => ({
+export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
     { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
-    ...(holdsPrivateElements
-      ? [{ name: "[[PrivateElements]]", type: { kind: "externref" as const }, mutable: false }]
-      : []),
+    ...(hasHolder ? [{ name: "holder", type: { kind: "externref" as const }, mutable: false }] : []),
   ],
 });
 
@@ -38,15 +36,15 @@ export const buildIsProxyDefinition = (proxyTypeIdx: number): Definition => ({
 });
 
 /**
- * `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1, whose
- * private elements, where the carrier holds them, are those of the new object `elements` pushes.
+ * `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1, with
+ * the holder `holder` pushes, where the carrier has one.
  */
-export const buildProxyCreateDefinition = (proxyTypeIdx: number, elements: readonly Instr[]): Definition => ({
+export const buildProxyCreateDefinition = (proxyTypeIdx: number, holder: readonly Instr[]): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
-    ...elements,
+    ...holder,
     { op: "struct.new", typeIdx: proxyTypeIdx },
     { op: "extern.convert_any" },
   ],
