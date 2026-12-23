@@ -184,9 +184,9 @@ export function sourceDynamicProvenance(
     if (!ts.isVariableDeclaration(declaration)) return true;
     if (declaration === ownStores) return false;
     // A module-init global's storage is a global, whose home the classifier names: only a `var` or (#7831) an
-    // object-valued `let`/`const` of the program's startup source, or (#8769) a string one, can have the dynamic home
-    // (any other lexical or ambient global is typed by its declaration, and the resolver refuses a dynamic store into
-    // it). (#7372) So is a `var` nested in top-level code. Any other variable is a local.
+    // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
+    // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
+    // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
       return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
     return question === "may-carry" && bindingHome(declaration) === "dynamic";
