@@ -18,7 +18,7 @@ export function peelAssignmentChain(
   const targets: ts.Expression[] = [];
   let current = expr;
   for (;;) {
-    targets.push(current.left);
+    targets.push(stripParens(current.left));
     const right = stripParens(current.right);
     if (ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       current = right;
