@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+export { reserveExceptionReader } from "./native-exception-kind.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
@@ -7,6 +8,7 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
+  SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
   DATE_PROTOTYPE_ID,
@@ -588,6 +590,7 @@ function reserveKernelResources(
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
         typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
         uint8ArrayText: heldRows.some(({ id }) => UINT8_ARRAY_FUNCTION_IDS.includes(id)),
+        sharedBuffers: heldRows.some(({ id }) => id === SHARED_ARRAY_BUFFER_PROTOTYPE_ID),
       })
     : undefined;
   const regexpUses = {
@@ -1090,6 +1093,7 @@ const cursorFeatures = new Set<NativeSourceObjectFeature>([
 
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
+  readonly inspection?: readonly { readonly name: string; readonly index: number }[];
   readonly numericCarriers?: NativeNumberSlots;
   readonly receiverLayout?: NativeReceiverSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */

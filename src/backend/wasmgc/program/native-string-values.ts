@@ -29,6 +29,7 @@ import {
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -818,13 +819,10 @@ export function emitPreparedNativeStringLiteral(
 }
 
 /** (#7354 Str) `string.len` reads the carrier field the selected `js.string.len` provider names. */
-function emitPreparedNativeStringLength(
-  tx: PhysicalModuleReservations,
-  pack: NativeStringValueReservations,
-): readonly Instr[] {
+function emitPreparedNativeStringLength(pack: NativeStringValueReservations): readonly LoweredInstr[] {
   const field = preparedStringLenProvider(ownerFor(pack).input.demands.projection.prepared);
   if (field?.arm !== "native") fail("string.len has no selected carrier field");
-  return tx.stored([{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }]);
+  return [{ op: "record.get", type: pack.strings.layout.anyStrTypeIdx, field: field.fieldIndex }];
 }
 
 /**
@@ -847,7 +845,7 @@ export function preparedNativeStringResolver(
   ) => readonly Instr[];
   readonly emitStringConcat?: () => readonly Instr[];
   readonly emitStringEquals: () => readonly Instr[];
-  readonly emitStringLen: () => readonly Instr[];
+  readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;
   return {
@@ -855,6 +853,6 @@ export function preparedNativeStringResolver(
       emitPreparedNativeStringLiteral(tx, pack, ownerUnitId, value, alloc, storage, materializer),
     ...(output ? { emitStringConcat: () => [{ op: "call", funcIdx: output.concat.handle }] } : {}),
     emitStringEquals: () => [{ op: "call", funcIdx: equality!.equals.handle }],
-    emitStringLen: () => emitPreparedNativeStringLength(tx, pack),
+    emitStringLen: () => emitPreparedNativeStringLength(pack),
   };
 }

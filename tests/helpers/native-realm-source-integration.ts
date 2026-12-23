@@ -31,7 +31,7 @@ import {
   requireCompletedNativeSourceClosures,
 } from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { IrFunctionBuilder } from "../../src/ir/builder.js";
 import { irIntrinsicFuncRef } from "../../src/ir/core/callable-bindings.js";
@@ -48,7 +48,7 @@ export const REALM_CALL_SOURCE = `export function run(): number {
 export const REALM_NO_SOURCE = `export function run(): number { return Number({}); }`;
 export const REALM_THROW_SOURCE = `export function run(message: string): number {
   const object = { get value(): number { throw message; } };
-  return object.value;
+  return Number(object.value);
 }`;
 /** Constructed typed-IR backend control. This does not attest frontend admission of Object.create. */
 /** A program of `operations` alone: `js.object.create-null`, or a number, the selector of a `js.object.intrinsic`. */
@@ -331,7 +331,7 @@ export function realmRuntime(f: RealmFixture, getter: "number" | "throw" | undef
         : shape.captures[0]?.kind !== "string")
     )
       throw Error("control lacks its actual canonical source capture");
-    const emitter = new WasmGcEmitter(resolver),
+    const emitter = new NeutralEmitter(resolver),
       body: Instr[] = [];
     emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, body);
     emitter.emitClosureArityOperand(0, body);
