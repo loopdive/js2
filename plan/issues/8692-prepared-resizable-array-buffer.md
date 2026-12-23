@@ -41,8 +41,9 @@ of that array, and the buffer's otherwise unused element slot says that it is re
 holds a negative byte length.
 
 **Cost for other programs.** A view asks for its live window only in a program that can make a resizable buffer: one
-whose syntax names the option `maxByteLength` of an object (`ProgramObjects.resizableBuffers`). Every other program keeps its reads of the slots.
-Without the spelling, an options object keeps today's named abort.
+that has a string containing `maxByteLength`, or uses the name for anything but the read of a member
+(`ProgramObjects.resizableBuffers`). Every other program keeps its reads of the slots.
+Without that, an options object keeps today's named abort.
 
 **Structure**
 
@@ -95,7 +96,7 @@ An earlier head with #8511 (47f61bc8bf) ran 70 of such passing files, and all pa
 - The byte array has the maximum length from the start, so a large `maxByteLength` costs its memory at once.
 - #8741: a length just below 2^30 traps in the engine.
 - An options object whose key `maxByteLength` is put together at run time stops at the named abort.
-- `Object.freeze` and `seal` of a TypedArray stop at a named abort, as before.
+- `Object.freeze`, `seal`, `isFrozen` and `isSealed` of a TypedArray stop at a named abort, as before.
 - A computed call of a method the realm does not hold (`buffer["res" + "ize"](1)`) is refused by name.
 
 ## After the review
