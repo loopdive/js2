@@ -157,11 +157,20 @@ export function numericLiteralValue(e: ts.Expression): number | undefined {
   return ts.isNumericLiteral(inner.operand) ? -Number(inner.operand.text.replace(/_/g, "")) : undefined;
 }
 
-/** The operands of a `+` or `-`, which i32 arithmetic computes modulo 2^32. */
-export function i32SumOperands(e: ts.Expression): readonly [ts.Expression, ts.Expression] | undefined {
-  if (!ts.isBinaryExpression(e)) return undefined;
-  const k = e.operatorToken.kind;
-  return k === ts.SyntaxKind.PlusToken || k === ts.SyntaxKind.MinusToken ? [e.left, e.right] : undefined;
+/** An operand of a sum or a difference that is neither itself. */
+export interface I32SumTerm {
+  readonly value: ts.Expression;
+  readonly subtracted: boolean;
+}
+
+/** The terms of `+` and `-` in evaluation order, any other expression being the one term. i32 arithmetic adds them up modulo 2^32. */
+export function i32SumTerms(e: ts.Expression, subtracted = false): readonly I32SumTerm[] {
+  const value = peelExpr(e);
+  const operator = ts.isBinaryExpression(value) ? value.operatorToken.kind : undefined;
+  const isDifference = operator === ts.SyntaxKind.MinusToken;
+  if (!isDifference && operator !== ts.SyntaxKind.PlusToken) return [{ value, subtracted }];
+  const { left, right } = value as ts.BinaryExpression;
+  return [...i32SumTerms(left, subtracted), ...i32SumTerms(right, subtracted !== isDifference)];
 }
 
 export function isBitwiseToken(k: ts.SyntaxKind): boolean {
@@ -194,8 +203,7 @@ function isComparisonToken(k: ts.SyntaxKind): boolean {
  * i32-exact under an enclosing ToInt32, which is the separate **Q-WRAP**
  * question answered by `isWrapI32Lowerable`.
  */
-export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, depth = 0): boolean {
-  if (depth > 64) return false;
+export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
   const inner = peelExpr(e);
   if (i32LiteralValue(inner) !== null) return true;
   if (ts.isIdentifier(inner)) return promoted(inner);
@@ -225,11 +233,8 @@ export function isCanonI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, d
  * `ToInt32(f64.mul(..))` genuinely disagree (legacy guards it with a
  * `|operand| < 2^21` proof; out of scope for #3741).
  */
-export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32, depth = 0): boolean {
-  if (depth > 64) return false;
-  const inner = peelExpr(e);
-  if (isCanonI32Lowerable(inner, promoted, depth)) return true;
-  return i32SumOperands(inner)?.every((operand) => isWrapI32Lowerable(operand, promoted, depth + 1)) === true;
+export function isWrapI32Lowerable(e: ts.Expression, promoted: IsPromotedI32): boolean {
+  return i32SumTerms(e).every(({ value }) => isCanonI32Lowerable(value, promoted));
 }
 
 // ---------------------------------------------------------------------------

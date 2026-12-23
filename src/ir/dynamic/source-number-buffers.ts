@@ -15,6 +15,7 @@ import {
   hasDynamicScope,
   isNonReferenceName,
   isPlainAssignmentTarget,
+  isDeleteOperand,
   isStoreTarget,
   outermostParenthesized,
   skipOuterExpressions,
@@ -75,11 +76,11 @@ export interface NumberBufferProgram {
   readonly prototypesArePristine: () => boolean;
 }
 
-/** The typed arrays laid out as they are, and what gives a literal's elements the bits they hold. */
-const TYPED_ARRAYS: ReadonlyMap<
-  string,
-  readonly [NumberBufferElement, (values: readonly number[]) => Iterable<number>]
-> = new Map([
+/** An element type, and what gives a literal's elements the bits they hold. */
+type Elements = readonly [NumberBufferElement, (values: readonly number[]) => Iterable<number>];
+const TABLE: Elements = ["float64", (values) => values];
+/** The typed arrays laid out as they are. */
+const TYPED_ARRAYS: ReadonlyMap<string, Elements> = new Map<string, Elements>([
   ["Int8Array", ["int8", (values) => Int8Array.from(values)]],
   ["Uint8Array", ["uint8", (values) => Uint8Array.from(values)]],
   ["Int16Array", ["int16", (values) => Int16Array.from(values)]],
@@ -87,7 +88,7 @@ const TYPED_ARRAYS: ReadonlyMap<
   ["Int32Array", ["int32", (values) => Int32Array.from(values)]],
   ["Uint32Array", ["uint32", (values) => Int32Array.from(values)]],
   ["Float32Array", ["float32", (values) => Float32Array.from(values)]],
-  ["Float64Array", ["float64", (values) => values]],
+  ["Float64Array", TABLE],
 ]);
 
 /** The program's memory has the buffers from the start, used or not. */
@@ -99,8 +100,8 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   const { sourceFiles, oracle, solved, isPristineGlobal, isNumber, isReadAsNumber, prototypesArePristine } = program;
   const described = new Map<ts.VariableDeclaration, IrNumberBuffer | undefined>();
 
-  /** What the declaration allocates, whatever is done with it. */
-  const allocationOf = (array: ts.Expression): ts.VariableDeclaration | undefined => {
+  /** The declaration `array` names, if it allocates a buffer, whatever is done with it. */
+  const declarationOf = (array: ts.Expression): ts.VariableDeclaration | undefined => {
     const name = skipOuterExpressions(array);
     const declaration = ts.isIdentifier(name) ? oracle.variableDeclarationOf(name) : undefined;
     if (!declaration) return undefined;
@@ -110,38 +111,37 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   const describe = (declaration: ts.VariableDeclaration): IrNumberBuffer | undefined => {
     const { name, initializer } = declaration;
     if (!initializer || !ts.isIdentifier(name) || !isModuleConstant(declaration)) return undefined;
-    const file = declaration.getSourceFile();
-    const identity = { id: `${file.fileName}:${declaration.pos}`, name: name.text };
-    const value = skipOuterExpressions(initializer);
-    const literal = literalOf(declaration);
-    const table = literal && tableOf(literal);
-    if (literal === value) return table && { ...identity, element: "float64", length: table.length, contents: table };
-    const allocator = constructorOf(declaration);
-    const typedArray = allocator && isPristineGlobal(allocator) ? TYPED_ARRAYS.get(allocator.text) : undefined;
-    const args = (value as ts.NewExpression).arguments;
-    if (!typedArray || args?.length !== 1) return undefined;
-    const [element, held] = typedArray;
-    if (literal) return table && { ...identity, element, length: table.length, contents: [...held(table)] };
-    const length = staticIntegerRange({ oracle }, args[0]!);
+    const allocation = allocationIn(initializer);
+    if (!allocation) return undefined;
+    const { allocator, source } = allocation;
+    const elements = allocator ? isPristineGlobal(allocator) && TYPED_ARRAYS.get(allocator.text) : TABLE;
+    if (!elements) return undefined;
+    const [element, held] = elements;
+    const identity = { id: `${declaration.getSourceFile().fileName}:${declaration.pos}`, name: name.text, element };
+    if (ts.isArrayLiteralExpression(source)) {
+      const table = tableOf(source);
+      return table && { ...identity, length: table.length, contents: [...held(table)] };
+    }
+    const length = staticIntegerRange({ oracle }, source);
     if (!length || length.min !== length.max || length.min < 1 || length.max > MAX_LENGTH) return undefined;
-    return { ...identity, element, length: length.min };
+    return { ...identity, length: length.min };
   };
 
   const isUsedOtherwise = solved((declaration: ts.VariableDeclaration): boolean => {
+    const { allocator, source } = allocationIn(declaration.initializer!)!;
     // The elements of a table are inherited where it has none; a typed array takes them out of a literal by its iterator.
-    if (literalOf(declaration) && !prototypesArePristine()) return true;
+    if (ts.isArrayLiteralExpression(source) && !prototypesArePristine()) return true;
     const { text } = declaration.name as ts.Identifier;
     return referencesTo(text, declaration.getSourceFile()).some((name) => {
       const named = ts.isExportSpecifier(name.parent) ? undefined : oracle.valueDeclarationOf(name);
-      return named === declaration ? !isProvenUse(name, declaration) : named === undefined;
+      return named === declaration ? !isProvenUse(name, allocator) : named === undefined;
     });
   });
-  const isProvenUse = (name: ts.Identifier, declaration: ts.VariableDeclaration): boolean => {
+  const isProvenUse = (name: ts.Identifier, allocator: ts.Identifier | undefined): boolean => {
     const access = name.parent;
     const fn = enclosingFunction(name);
     if (fn && !ts.isClassStaticBlockDeclaration(fn) && suspends(fn)) return false;
-    if (ts.isOptionalChain(access) || (ts.isExpression(access) && isDeleted(access))) return false;
-    const allocator = constructorOf(declaration);
+    if (ts.isOptionalChain(access) || (ts.isExpression(access) && isDeleteOperand(access))) return false;
     if (ts.isPropertyAccessExpression(access))
       return access.name.text === "length" && !isStoreTarget(access) && keepsLength(allocator);
     if (!ts.isElementAccessExpression(access) || access.expression !== name || !isNumber(access.argumentExpression))
@@ -166,11 +166,11 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   };
 
   const bufferOf = (array: ts.Expression): IrNumberBuffer | undefined => {
-    const declaration = allocationOf(array);
+    const declaration = declarationOf(array);
     return declaration && !isUsedOtherwise(declaration) ? described.get(declaration) : undefined;
   };
   const hasElement = ({ expression, argumentExpression }: ts.ElementAccessExpression): boolean => {
-    const declaration = allocationOf(expression);
+    const declaration = declarationOf(expression);
     const range = declaration && staticIntegerRange({ oracle }, argumentExpression);
     return range !== undefined && range.min >= 0 && range.max < described.get(declaration!)!.length;
   };
@@ -180,7 +180,7 @@ export function sourceNumberBuffers(program: NumberBufferProgram): SourceNumberB
   );
   return {
     bufferOf,
-    mayBeBuffer: (array) => allocationOf(array) !== undefined,
+    mayBeBuffer: (array) => declarationOf(array) !== undefined,
     hasElement,
     answersUndefined,
     accessOf: (member) => {
@@ -215,20 +215,20 @@ function isComparedWithElement(read: ts.ElementAccessExpression, bufferOf: Sourc
   );
 }
 
-const isDeleted = (member: ts.Expression): boolean => ts.isDeleteExpression(outermostParenthesized(member).parent);
-
-/** The constructor of the typed array the declaration allocates; a table has none. */
-function constructorOf({ initializer }: ts.VariableDeclaration): ts.Identifier | undefined {
-  const value = skipOuterExpressions(initializer!);
-  return ts.isNewExpression(value) && ts.isIdentifier(value.expression) ? value.expression : undefined;
+interface Allocation {
+  /** The constructor of a typed array; a table has none. */
+  readonly allocator?: ts.Identifier;
+  /** What the elements come from: the table itself, or the constructor's argument. */
+  readonly source: ts.Expression;
 }
 
-/** The literal the declaration takes the elements from, the array itself or the argument of the constructor. */
-function literalOf({ initializer }: ts.VariableDeclaration): ts.ArrayLiteralExpression | undefined {
-  const value = skipOuterExpressions(initializer!);
-  const source = ts.isNewExpression(value) && value.arguments?.length === 1 ? value.arguments[0]! : value;
-  const literal = skipOuterExpressions(source);
-  return ts.isArrayLiteralExpression(literal) ? literal : undefined;
+/** `[…]` or `new X(source)`. */
+function allocationIn(initializer: ts.Expression): Allocation | undefined {
+  const value = skipOuterExpressions(initializer);
+  if (ts.isArrayLiteralExpression(value)) return { source: value };
+  if (!ts.isNewExpression(value) || !ts.isIdentifier(value.expression) || value.arguments?.length !== 1)
+    return undefined;
+  return { allocator: value.expression, source: skipOuterExpressions(value.arguments[0]!) };
 }
 
 function referencesTo(name: string, file: ts.SourceFile): readonly ts.Identifier[] {

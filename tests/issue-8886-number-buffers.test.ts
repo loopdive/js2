@@ -150,6 +150,10 @@ const MISSING: Record<string, Program> = {
     `const X = new Float64Array([1, 2]);`,
     `const v = [3]; let i = 2; const e = X[i]; v.push(e); return (v[1] === undefined ? 5 : 6) + v[0];`,
   ],
+  "beside nested differences": [
+    `const X = new Uint32Array([5, 4294967295]);`,
+    `return ((X[0] - (X[1] - (X[0] - X[1])) + X[1]) | 0) + ((X[0] - (3 + X[2])) | 0);`,
+  ],
   "from a vector into a vector": [
     ``,
     `const a = [1, 2]; const v = [3]; let i = 2; const e = a[i]; v.push(e); return v[1] === undefined ? 5 : 6;`,
@@ -220,6 +224,15 @@ const PARAMETERS: Record<string, Program> = {
     `return h(g(0)) + h(g(1));`,
   ],
   "a rest parameter": [`function g(a, ...rest) { return a + rest.length * 10; }`, `return g(1) + g(2, 3, 4) * 100;`],
+  "two parameters that swap": [
+    `function gcd(a, b) { while (b) [a, b] = [b, a % b]; return a; }`,
+    `let x = 12, y = 18; [x, y] = [y, x]; return gcd(12, 18) * 100 + gcd(x, y + 1);`,
+  ],
+  "an index through another name": [
+    `function g(a) { const b = a; return b[0] === undefined ? 1 : 2; }`,
+    `return g(5);`,
+  ],
+  "a conversion method": [`function g(a) { return a.toString(2).length + a.constructor.name.length; }`, `return g(5);`],
   "an index behind a type test": [`function g(a) { return typeof a === "number" ? a : a[0]; }`, `return g(1) + g(2);`],
   "a bigint": [`function g(a) { return typeof a === "bigint" ? 3 : 4; }`, `return g(5n) + g(5);`],
 };

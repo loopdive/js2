@@ -516,6 +516,11 @@ export function isStoreTarget(target: ts.Expression): boolean {
   return storingRootOf(target) !== undefined;
 }
 
+/** `delete expr`. */
+export function isDeleteOperand(expr: ts.Expression): boolean {
+  return ts.isDeleteExpression(outermostParenthesized(expr).parent);
+}
+
 /** True when `target` is stored into and its old value is not read: not a compound or logical assignment, nor `++`. */
 export function isStoreOnlyTarget(target: ts.Expression): boolean {
   const root = storingRootOf(target);

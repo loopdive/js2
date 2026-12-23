@@ -23,7 +23,12 @@
  * Fail-closed: a use this module does not model keeps the realm array.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isStoreTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  isDeleteOperand,
+  isStoreTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
@@ -33,7 +38,7 @@ import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
-import { isUpdate, numberConsumers } from "./number-consumers.js";
+import { isUpdate, mayBeMissingElement, numberConsumers } from "./number-consumers.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
 import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
 import {
@@ -110,13 +115,11 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
-  const { namesElement, findsElement, hasElement, mayBeMissing } = vectorElements({
-    oracle,
-    groupOf,
-    bodyOf,
-    solved,
-    bufferHasElement: (element) => buffers.hasElement(element),
-  });
+  const mayBeMissing = (value: ts.Expression): boolean =>
+    mayBeMissingElement(value, oracle, (read) =>
+      groupOf(read.expression) === undefined ? buffers.hasElement(read) : findsElement(read),
+    );
+  const { namesElement, findsElement, hasElement } = vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing });
 
   /** A function's own variable that no read sees before its initializer is stored. */
   const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
@@ -174,7 +177,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;
     if (ts.isElementAccessExpression(member) && member.expression === use) return isProvenElement(member);
     if (!ts.isPropertyAccessExpression(member) || member.expression !== use) return initializesName(use);
-    if (member.name.text === "length") return !isStoreTarget(member) && !ts.isDeleteExpression(member.parent);
+    if (member.name.text === "length") return !isStoreTarget(member) && !isDeleteOperand(member);
     const call = member.parent;
     return (
       member.name.text === "push" &&

@@ -5,7 +5,12 @@
  * `=== undefined`, `typeof` or a copy.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
-import { isPlainAssignmentTarget, isStoreTarget, outermostParenthesized } from "../../shared/binding-writes.js";
+import {
+  isPlainAssignmentTarget,
+  isStoreTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
@@ -92,6 +97,18 @@ export function numberConsumers(program: NumberConsumption): NumberConsumers {
   };
 
   return { isConsumedAsNumber, isLocalConsumedAsNumber: (local) => !hasOtherUser(local) };
+}
+
+/** The number may stand for a missing element: a read that may find none, or a local that got its value from one. */
+export function mayBeMissingElement(
+  value: ts.Expression,
+  oracle: TypeOracle,
+  findsElement: (read: ts.ElementAccessExpression) => boolean,
+): boolean {
+  const node = skipOuterExpressions(value);
+  const given = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node)?.initializer : undefined;
+  const read = given ? skipOuterExpressions(given) : node;
+  return ts.isElementAccessExpression(read) && !findsElement(read);
 }
 
 /** `v++`, `--v`. */

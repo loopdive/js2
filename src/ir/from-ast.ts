@@ -229,12 +229,12 @@ import {
   I32_COMPARE_BINOPS,
   i32IdentityBitwiseOperand,
   i32LiteralValue,
-  i32SumOperands,
+  type I32SumTerm,
+  i32SumTerms,
   isBitwiseToken,
   isCanonI32Lowerable,
   type IsPromotedI32,
   isDiscardedValue,
-  isWrapI32Lowerable,
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
@@ -3796,11 +3796,11 @@ function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
 
 /** The same for an operand of a sum, which i32 arithmetic computes from two int32 (or, #8886, uint32) values. */
 function isFusedI32Operand(e: ts.Expression, cx: LowerCtx): boolean {
-  if (isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32Pure(e, cx)) return true;
-  const inner = peelExpr(e);
-  return (
-    isPresentBufferInteger(inner, cx.resolver) ||
-    i32SumOperands(inner)?.every((operand) => isFusedI32Operand(operand, cx)) === true
+  if (isI32Pure(e, cx)) return true;
+  const promoted = promotedI32Probe(cx);
+  return i32SumTerms(e).every(
+    ({ value }) =>
+      isCanonI32Lowerable(value, promoted) || isI32Pure(value, cx) || isPresentBufferInteger(value, cx.resolver),
   );
 }
 
@@ -3895,14 +3895,10 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     // In wrap-only contexts a `>>>` result is consumed as its raw 32-bit
     // pattern, so it can use the same native emitter as signed bitwise ops.
     if (jsBitwiseBinop(k) !== null) return lowerBitwiseAsI32(inner, cx);
-    if (mode === "wrap" && i32SumOperands(inner)?.every((operand) => isFusedI32Operand(operand, cx))) {
-      // The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32,
-      // which equals `ToInt32(f64.add/sub(a, b))` because both operands are
-      // int32-range so the f64 result is exact (|a ± b| < 2^32 < 2^53).
-      const lhs = lowerAsI32(inner.left, cx, "wrap");
-      const rhs = lowerAsI32(inner.right, cx, "wrap");
-      return cx.builder.emitBinary(k === ts.SyntaxKind.PlusToken ? "i32.add" : "i32.sub", lhs, rhs, IR_I32);
-    }
+  }
+  if (mode === "wrap") {
+    const terms = i32SumTerms(inner);
+    if (terms.length > 1 && terms.every(({ value }) => isFusedI32Operand(value, cx))) return lowerI32Sum(terms, cx);
   }
 
   // (#3758) Anything this function cannot produce itself but whose VALUE is
@@ -3922,6 +3918,19 @@ function lowerAsI32(expr: ts.Expression, cx: LowerCtx, mode: "canon" | "wrap"): 
     `ir/from-ast: i32-promoted slot store needs an exact i32 but '${ts.SyntaxKind[inner.kind]}' lowered to ` +
       `${describeIrType(cx.builder.typeOf(v))} in ${cx.funcName} (#3741)`,
   );
+}
+
+/**
+ * The fused unit #3741 exists for. `i32.add` / `i32.sub` wrap mod 2^32, which equals ToInt32 of the f64 sum: every term
+ * is an integer below 2^32, so a sum of fewer than 2^21 of them is exact.
+ */
+function lowerI32Sum(terms: readonly I32SumTerm[], cx: LowerCtx): IrValueId {
+  return terms
+    .map(({ value, subtracted }) => ({ term: lowerAsI32(value, cx, "wrap"), subtracted }))
+    .reduce((sum, { term, subtracted }) => ({
+      term: cx.builder.emitBinary(subtracted ? "i32.sub" : "i32.add", sum.term, term, IR_I32),
+      subtracted: false,
+    })).term;
 }
 
 /**
@@ -15728,14 +15737,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const v = lowerExpr(other, cx, irVal({ kind: "externref" }));
   const t = cx.builder.typeOf(v);
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof. (#8269) On the Prepared lane any
-  // receiver that lowers to the carrier does; elsewhere only a name, so the ordinary pipeline compiles as before.
+  // read off the carrier does; elsewhere only a name's, so the ordinary pipeline compiles as before.
   if (
     ts.isElementAccessExpression(other) &&
-    !(
-      functionObjects.onPreparedDynamicLane(cx.resolver) &&
-      ts.isCallExpression(other.expression) &&
-      cx.builder.isLastDynamicMemberRead(v)
-    ) &&
+    !(functionObjects.onPreparedDynamicLane(cx.resolver) && cx.builder.isLastDynamicMemberRead(v)) &&
     argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&

@@ -28,7 +28,9 @@ import { everyYieldedValue, yieldsOperandOrSum } from "../analysis/carrier-expre
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { isBitwiseOperator, isNumericArithmeticOperator } from "../analysis/operand-admissibility.js";
 import { isAsyncFunction } from "../async/generator-selection.js";
+import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { callReadsBinding, preparedOtherWrites } from "../modules/module-binding-script-var.js";
+import { objectPrototypeConversion } from "../program/builtin-prototype-keys.js";
 import { functionBodyAlwaysTerminates } from "./function-body-shape.js";
 import { everyReturn } from "./function-returns.js";
 
@@ -88,13 +90,19 @@ function readsArguments(node: ts.Node): boolean {
   );
 }
 
-/** `name[k]`: from-ast reads no element of a number, though the code may only do so for a value that is none. */
-function isIndexed(name: string, node: ts.Node): boolean {
-  if (ts.isElementAccessExpression(node)) {
+/**
+ * An element or a conversion method is read off `name`. The realm answers it, and a program holds what that takes only
+ * for a receiver of no known type.
+ */
+function readsRealmMember(name: string, node: ts.Node): boolean {
+  if (
+    ts.isElementAccessExpression(node) ||
+    (ts.isPropertyAccessExpression(node) && objectPrototypeConversion(node.name.text) !== undefined)
+  ) {
     const receiver = skipOuterExpressions(node.expression);
     if (ts.isIdentifier(receiver) && receiver.text === name) return true;
   }
-  return forEachChild(node, (child) => isIndexed(name, child)) === true;
+  return forEachChild(node, (child) => readsRealmMember(name, child)) === true;
 }
 
 const UNSIGNED_SHIFTS: ReadonlySet<ts.SyntaxKind> = new Set([
@@ -139,6 +147,8 @@ export function numberParameters(
     return ts.isVariableDeclaration(declaration) && !variableMayBeOther(declaration);
   };
   const storesNumber = (store: IdentifierWrite): boolean => {
+    // The elements of a pattern are lowered as dynamic values.
+    if (isAssignedByPatternOrForOfHead(store.target)) return false;
     if (store.kind === "value") return isNumber(store.expr);
     return store.kind === "numeric" && isNumber(store.target);
   };
@@ -167,7 +177,8 @@ export function numberParameters(
   );
   const parameterMayBeOther = solved((parameter: ts.ParameterDeclaration): boolean => {
     const { parent: fn, name, type, initializer } = parameter;
-    if (!ts.isIdentifier(name) || type || initializer || isIndexed(name.text, (fn as NamedFunction).body)) return true;
+    if (!ts.isIdentifier(name) || type || initializer || readsRealmMember(name.text, (fn as NamedFunction).body))
+      return true;
     const index = fn.parameters.indexOf(parameter);
     const passes = calls.get(fn)?.map((call) => call.arguments);
     return (

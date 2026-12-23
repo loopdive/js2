@@ -21,8 +21,8 @@ export interface VectorGroups {
   /** The body of the function every use of the group is in. */
   readonly bodyOf: (group: VectorGroup) => ts.Node;
   readonly solved: FixpointQuestions;
-  /** (#8886) The access of an array that is no vector finds an element. */
-  readonly bufferHasElement: (element: ts.ElementAccessExpression) => boolean;
+  /** The number may stand for a missing element. */
+  readonly mayBeMissing: (value: ts.Expression) => boolean;
 }
 
 export interface VectorElements {
@@ -32,8 +32,6 @@ export interface VectorElements {
   readonly namesElement: (element: ts.ElementAccessExpression) => boolean;
   /** The read finds an element, and what was stored there is a number itself, not the `undefined` of a missing one. */
   readonly findsElement: (element: ts.ElementAccessExpression) => boolean;
-  /** The number may stand for a missing element: a read of one, or a local that got its value from one. */
-  readonly mayBeMissing: (value: ts.Expression) => boolean;
 }
 
 /**
@@ -42,8 +40,7 @@ export interface VectorElements {
  */
 const MAX_STORED_INDEX = 2 ** 20;
 
-export function vectorElements(vectors: VectorGroups): VectorElements {
-  const { oracle, groupOf, bodyOf, solved, bufferHasElement } = vectors;
+export function vectorElements({ oracle, groupOf, bodyOf, solved, mayBeMissing }: VectorGroups): VectorElements {
   /** An upper bound of an index that is an integer and not negative. */
   const greatestIndex = (element: ts.ElementAccessExpression): number => {
     const range = staticIntegerRange({ oracle }, element.argumentExpression);
@@ -82,44 +79,31 @@ export function vectorElements(vectors: VectorGroups): VectorElements {
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isBelowLength(element, 1);
 
-  const findsElement = (element: ts.ElementAccessExpression): boolean => {
-    const group = groupOf(element.expression);
-    return group === undefined ? bufferHasElement(element) : hasElement(element) && !opensGap(group);
-  };
-  const mayBeMissing = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
-    if (ts.isElementAccessExpression(node)) return !findsElement(node);
-    const given = ts.isIdentifier(node) ? oracle.variableDeclarationOf(node)?.initializer : undefined;
-    const read = given && skipOuterExpressions(given);
-    return read !== undefined && ts.isElementAccessExpression(read) && !findsElement(read);
-  };
   /** A store goes past the end, or something puts what may be a missing element of an array into the vector. */
   const opensGap = solved((group: VectorGroup): boolean => {
-    const opens = (node: ts.Node): boolean => {
-      if (ts.isElementAccessExpression(node) && isStoreTarget(node) && groupOf(node.expression) === group) {
-        const stored = storedInto(node);
-        if (!isBelowLength(node, 0) || (stored && mayBeMissing(stored))) return true;
-      }
-      if (ts.isArrayLiteralExpression(node) && groupOf(node) === group && node.elements.some(mayBeMissing)) return true;
-      const pushed = ts.isCallExpression(node) ? node.arguments[0] : undefined;
-      if (pushed && isMethodOf(group, node as ts.CallExpression) && mayBeMissing(pushed)) return true;
-      return forEachChild(node, opens) === true;
-    };
+    const isGroup = (array: ts.Expression): boolean => groupOf(array) === group;
+    const opens = (node: ts.Node): boolean =>
+      (ts.isElementAccessExpression(node) &&
+        isStoreTarget(node) &&
+        isGroup(node.expression) &&
+        !isBelowLength(node, 0)) ||
+      storedValues(node, isGroup).some(mayBeMissing) ||
+      forEachChild(node, opens) === true;
     return opens(bodyOf(group));
   });
-  const isMethodOf = (group: VectorGroup, { expression }: ts.CallExpression): boolean =>
-    ts.isPropertyAccessExpression(expression) && groupOf(expression.expression) === group;
 
   return {
     hasElement,
     namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_STORED_INDEX,
-    findsElement,
-    mayBeMissing,
+    findsElement: (element) => hasElement(element) && !opensGap(groupOf(element.expression)!),
   };
 }
 
-/** What a plain assignment puts into `target`. An update or a compound assignment stores a number it computed. */
-function storedInto(target: ts.Expression): ts.Expression | undefined {
-  const user = target.parent;
-  return ts.isBinaryExpression(user) && user.operatorToken.kind === ts.SyntaxKind.EqualsToken ? user.right : undefined;
+/** What `node`, a literal, a `push` or a plain assignment, puts into an array as it is; the others store a number they computed. */
+function storedValues(node: ts.Node, isArray: (array: ts.Expression) => boolean): readonly ts.Expression[] {
+  if (ts.isArrayLiteralExpression(node)) return isArray(node) ? node.elements : [];
+  if (ts.isCallExpression(node))
+    return ts.isPropertyAccessExpression(node.expression) && isArray(node.expression.expression) ? node.arguments : [];
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return [];
+  return ts.isElementAccessExpression(node.left) && isArray(node.left.expression) ? [node.right] : [];
 }
