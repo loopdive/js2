@@ -6,15 +6,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import {
-  STRING_ELEMENTS,
-  arrayLikeReceiver,
-  createDataElement,
-  elementAt,
-  lengthOfArrayLike,
-} from "./dynamic-array-like.js";
+import { STRING_ELEMENTS, arrayLikeReceiver, elementAt, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { splicing } from "./dynamic-array-splice.js";
 import { indexLoop } from "./dynamic-index-loop.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { relativePosition, withinLength } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand, rangeErrorAnswer, realmCall } from "./dynamic-realm-calls.js";
@@ -45,7 +40,7 @@ const defineEach = (
 ): IrInstr[] =>
   indexLoop(b, name, from, to, (index) => {
     const value = b.fresh();
-    return [...valueAt(index)(value), ...createDataElement(b, target, index, value)];
+    return [...valueAt(index)(value), createIndex(target, index, value)];
   });
 
 /** ArrayCreate(`length`) into `array`: a RangeError past 2^32 - 1. */
@@ -80,7 +75,7 @@ export const arrayToSpliced = copying(
           const [zero, firstItem, afterItems] = [b.fresh(), b.fresh(), b.fresh()];
           const item = (value: IrValueId, position: IrValueId): IrInstr[] => {
             const index = b.fresh();
-            return [sum(firstItem, position, index), ...createDataElement(b, array, index, value)];
+            return [sum(firstItem, position, index), createIndex(array, index, value)];
           };
           const behind =
             (index: IrValueId): Arm =>

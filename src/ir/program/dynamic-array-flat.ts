@@ -8,15 +8,14 @@ import {
   appendAt,
   arrayLikeElements,
   arrayLikeReceiver,
-  createDataElement,
   elementAt,
   emptyArray,
-  indexKey,
   lengthOfArrayLike,
   presentElement,
 } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
+import { createIndex } from "./dynamic-index-operations.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -95,7 +94,7 @@ function flattenInto(
     return [readSlot(level, at), booleanOf("f64.lt", zero, at, result)];
   };
   const visit = (index: IrValueId): IrInstr[] => {
-    const [from, key, after] = [b.fresh(), b.fresh(), b.fresh()];
+    const [from, after] = [b.fresh(), b.fresh()];
     const place = (element: IrValueId): IrInstr[] => {
       const [at, deeper, opens] = [b.fresh(), b.fresh(), b.fresh()];
       return [
@@ -115,8 +114,7 @@ function flattenInto(
       ...successor(b, index, after),
       writeSlot(resume, after),
       readSlot(source, from, CARRIER),
-      ...indexKey(b, index, key),
-      ...presentElement(b, from, key, place),
+      ...presentElement(b, from, index, place),
     ];
   };
   const enter = (element: IrValueId, from: IrValueId, after: IrValueId, at: IrValueId): IrInstr[] => {
@@ -126,7 +124,7 @@ function flattenInto(
       readSlot(end, limit),
       b.intrinsic(instr, "js.number.box", [limit], boxedLimit),
       ...arrayOfValues(b, [from, boxedAfter, boxedLimit], frame),
-      ...createDataElement(b, open, at, frame),
+      createIndex(open, at, frame),
       ...lengthOfArrayLike(b, instr, element, count).instrs,
       writeSlot(source, element),
       writeSlot(end, count),
@@ -189,10 +187,7 @@ const flatMapped: Iteration = (b, instr, v, length, result) => {
     const count = b.fresh();
     return [
       ...lengthOfArrayLike(b, instr, source, count).instrs,
-      ...indexLoop(b, "flatMap mapped index", v.zero, count, (index) => {
-        const key = b.fresh();
-        return [...indexKey(b, index, key), ...presentElement(b, source, key, append)];
-      }),
+      ...indexLoop(b, "flatMap mapped index", v.zero, count, (index) => presentElement(b, source, index, append)),
     ];
   };
   return [
@@ -201,11 +196,11 @@ const flatMapped: Iteration = (b, instr, v, length, result) => {
     arraySpeciesCreate(b, instr, v.object, isArray, v.zero, result),
     writeSlot(next, v.zero),
     ...indexLoop(b, "flatMap index", v.zero, length, (index) => {
-      const [key, has, value, mapped, spreads] = Array.from({ length: 5 }, b.fresh);
+      const [has, value, mapped, spreads] = Array.from({ length: 4 }, b.fresh);
       return [
-        ...v.present(index, key, has),
+        ...v.present(index, has),
         statementIf(has, [
-          ...v.call(index, key, value, mapped),
+          ...v.call(index, value, mapped),
           ...isArrayValue(b, instr, mapped, spreads),
           statementIf(spreads, appendElements(mapped), append(mapped)),
         ]),

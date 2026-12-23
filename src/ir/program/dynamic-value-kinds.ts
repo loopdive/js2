@@ -555,6 +555,7 @@ export function carrierKindOf(
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
   if (
     feature === "js.object.get" ||
+    feature === "js.object.get-index" ||
     feature === "js.object.scan-ascii-word" ||
     feature === "js.object.date-iso-string" ||
     feature === "js.object.try-array-index-read" ||

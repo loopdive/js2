@@ -2,8 +2,8 @@
 /**
  * The steps the Array.prototype algorithms (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`) share over any array-like `this`:
  * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
- * `dynamic-function-methods.ts`), the key of an index, the visit of a possibly absent element, and Set /
- * DeletePropertyOrThrow with `true`.
+ * `dynamic-function-methods.ts`), the visit of a possibly absent element and its copy, Set / DeletePropertyOrThrow with
+ * `true` of an element, which (#8552) its index names, never a text key, and the Set of `length`.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -25,9 +25,9 @@ import {
   typeErrorAnswer,
 } from "./dynamic-realm-calls.js";
 import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
 
@@ -272,53 +272,26 @@ export function wherePositive(
   ];
 }
 
-/** ToString(`index`) of an integral Number as a property key, into `key`. */
-export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
-  const text = b.fresh();
-  return [
-    { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
-    carried(text, key),
-  ];
-}
-
-/** (#8098) Get(`object`, ToString(`index`)) of an integral Number `index` into `value`. */
-export function getIndex(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
-  const key = b.fresh();
-  return [...indexKey(b, index, key), objectOperation(b, "get", [object, key, object], value)];
-}
-
 /**
- * HasProperty(`object`, `key`), then where it holds Get(`object`, `key`) and `present` of the value, else `absent`: an
- * Array.prototype algorithm's visit of a possibly absent element.
+ * HasProperty(`object`, `index`), then where it holds Get(`object`, `index`) and `present` of the value, else
+ * `absent`: an Array.prototype algorithm's visit of a possibly absent element.
  */
 export function presentElement(
   b: ObjectStaticBuilders,
   object: IrValueId,
-  key: IrValueId,
+  index: IrValueId,
   present: (value: IrValueId) => IrInstr[],
   absent: IrInstr[] = [],
 ): IrInstr[] {
   const [has, value] = [b.fresh(), b.fresh()];
   return [
-    objectOperation(b, "has", [object, key], has),
-    statementIf(has, [objectOperation(b, "get", [object, key, object], value), ...present(value)], absent),
+    ...hasIndex(b, object, index, has),
+    statementIf(has, [...getIndex(b, object, index, value), ...present(value)], absent),
   ];
 }
 
-/** CreateDataProperty(`object`, ToString(`index`), `value`), `descriptor` being the full data descriptor word. */
-export function defineIndex(
-  b: ObjectStaticBuilders,
-  object: IrValueId,
-  index: IrValueId,
-  value: IrValueId,
-  descriptor: IrValueId,
-): IrInstr[] {
-  const key = b.fresh();
-  return [...indexKey(b, index, key), realmCall("js.object.define-data", [object, key, value, descriptor])];
-}
-
 /**
- * (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createDataElement}, or with
+ * (#8096) ArrayCreate(0) into `array`: the list a collecting algorithm fills with {@link createIndex}, or with
  * {@link appendAt} at the index slot `count`, which starts at 0.
  */
 export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: number): IrInstr[] {
@@ -342,19 +315,6 @@ export function createDataProperty(
 }
 
 /**
- * (#8096) {@link defineIndex} with the full data descriptor: CreateDataProperty(`array`, ToString(`index`), `value`).
- */
-export function createDataElement(
-  b: ObjectStaticBuilders,
-  array: IrValueId,
-  index: IrValueId,
-  value: IrValueId,
-): IrInstr[] {
-  const word = b.fresh();
-  return [numberConst(FULL_DATA_DESCRIPTOR, word), ...defineIndex(b, array, index, value, word)];
-}
-
-/**
  * CreateArrayFromList of the arguments of the caller vector `vector` from the index `from` on (all of them by
  * default), into `result`: the list a proxy's trap receives, and (#8383) a rest parameter's value.
  */
@@ -364,7 +324,7 @@ export function argumentArray(
   from: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const [count, zero, descriptor, after, length] = Array.from({ length: 5 }, b.fresh);
+  const [count, zero, after, length] = Array.from({ length: 4 }, b.fresh);
   const start = from ?? zero;
   const tail: IrInstr[] = from
     ? [
@@ -375,15 +335,14 @@ export function argumentArray(
   return [
     argumentCount(vector, count),
     numberConst(0, zero),
-    numberConst(FULL_DATA_DESCRIPTOR, descriptor),
     ...tail,
     realmCall("js.object.create-array", [from ? length : count], result),
     ...forEachArgument(b, "argument array", vector, start, count, (value, index) => {
-      if (!from) return defineIndex(b, result, index, value, descriptor);
+      if (!from) return [createIndex(result, index, value)];
       const at = b.fresh();
       return [
         { kind: "binary", op: "f64.sub", lhs: index, rhs: from, result: at, resultType: F64 },
-        ...defineIndex(b, result, at, value, descriptor),
+        createIndex(result, at, value),
       ];
     }),
   ];
@@ -397,22 +356,17 @@ export function argumentArrayCall(b: ObjectStaticBuilders, instr: Extract<IrInst
 }
 
 /**
- * {@link createDataElement} of `value` at the index `slot` holds, then that slot's successor: the append of a loop
- * that collects into `list` (filter's selection, sort's list of elements).
+ * {@link createIndex} of `value` at the index `slot` holds, then that slot's successor: the append of a loop that
+ * collects into `list` (filter's selection, sort's list of elements).
  */
 export function appendAt(b: ObjectStaticBuilders, slot: number, list: IrValueId, value: IrValueId): IrInstr[] {
   const [at, next] = [b.fresh(), b.fresh()];
-  return [
-    readSlot(slot, at),
-    ...createDataElement(b, list, at, value),
-    ...successor(b, at, next),
-    writeSlot(slot, next),
-  ];
+  return [readSlot(slot, at), createIndex(list, at, value), ...successor(b, at, next), writeSlot(slot, next)];
 }
 
 /**
- * {@link presentElement} of `source` at ToString(`index`), defined ({@link defineIndex}) on `target` at `index`
- * shifted by `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
+ * {@link presentElement} of `source` at `index`, created ({@link createIndex}) on `target` at `index` shifted by
+ * `shift` (`index - from` for slice, `index + start` for concat): their copy of one element.
  */
 export function copyPresent(
   b: ObjectStaticBuilders,
@@ -420,19 +374,14 @@ export function copyPresent(
   index: IrValueId,
   target: IrValueId,
   shift: { readonly op: "f64.add" | "f64.sub"; readonly by: IrValueId },
-  descriptor: IrValueId,
 ): IrInstr[] {
-  const key = b.fresh();
-  return [
-    ...indexKey(b, index, key),
-    ...presentElement(b, source, key, (value) => {
-      const at = b.fresh();
-      return [
-        { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
-        ...defineIndex(b, target, at, value, descriptor),
-      ];
-    }),
-  ];
+  return presentElement(b, source, index, (value) => {
+    const at = b.fresh();
+    return [
+      { kind: "binary", op: shift.op, lhs: index, rhs: shift.by, result: at, resultType: F64 },
+      createIndex(target, at, value),
+    ];
+  });
 }
 
 /**
@@ -459,26 +408,26 @@ function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string)
   return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
 }
 
-/** Set(`object`, `key`, `value`, true) by Array.prototype.<method>. */
-export function setOrThrow(
+/** Set(`object`, `index`, `value`, true) by Array.prototype.<method>. */
+export const setOrThrow = (
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
-  key: IrValueId,
+  index: IrValueId,
   value: IrValueId,
-): IrInstr[] {
+): IrInstr[] => {
   const ok = b.fresh();
   return [
-    objectOperation(b, "set", [object, key, value, object], ok),
+    ...setIndex(b, object, index, value, ok),
     requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
   ];
-}
+};
 
-/** DeletePropertyOrThrow(`object`, `key`) by Array.prototype.<method>. */
-export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: IrValueId, key: IrValueId): IrInstr[] {
+/** DeletePropertyOrThrow(`object`, `index`) by Array.prototype.<method>. */
+export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: IrValueId, index: IrValueId): IrInstr[] {
   const deleted = b.fresh();
   return [
-    objectOperation(b, "delete", [object, key], deleted),
+    ...deleteIndex(b, object, index, deleted),
     requireSuccess(b, deleted, `Cannot delete property in Array.prototype.${method}`),
   ];
 }
@@ -492,8 +441,12 @@ export function setLength(
   key: IrValueId,
   length: IrValueId,
 ): IrInstr[] {
-  const boxed = b.fresh();
-  return [b.intrinsic(instr, "js.number.box", [length], boxed), ...setOrThrow(b, method, object, key, boxed)];
+  const [boxed, ok] = [b.fresh(), b.fresh()];
+  return [
+    b.intrinsic(instr, "js.number.box", [length], boxed),
+    objectOperation(b, "set", [object, key, boxed, object], ok),
+    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
+  ];
 }
 
 /** The length an array iterator's `next` reads of what it iterates on each step (§23.1.5.2.1), into the Number `result`. */
@@ -532,14 +485,14 @@ export const byIndexedFamily = (
  * data element is read without making its key (`js.object.try-array-index-read`, which answers `null` for any other).
  */
 export function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
-  if (!holdsFamily(b.program, "array")) return getIndex(b, object, index, value);
+  if (!holdsFamily(b.program, "array")) return [...getIndex(b, object, index, value)];
   const [element, missed] = [b.fresh(), b.fresh()];
   return [
     realmCall("js.object.try-array-index-read", [object, index], element),
     { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN },
     b.branch(
       missed,
-      (r) => getIndex(b, object, index, r),
+      (r) => [...getIndex(b, object, index, r)],
       (r) => [carried(element, r)],
       value,
       CARRIER,

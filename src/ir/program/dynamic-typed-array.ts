@@ -10,7 +10,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
-import { indexKey, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
+import { emptyArray, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
+import { createIndex, type PropertyName } from "./dynamic-index-operations.js";
 import { branded, builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
@@ -64,17 +65,7 @@ function fromArrayLike(
 export const listOf =
   (b: ObjectStaticBuilders) =>
   (values: ValueLoop): Arm =>
-  (result) => {
-    const zero = b.fresh();
-    return [
-      numberConst(0, zero),
-      realmCall("js.object.create-array", [zero], result),
-      ...values((value, index) => {
-        const [key, ok] = [b.fresh(), b.fresh()];
-        return [...indexKey(b, index, key), realmCall("js.object.set", [result, key, value, result], ok)];
-      }),
-    ];
-  };
+  (result) => [...emptyArray(b, result), ...values((value, index) => [createIndex(result, index, value)])];
 
 /**
  * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
@@ -190,25 +181,44 @@ export function constructTypedArrayThroughValue(b: ObjectStaticBuilders, instr: 
 }
 
 /**
- * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `key` on `object` into the Boolean `result`: where
- * `object` is a TypedArray and `key` a canonical numeric string (`js.object.typed-array-key` answers an index, -1 for
- * one past the elements), ToNumber of `value` first, then the element write, which ignores an invalid index; else
- * `ordinary`. The realm's `js.object.set` writes a Number to an element itself, so only a value that may be no Number
- * comes here.
+ * (§10.4.5.5, IntegerIndexedElementSet) The [[Set]] of `value` under `name` on `object` into the Boolean `result`: where
+ * `object` is a TypedArray and `name` an index or a canonical numeric string (`js.object.typed-array-key` answers an
+ * index, -1 for one past the elements), ToNumber of `value` first, then the element write, which ignores an invalid
+ * index; else `ordinary`. The realm's `js.object.set` writes a Number to an element itself, so only a value that may be
+ * no Number comes here.
  */
 export function typedArrayElementWrite(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  [object, key, value]: readonly [IrValueId, IrValueId, IrValueId],
+  object: IrValueId,
+  name: PropertyName,
+  value: IrValueId,
   ordinary: Arm,
   result: IrValueId,
 ): IrInstr[] {
+  const writeAt =
+    (index: IrValueId): Arm =>
+    (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)];
+  if ("index" in name) {
+    const typed = b.fresh();
+    return [
+      ...b.memberAccess.answeringProxies.splitKinds(
+        instr,
+        object,
+        isOrdinaryObject,
+        (r) => b.selectorCall("js.object.has-brand", [object], REALM_BRAND.typedArray, r),
+        () => (r) => [booleanConst(false, r)],
+        typed,
+        BOOLEAN,
+      ),
+      b.branch(typed, writeAt(name.index), ordinary, result, BOOLEAN),
+    ];
+  }
   const [index, ordinaryKey, element] = [b.fresh(), b.fresh(), b.fresh()];
-  const write: Arm = (r) => [...setTypedArrayElement(b, instr, object, index, value), booleanConst(true, r)];
   return [
-    realmCall("js.object.typed-array-key", [object, key], index),
+    realmCall("js.object.typed-array-key", [object, name.key], index),
     numberConst(-2, ordinaryKey),
     { kind: "binary", op: "f64.gt", lhs: index, rhs: ordinaryKey, result: element, resultType: BOOLEAN },
-    b.branch(element, write, ordinary, result, BOOLEAN),
+    b.branch(element, writeAt(index), ordinary, result, BOOLEAN),
   ];
 }

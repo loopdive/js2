@@ -11,9 +11,10 @@ import { REALM_BRAND } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, brandOfKind, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { createDataElement, emptyArray, getIndex, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { INDEX, VALUE, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { UNPINNED_KEY, unlessUnpinned } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -28,7 +29,8 @@ import {
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { holdsFamily, namesUnheldSymbol, type CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import {
   accumulator,
   formatOf,
@@ -241,7 +243,7 @@ function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stac
     instrs: [
       ...length.instrs,
       ...forEachEqual(b, instr, stack, depth, object, cycle),
-      ...createDataElement(b, stack, depth, object),
+      createIndex(stack, depth, object),
     ],
     // The stack's own writable `length`: the set succeeds.
     close: [
@@ -258,11 +260,13 @@ function opened(b: ObjectStaticBuilders, instr: IrInstr, object: IrValueId, stac
 const element =
   (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, array: IrValueId, state: State) =>
   (index: IrValueId): IrInstr[] => {
-    const [key, value, shown] = Array.from({ length: 3 }, b.fresh);
+    const [indexText, key, value, shown] = Array.from({ length: 4 }, b.fresh);
     const str = serialized(b, instr, value, key, state);
     return [
-      ...indexKey(b, index, key),
-      realmCall("js.object.get", [array, key, array], value),
+      // A `toJSON` receives the index as its text.
+      { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: indexText, resultType: STRING },
+      carried(indexText, key),
+      ...getIndex(b, array, index, value),
       ...str.instrs,
       b.branch(
         str.missing,

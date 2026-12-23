@@ -32,6 +32,7 @@ import {
 import type { NativeValueReservations } from "./native-values.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import {
+  buildNumberIndexKeyDefinition,
   buildStringIndexKeyDefinition,
   SMALL_INDEX_KEY_COUNT,
 } from "../../../runtime/wasmgc/values/string-index-key-body.js";
@@ -43,6 +44,8 @@ import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/valu
  */
 export interface NativeIndexKeys {
   readonly indexKey: FunctionReservation;
+  /** (#8552) The key of an f64 index up to 2^53 - 1, where the program calls an index operation. */
+  readonly numberKey?: FunctionReservation;
   readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 
@@ -77,6 +80,7 @@ export function reserveNativeIndexKeys(
   tx: PhysicalModuleReservations,
   key: string,
   stringType: TypeHandle,
+  takesNumbers: boolean,
 ): NativeIndexKeys {
   const indexKey = tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
     params: [{ kind: "i32" }],
@@ -94,11 +98,17 @@ export function reserveNativeIndexKeys(
     { kind: "ref", typeIdx: type.typeIndex },
     false,
   );
-  return Object.freeze({ indexKey, indexCache: Object.freeze({ type, global }) });
+  const numberKey = takesNumbers
+    ? tx.reserveFunction(key + ":arrays:number-index-key", key + ":number-index-key", {
+        params: [{ kind: "f64" }],
+        results: [EXTERNREF],
+      })
+    : undefined;
+  return Object.freeze({ indexKey, ...(numberKey && { numberKey }), indexCache: Object.freeze({ type, global }) });
 }
 
 export const nativeIndexKeyInventory = (keys: NativeIndexKeys) => ({
-  functions: [keys.indexKey],
+  functions: [keys.indexKey, ...(keys.numberKey ? [keys.numberKey] : [])],
   types: [keys.indexCache.type],
   globals: [keys.indexCache.global],
 });
@@ -152,7 +162,7 @@ export function fillNativeRealmArrays(
 
 export function fillNativeIndexKeys(
   tx: PhysicalModuleReservations,
-  { indexKey, indexCache }: NativeIndexKeys,
+  { indexKey, numberKey, indexCache }: NativeIndexKeys,
   kernel: NativeBuiltinFunctionReservations,
 ): void {
   const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
@@ -171,6 +181,11 @@ export function fillNativeIndexKeys(
       global: tx.physicalIndex(indexCache.global),
     }),
   );
+  if (numberKey)
+    tx.fillFunction(
+      numberKey,
+      buildNumberIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, indexKey.handle),
+    );
 }
 
 /**

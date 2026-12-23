@@ -957,7 +957,9 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       const probes = slots!
         .filter(
           ({ feature }) =>
-            feature === "js.object.try-array-index-read" || feature === "js.object.try-element-field-read",
+            feature === "js.object.get-index" ||
+            feature === "js.object.try-array-index-read" ||
+            feature === "js.object.try-element-field-read",
         )
         .map(({ index }) => index);
       const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
