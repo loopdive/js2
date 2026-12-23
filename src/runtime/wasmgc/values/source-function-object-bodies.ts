@@ -5,7 +5,7 @@
  * ordinary object in the closure's `$bag`, which this body creates, so the kernel's [[Get]] / [[Set]] answer for a
  * source function as for a builtin one.
  */
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, markBrand } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
@@ -15,7 +15,6 @@ import {
   closureBag,
   hasSourceClosureLayout,
   isConstructorBit,
-  markBagFlag,
   markNotConstructor,
   readBuiltinRealmGlobal,
 } from "./builtin-function-bodies.js";
@@ -155,7 +154,7 @@ function generatorOr(
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        ...markBagFlag(kernel, [get(bag)], REALM_BRAND.generatorFunction),
+        ...markBrand(kernel.objectTypeIdx, [get(bag)], REALM_BRAND.generatorFunction),
         ...readBuiltinRealmGlobal(kernel, d.generatorPrototype),
         { op: "any.convert_extern" },
         { op: "ref.cast", typeIdx: kernel.objectTypeIdx },

@@ -4,13 +4,12 @@
  * is the construction the parent's family writes for its own `new` (`dynamic-realm-construction.ts`), whose object then
  * takes its [[Prototype]] from new.target (GetPrototypeFromConstructor, §10.1.14).
  *
- * That prototype is the [[Prototype]] of `receiver`, the ordinary object the derived constructor's own [[Construct]]
- * already made from it. Linking after the construction is what the specification's order shows: reading a class's
- * `prototype`, which is fixed, runs no program code, and no construction hands its object out before it is done, except
- * a keyed collection's, which reads its adder off the object and so is linked before it adds.
+ * Linking after the construction is what the specification's order shows: reading a class's `prototype`, which is
+ * fixed, runs no program code, and no construction hands its object out before it is done, except a keyed collection's,
+ * which reads its adder off the object and so is linked before it adds.
  *
- * Only `Reflect.construct` passes a new.target that is no class, whose `prototype` may be no object. The new object then
- * has %Object.prototype%, where the built-in's own prototype is due ({@link unlessDefaultPrototype}).
+ * Only `Reflect.construct` passes a new.target that is no class, whose `prototype` may be no object. The new
+ * prototype is then %Object.prototype%, where the built-in's own prototype is due ({@link unlessDefaultPrototype}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OBJECT_PROTOTYPE_ID, realmConstructorId, type HeritageConstructor } from "./builtin-prototype-keys.js";
@@ -21,11 +20,11 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
-/** The operands of a `super(…)`: the parent, the new object new.target's `prototype` made, and the argument vector. */
+/** The operands of a `super(…)`: the parent, the new object's prototype by new.target, and the argument vector. */
 export interface SuperOperands {
   readonly instr: IrInstr;
   readonly parent: IrValueId;
-  readonly receiver: IrValueId;
+  readonly prototype: IrValueId;
   readonly list: IrValueId;
 }
 
@@ -40,34 +39,22 @@ export const builtinSuperTests = (b: ObjectStaticBuilders, operands: SuperOperan
   });
 
 /**
- * `construct` where the new object's [[Prototype]] is not %Object.prototype%, else the abort: the object does not tell a
+ * `construct` where the new object's prototype is not %Object.prototype%, else the abort: it does not tell a
  * new.target whose `prototype` is %Object.prototype% from one whose `prototype` is no object.
  */
-function unlessDefaultPrototype(b: ObjectStaticBuilders, { instr, receiver }: SuperOperands, construct: Arm): Arm {
+function unlessDefaultPrototype(b: ObjectStaticBuilders, { instr, prototype }: SuperOperands, construct: Arm): Arm {
   return (r) => {
-    const prototype = b.fresh();
     const reason = "super() of a realm built-in constructor whose new.target gives the new object Object.prototype";
     const isDefault = identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, (s) => b.abort(instr, reason, s));
-    return [
-      realmCall("js.object.get-prototype-of", [receiver], prototype),
-      ...isDefault.instrs,
-      b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER),
-    ];
+    return [...isDefault.instrs, b.branch(isDefault.cond, isDefault.answer, construct, r, CARRIER)];
   };
 }
 
-/** `ctor`'s object with the [[Prototype]] of the new object. */
+/** `ctor`'s object, linked to the new object's prototype; `Object`'s is an ordinary object (§20.1.1.1 step 1). */
 function constructed(b: ObjectStaticBuilders, operands: SuperOperands, ctor: HeritageConstructor): Arm {
-  const { instr, receiver, list } = operands;
-  const link = (object: IrValueId): IrInstr[] => {
-    const prototype = b.fresh();
-    return [
-      realmCall("js.object.get-prototype-of", [receiver], prototype),
-      realmCall("js.object.set-prototype-link", [object, prototype]),
-    ];
-  };
-  // `Object`'s is the new object itself (§20.1.1.1 step 1).
+  const { instr, parent, prototype, list } = operands;
+  const link = (object: IrValueId): IrInstr[] => [realmCall("js.object.set-prototype-link", [object, prototype])];
   return ctor.family === "object"
-    ? (r) => [carried(receiver, r)]
-    : constructionOfList(b, instr, operands.parent, ctor, list, link);
+    ? (r) => [realmCall("js.object.create-with-prototype", [prototype], r)]
+    : constructionOfList(b, instr, parent, ctor, list, link);
 }
