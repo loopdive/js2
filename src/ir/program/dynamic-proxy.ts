@@ -86,15 +86,18 @@ export function dynamicProxyConstruction(
   return [...padded.instrs, ...object(target, object(handler, create))(result)];
 }
 
-/** `then` with `value` as an object that is no proxy, else the run-time abort `reason`. */
-const unlessProxy = (
+/** `then` with `value` as a value that is no proxy, else the run-time abort `reason`. */
+export const unlessProxy = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId,
   reason: string,
   then: (object: IrValueId) => Arm,
   resultType: IrType,
-): Arm => byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType);
+): Arm =>
+  b.kinds.kindsOf(value).includes("proxy")
+    ? byProxy(b, instr, value, () => (s) => b.abortAs(instr, reason, s, resultType), then, resultType)
+    : then(value);
 
 /**
  * `then` with a trap's `target` as no proxy, else the run-time abort: an invariant check reads the target's own

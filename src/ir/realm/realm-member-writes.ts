@@ -276,9 +276,15 @@ const namesWriter = (value: KeyValue): boolean => typeof value === "string" && i
 interface RealmMemberFacts {
   readonly writtenKeys: ReadonlySet<string> | undefined;
   readonly ambiguousGlobalReads: boolean;
+  /** (#8496) The values of every read key that is no string literal, `undefined` for any value. */
+  readonly unspelledReadKeys: KeyValues;
 }
 
-const UNKNOWN_WRITES: RealmMemberFacts = { writtenKeys: undefined, ambiguousGlobalReads: true };
+const unknownWrites = (unspelledReadKeys: KeyValues): RealmMemberFacts => ({
+  writtenKeys: undefined,
+  ambiguousGlobalReads: true,
+  unspelledReadKeys,
+});
 
 /** A computed read must have known values that name neither an unseen writer nor a reflective global route. */
 function computedReadFacts(
@@ -287,16 +293,26 @@ function computedReadFacts(
   writtenKeys: ReadonlySet<string>,
 ): RealmMemberFacts {
   const names = nameKeyValues(bindings, writtenKeys);
-  let ambiguousGlobalReads = false;
+  const readKeys = readKeyValues(keys, names);
+  const unspelledReadKeys = readKeyValues(keys.filter(isUnspelledKey), names);
+  if (readKeys === undefined || [...readKeys].some(namesWriter)) return unknownWrites(unspelledReadKeys);
+  const ambiguousGlobalReads = [...readKeys].some(
+    (value) => typeof value === "string" && mayReadGlobalBindingWriter(value),
+  );
+  return { writtenKeys, ambiguousGlobalReads, unspelledReadKeys };
+}
+
+const isUnspelledKey = (key: ts.Expression): boolean => !ts.isStringLiteralLike(skipOuterExpressions(key));
+
+/** The values the key expressions `keys` may evaluate to, `undefined` where one may be any value. */
+function readKeyValues(keys: readonly ts.Expression[], names?: (name: ts.Identifier) => KeyValues): KeyValues {
+  const all = new Set<KeyValue>();
   for (const key of keys) {
     const values = keyValues(key, names);
-    if (values === undefined) return UNKNOWN_WRITES;
-    for (const value of values) {
-      if (namesWriter(value)) return UNKNOWN_WRITES;
-      if (typeof value === "string" && mayReadGlobalBindingWriter(value)) ambiguousGlobalReads = true;
-    }
+    if (values === undefined) return undefined;
+    values.forEach((value) => all.add(value));
   }
-  return { writtenKeys, ambiguousGlobalReads };
+  return all;
 }
 
 /**
@@ -343,7 +359,7 @@ export function realmMemberFacts(
     const reaching = stores.filter(({ receiver }) => receiver === undefined || !holdsFresh(receiver));
     const keys = new Set<string>();
     for (const { key } of reaching) {
-      if (key === undefined) return UNKNOWN_WRITES;
+      if (key === undefined) return unknownWrites(readKeyValues(computedKeys.filter(isUnspelledKey)));
       keys.add(key);
     }
     const rebound = [...fresh.keys()].filter((name) => keys.has(name));

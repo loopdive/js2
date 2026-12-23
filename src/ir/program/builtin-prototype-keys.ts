@@ -54,6 +54,7 @@ import {
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
+  BIGINT_STATICS,
   SYMBOL_STATICS,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -94,6 +95,7 @@ import {
   type NativeObjectStatic,
   type NativeRealmProperty,
   type NativeWrapperConstructor,
+  NATIVE_STRING_STATICS,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ITERATOR_OBJECT_KINDS,
@@ -187,6 +189,7 @@ export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
 /** (#7609) The catalog id of the global object. */
 export {
   BIGINT_ID,
+  BIGINT_STATICS,
   GLOBAL_OBJECT_ID,
   SYMBOL_ID,
   SYMBOL_STATICS,
@@ -338,7 +341,6 @@ export {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   STRING_ITERATOR_ID,
-  REGEXP_SPLIT_ID,
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
@@ -349,6 +351,11 @@ export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.pro
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
 export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string =>
   realmMethodId("Function.prototype", name);
+/** (#8328) String's statics the realm calls natively, and one's catalog id. */
+export type NativeStringStatic = (typeof NATIVE_STRING_STATICS)[number];
+export const isNativeStringStatic = (name: string): name is NativeStringStatic =>
+  NATIVE_STRING_STATICS.some((held) => held === name);
+export const stringStaticId = (name: NativeStringStatic): string => realmMethodId("String", name);
 
 /**
  * (#7352) Whether a realm that holds the family of `path`'s constructor holds the static `path` (`"Array.isArray"`) as
@@ -697,6 +704,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],
+  ["bigint", BIGINT_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
 ];

@@ -21,7 +21,7 @@ export type IrMathMethodPlan =
       readonly intrinsic: IntrinsicId;
       readonly composite: IrIntrinsicBackendComposite;
     }
-  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId };
+  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId; readonly library?: "exact" };
 
 /**
  * Math surface shared by selection, call-graph closure, and the AST→IR builder;

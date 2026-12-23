@@ -465,7 +465,7 @@ export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
  * TypeError where its buffer is detached and the RangeError where it ends past the view (§25.3.1.5 steps 9-11), else
  * the view into `view` and the window's first byte in its byte array into `start`.
  */
-function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): Instr[] {
+export function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): Instr[] {
   return [
     ...carrierOf(d, 0),
     set(view),

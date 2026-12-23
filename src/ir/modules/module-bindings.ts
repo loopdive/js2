@@ -2463,14 +2463,7 @@ export function makeIrLegacyModuleBindingResolver(
     // Script var homes are resolved above. Compatibility vars that can be read before their initializer can
     // instead widen to externref, so treating them as lexical strings would break the Program ABI.
     if (!valueKind && lexical && !dynamicHome && isModuleStringStorageType(declaredType, checker)) {
-      // Standalone Prepared globals cannot reserve a non-scalar string. Use the existing JS carrier.
-      valueKind =
-        options.lexicalHome &&
-        options.allowHostExterns === false &&
-        lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-        !ts.isExternalModule(lexical.getSourceFile())
-          ? ({ kind: "dynamic" } as const)
-          : ({ kind: "string" } as const);
+      valueKind = { kind: "string" } as const;
     }
     // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes, like the `string` arm above: legacy's
     // allocation (`resolveWasmType`, src/codegen/index.ts) and IR's resolution (`resolveIrDynamicCarrierType`,

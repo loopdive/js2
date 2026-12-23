@@ -53,23 +53,45 @@ export const DATA_VIEW_ELEMENTS = Object.freeze(
   ),
 );
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
+/** (#8734) The element types whose values are BigInts, each of 64 bits, signed first. */
+export const BIGINT_ELEMENTS = Object.freeze(["BigInt64", "BigUint64"] as const);
+export type BigIntElement = (typeof BIGINT_ELEMENTS)[number];
 
 /** A DataView accessor is `get` or `set` of one element type. */
-export type DataViewMethod = `${"get" | "set"}${DataViewElement}`;
-/** What each accessor does: its element type's selector, and whether it stores. */
+export type DataViewMethod = `${"get" | "set"}${DataViewElement | BigIntElement}`;
+/**
+ * What each accessor does: whether its values are BigInts, its element type's position in {@link BIGINT_ELEMENTS} or
+ * {@link DATA_VIEW_ELEMENTS}, whether it stores, and the realm contract that reads or writes the bytes.
+ */
+export interface DataViewAccess {
+  readonly bigint: boolean;
+  readonly contract: `js.object.data-view-${"get" | "set"}${"" | "-bigint"}`;
+  readonly selector: number;
+  readonly stores: boolean;
+}
+const accessesOf = (elements: readonly string[], bigint: boolean): readonly (readonly [string, DataViewAccess])[] => {
+  const values = bigint ? "-bigint" : "";
+  return elements.flatMap((element, selector) => [
+    [`get${element}`, { bigint, contract: `js.object.data-view-get${values}`, selector, stores: false }],
+    [`set${element}`, { bigint, contract: `js.object.data-view-set${values}`, selector, stores: true }],
+  ]);
+};
 export const DATA_VIEW_ACCESSES = Object.freeze(
-  Object.fromEntries(
-    DATA_VIEW_ELEMENTS.flatMap((element, selector) => [
-      [`get${element}`, { selector, stores: false }],
-      [`set${element}`, { selector, stores: true }],
-    ]),
-  ),
-) as Readonly<Record<DataViewMethod, { readonly selector: number; readonly stores: boolean }>>;
+  Object.fromEntries([...accessesOf(DATA_VIEW_ELEMENTS, false), ...accessesOf(BIGINT_ELEMENTS, true)]),
+) as Readonly<Record<DataViewMethod, DataViewAccess>>;
+/** Whether `name` is a DataView accessor of a BigInt element. */
+export const accessesBigIntElement = (name: string): boolean =>
+  Object.hasOwn(DATA_VIEW_ACCESSES, name) && DATA_VIEW_ACCESSES[name as DataViewMethod].bigint;
 export const DATA_VIEW_METHODS = Object.freeze(Object.keys(DATA_VIEW_ACCESSES) as DataViewMethod[]);
 export const DATA_VIEW_METHOD_ROWS: readonly RealmMethod[] = DATA_VIEW_METHODS.map((name) => [
   name,
   name.startsWith("set") ? 2 : 1,
-  ["ToIndex", "ToNumber", "ToBoolean", name.startsWith("set") ? "SetViewValue" : "GetViewValue"],
+  [
+    "ToIndex",
+    DATA_VIEW_ACCESSES[name].bigint ? "ToBigInt" : "ToNumber",
+    "ToBoolean",
+    name.startsWith("set") ? "SetViewValue" : "GetViewValue",
+  ],
 ]);
 
 /** (#8168) §25.1.5.1: ArrayBuffer.isView reads only its argument's internal slots. */
@@ -87,6 +109,12 @@ export const BUFFER_CONTRACTS = Object.freeze([
   "js.object.detach-array-buffer",
 ] as const);
 export type BufferContract = (typeof BUFFER_CONTRACTS)[number];
+/** (#8734) The contracts whose values are BigInts, which only a program that reads or writes one reserves. */
+export const BUFFER_BIGINT_CONTRACTS = Object.freeze([
+  "js.object.data-view-get-bigint",
+  "js.object.data-view-set-bigint",
+] as const);
+export type BufferBigIntContract = (typeof BUFFER_BIGINT_CONTRACTS)[number];
 /** (#8365) The contract only a realm holding the shared buffers serves; the others take either buffer. */
 export const SHARED_BUFFER_CONTRACTS = Object.freeze(Object.values(SHARED_BUFFER_CREATION));
 export type SharedBufferContract = (typeof SHARED_BUFFER_CONTRACTS)[number];
@@ -152,6 +180,7 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
+  ...BUFFER_BIGINT_CONTRACTS,
   ...TYPED_ARRAY_CONTRACTS,
   ...SHARED_BUFFER_CONTRACTS,
 ]);
@@ -177,7 +206,7 @@ export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%ge
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   SharedArrayBuffer: ["growable", "maxByteLength"],
   ArrayBuffer: ["transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
-  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
+  DataView: ["getFloat16", "setFloat16"],
   TypedArray: [],
 };
 /**
