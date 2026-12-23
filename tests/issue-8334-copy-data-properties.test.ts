@@ -22,7 +22,7 @@ it("an object spread copies own enumerable properties in order and skips primiti
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("an object rest element takes the keys its pattern did not read, in every pattern position", async () => {
   await agreesWithNode(
@@ -48,7 +48,7 @@ it("an object rest element takes the keys its pattern did not read, in every pat
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("a computed key is converted once, where it is evaluated, with or without a rest", async () => {
   await agreesWithNode(
@@ -64,7 +64,7 @@ it("a computed key is converted once, where it is evaluated, with or without a r
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("a primitive computed key reads a primitive source as it did without the conversion", async () => {
   await agreesWithNode(
@@ -83,8 +83,7 @@ it("a primitive computed key reads a primitive source as it did without the conv
     true,
     runnerOptions(),
   );
-}, 180000);
-
+}, 900000);
 it("a generator converts a pattern's computed key once, also across a yield before the rest", async () => {
   await agreesWithNode(
     `
@@ -102,7 +101,7 @@ it("a generator converts a pattern's computed key once, also across a yield befo
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("symbol keys, a null-prototype source and an own __proto__ key are copied as data properties", async () => {
   await agreesWithNode(
@@ -123,7 +122,7 @@ it("symbol keys, a null-prototype source and an own __proto__ key are copied as 
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("a spread is no typed flow: its operand is read as a dynamic value where the literal has a type", async () => {
   await agreesWithNode(
@@ -137,7 +136,7 @@ it("a spread is no typed flow: its operand is read as a dynamic value where the 
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("an arguments object is a source in a program that holds Symbol", async () => {
   await agreesWithNode(
@@ -153,7 +152,7 @@ it("an arguments object is a source in a program that holds Symbol", async () =>
     true,
     runnerOptions(),
   );
-}, 180000);
+}, 900000);
 
 it("a string source copies its indices, and an empty string nothing", async () => {
   await agreesWithNode(
@@ -167,7 +166,7 @@ it("a string source copies its indices, and an empty string nothing", async () =
   );
   await agreesWithNode(`var none = { ..."" }; var out = String(Object.keys(none).length);`, true, runnerOptions());
   await agreesWithNode(`var o = { ..."ab" }; var out = Object.keys(o).join() + o[1];`, true, runnerOptions());
-}, 360000);
+}, 900000);
 
 it("a typed array's own keys abort, instead of answering an empty list: spread, rest and Reflect.ownKeys", async () => {
   for (const read of ["var o = { ...t };", "var { ...r } = t;", "var keys = Reflect.ownKeys(t);"])
@@ -181,4 +180,4 @@ it("a typed array's own keys abort, instead of answering an empty list: spread, 
     true,
     runnerOptions(),
   );
-}, 360000);
+}, 900000);

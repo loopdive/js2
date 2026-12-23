@@ -2,6 +2,7 @@
 import { ts } from "../ts-api.js";
 import type { AnalyzeOptions, MultiTypedAST, TypedAST } from "./index.js";
 import {
+  defaultLibNameForPlatform,
   filterRecognizedDenoStdioDiagnostics,
   getLibSourceFile,
   getUserSemanticDiagnostics,
@@ -200,8 +201,7 @@ export class IncrementalLanguageService {
 
     const allowJs =
       analyzeOptions?.allowJs === true || this.scriptKind === ts.ScriptKind.JS || this.scriptKind === ts.ScriptKind.JSX;
-    const nextDefaultLibName =
-      analyzeOptions?.platform === "node" || analyzeOptions?.platform === "deno" ? "lib.no-dom.d.ts" : "lib.d.ts";
+    const nextDefaultLibName = defaultLibNameForPlatform(analyzeOptions);
     const nextOptionsKey = this.optionsKey(allowJs, nextDefaultLibName);
     if (nextOptionsKey !== this.compilerOptionsKey) {
       this.compilerOptions = this.buildCompilerOptions(allowJs);
@@ -418,8 +418,7 @@ export class IncrementalProjectLanguageService {
       const kind = this.documents.get(name)?.scriptKind;
       return kind === ts.ScriptKind.TSX || kind === ts.ScriptKind.JSX;
     });
-    const nextDefaultLibName =
-      analyzeOptions?.platform === "node" || analyzeOptions?.platform === "deno" ? "lib.no-dom.d.ts" : "lib.d.ts";
+    const nextDefaultLibName = defaultLibNameForPlatform(analyzeOptions);
     const nextOptionsKey = `${allowJs ? "js" : "ts"}:${hasJsx ? "jsx" : "plain"}:${nextDefaultLibName}`;
     if (nextOptionsKey !== this.compilerOptionsKey) {
       this.compilerOptions = this.buildCompilerOptions(allowJs, hasJsx);

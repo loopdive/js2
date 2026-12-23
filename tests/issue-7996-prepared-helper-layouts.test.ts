@@ -3,6 +3,7 @@
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import * as propertyReads from "../src/backend/wasmgc/program/fused-property-read.js";
 import * as emitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
@@ -87,7 +88,7 @@ const driver =
   rows.map((name, i) => `export function run${i}(): number { return +${name}(); }`).join("\n");
 
 async function compileReader() {
-  const emission = vi.spyOn(emitter, "emitBinary");
+  const fusion = vi.spyOn(propertyReads, "fusePropertyReads");
   try {
     const result = await compileMultiAfterRpc({ "subject.mjs": subject + entries, "driver.ts": driver }, "driver.ts", {
       ...preparedOptions(),
@@ -97,8 +98,8 @@ async function compileReader() {
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)?.target).toBe("standalone");
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = emission.mock.calls.at(-1)?.[0];
-    if (!mod) throw new Error("Missing Wasm emission");
+    const call = fusion.mock.calls.at(-1);
+    if (!call) throw new Error("Missing property read fusion");
     const binary = new WebAssembly.Module(result.binary);
     expect(WebAssembly.Module.imports(binary)).toEqual([]);
     for (let mode = 0; mode < rows.length; mode++) {
@@ -107,25 +108,56 @@ async function compileReader() {
       (exports.__module_init as () => void)();
       expect((exports["run" + mode] as () => number)(), "mode " + mode).toBe(expected);
     }
-    return mod;
+    const [original, closed, , finalize] = call;
+    // Each observation changes a copy of the module before its reads are fused, so the fusion judges that change.
+    return (change: (mod: WasmModule) => void) => {
+      const mod = structuredClone(closed) as WasmModule;
+      change(mod);
+      return propertyReads.fusePropertyReads(original, mod, undefined, finalize) as WasmModule;
+    };
   } finally {
-    emission.mockRestore();
+    fusion.mockRestore();
   }
 }
 
 // Count actual descriptor reuse, excluding ordinary lookups that populate a cold slot.
-function observedReads(captured: WasmModule, mismatch?: "method" | "cold" | "key" | "parent" | "reinsert") {
-  const mod = structuredClone(captured);
-  const scanner = mod.functions.find((fn) => fn.name?.endsWith("js.object.advance-ascii-prefix"));
-  if (!scanner) throw new Error("Missing compiled prefix scanner");
-  // Keep the installed slot and expected literal, but actually request the stream as the position.
-  // Its nonnumeric descriptor forces this helper to defer to the unchanged source loop.
-  if (mismatch === "key") scanner.body.unshift({ op: "local.get", index: 2 }, { op: "local.set", index: 1 });
-  const scans = counter(mod, "scans");
+function observedReads(
+  fuse: Awaited<ReturnType<typeof compileReader>>,
+  mismatch?: "method" | "cold" | "key" | "parent" | "reinsert",
+) {
+  const scannerOf = (mod: WasmModule) => {
+    const scanner = mod.functions.find((fn) => fn.name?.endsWith("js.object.advance-ascii-prefix"));
+    if (!scanner) throw new Error("Missing compiled prefix scanner");
+    return scanner;
+  };
+  let scans: Instr[] = [];
+  const mod = fuse((closed) => {
+    const { body } = scannerOf(closed);
+    scans = counter(closed, "scans");
+    // Keep the installed slot and expected literal, but actually request the stream as the position.
+    // Its nonnumeric descriptor forces this helper to defer to the unchanged source loop.
+    if (mismatch === "key") body.unshift({ op: "local.get", index: 2 }, { op: "local.set", index: 1 });
+    // Populate both slots before asking for the reader under the forwarder's key hint.
+    if (mismatch === "method")
+      body.unshift(
+        scans[0]!,
+        { op: "i32.const", value: 2 },
+        { op: "i32.eq" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "local.get", index: 5 },
+            { op: "local.set", index: 3 },
+          ],
+        },
+      );
+    body.unshift(...scans);
+  });
   // Change the searched parent before both the inline and the ordinary probe.
   // The receiver's original parent cell must never satisfy this lookup.
   if (mismatch === "parent") {
-    const block = scanner.body.find((op) => op.op === "block");
+    const block = scannerOf(mod).body.find((op) => op.op === "block");
     if (!block || block.op !== "block") throw new Error("Missing scan region");
     const i = block.body.findIndex((op) => op.op === "struct.get" && op.fieldIdx === OBJECT_FIELD.proto);
     const owner = block.body[i - 1],
@@ -140,25 +172,15 @@ function observedReads(captured: WasmModule, mismatch?: "method" | "cold" | "key
       { op: "if", blockType: { kind: "empty" }, then: [owner, saved] },
     );
   }
-  // Populate both slots before asking for the reader under the forwarder's key hint.
-  if (mismatch === "method")
-    scanner.body.unshift(
-      scans[0]!,
-      { op: "i32.const", value: 2 },
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 5 },
-          { op: "local.set", index: 3 },
-        ],
-      },
-    );
-  scanner.body.unshift(...scans);
-  for (const kind of ["own", "parent"]) {
-    const helper = mod.functions.find((fn) => fn.name === "__lookup_layout_" + kind);
-    if (!helper) throw new Error("Missing layout lookup for " + kind);
+  // A scan reads its own cells in place where nothing assigns their key (#8102), and calls the first helper only for a
+  // cell it does not find. The second one compares the key.
+  for (const [kind, name] of [
+    ["known", "__lookup_known_own"],
+    ["own", "__lookup_layout_own"],
+    ["parent", "__lookup_layout_parent"],
+  ] as const) {
+    const helper = mod.functions.find((fn) => fn.name === name);
+    if (!helper) throw new Error("Missing layout lookup " + name);
     const slow = counter(mod, kind + "Slow");
     const seen = new WeakSet<Instr[]>();
     const instrument = (body: Instr[]) => {
@@ -181,6 +203,8 @@ function observedReads(captured: WasmModule, mismatch?: "method" | "cold" | "key
   const count = (name: string) => (exports[name] as WebAssembly.Global).value as number;
   return {
     scans: count("scans"),
+    known: count("known"),
+    knownSlow: count("knownSlow"),
     own: count("own"),
     ownSlow: count("ownSlow"),
     parent: count("parent"),
@@ -189,28 +213,32 @@ function observedReads(captured: WasmModule, mismatch?: "method" | "cold" | "key
 }
 
 it("shares live receiver descriptors with the scanner and declines mismatched keys and prototypes", async () => {
-  const mod = await compileReader();
-  const cold = observedReads(mod, "cold");
-  const valid = observedReads(mod);
+  const fuse = await compileReader();
+  const cold = observedReads(fuse, "cold");
+  const valid = observedReads(fuse);
   expect(cold.scans).toBe(1);
   expect(valid.scans).toBe(2);
-  expect(valid.ownSlow).toBe(cold.ownSlow);
+  // The second scan of a run finds each own cell in place.
+  expect(valid.known).toBe(cold.known);
+  expect(valid.knownSlow).toBe(cold.knownSlow);
   expect(valid.parentSlow).toBe(cold.parentSlow);
-  expect(valid.ownSlow).toBeGreaterThan(0);
-  expect(valid.own).toBeGreaterThan(valid.ownSlow);
+  expect(valid.knownSlow).toBeGreaterThan(0);
+  expect(valid.own).toBe(0);
   expect(valid.parentSlow).toBeGreaterThan(0);
   expect(valid.parent).toBe(cold.parent);
-  const mismatch = observedReads(mod, "key");
+  const mismatch = observedReads(fuse, "key");
+  expect(mismatch.known).toBe(0);
   expect(mismatch.own).toBeGreaterThan(0);
   expect(mismatch.ownSlow).toBe(mismatch.own);
   expect(mismatch.parent).toBe(0);
-  const changedMethod = observedReads(mod, "method");
+  const changedMethod = observedReads(fuse, "method");
   expect(changedMethod.scans).toBe(2);
-  expect(changedMethod.ownSlow).toBe(valid.ownSlow + 1);
+  expect(changedMethod.own).toBeGreaterThan(0);
+  expect(changedMethod.knownSlow + changedMethod.ownSlow).toBe(valid.knownSlow + 1);
   expect(changedMethod.parentSlow).toBe(valid.parentSlow + 1);
-  const differentParent = observedReads(mod, "parent");
+  const differentParent = observedReads(fuse, "parent");
   expect(differentParent.parent).toBeGreaterThan(valid.parentSlow);
   expect(differentParent.parentSlow).toBe(differentParent.parent);
   // One lookup must see the deletion, and another must find the new cell.
-  expect(observedReads(mod, "reinsert").parentSlow).toBeGreaterThanOrEqual(valid.parentSlow + 2);
+  expect(observedReads(fuse, "reinsert").parentSlow).toBeGreaterThanOrEqual(valid.parentSlow + 2);
 }, 120_000);
