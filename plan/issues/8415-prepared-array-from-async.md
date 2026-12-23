@@ -89,7 +89,8 @@ lost; programs without `Array.fromAsync` are byte-identical.
 | before: PR 8703, `fcdff38dff`, 2026-12-23 | 0 | 45 | 14 |
 | this change merged with it, `d9de93b0cc`, 2026-12-23 | 77 | 45 | 14 |
 | after: with the two fixes of the review of that merge, on `7daa17c690`, 2026-12-23 | 79 | 45 | 14 |
-| **after: merged with main `ef5a07fe74`, on `7938b269e`, 2026-12-23** | **84** | 46 | 14 |
+| main `97aa160093`, 2026-12-23 | 0 | 46 | 15 |
+| **after: this change merged with that main, on `6bac11e1b6`, 2026-12-23** | **84** | 46 | 15 |
 
 What stops the other 11 (where they stop; the causes were not looked into):
 

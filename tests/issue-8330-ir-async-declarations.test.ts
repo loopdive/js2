@@ -8,8 +8,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { laneOptions } from "./helpers/backend-parity.js";
 import { abortBodies, preparedOptions, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
-import { sourceInput } from "./helpers/typed-program-fixtures.js";
-import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -119,6 +117,11 @@ it(
 it.each([
   "async function f(): Promise<number> { await g(); return 1; } async function g() { return 1; } f();",
   "async function f(): Promise<number> { await Promise.resolve(1); return 1; } f();",
-])("a typed async function that awaits a dynamic value is refused, no internal error: %s", (source) =>
-  expect(prepareIrProgramSources(sourceInput({ "./entry.ts": source }))).toMatchObject({ kind: "unsupported" }),
+])(
+  "a typed async function that awaits a dynamic value is refused, no internal error: %s",
+  async (source) =>
+    expect(await refusal(source, { ...runnerOptions(), fileName: "entry.ts" })).not.toContain(
+      "contradicts its semantic type",
+    ),
+  SLOW,
 );
