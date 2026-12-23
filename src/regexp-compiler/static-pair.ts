@@ -73,6 +73,18 @@ export function compileStaticRegExpPairNoHostCheck(pattern: string, flags: strin
   return withEngineFlags(flags, (flagBits) => ({ program: compilePattern(pattern, flagBits) }));
 }
 
+/**
+ * (#8847) {@link compileStaticRegExpPair} for the direct backend, whose match results read a name by its group number: a
+ * repeated name's alias has none.
+ */
+export function compileNumberedRegExpPair(pattern: string, flags: string): StaticRegExpPairBuild {
+  const build = compileStaticRegExpPair(pattern, flags);
+  if (!("program" in build)) return build;
+  const { groupNames, nGroups } = build.program;
+  const aliased = [...groupNames.values()].some((group) => group >= nGroups);
+  return aliased ? { refusal: "duplicate capture group name" } : build;
+}
+
 /** Parses `flags`, refuses those the engine lacks, and turns the engine's refusal errors into a refusal. */
 function withEngineFlags(flags: string, build: (flagBits: number) => StaticRegExpPairBuild): StaticRegExpPairBuild {
   try {

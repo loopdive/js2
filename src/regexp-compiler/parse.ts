@@ -80,14 +80,16 @@ export type ReNode =
   | { kind: "plus"; node: ReNode; greedy: boolean }
   | { kind: "opt"; node: ReNode; greedy: boolean }
   | { kind: "repeat"; node: ReNode; min: number; max: number; greedy: boolean } // max=-1 => unbounded
-  | { kind: "group"; node: ReNode; capIndex: number; name: string | null }; // capIndex<0 => non-capturing
+  // capIndex<0 => non-capturing. `alias`: the capture every group of a repeated name also writes (#8847).
+  | { kind: "group"; node: ReNode; capIndex: number; name: string | null; alias?: number };
 
 export interface ParsedRegex {
   root: ReNode;
   /** Number of capturing groups (group 0 / whole match NOT included). */
   numCaptures: number;
-  /** Capture name → 1-based group index for named groups. */
+  /** Capture name → 1-based group index; a repeated name's alias ({@link GroupScan}), past the numbered groups. */
   groupNames: Map<string, number>;
+  numAliases: number;
 }
 
 interface UnicodeStringTrieNode {
@@ -226,12 +228,22 @@ function decodeGroupName(raw: string): string {
  * (§22.2.1 NcapturingParens — counted over the WHOLE pattern, so `\1(a)` is a
  * legal forward reference), and `\k<name>` may reference a group declared
  * later. Skips class bodies and escapes so `([(]` does not miscount.
+ *
+ * (#8847) A name several groups declare (ES2025) gets an alias: a capture past the numbered ones that each of them
+ * writes beside its own. At most one of them takes part in a match, so the alias is what `groups.name`, `$<name>` and
+ * `\k<name>` read, and nothing after the compiler knows that a name can repeat.
  */
-function scanGroups(src: string): { count: number; names: Map<string, number> } {
+interface GroupScan {
+  readonly count: number;
+  readonly names: Map<string, number>;
+  readonly aliases: number;
+}
+function scanGroups(src: string): GroupScan {
   let i = 0;
   let inClass = false;
   let count = 0;
   const names = new Map<string, number>();
+  const repeated = new Set<string>();
   while (i < src.length) {
     const c = src[i]!;
     if (c === "\\") {
@@ -256,7 +268,8 @@ function scanGroups(src: string): { count: number; names: Map<string, number> } 
           while (j < src.length && src[j] !== ">") rawName += src[j++];
           const name = decodeGroupName(rawName);
           count++;
-          if (!names.has(name)) names.set(name, count);
+          if (names.has(name)) repeated.add(name);
+          else names.set(name, count);
         }
       } else {
         count++;
@@ -264,8 +277,23 @@ function scanGroups(src: string): { count: number; names: Map<string, number> } 
     }
     i++;
   }
-  return { count, names };
+  let aliases = 0;
+  for (const name of names.keys()) if (repeated.has(name)) names.set(name, count + ++aliases);
+  return { count, names, aliases };
 }
+
+/** A disjunction the parser is in, and the number of its current alternative. */
+interface Branch {
+  readonly disjunction: object;
+  alternative: number;
+}
+
+/** MightBothParticipate (§22.2.1.1): no disjunction holds the two positions in different alternatives. */
+const mightBothParticipate = (left: readonly Branch[], right: readonly Branch[]): boolean =>
+  !left.some(({ disjunction, alternative }, depth) => {
+    const other = right[depth];
+    return other?.disjunction === disjunction && other.alternative !== alternative;
+  });
 
 class Parser {
   private pos = 0;
@@ -274,6 +302,11 @@ class Parser {
   private readonly totalCaptures: number;
   /** Name → group index over the whole pattern (pre-scanned, forward refs ok). */
   readonly groupNames: Map<string, number>;
+  readonly numAliases: number;
+  /** The disjunctions around the current position, outermost first. */
+  private readonly branches: Branch[] = [];
+  /** Where each group of a name stands. */
+  private readonly namePositions = new Map<string, Branch[][]>();
   /** Code-point mode (`u` or `v`). #1911 Slice B. */
   private readonly unicode: boolean;
   /** UnicodeSets mode (`v`) — affects class-source extraction (nesting). */
@@ -289,6 +322,7 @@ class Parser {
     const scan = scanGroups(src);
     this.totalCaptures = scan.count;
     this.groupNames = scan.names;
+    this.numAliases = scan.aliases;
     this.unicode = (flags & (RE_FLAG_U | RE_FLAG_V)) !== 0;
     this.vMode = (flags & RE_FLAG_V) !== 0;
     this.iState = (flags & RE_FLAG_I) !== 0;
@@ -602,11 +636,15 @@ class Parser {
   }
 
   private parseAlternation(): ReNode {
+    const branch: Branch = { disjunction: {}, alternative: 0 };
+    this.branches.push(branch);
     const options: ReNode[] = [this.parseConcat()];
     while (this.peek() === "|") {
       this.next();
+      branch.alternative++;
       options.push(this.parseConcat());
     }
+    this.branches.pop();
     return options.length === 1 ? options[0]! : { kind: "alt", options };
   }
 
@@ -777,13 +815,7 @@ class Parser {
           this.next();
           name = decodeGroupName(rawName);
           capIndex = ++this.numCaptures;
-          // The pre-scan kept the FIRST index for each name; a different index
-          // here means the pattern re-declares the name — ES2025 duplicate
-          // named groups stay outside the subset until the alternative-scoped
-          // semantics land.
-          if (this.groupNames.get(name) !== capIndex) {
-            throw new RegexUnsupportedError(`duplicate capture group name '${name}'`);
-          }
+          this.declareName(name);
         }
       } else if (t === "=" || t === "!") {
         // lookahead (?= / ?! — #1911
@@ -819,7 +851,18 @@ class Parser {
     if (modifiers !== null) {
       return { kind: "modGroup", add: modifiers.add, remove: modifiers.remove, node: inner };
     }
-    return { kind: "group", node: inner, capIndex, name };
+    const named = name === null ? undefined : this.groupNames.get(name)!;
+    return { kind: "group", node: inner, capIndex, name, ...(named === capIndex || !named ? {} : { alias: named }) };
+  }
+
+  /** Record a group of `name` here; two groups of one name that might both take part are an early error (§22.2.1.1). */
+  private declareName(name: string): void {
+    const position = this.branches.map((branch) => ({ ...branch }));
+    const earlier = this.namePositions.get(name) ?? [];
+    if (earlier.some((other) => mightBothParticipate(other, position))) {
+      throw new RegexUnsupportedError(`duplicate capture group name '${name}'`);
+    }
+    this.namePositions.set(name, [...earlier, position]);
   }
 
   /** Parse `ims-ims:` after `(?` (regexp-modifiers proposal). The cursor sits
@@ -872,12 +915,9 @@ class Parser {
       return { kind: "class", ranges: SPACE, negated: true };
     }
     if (e === "b" || e === "B") {
-      // §22.2.2.6: under u+i, IsWordChar adds U+017F/U+212A — the VM's ASCII
-      // word check would be silently wrong, so refuse that combination.
-      if (this.unicode && this.iState) {
-        throw new RegexUnsupportedError(`\\${e} with the u+i Unicode word characters — #1911 Slice B residual`);
-      }
       this.next();
+      // §22.2.2.6: under u+i, IsWordChar adds U+017F/U+212A, which the VM's ASCII word check lacks.
+      if (this.unicode && this.iState) return this.foldedWordBoundary(e === "B");
       return { kind: "wordBoundary", negated: e === "B" };
     }
     if (e >= "1" && e <= "9") {
@@ -933,6 +973,22 @@ class Parser {
     }
     if (this.unicode) return this.parseUnicodeEscapeTail();
     return { kind: "char", code: this.parseEscapedCodeUnit() };
+  }
+
+  /** (#8847) `\b` or `\B` over the u+i word characters `\w` matches: one look behind, one ahead, in both orders. */
+  private foldedWordBoundary(negated: boolean): ReNode {
+    const word = this.uEnum("\\w");
+    const side = (behind: boolean, isWord: boolean): ReNode => ({
+      kind: "lookaround",
+      node: word,
+      negated: !isWord,
+      behind,
+    });
+    const sides = (before: boolean): ReNode => ({
+      kind: "concat",
+      parts: [side(true, before), side(false, before === negated)],
+    });
+    return { kind: "alt", options: [sides(true), sides(false)] };
   }
 
   /** Backreference node with the u+i guard: the VM compares ASCII-folded
@@ -1195,5 +1251,5 @@ class Parser {
 export function parsePattern(pattern: string, flags = 0): ParsedRegex {
   const p = new Parser(pattern, flags);
   const root = p.parse();
-  return { root, numCaptures: p.numCaptures, groupNames: p.groupNames };
+  return { root, numCaptures: p.numCaptures, groupNames: p.groupNames, numAliases: p.numAliases };
 }

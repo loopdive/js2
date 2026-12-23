@@ -36,7 +36,7 @@ export const F_RP = 9; // (ref $i32arr) range pool
 export const F_RLEN = 10; // used i32 slots in F_RP
 export const F_NCAP = 11; // captures seen so far by the parser
 export const F_TCAP = 12; // total captures (pre-scan)
-export const F_NAMES = 13; // (ref $i32arr) [start, len] of each group name, by capture index
+export const F_NAMES = 13; // (ref $i32arr) NAME_WIDTH words of each group name, by capture index
 export const F_HASNAMES = 14; // 1 when the pattern declares a named group
 export const F_PROG = 15; // (ref $i32arr) bytecode
 export const F_PC = 16; // emitted instruction count
@@ -55,9 +55,18 @@ export const F_T1 = 28; // scratch result slot
 export const F_PCI = 29; // parser: case-insensitive (modifier-scoped)
 export const F_PDOTALL = 30; // parser: dotAll (modifier-scoped)
 export const F_PROPS = 31; // 1 when the General_Category table is linked in
+export const F_NPOOL = 32; // (ref $i32arr) code units of the group names
+export const F_NPLEN = 33; // used slots in F_NPOOL
 
-const ARR_FIELDS = new Set([F_NODES, F_RP, F_NAMES, F_PROG, F_CTAB, F_PEND]);
-export const STATE_FIELD_COUNT = 32;
+const ARR_FIELDS = new Set([F_NODES, F_RP, F_NAMES, F_PROG, F_CTAB, F_PEND, F_NPOOL]);
+export const STATE_FIELD_COUNT = 34;
+
+// ---- words of a capture's row in F_NAMES (`names.ts`) -----------------------
+export const NAME_START = 0; // its first code unit in F_NPOOL
+export const NAME_LENGTH = 1; // 0: the capture has no name
+export const NAME_TARGET = 2; // the capture the name reads: itself, a repeated name's alias, 0 in the name's later rows
+export const NAME_SEPARATED = 3; // alternatives that keep it apart from the parser's position
+export const NAME_WIDTH = 4;
 
 // ---- AST node kinds (mirror regexp-compiler/parse.ts ReNode) ---------------
 export const K_CHAR = 0; // a = code point
@@ -76,7 +85,7 @@ export const K_STAR = 13; // child, a = greedy
 export const K_PLUS = 14; // child, a = greedy
 export const K_OPT = 15; // child, a = greedy
 export const K_REP = 16; // child, a = min, b = max (-1 unbounded), c = greedy
-export const K_GROUP = 17; // child, a = capture index
+export const K_GROUP = 17; // child, a = capture index, b = the alias of its repeated name (0: none)
 
 export const NODE_W = 6;
 export const N_KIND = 0;
@@ -143,6 +152,10 @@ export const RX_FN_NAMES = [
   "capVisit",
   "classOffset",
   "drain",
+  "groupAlias",
+  "namedCapture",
+  "isIdentifier",
+  "foldedBoundary",
 ] as const;
 
 export type RxFnName = (typeof RX_FN_NAMES)[number];

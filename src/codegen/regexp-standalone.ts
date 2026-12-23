@@ -57,7 +57,7 @@ import { buildIndexedAnchoredLiteralAltProgram } from "./regex-anchored-alt-inde
 import type { CompiledRegex } from "../regexp-compiler/bytecode.js";
 import { compilePattern } from "../regexp-compiler/compile.js";
 import {
-  compileStaticRegExpPair,
+  compileNumberedRegExpPair,
   compileStaticRegExpPairNoHostCheck,
   staticRegExpPairEngineCompiles,
   staticRegExpPairSyntaxError,
@@ -948,7 +948,7 @@ function compileStaticStandaloneRegExp(
   flags: string,
   node: ts.Node | undefined,
 ): CompiledRegex | null {
-  const build = compileStaticRegExpPair(pattern, flags);
+  const build = compileNumberedRegExpPair(pattern, flags);
   if ("program" in build) return build.program;
   reportStandaloneRegExpUnsupported(ctx, node, build.refusal);
   return null;

@@ -71,6 +71,11 @@ import {
   F_SRC,
   F_UMODE,
   STATE_FIELD_COUNT,
+  F_NPOOL,
+  NAME_LENGTH,
+  NAME_START,
+  NAME_TARGET,
+  NAME_WIDTH,
   type RxEnv,
   type RxFnName,
 } from "./env.js";
@@ -133,6 +138,7 @@ export function buildRegExpPatternCompilerDriverBody(
   init[F_NODES] = newArr(96);
   init[F_RP] = newArr(32);
   init[F_NAMES] = newArr(2);
+  init[F_NPOOL] = newArr(2);
   init[F_PROG] = newArr(96);
   init[F_CTAB] = newArr(16);
   init[F_CI] = flag(RE_FLAG_I);
@@ -211,7 +217,7 @@ export function buildRegExpPatternCompilerDriverBody(
   return { locals: L.defs, body: resolveLabels(body) };
 }
 
-/** Encode the parser's source spans in GetSubstitution's [count, (group, length, chars...)*] layout. */
+/** Encode the parser's names in GetSubstitution's [count, (group, length, chars...)*] layout. */
 function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X): X {
   const table = locals.add("replacementNames", { kind: "ref", typeIdx: E.arr });
   const count = locals.add("replacementNameCount");
@@ -220,7 +226,7 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
   const length = locals.add("replacementNameLength");
   const offset = locals.add("replacementNameOffset");
   const char = locals.add("replacementNameIndex");
-  const span = (index: X) => ag(E, field(F_NAMES), index);
+  const nameOf = (word: number) => ag(E, field(F_NAMES), add(mul(get(group), c(NAME_WIDTH)), c(word)));
   const write = (value: X) => [...as(E, get(table), get(pos), value), ...inc(pos)];
   const capacity: X = [
     ...field(F_HASNAMES),
@@ -237,15 +243,15 @@ function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) =
       ...set(pos, c(1)),
       ...set(group, c(1)),
       ...whileLoop("replacementGroups", le(get(group), field(F_TCAP)), [
-        ...set(length, span(add(mul(get(group), c(2)), c(1)))),
-        ...if_(get(length), [
+        ...if_(nameOf(NAME_TARGET), [
           ...inc(count),
-          ...write(get(group)),
+          ...write(nameOf(NAME_TARGET)),
+          ...set(length, nameOf(NAME_LENGTH)),
           ...write(get(length)),
-          ...set(offset, add(field(F_SOFF), span(mul(get(group), c(2))))),
+          ...set(offset, nameOf(NAME_START)),
           ...set(char, c(0)),
           ...whileLoop("replacementNameChars", lt(get(char), get(length)), [
-            ...write([...field(F_SRC), ...add(get(offset), get(char)), { op: "array.get_u", typeIdx: E.sdata }]),
+            ...write(ag(E, field(F_NPOOL), add(get(offset), get(char)))),
             ...inc(char),
           ]),
         ]),

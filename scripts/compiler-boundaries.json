@@ -21000,6 +21000,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/names.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
       "state": "clean",
       "layer": "native-runtime"

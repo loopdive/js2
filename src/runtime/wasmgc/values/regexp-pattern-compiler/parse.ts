@@ -86,11 +86,10 @@ import {
 } from "./dsl.js";
 import { isAsciiLetter, isDigit, kindOf, peek, peekAt, syntax, unsupported } from "./core.js";
 import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S } from "../../../contracts/regexp-bytecode.js";
+import { defineNames, separate } from "./names.js";
 
 const ch = (s: string): number => s.charCodeAt(0);
 const is = (v: X, ...chars: string[]): X => anyOf(...chars.map((s) => eq(v, c(ch(s)))));
-const identStart = (v: X): X => anyOf(isAsciiLetter(v), eq(v, c(0x24)), eq(v, c(0x5f)));
-const identPart = (v: X): X => or(identStart(v), isDigit(v));
 
 export function defineParser(E: RxEnv): void {
   defineNames(E);
@@ -98,101 +97,9 @@ export function defineParser(E: RxEnv): void {
   defineAtom(E);
   defineGroup(E);
   defineEscape(E);
+  defineFoldedBoundary(E);
   defineEscapeUnit(E);
   defineClass(E);
-}
-
-/** Group names: parseName, nameIndex, scanGroups. */
-function defineNames(E: RxEnv): void {
-  const { fn } = E;
-  // parseName(st) -> start; consumes `name>`; T0 = name length.
-  defineRxFn(E, "parseName", [], [I32], (L) => {
-    const START = L.add("start");
-    const CH = L.add("ch");
-    return [
-      ...set(START, sg(E, F_POS)),
-      ...whileLoop("name", c(1), [
-        ...set(CH, peek(E)),
-        ...if_(eq(get(CH), c(0x3e)), brk("name")),
-        ...if_(lt(get(CH), c(0)), syntax(E)),
-        // Escaped or non-ASCII names need the ID_Start/ID_Continue tables.
-        ...if_(or(eq(get(CH), c(0x5c)), ge(get(CH), c(0x80))), unsupported(E)),
-        ...if_(eqz(sel(I32, eq(sg(E, F_POS), get(START)), identStart(get(CH)), identPart(get(CH)))), syntax(E)),
-        ...advance(E),
-      ]),
-      ...if_(eq(sg(E, F_POS), get(START)), syntax(E)),
-      ...ss(E, F_T0, sub(sg(E, F_POS), get(START))),
-      ...advance(E),
-      ...get(START),
-    ];
-  });
-
-  // nameIndex(st, start, len, limit) -> capture index 1..limit named so, or -1.
-  defineRxFn(E, "nameIndex", [I32, I32, I32], [I32], (L) => {
-    const K = L.add("k");
-    const I = L.add("i");
-    const S = L.add("s");
-    const names = (index: X): X => ag(E, sg(E, F_NAMES), index);
-    return [
-      ...set(K, c(1)),
-      ...whileLoop("groups", le(get(K), get(3)), [
-        ...if_(eq(names(add(mul(get(K), c(2)), c(1))), get(2)), [
-          ...set(S, names(mul(get(K), c(2)))),
-          ...set(I, c(0)),
-          ...whileLoop("chars", lt(get(I), get(2)), [
-            ...if_(ne(src(E, add(get(S), get(I))), src(E, add(get(1), get(I)))), brk("chars")),
-            ...inc(I),
-          ]),
-          ...if_(eq(get(I), get(2)), ret(get(K))),
-        ]),
-        ...inc(K),
-      ]),
-      ...c(-1),
-    ];
-  });
-
-  // scanGroups(st): total capture count + named-group table, before parsing
-  // (a decimal escape is a backreference only up to the TOTAL count, and
-  // `\k<name>` may reference a later group).
-  defineRxFn(E, "scanGroups", [], [], (L) => {
-    const COUNT = L.add("count");
-    const IN_CLASS = L.add("inClass");
-    const CH = L.add("ch");
-    const START = L.add("start");
-    return [
-      ...ss(E, F_POS, c(0)),
-      ...whileLoop("scan", lt(sg(E, F_POS), sg(E, F_SLEN)), [
-        ...set(CH, peek(E)),
-        ...if_(eq(get(CH), c(0x5c)), [...advance(E, 2), ...cont("scan")]),
-        ...if_(get(IN_CLASS), [...if_(eq(get(CH), c(0x5d)), set(IN_CLASS, c(0))), ...advance(E), ...cont("scan")]),
-        ...if_(eq(get(CH), c(0x5b)), set(IN_CLASS, c(1))),
-        ...if_(eq(get(CH), c(0x28)), [
-          ...if_(
-            eq(peekAt(E, 1), c(0x3f)),
-            if_(allOf(eq(peekAt(E, 2), c(0x3c)), ne(peekAt(E, 3), c(0x3d)), ne(peekAt(E, 3), c(0x21))), [
-              ...inc(COUNT),
-              ...advance(E, 3),
-              ...set(START, call(fn.parseName, ST)),
-              // Grow first: nameIndex reads every earlier slot, including the
-              // zero (unnamed) slots of preceding plain groups.
-              ...ss(E, F_NAMES, call(fn.grow, sg(E, F_NAMES), mul(add(get(COUNT), c(1)), c(2)))),
-              // Duplicate names (ES2025, alternative-scoped) stay refused.
-              ...if_(ge(call(fn.nameIndex, ST, get(START), sg(E, F_T0), sub(get(COUNT), c(1))), c(0)), unsupported(E)),
-              ...as(E, sg(E, F_NAMES), mul(get(COUNT), c(2)), get(START)),
-              ...as(E, sg(E, F_NAMES), add(mul(get(COUNT), c(2)), c(1)), sg(E, F_T0)),
-              ...ss(E, F_HASNAMES, c(1)),
-              ...cont("scan"),
-            ]),
-            inc(COUNT),
-          ),
-        ]),
-        ...advance(E),
-      ]),
-      ...ss(E, F_TCAP, get(COUNT)),
-      ...ss(E, F_NAMES, call(fn.grow, sg(E, F_NAMES), mul(add(get(COUNT), c(1)), c(2)))),
-      ...ss(E, F_POS, c(0)),
-    ];
-  });
 }
 
 /** Disjunction / alternative / quantified term. */
@@ -206,9 +113,13 @@ function defineStructure(E: RxEnv): void {
     const LAST = L.add("last");
     const T = L.add("t");
     const P = L.add("p");
+    const FIRST = L.add("firstGroup");
+    const OPTION = L.add("optionGroup");
     return [
       ...set(ALT, call(fn.node, ST, c(K_ALT), c(0), c(0), c(0))),
       ...set(LAST_OPT, c(-1)),
+      ...set(FIRST, sg(E, F_NCAP)),
+      ...set(OPTION, get(FIRST)),
       ...whileLoop("opts", c(1), [
         ...set(CAT, call(fn.node, ST, c(K_CAT), c(0), c(0), c(0))),
         ...set(LAST, c(-1)),
@@ -223,7 +134,10 @@ function defineStructure(E: RxEnv): void {
         ...set(LAST_OPT, get(CAT)),
         ...if_(ne(peek(E), c(0x7c)), brk("opts")),
         ...advance(E),
+        ...separate(E, P, get(OPTION), sg(E, F_NCAP), 1),
+        ...set(OPTION, sg(E, F_NCAP)),
       ]),
+      ...separate(E, P, get(FIRST), get(OPTION), -1),
       ...if_(lt(nf(E, nf(E, get(ALT), N_CHILD), N_NEXT), c(0)), ret(nf(E, get(ALT), N_CHILD))),
       ...get(ALT),
     ];
@@ -369,6 +283,7 @@ function defineGroup(E: RxEnv): void {
   defineRxFn(E, "parseGroup", [], [I32], (L) => {
     const MODE = L.add("mode"); // 0 capture · 1 non-capturing · 2 lookaround · 3 modifiers
     const CAP = L.add("cap");
+    const ALIAS = L.add("alias");
     const NEG = L.add("neg");
     const BEHIND = L.add("behind");
     const ADDF = L.add("addFlags");
@@ -418,7 +333,7 @@ function defineGroup(E: RxEnv): void {
                     [
                       ...ss(E, F_NCAP, add(sg(E, F_NCAP), c(1))),
                       ...set(CAP, sg(E, F_NCAP)),
-                      ...set(T, call(fn.parseName, ST)),
+                      ...set(ALIAS, call(fn.groupAlias, ST)),
                     ],
                   ),
                 ],
@@ -469,7 +384,7 @@ function defineGroup(E: RxEnv): void {
             I32,
             eq(get(MODE), c(3)),
             call(fn.node, ST, c(K_MOD), get(ADDF), get(REMF), c(0)),
-            call(fn.node, ST, c(K_GROUP), get(CAP), c(0), c(0)),
+            call(fn.node, ST, c(K_GROUP), get(CAP), get(ALIAS), c(0)),
           ),
         ),
       ),
@@ -504,6 +419,7 @@ function defineEscape(E: RxEnv): void {
       ]),
       ...if_(is(get(EC), "b", "B"), [
         ...advance(E),
+        ...if_(allOf(sg(E, F_UMODE), sg(E, F_PCI)), ret(call(fn.foldedBoundary, ST, eq(get(EC), c(0x42))))),
         ...ret(call(fn.node, ST, c(K_WB), eq(get(EC), c(0x42)), c(0), c(0))),
       ]),
       ...if_(between(get(EC), 0x31, 0x39), [
@@ -521,12 +437,7 @@ function defineEscape(E: RxEnv): void {
       ...if_(eq(get(EC), c(0x6b)), [
         ...if_(sg(E, F_HASNAMES), [
           ...advance(E),
-          ...if_(ne(peek(E), c(0x3c)), syntax(E)),
-          ...advance(E),
-          ...set(S, call(fn.parseName, ST)),
-          ...set(V, call(fn.nameIndex, ST, get(S), sg(E, F_T0), sg(E, F_TCAP))),
-          ...if_(lt(get(V), c(0)), syntax(E)),
-          ...ret(call(fn.node, ST, c(7 /* K_BACKREF */), get(V), c(0), c(0))),
+          ...ret(call(fn.node, ST, c(7 /* K_BACKREF */), call(fn.namedCapture, ST), c(0), c(0))),
         ]),
         ...if_(sg(E, F_UMODE), syntax(E)),
         ...advance(E),
@@ -545,6 +456,41 @@ function defineEscape(E: RxEnv): void {
       ...set(V, call(fn.escapeUnit, ST, c(0))),
       ...if_(sg(E, F_UMODE), ret(call(fn.uChar, ST, get(V)))),
       ...call(fn.node, ST, c(K_CHAR), get(V), c(0), c(0)),
+    ];
+  });
+}
+
+/** foldedBoundary(st, negated) -> `\b` / `\B` over the u+i word characters, as parse.ts's `foldedWordBoundary`: one look
+ *  behind and one ahead, in both orders, over a class of `\w` with U+017F and U+212A. */
+function defineFoldedBoundary(E: RxEnv): void {
+  const { fn } = E;
+  const node = (kind: number, a: X = c(0), b: X = c(0)): X => call(fn.node, ST, c(kind), a, b, c(0));
+  defineRxFn(E, "foldedBoundary", [I32], [I32], (L) => {
+    const NEGATED = 1;
+    const START = L.add("start");
+    const WORD = L.add("word");
+    const [BEHIND, AHEAD, CAT, OTHER, ALT] = ["behind", "ahead", "cat", "other", "alt"].map((name) => L.add(name));
+    /** `before`: the look behind finds a word character. */
+    const sides = (before: number): X => [
+      ...set(BEHIND, node(K_LOOK, c(1 - before), c(1))),
+      ...set(AHEAD, node(K_LOOK, before ? eqz(get(NEGATED)) : get(NEGATED))),
+      ...nset(E, get(BEHIND), N_CHILD, get(WORD)),
+      ...nset(E, get(AHEAD), N_CHILD, get(WORD)),
+      ...nset(E, get(BEHIND), N_NEXT, get(AHEAD)),
+      ...set(CAT, node(K_CAT)),
+      ...nset(E, get(CAT), N_CHILD, get(BEHIND)),
+    ];
+    return [
+      ...set(START, sg(E, F_RLEN)),
+      ...call(fn.shorthand, ST, c(0x77), c(0)),
+      ...set(WORD, call(fn.classNode, ST, c(K_CPCLASS), get(START), c(0))),
+      ...sides(1),
+      ...set(OTHER, get(CAT)),
+      ...sides(0),
+      ...nset(E, get(OTHER), N_NEXT, get(CAT)),
+      ...set(ALT, node(K_ALT)),
+      ...nset(E, get(ALT), N_CHILD, get(OTHER)),
+      ...get(ALT),
     ];
   });
 }
