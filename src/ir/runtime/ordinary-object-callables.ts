@@ -117,6 +117,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
   // One field of a time value, by its position in `DATE_COMPONENTS`.
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
+  // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
+  "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
+  "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
   // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
   "js.object.date-iso-string": declaration(
     "js.object.date-iso-string",
@@ -207,11 +210,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
   "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
-  // [[ProxyHandler]].
+  // [[ProxyHandler]]; (#8602) IsCallable of a value that may be one.
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-callable": declaration("js.object.proxy-callable", [EXTERNAL], [BOOLEAN]),
   // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
   // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
   // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).
@@ -428,20 +432,32 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#7771) JSON.parse of a string with a callable reviver or null.
   "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#8360) JSON.rawJSON's frozen object of a checked text.
+  "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
   // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
   "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
+  "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
+  "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
+  "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),
+  "js.object.decode-uri-component": declaration("js.object.decode-uri-component", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
   // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#8349) `a <operation> b` of two BigInt carriers (the operation a `BIGINT_ARITHMETIC` value), and a BigInt's
+  // ordering (-1, 0, 1) against another BigInt or against a Number (NaN where the Number is NaN).
+  "js.object.bigint-arithmetic": declaration("js.object.bigint-arithmetic", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.bigint-compare": declaration("js.object.bigint-compare", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.bigint-compare-number": declaration("js.object.bigint-compare-number", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7732) `typeof v === "bigint"`: the realm's own carrier test.
   "js.object.is-bigint": declaration("js.object.is-bigint", [EXTERNAL], [BOOLEAN]),
   // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or

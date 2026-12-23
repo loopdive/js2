@@ -9,7 +9,9 @@ import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/p
 import { compile } from "../src/index.js";
 import { detectI32LoopVar, readsAtInteger } from "../src/ir/analysis/loop-counter.js";
 import { ts } from "../src/ts-api.js";
+import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { watFunction } from "./helpers/wat-functions.js";
 
 const LIMITED = "if (++s > 40) break;";
 const big = "Number('3000000000')";
@@ -71,12 +73,15 @@ const names = Object.keys(PROGRAMS);
 const functions = names.map((name, index) => `export function run${index}(): number { ${PROGRAMS[name]} }`).join("\n");
 const inJs = names.map((name) => new Function(PROGRAMS[name]!)());
 
-function results(binary: Uint8Array): unknown[] {
-  const exports = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {}).exports as Record<
-    string,
-    () => number
-  >;
+function start(binary: Uint8Array): Record<string, () => number> {
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(binary as BufferSource), {});
+  const exports = instance.exports as Record<string, () => number>;
   exports.__module_init?.();
+  return exports;
+}
+
+function results(binary: Uint8Array): unknown[] {
+  const exports = start(binary);
   return names.map((_, index) => exports[`run${index}`]!());
 }
 
@@ -166,10 +171,7 @@ describe("#3760 the range of a for counter", () => {
     ],
   ])("keeps %s", async (_, source, expected) => {
     for (const options of [{}, { experimentalIR: false } as const]) {
-      const module = new WebAssembly.Module((await ordinary(source, options)).binary as BufferSource);
-      const exports = new WebAssembly.Instance(module, {}).exports as Record<string, () => number>;
-      exports.__module_init?.();
-      expect(exports.run!()).toBe(expected);
+      expect(start((await ordinary(source, options)).binary).run!()).toBe(expected);
     }
   });
 
@@ -196,10 +198,61 @@ describe("#3760 the range of a for counter", () => {
     expect(await count("const b = [n]; b.length = n; for (let i = 0; i < b.length; i++) s += b[i];")).toBe(2);
     expect(await count("let m = n; if (n > 9) m = 9; for (let i = 0; i < m; i++) s += a[i];")).toBe(2);
     expect(await count("let m = n; for (let i = 0; i < m; i++) { s += a[i]; m = m - 1; }")).toBe(1);
-    const nested = `for (let i = 0; i < n; i++) { const p = n + i;
-      for (let j = 0; j < p; j++) { const q = p + j;
+    const nested = (limit: string): string => `for (let i = 0; i < n; i++) { const p = n + i;
+      for (let j = 0; j < p; j++) { const q = ${limit};
         for (let k = 0; k < q; k++) s += a[k]; } }`;
-    expect(await count(nested)).toBe(4);
+    // One check of `p` proves `j` and `k`: `p + j` stays below 2^31. Twice `p` does not, so `k` has its own check.
+    expect(await count(nested("p + j"))).toBe(5);
+    expect(await count(nested("p + p + j"))).toBe(4);
+  });
+
+  // #8655: no code sets the `length` of a number vector (#8369), so a bound by it needs no check. The Prepared pipeline
+  // lays out `d` and `b` as such vectors, but not `a`, and the last program has a vector and an array of one name.
+  it.each([
+    ["for (let i = 0; i < d.length; i++) s = (s * 3 + d[i]) % 1009;", 1, 1],
+    ["for (let i = 0; d.length > i; i++) s = (s * 3 + d[i]) % 1009;", 1, 1],
+    ["for (let i = 0; i < e.length; i++) s = (s * 3 + d[i]) % 1009;", 1, 1],
+    ["for (let i = 0; i < d.length - 1; i++) s = (s * 3 + d[i + 1]) % 1009;", 1, 1],
+    ["for (let i = 0; i < d.length + 1; i++) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 1],
+    ["for (let i = 0; i <= d.length; i++) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 1],
+    ["for (let i = 0; i > -d.length; i--) s = (s * 3 + d[8 + i]) % 1009;", 1, 1],
+    ["for (let i = 0; i < d.length; i += 2) s = (s * 3 + d[i]) % 1009;", 1, 1],
+    ["for (let i = 0; i < d.length; i++) { if (i < 5) d.push(i); s = (s * 3 + d[i]) % 1009; }", 1, 1],
+    ["for (let i = 0; i < d.length; i++) for (let k = 0; k < 5; k++) s = (s * 3 + d[i] * b[k]) % 1009;", 2, 2],
+    ["for (let i = 0; i < d.length; i++) for (let k = 0; k < b.length; k++) s = (s * 3 + d[i] * b[k]) % 1009;", 2, 2],
+    // After its last iteration the counter is 2^30 - 1 + 2^29 at most, and in the next line 2^31.
+    ["for (let i = 0; i < d.length; i += 536870912) s = (s * 3 + d[i]) % 1009;", 1, 1],
+    ["for (let i = 0; i <= d.length; i += 1073741824) s = (s * 3 + (d[i] > 4 ? 1 : 2)) % 1009;", 1, 0],
+    [`for (let i = 0; i < d.length; i++) for (let k = 0; k < a.length; k += 1000000000) { ${LIMITED} }`, 2, 1],
+    [
+      `for (let k = 0; k < a.length; k += 1000000000) { for (let i = 0; i < d.length; i++) s += d[i] & 1; ${LIMITED} }`,
+      2,
+      1,
+    ],
+    [
+      `{ const m = []; m.push(3); s += m[0]; } for (let i = 0; i < m.length; i += 1000000000) { if (m[i] === 7) s += 3; ${LIMITED} }`,
+      1,
+      0,
+      "const m = [7]; m.length = 4294967295;",
+    ],
+  ])("emits the loops over a number vector once: %s", async (loop, count, int32Counters, module = "") => {
+    await yieldToRpc();
+    const fill = "for (let i = 0; i < 9; i++) d[i] = i * 2; for (let i = 0; i < 5; i++) b[i] = i;";
+    const body = `const d = [], b = [], a = [7]; a.length = 4294967295; ${fill} const e = d; let s = 1; ${loop} return s;`;
+    const program = typedEntryProgram(`${module} export function run() { ${body} }`, [{ name: "run", arity: 0 }]);
+    const result = await compilePreparedBenchmark(program, { target: "standalone" });
+    if (!result.ok) throw new Error(result.error);
+    expect(start(result.binary).run!()).toBe(new Function(`${module} { ${body} }`)());
+
+    const parsed = readBinaryAllFeatures(result.binary);
+    const text = watFunction(parsed.emitText(), "run").replace(/\s+/g, " ").replaceAll(" )", ")");
+    parsed.dispose();
+    const int32Steps = text.match(
+      /\(local\.set (\$\d+) \(i32\.(add|sub) \(local\.get \1\) \(i32\.const -?\d+\)\)\) \(br /g,
+    );
+    const fills = 2;
+    expect(text.split("(loop ").length - 1 - fills).toBe(count);
+    expect((int32Steps?.length ?? 0) - fills).toBe(int32Counters);
   });
 
   it.each([{}, { experimentalIR: false } as const])("copies only so much of a function (%o)", async (options) => {
@@ -336,6 +389,31 @@ describe("#3760 the range of a for counter", () => {
     const file = ts.createSourceFile("t.ts", source, ts.ScriptTarget.Latest, true);
     const last = file.statements.at(-1)!;
     const counter = detectI32LoopVar((ts.isBlock(last) ? last.statements.at(-1) : last) as ts.ForStatement);
+    expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
+  });
+
+  it.each([
+    ["integers", "for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) use(j);", { min: 0, max: 2 }],
+    // `i` may be 2.5, and then `j` ends at 3.
+    [
+      "a fraction in the bound",
+      "for (let i = n % 1; i < 3; i++) for (let j = 0; j < i; j++) use(j);",
+      { min: 0, max: 3 },
+    ],
+    [
+      "eval next to the loop",
+      "for (let i = 0; i < 3; i++) { for (let j = 0; j < i; j++) use(j); eval(code); }",
+      undefined,
+    ],
+  ])("a counter bounded by another counter: %s", (_, source, range) => {
+    const file = ts.createSourceFile("t.ts", `for (let n = 0; n < 9; n++) { ${source} }`, ts.ScriptTarget.Latest, true);
+    const loops: ts.ForStatement[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isForStatement(node)) loops.push(node);
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    const counter = detectI32LoopVar(loops.at(-1)!);
     expect(counter ? { min: counter.min, max: counter.max } : undefined).toEqual(range);
   });
 });

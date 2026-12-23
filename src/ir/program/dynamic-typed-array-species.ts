@@ -17,6 +17,7 @@ import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { requireSameContentType } from "./dynamic-typed-array-content.js";
 import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /** `otherwise`, unless `ctor` is %TypedArray%: then its [[Construct]]'s TypeError (§23.2.1.1). */
@@ -130,11 +131,11 @@ export function typedArraySpeciesCreate(
   return [
     ...read.instrs,
     read.get,
-    ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
+    ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
     b.branch(
       valid,
       (r) =>
-        b.splitKinds(
+        b.answeringProxies.splitKinds(
           instr,
           ctor,
           (kind) => kind === "undefined",

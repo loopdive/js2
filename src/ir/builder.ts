@@ -53,10 +53,13 @@ import type { IrCountedStringAppendSiteId } from "./strings/counted-string-appen
 // defaulting to `producer.ts`'s) instead of reaching for the global inside
 // `emitUnbox`, and `emitUnbox`/`emitTagTest` take a neutral `TagId`. `js-tag.ts`
 // is no longer imported: the builder names no ECMAScript partition.
+import { loweringTrace } from "./lowering/lowering-trace.js";
 import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
+import { readsCallFrame } from "./core/closure-invocation-callables.js";
+import { IrInvariantError } from "./outcomes.js";
 
 type CapturedBuilderSite = Extract<IrSiteId, { readonly origin: IrSourceMapOrigin }>;
 
@@ -93,6 +96,9 @@ export class IrFunctionBuilder {
   // before the first block is opened. Default is `"regular"` (no special
   // treatment in lowering).
   private funcKind: "regular" | "generator" | "async" = "regular";
+  private properTail = false;
+  /** (#8731) A call that enters source code without the dispatcher is emitted ({@link requireEntryFrame}). */
+  private calledSource = false;
   // #2952 slice 2 — per-function loop-label allocator (see IrLabelId in
   // nodes.ts). Labels identify loop frames for `br.label`; unlabeled
   // break/continue resolve to the innermost loop's synthesised label.
@@ -259,7 +265,7 @@ export class IrFunctionBuilder {
       blockArgs: cur.blockArgs,
       blockArgTypes: cur.blockArgTypes,
       instrs: cur.instrs,
-      terminator,
+      terminator: loweringTrace.placed(terminator),
     });
     this.current = null;
   }
@@ -286,6 +292,9 @@ export class IrFunctionBuilder {
     resultType: IrType | null,
     prototypeMethod?: string,
   ): IrValueId | null {
+    const { binding } = target;
+    if (binding.kind === "unit") this.calledSource = true;
+    else if (binding.kind === "intrinsic" && readsCallFrame(binding.symbol)) this.requireEntryFrame(binding.symbol);
     const result = this.freshResult(resultType);
     // #1588 Phase 2: a call that produces a string is a string allocation site.
     // Minting the id is inert at lowering (the encoding analysis reads it; the
@@ -760,6 +769,7 @@ export class IrFunctionBuilder {
         `IrFunctionBuilder: emitDynArgumentsLength formals must be a non-negative integer, got ${formals} (#7106 S1e) (func ${this.id.name})`,
       );
     }
+    this.requireEntryFrame("arguments.length");
     const resultType: IrType = irVal({ kind: "f64" });
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.arguments_length", formals, result, resultType });
@@ -768,6 +778,7 @@ export class IrFunctionBuilder {
 
   /** #7106 S3c — the ordinary function invocation's `this` binding; result dynamic. */
   emitDynCurrentThis(strict: boolean): IrValueId {
+    this.requireEntryFrame("this");
     const resultType = irDynamic();
     const result = this.freshValue(resultType);
     this.pushInstr({ kind: "dyn.current_this", strict, result, resultType });
@@ -1171,6 +1182,7 @@ export class IrFunctionBuilder {
    * for the SSA def, or null for a void call in statement position.
    */
   emitClosureCall(callee: IrValueId, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
+    this.calledSource = true;
     const result = this.freshResult(resultType);
     this.pushInstr({
       kind: "closure.call",
@@ -1576,6 +1588,7 @@ export class IrFunctionBuilder {
       ...(closureSubtype ? { closureSubtype } : {}),
       ...(this.slotDefs.length > 0 ? { slots: [...this.slotDefs] } : {}),
       ...(this.funcKind !== "regular" ? { funcKind: this.funcKind } : {}),
+      ...(this.properTail ? { properTail: true as const } : {}),
     };
   }
 
@@ -1591,6 +1604,26 @@ export class IrFunctionBuilder {
       throw new Error(`IrFunctionBuilder: setFuncKind conflict in ${this.id.name} (was ${this.funcKind}, now ${kind})`);
     }
     this.funcKind = kind;
+  }
+
+  /** (#8731) The function is strict code with a call in tail position (`hasTailCall`). */
+  setProperTail(): void {
+    this.properTail = true;
+  }
+
+  /**
+   * (#8731) The call frame's shared state (`this`, the argument count, the extra arguments, new.target) is this call's
+   * at entry only: a source function called without the dispatcher can tail call through it, which leaves its callee's
+   * state. So a read stands before every such call, and in no buffer, which a loop could run again.
+   */
+  private requireEntryFrame(what: string): void {
+    // invariant (producer-promise): each entry binds its frame's values first (`enterClosure`, `takeEntry`).
+    if (this.calledSource || this.bodyBuffer !== null)
+      throw new IrInvariantError(
+        "selection-preparation-mismatch",
+        "build",
+        `IrFunctionBuilder: ${what} is read after the function's entry (func ${this.id.name})`,
+      );
   }
 
   /**
@@ -1676,11 +1709,8 @@ export class IrFunctionBuilder {
    * the surrounding block's instr list.
    */
   private pushInstr(instr: IrInstr): void {
-    if (this.bodyBuffer !== null) {
-      this.bodyBuffer.push(instr);
-      return;
-    }
-    this.requireBlock().instrs.push(instr);
+    const buffer = this.bodyBuffer ?? this.requireBlock().instrs;
+    buffer.push(loweringTrace.placed(instr));
   }
 
   // --- slot allocation (slice 6 — #1169e) ---------------------------------

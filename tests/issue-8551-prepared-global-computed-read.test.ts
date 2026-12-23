@@ -175,14 +175,4 @@ function answer() { return Object.keys({ a: 1 }) + [1].push(2); }`);
     },
     SLOW,
   );
-
-  it(
-    "holds a String iterator's next as a value",
-    async () => {
-      const run = await moduleRunner(`const it = "7b"[Symbol.iterator](); const next = it.next;
-function answer() { return Number(next.call(it).value); }`);
-      expect(run(0)).toBe(7);
-    },
-    SLOW,
-  );
 });

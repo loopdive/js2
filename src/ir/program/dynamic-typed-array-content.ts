@@ -12,7 +12,7 @@ import {
   type BigIntArrayConstructor,
   type TypedArrayConstructor,
 } from "./builtin-prototype-keys.js";
-import { toBigInt } from "./dynamic-bigint.js";
+import { bigintOf } from "./dynamic-bigint.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeError } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
@@ -81,7 +81,7 @@ export function elementConversion(
       ...isBigIntArray(b, target, ofBigInts),
       b.branch(
         ofBigInts,
-        (r) => toBigInt(b, instr, value, r),
+        (r) => bigintOf(b, instr, value, r, "reject"),
         (r) => {
           const number = b.fresh();
           return [...toNumber(b, instr, value, number), b.intrinsic(instr, "js.number.box", [number], r)];

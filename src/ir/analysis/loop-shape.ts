@@ -29,6 +29,7 @@ import {
   identifierWritesOf,
   isBindingSiteName,
   isLexicalBindingWrite,
+  isStoreTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 
@@ -114,30 +115,28 @@ export function loopBodyKeepsElementRead(body: ts.Statement, indexName: string, 
 // #2766 — exported so the IR `lowerForStatement` (src/ir/from-ast.ts) can reuse
 // the exact same counted-loop non-mutation proof when porting the
 // `safeIndexedArrays` in-bounds proof into the IR.
-export function loopBodyMutatesIndexOrArray(body: ts.Statement, indexName: string, arrayName: string): boolean {
+export function loopBodyMutatesIndexOrArray(body: ts.Node, indexName: string, arrayName: string): boolean {
   let mutates = hasDynamicScope(body);
 
   function visit(node: ts.Node): void {
     if (mutates) return;
 
-    // Any store into the index / array binding: assignment, update, destructuring target, for-in/of head, `var`.
+    // Any store into the index / array binding: assignment, update, pattern, for-in/of head, `var`.
     if (identifierWritesOf(node).some(({ target }) => target.text === indexName || target.text === arrayName)) {
       mutates = true;
       return;
     }
 
     // arr.length = …
-    if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
-      const lhs = node.left;
-      if (
-        ts.isPropertyAccessExpression(lhs) &&
-        ts.isIdentifier(lhs.expression) &&
-        lhs.expression.text === arrayName &&
-        lhs.name.text === "length"
-      ) {
-        mutates = true;
-        return;
-      }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === arrayName &&
+      node.name.text === "length" &&
+      isStoreTarget(node)
+    ) {
+      mutates = true;
+      return;
     }
 
     // Any method call on `arr` — conservatively assume it could mutate length

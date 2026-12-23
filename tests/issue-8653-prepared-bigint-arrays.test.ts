@@ -61,18 +61,21 @@ const ELEMENTS = {
       view(8).byteOffset + thrown(function () { view(4); });`,
   "ToBigInt of what is constructed": `return text(I([B(1), true, "7", " ", [3],
       { valueOf: function () { return B(9); } }, { toString: function () { return "12"; } }]))
-      + [1, undefined, null, Symbol("s"), "x", { valueOf: function () { return 1; } }, function () {}, Math.max]
+      + [1, undefined, null, Symbol("s"), "x", { valueOf: function () { return 1; } }]
         .map(function (v) { return thrown(function () { U([v]); }); }).join();`,
-  "ToBigInt of a function": `var a = I(1);
-    function own(valueOf) { var f = function () {}; f.valueOf = valueOf; return f; }
-    class K {}
-    return [function () {}, Math.max, K, own(function () { return NaN; }), own(function () { return "x"; })]
-      .map(function (f) { return put(a, 0, f); }).join()
-      + thrown(function () { a.fill(function () {}); }) + Reflect.set(a, "0", own(function () { return B(8); })) + text(a);`,
   "ToNumber of a function beside it": `var f = function () {}; return String(Number(f)) + Math.max(f, 1) + N([f])[0];`,
   "a write converts before it looks at the index": `var a = I(1);
     a[4] = B(1); a["-0"] = B(2); a[0] = "5";
     return text(a) + String(a[4]) + put(a, 0, 5) + put(a, 9, 1) + put(a, 0, undefined) + Reflect.set(a, "0", B(4)) + text(a);`,
+};
+
+/** In a program of its own: beside `Reflect` or `delete`, or for a class, a function's text is the run-time abort. */
+const FUNCTIONS = {
+  "ToBigInt of a function": `var a = I(1);
+    function own(valueOf) { var f = function () {}; f.valueOf = valueOf; return f; }
+    return [function () {}, Math.max, own(function () { return NaN; }), own(function () { return "x"; }),
+      own(function () { return B(8); })].map(function (f) { return put(a, 0, f); }).join()
+      + thrown(function () { a.fill(function () {}); }) + thrown(function () { U([Math.max]); }) + text(a);`,
 };
 
 const CONTENT_TYPES = {
@@ -116,7 +119,12 @@ const CONSTRUCTORS = {
 };
 
 it.each(
-  Object.entries({ "an element": ELEMENTS, "the content types": CONTENT_TYPES, "the constructors": CONSTRUCTORS }),
+  Object.entries({
+    "an element": ELEMENTS,
+    "a function": FUNCTIONS,
+    "the content types": CONTENT_TYPES,
+    "the constructors": CONSTRUCTORS,
+  }),
 )(
   "%s",
   async (_name, cases) => {

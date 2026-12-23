@@ -18,9 +18,9 @@
  * function value no method can be callable, so only `toString` is consulted. `@@toPrimitive` (§7.1.1 step 2) is reachable only
  * by naming `Symbol`, and such a program refuses by name. (#7354 G1) An error's `toString` is the realm's
  * Error.prototype.toString, which the dispatcher cannot call: recognised by identity and answered here; (#7561) so are
- * a wrapper's `valueOf` and `toString` (`dynamic-builtin-methods.ts`). (#7777) The answer is the primitive as a carrier
- * value, which each conversion finishes in its own way: a program holds the algorithm once per variant
- * (`to-primitive-variants.ts`).
+ * a wrapper's `valueOf` and `toString` (`dynamic-builtin-methods.ts`), and (#8297) a Date's, whose default hint is
+ * String. (#7777) The answer is the primitive as a carrier value, which each conversion finishes in its own way: a
+ * program holds the algorithm once per variant (`to-primitive-variants.ts`).
  */
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
@@ -39,14 +39,12 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
     result: IrValueId,
     resultType: IrType,
   ) => IrInstr;
-  /** Where the program creates function values: `js.value.is_function` of `value` into `result`. */
-  readonly isCallable: ((value: IrValueId, result: IrValueId) => IrInstr) | undefined;
+  /** Where the program creates function values: IsCallable(`value`). */
+  readonly isCallable: ((value: IrValueId) => { readonly instrs: IrInstr[]; readonly cond: IrValueId }) | undefined;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
   /** (F1b) The hint's answer of a function's source text, into `result`. */
   readonly sourceText: (result: IrValueId) => IrInstr[];
-  /** The run-time abort of a receiver whose conversion the realm lacks (a Date), as the answer it never produces. */
-  readonly unsupported: (result: IrValueId) => IrInstr[];
   /**
    * (#7354 G1, #7561) The realm's conversion methods a method read under `name` may be (`conversionMethodTests`):
    * built-ins the dispatcher cannot call, each tested on the method read and answered here.
@@ -85,7 +83,8 @@ export function ordinaryToPrimitive(
 ): IrInstr[] {
   // Without a callable kind `valueOf` is skipped whether held or not, so it is not consulted at all: the answers are
   // the same.
-  const names = !b.isCallable ? ["toString"] : hint === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+  const order = (textual: boolean): readonly string[] =>
+    !b.isCallable ? ["toString"] : textual ? ["toString", "valueOf"] : ["valueOf", "toString"];
   const text = (value: string, r: IrValueId): IrInstr[] => {
     const string = b.fresh();
     return [b.text(value, string), carried(string, r)];
@@ -93,12 +92,12 @@ export function ordinaryToPrimitive(
   // An object's `toString` where its realm chain holds none: the root's own, which the realm lacks.
   const rootToString = (r: IrValueId): IrInstr[] => b.rootToString?.(object, r) ?? text("[object Object]", r);
   // The method `names[index]` and the ones after it, into `r`.
-  const step = (index: number, r: IrValueId): IrInstr[] => {
+  const step = (names: readonly string[], index: number, r: IrValueId): IrInstr[] => {
     const name = names[index];
     // The TypeError does not complete; the text only gives the arm its value.
     if (name === undefined) return [...typeError(b, "Cannot convert object to primitive value"), ...text("", r)];
     const key = b.fresh();
-    const next = (s: IrValueId) => step(index + 1, s);
+    const next = (s: IrValueId) => step(names, index + 1, s);
     const method = (s: IrValueId) => callIfCallable(b, name, object, key, next, s);
     const named = text(name, key);
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
@@ -109,11 +108,20 @@ export function ordinaryToPrimitive(
     const absent = kind === "object" ? rootToString : b.sourceText;
     return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
   };
-  // A Date's default hint differs from the numeric one, and Date.prototype's conversions are not held yet: a Date
-  // aborts before any read.
-  if (kind !== "object" || !b.isDate) return step(0, result);
+  // (#8297) A Date answers the default hint as String (ES5 §8.12.8, §21.4.4.45 Date.prototype[@@toPrimitive]), any
+  // other object as Number.
+  if (hint !== "default" || kind !== "object" || !b.isDate) return step(order(hint === "string"), 0, result);
   const date = b.fresh();
-  return [...b.isDate(object, date), b.branch(date, b.unsupported, (r) => step(0, r), result, b.carrier)];
+  return [
+    ...b.isDate(object, date),
+    b.branch(
+      date,
+      (r) => step(order(true), 0, r),
+      (r) => step(order(false), 0, r),
+      result,
+      b.carrier,
+    ),
+  ];
 }
 
 /**
@@ -129,7 +137,8 @@ function callIfCallable(
   result: IrValueId,
 ): IrInstr[] {
   if (!b.isCallable) return next(result);
-  const [method, callable, value, primitive] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const [method, value, primitive] = [b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.isCallable(method);
   const dispatch = (r: IrValueId): IrInstr[] =>
     b.builtinOnly
       ? b.builtinOnly(r)
@@ -146,8 +155,8 @@ function callIfCallable(
   const skip = (r: IrValueId): IrInstr[] => [carried(object, r)];
   return [
     realmCall("js.object.get", [object, key, object], method),
-    b.isCallable(method, callable),
-    b.branch(callable, call, skip, value, b.carrier),
+    ...callable.instrs,
+    b.branch(callable.cond, call, skip, value, b.carrier),
     ...b.isPrimitive(value, primitive),
     b.branch(primitive, (r) => [carried(value, r)], next, result, b.carrier),
   ];

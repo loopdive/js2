@@ -3,12 +3,14 @@
  * (#8122) Array.prototype.sort (§23.1.3.30) and %TypedArray.prototype%.sort (§23.2.3.29), one algorithm over
  * `elementsOf`: IsCallable of comparefn first, the receiver step and its length, SortIndexedProperties (the elements
  * into a list, {@link mergeSort} of it), then each sorted value Set back from index 0. The two differ in their
- * {@link SortOrder}: an Array's holes are skipped (and deleted after the sorted values), a TypedArray has none.
+ * {@link SortOrder}: an Array's holes are skipped (and deleted after the sorted values), a TypedArray has none. (#8580)
+ * Array.prototype.toSorted (§23.1.3.34) is the same algorithm that answers the sorted list instead ({@link Placing}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   appendAt,
+  arrayLikeElements,
   deleteOrThrow,
   emptyArray,
   getIndex,
@@ -22,11 +24,9 @@ import { INDEX, indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { mergeSort, type SortAfter } from "./dynamic-merge-sort.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { type Arm, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
-
-const METHOD = "sort";
 
 /** What tells the two sorts apart. */
 interface SortOrder {
@@ -38,31 +38,37 @@ interface SortOrder {
   readonly around?: (b: ObjectStaticBuilders, instr: IrInstr, compared: SortAfter) => SortAfter;
 }
 
+/** The answer of a sort by `after` of the `length` elements of `object`. */
+type Placing = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  order: SortOrder,
+  object: IrValueId,
+  length: IrValueId,
+  after: SortAfter,
+) => Arm;
+
 /**
- * The sort of `order` over `elementsOf`: comparefn is `undefined` (or absent) or callable, else the TypeError before
- * the receiver step.
+ * The sort `method` of `order` over `elementsOf`, answered by `placing`: comparefn is `undefined` (or absent) or
+ * callable, else the TypeError before the receiver step.
  */
 const sortOf =
-  (elementsOf: ElementsOf, order: SortOrder) =>
+  (method: string, elementsOf: ElementsOf, order: SortOrder, placing: Placing) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const {
       instr,
       args: [comparefn],
     } = call;
-    const elements = elementsOf(b, call, METHOD);
+    const elements = elementsOf(b, call, method);
     const sorted = (compared: SortAfter) => (object: IrValueId) => (r: IrValueId) => {
       const length = b.fresh();
       const after = order.around ? order.around(b, instr, compared) : compared;
-      return [
-        ...elements.length(object, length),
-        ...sortElements(b, instr, order, object, length, after),
-        carried(object, r),
-      ];
+      return [...elements.length(object, length), ...placing(b, instr, order, object, length, after)(r)];
     };
     const byDefault = order.byDefault(b, instr);
     if (comparefn === undefined) return elements.receive(sorted(byDefault), result, STRING_ELEMENTS);
     const absent = b.holds(instr, comparefn, ["undefined"]);
-    const callable = b.holds(instr, comparefn, ["function"]);
+    const callable = b.callable(instr, comparefn);
     const valid = b.fresh();
     const compared: SortAfter = (x, y, after) => [
       b.branch(
@@ -87,17 +93,21 @@ const sortOf =
     ];
   };
 
-/** SortIndexedProperties of the `length` elements of `object`, then the sorted values Set back (steps 5-9). */
-function sortElements(
+/**
+ * SortIndexedProperties (§23.1.3.30.1) of the `length` elements of `object`, collected into the new Array `list`: the
+ * `count` values in order, in the Array `sorted`, and the index `zero`.
+ */
+function sortedElements(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   order: SortOrder,
   object: IrValueId,
   length: IrValueId,
   after: SortAfter,
-): IrInstr[] {
-  const [list, zero, count, sorted] = Array.from({ length: 4 }, b.fresh);
-  const listed = b.slot(`${METHOD} item count`, INDEX);
+  list: IrValueId,
+) {
+  const [zero, count, sorted] = [b.fresh(), b.fresh(), b.fresh()];
+  const listed = b.slot("sort item count", INDEX);
   const append = (value: IrValueId): IrInstr[] => appendAt(b, listed, list, value);
   const collect = (index: IrValueId): IrInstr[] => {
     const key = b.fresh();
@@ -105,29 +115,50 @@ function sortElements(
     const value = b.fresh();
     return [...getIndex(b, object, index, value), ...append(value)];
   };
+  const instrs: IrInstr[] = [
+    numberConst(0, zero),
+    writeSlot(listed, zero),
+    ...indexLoop(b, "sort read index", zero, length, collect),
+    readSlot(listed, count),
+    ...mergeSort(b, instr, list, count, after, sorted),
+  ];
+  return { zero, count, sorted, instrs };
+}
+
+/** sort's answer: `object`, with the sorted values Set back (steps 5-9). */
+const inPlace: Placing = (b, instr, order, object, length, after) => (r) => {
+  const list = b.fresh();
+  const { zero, count, sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
   const writeBack = (index: IrValueId): IrInstr[] => {
     const [key, value] = [b.fresh(), b.fresh()];
     return [
       ...indexKey(b, index, key),
       ...getIndex(b, sorted, index, value),
-      ...setOrThrow(b, METHOD, object, key, value),
+      ...setOrThrow(b, "sort", object, key, value),
     ];
   };
   const removeHole = (index: IrValueId): IrInstr[] => {
     const key = b.fresh();
-    return [...indexKey(b, index, key), ...deleteOrThrow(b, METHOD, object, key)];
+    return [...indexKey(b, index, key), ...deleteOrThrow(b, "sort", object, key)];
   };
   return [
     ...emptyArray(b, list),
-    numberConst(0, zero),
-    writeSlot(listed, zero),
-    ...indexLoop(b, `${METHOD} read index`, zero, length, collect),
-    readSlot(listed, count),
-    ...mergeSort(b, instr, list, count, after, sorted),
-    ...indexLoop(b, `${METHOD} write index`, zero, count, writeBack),
-    ...(order.skipsHoles ? indexLoop(b, `${METHOD} hole index`, count, length, removeHole) : []),
+    ...instrs,
+    ...indexLoop(b, "sort write index", zero, count, writeBack),
+    ...(order.skipsHoles ? indexLoop(b, "sort hole index", count, length, removeHole) : []),
+    carried(object, r),
   ];
-}
+};
+
+/**
+ * (#8580) toSorted's answer: the sorted list itself. ArrayCreate(`length`) (step 4) makes the list, so its RangeError
+ * precedes every read, and every index is present.
+ */
+const inCopy: Placing = (b, instr, order, object, length, after) => (r) => {
+  const list = b.fresh();
+  const { sorted, instrs } = sortedElements(b, instr, order, object, length, after, list);
+  return [realmCall("js.object.create-array", [length], list), ...instrs, carried(sorted, r)];
+};
 
 /** comparefn's order: ToNumber of its answer for `x` and `y` (with `this` undefined) above +0; NaN is not. */
 function byComparefn(
@@ -241,7 +272,10 @@ const numericOrder =
   };
 
 /** Array.prototype.sort over any array-like. */
-export const arraySort = (elementsOf: ElementsOf) => sortOf(elementsOf, ARRAY_ORDER);
+export const arraySort = (elementsOf: ElementsOf) => sortOf("sort", elementsOf, ARRAY_ORDER, inPlace);
+
+/** (#8580) Array.prototype.toSorted: a hole is the value its Get answers. */
+export const arrayToSorted = sortOf("toSorted", arrayLikeElements, { ...ARRAY_ORDER, skipsHoles: false }, inCopy);
 
 /** %TypedArray.prototype%.sort over a validated TypedArray's elements. */
-export const typedArraySort = (elementsOf: ElementsOf) => sortOf(elementsOf, TYPED_ARRAY_ORDER);
+export const typedArraySort = (elementsOf: ElementsOf) => sortOf("sort", elementsOf, TYPED_ARRAY_ORDER, inPlace);
