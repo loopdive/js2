@@ -78,7 +78,7 @@ describe("#8839 — the types behind a program", () => {
       "undefined()": "number",
       s: "any",
       before: "any",
-      "shown()": "number",
+      "shown()": "bigint | number",
       t: "any",
       "count()": "bigint | number | undefined",
       counter: "bigint | number | undefined",

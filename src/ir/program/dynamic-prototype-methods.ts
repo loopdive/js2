@@ -2,6 +2,7 @@
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { DISPOSABLE_STACK_METHODS, DISPOSABLE_STACK_PROTOTYPE } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS, nativeCollectionMembers } from "../../shared/contracts/keyed-collections.js";
 import { EAGER_ITERATOR_HELPERS, ITERATOR_GETTER_IDS } from "../../shared/contracts/iterator-members.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
@@ -16,7 +17,7 @@ import { AWAIT_ALGORITHMS } from "./dynamic-async-functions.js";
 import { ASYNC_GENERATOR_ALGORITHMS, asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { PROMISE_ALGORITHMS } from "./dynamic-promise.js";
 import { bufferSlice } from "./dynamic-buffer-slice.js";
-import { dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
+import { bufferResize, bufferTransfer, dataViewMethod, type ByteBuffer } from "./dynamic-buffer.js";
 import { typedArrayMethod } from "./dynamic-typed-array-methods.js";
 import { typedArrayFrom, typedArrayOf } from "./dynamic-typed-array-from.js";
 import { UINT8_ARRAY_METHOD_ALGORITHMS, UINT8_ARRAY_STATIC_ALGORITHMS } from "./dynamic-uint8-array-text.js";
@@ -47,16 +48,22 @@ import {
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
+  DATA_VIEW_ACCESSES,
   SYMBOL_ID,
   SYMBOL_STATICS,
   ERROR_IS_ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
   BUILTIN_RUNG_NAMES,
   realmConstructorId,
+  BUFFER_RESIZE_METHOD,
+  BUFFER_TRANSFER_METHODS,
+  NAMED_BUFFER_GETTERS,
   NATIVE_GETTER_IDS,
   ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID,
   GENERATOR_METHODS,
   REGEXP_EXEC_ID,
+  REGEXP_COMPILE_ID,
+  REGEXP_COMPILE_METHOD,
   REGEXP_EXEC_METHOD,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
@@ -143,10 +150,12 @@ import { rawJson } from "./dynamic-raw-json.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayToReversed, arrayToSpliced, arrayWith } from "./dynamic-array-copies.js";
 import { regexpSymbolSplit } from "./dynamic-regexp-split.js";
+import { regexpSymbolMatchAll } from "./regexp-match-all.js";
+import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { regexpSymbolReplace } from "./regexp-symbol-replace.js";
 import { REGEXP_SYMBOL_METHODS, type RegExpSymbolMethod } from "../../runtime/contracts/regexp-symbol-methods.js";
+import { regexpCompile } from "./regexp-compile.js";
 import { regexpExec, regexpSymbolMatchOrSearch, regexpTest } from "./dynamic-regexp-test.js";
-import { arrayCopyWithin, arrayFill } from "./dynamic-array-fill.js";
 import { arrayAt } from "./dynamic-array-at.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
@@ -155,6 +164,7 @@ import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arrayFlat, arrayFlatMap } from "./dynamic-array-flat.js";
 import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort, arrayToSorted } from "./dynamic-array-sort.js";
+import { disposableStackMethod } from "./dynamic-disposable-stacks.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
@@ -218,6 +228,7 @@ const REGEXP_SYMBOL_ALGORITHMS: Readonly<Record<RegExpSymbolMethod["name"], Algo
   match: regexpSymbolMatchOrSearch("match"),
   search: regexpSymbolMatchOrSearch("search"),
   replace: regexpSymbolReplace,
+  matchAll: regexpSymbolMatchAll,
 };
 /**
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
@@ -244,10 +255,16 @@ const nativeGetter: Algorithm = (_, { callee, receiver }, result) => [
   realmCall("js.object.call-getter", [callee, receiver], result),
 ];
 
-/** (#8157) One rung for every native getter of the program's families: one membership test, one call. */
+/**
+ * (#8157) One rung for every native getter of the program's families, (#8571) one held by name where the source spells
+ * it: one membership test, one call.
+ */
 function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   const ids = [
     ...NATIVE_GETTER_IDS.filter(([family]) => holdsFamily(program, family)).flatMap(([, held]) => held),
+    ...(holdsFamily(program, "buffer")
+      ? NAMED_BUFFER_GETTERS.filter(([name]) => heldAsValue(program, { name })).map(([, id]) => id)
+      : []),
     ...(reachesIteratorPrototype(program) ? ITERATOR_GETTER_IDS : []),
   ];
   // A descriptor can expose any held @@species getter. TypedArray is reached
@@ -381,15 +398,32 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "buffer")
       ? [
           bufferSliceRung("ArrayBuffer"),
+          identityRung(realmMethodId("ArrayBuffer.prototype", BUFFER_RESIZE_METHOD), bufferResize, {
+            name: BUFFER_RESIZE_METHOD,
+          }),
+          ...BUFFER_TRANSFER_METHODS.map((name) =>
+            identityRung(
+              realmMethodId("ArrayBuffer.prototype", name),
+              (b, call, r) => bufferTransfer(b, call, name, r),
+              { name },
+            ),
+          ),
           identityRung(realmMethodId("ArrayBuffer", BUILTIN_RUNG_NAMES.arrayBufferIsView), isView, {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,
           }),
-          ...BUILTIN_RUNG_NAMES.dataView.map((name) =>
-            identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
-              name,
-            }),
-          ),
+          // A BigInt element's accessor is a rung where the program holds BigInts, which its name brings.
+          ...BUILTIN_RUNG_NAMES.dataView
+            .filter((name) => !DATA_VIEW_ACCESSES[name].bigint || holdsFamily(program, "bigint"))
+            .map((name) =>
+              identityRung(
+                realmMethodId("DataView.prototype", name),
+                (b, call, r) => dataViewMethod(b, call, name, r),
+                {
+                  name,
+                },
+              ),
+            ),
         ]
       : []),
     ...(holdsFamily(program, "sharedBuffer") ? [bufferSliceRung("SharedArrayBuffer")] : []),
@@ -495,6 +529,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...REGEXP_SYMBOL_METHODS.filter(({ name }) => mayReplaceSymbolMethod(objects, name)).map(({ name, id }) =>
             identityRung(id, REGEXP_SYMBOL_ALGORITHMS[name], {}),
           ),
+          identityRung(REGEXP_COMPILE_ID, regexpCompile, { name: REGEXP_COMPILE_METHOD }),
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
           ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
@@ -567,6 +602,16 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     // (#8071) `then` and `catch`, and the resolving functions' built-ins, which only the realm's caller reaches.
     ...(holdsFamily(program, "promise")
       ? PROMISE_ALGORITHMS.map(({ id, algorithm, ...named }) => identityRung(id, algorithm, named))
+      : []),
+    // (#8565) A stack's disposal calls `dispose` of a resource that is another stack.
+    ...(holdsFamily(program, "disposableStack")
+      ? DISPOSABLE_STACK_METHODS.map((name) =>
+          identityRung(
+            realmMethodId(DISPOSABLE_STACK_PROTOTYPE, name),
+            (b, call, r) => disposableStackMethod(b, name, call, r),
+            { name, realmCalls: name === "dispose" },
+          ),
+        )
       : []),
     // (#8333) Await's closures, which the start of an async function creates.
     ...(holdsFamily(program, "asyncFunction")

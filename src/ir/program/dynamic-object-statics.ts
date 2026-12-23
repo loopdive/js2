@@ -17,18 +17,20 @@ import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
-import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { ownKeyListOf, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { NOT_A_PROTOTYPE, objectSetPrototype, withPrototype } from "./dynamic-set-prototype.js";
 import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import { descriptorFlag } from "./dynamic-descriptor-objects.js";
 import {
   TO_OBJECT,
-  getNamed,
+  namedKey,
   realmCall,
   typeErrorAnswer,
   typeErrorThen,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
-import { objectAssign } from "./dynamic-copy-properties.js";
+import { objectAssign, objectPropertyList } from "./dynamic-copy-properties.js";
+import { objectFromEntries, objectGroupBy } from "./dynamic-iterated-objects.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -45,6 +47,7 @@ import {
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unnamedAccessError } from "./dynamic-property-read-base.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
+import { preventExtensionsOf } from "./dynamic-typed-array-resize.js";
 import {
   ownKeyList,
   ownPropertyOfKind,
@@ -94,6 +97,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly toNumber: Conversion;
   /** (#8297) ToPrimitive under a hint (`conversionBuilders`' `primitiveOf`): its steps and the primitive carrier. */
   readonly primitiveOf: ReturnType<typeof conversionBuilders>["primitiveOf"];
+  /** (#8378) `Number(v)` of a once-evaluated carrier: {@link toNumber}, but a BigInt converts. */
+  readonly numberOfNumeric: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
@@ -279,6 +284,22 @@ export function hasProperty(
   )(result);
 }
 
+/** The own-key list `contract` of `object` as a realm array; (#8676) a proxy's is by its traps. */
+export const ownPropertyKeys = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  contract: OwnKeyListContract,
+): Arm =>
+  withProxies(
+    b,
+    instr,
+    object,
+    (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, contract),
+    (ordinary) => ownKeyList(b, instr, b.program, ordinary, contract),
+    CARRIER,
+  );
+
 /**
  * (#8158) `proxied` where the program holds proxies (`MemberAccessBuilders.proxies`) and the once-evaluated `value` is
  * one, else `ordinary` with it as a value of its other kinds.
@@ -334,7 +355,6 @@ function ordinaryHasProperty(
   known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const resolved = known === "valueOf" && holdsFamily(b.program, "object");
   const safeMiss =
     known !== undefined &&
     !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
@@ -342,13 +362,9 @@ function ordinaryHasProperty(
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
-    realmCall(
-      resolved ? "js.object.has-resolved" : "js.object.has",
-      [receiver, key],
-      resolved || safeMiss ? result : found,
-    ),
+    realmCall("js.object.has", [receiver, key], safeMiss ? result : found),
   ];
-  if (resolved || safeMiss) return query;
+  if (safeMiss) return query;
   const refuse: Arm = (s) => {
     const unread = b.fresh();
     return [
@@ -437,8 +453,8 @@ const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
 
 /**
  * The algorithm of `Object.<name>(…args)` into `result`. `args` is as long as the static's `length`; for a static that
- * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A static
- * of {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
+ * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A
+ * static of {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
@@ -449,6 +465,7 @@ export function objectStatic(
   argumentVector?: IrValueId,
 ): IrInstr[] {
   if (name === "assign") return objectAssign(b, { args, argumentVector }, instr, result);
+  if (name === "entries" || name === "values") return objectPropertyList(b, instr, name, args[0]!, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
@@ -574,10 +591,33 @@ export const definePropertyOrThrow = (
   return unlessUnheldKey(b, instr, object, { key, known: constantArgumentOf(b.definitions, operand) }, described);
 };
 
+/** Whether `key` is the string "length", into `result`. */
+export function isLengthKey(b: ObjectStaticBuilders, key: IrValueId, result: IrValueId): IrInstr[] {
+  const length = namedKey(b, "length");
+  return [...length.instrs, realmCall("js.object.same-value", [key, length.key], result)];
+}
+
+/** An array defines a key that is not `length` while its `length` is writable (§10.4.2.1). */
+const arrayTakesKey =
+  (b: ObjectStaticBuilders, instr: IrInstr, array: IrValueId, key: IrValueId): Arm =>
+  (result) => {
+    const [length, isLength, own] = [namedKey(b, "length"), b.fresh(), b.fresh()];
+    const writable: Arm = (r) => [
+      ...length.instrs,
+      realmCall("js.object.own-descriptor", [array, length.key], own),
+      ...descriptorFlag(b, instr, own, "writable", r),
+    ];
+    return [
+      ...isLengthKey(b, key, isLength),
+      b.branch(isLength, (r) => [booleanConst(false, r)], writable, result, BOOLEAN),
+    ];
+  };
+
 /**
  * [[DefineOwnProperty]](key, ToPropertyDescriptor(attributes)) of an object that is no proxy, then `then` where it
  * answers `true`. The realm's define throws where the operation fails, so where it could answer `false` (an object that
- * is not extensible or is an array, or an own property that is not configurable) it is the run-time abort. `operand`
+ * is not extensible, an own property that is not configurable, (#8559) an array's `length` or, where that is
+ * read-only, any key of the array) it is the run-time abort. `operand`
  * is the value the key was converted from.
  */
 export const ordinaryDefine = (
@@ -591,23 +631,24 @@ export const ordinaryDefine = (
   arrayResult?: Arm,
 ): Arm => {
   const define: Arm = (r) => {
-    const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
-    const configurable = (s: IrValueId): IrInstr[] => {
-      const value = b.fresh();
-      const read = getNamed(b, descriptor, "configurable", value);
-      return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
-    };
+    const [extensible, array, accepts, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
     const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, object, kind)(s);
     const unsupported: Arm = (s) =>
       b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s);
     return [
       realmCall("js.object.is-extensible", [object], extensible),
       ...b.kindChain(instr, object, array, isArray, b.kinds.kindsOf(object), BOOLEAN),
-      { kind: "unary", op: "i32.eqz", rand: array, result: ordinary, resultType: BOOLEAN },
+      b.branch(array, arrayTakesKey(b, instr, object, key), (s) => [booleanConst(true, s)], accepts, BOOLEAN),
       realmCall("js.object.own-descriptor", [object, key], descriptor),
       ...b.kindTest(instr, "undefined", descriptor, absent),
-      b.branch(absent, (s) => [booleanConst(true, s)], configurable, open, BOOLEAN),
-      { kind: "binary", op: "i32.and", lhs: extensible, rhs: ordinary, result: both, resultType: BOOLEAN },
+      b.branch(
+        absent,
+        (s) => [booleanConst(true, s)],
+        (s) => descriptorFlag(b, instr, descriptor, "configurable", s),
+        open,
+        BOOLEAN,
+      ),
+      { kind: "binary", op: "i32.and", lhs: extensible, rhs: accepts, result: both, resultType: BOOLEAN },
       { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
       b.branch(
         certain,
@@ -646,7 +687,7 @@ export const describedBy =
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  name: Exclude<NativeObjectStatic, "assign">,
+  name: Exclude<NativeObjectStatic, "assign" | "entries" | "values">,
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
@@ -734,6 +775,8 @@ function ordinaryObjectStatic(
       );
     case "defineProperties":
       return onObject(unlessUnheldKey(b, instr, first, undefined, (r) => defineAll(first, second, r, "TypeError")));
+    case "fromEntries":
+      return objectFromEntries(b, instr, first)(result);
     case "getOwnPropertyDescriptor":
       return byConverted(
         first,
@@ -778,6 +821,8 @@ function ordinaryObjectStatic(
           nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
+    case "groupBy":
+      return objectGroupBy(b, instr, [first, second!])(result);
     case "getPrototypeOf":
       // §20.1.2.12: ToObject(O).[[GetPrototypeOf]](); a primitive's wrapper links to the realm's wrapper prototype.
       return byKind(
@@ -814,15 +859,18 @@ function ordinaryObjectStatic(
     case "freeze":
     case "seal":
     case "preventExtensions": {
-      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`.
+      // PreventExtensions and SetIntegrityLevel of an ordinary object always succeed; the call answers `first`. (#8692)
+      // PreventExtensions of a view on a resizable buffer does not, which is the TypeError (§20.1.2.18 step 3).
       // ES2015+: a primitive argument is returned as is, never a TypeError.
-      const set = (r: IrValueId) =>
-        name === "preventExtensions"
-          ? [realmCall("js.object.prevent-extensions", [first], r)]
-          : b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
+      const prevents = name === "preventExtensions";
+      const set: Arm = prevents
+        ? preventExtensionsOf(b, first)
+        : (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r);
       return byKind(
         first,
-        (r) => [...set(b.fresh()), carried(first, r)],
+        prevents && b.program.objects.resizableBuffers
+          ? orThrow(b, instr, "Cannot prevent extensions of a view on a resizable buffer", first, set)
+          : (r) => [...set(b.fresh()), carried(first, r)],
         (_kind, r) => [carried(first, r)],
         result,
       );

@@ -34,6 +34,7 @@ import {
   type RealmFamily,
   REALM_OBJECT_ROWS,
 } from "./builtin-prototype-keys.js";
+import { DISPOSABLE_STACK } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
@@ -254,6 +255,7 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
     ...(holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 C2) The dynamic-value legalization of the three operations a plain function takes part in as an object:
- * `this` (`dyn.current_this`), `new` (`dyn.construct`) and `instanceof` (`dyn.instanceof`), and (#7562) the count of
- * its arguments (`dyn.arguments_length`, `dyn.publish_argc`). Each is a chain over the
+ * (#7354 C2) The dynamic-value legalization of the operations a plain function takes part in as an object:
+ * `new` (`dyn.construct`) and `instanceof` (`dyn.instanceof`), and (#7562) the count of its arguments
+ * (`dyn.arguments_length`, `dyn.publish_argc`); its `this` is `dynamic-this-binding.ts`. Each is a chain over the
  * kinds its operands may hold (`dynamic-value-kinds.ts`) around the realm's function objects (`js.object.*`) and the
  * native dispatcher (`js.closure.*`): the dispatcher installs a call's receiver in `__current_this`, pads and drops
  * arguments and throws its TypeError for a value that is no source closure, so [[Construct]] is its call with the new
@@ -15,7 +15,6 @@ import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
   IR_CLOSURE_PUBLISH_CONSTRUCT,
-  IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
@@ -44,7 +43,6 @@ import {
   ERROR_ID,
   FUNCTION_PROTOTYPE_ID,
   GENERATOR_FUNCTIONS,
-  GLOBAL_OBJECT_ID,
   HAS_INSTANCE_ID,
   OBJECT_PROTOTYPE_ID,
   heldGeneratorFunctions,
@@ -58,11 +56,9 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 
-import { toObjectOf } from "./dynamic-object-constructors.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { getMethod } from "./dynamic-symbol.js";
 
-type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 /** A `new` of a dynamic callee; (#7978, #8142) a constructor reached through a value is tested before it. */
 export type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
 type InstanceOf = Extract<IrInstr, { kind: "dyn.instanceof" }>;
@@ -90,42 +86,6 @@ export const throwing = (b: Builders, message: string, answer: (result: IrValueI
 export function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrInstr[] {
   const [name, key] = [b.fresh(), b.fresh()];
   return [b.text("prototype", name), carried(name, key), realmCall("js.object.get", [callee, key, callee], prototype)];
-}
-
-/** OrdinaryCallBindThis: strict code keeps the supplied receiver. Sloppy code uses the realm
- * global object for a nullish receiver and ToObject for the other receivers.
- */
-export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
-  const receiver = instr.strict ? instr.result! : b.fresh();
-  const read = closureCall(IR_CLOSURE_RECEIVER, [], receiver);
-  if (instr.strict) return [read];
-  b.kinds.learn(instr.result!, b.objects);
-  const { instrs, cond } = b.holds(instr, receiver, b.objects);
-  return [
-    read,
-    ...instrs,
-    b.branch(
-      cond,
-      (r) => [carried(receiver, r)],
-      (r) =>
-        b.kindChain(
-          instr,
-          receiver,
-          r,
-          (kind, out) => {
-            if (kind === "null" || kind === "undefined") return b.realmIntrinsic(GLOBAL_OBJECT_ID, out);
-            return (
-              toObjectOf(b, receiver, kind, out)?.instrs ??
-              b.abort(instr, "a sloppy-mode this primitive has no wrapper", out)
-            );
-          },
-          b.kinds.kindsOf(receiver).filter((kind) => !b.objects.includes(kind)),
-          CARRIER,
-        ),
-      instr.result!,
-      CARRIER,
-    ),
-  ];
 }
 
 /**
@@ -236,7 +196,7 @@ export const whereFunction =
   (b: Builders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     if (!b.kinds.kindsOf(value).includes("function")) return otherwise(r);
-    const isFunction = b.holds(instr, value, ["function"]);
+    const isFunction = b.callable(instr, value);
     return [...isFunction.instrs, b.branch(isFunction.cond, then, otherwise, r, CARRIER)];
   };
 
@@ -345,7 +305,7 @@ function constructChain(
   const builtin = (r: IrValueId): IrInstr[] => b.abort(instr, "new on a built-in function the realm holds", r);
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
   // its target's (§10.4.1.2), which the dispatcher's call of it is not. Holding `bind`, or any id in `nonConstructors`,
-  // installs the built-in caller, which sets `objects.functions`, so neither test below needs that flag.
+  // lets a call through a value reach a built-in, which sets `objects.functions`, so neither test below needs that flag.
   const methods = boundTests(b, callee, bound);
   // (#7979) With a dispatcher, the source test's bit answers a built-in the catalog does not mark constructible; only
   // the held ones it marks constructible (Symbol and BigInt, whose [[Construct]] throws) need their identity.
@@ -646,7 +606,7 @@ const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
  * abort. No program object but a function is on a function's chain.
  */
 function heritageWalkTest(b: ChainBuilders, instr: IrInstr, prototype: IrValueId, no: Arm): BuiltinMethodTest {
-  const isFunction = b.holds(instr, prototype, ["function"]);
+  const isFunction = b.callable(instr, prototype);
   return {
     ...isFunction,
     answer: (s) => [...b.abort(instr, "a function's [[Prototype]] walk through a class heritage", b.fresh()), ...no(s)],

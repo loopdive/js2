@@ -9,7 +9,6 @@
 // (tests/helpers/prepared-node-agreement.ts). The sharing itself is read from the emitted module: the helpers'
 // definitions, and what one more conversion site costs.
 import { describe, expect, it } from "vitest";
-import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
 import {
   compile,
   requiredPreparedAbortBodies,
@@ -54,7 +53,6 @@ async function emitted(source: string) {
     bytes: result.binary.length,
     helpers: helpers.sort(),
     numberCalls,
-    sites: requiredPreparedAbortSites(result),
   };
 }
 
@@ -192,15 +190,14 @@ out += ":" + trace;`;
   );
 
   it(
-    "a BigInt from valueOf still aborts by the original numeric site's name",
+    "a BigInt from valueOf is ToNumber's TypeError, thrown by the shared helper (#8378)",
     async () => {
       const source = `function read(box) { return +box.value; }
 var box = { value: { valueOf: function () { return BigInt("1"); } } };
-try { read(box); } catch (e) {}`;
-      const { numberCalls, sites } = await emitted(source);
-      expect(numberCalls).toBeGreaterThan(0);
-      expect(sites!.filter((site) => site.detail === BIGINT_ABORT.toNumber).map((site) => site.name)).toEqual(["read"]);
-      await abortsAtRunTime(source, runnerOptions(), BIGINT_ABORT.toNumber);
+var out;
+try { read(box); } catch (e) { out = String(e instanceof TypeError); }`;
+      expect((await emitted(source)).numberCalls).toBeGreaterThan(0);
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
     },
     SLOW,
   );

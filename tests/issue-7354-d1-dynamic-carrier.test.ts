@@ -371,8 +371,8 @@ describe("#7354 D1 — the legalization pass", () => {
   it.each([
     ["a Boolean unbox", { kind: "unbox", value: 0, tagId: JS_TAG_IDS.Boolean, result: 1, resultType: i32 }, "unbox"],
     [
-      "a number tag test",
-      { kind: "tag.test", value: 0, tagId: JS_TAG_IDS.NumberF64, result: 1, resultType: i32 },
+      "a Boolean tag test",
+      { kind: "tag.test", value: 0, tagId: JS_TAG_IDS.Boolean, result: 1, resultType: i32 },
       "tag",
     ],
   ])("refuses %s, which has no source producer here", (_label, instr, name) => {
