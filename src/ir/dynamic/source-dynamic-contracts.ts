@@ -456,6 +456,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      */
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
+    readonly holdsBigInts?: () => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -793,6 +794,7 @@ export function programDynamicContracts(
             const object = realmObjectOf(name);
             return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
           },
+          holdsBigInts: () => objects.realmFamilies.has("bigint"),
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,

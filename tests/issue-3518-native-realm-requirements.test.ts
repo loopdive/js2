@@ -305,6 +305,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Reflect.set%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
+      // (#8502) its two statics
+      "%BigInt.asUintN%",
+      "%BigInt.asIntN%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
@@ -431,6 +434,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%DataView.prototype.setFloat32%",
       "%DataView.prototype.getFloat64%",
       "%DataView.prototype.setFloat64%",
+      "%DataView.prototype.getBigInt64%",
+      "%DataView.prototype.setBigInt64%",
+      "%DataView.prototype.getBigUint64%",
+      "%DataView.prototype.setBigUint64%",
       // (#7978) %TypedArray%, its prototype's getters and the nine constructors
       "%TypedArray%",
       "%get TypedArray.prototype.buffer%",

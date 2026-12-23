@@ -75,6 +75,7 @@ import {
   sourceLetsIntrinsicEscape,
 } from "../../shared/intrinsic-prototype-writes.js";
 import {
+  accessesBigIntElement,
   OBJECT_STATIC_NAMES,
   isNativeNumberDecimalFormatMethod,
   isStringHtmlMethod,
@@ -578,6 +579,7 @@ export function programObjects(
       if (isNativeStringStatic(node.text)) namedStringStatics.add(node.text);
       if (REGEXP_STRING_METHODS.has(node.text) || node.text === REGEXP_EXEC_METHOD) regexpMethodNames.add(node.text);
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
+      if (accessesBigIntElement(node.text)) realmFamilies.add("bigint");
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
       if (node.text === "getPrototypeOf") realmFamilies.add("object"); // (#8523) its answer may be the root
     }

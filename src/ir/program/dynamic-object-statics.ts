@@ -18,8 +18,21 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ownPropertyDescriptors } from "./own-key-loop.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import {
+  V8_ERROR_KEYS,
+  WRAPPER_OF_PRIMITIVE,
+  isRealmCatalogKey,
+  nativeObjectStatic,
+  objectStaticId,
+} from "./builtin-prototype-keys.js";
+import {
+  TO_OBJECT,
+  getNamed,
+  realmCall,
+  typeErrorAnswer,
+  typeErrorThen,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
 import { objectAssign, objectPropertyList } from "./dynamic-copy-properties.js";
 import { objectFromEntries, objectGroupBy } from "./dynamic-iterated-objects.js";
 import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
@@ -80,6 +93,7 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: Conversion;
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
   readonly keyTextOf: Conversion;
+  readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;

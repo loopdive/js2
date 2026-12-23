@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { expect, it } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { it } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it.each([
   ["booleans", 'var out = ~true + "," + ~false;'],
@@ -22,6 +22,12 @@ it.each([
   180000,
 );
 
-it("refuses an unsupported BigInt operand", async () => {
-  expect(await refusal("var n=1n;var out=~n;if(out!==-2n)throw 1;", runnerOptions())).toContain("BigIntLiteral");
-});
+// (#8377) The complement of a BigInt computes; this row pinned its refusal until BigInt reached the Prepared path.
+it("matches Node for a BigInt operand", async () => {
+  await agreesWithNode(
+    'var n=1n; var w=-0x10000000000000000n; var out=String(~n)+","+String(~w);',
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);
