@@ -20,8 +20,8 @@ const ABORTS: readonly (readonly [string, string, string?])[] = [
     "a value a JSON.parse reviver put into the holder",
     `${PROXY} JSON.parse('{"x":1,"y":2}', function (k, v) { if (k === "x") this.y = p; return v; });`,
   ],
-  ["exec's answer in test", `${PROXY_EXEC} re.test("x");`, "call of a Proxy"],
-  ["exec's answer in search", `${PROXY_EXEC} "x".search(re);`, "call of a Proxy"],
+  ["exec's answer in test", `${PROXY_EXEC} re.test("x");`, "RegExpExec with a Proxy as its result"],
+  ["exec's answer in search", `${PROXY_EXEC} "x".search(re);`, "RegExpExec with a Proxy as its result"],
 ];
 
 describe("#8064 a proxy where a realm body asks for an object", { timeout: 200_000 }, () => {

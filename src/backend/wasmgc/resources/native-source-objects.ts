@@ -66,6 +66,7 @@ import {
   buildDateUTC,
 } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
+import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
 import { buildBuiltinFunctionGet } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
@@ -674,6 +675,11 @@ const ROWS = {
       },
     ],
     body: (_dependencies, _tx, _helpers, [civilFromDays]): SourceObjectDefinition => buildDateComponent(civilFromDays!),
+  },
+  "js.object.date-iso-string": {
+    signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildDateIsoString(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
   // (#7732) The BigInt family's rows over the realm's carriers (`bigint-realm-bodies.ts`).
   "js.object.bigint-from-string": {
