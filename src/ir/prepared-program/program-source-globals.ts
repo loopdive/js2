@@ -5,11 +5,12 @@ import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { IrType } from "../core/types.js";
 import type { makeIrIdentityModuleBindingResolver, IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import {
-  isBareFunctionVar,
   isModuleInitGlobalDeclaration,
   moduleBindingLexicalFlags,
   moduleInitBindings,
 } from "../modules/module-init-vars.js";
+import { functionVarStores, sharesFunctionBinding } from "../modules/script-function-bindings.js";
+import { isFunctionDeclarationValue, type DeclarationValue } from "../functions/function-declaration-values.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import {
   requireIrPlanningOwnerUnitId,
@@ -55,7 +56,7 @@ export function prepareSourceGlobals(
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (ownsScriptVarProperty?.(declaration) || isBareFunctionVar(declaration)) continue;
+      if (ownsScriptVarProperty?.(declaration) || sharesFunctionBinding(declaration)) continue;
       if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads")) continue; // (#7372) a nested `var` binds only where the model says
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
@@ -75,5 +76,21 @@ export function prepareSourceGlobals(
       globalById.set(global.globalBindingId, entry);
       globalByDeclaration.set(declaration, entry);
     }
+  }
+}
+
+/**
+ * Each declaration value's home by binding ID and by declaration. (#8300) A function's home is also each initialized
+ * `var` of its name's, which stores into it (`functionVarStores`).
+ */
+export function prepareDeclarationValueGlobals(
+  values: readonly DeclarationValue[],
+  globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
+  globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
+): void {
+  for (const value of values) {
+    globalById.set(value.home.globalRef.binding.bindingId, value.global);
+    const stores = isFunctionDeclarationValue(value) ? functionVarStores(value.declaration) : [];
+    for (const declaration of [value.declaration, ...stores]) globalByDeclaration.set(declaration, value.global);
   }
 }

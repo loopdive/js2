@@ -1295,6 +1295,18 @@ export function jsTagOfFact(fact: TypeFact): JsTag | undefined {
   }
 }
 
+/** (#8391) Every static JS tag a value of `fact` may have: of a union, its parts'. An unknown part adds none. */
+export function jsTagsOfFact(fact: TypeFact): ReadonlySet<JsTag> {
+  const tags = new Set<JsTag>();
+  for (const part of fact.kind === "union" ? fact.parts : [fact]) {
+    const tag = jsTagOfFact(part);
+    if (tag !== undefined) tags.add(tag);
+  }
+  if (fact.kind === "union" && fact.nullable) tags.add("object");
+  if (fact.kind === "union" && fact.undefinable) tags.add("undefined");
+  return tags;
+}
+
 /**
  * (#4495) The fact for the value `write` stores, when the oracle can name it:
  * a named value, a property, or an element iterated from an array, a string or

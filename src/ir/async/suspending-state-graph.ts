@@ -29,8 +29,9 @@ import {
   type IrValueId,
 } from "../nodes.js";
 import { asAsyncHandlerId, asAsyncStateId } from "../analysis/async-plan.js";
-import { Join, Refused, refuse, writtenSlots } from "./suspending-state-joins.js";
+import { Join, Refused, refuse } from "./suspending-state-joins.js";
 import { TryRegionGraph, type LabelTargets } from "./suspending-try-regions.js";
+import { WriteOrder, writtenSlots } from "./suspending-write-order.js";
 
 export type Resolve = (value: IrValueId) => IrValueId;
 
@@ -128,10 +129,23 @@ class StateGraphBuilder extends TryRegionGraph {
 
   protected walk(instrs: readonly IrInstr[], tailUses: readonly IrValueId[] = []): void {
     this.emitter.buffer(instrs, tailUses);
-    for (const instr of instrs) {
+    // Only a slot pinned around the buffer has a phi that its writes change: a region inside pins its own.
+    const order = this.pins.size > 0 ? new WriteOrder(instrs, tailUses) : undefined;
+    for (const [index, instr] of instrs.entries()) {
       if (!this.current) return;
       this.step(instr, this.current);
+      if (order && this.current && instr.result !== null) this.keepValue(instr.result, index, order);
     }
+  }
+
+  /**
+   * (#8714) A later write changes a pinned slot's phi in place, so a `value` that is such a phi, read from the slot or
+   * passed on by a join, becomes a copy where a use follows the write.
+   */
+  private keepValue(value: IrValueId, index: number, order: WriteOrder): void {
+    const phi = this.resolve(value);
+    const slot = this.pinnedSlot(phi);
+    if (slot !== undefined && order.outlivesWrite(value, index, slot)) this.aliases.set(value, this.copyOf(phi));
   }
 
   private step(instr: IrInstr, state: GraphState): void {

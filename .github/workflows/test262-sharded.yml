@@ -114,7 +114,7 @@ on:
         type: boolean
         default: false
       measurement_max_parallel:
-        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The per-merge site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
+        description: "(#8155) Shard concurrency of a full-corpus IR measurement; empty keeps 40. The six-hourly site refresh (test262-ir-site-refresh.yml) passes 20 so it leaves runners to the merge queue."
         type: string
         default: ""
       compiler_path:
@@ -321,6 +321,16 @@ jobs:
         uses: ./.github/actions/setup-node-pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Check queue compiler boundaries and import cycles before fan-out
+        if: github.event_name == 'merge_group'
+        run: |
+          # The PR gate can have tested an older base. Check the actual merge.
+          if ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
+            git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          fi
+          git rev-parse --verify HEAD^1
+          node --max-old-space-size=2048 scripts/check-compiler-boundaries.mjs --mode inventory --base HEAD^1 > compiler-boundaries-report.json
+          pnpm run check:import-cycles
       - name: Typecheck + lint (parallel)
         run: |
           # Run both in parallel; capture each to its own tail-buffer; wait;
@@ -1298,7 +1308,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
+      deferred: ${{ steps.batch.outputs.deferred }}
       run: ${{ steps.plan.outputs.run }}
       scope: ${{ steps.plan.outputs.scope }}
       edition: ${{ steps.plan.outputs.edition }}
@@ -1315,8 +1327,16 @@ jobs:
       - name: Read the current-edition config
         uses: actions/checkout@v5
         with:
-          sparse-checkout: scripts/test262-current-edition.json
+          sparse-checkout: |
+            scripts/test262-current-edition.json
+            scripts/queue-test262-batch.mjs
           sparse-checkout-cone-mode: false
+      - name: Identify a live combined Test262 run
+        id: batch
+        if: github.event_name == 'merge_group' && github.run_attempt == '1' && needs.changes.outputs.run_shards == 'true' && vars.TEST262_BATCH_DISABLED != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/queue-test262-batch.mjs plan
       - name: Did the merge queue already measure this commit?
         id: probe
         if: github.event_name == 'push'
@@ -1373,7 +1393,7 @@ jobs:
           const matrix = JSON.stringify(Array.from({ length: chunks }, (_, i) => i + 1));
           // The daily full run shares ~120 runners with the legacy matrix (also 40) and the queue;
           // the per-merge edition run is small and on the critical path, so it is never throttled.
-          // A dispatch may lower the full run's concurrency (#8155: the per-merge site refresh).
+          // A dispatch may lower the full run's concurrency (#8155: the site refresh).
           const requested = manual && /^[1-9][0-9]*$/.test(process.env.MAX_PARALLEL ?? '') ? Number(process.env.MAX_PARALLEL) : 40;
           const maxParallel = scope === 'full' ? Math.min(requested, 40) : chunks;
           const { appendFileSync } = await import('node:fs');
@@ -1397,13 +1417,16 @@ jobs:
 
   test262-ir-measurement-shard:
     name: test262 IR standalone measurement shard ${{ matrix.chunk }}
-    needs: [compiler-path-measurement-plan]
+    # Not `gate` (#8796): it is a required check itself, so waiting for it only
+    # delays the shards.
+    needs: compiler-path-measurement-plan
     # (#7551) `!cancelled()` + explicit results: `changes` (an ancestor of the
     # plan) does not run on schedule, and GitHub propagates a skipped ancestor
     # through the plan's always() into any dependant without a status function
     # (the #3611 hazard) — the daily full run would be skipped silently.
     if: |
       !cancelled() &&
+      needs.compiler-path-measurement-plan.outputs.deferred == '' &&
       needs.compiler-path-measurement-plan.result == 'success' &&
       needs.compiler-path-measurement-plan.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2047,7 +2070,9 @@ jobs:
     if: |
       always() && (github.event_name != 'push' || github.actor != 'github-actions[bot]') &&
       !(github.event_name == 'workflow_dispatch' && inputs.compiler_path_measurement)
-    name: merge shard reports
+    # A skipped required check counts as passing. Publish a DIFFERENT name
+    # for the deferred prefix, leaving its exact required context outstanding.
+    name: merge shard reports${{ needs.compiler-path-measurement-plan.outputs.deferred && format(' deferred to {0}', needs.compiler-path-measurement-plan.outputs.deferred) || '' }}
     needs:
       [
         changes,
@@ -2100,11 +2125,14 @@ jobs:
           echo "   (typecheck + lint) validated this PR; the merge queue runs the IR"
           echo "   current-edition gate (#7551) when the PR reaches the front of the queue."
 
+      - name: Record pending prefix without publishing a merge verdict
+        if: github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred != ''
+        run: echo "Waiting for the combined commit. Recovery reruns this prefix independently on failure."
       - name: IR current-edition gate (#7551)
         # The merge queue's test262 verdict. The regressed tests are listed in
         # the summary of `merge complete IR standalone measurement` and in the
         # auto-park comment.
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred == ''
         env:
           RUN_SHARDS: ${{ needs.changes.outputs.run_shards }}
           IR_RESULT: ${{ needs.merge-ir-measurement.result }}

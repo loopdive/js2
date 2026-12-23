@@ -38,6 +38,9 @@ const HELPERS = `
     add(function () { return shifted(a); });
     add(function () { return unshifted(a, 60); });
     add(function () { return spliced(a, 1, 1, 70); });
+    add(function () { return a.unshift(61, 62); });
+    add(function () { return a.shift(); });
+    add(function () { return a.splice(1, 1, 71, 72); });
     add(function () { delete a[1]; return a; });
     add(function () { return a.sort(byText); });
     add(function () { a.length = 2; return a; });

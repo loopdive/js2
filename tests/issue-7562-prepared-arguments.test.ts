@@ -35,6 +35,12 @@ describe("#7562 — arguments.length", () => {
         " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
     ],
     [
+      "a nested function declaration inside a function with a parameter `arguments`, called as a method",
+      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
+        " var g = p; var out = g(5, 6);",
+    ],
+    ["a getter's arguments (#8464)", "var o = { get x() { return arguments.length; } }; var out = String(o.x);"],
+    [
       "a `var arguments` without initializer",
       "function f(a) { var arguments; return arguments.length; } var g = f; var out = String(g(1, 2));",
     ],
@@ -166,11 +172,6 @@ describe("#7562 — arguments.length", () => {
     ],
     // A non-arrow function's own `arguments` hides every outer binding of that name.
     [
-      "a nested function declaration, called as a method",
-      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
-        " var g = p; g(5, 6);",
-    ],
-    [
       "three levels deep, constructed with `new`",
       "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +
         " return new C(1, 2, 3).n; }; return '' + q(); } var g = p; g(5);",
@@ -181,7 +182,7 @@ describe("#7562 — arguments.length", () => {
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
-  it.each([["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"]])(
+  it.each([["an arrow's arguments in a getter", "var o = { get x() { return (() => arguments.length)(); } }; o.x;"]])(
     "%s refuses",
     async (_label, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");

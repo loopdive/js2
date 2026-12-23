@@ -26,6 +26,8 @@ export interface ExternClassMeta {
 
 export interface WasmModule {
   invocationContext?: InvocationContextSlots;
+  /** (#8773) Exports only JavaScript reads, which sees an `externref` and an `anyref` alike. */
+  javaScriptExports?: ReadonlySet<string>;
   types: TypeDef[];
   /**
    * A retained, explicitly encoded recursive type group used by separately

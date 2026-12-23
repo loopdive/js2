@@ -461,6 +461,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.key-path-unresolved",
   "js.object.try-array-push-one",
   "js.object.try-array-pop",
+  "js.object.try-array-shift",
   "js.object.try-array-tail-read",
   "js.object.try-element-field-read",
   "js.object.try-copy-own-data",
@@ -468,7 +469,6 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.try-replace-data-pair",
   "js.object.has",
   "js.object.global-binding-object",
-  "js.object.computed-known",
   "js.object.create-type-error",
   "js.object.set",
   "js.object.try-initialize-fresh",
@@ -480,6 +480,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.set-date-time",
   "js.object.date-utc",
   "js.object.date-component",
+  "js.object.date-iso-string",
   "js.object.to-index",
   "js.object.create-array-buffer",
   "js.object.create-data-view",
@@ -500,6 +501,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-out-of-bounds",
+  "js.object.uint8-array-decoded-length",
+  "js.object.uint8-array-decode",
+  "js.object.uint8-array-encode",
+  "js.object.create-shared-array-buffer",
   "js.object.create-error",
   "js.object.error-to-string",
   "js.object.init-function",
@@ -514,6 +519,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.own-descriptor",
   "js.object.own-names",
   "js.object.own-enumerable-names",
+  "js.object.own-symbols",
   "js.object.own-keys",
   "js.object.call-getter",
   "js.object.is-extensible",
@@ -547,6 +553,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-to-lower",
   "js.object.string-to-upper",
   "js.object.string-trim",
+  "js.object.string-trim-start",
+  "js.object.string-trim-end",
+  "js.object.string-escape-quote",
   "js.object.delete",
   "js.object.string-buffer",
   "js.object.string-buffer-put",
@@ -566,7 +575,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.regexp-replace",
   "js.object.parse-int",
   "js.object.json-parse",
+  "js.object.json-quote",
   "js.object.parse-float",
+  "js.object.escape",
+  "js.object.unescape",
   "js.object.bigint-from-string",
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
@@ -574,6 +586,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.symbol-create",
   "js.object.symbol-for",
   "js.object.symbol-key-for",
+  "js.object.sum-precise-new",
+  "js.object.sum-precise-add",
+  "js.object.sum-precise-result",
   "js.object.symbol-description",
   "js.object.is-symbol",
   "js.object.has-resolved",
@@ -609,27 +624,33 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
  * (#7574, #7710, #8005) The realm's own-key lists, each a fresh realm array of an object's own keys, by the contract
- * that makes it: the built-in that calls it and the keys it lists, every string key (GetOwnPropertyKeys), the
- * enumerable ones (EnumerableOwnProperties, key) or every key, Symbols included ([[OwnPropertyKeys]]).
+ * that makes it: the built-in that calls it and the keys it lists: every string key or (#8644) every Symbol key
+ * (GetOwnPropertyKeys), the enumerable string keys (EnumerableOwnProperties, key), or every key ([[OwnPropertyKeys]]).
  */
 export const OWN_KEY_LISTS = Object.freeze({
   "js.object.own-names": { owner: "Object", method: "getOwnPropertyNames", keys: "strings" },
   "js.object.own-enumerable-names": { owner: "Object", method: "keys", keys: "enumerable-strings" },
+  "js.object.own-symbols": { owner: "Object", method: "getOwnPropertySymbols", keys: "symbols" },
   "js.object.own-keys": { owner: "Reflect", method: "ownKeys", keys: "all" },
 } as const satisfies Readonly<
   Partial<
     Record<
       OrdinaryObjectRuntimeFeature,
-      { owner: "Object" | "Reflect"; method: string; keys: "strings" | "enumerable-strings" | "all" }
+      { owner: "Object" | "Reflect"; method: string; keys: "strings" | "enumerable-strings" | "symbols" | "all" }
     >
   >
 >);
 export type OwnKeyListContract = keyof typeof OWN_KEY_LISTS;
 export const OWN_KEY_LIST_CONTRACTS = Object.keys(OWN_KEY_LISTS) as readonly OwnKeyListContract[];
+/** (#8644) The lists a built-in's non-enumerable keys belong to: the realm must hold every key of the object they read. */
+export const WHOLE_KEY_LIST_CONTRACTS: readonly string[] = OWN_KEY_LIST_CONTRACTS.filter(
+  (contract) => OWN_KEY_LISTS[contract].keys !== "enumerable-strings",
+);
 /** The own-key list `owner.method` answers, if it answers one. */
 export const ownKeyListOf = (owner: "Object" | "Reflect", method: string | undefined): OwnKeyListContract | undefined =>
   OWN_KEY_LIST_CONTRACTS.find(
@@ -656,6 +677,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.key-path-unresolved",
   "native.js.object.try-array-push-one",
   "native.js.object.try-array-pop",
+  "native.js.object.try-array-shift",
   "native.js.object.try-array-tail-read",
   "native.js.object.try-element-field-read",
   "native.js.object.try-copy-own-data",
@@ -663,7 +685,6 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.try-replace-data-pair",
   "native.js.object.has",
   "native.js.object.global-binding-object",
-  "native.js.object.computed-known",
   "native.js.object.create-type-error",
   "native.js.object.set",
   "native.js.object.try-initialize-fresh",
@@ -675,6 +696,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.set-date-time",
   "native.js.object.date-utc",
   "native.js.object.date-component",
+  "native.js.object.date-iso-string",
   "native.js.object.to-index",
   "native.js.object.create-array-buffer",
   "native.js.object.create-data-view",
@@ -695,6 +717,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.typed-array-buffer",
   "native.js.object.typed-array-byte-offset",
   "native.js.object.typed-array-out-of-bounds",
+  "native.js.object.uint8-array-decoded-length",
+  "native.js.object.uint8-array-decode",
+  "native.js.object.uint8-array-encode",
+  "native.js.object.create-shared-array-buffer",
   "native.js.object.create-error",
   "native.js.object.error-to-string",
   "native.js.object.init-function",
@@ -709,6 +735,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-descriptor",
   "native.js.object.own-names",
   "native.js.object.own-enumerable-names",
+  "native.js.object.own-symbols",
   "native.js.object.own-keys",
   "native.js.object.call-getter",
   "native.js.object.is-extensible",
@@ -742,6 +769,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-to-lower",
   "native.js.object.string-to-upper",
   "native.js.object.string-trim",
+  "native.js.object.string-trim-start",
+  "native.js.object.string-trim-end",
+  "native.js.object.string-escape-quote",
   "native.js.object.delete",
   "native.js.object.string-buffer",
   "native.js.object.string-buffer-put",
@@ -761,7 +791,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.regexp-replace",
   "native.js.object.parse-int",
   "native.js.object.json-parse",
+  "native.js.object.json-quote",
   "native.js.object.parse-float",
+  "native.js.object.escape",
+  "native.js.object.unescape",
   "native.js.object.bigint-from-string",
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
@@ -769,6 +802,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.symbol-create",
   "native.js.object.symbol-for",
   "native.js.object.symbol-key-for",
+  "native.js.object.sum-precise-new",
+  "native.js.object.sum-precise-add",
+  "native.js.object.sum-precise-result",
   "native.js.object.symbol-description",
   "native.js.object.is-symbol",
   "native.js.object.has-resolved",
@@ -804,6 +840,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

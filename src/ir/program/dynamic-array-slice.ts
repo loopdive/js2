@@ -22,19 +22,35 @@ export function arraySlice(b: ObjectStaticBuilders, call: BuiltinCall, result: I
   const copy =
     (object: IrValueId) =>
     (out: IrValueId): IrInstr[] => {
-      const [length, isArray] = [b.fresh(), b.fresh()];
+      const length = b.fresh();
       const read = lengthOfArrayLike(b, instr, object, length);
       const range = relativeRange(b, instr, start, end, length);
-      return [
-        ...read.instrs,
-        ...range.instrs,
-        ...isArrayValue(b, instr, object, isArray),
-        arraySpeciesCreate(b, instr, object, isArray, range.count, out),
-        ...indexLoop(b, `${METHOD} index`, range.from, range.to, (index) =>
-          copyPresent(b, object, index, out, { op: "f64.sub", by: range.from }),
-        ),
-        ...setLength(b, instr, METHOD, out, read.key, range.count),
-      ];
+      return [...read.instrs, ...range.instrs, ...copyRange(b, instr, METHOD, object, range, read.key, out)];
     };
   return arrayLikeReceiver(b, call, METHOD, STRING_ELEMENTS, copy, result);
+}
+
+/**
+ * The elements of `object` from `from` before `to`, `count` of them, in the array of ArraySpeciesCreate(`object`,
+ * `count`) into `out`: each present one at its distance from `from`, a hole as a hole, then `length` Set under
+ * `lengthKey`. slice's answer and (#8518) splice's.
+ */
+export function copyRange(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  { from, to, count }: Readonly<Record<"from" | "to" | "count", IrValueId>>,
+  lengthKey: IrValueId,
+  out: IrValueId,
+): IrInstr[] {
+  const isArray = b.fresh();
+  return [
+    ...isArrayValue(b, instr, object, isArray),
+    arraySpeciesCreate(b, instr, object, isArray, count, out),
+    ...indexLoop(b, `${method} index`, from, to, (index) =>
+      copyPresent(b, object, index, out, { op: "f64.sub", by: from }),
+    ),
+    ...setLength(b, instr, method, out, lengthKey, count),
+  ];
 }

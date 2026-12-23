@@ -35,19 +35,23 @@ export interface IrProgramOptimizationResult {
   readonly derivedUnits: readonly ProgramAbiDerivedUnitRecord[];
 }
 
-/** The existing hygiene round with explicit transaction-owned controls. */
+/**
+ * The existing hygiene round with explicit transaction-owned controls. `finished` collects the functions no pass changes
+ * any more, so a later round returns them at once. One that ran out of iterations is not among them.
+ */
 export function runHygienePassesIr(
   fn: IrFunction,
   registry: AllocSiteRegistry | undefined,
   mode: IrGvnMode,
   counters: GvnCounters,
+  finished: Set<IrFunction> = new Set(),
 ): IrFunction {
   let current = fn;
-  for (let iteration = 0; iteration < 10; iteration++) {
+  for (let iteration = 0; iteration < 10 && !finished.has(current); iteration++) {
     const folded = constantFold(current, registry);
     const numbered = mode === "off" ? folded : gvnCore(folded, { poison: mode === "poison" }, counters);
     const next = simplifyCFG(deadCode(numbered, registry));
-    if (next === current) return current;
+    if (next === current) finished.add(current);
     current = next;
   }
   return current;
@@ -71,7 +75,9 @@ export function optimizePreparedIrProgramIr(
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
-  const hygiene = (fn: IrFunction): IrFunction => runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+  const finished = new Set<IrFunction>();
+  const hygiene = (fn: IrFunction): IrFunction =>
+    runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && target === "standalone";
@@ -88,7 +94,10 @@ export function optimizePreparedIrProgramIr(
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn) => validate(hygiene(fn))),
+      functions: inlined.functions.map((fn, index) => {
+        const next = hygiene(fn);
+        return next === hygienic[index] ? next : validate(next);
+      }),
     },
     allocations,
   );

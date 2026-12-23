@@ -56,6 +56,9 @@ const FURTHER: Actions = {
   shift: `result = shifted(a);`,
   unshift: `result = unshifted(a, value(m));`,
   splice: `if (a.length) result = spliced(a, m % a.length, m % 2, value(n));`,
+  ownShift: `result = a.shift();`,
+  ownUnshift: `result = a.unshift(value(m), n);`,
+  ownSplice: `result = a.splice(m % 7 - 2, n % 3, value(n));`,
   sort: `if (plain(a)) result = a.sort();`,
   sortDown: `if (alike(a)) result = a.sort(function (x, y) { return y < x ? -1 : y > x ? 1 : 0; });`,
   sortNumbers: `result = numbers(m).sort(function (x, y) { return x - y; });`,
@@ -200,7 +203,7 @@ const helpers = (kinds: readonly string[]): string => `
     return n % 3 === 0 ? first : n % 3 === 1 ? second : third;
   }
   function holdsData(a) {
-    if (!state.accessor) for (let i = 0; i < a.length && i < 40; i++) if (i in a) return true;
+    if (!state.accessor) for (let i = 0; i < a.length && i < 40; i++) if (a.hasOwnProperty(i)) return true;
     return false;
   }
   function numbers(m) { return m % 2 ? [5, 3, 9, 1, 7, 2, 8, m] : [2.5, -0, m, 0, -1, 2147483648]; }

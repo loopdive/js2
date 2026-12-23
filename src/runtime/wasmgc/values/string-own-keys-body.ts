@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 
 export interface StringKeyOrderBindings {
   readonly propEntryType: number;
@@ -11,6 +10,8 @@ export interface StringKeyOrderBindings {
 export interface StringOwnKeysBindings extends StringKeyOrderBindings {
   readonly objectType: number;
   readonly stringType: number;
+  /** (#8480) The index of the String carrier's first private slot, [[StringData]]. */
+  readonly firstSlot: number;
   readonly propMapType: number;
   readonly anyStringType: number;
   readonly listType: number;
@@ -357,6 +358,7 @@ export function buildStringOwnKeysDefinition(input: StringOwnKeysBindings): {
     ...orderKeys,
     "objectType",
     "stringType",
+    "firstSlot",
     "propMapType",
     "anyStringType",
     "listType",
@@ -382,7 +384,7 @@ export function buildStringOwnKeysDefinition(input: StringOwnKeysBindings): {
     ],
     body: [
       get(0),
-      { op: "record.get", type: d.stringType, field: PRIMITIVE_WRAPPER_DATA_FIELD },
+      { op: "record.get", type: d.stringType, field: d.firstSlot },
       { op: "record.get", type: d.anyStringType, field: 0 },
       set(5),
       ...collect(d),
