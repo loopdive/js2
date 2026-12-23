@@ -27,10 +27,3 @@ export function moduleEvaluationOrder<T extends { readonly sourceFile: ts.Source
   sources.forEach(evaluate);
   return order;
 }
-
-/** Whether `statement` imports or re-exports types alone, which leaves no module request in the program. */
-export function requestsNoModule(statement: ts.Statement): boolean {
-  return ts.isImportDeclaration(statement)
-    ? statement.importClause?.isTypeOnly === true
-    : ts.isExportDeclaration(statement) && statement.isTypeOnly;
-}

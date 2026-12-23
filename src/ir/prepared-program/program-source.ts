@@ -44,6 +44,7 @@ import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
+import { moduleRequests } from "../modules/module-requests.js";
 import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
@@ -1304,7 +1305,7 @@ function sourceInventoryOptions(
 ): BuildIrUnitInventoryOptions {
   return {
     ...input.inventoryOptions,
-    evaluationOrder: true,
+    requestsModule: moduleRequests(input.checker),
     entrySource: input.entrySource,
     checker: input.checker,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
@@ -1530,14 +1531,13 @@ export function prepareIrProgramSources(
       promiseDelaysBySource: nativeDelay ? promiseDelaysBySource : undefined,
       certifiedDelays,
       sourceMap:
-        sourceMapProjector === undefined
-          ? undefined
-          : (unit) =>
-              Object.freeze<IrFunctionSourceMapContext>({
-                source: sourceMapSources!.get(unit.sourceId)!,
-                donorUnitId: unit.id,
-                project: sourceMapProjector.project,
-              }),
+        sourceMapProjector &&
+        ((unit) =>
+          Object.freeze<IrFunctionSourceMapContext>({
+            source: sourceMapSources!.get(unit.sourceId)!,
+            donorUnitId: unit.id,
+            project: sourceMapProjector.project,
+          })),
       abortBodies: input.unlowerableBodies,
       literalCode: code,
     };
