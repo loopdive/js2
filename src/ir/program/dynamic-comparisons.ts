@@ -7,7 +7,7 @@
  * ToPrimitive of the dynamic value (`ordinary-to-primitive.ts`).
  *
  * ToPrimitive's hint is `number` for IsLessThan and `default` for IsLooselyEqual, which an object's
- * `[Symbol.toPrimitive]` can tell apart.
+ * `[Symbol.toPrimitive]` and (#8297) a Date tell apart.
  * Two strings are ordered by UTF-16 code units (`js.value.string_compare`, the Prepared lane's one string compare) and
  * equal as strict equality has them.
  */

@@ -50,6 +50,7 @@ import type {
 } from "./realm/ambient-global-function-call.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import type { ClassValueResolver } from "./classes/class-values.js";
+import type { VectorNumberResolver } from "./dynamic/vector-number-uses.js";
 
 export interface IrImportedOptionalParamPlan {
   readonly constantDefault?:
@@ -577,7 +578,12 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
 };
 
 export interface IrFromAstResolver
-  extends PreparedAsyncFromAstResolver, ModuleInitResolver, ClassValueResolver, LiteralDynamicCodeResolver {
+  extends
+    PreparedAsyncFromAstResolver,
+    ModuleInitResolver,
+    ClassValueResolver,
+    LiteralDynamicCodeResolver,
+    VectorNumberResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
@@ -1004,6 +1010,10 @@ export interface IrFromAstResolver
   ): { readonly key: string; readonly resultType: IrType } | undefined;
   /** (#7354 O1, #7579) The literal is the realm's on the Prepared path: an ordinary object, or an array. */
   preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
+  /** (#8382) The array surely has the element when `access` is evaluated. */
+  elementExists?(access: ts.ElementAccessExpression): boolean;
+  /** (#8655) `name` holds a proven number vector (#8369): no code sets its `length`, so its elements are all in memory. */
+  isNumberVector?(name: ts.Identifier): boolean;
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier

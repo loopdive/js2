@@ -163,6 +163,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
   // One field of a time value, by its position in `DATE_COMPONENTS`.
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
+  // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
+  "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
+  "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
   // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
   "js.object.date-iso-string": declaration(
     "js.object.date-iso-string",
