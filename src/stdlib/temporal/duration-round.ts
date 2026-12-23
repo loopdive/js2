@@ -15,7 +15,6 @@ import {
 } from "./duration-record.js";
 import {
   type InternalDuration,
-  type Rounding,
   differencePlainDateTimeWithRounding,
   differencePlainDateTimeWithTotal,
 } from "./duration-relative.js";
@@ -24,13 +23,14 @@ import { isoDateToEpochDays } from "./iso-calendar.js";
 import { addDurationToISODateTime } from "./iso-date-time.js";
 import { abs } from "./mathematical.js";
 import {
+  type RoundSettings,
   getOptionsUnlessUnit,
   getRoundingIncrementOption,
   getRoundingModeOption,
   getTemporalUnitValuedOption,
   getUnitOrOption,
-  validateTemporalRoundingIncrement,
   validateTemporalUnitValue,
+  validateUnitsAndIncrement,
 } from "./options.js";
 import { type RelativeTo, getTemporalRelativeToOption } from "./relative-to.js";
 import type { PlainDateSlots, PlainDateTimeSlots } from "./slots.js";
@@ -50,7 +50,6 @@ import {
   type TimeUnit,
   isCalendarUnit,
   largerOfTwoTemporalUnits,
-  maximumTemporalDurationRoundingIncrement,
   temporalUnitCategory,
 } from "./units.js";
 import {
@@ -121,7 +120,7 @@ function roundRelativeTo(
   duration: DurationRecord,
   relativeTo: RelativeTo,
   largestUnit: TemporalUnit,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): InternalDuration {
   const { plain, zoned } = relativeTo;
   if (zoned === undefined) {
@@ -141,41 +140,40 @@ function totalRelativeTo(duration: DurationRecord, relativeTo: RelativeTo, unit:
   return differenceZonedDateTimeWithTotal(zoned, addZonedDateTime(zoned, duration, "constrain"), unit);
 }
 
-/** Temporal.Duration.prototype.round, up to the creation of the object, which checks the range. */
-export function roundDuration(duration: DurationRecord, roundTo: unknown): DurationRecord {
+/** The steps of round that read and validate the options, for a duration whose largest unit is `existingLargestUnit`. */
+function getDurationRoundSettings(existingLargestUnit: TemporalUnit, roundTo: unknown) {
   const options = getOptionsUnlessUnit(roundTo);
   const largestOption = getTemporalUnitValuedOption(options, "largestUnit");
   const relativeTo = getTemporalRelativeToOption(options);
-  const increment = getRoundingIncrementOption(options);
+  const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "halfExpand");
   const smallestOption = validateTemporalUnitValue(getUnitOrOption(roundTo, options, "smallestUnit"), "datetime");
-  const smallestUnit = valueOr(smallestOption, "nanosecond");
-  const existingLargestUnit = defaultTemporalLargestUnit(duration);
   if (largestOption === undefined && smallestOption === undefined) {
     throw rangeError("smallestUnit or largestUnit is required");
   }
-  const largestUnit =
-    largestOption === undefined || largestOption === "auto"
-      ? largerOfTwoTemporalUnits(existingLargestUnit, smallestUnit)
-      : largestOption;
-  if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
-    throw rangeError("smallestUnit must not be larger than largestUnit");
-  }
-  if (temporalUnitCategory(smallestUnit) === "time") {
-    const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
-    validateTemporalRoundingIncrement(increment, maximum, false);
-  } else if (increment > 1 && largestUnit !== smallestUnit) {
+  const smallestUnit = valueOr(smallestOption, "nanosecond");
+  const requestedLargest = largestOption === "auto" ? undefined : largestOption;
+  const largestUnit = valueOr(requestedLargest, largerOfTwoTemporalUnits(existingLargestUnit, smallestUnit));
+  validateUnitsAndIncrement(largestUnit, smallestUnit, roundingIncrement);
+  if (roundingIncrement > 1 && largestUnit !== smallestUnit && temporalUnitCategory(smallestUnit) === "date") {
     throw rangeError("an increment of a date unit needs the same unit as largestUnit");
   }
+  return { relativeTo, largestUnit, rounding: { smallestUnit, roundingMode, roundingIncrement } };
+}
+
+/** Temporal.Duration.prototype.round, up to the creation of the object, which checks the range. */
+export function roundDuration(duration: DurationRecord, roundTo: unknown): DurationRecord {
+  const existingLargestUnit = defaultTemporalLargestUnit(duration);
+  const { relativeTo, largestUnit, rounding } = getDurationRoundSettings(existingLargestUnit, roundTo);
   if (relativeTo !== undefined) {
-    const rounding = { roundingIncrement: increment, smallestUnit, roundingMode };
     const { date, time } = roundRelativeTo(duration, relativeTo, largestUnit, rounding);
     return temporalDurationFromInternal(date, time, largestUnit);
   }
   rejectCalendarUnit(existingLargestUnit);
   rejectCalendarUnit(largestUnit);
+  const { smallestUnit, roundingMode, roundingIncrement } = rounding;
   const time = timeDurationWith24HourDays(duration);
-  const rounded = roundTimeDurationToUnit(time, increment, smallestUnit as TimeUnit | "day", roundingMode);
+  const rounded = roundTimeDurationToUnit(time, roundingIncrement, smallestUnit as TimeUnit | "day", roundingMode);
   return temporalDurationFromInternal(ZERO_DURATION, rounded, largestUnit);
 }
 
