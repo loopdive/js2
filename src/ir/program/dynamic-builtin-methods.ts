@@ -40,7 +40,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { arrayToString } from "./dynamic-array-join.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
@@ -271,6 +271,25 @@ export const tagAnswer =
     return [...objectTagOf(b, program, instr, receiver, tag, kinds), carried(tag, r)];
   };
 
+/** (#8376) {@link tagAnswer} of a receiver that may be a proxy, which answers it through its internal methods. */
+export const receiverTagAnswer = (
+  b: BuiltinMethodBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  receiver: IrValueId,
+  kinds: readonly CarrierKind[] = b.kinds.kindsOf(receiver),
+): Arm =>
+  kinds.includes("proxy")
+    ? withProxies(
+        b,
+        instr,
+        receiver,
+        (proxies, proxy) => (r) => proxies.tag(instr, proxy, r),
+        (object) => tagAnswer(b, program, instr, object),
+        CARRIER,
+      )
+    : tagAnswer(b, program, instr, receiver, kinds);
+
 /**
  * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
  * `receiver`, the Object constructor's own (`heldObjectOf`): its TypeError for `undefined` and `null`, which only a
@@ -286,7 +305,7 @@ function objectPrototypeMethodTest(
   const { instr, method, receiver } = call;
   const answer: Arm =
     name === "toString"
-      ? tagAnswer(b, program, instr, receiver, thisKinds(b, call))
+      ? receiverTagAnswer(b, program, instr, receiver, thisKinds(b, call))
       : (r) =>
           b.kindChain(
             instr,

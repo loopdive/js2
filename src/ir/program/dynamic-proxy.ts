@@ -530,13 +530,18 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
-/** §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. */
+/**
+ * §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. `forward`: the [[Get]] of a target that is no proxy, by default
+ * the member read of a key known only at run time.
+ */
 export const proxyGet = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
   key: IrValueId,
   receiver: IrValueId,
+  forward: (target: IrValueId) => Arm = (target) => (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
 ): Arm =>
   internalMethod(b, instr, proxy, {
     trap: "get",
@@ -554,8 +559,7 @@ export const proxyGet = (
       ),
       carried(answer, r),
     ],
-    forward: (target) => (r) =>
-      computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+    forward,
   });
 
 /** §10.5.9 [[Set]](key, value, receiver) of `proxy`, a Boolean. */
@@ -958,15 +962,20 @@ const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   defineProperty,
 };
 
-/** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
+/**
+ * (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. `tag`: `proxyTag`,
+ * whose module reads by this one.
+ */
 export const proxiesOf = (
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
+  tag: (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[],
 ): Pick<MemberAccessBuilders, "proxies"> =>
   holdsFamily(program, "proxy")
     ? {
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
+          tag: (instr, proxy, result) => tag(statics(), instr, proxy, result),
           has: (instr, proxy, operand, result) => {
             const b = statics();
             const key = b.fresh();

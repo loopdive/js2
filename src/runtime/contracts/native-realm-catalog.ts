@@ -611,10 +611,10 @@ const MATH: PlainObject = {
 const CONSOLE: PlainObject = {
   name: "console",
   methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-  // A host's console has more members (`table`, `createTask`, …), which the realm does not model: a read of any other
-  // key is the run-time abort, never an `undefined` the host would not answer.
+  // A host's console has more members (`table`, …): a read of one is the run-time abort, never a wrong `undefined`.
   identityOnly: CONSOLE_METHODS,
   enumerable: true,
+  tagged: true,
 };
 /**
  * (#7771) §25.5: the JSON object with every method as a function value. The realm answers `parse`
