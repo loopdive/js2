@@ -12821,12 +12821,32 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/cold-arm-flow.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/cold-arm-types.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/cold-arms.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/debug-names.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
     {
       "path": "src/emit/encoder.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/hot-calls.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -12850,6 +12870,11 @@
     },
     {
       "path": "src/emit/sourcemap.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
+      "path": "src/emit/typed-branches.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },
@@ -16719,31 +16744,6 @@
     },
     {
       "path": "src/wasm/code-immediates.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit"
-    },
-    {
-      "path": "src/wasm/typed-branches.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit"
-    },
-    {
-      "path": "src/wasm/hot-calls.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit"
-    },
-    {
-      "path": "src/wasm/cold-arm-flow.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit"
-    },
-    {
-      "path": "src/wasm/cold-arm-types.ts",
-      "state": "unmigrated",
-      "layer": "wasm-emit"
-    },
-    {
-      "path": "src/wasm/cold-arms.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
     },

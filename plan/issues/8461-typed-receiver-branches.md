@@ -28,7 +28,7 @@ base objects alone cost 5.22%. Keep all allocations and layouts unchanged.
 
 ## Implementation Plan
 
-- Extend the existing type decoder in src/wasm/cold-arm-types.ts to expose
+- Extend the existing type decoder in src/emit/cold-arm-types.ts to expose
   final struct descendants. Share the validated code-section writer with
   hot-calls.ts. Match a test of a local and an optional checked cast in
   typed-branches.ts using decoded instruction boundaries.

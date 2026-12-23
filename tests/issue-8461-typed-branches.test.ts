@@ -4,7 +4,7 @@ import { WasmEncoder } from "../src/emit/encoder.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { applyWasmBranchProfile, inspectWasmCode } from "../src/emit/branch-hints.js";
-import { specializeTypedBranches, typedBranchSites } from "../src/wasm/typed-branches.js";
+import { specializeTypedBranches, typedBranchSites } from "../src/emit/typed-branches.js";
 import { recordBranchProfile } from "./dogfood/wasmgc-cold-if.js";
 
 const i32 = { kind: "i32" } as const;

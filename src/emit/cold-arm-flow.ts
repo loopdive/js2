@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { Reader } from "./code-immediates.js";
+import { Reader } from "../wasm/code-immediates.js";
 
 /** Instruction boundaries from codeImmediates, relative to the locals vector. */
 export interface ArmOp {

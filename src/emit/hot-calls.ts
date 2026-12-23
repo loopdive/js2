@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { WasmEncoder } from "../emit/encoder.js";
-import type { inspectWasmCode } from "../emit/branch-hints.js";
+import { WasmEncoder } from "./encoder.js";
+import type { inspectWasmCode } from "./branch-hints.js";
 import { type ArmOp, liveAtEntry } from "./cold-arm-flow.js";
 import { armTypes, canRewriteCode, rewriteBodies, type FunctionFrame } from "./cold-arm-types.js";
-import { codeImmediates, Reader } from "./code-immediates.js";
+import { codeImmediates, Reader } from "../wasm/code-immediates.js";
 
 type Code = ReturnType<typeof inspectWasmCode>;
 export type HotCall = readonly [caller: number, offset: number, callee: number];

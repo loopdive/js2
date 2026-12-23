@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { inspectWasmCode } from "../emit/branch-hints.js";
-import { WasmEncoder } from "../emit/encoder.js";
-import { Reader } from "./code-immediates.js";
+import type { inspectWasmCode } from "./branch-hints.js";
+import { WasmEncoder } from "./encoder.js";
+import { Reader } from "../wasm/code-immediates.js";
 
 // Retain the exact encoded value types, including nullability and concrete
 // heap indices. Appended, non-recursive function types do not shift any index.

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { WasmEncoder } from "./encoder.js";
 import { Reader, codeImmediates, isDecodedSimdOpcode, type CodeImmediate } from "../wasm/code-immediates.js";
-import { inlineHotCalls, type HotCall } from "../wasm/hot-calls.js";
-import { specializeTypedBranches, type TypedBranch } from "../wasm/typed-branches.js";
-import { outlineColdArms } from "../wasm/cold-arms.js";
+import { inlineHotCalls, type HotCall } from "./hot-calls.js";
+import { specializeTypedBranches, type TypedBranch } from "./typed-branches.js";
+import { outlineColdArms } from "./cold-arms.js";
 
 const branchSection = "metadata.code.branch_hint";
 type Direction = 0 | 1 | null;

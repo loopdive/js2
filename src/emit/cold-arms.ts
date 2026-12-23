@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { WasmEncoder } from "../emit/encoder.js";
-import type { inspectWasmCode } from "../emit/branch-hints.js";
-import { Reader, codeImmediates } from "./code-immediates.js";
+import { WasmEncoder } from "./encoder.js";
+import type { inspectWasmCode } from "./branch-hints.js";
+import { Reader, codeImmediates } from "../wasm/code-immediates.js";
 import { coldArmPlans, type ArmOp, type ColdArmPlan } from "./cold-arm-flow.js";
 import { armTypes, customName, canRewriteCode } from "./cold-arm-types.js";
 

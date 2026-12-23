@@ -37,8 +37,8 @@ experiments on the stack, not main or estimates of further gains.
   machinery in tests/dogfood/wasmgc-cold-if.ts on two independent inputs.
   Apply the same deterministic expansion before training branch directions
   and before applying them. Keep unprofiled builds unchanged.
-- In src/wasm/hot-calls.ts use codeImmediates and the existing binary type
-  reader in src/wasm/cold-arm-types.ts. Reuse WasmEncoder and avoid another
+- In src/emit/hot-calls.ts use codeImmediates and the existing binary type
+  reader in src/emit/cold-arm-types.ts. Reuse WasmEncoder and avoid another
   opcode or type decoder. Validate candidates against the current module.
   Profile inputs guide profitability only. Bound depth and total growth,
   stop when a target is already on the expansion path and skip unsupported
