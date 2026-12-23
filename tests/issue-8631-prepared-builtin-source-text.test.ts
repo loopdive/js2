@@ -49,7 +49,8 @@ describe("#8631 — the source text of a built-in function", () => {
   });
 
   it.each([
-    ["of a source function", `var f = function () {}; var out = "" + f;`],
+    // (#8327) A source function answers its own text; a bound one has the same layout and keeps none.
+    ["of a bound function", `var f = function () {}.bind(null); var out = "" + f;`],
     [
       "where the program may delete Function.prototype's toString",
       `var o = { a: 1 }; delete o.a; var out = "" + Error;`,

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { LITERAL_HOME, usesLiteralHome } from "../objects/literal-super.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
@@ -277,6 +278,10 @@ export function analyseClosureCaptures(
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
   if (ts.isArrowFunction(fn)) for (const name of arrowInheritedBindings(fn)) referenced.add(name);
+  if (host.scope.has(LITERAL_HOME) && usesLiteralHome(fn)) {
+    referenced.add(LITERAL_HOME);
+    if (ts.isArrowFunction(fn)) referenced.add("this");
+  }
   // (#8135) A closure in a `with` body carries the records' binding objects, and reads a name they answer past them.
   for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 

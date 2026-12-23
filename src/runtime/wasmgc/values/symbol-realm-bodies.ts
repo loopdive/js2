@@ -289,10 +289,13 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
   return { locals: scan.locals, body: [...scan.body, { op: "ref.null.extern" }] };
 }
 
+/** The bit of a program-created Symbol beside those of the well-known ones, which their ids number. */
+const PROGRAM_SYMBOL_BIT = 31;
+
 /**
  * `[] -> [i32]`: whether the storage of the identity-only object in local `owner`, which has missed the Symbol key in
  * local `key`, holds every such key the object owns, so the miss is certain. A program-created Symbol is absent on every
- * partial prototype, a well-known one only with a proof for that owner and key. (#8350) A constructor's Symbol keys are
+ * partial prototype, a well-known one where `absentSymbolIds` has it. (#8350) A constructor's Symbol keys are
  * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
  */
 export function symbolStorageIsComplete(
@@ -319,36 +322,30 @@ export function symbolStorageIsComplete(
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
-        ...symbolId(),
-        n(LAST_WELL_KNOWN_SYMBOL_ID),
-        { op: "i32.gt_u" },
+        // The Symbols the owner lacks, a bit each: no bit unless it is one of the partial objects.
         n(0),
-        ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolIds }): Instr[] => [
+          n([PROGRAM_SYMBOL_BIT, ...absentSymbolIds].reduce((mask, id) => mask | (1 << id), 0)),
           get(owner),
           { op: "global.get", index: singleton },
           { op: "call", funcIdx: d.sameValue },
+          { op: "i32.mul" },
           { op: "i32.or" },
         ]),
+        ...symbolId(),
+        n(PROGRAM_SYMBOL_BIT),
+        ...symbolId(),
+        n(LAST_WELL_KNOWN_SYMBOL_ID),
+        { op: "i32.le_u" },
+        { op: "select" },
+        { op: "i32.shr_u" },
+        n(1),
         { op: "i32.and" },
         get(owner),
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.objectTypeIdx },
         { op: "i32.eqz" },
         { op: "i32.or" },
-        ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): Instr[] =>
-          absentSymbolId !== undefined
-            ? [
-                get(owner),
-                { op: "global.get", index: singleton },
-                { op: "call", funcIdx: d.sameValue },
-                ...symbolId(),
-                n(absentSymbolId),
-                { op: "i32.eq" },
-                { op: "i32.and" },
-                { op: "i32.or" },
-              ]
-            : [],
-        ),
       ],
       else: [n(0)],
     },

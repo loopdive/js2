@@ -6,7 +6,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyGet } from "./dynamic-proxy.js";
 import { proxyBase } from "./dynamic-proxy-invocation.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, carried } from "./dynamic-value-chains.js";
+import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /**
@@ -16,8 +16,6 @@ import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
  * target.
  */
 export function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId): IrInstr[] {
-  if (!b.admitted.includes("symbol"))
-    return b.abort(instr, "Object.prototype.toString of a Proxy in a program that does not name 'Symbol'", result);
   const { base, instrs } = proxyBase(b, instr, proxy);
   const [builtin, tag] = [b.fresh(), b.fresh()];
   const named = (name: string, r: IrValueId): IrInstr[] => {
@@ -38,6 +36,10 @@ export function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValue
       ),
     ];
   };
+  const ordinaryGet =
+    (key: IrValueId) =>
+    (target: IrValueId): Arm =>
+    (r) => [realmCall("js.object.get", [target, key, proxy], r)];
   const targets = objectKinds(b.admitted).filter((kind) => kind !== "proxy");
   return [
     ...instrs,
@@ -45,10 +47,7 @@ export function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValue
     ...tagOr(
       b,
       instr,
-      (key, r) =>
-        proxyGet(b, instr, proxy, key, proxy, r, (target) => (s) => [
-          realmCall("js.object.get", [target, key, proxy], s),
-        ]),
+      (key, r) => proxyGet(b, instr, proxy, key, proxy, ordinaryGet(key))(r),
       (r) => [b.intrinsic(instr, "js.value.as_string", [builtin], r)],
       tag,
     ),

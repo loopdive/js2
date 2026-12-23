@@ -110,11 +110,32 @@ new A();
     expect(JSON.stringify(without).includes("ref.null.eq")).toBe(false);
   });
 
+  it(
+    "preserves strict arguments objects after construction and default forwarding",
+    async () => {
+      await agreesWithNode(
+        `class Base {
+  constructor(x) { this.a = arguments; x = 7; }
+}
+class Child extends Base {}
+var first = new Child(1,2).a, second = new Child().a;
+var out = [first[0],first[1],first.length,second.length,first === second].join(",");
+try { first.callee; } catch (e) { out += "|" + e.name; }`,
+        true,
+        options(),
+      );
+    },
+    SLOW,
+  );
+
   // A member whose body lowering would refuse it at build time is refused at select: no unit is claimed and withdrawn.
   it.each([
     ["a `super` reference", "class C { m() { return super.toString; } }\nnew C().m();", "a `super` reference"],
-    ["an `arguments` use", "class C { constructor() { this.a = arguments; } }\nnew C();", "an `arguments` use"],
-    ["an `arguments.length` read", "class C { m() { return arguments.length; } }\nnew C().m();", "an `arguments` use"],
+    [
+      "a method returning its arguments object",
+      "class C { m() { return arguments; } }\nnew C().m();",
+      "an `arguments` use",
+    ],
     ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
     [
       "a parenthesised direct eval",
