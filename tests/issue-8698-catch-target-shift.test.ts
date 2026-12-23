@@ -14,7 +14,7 @@ const answer = (value: number): Instr[] => [
   { op: "local.set", index: 0 },
 ];
 
-/** `run()` of a body that throws in a `try_table` which catches to the block `depth` labels out. */
+/** `run()` of a body that throws in a `try_table` whose catch leaves the region for the block around the scaffold. */
 function run(scaffold: (inner: Instr) => Instr): number {
   const module = createEmptyModule();
   module.types.push({ kind: "func", name: "thrown", params: [], results: [] });

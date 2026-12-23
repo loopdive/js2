@@ -17,6 +17,7 @@ language_feature: exceptions
 goal: correctness
 sprint: current
 related: [5139, 2997]
+# #8432 (names the unread parameter) is not on main yet
 ---
 
 # #8698 — the target of an inner `try_table` is moved twice
@@ -56,3 +57,5 @@ Measured 2026-12-23 on this branch against main 4d55a254a3.
   and `catch kind generates 0 operands, target block expects 1`); with the fix both answer 1.
 - With the remaining arm removed both tests fail too.
 - `scripts/prepared-byte-identity.mts`, 805 programs: this change alters none.
+
+Not touched: the parameter `catchAll` of `buildTargetTaggedTry` in the same file is never read. That is the subject of #8432.
