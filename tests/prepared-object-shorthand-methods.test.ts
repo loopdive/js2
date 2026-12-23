@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { afterEach, expect, it, vi } from "vitest";
-import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -31,13 +30,8 @@ it("throws the intrinsic TypeError when a shorthand method is used as a construc
     try { new C(); } catch (e) { out = String(e instanceof TypeError); }
   `));
 
-it("refuses a super reference that needs an object-literal home", async () => {
-  const result = await compile(
-    "var o = { m() { return super.toString(); } }; o.m();",
-    runnerOptions(),
-    undefined,
-    "refuse",
-  );
-  expect(requiredPreparedEmission(result)).toBeUndefined();
-  expect(result.errors.map(({ message }) => message)).toContain("object literal super needs a home-object plan");
-});
+it("calls the inherited Object prototype method with the actual receiver", () =>
+  agrees(`
+    var o = { m() { return super.toString(); } };
+    var out = o.m();
+  `));

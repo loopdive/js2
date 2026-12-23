@@ -73,11 +73,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import {
-  functionBodyAlwaysTerminates,
-  irFunctionBodyReturnsValue,
-  referencesSuper,
-} from "../functions/function-body-shape.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import {
   sourceDynamicProvenance,
@@ -85,6 +81,7 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { usesLiteralHome, unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
@@ -315,8 +312,8 @@ function sourceDynamicClosureSignature(
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
   if (!allDynamicClosure(policy, expression)) return undefined;
-  if (isObjectLiteralMethod(expression) && referencesSuper(expression))
-    throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
+  if (unsupportedLiteralSuper(expression))
+    throw new IrUnsupportedError("body-shape-rejected", "build", "unsupported object literal super reference");
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
     params: expression.parameters.map(() => DYNAMIC),
@@ -667,7 +664,7 @@ export function programDynamicContracts(
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
-      readsAmbientThisGlobal(code)
+      (readsAmbientThisGlobal(code) || usesLiteralHome(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
