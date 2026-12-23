@@ -33,10 +33,7 @@ export interface VectorElements {
   /** (#8537) Every element below the length was stored, and with a number itself. */
   readonly isGapless: (vector: ts.Expression) => boolean;
   /** (#8666) For how many elements the vector should have room when `literal` allocates it. */
-  readonly roomOf: (
-    literal: ts.ArrayLiteralExpression,
-    completesNormally: (statement: ts.Statement) => boolean,
-  ) => number;
+  readonly roomOf: (literal: ts.ArrayLiteralExpression, completesNormally: (code: ts.Node) => boolean) => number;
 }
 
 /**

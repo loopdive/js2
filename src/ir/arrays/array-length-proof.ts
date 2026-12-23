@@ -32,21 +32,24 @@ export function leastLengthBefore(ctx: StaticIntegerRangeContext, array: LocalAr
   return 0;
 }
 
-/** (#8666) How many elements the statements behind the allocation push, up to the first that may not complete normally. */
+/** (#8666) How many elements the code behind the allocation pushes, up to the first that may not complete normally. */
 export function surePushes(
   ctx: StaticIntegerRangeContext,
   array: LocalArray,
-  completesNormally: (statement: ts.Statement) => boolean,
+  completesNormally: (code: ts.Node) => boolean,
 ): number {
-  const allocation = array.allocation.parent.parent;
-  if (!ts.isBlock(allocation.parent)) return 0;
-  const { statements } = allocation.parent;
-  const behind = statements.slice(statements.indexOf(allocation as ts.Statement) + 1);
-  const end = behind.findIndex((statement) => !completesNormally(statement));
+  const list = array.allocation.parent as ts.VariableDeclarationList;
+  if (!ts.isBlock(list.parent.parent)) return 0;
+  const { statements } = list.parent.parent;
+  const behind = [
+    ...list.declarations.slice(list.declarations.indexOf(array.allocation) + 1),
+    ...statements.slice(statements.indexOf(list.parent as ts.Statement) + 1),
+  ];
+  const end = behind.findIndex((code) => !completesNormally(code));
   return leastPushes(ctx, array, end < 0 ? behind : behind.slice(0, end));
 }
 
-function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statements: readonly ts.Statement[]): number {
+function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statements: readonly ts.Node[]): number {
   let pushes = 0;
   for (const statement of statements) {
     if (ts.isExpressionStatement(statement) && isPush(array, statement.expression)) pushes++;

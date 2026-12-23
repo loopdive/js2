@@ -51,8 +51,8 @@ interface VectorCall {
   readonly answer: (...values: readonly IrValueId[]) => IrValueId;
   /** The user of what the call answers takes a number: NaN stands for a missing element there. */
   readonly answersNumber: boolean;
-  /** (#8666) The call is a push that surely finds room. */
-  readonly fitsRoom: boolean;
+  /** (#8666) The call is the push of a loop its literal has room for (`canonicalCountedPushPlanForLiteral`). */
+  readonly fitsRoom: () => boolean;
 }
 
 type Lowering = (call: VectorCall) => IrValueId;
@@ -70,7 +70,6 @@ export function lowerVectorMethod<C extends VectorMethodContext<C>>(
   const { builder, checker, resolver } = cx;
   const { expression: callee, arguments: args } = call;
   if (!ts.isPropertyAccessExpression(callee) || !resolver?.numberVectors?.isVector(callee.expression)) return undefined;
-  const counted = canonicalCountedPushPlanForCall(call, checker);
   return LOWERINGS.get(callee.name.text)?.({
     b: builder,
     vector,
@@ -78,14 +77,14 @@ export function lowerVectorMethod<C extends VectorMethodContext<C>>(
     number: (argument) => lowerProvenNumber(argument, cx, host),
     answer: (...values) => lowerInPlaceCallback(inPlaceCall(args[0]!)!, values, cx, host)!,
     answersNumber: resolver.numberVectors.readsNumber(call),
-    fitsRoom: counted !== null && counted.capacity <= resolver.numberVectors.roomOf(counted.arrayLiteral)!,
+    fitsRoom: () => canonicalCountedPushPlanForCall(call, checker) !== null,
   });
 }
 
 /** (#8666) A store while there is room, and only else the helper that grows the vector. */
 const lowerPush: Lowering = ({ b, vector, args, number, fitsRoom }) => {
   const value = number(args[0]!);
-  if (fitsRoom) {
+  if (fitsRoom()) {
     emitPushInRoom(b, vector, b.emitVecLenI32(vector), value);
   } else {
     const isFull = b.emitUnary("i32.eqz", callHelper("append", [vector, value], I32, b)!, I32);

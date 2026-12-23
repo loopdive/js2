@@ -5436,9 +5436,9 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
       return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
-    // (#8666) The ordinary pipeline knows the pushes of one loop shape only.
-    const room =
-      cx.resolver?.numberVectors?.roomOf(expr) ?? canonicalCountedPushPlanForLiteral(expr, cx.checker)?.capacity;
+    // (#8666) The pushes of a counted loop store without asking for room, whatever is proven of the vector.
+    const counted = canonicalCountedPushPlanForLiteral(expr, cx.checker)?.capacity ?? 0;
+    const room = Math.max(counted, cx.resolver?.numberVectors?.roomOf(expr) ?? 0);
     return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType, room);
   }
 

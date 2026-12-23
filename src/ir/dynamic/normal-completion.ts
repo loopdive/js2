@@ -3,6 +3,10 @@
  * (#8666) Which code surely completes normally: it leaves no block and throws nothing, so that what stands behind it
  * runs as well. The rule names what does, since most of the language may not: a call and a getter run any code, an
  * operator asks an object for its value (`valueOf`), `in` wants an object, a pattern and a spread want an iterator.
+ *
+ * `isPureNonAliasingPushValue` and `isPureDenseFillRhs` answer something else about the one value of a loop: whether it
+ * may see the array while it fills. They let pass what throws: an operand that only claims to be a number, a name that
+ * holds no value yet.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -41,7 +45,9 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
     if (isPrimitiveLiteral(node) || ts.isFunctionLike(node)) return true;
     if (ts.isIdentifier(node)) return isReadable(node);
     if (isMemberRead(node))
-      return isVector(node.expression) && (ts.isPropertyAccessExpression(node) || completes(node.argumentExpression));
+      return (
+        isSureVector(node.expression) && (ts.isPropertyAccessExpression(node) || completes(node.argumentExpression))
+      );
     if (ts.isArrayLiteralExpression(node)) return node.elements.every(completes);
     if (ts.isConditionalExpression(node)) return [node.condition, node.whenTrue, node.whenFalse].every(completes);
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
@@ -49,7 +55,9 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return isOperand(node.operand);
     if (ts.isBinaryExpression(node)) return combines(node);
     const called = vectorMethodCall(node);
-    return called?.method.effect === "appends" && isVector(called.receiver) && called.call.arguments.every(completes);
+    return (
+      called?.method.effect === "appends" && isSureVector(called.receiver) && called.call.arguments.every(completes)
+    );
   };
   const combines = ({ left, operatorToken: { kind: operator }, right }: ts.BinaryExpression): boolean => {
     const isPattern = operator === ts.SyntaxKind.EqualsToken && ts.isArrayLiteralExpression(left);
@@ -61,6 +69,8 @@ export function completesNormally({ oracle, isVector, isNumber }: ProvenValues, 
       isNumberCompoundAssignOperator(operator);
     return takesNumbers && isOperand(left) && isOperand(right);
   };
+  /** The vector is there, and not made by a callback that may throw (`b.map(f)`). */
+  const isSureVector = (receiver: ts.Expression): boolean => isVector(receiver) && completes(receiver);
   /** An operator converts it to a number without asking it. */
   const isOperand = (value: ts.Expression): boolean => isNumber(value) && completes(value);
   /**

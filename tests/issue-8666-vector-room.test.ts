@@ -6,17 +6,22 @@
 import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import { checkerOracleOf } from "../src/checker/oracle.js";
+import { canonicalCountedPushPlanForLiteral } from "../src/ir/arrays/array-element-lowering.js";
 import { sourceNumberVectors } from "../src/ir/dynamic/source-number-vectors.js";
 import { isHoistedVar } from "../src/ir/functions/function-hoisting.js";
 import { preparedOtherWrites } from "../src/ir/modules/module-binding-script-var.js";
 import { ts } from "../src/ts-api.js";
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
-import { describeVectorPrograms, filled, program, runAll } from "./helpers/number-vector-programs.js";
+import { describeVectorPrograms, expected, filled, program, runAll } from "./helpers/number-vector-programs.js";
 
 const SUM = "let s = 0; for (let i = 0; i < a.length; i++) s = (s * 3 + a[i]) % 100003; return s * 100 + a.length;";
 const SIEVE = `const N = 500; const p = []; for (let i = 0; i < N; i = i + 1) { p.push(1); } p[0] = 0; p[1] = 0;
   for (let i = 2; i * i < N; i = i + 1) if (p[i] === 1) for (let j = i * i; j < N; j = j + i) p[j] = 0;
   let n = 0; for (let i = 0; i < N; i = i + 1) if (p[i] === 1) n = n + 1; return n;`;
+
+/** How many of 600 calls of a function throw, which keep no memory for what they did not push. */
+const failing = (body: string): string =>
+  `const f = (o) => { const c = 5; ${body} }; let n = 0; for (let k = 0; k < 600; k++) { try { f({}); } catch (e) { n++; } } return n;`;
 
 /** One loop right behind the vector does nothing but push: its stores need no test. */
 const FITS: Record<string, string> = {
@@ -49,7 +54,18 @@ const GROW: Record<string, string> = {
 const LEAVE_EARLY: Record<string, string> = {
   "an exception out of the loop": `let n = 0; const o = {}; const a = []; try { for (let i = 0; i < 100; i++) { if (i === 7) n = n + o.p.q; a.push(i); } } catch (e) { n = 1000; } a.push(3); return n + a.length;`,
   "an exception a function throws": `const f = (o) => { const a = []; let s = 0; for (let i = 0; i < 100; i++) { a.push(i); if (i === 7) s = s + o.p.q; } return s + a.length; }; let n = 0; for (let k = 0; k < 3; k++) { try { f({}); n = n + 1; } catch (e) { n = n * 10 + 5; } } return n;`,
-  "an operator that throws, more often than memory has room for": `const f = (o) => { const c = 5; const a = []; let s = 0; for (let i = 0; i < 1000000; i++) { if ("p" in c) s = 1; a.push(i); } return s + a.length; }; let n = 0; for (let k = 0; k < 600; k++) { try { f({}); } catch (e) { n++; } } return n;`,
+  "an operator that throws, more often than memory has room for": failing(
+    `const a = []; let s = 0; for (let i = 0; i < 1000000; i++) { if ("p" in c) s = 1; a.push(i); } return s + a.length;`,
+  ),
+  "a declarator behind the vector that throws, as often": failing(
+    `const a = [], x = o.p.q; for (let i = 0; i < 1000000; i++) a.push(i); return a.length;`,
+  ),
+  "a callback that throws in front of a read, as often": failing(
+    `const b = []; b.push(1); const a = []; if (b.filter((x) => "p" in c).length > 5) b.push(2); for (let i = 0; i < 1000000; i++) a.push(i); return a.length;`,
+  ),
+  "a callback that throws in front of a push, as often": failing(
+    `const b = []; b.push(1); b.push(2); const a = []; b.sort((x, y) => ("p" in c ? x - y : y - x)).push(3); for (let i = 0; i < 1000000; i++) a.push(i); return a.length;`,
+  ),
   "a return out of the loop": `const f = (m) => { const a = []; for (let i = 0; i < 100; i++) { if (i === m) return a.length * 10; a.push(i); } return a.length; }; return f(7) * 1000 + f(200);`,
   "a return in front of the loop": `const f = (m) => { const a = []; if (m > 1) return a.length; for (let i = 0; i < 100; i++) a.push(i); return a.length; }; return f(0) * 10 + f(2);`,
   "a continue of the loop around it": `let r = 0; for (let k = 0; k < 4; k++) { const a = []; if (k === 2) continue; for (let i = 0; i < 10; i++) a.push(k); r = r * 10 + a[9] + a.length; } return r;`,
@@ -88,8 +104,7 @@ const otherFiles = new Map<string, ts.SourceFile | undefined>([
   ["/other.ts", ts.createSourceFile("/other.ts", "const ELSEWHERE = 1;", ts.ScriptTarget.ESNext, true)],
 ]);
 
-/** For how many elements the vector `a` of `source` gets room, if it is one. */
-function roomIn(source: string): number | undefined {
+function checked(source: string): { readonly file: ts.SourceFile; readonly checker: ts.TypeChecker } {
   const name = "/room.ts";
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.ESNext, true);
   const getSourceFile: ts.CompilerHost["getSourceFile"] = (asked, options) => {
@@ -98,7 +113,27 @@ function roomIn(source: string): number | undefined {
     return otherFiles.get(asked);
   };
   const options: ts.CompilerOptions = { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.es2015.d.ts"] };
-  const checker = ts.createProgram([name, "/other.ts"], options, { ...libHost, getSourceFile }).getTypeChecker();
+  return {
+    file,
+    checker: ts.createProgram([name, "/other.ts"], options, { ...libHost, getSourceFile }).getTypeChecker(),
+  };
+}
+
+/** The literals of the variables named `a`. */
+function literalsOfA(root: ts.Node): readonly ts.ArrayLiteralExpression[] {
+  const literals: ts.ArrayLiteralExpression[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.name.getText() === "a")
+      literals.push(node.initializer as ts.ArrayLiteralExpression);
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return literals;
+}
+
+/** For how many elements the vector `a` of `source` gets room, if it is one. */
+function roomIn(source: string): number | undefined {
+  const { file, checker } = checked(source);
   const { roomOf } = sourceNumberVectors({
     sourceFiles: [file],
     oracle: checkerOracleOf(checker),
@@ -106,11 +141,7 @@ function roomIn(source: string): number | undefined {
     otherWrites: (variable) => preparedOtherWrites(checker, variable),
     isHoisted: (declaration) => isHoistedVar(declaration, checker),
   });
-  const literalOfA = (node: ts.Node): ts.ArrayLiteralExpression | undefined =>
-    ts.isVariableDeclaration(node) && node.name.getText() === "a"
-      ? (node.initializer as ts.ArrayLiteralExpression)
-      : ts.forEachChild(node, literalOfA);
-  return roomOf(literalOfA(file)!);
+  return roomOf(literalsOfA(file)[0]!);
 }
 
 /** What stands behind `const a = []`, and how many of its pushes surely happen. */
@@ -158,6 +189,13 @@ const MAY_NOT_COMPLETE: readonly string[] = [
   "-(o(), 1);",
   "'p' in o;",
   "'p' in b;",
+  "b.filter(() => 'p' in o).length;",
+  "if (b.filter(() => 'p' in o).length > 0) n = 1;",
+  "-b.map(() => (o(), 1))[0];",
+  "b.map(() => (o(), 1)).push(1);",
+  "b.sort(() => (o(), 1)).length;",
+  "b.sort(() => (o(), 1)).push(3);",
+  "a.sort(() => (o(), 1)).push(3);",
   "1 in (2 as any);",
   "o instanceof o;",
   "z * 1;",
@@ -199,12 +237,13 @@ const MAY_NOT_COMPLETE: readonly string[] = [
 ];
 
 describe("#8666 room", () => {
-  const roomBehind = (code: string) =>
+  const roomIfRun = (code: string) =>
     roomIn(`interface I {} type T = I; const N = 5; let M = N + 1, K = M; declare const ambient: number;
       async function* run(n: number, o: any, z: any, big: bigint, sym: symbol, c: any[]) {
-        while (n) { const b = []; b.push(n); const a = []; ${code} }
+        while (n) { const b = []; b.push(n); ${code} }
       }
       const CALLS = run(); const LATER = 1; var ANY_TIME = 1;`);
+  const roomBehind = (code: string) => roomIfRun(`const a = []; ${code}`);
 
   it.each(Object.entries(COUNTED))("is for the pushes of %s", (code, pushes) => {
     expect(roomBehind(code)).toBe(pushes);
@@ -214,7 +253,76 @@ describe("#8666 room", () => {
     expect(roomBehind(`a.push(1); ${code} a.push(2);`)).toBe(2);
   });
 
+  it.each([
+    ["const a = [], x = 1; a.push(1);", 1],
+    ["const x = o.p, a = []; a.push(1);", 1],
+    ["const a = [], x = o.p; a.push(1);", 0],
+    ["const a = [], x = n, y = o.p; a.push(1);", 0],
+    ["for (const a = [], x = o.p; n; n--) a.push(1);", 0],
+    ["const f = () => { for (var a = [], i = 0; i < 1; i++) o.p; a.push(1); };", undefined],
+  ])("asks what is declared with the vector: %s", (code, pushes) => {
+    expect(roomIfRun(code)).toBe(pushes);
+  });
+
   it.each(MAY_NOT_COMPLETE)("does not count on behind %s", (code) => {
     expect(roomBehind(`a.push(1); { ${code} } a.push(2);`)).toBe(1);
+  });
+});
+
+describe("#8666 the canonical loop", () => {
+  const LENGTH = 5;
+  const HEAD = "const O = {}; const K = 3;\n";
+  const NAMES = ["i", "n", "K", "Infinity", "NaN", "undefined", "O"];
+  const operators = Array.from(
+    { length: ts.SyntaxKind.LastBinaryOperator - ts.SyntaxKind.FirstBinaryOperator + 1 },
+    (_, at) => ts.tokenToString(ts.SyntaxKind.FirstBinaryOperator + at),
+  );
+  const VALUES = [
+    ...[
+      "1.5",
+      "true",
+      "+true",
+      "+false",
+      "(i)",
+      "i > 2 ? i : -1",
+      "n.p",
+      "[i]",
+      "`x`",
+      "null",
+      "a.length",
+      "Math.sqrt(i)",
+    ],
+    ...NAMES.flatMap((name) => ["", "+", "-", "~", "!", "+!"].map((operator) => `${operator}${name}`)),
+    ...operators.flatMap((operator) => [
+      `i ${operator} 2`,
+      `i ${operator} K`,
+      `+(i ${operator} n)`,
+      `(i ${operator} 3) | 0`,
+    ]),
+  ];
+  const fill = (value: string, at: number): string =>
+    `export function f${at}() { const n = 7; const a = []; for (let i = 0; i < ${LENGTH}; i++) a.push(${value}); return a[4]; }\n`;
+  const { file, checker } = checked(HEAD + VALUES.map(fill).join(""));
+  const isNumber = (value: ts.Expression): boolean =>
+    (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
+  // What the plan of the ordinary pipeline takes, of all the operators there are.
+  const accepted = literalsOfA(file).flatMap((literal, at) => {
+    const plan = canonicalCountedPushPlanForLiteral(literal, checker);
+    return plan && isNumber(plan.pushCall.arguments[0]!) ? [VALUES[at]!] : [];
+  });
+
+  it("takes values the rule of the sure pushes does not", () => {
+    expect(accepted).toEqual(expect.arrayContaining(["Infinity", "i ** 2", "+(i < n)", "(i > 3) | 0", "+!i", "i * K"]));
+    expect(accepted.length).toBeGreaterThan(50);
+  });
+
+  it.each(["standalone", "linear"] as const)("has room for each of them on %s", async (target) => {
+    const source = HEAD + accepted.map(fill).join("");
+    const names = accepted.map((_, at) => `f${at}`);
+    const { values, binary } = await runAll(source, names, target);
+    expect(Object.fromEntries(values.map((value, at) => [accepted[at], value]))).toEqual(
+      Object.fromEntries(names.map((name, at) => [accepted[at], expected(source, name)])),
+    );
+    expect(binary.includes(GROWS)).toBe(false);
   });
 });

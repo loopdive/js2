@@ -64,18 +64,18 @@ The length stays the length: no program can tell the room. In the compiler the c
 ### Steps
 
 1. **The count.** `surePushes` in `src/ir/arrays/array-length-proof.ts`, next to `leastLengthBefore` and on the same
-   `leastPushes`: the pushes of the statements behind the allocation, up to the first that may not complete normally. What is
-   behind it is not sure. `completesNormally` (`src/ir/dynamic/normal-completion.ts`) is the rule. It names what surely does and
+   `leastPushes`: the pushes of the code behind the allocation, later declarators of its statement included, up to the first
+   that may not complete normally. What is behind it is not sure. `completesNormally` (`src/ir/dynamic/normal-completion.ts`) is the rule. It names what surely does and
    refuses the rest, because most of the language may throw or run code of the program: literals and names that hold a value;
    functions that are only made; elements and `length` of number vectors; `push` on one; operators on proven numbers; the operators
    that convert nothing (`===`, `&&`, `!`, `,`, `=`); and blocks, declarations, `if` and loops made of those.
 2. **The room.** `vectorElements` (`number-vector-elements.ts`) bounds the count, `SourceNumberVectors.roomOf` answers it for a
-   literal that is a number vector, and `lowerArrayLiteral` hands it to the capacity `vec.new_fixed` already has. The ordinary
-   pipeline has no number vectors and keeps the capacity of its canonical plan.
+   literal that is a number vector, and `lowerArrayLiteral` hands it to the capacity `vec.new_fixed` already has. The capacity of
+   the canonical plan is the lower limit of the room, for a number vector as in the ordinary pipeline, which has no others.
 3. **The store.** A new helper `append.f64` (`vector-callables.ts`, its body next to the others of #8537 in
    `vector-ranges.ts`): it stores the number and counts it if there is room, and answers whether there was. `push` gets its entry in
    `vector-method-lowering.ts` like every other method: `append`, and only if that answers no, the grow-or-store helper. The push
-   of a canonical loop whose count fits the room keeps its store without a test (`emitPushInRoom`, shared with the ordinary
+   of a canonical loop always fits the room (step 2) and keeps its store without a test (`emitPushInRoom`, shared with the ordinary
    pipeline), so that these modules need neither helper. No new IR instruction, no new emitter method, the same code on both
    backends.
 4. **The limit** is the one a store past the end already has (2^20 elements, 8 MB, about 2 ms; now `MAX_ELEMENTS_AHEAD`): both are
@@ -134,8 +134,9 @@ local that is written once behind the loop, 0.138 with the length in memory, 0.1
 nothing, since the engine puts the helper in place. To keep the length in a local needs a proof that nothing in the loop reads it or
 throws; that is not part of this.
 
-**The limit** is 2^20 elements (8 MB), as for a store past the end. It covers what the canonical plan reserved before (10^6). A longer
-fill starts with room for 2^20 and grows from there.
+**The limit** is 2^20 elements (8 MB), as for a store past the end. The canonical plan reserves
+at most 10^6, whatever is proven of the vector (see the third review below). A longer fill starts with room for 2^20 and grows
+from there.
 
 **Fills that fail.** Linear memory is freed when the entry call ends, so room for pushes that never happen adds up. 600 calls in one
 entry call whose loop to 10^6 throws in its first round, by `"p" in 5` and by a symbol in a multiplication, 2026-12-23:
@@ -191,7 +192,7 @@ Each of these answers as before, and the store in place helps the vector that gr
 - pushes in or behind a statement that may not complete normally (step 1), because the room could be for nothing. That is stricter
   than what throws in practice: an element of an array that is not a number vector (a parameter `xs` in `a.push(xs[i])`) may be a
   getter, `s = s + "x"` is no operator on numbers, `Math.sqrt(i)` is a call, `N` of `import { N }` may not hold its value yet, and
-  `Infinity` and `undefined` have no declaration in the program;
+  `Infinity` and `undefined` have no declaration in the program. In the canonical loop these values keep the room they had;
 - elements that are stored by index in a loop with more than one statement;
 - the ordinary pipeline, which has no number vectors.
 
@@ -210,6 +211,47 @@ All 96 benchmark modules were built again. `array/*`, `sieve`, `matrix-multiply`
 above. Seven benchmarks that use the realm's arrays (`string/*`, `csv-parse`, `text-search`) are 41 to 63 bytes larger; they are byte
 for byte those of a887a8a153, so the growth comes from there.
 
+### Third review (state c1d659c167)
+
+It found no wrong result, and three faults that had to be closed before landing. Each got its test first.
+
+1. **Later declarators were not looked at.** `const a = [], x = o.p.q; for (let i = 0; i < 1000000; i++) a.push(i);`, 600 calls that
+   throw: `unreachable` on linear memory with 4 GB full, before this issue 600 with 16 MB. The count now starts right behind `a`,
+   not behind its statement.
+2. **A vector a callback makes counted as one that is there.** In `b.filter((x) => "p" in c).length`, `b.map(cb)[0] * 1`,
+   `b.map(cb).push(1)`, `b.sort(cmp).length` and `b.sort(cmp).push(3)` the receiver is a number vector and still may throw. Both
+   places that asked only for the vector (a member read and a push) now also ask whether the receiver completes. For numbers one
+   function, `isOperand`, has asked both from the start; there is no other place.
+3. **Canonical loops lost their room**, because the count replaced the canonical plan and refuses values the plan takes: `Infinity`,
+   `NaN`, `i ** 2`, `+(i < 5)`, `(i > 3) | 0`, `+!i`, `i * K` with a `const K` of the module behind `const O = {}` or of an import. So
+   the sentence that the limit covers what the plan reserved before was wrong. The plan is now the lower limit of the room, and its
+   push needs no comparison of two numbers. A test asks the plan itself about every binary and unary operator there is, compiles
+   each number it takes, and wants the right answer from a module without the helper that grows.
+
+1,000 elements, 10^6 pushes in all, ms, 41 rounds in turns, 2026-12-23 09:03, load about 85: 96e348246e (before this issue) → c1d659c167
+→ now. With -O3 the modules are byte for byte those of 96e348246e, without it 3 bytes smaller. Memory after 40 runs: 16 MB in all three.
+
+| Value | WasmGC | WasmGC -O3 | linear | linear -O3 |
+| --- | ---: | ---: | ---: | ---: |
+| `i` | 4.88 → 1.18 → 1.16 | 0.87 → 0.86 → 0.85 | 5.21 → 1.56 → 1.61 | 1.51 → 1.54 → 1.51 |
+| `Infinity` | 4.85 → 2.18 → 1.15 | 0.85 → 1.89 → 0.85 | 4.98 → 1.83 → 1.67 | 1.65 → 2.37 → 1.64 |
+| `NaN` | 5.07 → 2.31 → 1.17 | 0.85 → 1.87 → 0.86 | 4.99 → 1.84 → 1.65 | 1.69 → 2.44 → 1.65 |
+| `i ** 2` | 5.01 → 4.54 → 3.60 | 0.94 → 1.77 → 0.93 | 4.58 → 4.42 → 3.36 | 1.35 → 2.61 → 1.34 |
+| `+(i < 5)` | 4.86 → 2.07 → 1.13 | 0.97 → 1.74 → 0.97 | 5.04 → 2.05 → 1.53 | 1.46 → 2.60 → 1.49 |
+| `(i > 3) \| 0` | 4.64 → 1.98 → 1.32 | 0.97 → 1.78 → 0.95 | 4.87 → 1.94 → 1.81 | 1.50 → 2.61 → 1.50 |
+| `+!i` | 4.87 → 2.30 → 1.21 | 1.11 → 1.94 → 1.12 | 4.96 → 2.11 → 1.53 | 1.55 → 2.97 → 1.60 |
+| `i * K` | 4.80 → 2.21 → 1.08 | 0.91 → 1.89 → 0.88 | 4.88 → 1.92 → 1.47 | 1.55 → 2.61 → 1.53 |
+
+All 96 benchmark modules and Acorn on both backends (23/23 files, 2/2 API cases) are byte for byte those of c1d659c167. Five
+deliberate mistakes in the changed lines, one at a time, are all noticed. 577 tests in 7 files around vectors pass.
+
+Two faults the review and its repair met, both older than this issue and not closed here:
+
+- The canonical plan does not ask whether the value may throw. `a.push(i * K)` in a loop to 10^6 that code of the module calls 600
+  times before `const K = 3` ran throws each time and keeps 8 MB each time: `unreachable` on linear memory, before this issue too.
+  c1d659c167 answered 600, at the price of fault 3 for every such `K`.
+- A module cycle in which a function is called before the module's `let K` ran answers 0 on both backends. JavaScript throws.
+
 ### Simpler than before
 
 `push` on a number vector is one entry in the table of its methods, no longer a special case of the lowering all vectors share, and
@@ -217,15 +259,16 @@ the store behind the last element is written once (`emitPushInRoom`) for both pi
 
 ### Checks
 
-- `tests/issue-8666-vector-room.test.ts`, 135 tests: 21 programs against the JS engine on both backends; the module without the helper
+- `tests/issue-8666-vector-room.test.ts`, 157 tests: 24 programs against the JS engine on both backends; the module without the helper
   that grows (its body replaced by `unreachable`) still answers right for each program whose pushes are all counted; the count and its
-  limit; 13 pieces of code that surely complete normally and 52 that may not, one for each kind of thrower. All 52 fail when the
+  limit; 13 pieces of code that surely complete normally and 59 that may not, one for each kind of thrower. All 59 fail when the
   rule answers "yes" to everything.
 - 50 deliberate mistakes in the rule, the count and the limit, one at a time. About a third had no row at first; now each is noticed.
 - 8 in the helper and the lowering (first version): each is noticed by a test.
 - 960 random functions, 480 with one to three array methods and 480 with nested loops, conditions, `break`, `continue`, `return`,
   exceptions and a second name around the pushes: all answer what V8 does on both backends.
-- Acorn 23/23 files and 2/2 API cases on both backends, its modules byte for byte the same (4,134,647 and 2,966,205 bytes).
+- Acorn 23/23 files and 2/2 API cases on both backends, its modules byte for byte the same (4,134,647 and 2,966,205 bytes; since
+  the merges 4,134,718 and 2,966,258).
 - Parity corpus, 805 programs: 765 the same, 40 refused as before, none different.
 - 35 test files around vectors, and the gates. Two tests fail with and without this change:
   `ir-algorithms-cluster` (console output of `algorithms.ts`) and `issue-4566-standalone-algorithms-module-init` (deferred callable).
