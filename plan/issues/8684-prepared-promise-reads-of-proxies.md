@@ -49,13 +49,18 @@ thenable (Session M, 2026-12-23).
 
 - **A proxy that is constructed.** Read this way, `constructor` and `@@species` can answer a proxy, which the capability
   and ArrayBuffer's `slice` then construct. The proxy arm of `new` (`constructThroughProxies`) moves from
-  `dynamic-value-legalization.ts` to `dynamic-proxy-invocation.ts` and serves all three.
+  `dynamic-value-legalization.ts` to `dynamic-proxy-invocation.ts`; `constructAnyOr` there is Construct of any callee, for
+  both.
 
 SpeciesConstructor also serves RegExp's `@@split`, which constructs no species; a proxy is the same abort by name there.
 
-**Not here:** a proxy without a `construct` trap around a built-in constructor, `new Proxy(Promise, {})` included: its
-[[Construct]] stays the abort by name of issue 8602. The species of a TypedArray that is a proxy. A proxy as the `items` of a `from` or as an iterator, and elements defined on a proxy. Each is its own
-issue.
+**Not here:**
+
+- a proxy without a `construct` trap around a built-in constructor, `new Proxy(Promise, {})` included: its [[Construct]]
+  stays the abort by name of issue 8602;
+- the species of a TypedArray that is a proxy, a wrong TypeError before and after (issue 8708);
+- `finally` with a species that is no constructor, which misses its TypeError with and without a proxy (issue 8707);
+- a proxy as the `items` of a `from` or as an iterator (issue 8687), and elements defined on a proxy (issue 8690).
 
 ### Acceptance criteria
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
@@ -42,9 +42,8 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
     b.branch(brand, run, unsupported("on a non-RegExp"), r, CARRIER),
   ];
   const custom = unsupported("with a custom species");
-  const otherConstructor = whereConstructor(b.functionOperations, instr, ctor, custom, (s) =>
-    typeErrorAnswer(b, instr, "RegExp species is not a constructor", s),
-  );
+  const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "RegExp species is not a constructor", r);
+  const ordinary = (value: IrValueId) => whereConstructor(b.functionOperations, instr, value, custom, notConstructor);
   const object: Arm = (r) => [
     ...argumentString(b, instr, str, subject),
     ...speciesConstructor(b, instr, rx, ctor, REGEXP_ID),
@@ -53,16 +52,7 @@ export function regexpSymbolSplit(b: ObjectStaticBuilders, call: BuiltinCall, re
     b.branch(
       same,
       intrinsic,
-      (s) =>
-        b.answeringProxies.splitKinds(
-          instr,
-          ctor,
-          (k) => k === "proxy",
-          custom,
-          () => otherConstructor,
-          s,
-          CARRIER,
-        ),
+      withProxies(b, instr, ctor, () => custom, ordinary, CARRIER),
       r,
       CARRIER,
     ),

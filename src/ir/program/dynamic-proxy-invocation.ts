@@ -3,6 +3,7 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import { callWithList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import {
+  constructOr,
   whereConstructor,
   whereSourceClosure,
   ordinaryConstruct,
@@ -14,7 +15,7 @@ import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { internalMethod } from "./dynamic-proxy.js";
 
@@ -92,6 +93,7 @@ function forwardedConstruct(
 /**
  * §10.5.13 [[Construct]] of `proxy` with `newTarget` and the arguments `withList` reads once both are known to be
  * constructors: the `construct` trap's answer, which must be an object; without a trap, [[Construct]] of the target.
+ * Where one of them is no constructor, `notConstructor` answers.
  */
 export function proxyConstruct(
   b: ObjectStaticBuilders,
@@ -99,9 +101,9 @@ export function proxyConstruct(
   proxy: IrValueId,
   withList: (then: (list: IrValueId) => Arm) => Arm,
   newTarget: IrValueId = proxy,
+  notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r),
 ): Arm {
   const f = b.functionOperations;
-  const notConstructor: Arm = (r) => typeErrorAnswer(b, instr, "Value is not a constructor", r);
   const construct = (vector: IrValueId): Arm => {
     const list = b.fresh();
     return internalMethod(b, instr, proxy, {
@@ -133,15 +135,19 @@ export function proxyConstruct(
   return whereBaseConstructs(proxy, newTarget === proxy ? collected : whereBaseConstructs(newTarget, collected));
 }
 
-/** (#8039) `construct`, Construct(`callee`, `args`) of a callee that is no proxy, with the proxy's arm first. */
+/**
+ * (#8039) Construct(`callee`, `args`), a proxy's by {@link proxyConstruct}: `construct` answers a callee that is no
+ * proxy, `notConstructor` a proxy of no constructor.
+ */
 export function constructThroughProxies(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callee: IrValueId,
   args: readonly IrValueId[],
-  construct: Arm,
+  construct: (callee: IrValueId) => Arm,
+  notConstructor?: Arm,
 ): Arm {
-  if (!b.kinds.kindsOf(callee).includes("proxy")) return construct;
+  if (!b.kinds.kindsOf(callee).includes("proxy")) return construct(callee);
   const withList = (then: (list: IrValueId) => Arm): Arm => {
     // The trap's array reads its length, so a call without arguments has a vector too.
     const [list, absent] = [b.fresh(), b.fresh()];
@@ -151,7 +157,23 @@ export function constructThroughProxies(
       ...then(list)(r),
     ];
   };
-  const isProxy = (kind: CarrierKind) => kind === "proxy";
-  const proxied = proxyConstruct(b, instr, callee, withList);
-  return (r) => b.answeringProxies.splitKinds(instr, callee, isProxy, proxied, () => construct, r, CARRIER);
+  const proxied = (proxy: IrValueId) => proxyConstruct(b, instr, proxy, withList, undefined, notConstructor);
+  return byProxy(b, instr, callee, proxied, construct, CARRIER);
 }
+
+/** (#8684) Construct(`callee`, `args`) where IsConstructor(`callee`), else `otherwise`; the callee may be a proxy. */
+export const constructAnyOr = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+  otherwise: Arm,
+): Arm =>
+  constructThroughProxies(
+    b,
+    instr,
+    callee,
+    args,
+    (ordinary) => constructOr(b.functionOperations, instr, ordinary, args, otherwise),
+    otherwise,
+  );

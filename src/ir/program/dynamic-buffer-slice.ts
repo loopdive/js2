@@ -3,12 +3,12 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest, requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { constructValue } from "./dynamic-function-operations.js";
 import { relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { speciesConstructor } from "./dynamic-promise-capability.js";
-import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { constructAnyOr } from "./dynamic-proxy-invocation.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
 const BUFFER_ID = realmConstructorId("ArrayBuffer")!.id;
@@ -20,15 +20,10 @@ export function bufferSlice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
     const [length, ctor, boxed, target] = Array.from({ length: 4 }, b.fresh);
     const range = relativeRange(b, instr, args[0], args[1], length);
     const allocate = (s: IrValueId) => [realmCall("js.object.create-array-buffer", [range.count], s)];
+    const notConstructor: Arm = (s) => typeErrorAnswer(b, instr, "Value is not a constructor", s);
     const other = (s: IrValueId) => [
       b.intrinsic(instr, "js.number.box", [range.count], boxed),
-      ...constructThroughProxies(
-        b,
-        instr,
-        ctor,
-        [boxed],
-        constructValue(b.functionOperations, instr, ctor, [boxed]),
-      )(s),
+      ...constructAnyOr(b, instr, ctor, [boxed], notConstructor)(s),
     ];
     b.kinds.learn(target, b.functionOperations.objects);
     const copy = (s: IrValueId) => [

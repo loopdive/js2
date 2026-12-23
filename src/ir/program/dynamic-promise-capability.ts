@@ -7,18 +7,17 @@
  * A PromiseCapability record is an argument vector `[promise, resolve, reject]` ({@link CAPABILITY}). %Promise%'s is
  * made in place: a new promise and its resolving functions, which is what its [[Construct]] with the executor
  * yields. Any other constructor is [[Construct]]ed with the executor, a function of the anonymous built-in over the
- * record `[resolve, reject]` it fills; the construction is `new`'s (`constructOr`), whose run-time abort a built-in
- * constructor other than %Promise% is, or (#8684) a proxy's (`constructThroughProxies`).
+ * record `[resolve, reject]` it fills; the construction is `new`'s (`constructAnyOr`), whose run-time abort a built-in
+ * constructor other than %Promise% is.
  */
 import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { constructOr } from "./dynamic-function-operations.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { constructAnyOr } from "./dynamic-proxy-invocation.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import { TO_OBJECT, argumentOf, callbackCall, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
@@ -72,13 +71,12 @@ function constructedCapability(b: ObjectStaticBuilders, instr: IrInstr, ctor: Ir
   };
   const notConstructor: Arm = (r) =>
     typeErrorAnswer(b, instr, "Promise capability of a value that is not a constructor", r);
-  const construct = constructOr(b.functionOperations, instr, ctor, [executor], notConstructor);
   const capability: Arm = (r) => vectorOf(b, [promise, resolve.value, reject.value], r);
   return [
     b.intrinsic(instr, "js.value.undefined", [], absent),
     ...vectorOf(b, [absent, absent], record),
     ...promiseFunction(b, instr, "executor", [record], executor),
-    ...constructThroughProxies(b, instr, ctor, [executor], construct)(promise),
+    ...constructAnyOr(b, instr, ctor, [executor], notConstructor)(promise),
     ...resolve.instrs,
     ...reject.instrs,
     ...callable(resolve.value, callable(reject.value, capability))(result),
