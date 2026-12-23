@@ -122,7 +122,8 @@ seven: 10,576 bytes before).
 - one that calls a constructor as `Array.apply`, `Error.call` (58,581 → 63,854 bytes), `list.map(Error)` or by a second
   name, where that call aborts on main.
 
-Byte-identical against main: the 805 proving programs (`scripts/prepared-byte-identity.mts`), and 76 of 88 test262 files with
+Byte-identical against main: the 805 proving programs (`scripts/prepared-byte-identity.mts`; repeated with the first
+table against main `a1f62dc484`, where all sizes are about 500 bytes higher on both sides), and 76 of 88 test262 files with
 their harness; the other 12 all have a `new` of a value or a `Reflect.construct`, and no verdict changed.
 
 **Refactoring.** `dynamic-builtin-super.ts` 136 → 73 lines (its construction over an argument vector is now shared);
