@@ -1841,6 +1841,11 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       enc.u32(instr.align);
       enc.u32(instr.offset);
       break;
+    case "i64.load":
+      enc.byte(OP.i64_load);
+      enc.u32(instr.align);
+      enc.u32(instr.offset);
+      break;
     case "i64.store":
       enc.byte(OP.i64_store);
       enc.u32(instr.align);

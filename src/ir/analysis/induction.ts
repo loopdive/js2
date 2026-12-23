@@ -20,17 +20,14 @@
 
 import {
   forEachInstrDeep,
-  type IrBinop,
   type IrFunction,
   type IrInstr,
   type IrInstrSlotWrite,
   type IrValueId,
 } from "../core/nodes.js";
 import { stateSlotsOf } from "./effects.js";
+import { fitsInt32, I32_MAX, lastCounterValue, mirroredRelation, type CounterRelation } from "./counter-bounds.js";
 import type { IrLoop, SlotDef, SlotSsa } from "./slot-ssa.js";
-
-const I32_MIN = -2147483648;
-const I32_MAX = 2147483647;
 
 export type IrDefinitions = ReadonlyMap<IrValueId, IrInstr>;
 
@@ -84,7 +81,7 @@ export function countersOf(
 export function int32Constant(def: IrInstr | undefined): number | undefined {
   if (def?.kind !== "const" || def.value.kind !== "f64") return undefined;
   const value = def.value.value;
-  return Number.isInteger(value) && value >= I32_MIN && value <= I32_MAX && !Object.is(value, -0) ? value : undefined;
+  return Number.isInteger(value) && fitsInt32(value) && !Object.is(value, -0) ? value : undefined;
 }
 
 function initialOf(def: IrInstr | undefined): CounterWrite | undefined {
@@ -100,7 +97,7 @@ function stepOf(write: IrInstrSlotWrite, defs: IrDefinitions, ssa: SlotSsa): Cou
   if (operand?.kind !== "slot.read" || operand.slotIndex !== write.slotIndex || !constant) return undefined;
   const delta = sum.op === "f64.add" ? constant : -constant;
   const reaching = ssa.reaching.get(sum.lhs);
-  if (delta > I32_MAX || reaching?.kind !== "merge" || !reaching.loop) return undefined;
+  if (!fitsInt32(delta) || reaching?.kind !== "merge" || !reaching.loop) return undefined;
   const bounded =
     runsUnderCondition(reaching.loop, write) && conditionBounds(reaching.loop, reaching, delta, defs, ssa);
   return bounded ? { read: sum.lhs, delta } : undefined;
@@ -127,30 +124,23 @@ function conditionBounds(loop: IrLoop, header: SlotDef, delta: number, defs: IrD
   if (compare?.kind !== "binary") return false;
   const counterOnLeft = ssa.reaching.get(compare.lhs) === header;
   if (!counterOnLeft && ssa.reaching.get(compare.rhs) !== header) return false;
-  const relation = counterOnLeft ? compare.op : MIRRORED[compare.op];
-  const bound = defs.get(counterOnLeft ? compare.rhs : compare.lhs);
-  // `counter < length`: a length is an integer no larger than I32_MAX.
-  if (bound?.kind === "vec.len" || bound?.kind === "string.len") return relation === "f64.lt" && delta === 1;
-  if (bound?.kind !== "const" || bound.value.kind !== "f64" || !Number.isFinite(bound.value.value)) return false;
-  const limit = bound.value.value;
-  switch (relation) {
-    case "f64.lt":
-      return delta > 0 && Math.ceil(limit) - 1 + delta <= I32_MAX;
-    case "f64.le":
-      return delta > 0 && Math.floor(limit) + delta <= I32_MAX;
-    case "f64.gt":
-      return delta < 0 && Math.floor(limit) + 1 + delta >= I32_MIN;
-    case "f64.ge":
-      return delta < 0 && Math.ceil(limit) + delta >= I32_MIN;
-    default:
-      return false;
-  }
+  const relation = RELATIONS.get(compare.op);
+  const limit = limitOf(defs.get(counterOnLeft ? compare.rhs : compare.lhs), delta);
+  if (!relation || limit === undefined) return false;
+  const last = lastCounterValue(counterOnLeft ? relation : mirroredRelation(relation), limit, delta);
+  return last !== undefined && fitsInt32(last + delta);
 }
 
-/** The relation as seen from the right operand: `a < b` is `b > a`. */
-const MIRRORED: Partial<Record<IrBinop, IrBinop>> = {
-  "f64.lt": "f64.gt",
-  "f64.le": "f64.ge",
-  "f64.gt": "f64.lt",
-  "f64.ge": "f64.le",
-};
+const RELATIONS: ReadonlyMap<string, CounterRelation> = new Map([
+  ["f64.lt", "lt"],
+  ["f64.le", "le"],
+  ["f64.gt", "gt"],
+  ["f64.ge", "ge"],
+]);
+
+/** The value of a constant loop bound, or on the way up the greatest one of the int32 a length is stored in. */
+function limitOf(bound: IrInstr | undefined, delta: number): number | undefined {
+  if (bound?.kind === "vec.len" || bound?.kind === "string.len") return delta > 0 ? I32_MAX : undefined;
+  if (bound?.kind !== "const" || bound.value.kind !== "f64") return undefined;
+  return Number.isFinite(bound.value.value) ? bound.value.value : undefined;
+}
