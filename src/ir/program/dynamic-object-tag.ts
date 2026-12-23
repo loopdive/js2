@@ -15,6 +15,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CONSTRUCTORS,
+  SHARED_BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
@@ -274,6 +275,7 @@ function initialTag(
   const prototypeTagged = [
     ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];

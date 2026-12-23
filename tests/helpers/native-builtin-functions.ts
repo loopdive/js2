@@ -244,7 +244,6 @@ export function builtinFunctionFixture(
     errorDependencies = { strings, typeErrorTag: -11 };
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
