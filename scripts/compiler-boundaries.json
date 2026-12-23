@@ -2861,6 +2861,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/native-value-selection.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/native-generator-frames.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -3241,6 +3246,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/async-function-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-string-call-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -3502,6 +3512,16 @@
     },
     {
       "path": "src/ir/core/async-plan.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-forms.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/frame-held-values.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -13143,6 +13163,14 @@
       "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
     },
     {
+      "path": "src/ir/async/suspending-write-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8714",
+      "nextBoundary": "The order in which a buffer of a suspending body writes slots and uses values: pure IR; moves with suspending-state-graph.ts."
+    },
+    {
       "path": "src/ir/async/generator-closures.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18743,6 +18771,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/program-accessor-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18804,6 +18837,11 @@
     },
     {
       "path": "src/runtime/contracts/realm-error-family.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/realm-error-stack.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
@@ -19862,6 +19900,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/own-key-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/own-property-guards.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20450,6 +20493,24 @@
       "layer": "foundation"
     },
     {
+      "path": "src/ir/bindings/catch-payload.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8686",
+      "nextBoundary": "Frontend source-shape reader (#8686, moved out of source-dynamic-contracts.ts): whether a catch clause reads its payload; move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/program/dynamic-error-stack.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prototype-ignoring-setter.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-reflect.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20511,6 +20572,11 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-finally.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-functions.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20581,6 +20647,11 @@
     },
     {
       "path": "src/ir/program/dynamic-held-constructors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-construct.ts",
       "state": "clean",
       "layer": "ir-program"
     },
