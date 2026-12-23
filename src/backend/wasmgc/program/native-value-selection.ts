@@ -14,9 +14,10 @@ import { demandsGeneratorFrames } from "./native-generator-frames.js";
 import type { NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 
 /** (#8682) The value resources a program selects, whatever the number and the places of its uses. */
-export interface NativeValueSelection {
-  /** The number boundary: its box, its predicate and its reader. */
+interface NativeValueSelection {
+  /** The number boundary: its box, its predicate and its reader. Calls, Booleans and dynamic values imply it. */
   readonly numbers: boolean;
+  readonly booleans?: NativeBooleanSelection;
   readonly dynamicValues?: NativeDynamicValueSelection;
   readonly equality: boolean;
   /** A closure is called, so the TypeError of a value that is not callable has its text. */
@@ -54,6 +55,10 @@ function needsNumbers(instruction: IrInstr): boolean {
   );
 }
 
+/** Whether the demand at `occurrence` is one of the projection, which is what a backend lowers. */
+export const isProjected = (demands: NativeStringValueDemands, occurrence: number): boolean =>
+  demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
+
 /** `invokes`: the program has requirements of invocation, which it can have without calling a closure itself. */
 export function selectNativeValueResources(
   demands: NativeStringValueDemands,
@@ -62,7 +67,7 @@ export function selectNativeValueResources(
   realm: Pick<NativeRealmDescription, "features" | "intrinsics"> = { features: [], intrinsics: [] },
 ): NativeValueSelection {
   const executable = demands.occurrences
-    .filter((row) => demands.buffers[row.bufferIndex]!.view === "projection")
+    .filter((_, occurrence) => isProjected(demands, occurrence))
     .map((row) => row.instruction);
   const calls = invokes || executable.some(callsClosure);
   const generatorFrames = demandsGeneratorFrames(demands);
@@ -81,6 +86,7 @@ export function selectNativeValueResources(
     (realm.features.some((feature) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   return {
     numbers: calls || !!booleans || !!dynamicValues || executable.some(needsNumbers),
+    ...(booleans ? { booleans } : {}),
     ...(dynamicValues ? { dynamicValues } : {}),
     equality: !!dynamicValues?.strictEqStrings || executable.some((instruction) => instruction.kind === "string.eq"),
     calls,

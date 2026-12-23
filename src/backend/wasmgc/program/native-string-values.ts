@@ -97,7 +97,7 @@ import {
   type NativeBooleanBoxReservations,
 } from "../resources/native-booleans.js";
 import { GENERATOR_RUNNING_MESSAGE } from "./native-generator-frames.js";
-import { selectNativeValueResources } from "./native-value-selection.js";
+import { isProjected, selectNativeValueResources } from "./native-value-selection.js";
 import {
   declareNativeDynamicValueResources,
   reserveNativeDynamicValueResources,
@@ -311,18 +311,19 @@ export function planNativeStringValuePhysical(
     Object.freeze({ emptyIdentity: options.stringConcatEmptyIdentity ?? true }),
   );
   if ("kind" in outputRequirements) return outputRequirements;
-  const { numbers, dynamicValues, equality, calls, generatorFrames, regexpPrograms } = selectNativeValueResources(
-    demands,
-    boolean.selection,
-    invocationRequirements !== undefined,
-    realmRequirements?.description,
-  );
+  const { numbers, booleans, dynamicValues, equality, calls, generatorFrames, regexpPrograms } =
+    selectNativeValueResources(
+      demands,
+      boolean.selection,
+      invocationRequirements !== undefined,
+      realmRequirements?.description,
+    );
   const literals: { value: string; encoding?: IrStringEncoding }[] = [];
   const uses: { demandIndex: number; cacheKey: string }[] = [];
   const literalIndex = new Map<IrUnitId, Map<string, number[]>>();
   const references: { reference: IrGlobalRef | IrFuncRef; key: string }[] = [];
   for (const [index, demand] of demands.literals.entries()) {
-    if (demands.buffers[demands.occurrences[demand.occurrence]!.bufferIndex]!.view !== "projection") continue;
+    if (!isProjected(demands, demand.occurrence)) continue;
     if (demand.kind === "extern.regex")
       return located(demands, demand.occurrence, "regex materialization is not supported by native string values");
     const i = demand.instruction;
@@ -414,16 +415,14 @@ export function planNativeStringValuePhysical(
       : []),
     ...(equality ? [declareNativeStringEqualityResources(key + ":equality", key)] : []),
     ...(values ? [declareNativeStringNumberResources(), values] : []),
-    ...(boolean.selection && booleanType
-      ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, boolean.selection)]
-      : []),
+    ...(booleans && booleanType ? [declareNativeBooleanResources(key + ":booleans", booleanType.key, booleans)] : []),
     ...(dynamicValues ? [declareNativeDynamicValueResources(key + ":dynamic", dynamicValues, key)] : []),
     ...(output ? [output] : []),
   ];
   const plan = freezePreparedIrValue({
     key,
     mode: numbers ? "number-boundary" : realmLiterals ? "realm-bootstrap" : "literals",
-    ...(boolean.selection ? { booleans: boolean.selection } : {}),
+    ...(booleans ? { booleans } : {}),
     ...(dynamicValues ? { dynamicValues } : {}),
     ...(equality ? { equality } : {}),
     ...(output ? { output } : {}),
