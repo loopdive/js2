@@ -59,6 +59,40 @@ for (var v = it.next(); !v.done; v = it.next()) r.push(v.value);
 var out = r.concat([m.size, n.size, s.size, it.next().done]).join();`,
   ],
   [
+    // The entry set again is a new one at the end, though it takes the slot of the removed one in the index.
+    "a key removed and set again in turn, with open iterators, a clear and the index made anew in between",
+    `var r = [], m = new Map(), s = new Set(), n = 0;
+for (var i = 0; i < 20; i++) { m.set(i, i); s.add("k" + i); }
+var open = m.keys(), late = s.values();
+r.push(open.next().value, open.next().value, late.next().value);
+m.forEach(function (v, k) {
+  r.push(k + ":" + v);
+  if (n++ < 60) { m.delete(7); m.set(7, "seven" + n); if (n % 3 === 0) { s.delete("k3"); s.add("k3"); } }
+  if (n === 20) for (var i = 100; i < 170; i++) m.set(i, i);
+});
+for (var k = open.next(); !k.done; k = open.next()) { r.push(k.value); if (r.length < 200) { m.delete(k.value); m.set(k.value, "again"); } }
+for (var v of s) { r.push(v); if (n++ < 100) { s.delete(v); s.add(v); } }
+r.push(late.next().value, m.size, s.size, m.get(7), m.get(100), s.has("k3"));
+m.clear();
+r.push(open.next().done, m.has(7), m.size);
+for (var i = 0; i < 20; i++) m.set(i, -i);
+for (var i = 0; i < 50; i++) { m.delete(i % 4); if (m.has(i % 4)) r.push("wrong"); m.set(i % 4, i); }
+var out = r.concat(Array.from(m).map(String), Array.from(s)).join();`,
+  ],
+  [
+    // No program can choose a hash, but undefined, null, true and false share one.
+    "different keys with one hash, removed and set again in every order",
+    `var keys = [undefined, null, true, false], r = [], m = new Map(), x = 5;
+for (var i = 0; i < 12; i++) m.set(i, i);
+for (var i = 0; i < 400; i++) {
+  x = (x * 16807) % 2147483647;
+  var k = keys[x % 4];
+  if (x % 3 === 0) r.push(m.delete(k)); else m.set(k, i);
+  r.push(keys.map(function (q) { return m.has(q) ? m.get(q) : "-"; }).join("/"), m.size);
+}
+var out = r.concat(Array.from(m.keys()).map(String)).join();`,
+  ],
+  [
     "random operations agree with a model at every step",
     `var m = new Map(), model = [], x = 7, wrong = 0, live = 0;
 for (var i = 0; i < 97; i++) model[i] = -1;
@@ -257,6 +291,23 @@ for (var i = 0; i < 1000; i++) if (m.get(i) !== i || !s.has("k" + i) || m.has(i 
   SLOW,
 );
 
+it.each([
+  ["Map", "m.delete(7); m.set(7, i);", "m.get(7) !== i"],
+  ["Set", "m.delete(7); m.add(7);", "!m.has(7)"],
+])(
+  "a key of a %s removed and set again in turn stays at one slot of the index",
+  async (name, toggle, wrong) => {
+    const rounds = 1000;
+    const { comparisons } = await work(`var m = new ${name}(), fill = ${name === "Map"} ? "set" : "add";
+for (var i = 0; i < 1000; i++) m[fill](i, i);
+for (var i = 0; i < ${rounds}; i++) { ${toggle} if (${wrong}) throw 1; }`);
+    // Three look-ups a round, each past the one slot. With a slot for each round they take hundreds of thousands.
+    expect(comparisons).toBeGreaterThanOrEqual(2 * rounds);
+    expect(comparisons).toBeLessThanOrEqual(3 * rounds + 100);
+  },
+  SLOW,
+);
+
 it(
   "long strings that differ only where none is read at first do not stay with one hash",
   async () => {
@@ -266,6 +317,22 @@ for (var i = 100; i < 500; i++) if (m.get(A + i + B) !== i) throw 1;`);
     // A scan takes 160,000.
     expect(comparisons).toBeGreaterThanOrEqual(400);
     expect(comparisons).toBeLessThan(2000);
+  },
+  SLOW,
+);
+
+it(
+  "a key removed and set again in turn is not taken for many keys with one hash",
+  async () => {
+    const looks = 100;
+    const { hashSteps } =
+      await work(`var m = new Map(), L = "abcdefghijklmnopqrstuvwxyz".repeat(200), k = L.slice(20, 4020);
+for (var i = 0; i < 12; i++) m.set(L.slice(i, 4000 + i), i);
+for (var i = 0; i < 40; i++) { m.set(k, i); m.delete(k); }
+for (var i = 0; i < ${looks}; i++) if (m.get(L.slice(i % 12, 4000 + i % 12)) !== i % 12) throw 1;`);
+    // The 12 keys, 80 look-ups by the one removed and set again, and the others: 152 steps each, or 2,000 if read whole.
+    expect(hashSteps).toBeGreaterThan(looks);
+    expect(hashSteps).toBeLessThan((12 + 12 + 80 + looks) * 200);
   },
   SLOW,
 );

@@ -10,6 +10,7 @@
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import {
+  buildIndexAddDefinition,
   findIndexed,
   indexLastEntry,
   indexLastEntryLocals,
@@ -48,39 +49,45 @@ export interface CollectionOperands extends CollectionIndexOperands {
   readonly sameValue: FuncHandle;
 }
 
+/** What a body needs to read and write the slots and the entries. */
+type CollectionLayout = Pick<
+  CollectionOperands,
+  "collectionTypeIdx" | "firstSlot" | "vectorTypeIdx" | "vectorArrayTypeIdx" | "indexTypeIdx"
+>;
+
 const COLLECTION = 0;
 
 /** The collection in param 0, cast. */
-const collection = (d: CollectionOperands): Instr[] => [
+const collection = (d: CollectionLayout): Instr[] => [
   localGet(COLLECTION),
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.collectionTypeIdx },
 ];
-const vectorData = (d: CollectionOperands, slot: number): Instr[] => [
+const vectorData = (d: CollectionLayout, slot: number): Instr[] => [
   ...readSlot(d, slot),
   { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.data },
 ];
-const readSlot = (d: CollectionOperands, slot: number): Instr[] => [
+const readSlot = (d: CollectionLayout, slot: number): Instr[] => [
   ...collection(d),
   { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
 ];
-const writeSlot = (d: CollectionOperands, slot: number, value: Instr[]): Instr[] => [
+const writeSlot = (d: CollectionLayout, slot: number, value: Instr[]): Instr[] => [
   ...collection(d),
   ...value,
   { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
 ];
 /** The number of entries ever appended, live or removed. */
-const used = (d: CollectionOperands): Instr[] => [
+const used = (d: CollectionLayout): Instr[] => [
   ...readSlot(d, COLLECTION_SLOT.keys),
   { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.length },
 ];
-const keyAt = (d: CollectionOperands, index: Instr[]): Instr[] => [
+const keyAt = (d: CollectionLayout, index: Instr[]): Instr[] => [
   ...vectorData(d, COLLECTION_SLOT.keys),
   ...index,
   { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
 ];
 /** Whether the entry at the index `index` pushes is live: its key is no tombstone. */
-const isLive = (d: CollectionOperands, index: Instr[]): Instr[] => [
+const isLive = (d: CollectionLayout, index: Instr[]): Instr[] => [
   ...keyAt(d, index),
   { op: "any.convert_extern" },
   { op: "ref.test", typeIdx: d.vectorTypeIdx },
@@ -101,7 +108,8 @@ const store = (d: CollectionOperands, slot: number, index: number, value: Instr[
 const resize = (d: CollectionOperands, delta: number): Instr[] =>
   writeSlot(d, COLLECTION_SLOT.size, [...readSlot(d, COLLECTION_SLOT.size), i32Const(delta), { op: "i32.add" }]);
 /** The collection as its index's bodies see it. */
-const indexed = (d: CollectionOperands): IndexedCollection => ({
+const indexed = (d: CollectionLayout): IndexedCollection => ({
+  self: [localGet(COLLECTION)],
   table: readSlot(d, COLLECTION_SLOT.index),
   filled: readSlot(d, COLLECTION_SLOT.filled),
   first: readSlot(d, COLLECTION_SLOT.first),
@@ -213,6 +221,10 @@ export function buildCollectionFind(d: CollectionOperands): SourceObjectDefiniti
     ],
   };
 }
+
+/** {@link buildIndexAddDefinition} for a collection. */
+export const buildCollectionIndexAdd = (d: CollectionLayout): SourceObjectDefinition =>
+  buildIndexAddDefinition(d, indexed(d));
 
 /** `(collection, from) -> index`: the first live entry at or after `from`, or -1. */
 export function buildCollectionNext(d: CollectionOperands): SourceObjectDefinition {

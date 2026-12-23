@@ -20,6 +20,7 @@ import {
   localTee,
   whileLoopInstrs,
 } from "./emit-idioms.js";
+import { scaleWide } from "./hash-mixing.js";
 import { NATIVE_STR_FIELD_DATA, NATIVE_STR_FIELD_LEN, NATIVE_STR_FIELD_OFF } from "./string-layouts.js";
 
 export interface StringSampleOperands {
@@ -28,16 +29,6 @@ export interface StringSampleOperands {
   readonly nativeStrDataTypeIdx: number;
   readonly flatten: FuncHandle;
 }
-
-/** The i64 on the stack times 2^64 divided by the golden ratio: every bit counts in all the higher ones. */
-const scaleWide: Instr[] = [{ op: "i64.const", value: -0x61c8864680b583ebn }, { op: "i64.mul" }];
-/** The i64 on the stack as an i32 that depends on all its bits. */
-export const foldWide: Instr[] = [
-  ...scaleWide,
-  { op: "i64.const", value: 32n },
-  { op: "i64.shr_u" },
-  { op: "i32.wrap_i64" },
-];
 
 const LONGEST_READ = 4096;
 /** 2 to this power is the number of code units read without a gap at either end. */
@@ -54,7 +45,7 @@ export const sampleStringLocals = (d: StringSampleOperands): LocalDef[] => [
 ];
 
 /**
- * The hash of the string on the stack as an i64 for {@link foldWide}, read without gaps where the local `whole` is not
+ * The hash of the string on the stack as an i64 for `foldWide`, read without gaps where the local `whole` is not
  * 0; the other locals are from `base` on.
  */
 export function sampleString(d: StringSampleOperands, whole: number, base: number): Instr[] {

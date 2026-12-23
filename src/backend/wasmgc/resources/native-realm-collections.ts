@@ -8,13 +8,13 @@
  */
 import { builtinFailure } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { buildIndexAddDefinition } from "../../../runtime/wasmgc/values/collection-index-bodies.js";
 import { buildKeyHashDefinition, type KeyHashOperands } from "../../../runtime/wasmgc/values/key-hash-body.js";
 import {
   buildCollectionClear,
   buildCollectionCreate,
   buildCollectionEntry,
   buildCollectionFind,
+  buildCollectionIndexAdd,
   buildCollectionNext,
   buildCollectionPut,
   buildCollectionRemove,
@@ -72,7 +72,7 @@ export function reserveNativeRealmCollections(
   ]);
   const keyHash = tx.reserveFunction(`${key}:key-hash`, "__realm_key_hash", { params: [EXT, I32], results: [I32] });
   const indexAdd = tx.reserveFunction(`${key}:index-add`, "__realm_collection_index_add", {
-    params: [{ kind: "ref_null", typeIdx: index.typeIndex }, I32, I32],
+    params: [EXT, I32, I32],
     results: [I32],
   });
   const identities = tx.reserveGlobal(`${key}:identities`, `${key}:identities`, I32, true);
@@ -101,13 +101,23 @@ export function reserveNativeRealmCollections(
           identities: tx.physicalIndex(identities),
         }),
       );
-      tx.fillFunction(indexAdd, buildIndexAddDefinition({ indexTypeIdx: index.typeIndex }));
       const collectionTypeIdx = tx.physicalIndex(carrier);
+      const { firstSlot, vectorTypeIdx, vectorArrayTypeIdx } = kernel;
+      tx.fillFunction(
+        indexAdd,
+        buildCollectionIndexAdd({
+          collectionTypeIdx,
+          firstSlot,
+          vectorTypeIdx,
+          vectorArrayTypeIdx,
+          indexTypeIdx: index.typeIndex,
+        }),
+      );
       for (const { name, token } of getters)
         tx.fillFunction(
           token,
           buildCollectionSize(
-            { collectionTypeIdx, firstSlot: kernel.firstSlot },
+            { collectionTypeIdx, firstSlot },
             REALM_BRAND[name],
             kernel.boxNumber,
             builtinFailure(kernel),

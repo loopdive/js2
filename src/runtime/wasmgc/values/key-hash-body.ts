@@ -6,9 +6,10 @@
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { i32Const, i32Local, ifEmpty, localGet, localSet, localTee } from "./emit-idioms.js";
+import { foldWide } from "./hash-mixing.js";
 import { holderOfObject, type ObjectHolderOperands } from "./object-holder-bodies.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { foldWide, sampleString, sampleStringLocals, type StringSampleOperands } from "./string-sample-hash.js";
+import { sampleString, sampleStringLocals, type StringSampleOperands } from "./string-sample-hash.js";
 
 export interface KeyHashOperands extends ObjectHolderOperands, StringSampleOperands {
   readonly symbolTypeIdx: number;

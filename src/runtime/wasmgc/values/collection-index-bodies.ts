@@ -2,11 +2,12 @@
 /**
  * (#8482) The hash index of a keyed collection's entries (`realm-collection-bodies.ts`): a table with a power of two of
  * slots, open addressing with linear probing. A slot is two numbers, the hash of a key and one more than the entry's
- * index, zero in a free slot. A removed entry keeps its slot, whose key no longer equals any, until the table is made
- * anew, which takes over the live entries with their hashes.
+ * index, zero in a free slot. A removed entry keeps its slot, whose key no longer equals any, until a new entry with the
+ * same hash takes it, so that a key removed and set again in turn stays at one slot, or until the table is made anew,
+ * which takes over the live entries with their hashes.
  *
  * A collection's string keys are hashed by a sample of their code units (`string-sample-hash.ts`) until more
- * than {@link TOLERATED} of them, removed ones included, share a hash, and by all from then on.
+ * than {@link TOLERATED} of them share a hash, and by all from then on.
  *
  * A collection has no index while it has at most {@link SCANNED_ENTRIES} entries after its leading removed ones.
  */
@@ -16,6 +17,7 @@ import {
   i32Const,
   i32Local,
   ifEmpty,
+  increment,
   localGet,
   localSet,
   localTee,
@@ -24,7 +26,7 @@ import {
 
 /** Up to so many entries a lookup compares each key. */
 const SCANNED_ENTRIES = 8;
-/** So many slots with the hash of a new key are compared with it at each look-up without a remedy. */
+/** So many entries with the hash of a new key are compared with it at each look-up without a remedy. */
 const TOLERATED = 16;
 
 /** The type of a table. */
@@ -40,6 +42,8 @@ export interface CollectionIndexOperands extends CollectionIndexTable {
  * them, or store what `value` pushes.
  */
 export interface IndexedCollection {
+  /** The collection, as the function {@link buildIndexAddDefinition} takes it. */
+  readonly self: Instr[];
   readonly table: Instr[];
   readonly filled: Instr[];
   readonly first: Instr[];
@@ -79,7 +83,7 @@ const probeAt = (table: number, at: number, position: Instr[]): Instr[] => [
   { op: "i32.and" },
   localSet(at),
 ];
-/** Runs `body` for each taken slot from the hash's on. */
+/** Runs `body` for each taken slot from the hash's on; `br 1` in it leaves the loop with `at` at that slot. */
 const probeTaken = (
   d: CollectionIndexTable,
   { table, hash, at }: { readonly table: number; readonly hash: number; readonly at: number },
@@ -101,19 +105,36 @@ const sameHash = (d: CollectionIndexTable, table: number, hash: number, at: numb
   { op: "i32.eq" },
 ];
 
-/** `(table, hash, entry) -> shared`: the entry into the first free slot from the hash's on, past `shared` of that hash. */
-export function buildIndexAddDefinition(d: CollectionIndexTable): { locals: LocalDef[]; body: Instr[] } {
-  const [TABLE, HASH, ENTRY, AT, SHARED] = [0, 1, 2, 3, 4] as const;
+/** The index of the entry in a taken slot. */
+const entryAt = (d: CollectionIndexTable, table: number, at: number): Instr[] => plus(readCell(d, table, at, 1), -1);
+
+/**
+ * `(collection, hash, entry) -> shared`: the new entry into the index of `c`, the collection, past `shared` live ones of
+ * the same hash: into the first slot from the hash's on that is free, or whose entry of that hash is removed. The slot
+ * of a removed one stays taken, so every other key is still found past it, and the new key is in no later slot, since
+ * it was looked for before.
+ */
+export function buildIndexAddDefinition(
+  d: CollectionIndexTable,
+  c: IndexedCollection,
+): { locals: LocalDef[]; body: Instr[] } {
+  const [HASH, ENTRY, TABLE, AT, SHARED] = [1, 2, 3, 4, 5] as const;
   const put = (part: 0 | 1, value: number): Instr[] => [
     ...cell(TABLE, AT, part),
     localGet(value),
     { op: "array.set", typeIdx: d.indexTypeIdx },
   ];
-  const count: Instr[] = [localGet(SHARED), ...sameHash(d, TABLE, HASH, AT), { op: "i32.add" }, localSet(SHARED)];
+  const passLive: Instr[] = where(sameHash(d, TABLE, HASH, AT), [
+    ...c.isLive(entryAt(d, TABLE, AT)),
+    ifEmpty(increment(SHARED), [{ op: "br", depth: 3 }]),
+  ]);
   return {
-    locals: [i32Local("at"), i32Local("shared")],
+    locals: [{ name: "table", type: tableType(d) }, i32Local("at"), i32Local("shared")],
     body: [
-      ...probeTaken(d, { table: TABLE, hash: HASH, at: AT }, count),
+      ...c.table,
+      localSet(TABLE),
+      ...probeTaken(d, { table: TABLE, hash: HASH, at: AT }, passLive),
+      ...c.setFilled([...c.filled, ...readCell(d, TABLE, AT, 1), { op: "i32.eqz" }, { op: "i32.add" }]),
       ...put(0, HASH),
       ...put(1, ENTRY),
       localGet(SHARED),
@@ -141,11 +162,7 @@ export function findIndexed(
     ...probeTaken(
       d,
       slots,
-      where(sameHash(d, table, hash, at), [
-        ...plus(readCell(d, table, at, 1), -1),
-        localSet(entry),
-        ...where(equals, found),
-      ]),
+      where(sameHash(d, table, hash, at), [...entryAt(d, table, at), localSet(entry), ...where(equals, found)]),
     ),
   ];
 }
@@ -164,10 +181,9 @@ export const indexLastEntryLocals = (d: CollectionIndexOperands): LocalDef[] => 
  */
 export function indexLastEntry(d: CollectionIndexOperands, c: IndexedCollection, hash: number, base: number): Instr[] {
   const [TABLE, OLD, AT] = [base, base + 1, base + 2] as const;
-  /** Leaves the number of slots with the same hash on the stack. */
+  /** Leaves the number of live entries with the same hash on the stack. */
   const add = (keyHash: Instr[], entry: Instr[]): Instr[] => [
-    ...c.setFilled(plus(c.filled, 1)),
-    localGet(TABLE),
+    ...c.self,
     ...keyHash,
     ...entry,
     { op: "call", funcIdx: d.indexAdd },
@@ -199,7 +215,7 @@ export function indexLastEntry(d: CollectionIndexOperands, c: IndexedCollection,
       step: 2,
       body: where(
         readCell(d, OLD, AT, 1),
-        where(c.isLive(plus(readCell(d, OLD, AT, 1), -1)), [
+        where(c.isLive(entryAt(d, OLD, AT)), [
           ...add(readCell(d, OLD, AT, 0), readCell(d, OLD, AT, 1)),
           { op: "drop" },
         ]),
