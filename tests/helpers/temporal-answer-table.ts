@@ -7,6 +7,7 @@
 // - the calendar `gregory`, which this library knows by name only, and `toLocaleString`, which uses no Intl here;
 // - `PlainYearMonth.prototype.add` of a day: a RangeError in ES2026, the polyfill drops it;
 // - `january.until(…)`: ES2026 moves the rounding window on to P1M, the polyfill answers PT0S;
+// - a month code that is an object without a usable `Symbol.toPrimitive`: a TypeError, the polyfill gives a RangeError;
 // - an exact time given as a Number object: a TypeError, the polyfill takes it;
 // - `"02-30"` and `"12:30[-03:00]"`: the first is no month and day, the second is a time zone string. The polyfill has it the
 //   other way round;
@@ -132,6 +133,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["from", '"-PT36.5H"', "-PT36H30M"],
       ["from", '"PT1.5M"', "PT1M30S"],
       ["from", '"P1"', "RangeError"],
+      ["from", "5", "TypeError"],
       ["from", "{}", "TypeError"],
       ["from", "{ hours: -3 }", "-PT3H"],
       ["compare", '"P1D", "PT24H"', "0"],
@@ -174,6 +176,9 @@ export const SUBJECTS: readonly Subject[] = [
       ["toZonedDateTimeISO", '"2020-01-01"', "RangeError"],
       ["toZonedDateTimeISO", '"2020-01-01T00:00Z"', "2024-02-29T07:00:15.123456789+00:00[UTC]"],
       ["toZonedDateTimeISO", '"+01:30:00"', "RangeError"],
+      ["toZonedDateTimeISO", '"No/Where"', "RangeError"],
+      ["toZonedDateTimeISO", "5", "TypeError"],
+      ["toZonedDateTimeISO", "zoned", "2024-02-29T12:30:15.123456789+05:30[+05:30]"],
     ],
   },
   {
@@ -189,6 +194,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["fromEpochNanoseconds", "instant.epochNanoseconds", "2024-02-29T07:00:15.123456789Z"],
       ["compare", 'instant, "2024-02-29T07Z"', "1"],
       ["from", '"2020-01-01"', "RangeError"],
+      ["from", "5", "TypeError"],
       ["from", '"-000001-01-01T00+00:00:00.5"', "-000002-12-31T23:59:59.5Z"],
       ["from", '"2020-02-30T00:00Z"', "RangeError"],
       ["from", '"2020-01-01T00:00Z[!foo=bar]"', "RangeError"],
@@ -234,6 +240,11 @@ export const SUBJECTS: readonly Subject[] = [
       ["with", '{ calendar: "iso8601", day: 1 }', "TypeError"],
       ["withCalendar", '"iso8601"', "2024-02-29"],
       ["withCalendar", '"GREGORY"', "2024-02-29[u-ca=gregory]"],
+      ["withCalendar", '"2020-01-01"', "2024-02-29"],
+      ["withCalendar", '"2020-01-01[u-ca=gregory]"', "2024-02-29[u-ca=gregory]"],
+      ["withCalendar", "gregorian", "2024-02-29[u-ca=gregory]"],
+      ["withCalendar", "5", "TypeError"],
+      ["add", '"P1D", 5', "TypeError"],
       ["until", '"2025-03-01", { largestUnit: "month", smallestUnit: "week", roundingMode: "ceil" }', "P12M1W"],
       ["until", '"2025-03-01", { smallestUnit: "month", roundingMode: "ceil" }', "P13M"],
       ["until", '"2025-03-01", { largestUnit: "hour" }', "RangeError"],
@@ -270,12 +281,23 @@ export const SUBJECTS: readonly Subject[] = [
     name: "Temporal.PlainDate",
     calls: [
       ["new", "2023, 2, 29", "RangeError"],
+      ["new", "2024, 2, 29, 5", "TypeError"],
       ["new", "275760, 9, 14", "RangeError"],
       ["from", "{ year: 2023, month: 2, day: 31 }", "2023-02-28"],
       ["from", '{ year: 2023, month: 2, day: 31 }, { overflow: "reject" }', "RangeError"],
       ["from", "{ year: 2023, day: 1 }", "TypeError"],
       ["from", '{ year: 2023, month: 3, monthCode: "M02", day: 1 }', "RangeError"],
       ["from", '{ year: 2023, monthCode: "M02L", day: 1 }', "RangeError"],
+      ["from", '{ year: 2023, monthCode: "M1", day: 1 }', "RangeError"],
+      ["from", "{ year: 2023, monthCode: 5, day: 1 }", "TypeError"],
+      ["from", "{ year: 2023, monthCode: { [Symbol.toPrimitive]: 5 }, day: 1 }", "TypeError"],
+      ["from", "{ year: 2023, monthCode: { [Symbol.toPrimitive]: Object }, day: 1 }", "TypeError"],
+      ["from", "{ year: 2023, month: 0, day: 1 }", "RangeError"],
+      ["from", "{ calendar: time, year: 2023, month: 3, day: 1 }", "TypeError"],
+      ["from", "{ calendar: gregorian, year: 2023, month: 3, day: 1 }", "RangeError"],
+      ["from", '"2024-02-29[!u-ca=iso8601][u-ca=iso8601]"', "RangeError"],
+      ["from", '"-000000-02-28"', "RangeError"],
+      ["from", "5", "TypeError"],
       ["from", '"2024-02-29T10:00Z"', "RangeError"],
       ["from", "dateTime", "2024-02-29"],
       ["from", "zoned", "2024-02-29"],
@@ -295,6 +317,8 @@ export const SUBJECTS: readonly Subject[] = [
       ["add", '"PT13H"', "01:30:15.001002003"],
       ["subtract", "{ minutes: 31 }", "11:59:15.001002003"],
       ["with", "{ second: 70 }", "12:30:59.001002003"],
+      ["with", "{}", "TypeError"],
+      ["with", '{ second: 7, timeZone: "UTC" }', "TypeError"],
       ["until", '"T00"', "-PT12H30M15.001002003S"],
       ["until", '"T00", { largestUnit: "minute" }', "-PT750M15.001002003S"],
       ["until", '"11:00", { smallestUnit: "hour", roundingMode: "ceil" }', "-PT1H"],
@@ -315,6 +339,7 @@ export const SUBJECTS: readonly Subject[] = [
       ["new", "Infinity", "RangeError"],
       ["from", "{}", "TypeError"],
       ["from", '{ hour: 25 }, { overflow: "reject" }', "RangeError"],
+      ["from", "5", "TypeError"],
       ["from", '"1214"', "RangeError"],
       ["from", '{ hour: 25, minute: "3" }', "23:03:00"],
       ["from", '"2020-01-01 23:59:59,123456789"', "23:59:59.123456789"],
@@ -386,6 +411,8 @@ export const SUBJECTS: readonly Subject[] = [
       ["round", '"hour"', "2024-02-29T13:00:00"],
       ["round", '"day"', "2024-03-01T00:00:00"],
       ["round", '{ smallestUnit: "month" }', "RangeError"],
+      ["round", "{}", "RangeError"],
+      ["round", '{ smallestUnit: "hour", roundingMode: "up" }', "RangeError"],
       ["round", "", "TypeError"],
       ["equals", "date", "false"],
       ["equals", 'dateTime.withCalendar("gregory")', "false"],
@@ -604,6 +631,8 @@ export const SUBJECTS: readonly Subject[] = [
       ["new", 'BigInt("-1"), "GMT"', "1969-12-31T23:59:59.999999999+00:00[GMT]"],
       ["new", 'BigInt(0), "Etc/GMT"', "1970-01-01T00:00:00+00:00[Etc/GMT]"],
       ["new", 'BigInt(0), "No/Where"', "RangeError"],
+      ["new", 'BigInt(0), "2020-01-01[UTC]"', "RangeError"],
+      ["new", "BigInt(0), 5", "TypeError"],
       ["new", 'BigInt("8640000000000000000001"), "UTC"', "RangeError"],
       ["new", '{ valueOf() { return "60000000000"; } }, "etc/utc"', "1970-01-01T00:01:00+00:00[Etc/UTC]"],
       [
@@ -620,6 +649,8 @@ export const SUBJECTS: readonly Subject[] = [
       ],
       ["from", "{ year: 2020, month: 1, day: 1 }", "TypeError"],
       ["from", '"2020-01-01T00:00"', "RangeError"],
+      ["from", "5", "TypeError"],
+      ["from", '{ year: 2020, month: 1, day: 1, timeZone: "UTC", offset: "x" }', "RangeError"],
       ["from", '"2020-01-01T00:00+01:00[UTC]"', "RangeError"],
       ["from", 'zoned, { disambiguation: "x" }', "RangeError"],
       ["compare", 'zoned, "2024-02-29T12:30:15.5[UTC]"', "-1"],
@@ -628,6 +659,20 @@ export const SUBJECTS: readonly Subject[] = [
   // Date.prototype.toTemporalInstant, also with a wrong receiver
   { name: "new Date(-1)", calls: [["toTemporalInstant", "", "1969-12-31T23:59:59.999Z"]] },
   { name: "new Date(NaN)", calls: [["toTemporalInstant", "", "RangeError"]] },
+  // An object with the prototype of a type and without its slots.
+  ...Object.entries({
+    Duration: "days",
+    Instant: "epochMilliseconds",
+    PlainDate: "year",
+    PlainDateTime: "year",
+    PlainMonthDay: "day",
+    PlainTime: "hour",
+    PlainYearMonth: "year",
+    ZonedDateTime: "year",
+  }).map(([type, getter]) => ({
+    name: `{ __proto__: Temporal.${type}.prototype }`,
+    getters: { [getter]: "TypeError" },
+  })),
   {
     name: "toInstant",
     make: 'Object.getOwnPropertyDescriptor(Date.prototype, "toTemporalInstant")',
@@ -718,3 +763,22 @@ export const SUBJECTS: readonly Subject[] = [
     },
   },
 ];
+
+/** The function `answers`. The table has few functions of its own, because each one costs compile time. */
+export const ANSWERS_SCRIPT = `var applied = Reflect.apply, constructed = Reflect.construct, results;
+function field(object, name) { try { return String(object[name]); } catch (error) { return error.name; } }
+function answer(object, name, list) {
+  try { return String(name === "new" ? constructed(object, list) : applied(object[name], object, list)); }
+  catch (error) { return error.name; }
+}
+function fields(object, names) { for (var i = 0; i < names.length; i++) results.push(field(object, names[i])); }
+function calls(object, table) { for (var i = 0; i < table.length; i += 2) results.push(answer(object, table[i], table[i + 1])); }
+function answers() {
+results = [];
+${SUBJECTS.flatMap(({ name, make }) => (make ? [`var ${name} = ${make};`] : [])).join("\n")}
+${SUBJECTS.map(({ name, getters = {}, calls = [] }) => {
+  const table = calls.map(([method, argumentsList]) => `"${method}", [${argumentsList}]`);
+  return `fields(${name}, ${JSON.stringify(Object.keys(getters))}); calls(${name}, [${table.join(", ")}]);`;
+}).join("\n")}
+return results;
+}`;

@@ -15,7 +15,7 @@ area: runtime
 language_feature: Temporal
 goal: ir-full-coverage
 parent: 8341
-related: [8167, 8341, 8373, 8375, 8527, 8535, 8576, 8592, 8594, 8619]
+related: [8167, 8341, 8373, 8375, 8527, 8535, 8576, 8592, 8594, 8619, 8663]
 depends_on: [8576, 8594]
 assignee: "ttraenkler/temporal-lib-2"
 ---
@@ -51,6 +51,8 @@ something that a program can replace.
 
 ### The rule
 
+It holds for functions. Code outside them runs when the library starts, before the program can replace anything.
+
 1. **Only `intrinsics.ts` names a built-in.** It is the first module and takes each of them once, when the library starts.
    Methods are called with `Reflect.apply`, which is taken too. ToPrimitive calls the program's own `valueOf` the same way.
 2. **Where syntax does the work, no built-in is taken**: a counting loop, `text[i]` inside the length, `c >= "0"`, `+digits`,
@@ -73,11 +75,19 @@ something that a program can replace.
 | `calendar-fields.ts` | one function creates a complete record of fields |
 | `mathematical.ts` | gets `min` and `max` |
 
-`tests/helpers/temporal-built-in-scan.ts` checks the rule for every module, also for types that come later.
+### What holds the rule
+
+| | Sees | Does not see |
+| --- | --- | --- |
+| **The trace is the guard** (`tests/helpers/built-in-trace.ts`). It runs the library in a realm of its own, in node, and watches every read and write of a property of a built-in, of a public type and of the global object | any use, however it is written: a computed key, an absent field or element, an implicit conversion, a getter of another type | code that its caller does not run, and `in` |
+| **The scan is a help** (`tests/helpers/temporal-built-in-scan.ts`). It reads the source with the type checker | names of built-ins, and syntax that calls one (rule 1, 3 and 5), also in code that never runs | absent fields and elements, members of other types, computed keys, values of type `any` |
+
+The caller of the trace is the table of issue 8712: every public function and getter, 518 answers. It runs in another realm, so
+the trace shows no read of an object of the caller. It may show two lines of the library, the two error classes (see "Limit").
 
 ### Acceptance
 
-- The scan finds nothing.
+- The trace shows only these two lines, and the scan finds nothing.
 - With the built-ins replaced after the library has started, the program of each type gives the same answers in Node, and one
   program for all types does on the Prepared path.
 - The number of test262 files that pass in Node does not change.
@@ -88,6 +98,10 @@ something that a program can replace.
 
 On the library of bb465abf06, 2026-12-23:
 
+- The trace shows the two allowed lines and no other. The table runs 98 % of the characters of the library. Before issue 8712
+  the caller was a list of 101 arguments for every function, 272,379 calls that ran 92 %; it showed no other built-in either.
+  Seven mistakes that were put into the library for a trial all show, for example a field that is left out of a record and a loop
+  with `for...of`.
 - The scan finds 0 places in the 46 modules that the rule holds for.
 - **In Node**, not compiled: the 4,603 files of `built-ins/Temporal` and the 8 of `Date/prototype/toTemporalInstant` pass, before
   and after the change. The programs of nine types give the same answers with 45 built-ins replaced. The program of
@@ -97,6 +111,9 @@ On the library of bb465abf06, 2026-12-23:
 - **Every public function and getter compiled**, 2026-12-23 01:49, library of 448008891d on bb465abf06: a trial program calls all
   225 from a table, once before and once after the 45 built-ins are replaced. All 2 × 227 answers equal Node's. A second trial
   shows that each of the 45 replacements takes effect when compiled.
+- **After the review**, 2026-12-23 04:20 to 04:37, on the changed library: the same 4,611 files and the programs of all types pass
+  in Node. Compiled, the table of issue 8712 with 480 answers equals Node's before and after the replacement; that compiler had
+  the source change of PR 8646, which makes the self-checks faster.
 - No test262 file was compiled for this issue.
 
 `tests/helpers/temporal-replaced-built-ins.ts` names the 45 built-ins: methods of WeakMap, Array, String, Date, Function, Math,
@@ -105,7 +122,9 @@ Reflect and Object, and the iterators of Array and String.
 ### Limit
 
 A program that replaces the global `RangeError` or `TypeError` gets its own class from the library. `intrinsics.ts` names the two
-when it creates an error, because the Prepared path refuses `const kept = TypeError; new kept()` (compiler of 7dea763bf9).
+when it creates an error, because the Prepared path refuses `const kept = TypeError; new kept()` (compiler of 7dea763bf9). When
+[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value) is done, `intrinsics.ts`
+can take the two at the start like the rest.
 
 ### Cost
 
@@ -129,6 +148,18 @@ same library text.
 The library with PlainTime stays below the limit of 10 %. Instant and PlainMonthDay grow by about 65,000 bytes, a fixed part of
 the runtime that a call of a native function as a value needs: a small program with `"abc".slice(1, 2)` has 51,275 bytes, and
 89,597 with `Reflect.apply`. The larger types grow by 30,000 to 41,000 bytes.
+
+The changes after the review add 2,512 bytes to the whole library with a small program (786,455 to 788,967), for
+`Array.prototype.filter` at the start. They do not make it slower, 2026-12-23 03:56 to 05:01, load 8 to 13:
+
+| Program | Before | After |
+| --- | --- | --- |
+| ten calls, compile CPU | 51.0 and 48.2 s | 46.6 and 43.7 s |
+| 30,000 times `date.add({ days: 1 })`, compile CPU | 62.8, 56.5 and 53.2 s | 52.6, 53.5 and 60.2 s |
+| the same, run time compiled | 15.4, 17.8 and 16.3 s | 15.2, 14.6 and 17.5 s |
+
+An empty object for the constructors in `create.ts`, which each module extends, was tried and dropped: in seven of seven pairs of
+the first program the compile took longer, 53.6 s against 49.5 s on average.
 
 ### Cost of the compiled test files
 
@@ -180,8 +211,8 @@ makes the only write to a built-in: it adds `Date.prototype.toTemporalInstant`. 
 
 - The list of exported names is `["Temporal"]`. The method on `Date` needs no name.
 - The library must start before the program. `intrinsics.ts` takes the built-ins then.
-- The text is isolated in the sense of issue 8374, and the scan of this issue proves it: after the start the library reads no
-  built-in that a program can replace. The exceptions are `RangeError` and `TypeError`, see "Limit".
+- The text is isolated in the sense of issue 8374: after the start the library reads no built-in that a program can replace. The
+  trace of this issue shows it for the code that it runs, 98 % of the library. The exceptions are `RangeError` and `TypeError`, see "Limit".
 - Not checked: whether the compiler's question "may this text write a built-in" also sees a write through the kept
   `defineProperty`.
 

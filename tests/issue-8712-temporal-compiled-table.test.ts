@@ -5,32 +5,13 @@
 import { createContext, runInContext, runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { requireCurrentBundle, runBundled } from "./helpers/bundled-compiler.js";
-import { SUBJECTS } from "./helpers/temporal-answer-table.js";
+import { ANSWERS_SCRIPT, SUBJECTS } from "./helpers/temporal-answer-table.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 import { REPLACEMENT } from "./helpers/temporal-replaced-built-ins.js";
 
 const SLOW = 480_000;
 
 const LIBRARY = linkedTemporalLibrary();
-
-/** The function `answers`. The table has few functions of its own, because each one costs compile time. */
-const TABLE = `var applied = Reflect.apply, constructed = Reflect.construct, results;
-function field(object, name) { try { return String(object[name]); } catch (error) { return error.name; } }
-function answer(object, name, list) {
-  try { return String(name === "new" ? constructed(object, list) : applied(object[name], object, list)); }
-  catch (error) { return error.name; }
-}
-function fields(object, names) { for (var i = 0; i < names.length; i++) results.push(field(object, names[i])); }
-function calls(object, table) { for (var i = 0; i < table.length; i += 2) results.push(answer(object, table[i], table[i + 1])); }
-function answers() {
-results = [];
-${SUBJECTS.flatMap(({ name, make }) => (make ? [`var ${name} = ${make};`] : [])).join("\n")}
-${SUBJECTS.map(({ name, getters = {}, calls = [] }) => {
-  const table = calls.map(([method, argumentsList]) => `"${method}", [${argumentsList}]`);
-  return `fields(${name}, ${JSON.stringify(Object.keys(getters))}); calls(${name}, [${table.join(", ")}]);`;
-}).join("\n")}
-return results;
-}`;
 
 /** Each answer under the text of its call. */
 const EXPECTED = Object.fromEntries(
@@ -41,7 +22,7 @@ const EXPECTED = Object.fromEntries(
 );
 
 const PROGRAM = `${LIBRARY}
-${TABLE}
+${ANSWERS_SCRIPT}
 console.log(answers().join("\\n"));
 ${REPLACEMENT}
 console.log(answers().join("\\n"));`;
@@ -54,10 +35,10 @@ function bothAnswers(lines: readonly string[]) {
   return { before: named(0), after: named(names.length) };
 }
 
-/** The public functions and getters that {@link TABLE} does not use, in node. */
+/** The public functions and getters that the table does not use, in node. */
 function unusedMembers(): string[] {
   const realm = createContext({});
-  runInContext(`${LIBRARY}\n${TABLE}`, realm);
+  runInContext(`${LIBRARY}\n${ANSWERS_SCRIPT}`, realm);
   const unused = new Set<string>();
   const watch = (owner: object, label: string) => {
     for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(owner))) {

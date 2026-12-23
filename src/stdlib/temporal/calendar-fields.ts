@@ -44,7 +44,7 @@ const ABSENT_TIME: Unset<TimeRecord> = {
   nanosecond: undefined,
 };
 
-/** ISODateToFields, with the time and the offset of a ZonedDateTime. */
+/** ISODateToFields with a time, and with the offset of a ZonedDateTime. */
 export function createCalendarFields(
   date: Unset<ISODate>,
   time: Unset<TimeRecord>,
@@ -67,41 +67,11 @@ export function createCalendarFields(
 }
 
 /** ISODateToFields. A type without a year or a day leaves it undefined. */
-export function isoDateToFields(date: Unset<ISODate>): CalendarFields {
-  return createCalendarFields(date, ABSENT_TIME, undefined);
+export function isoDateToFields(date: Unset<ISODate>): DateFields {
+  return { year: date.year, month: date.month, monthCode: undefined, day: date.day };
 }
 
-export const DATE_FIELDS: readonly FieldName[] = ["day", "month", "monthCode", "year"];
-
-/** The fields that `with` of ZonedDateTime can change: a time zone among them is an error. */
-export const DATE_TIME_AND_OFFSET_FIELDS: readonly FieldName[] = [
-  "day",
-  "hour",
-  "microsecond",
-  "millisecond",
-  "minute",
-  "month",
-  "monthCode",
-  "nanosecond",
-  "offset",
-  "second",
-  "year",
-];
-
-export const YEAR_MONTH_FIELDS: readonly FieldName[] = ["month", "monthCode", "year"];
-
-export const DATE_TIME_FIELDS: readonly FieldName[] = [
-  "day",
-  "hour",
-  "microsecond",
-  "millisecond",
-  "minute",
-  "month",
-  "monthCode",
-  "nanosecond",
-  "second",
-  "year",
-];
+export const DATE_FIELDS: readonly (keyof DateFields)[] = ["day", "month", "monthCode", "year"];
 
 export const ZONED_DATE_TIME_FIELDS: readonly FieldName[] = [
   "day",
@@ -117,6 +87,13 @@ export const ZONED_DATE_TIME_FIELDS: readonly FieldName[] = [
   "timeZone",
   "year",
 ];
+
+/** The fields that `with` of ZonedDateTime can change: a time zone among them is an error. */
+export const DATE_TIME_AND_OFFSET_FIELDS = ZONED_DATE_TIME_FIELDS.filter((name) => name !== "timeZone");
+
+export const DATE_TIME_FIELDS = DATE_TIME_AND_OFFSET_FIELDS.filter((name) => name !== "offset");
+
+export const YEAR_MONTH_FIELDS: readonly (keyof DateFields)[] = ["month", "monthCode", "year"];
 
 /** ToPrimitive with hint string, and the TypeError for any other type. */
 function requireString(value: unknown, name: string): string {
@@ -161,10 +138,10 @@ export function prepareCalendarFields(
 }
 
 /** PrepareCalendarFields with ~partial~ and CalendarMergeFields: `month` and `monthCode` replace the month together. */
-export function mergeCalendarFields(
-  fields: CalendarFields,
+export function mergeCalendarFields<Name extends FieldName>(
+  fields: Pick<CalendarFields, Name>,
   bag: PropertyBag,
-  names: readonly FieldName[],
+  names: readonly Name[],
 ): CalendarFields {
   const merged = prepareCalendarFields(bag, names) as Record<FieldName, unknown>;
   const hasMonth = merged.month !== undefined || merged.monthCode !== undefined;

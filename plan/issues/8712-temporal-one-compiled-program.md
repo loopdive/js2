@@ -39,7 +39,9 @@ merge queue runs the same files.
    which of the two it was.
 4. **The ten files of the types and parts, and the test of #8579, keep what runs in node** and lose the compiled part. What only
    that part checked goes into the table.
-5. **What does not need the compiler does not load it.** `nodeOut` and the compile options move out of
+5. **The table is also the caller of the trace** (`tests/helpers/built-in-trace.ts`, #8579), in place of a list of arguments.
+   Its objects are of another realm, so the trace has to allow two lines of the library and not 13.
+6. **What does not need the compiler does not load it.** `nodeOut` and the compile options move out of
    `prepared-node-agreement.ts`, which imports the whole compiler, into two small modules.
 
 Quality: the table and the way to a bundled compile are separate modules; no second script that builds a bundle; no answer stands
@@ -52,7 +54,8 @@ ran before is left out. The answers equal those of node and of the js-temporal p
 
 Measured in node with the block coverage of V8, on the library of c92758c786: which pieces of the library's code did the eleven
 programs run, and the table of the trial (#8579) not? **191 pieces, 60 of them errors.** Each has a row now, and the same
-measurement finds none left. The table reaches 153,787 of the 158,613 characters of the library, the eleven programs 152,883.
+measurement finds none left. The table reaches 155,544 of the 158,474 characters of the library, the eleven programs 152,883 of
+158,613 before the review of #8579.
 
 | Area | Pieces | For example |
 | --- | --- | --- |
@@ -68,6 +71,10 @@ measurement finds none left. The table reaches 153,787 of the 158,613 characters
 
 Five things are no piece of the library's code, but a kind of value that only a compiled program passed. They have a row too: a
 number as a string, a Number object, a time after a space with a comma, a string without separators, an exact time before 1970.
+
+The trace of #8579 had a caller of its own, a list of arguments for every function. It ran 55 pieces that the table did not, for
+example a receiver without the slots of its type. 38 rows cover 36 of them; the other 19 return early or are a second way to the
+same error.
 
 So have the parts that ask for the objects and not for an answer: tags, `instanceof`, `<`, enumerable properties, `name` and
 `length`, the descriptor of `toTemporalInstant` and its wrong receivers, a call without `new`, the order in which a property bag

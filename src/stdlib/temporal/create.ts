@@ -18,18 +18,21 @@ import type { TimeRecord } from "./time-record.js";
 import type { ZonedDateTime } from "./zoned-date-time.js";
 
 interface Constructors {
-  Duration: typeof Duration | undefined;
-  Instant: typeof Instant | undefined;
-  PlainDate: typeof PlainDate | undefined;
-  PlainDateTime: typeof PlainDateTime | undefined;
-  PlainMonthDay: typeof PlainMonthDay | undefined;
-  PlainTime: typeof PlainTime | undefined;
-  PlainYearMonth: typeof PlainYearMonth | undefined;
-  ZonedDateTime: typeof ZonedDateTime | undefined;
+  Duration: typeof Duration;
+  Instant: typeof Instant;
+  PlainDate: typeof PlainDate;
+  PlainDateTime: typeof PlainDateTime;
+  PlainMonthDay: typeof PlainMonthDay;
+  PlainTime: typeof PlainTime;
+  PlainYearMonth: typeof PlainYearMonth;
+  ZonedDateTime: typeof ZonedDateTime;
 }
 
-/** The intrinsic constructors, %Temporal.Duration% and so on. The module of each type enters its own. */
-export const constructors: Constructors = {
+/**
+ * The intrinsic constructors, %Temporal.Duration% and so on. The module of each type enters its own when the library starts.
+ * The fields stand here because the compiler takes longer for an object that gets them later.
+ */
+export const constructors = {
   Duration: undefined,
   Instant: undefined,
   PlainDate: undefined,
@@ -38,11 +41,11 @@ export const constructors: Constructors = {
   PlainTime: undefined,
   PlainYearMonth: undefined,
   ZonedDateTime: undefined,
-};
+} as unknown as Constructors;
 
 /** CreateTemporalDuration. */
 export function createTemporalDuration(duration: DurationRecord): Duration {
-  return new constructors.Duration!(
+  return new constructors.Duration(
     duration.years,
     duration.months,
     duration.weeks,
@@ -58,37 +61,37 @@ export function createTemporalDuration(duration: DurationRecord): Duration {
 
 /** CreateTemporalInstant for a valid exact time. */
 export function createTemporalInstant(epoch: EpochNanoseconds): Instant {
-  const object = createObject(constructors.Instant!.prototype);
+  const object = createObject(constructors.Instant.prototype);
   setSlots(instantSlots, object, epoch);
   return object;
 }
 
 /** CreateTemporalDate. */
 export function createTemporalDate(isoDate: ISODate, calendar: string): PlainDate {
-  return new constructors.PlainDate!(isoDate.year, isoDate.month, isoDate.day, calendar);
+  return new constructors.PlainDate(isoDate.year, isoDate.month, isoDate.day, calendar);
 }
 
 /** CreateTemporalYearMonth. */
 export function createTemporalYearMonth(isoDate: ISODate, calendar: string): PlainYearMonth {
-  return new constructors.PlainYearMonth!(isoDate.year, isoDate.month, calendar, isoDate.day);
+  return new constructors.PlainYearMonth(isoDate.year, isoDate.month, calendar, isoDate.day);
 }
 
 /** CreateTemporalMonthDay. */
 export function createTemporalMonthDay(isoDate: ISODate, calendar: string): PlainMonthDay {
-  return new constructors.PlainMonthDay!(isoDate.month, isoDate.day, calendar, isoDate.year);
+  return new constructors.PlainMonthDay(isoDate.month, isoDate.day, calendar, isoDate.year);
 }
 
 /** CreateTemporalTime. */
 export function createTemporalTime(time: TimeRecord): PlainTime {
   const { hour, minute, second, millisecond, microsecond, nanosecond } = time;
-  return new constructors.PlainTime!(hour, minute, second, millisecond, microsecond, nanosecond);
+  return new constructors.PlainTime(hour, minute, second, millisecond, microsecond, nanosecond);
 }
 
 /** CreateTemporalDateTime. */
 export function createTemporalDateTime(isoDate: ISODate, time: TimeRecord, calendar: string): PlainDateTime {
   const { year, month, day } = isoDate;
   const { hour, minute, second, millisecond, microsecond, nanosecond } = time;
-  return new constructors.PlainDateTime!(
+  return new constructors.PlainDateTime(
     year,
     month,
     day,
@@ -104,7 +107,7 @@ export function createTemporalDateTime(isoDate: ISODate, time: TimeRecord, calen
 
 /** CreateTemporalZonedDateTime for a valid exact time. */
 export function createTemporalZonedDateTime(slots: ZonedDateTimeSlots): ZonedDateTime {
-  const object = createObject(constructors.ZonedDateTime!.prototype);
+  const object = createObject(constructors.ZonedDateTime.prototype);
   setSlots(zonedDateTimeSlots, object, slots);
   return object;
 }
