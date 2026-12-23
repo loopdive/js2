@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
+import { watCallTargets, watFunction, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
 
@@ -208,6 +208,41 @@ describe("#8857 named sites of sloppy compact records", () => {
       expect(watFunctionNames(wat)).toEqual(expect.arrayContaining(added));
       expect(watCallTargets(wat, wat).filter((name) => name === "__bind_this")).toHaveLength(1);
       expect(watCallTargets(wat, wat).filter((name) => name === "__sloppy_receiver").length).toBeGreaterThan(5);
+    },
+    SLOW,
+  );
+
+  it(
+    "a named read of a sloppy `this` is one Get, whether it is an object or a function",
+    async () => {
+      const source = `function solo() { return this.k; } solo.k = 2; solo.self = solo;
+var out = solo.call({ k: 1 }) + "|" + solo.self() + "|" + solo.call([]) + "|" + solo.call("s");`;
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+      const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+      const wat = result.wat!;
+      const reads = watFunctionNames(wat)
+        .filter((name) => /\bsolo\b/.test(name))
+        .map((name) =>
+          watCallTargets(wat, watFunction(wat, name)).filter((target) => target.endsWith("js.object.get")),
+        );
+      expect(reads.flat()).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  it(
+    "a program with receiver layouts has no site cache, so its sloppy constructors allocate ordinary objects",
+    async () => {
+      const names = Array.from({ length: 128 }, (_, i) => `o.wide${i} = ${i};`).join(" ");
+      const result = await compileAfterRpc(`${CLASSES}\n(function (o) { ${names} })({});`, {
+        ...runnerOptions(),
+        emitWat: true,
+      });
+      expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+      const functions = watFunctionNames(result.wat!);
+      expect(functions).toContain("__bind_this");
+      for (const name of ["__sloppy_receiver", "__create_compact_record", "__fill_property_site"])
+        expect(functions).not.toContain(name);
     },
     SLOW,
   );
