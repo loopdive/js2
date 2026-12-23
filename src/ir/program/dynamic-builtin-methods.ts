@@ -187,6 +187,20 @@ export function requireReceiverBrand(
   return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
 }
 
+/** `whole` where `value` is callable (IsCallable, §7.2.3), else the TypeError `message`, into `result`. */
+export function requireCallable(
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  message: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const callable = b.holds(instr, value, ["function"]);
+  const invalid: Arm = (r) => typeErrorAnswer(b, instr, message, r);
+  return [...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
+}
+
 /** The TypeError message of `<prototype>.prototype.<method>` called on a receiver without its internal slots. */
 export const incompatibleReceiver = (prototype: string, method: string): string =>
   `Method ${prototype}.prototype.${method} called on incompatible receiver`;

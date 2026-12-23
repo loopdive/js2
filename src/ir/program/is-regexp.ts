@@ -6,7 +6,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { unlessProxy } from "./dynamic-proxy.js";
+import { unlessProxy } from "./proxy-target-checks.js";
 import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { type Arm, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { holdsFamily, mayReplaceSymbolMethod, objectKinds } from "./dynamic-value-kinds.js";

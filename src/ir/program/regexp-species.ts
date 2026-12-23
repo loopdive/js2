@@ -5,7 +5,7 @@ import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { constructValue } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { unlessProxy } from "./dynamic-proxy.js";
+import { unlessProxy } from "./proxy-target-checks.js";
 import { constructRegExp } from "./dynamic-regexp-construction.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER } from "./dynamic-value-types.js";

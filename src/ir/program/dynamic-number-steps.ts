@@ -5,7 +5,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
 /** max(0, `value`) into `result` (NaN gives 0). */
 export function nonNegative(
@@ -121,6 +121,22 @@ export function relativePosition(
   ];
 }
 
+/** Whether the position `index` lies within `length` elements, into the Boolean `within`. */
+export function withinLength(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  index: IrValueId,
+  length: IrValueId,
+  within: IrValueId,
+): IrInstr[] {
+  const [zero, fromStart, beforeEnd] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    numberConst(0, zero),
+    booleanOf("f64.le", zero, index, fromStart),
+    booleanOf("f64.lt", index, length, beforeEnd),
+    booleanOf("i32.and", fromStart, beforeEnd, within),
+  ];
+}
+
 /** `negative` where the Number `value` is below 0, else `otherwise` (NaN included), into the Number `result`. */
 function bySign(
   b: Pick<ObjectStaticBuilders, "fresh" | "branch">,
@@ -214,6 +230,33 @@ export function relativeRange(
       ...to.instrs,
       { kind: "binary", op: "f64.sub", lhs: to.end, rhs: from, result: distance, resultType: F64 },
       ...nonNegative(b, distance, count),
+    ] satisfies IrInstr[],
+  };
+}
+
+/**
+ * (#8581) The move of a copyWithin over `length` elements: the {@link relativeIndex} of `target` (`to`), and of the
+ * {@link relativeRange} of `start` and `end` as many elements as fit behind it (`count`, from `from` up to `last`).
+ */
+export function relativeMove(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic" | "holds">,
+  instr: IrInstr,
+  [target, start, end]: readonly IrValueId[],
+  length: IrValueId,
+) {
+  const [to, room, count, last] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const range = relativeRange(b, instr, start, end, length);
+  return {
+    to,
+    from: range.from,
+    count,
+    last,
+    instrs: [
+      ...relativeIndex(b, instr, target, length, to),
+      ...range.instrs,
+      { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },
+      b.intrinsic(instr, "math.min", [range.count, room], count),
+      { kind: "binary", op: "f64.add", lhs: range.from, rhs: count, result: last, resultType: F64 },
     ] satisfies IrInstr[],
   };
 }

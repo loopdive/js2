@@ -23,7 +23,7 @@ import { holdsRegExpExec, mayReplaceSymbolMethod } from "./dynamic-value-kinds.j
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { unlessProxy } from "./dynamic-proxy.js";
+import { unlessProxy } from "./proxy-target-checks.js";
 import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
 import { regExpCreate } from "./dynamic-regexp-construction.js";
 import { hasDefaultRegExpMatch, isRealmRegExp } from "./is-regexp.js";
@@ -471,11 +471,15 @@ export function regexpMatchOrSearch(
   const match = matchOrSearch(b, instr, method, reg, subject);
   const fresh = regExpCreate(b, instr, pattern, "", unsupported("with a pattern outside the run-time compiler"));
   if (pattern === undefined) return [...argumentString(b, instr, receiver, subject), ...fresh(reg), ...match(result)];
+  // (#8496) The source shows every pattern to be a RegExp; one with another prototype still comes here.
+  const other = b.program.objects.onlyRegExpPatterns
+    ? unsupported("with a pattern that is no RegExp the source shows, or one that does not inherit RegExp.prototype")
+    : fresh;
   const defaultMatch = b.fresh();
   return [
     ...hasDefaultRegExpMatch(b, instr, pattern, defaultMatch),
     ...argumentString(b, instr, receiver, subject),
-    b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER),
+    b.branch(defaultMatch, (v) => [carried(pattern, v)], other, reg, CARRIER),
     ...match(result),
   ];
 }

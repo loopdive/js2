@@ -9,7 +9,13 @@
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  unbuiltObjectStatic,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -120,7 +126,7 @@ var out = "ok";`;
 });
 
 // Review r2: the root's conversion methods answer only where the receiver's chain reaches them. A function's `toString`
-// is Function.prototype's (its source text, which a source closure does not carry), nearer than the root's. (#8631) A
+// is Function.prototype's, nearer than the root's: (#8327) a source function's text as it was written. (#8631) A
 // built-in's is a NativeFunction, whose name part is the implementation's choice.
 describe("#7574 — ToPrimitive reads the root's methods only through the receiver's chain", () => {
   it.each([
@@ -136,7 +142,7 @@ describe("#7574 — ToPrimitive reads the root's methods only through the receiv
       "a source function beside a written root toString",
       ID + 'Object.prototype.toString = function () { return "u"; };\nvar out = "" + id(function () {});',
     ],
-  ])("aborts ToString of %s", async (_label, body) => aborts(body), SLOW);
+  ])("answers its source text for ToString of %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     [
@@ -182,7 +188,7 @@ describe("#7574 — a written static is the one a call finds", () => {
     ],
     [
       "a static written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
+      `Object.${unbuiltObjectStatic()} = function () { return 1; };\nvar out = String(Object.${unbuiltObjectStatic()}({}));`,
     ],
   ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
 });

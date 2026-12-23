@@ -7,10 +7,7 @@
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
-  accessor,
-  accessorFunction,
   callable,
-  data,
   realmMethodId,
   reference,
   symbolKeyed,
@@ -43,58 +40,20 @@ const symbolMethod =
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
-const getter =
-  (owner: string) =>
-  (name: string): UnlistedMembers => {
-    const id = `%get ${owner}.${name}%`;
-    return {
-      properties: [accessor(name, id)],
-      rows: [heldAlone(accessorFunction("get", id, name, `${owner}.${name}`, ["RequireInternalSlot"]))],
-    };
-  };
 /** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
 const globalFunction = (name: string, length: number): UnlistedMembers => ({
   properties: [reference(name, `%${name}%`)],
   rows: [heldAlone(callable(`%${name}%`, name, length, name, ["ToString"]))],
 });
 
-const UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
-/** §23.1.3.41: an object without a prototype, `true` under each method that no `with` scope shows. */
-const unscopables: UnlistedMembers = {
-  properties: [symbolKeyed(reference("", UNSCOPABLES_ID, false), "Symbol.unscopables")],
-  rows: [
-    heldAlone({
-      id: UNSCOPABLES_ID,
-      aliases: [UNSCOPABLES_ID],
-      prototype: null,
-      extensible: true,
-      immutablePrototype: false,
-      constructible: false,
-      normativeOptional: false,
-      legacy: false,
-      properties: [
-        ...["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat"],
-        ...["flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"],
-      ].map((name) => data(name, { kind: "boolean", value: true }, true, true, true)),
-    }),
-  ],
-};
-
 const dataView = method("DataView.prototype");
-const buffer = { method: method("ArrayBuffer.prototype"), getter: getter("ArrayBuffer.prototype") };
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
-  "%Array.prototype%": [unscopables],
-  "%ArrayBuffer.prototype%": [
-    ...["maxByteLength", "resizable", "detached"].map(buffer.getter),
-    buffer.method(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]]),
-    buffer.method(["transfer", 0, ["ArrayBufferCopyAndDetach"]]),
-    buffer.method(["transferToFixedLength", 0, ["ArrayBufferCopyAndDetach"]]),
+  "%ArrayBuffer.prototype%": [method("ArrayBuffer.prototype")(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]])],
+  "%DataView.prototype%": [
+    dataView(["getFloat16", 1, ["GetViewValue"]]),
+    dataView(["setFloat16", 2, ["SetViewValue"]]),
   ],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
-    dataView([`get${element}`, 1, ["GetViewValue"]]),
-    dataView([`set${element}`, 2, ["SetViewValue"]]),
-  ]),
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],

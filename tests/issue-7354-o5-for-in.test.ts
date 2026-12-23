@@ -113,6 +113,16 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
         "out += '|' + o[Symbol.iterator];",
       ].join("\n"),
     ],
+    [
+      // (#8403) A head nothing binds is an implicit global: each key is written to the global object's property.
+      "writes a head nothing binds as the global property it creates",
+      "var o = { a: 1, b: 2 }; var out = typeof undeclaredHead; for (undeclaredHead in o) {} out += '|' + undeclaredHead;",
+    ],
+    [
+      // A `let` head is a module binding: the loop writes each key into it, whatever its initializer's type.
+      "writes a let identifier head",
+      'var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;',
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 });
 
@@ -155,8 +165,6 @@ describe("#7377 — refusals by name", () => {
       "var o = { ab: 1 }; for (var [a] in o) {}",
       "module-init unit contains a nested var declaration",
     ],
-    // (N3) An undeclared head would be an implicit global: never the loop's private slot.
-    ["an undeclared head", "var o = { a: 1 }; for (k in o) {}", 'assignment to undeclared identifier "k"'],
   ])(
     "refuses %s",
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),
