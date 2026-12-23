@@ -53,11 +53,16 @@ answer, so the two are one fix.
 
 - The programs above agree with Node. One pays 24 bytes for the start function.
 - **Still open:** a typed `var n: number;` reads as 0, not `undefined`, as on main. In a TypeScript file `let n;` stays
-  refused. On the Prepared WASI path such a module is refused, as every module with a statement is; before, it compiled
-  and read `null`.
+  refused. The Prepared WASI path has no dynamic variables: it refuses such a module, as on main.
+- The globals are prepared earlier, so a program refused for two reasons can now name the binding instead of the
+  function.
 
 ## Review
 
 A fresh-context review (2026-12-23, about 130 programs against main) found that the first version counted typed variables
 too, so WASI refused modules main compiles, and that the two `let` arms repeated their conditions. Both are changed. On
 standalone it found no wrong answer and no regression.
+
+A second fresh review of the changed version (about 220 programs) found no program that main compiles correctly and the
+branch refuses or answers wrongly; two sentences were corrected. Not taken: a check of `storesUndefined` against the
+globals, because the one producer derives it from those globals and the tests catch its loss.
