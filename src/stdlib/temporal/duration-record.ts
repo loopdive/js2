@@ -4,9 +4,9 @@
 // what follows from their signs.
 import { areAllAbsent, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
 import { parseTemporalDurationString } from "./duration-parse.js";
-import { type PropertyBag, isObject } from "./get-option.js";
-import { getSlots, rangeError, typeError } from "./intrinsics.js";
-import { abs, sign } from "./mathematical.js";
+import { type PropertyBag, isObject } from "../shared/get-option.js";
+import { getSlots, rangeError, typeError } from "../shared/intrinsics.js";
+import { abs, sign } from "../shared/mathematical.js";
 import { durationSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
 import { type TemporalUnit, UNITS_BY_MAGNITUDE, temporalUnitCategory } from "./units.js";

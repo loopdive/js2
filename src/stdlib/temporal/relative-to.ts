@@ -3,8 +3,8 @@
 // #8520 — GetTemporalRelativeToOption.
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
-import { type PropertyBag, isObject } from "./get-option.js";
-import { getSlots, typeError } from "./intrinsics.js";
+import { type PropertyBag, isObject } from "../shared/get-option.js";
+import { getSlots, typeError } from "../shared/intrinsics.js";
 import { type ISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import { getDateTimeSlots } from "./iso-date-time.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — reading a tag subtag by subtag, and the sorted lists of its fields.
-import { isDigit, isLetter } from "../temporal/ascii.js";
-import { rangeError, sliceText } from "../temporal/intrinsics.js";
-import { max } from "../temporal/mathematical.js";
+import { isDigit, isLetter } from "../shared/ascii.js";
+import { rangeError, sliceText } from "../shared/intrinsics.js";
+import { max } from "../shared/mathematical.js";
 import { append, positionOf } from "./intrinsics.js";
 
 /** A place in a text of subtags. */

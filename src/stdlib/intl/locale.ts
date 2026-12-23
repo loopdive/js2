@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — Intl.Locale.
-import { toLowercase } from "../temporal/ascii.js";
-import { type PropertyBag, getOption, getStringOption, isObject } from "../temporal/get-option.js";
+import { toLowercase } from "../shared/ascii.js";
+import { type PropertyBag, getOption, getStringOption, isObject } from "../shared/get-option.js";
 import {
   createObject,
   getSlots,
@@ -11,8 +11,8 @@ import {
   setSlots,
   sliceText,
   typeError,
-} from "../temporal/intrinsics.js";
-import { indexOf } from "../temporal/lists.js";
+} from "../shared/intrinsics.js";
+import { indexOf } from "../shared/lists.js";
 import { toObject } from "./intrinsics.js";
 import {
   type BaseSubtags,

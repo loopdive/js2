@@ -37,8 +37,8 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
-import { type PropertyBag, getOptionsObject, isObject } from "./get-option.js";
-import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { type PropertyBag, getOptionsObject, isObject } from "../shared/get-option.js";
+import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import {
   type ISODate,
   compareISODate,
@@ -55,7 +55,7 @@ import {
 import { getDateTimeSlots } from "./iso-date-time.js";
 import { createMonthCode, temporalDateToString } from "./iso-format.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
-import { truncate } from "./mathematical.js";
+import { truncate } from "../shared/mathematical.js";
 import { getDifferenceSettings, getTemporalOverflowOption, getTemporalShowCalendarNameOption } from "./options.js";
 import type { PlainDateTime } from "./plain-date-time.js";
 import type { PlainMonthDay } from "./plain-month-day.js";

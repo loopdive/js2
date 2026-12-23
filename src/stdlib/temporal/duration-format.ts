@@ -3,7 +3,7 @@
 // #8516 — formatting a duration as an ISO 8601 string.
 import { type DurationRecord, defaultTemporalLargestUnit, durationSign } from "./duration-record.js";
 import { AUTO_PRECISION, type SecondsPrecision, formatFractionalSeconds } from "./iso-format.js";
-import { abs } from "./mathematical.js";
+import { abs } from "../shared/mathematical.js";
 import { timeDurationOfSeconds } from "./time-duration.js";
 import { largerOfTwoTemporalUnits } from "./units.js";
 

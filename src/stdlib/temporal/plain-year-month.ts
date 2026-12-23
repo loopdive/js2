@@ -23,8 +23,8 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
-import { getOptionsObject, isObject } from "./get-option.js";
-import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import {
   type ISODate,
   compareISODate,

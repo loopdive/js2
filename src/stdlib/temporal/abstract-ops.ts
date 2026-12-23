@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — conversions of a language value that every Temporal type shares.
-import { type PropertyBag, isObject } from "./get-option.js";
-import { TO_PRIMITIVE, call, hasSlots, rangeError, typeError } from "./intrinsics.js";
-import { abs, truncate } from "./mathematical.js";
+import { type PropertyBag, isObject } from "../shared/get-option.js";
+import { TO_PRIMITIVE, call, hasSlots, rangeError, typeError } from "../shared/intrinsics.js";
+import { abs, truncate } from "../shared/mathematical.js";
 import {
   plainDateSlots,
   plainDateTimeSlots,

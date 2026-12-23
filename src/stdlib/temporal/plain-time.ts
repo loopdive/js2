@@ -6,8 +6,8 @@ import { constructors, createTemporalDuration, createTemporalTime } from "./crea
 import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
 import { toTemporalDurationRecord } from "./duration-record.js";
-import { getOptionsObject } from "./get-option.js";
-import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { getOptionsObject } from "../shared/get-option.js";
+import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import {
   getSecondsStringSettings,

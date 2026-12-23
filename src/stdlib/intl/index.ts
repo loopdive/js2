@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — the namespace object Intl, with the functions and types that exist so far.
-import { defineMember, defineToStringTag } from "../temporal/define-member.js";
+import { defineMember, defineToStringTag } from "../shared/define-member.js";
 import { canonicalizeLocaleList } from "./locale-list.js";
 import { Locale } from "./locale.js";
 import { supportedValuesOf } from "./supported-values.js";

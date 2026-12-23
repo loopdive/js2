@@ -5,8 +5,8 @@ import { valueOr } from "./abstract-ops.js";
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
 import type { EpochNanoseconds } from "./epoch.js";
-import { getOptionsObject, isObject } from "./get-option.js";
-import { getSlots, rangeError, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { getSlots, rangeError, typeError } from "../shared/intrinsics.js";
 import { type ParsedDate, UTC_DESIGNATOR, parseTemporalDateTimeString } from "./iso-parse.js";
 import { parseDateTimeUTCOffset } from "./iso-time-parse.js";
 import {

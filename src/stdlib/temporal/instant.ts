@@ -17,8 +17,8 @@ import {
   timeDurationFromEpochDifference,
   toEpochNanoseconds,
 } from "./epoch.js";
-import { getOptionsObject, isObject } from "./get-option.js";
-import { getSlots, rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { getSlots, rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import { AUTO_PRECISION, type SecondsPrecision, isoDateTimeToString } from "./iso-format.js";
 import { parseTemporalInstantString } from "./iso-parse.js";
 import {

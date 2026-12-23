@@ -18,11 +18,11 @@ import {
   differencePlainDateTimeWithRounding,
   differencePlainDateTimeWithTotal,
 } from "./duration-relative.js";
-import { type PropertyBag } from "./get-option.js";
-import { rangeError } from "./intrinsics.js";
+import { type PropertyBag } from "../shared/get-option.js";
+import { rangeError } from "../shared/intrinsics.js";
 import { isoDateToEpochDays } from "./iso-calendar.js";
 import { addDurationToISODateTime } from "./iso-date-time.js";
-import { abs } from "./mathematical.js";
+import { abs } from "../shared/mathematical.js";
 import {
   type RoundSettings,
   getOptionsUnlessUnit,

@@ -27,9 +27,9 @@ import {
   roundTemporalInstant,
   toEpochNanoseconds,
 } from "./epoch.js";
-import { getOptionsObject } from "./get-option.js";
+import { getOptionsObject } from "../shared/get-option.js";
 import type { Instant } from "./instant.js";
-import { requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import {
   type ISODate,
   addDaysToISODate,

@@ -3,8 +3,8 @@
 // #8375 — reading options. The order in which a caller invokes these functions is observable, so each one reads a single
 // property and validates it at once.
 import { toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
-import { type PropertyBag, getOption, getOptionsObject, getStringOption } from "./get-option.js";
-import { rangeError, sliceText, typeError } from "./intrinsics.js";
+import { type PropertyBag, getOption, getOptionsObject, getStringOption } from "../shared/get-option.js";
+import { rangeError, sliceText, typeError } from "../shared/intrinsics.js";
 import {
   AUTO_PRECISION,
   type SecondsPrecision,
@@ -12,7 +12,7 @@ import {
   type ShowCalendar,
   toSecondsStringPrecisionRecord,
 } from "./iso-format.js";
-import { floor } from "./mathematical.js";
+import { floor } from "../shared/mathematical.js";
 import { type RoundingMode, negateRoundingMode } from "./rounding.js";
 import {
   type TemporalUnit,

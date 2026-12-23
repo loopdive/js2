@@ -15,8 +15,8 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
-import { getOptionsObject, isObject } from "./get-option.js";
-import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
 import { getSecondsStringSettings } from "./options.js";
 import type { RoundingMode } from "./rounding.js";

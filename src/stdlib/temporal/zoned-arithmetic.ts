@@ -12,8 +12,8 @@ import {
   totalRelativeDuration,
 } from "./duration-relative.js";
 import { type EpochNanoseconds, addInstant, timeDurationFromEpochDifference } from "./epoch.js";
-import { getOptionsObject } from "./get-option.js";
-import { rangeError } from "./intrinsics.js";
+import { getOptionsObject } from "../shared/get-option.js";
+import { rangeError } from "../shared/intrinsics.js";
 import { type Overflow, type RoundSettings, getDifferenceSettings } from "./options.js";
 import type { ZonedDateTimeSlots } from "./slots.js";
 import {

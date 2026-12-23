@@ -2,7 +2,7 @@
 //
 // #8843 — the tables of ./locale-data.ts. A table is one text, because a compiled program pays more for an object with a
 // property for each entry. Keys with the same value stand together: `,key,key,=value;`.
-import { sliceText } from "../temporal/intrinsics.js";
+import { sliceText } from "../shared/intrinsics.js";
 import { positionOf } from "./intrinsics.js";
 
 /** The value of `key` in `table`, or the empty text. */

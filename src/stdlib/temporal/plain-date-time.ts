@@ -28,8 +28,8 @@ import type { Duration } from "./duration.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { type DurationRecord, negateDuration, toTemporalDurationRecord } from "./duration-record.js";
 import { differencePlainDateTimeWithRounding } from "./duration-relative.js";
-import { getOptionsObject, isObject } from "./get-option.js";
-import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
+import { getOptionsObject, isObject } from "../shared/get-option.js";
+import { rangeError, requireSlots, setSlots, typeError } from "../shared/intrinsics.js";
 import {
   type ISODate,
   isLeapYear,

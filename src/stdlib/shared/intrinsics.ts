@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8579 — the built-ins that the library calls, taken once when it starts, before the program can replace one. No
+// #8579 — the built-ins that the libraries call, taken once when they start, before the program can replace one. No
 // function of another module names a built-in or uses syntax that calls one through a property (`for...of`, spread, array patterns).
 
 const apply = Reflect.apply;

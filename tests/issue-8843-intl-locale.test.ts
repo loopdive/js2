@@ -11,7 +11,7 @@ import { builtInUses } from "./helpers/built-in-trace.js";
 import { ANSWERS_SCRIPT, EXPECTED, namedAnswers } from "./helpers/intl-answer-table.js";
 import { INTL_MODULES, linkedIntlLibrary } from "./helpers/intl-library.js";
 import { printedWithoutAborts, runnerOptions } from "./helpers/prepared-node-agreement.js";
-import { builtInPlaces } from "./helpers/temporal-built-in-scan.js";
+import { builtInPlaces, ruledFiles } from "./helpers/temporal-built-in-scan.js";
 import { REPLACEMENT } from "./helpers/temporal-replaced-built-ins.js";
 
 const SLOW = 480_000;
@@ -101,10 +101,7 @@ expressions = expressions.filter((call) => !String(call).includes("(5)"));`;
   });
 
   it("holds in the source: only the modules `intrinsics` name a built-in", () => {
-    const files = INTL_MODULES.filter((name) => !name.endsWith("intrinsics")).map((name) =>
-      fileURLToPath(new URL(`../src/stdlib/temporal/${name}.ts`, import.meta.url)),
-    );
-    expect(builtInPlaces(files)).toEqual([]);
+    expect(builtInPlaces(ruledFiles(INTL_MODULES))).toEqual([]);
   }, 60_000);
 });
 

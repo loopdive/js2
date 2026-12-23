@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — the first part of a tag, `unicode_language_id` of UTS 35: language, script, region and variants.
-import { isDigit } from "../temporal/ascii.js";
-import { sliceText } from "../temporal/intrinsics.js";
+import { isDigit } from "../shared/ascii.js";
+import { sliceText } from "../shared/intrinsics.js";
 import { positionOf, toUppercase } from "./intrinsics.js";
 import { LANGUAGE_ALIASES, SUBTAG_ALIASES } from "./locale-data.js";
 import { likelySubtags } from "./likely-subtags.js";

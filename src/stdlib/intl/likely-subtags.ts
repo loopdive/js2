@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — the algorithms "Add Likely Subtags" and "Remove Likely Subtags" of UTS 35.
-import { sliceText } from "../temporal/intrinsics.js";
+import { sliceText } from "../shared/intrinsics.js";
 import type { BaseSubtags } from "./language-id.js";
 import { LIKELY_SUBTAGS } from "./locale-data.js";
 import { positionOf } from "./intrinsics.js";

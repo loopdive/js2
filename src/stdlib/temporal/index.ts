@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — the namespace object Temporal, with the types that exist so far, and the method on Date.
-import { defineMember, defineToStringTag } from "./define-member.js";
+import { defineMember, defineToStringTag } from "../shared/define-member.js";
 import { Duration } from "./duration.js";
 import { Instant } from "./instant.js";
-import { datePrototype } from "./intrinsics.js";
+import { datePrototype } from "../shared/intrinsics.js";
 import { LegacyDate } from "./legacy-date.js";
 import { nowFunctions } from "./now.js";
 import { PlainDate } from "./plain-date.js";

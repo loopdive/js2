@@ -2,7 +2,7 @@
 //
 // #8843 — Intl.supportedValuesOf. A value is supported if a constructor of Intl can use it. As long as the library has no
 // NumberFormat, DateTimeFormat, Collator and DisplayNames, a list has what the specification demands and nothing more.
-import { rangeError, sliceText } from "../temporal/intrinsics.js";
+import { rangeError, sliceText } from "../shared/intrinsics.js";
 import { append, positionOf } from "./intrinsics.js";
 
 /** AvailableNumberingSystems: the ones with a digit for a digit (ECMA-402, table 4). */

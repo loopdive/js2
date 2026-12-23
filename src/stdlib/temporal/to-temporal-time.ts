@@ -2,8 +2,8 @@
 //
 // #8375 — ToTemporalTime: a time of day from any value.
 import { areAllAbsent, readField, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
-import { type PropertyBag, getOptionsObject, isObject } from "./get-option.js";
-import { getSlots, typeError } from "./intrinsics.js";
+import { type PropertyBag, getOptionsObject, isObject } from "../shared/get-option.js";
+import { getSlots, typeError } from "../shared/intrinsics.js";
 import { parseTemporalTimeString } from "./iso-parse.js";
 import { getTemporalOverflowOption } from "./options.js";
 import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";

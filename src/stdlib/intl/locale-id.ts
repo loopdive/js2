@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8843 — a whole tag: `unicode_bcp47_locale_id` of UTS 35, read and brought into its canonical form at once.
-import { isDigit, isLetter, toLowercase } from "../temporal/ascii.js";
-import { sliceText } from "../temporal/intrinsics.js";
+import { isDigit, isLetter, toLowercase } from "../shared/ascii.js";
+import { sliceText } from "../shared/intrinsics.js";
 import { positionOf } from "./intrinsics.js";
 import { type LanguageId, isLanguage, languageIdToString, takeLanguageId } from "./language-id.js";
 import { FIELD_ALIASES } from "./locale-data.js";
