@@ -163,18 +163,25 @@ export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: Builtin
   ];
 }
 
-/** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
+/** (#7771) JSON.parse: ToString of the text, then the realm's parser with the reviver, null for one not callable. */
 export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
-  const operands = [args[0], args[1]].map((value) => {
-    const id = value ?? b.fresh();
-    return { id, body: value === undefined ? [b.intrinsic(instr, "js.value.undefined", [], id)] : [] };
-  });
-  const [text, boxedText] = [b.fresh(), b.fresh()];
+  const [source, second] = [operand(b, instr, args[0]), operand(b, instr, args[1])];
+  const callable = b.callable(instr, second.value);
+  const [text, boxedText, reviver] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    ...operands.flatMap(({ body }) => body),
-    ...b.stringOf(instr, operands[0]!.id, text),
+    ...source.instrs,
+    ...second.instrs,
+    ...b.stringOf(instr, source.value, text),
     carried(text, boxedText),
-    realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
+    ...callable.instrs,
+    b.branch(
+      callable.cond,
+      (r) => [carried(second.value, r)],
+      (r) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: r, resultType: CARRIER }],
+      reviver,
+      CARRIER,
+    ),
+    realmCall("js.object.json-parse", [boxedText, reviver], result),
   ];
 }
 

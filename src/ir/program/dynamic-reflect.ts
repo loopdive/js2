@@ -31,7 +31,7 @@ import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } fro
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxyConstruct } from "./dynamic-proxy-invocation.js";
 import { proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
@@ -90,24 +90,12 @@ const apply: Algorithm = (b, call, result) => {
   const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.apply.length);
   const [target, thisArgument, list] = padded.values as [IrValueId, IrValueId, IrValueId];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    kind !== "function"
-      ? typeErrorAnswer(b, instr, "Reflect.apply target is not callable", r)
-      : b.program.objects.functions
-        ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))(r)
-        : b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
-  return [
-    ...padded.instrs,
-    ...b.answeringProxies.kindChain(
-      instr,
-      target,
-      result,
-      (kind, r) =>
-        kind === "proxy" ? proxyInvoke(b, instr, target, [], thisArgument, { arrayLike: list })(r) : arm(kind, r),
-      b.kinds.kindsOf(target),
-      CARRIER,
-    ),
-  ];
+  const callable = b.callable(instr, target);
+  const invoke: Arm = b.program.objects.functions
+    ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))
+    : (r) => b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
+  const notCallable: Arm = (r) => typeErrorAnswer(b, instr, "Reflect.apply target is not callable", r);
+  return [...padded.instrs, ...callable.instrs, b.branch(callable.cond, invoke, notCallable, result, CARRIER)];
 };
 
 /**
@@ -147,7 +135,7 @@ function constructOverArrayLike(
       instr,
       target,
       (kind) => kind === "proxy",
-      (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+      proxyConstruct(b, instr, target, withList, newTarget),
       () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
       r,
       CARRIER,

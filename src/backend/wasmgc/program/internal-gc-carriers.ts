@@ -7,7 +7,7 @@ import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
-import { profileOwnDataReads } from "./inline-own-data-read.js";
+import { shareLocalsAndProfile } from "./inline-own-data-read.js";
 import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 import { replaceTailFrames } from "./tail-frames.js";
@@ -24,10 +24,7 @@ export function finalizeInternalGcProgram<
   M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) {
-    const complete = replaceTailFrames(mod);
-    return profiling ? profileOwnDataReads(complete, profiling) : complete;
-  }
+  if (closed === mod) return shareLocalsAndProfile(replaceTailFrames(mod), profiling);
   return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
     replaceTailFrames(specializeNumberRegions(mod, outlineFailureArms(fused))),
   );

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
-import { proxyInvoke, throughProxies } from "./dynamic-proxy-invocation.js";
+import { throughProxies } from "./dynamic-proxy-invocation.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
@@ -142,6 +142,7 @@ import {
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
+  vectorOf,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -158,6 +159,7 @@ import {
   conversionBuilders,
   knownKinds,
   type AbortSite,
+  type Arm,
 } from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
@@ -291,31 +293,6 @@ const withSense = (
   ];
 };
 
-// Wrap only calls whose saved callee can be a proxy (`new` has its own: `dynamic-construct.ts`). Nested ordinary arms
-// need the same carrier conversion as a top-level expansion.
-function expandInvocation(
-  objectStatics: ObjectStaticBuilders,
-  instr: IrInstr,
-  expand: (instr: IrInstr) => readonly IrInstr[],
-): readonly IrInstr[] {
-  const { admitted, kinds, answeringProxies } = objectStatics;
-  if (!admitted.includes("proxy")) return expand(instr);
-  if (instr.kind === "call" && closureMethodArity(instr.target.name) !== undefined) {
-    const callee = instr.args[1]!;
-    if (instr.result !== null && kinds.kindsOf(callee).includes("proxy"))
-      return answeringProxies.splitKinds(
-        instr,
-        callee,
-        (kind) => kind === "proxy",
-        proxyInvoke(objectStatics, instr, callee, instr.args.slice(2), instr.args[0]!),
-        () => (r) => expand({ ...instr, result: r }).map(inCarrierForm),
-        instr.result,
-        CARRIER,
-      );
-  }
-  return expand(instr);
-}
-
 /**
  * The carrier value of `kind` an entry (a box to the dynamic value, (#7354 Fa) the function-value projection) builds
  * from its raw `value`; a value of no kind refuses.
@@ -380,7 +357,7 @@ export function legalizeDynamicValues(
   const errors = holdsFamily(program, "error");
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
-  const { stringOf, keyTextOf, toNumber } = conversions;
+  const { stringOf, keyTextOf, toNumber, primitiveOf } = conversions;
   const addition = additionBuilder(builders, conversions, program);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
@@ -440,6 +417,7 @@ export function legalizeDynamicValues(
     keyTextOf,
     primitivesOf: conversions.primitivesOf,
     toNumber,
+    primitiveOf,
     program,
     definitions,
     slot,
@@ -599,8 +577,7 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
-  const lower = (instr: IrInstr): IrInstr[] =>
-    expandInvocation(objectStatics, mapNestedBuffers(instr, mapBuffer), expand).map(inCarrierForm);
+  const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
   // (#7837, #7794) Own-data groups never begin at a fresh record's initial write, so they take the runs between them.
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
