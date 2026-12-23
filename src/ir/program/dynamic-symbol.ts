@@ -20,12 +20,12 @@ import {
   callbackCall,
   realmCall,
   realmConstructorOf,
-  thisFamilyValue,
   typeErrorAnswer,
   unlessUndefined,
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import { thisFamilyValue } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {

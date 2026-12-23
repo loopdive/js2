@@ -17,13 +17,17 @@ import {
   primitiveObjectSelector,
 } from "../../runtime/contracts/primitive-object-constructors.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { OBJECT_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import { type FamilyPrimitive, OBJECT_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import {
   realmCall,
+  typeErrorAnswer,
   typeErrorThen,
+  wrapperKindChain,
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { IS_OBJECT, canMakeWrapper, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 
@@ -60,6 +64,39 @@ export function heldObjectOf(
 ): IrInstr[] | undefined {
   const object = toObjectOf(b, value, kind, result);
   return object && canMakeWrapper(objects, object.wrapper) ? object.instrs : undefined;
+}
+
+/**
+ * (#8752) thisSymbolValue (§20.4.3) and thisBigIntValue (§21.2.3) of `receiver` (of `kinds`) into `value`: a primitive
+ * of `kind` is itself, its object's is the data, and any other value is the method's TypeError.
+ */
+export function thisFamilyValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  kind: FamilyPrimitive,
+  method: string,
+  receiver: IrValueId,
+  kinds: readonly CarrierKind[],
+  value: IrValueId,
+): IrInstr[] {
+  const name = OBJECT_OF_PRIMITIVE[kind];
+  const incompatible: Arm = (r) =>
+    typeErrorAnswer(b, instr, `${name}.prototype.${method} requires that 'this' be a ${name}`, r);
+  b.kinds.learn(value, [kind]);
+  return b.answeringProxies.kindChain(
+    instr,
+    receiver,
+    value,
+    (held, r) => {
+      if (held === kind) return [carried(receiver, r)];
+      if (held !== "object" || !canMakeWrapper(b.program.objects, name)) return incompatible(r);
+      const ofData = (data: CarrierKind, primitive: IrValueId, s: IrValueId) =>
+        data === kind ? [carried(primitive, s)] : incompatible(s);
+      return wrapperKindChain(b, instr, receiver, ofData, r, CARRIER);
+    },
+    kinds,
+    CARRIER,
+  );
 }
 
 /** `Object(…args)` or `new Object(…args)`, into the instruction's result. */
