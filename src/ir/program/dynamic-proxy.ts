@@ -4,11 +4,12 @@
  * (`proxy-realm-bodies.ts`); a value of the proxy kind reaches only the sites that answer it (`answeringProxies` of
  * the chains): the member access ([[Get]], [[Set]], [[Delete]]), `in` and Reflect's `get`, `set`, `has` and
  * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
- * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]. Each looks up its trap on the handler (GetMethod),
- * calls it and checks the trap's answer against the target (the invariants of §10.5.1-10.5.10), or, without a trap,
- * runs the internal method on the target, (#8158) through a chain of proxies that forward. Calls and constructions
- * share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort, including handlers that are proxies,
- * invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
+ * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]; (#8578) and the sites where only its identity counts
+ * (a collection's key) or that it has no internal slot (a built-in method's receiver), which run no trap. The others
+ * look up the trap on the handler (GetMethod), call it and check its answer against the target (the invariants of
+ * §10.5.1-10.5.10), or, without a trap, run the internal method on the target, (#8158) through a chain of proxies that
+ * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort,
+ * including handlers that are proxies, invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
  * would define the property on the proxy as its Receiver).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -298,7 +299,7 @@ const ownDescriptor =
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
     const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
+    return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
 
 /** Whether a trap's answer violates an invariant, by the target's own property (its descriptor object), into `result`. */
@@ -532,7 +533,10 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
-/** §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. */
+/**
+ * §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. `forward`:
+ * the [[Get]] of a target that is no proxy, by default the member read of a key known only at run time.
+ */
 export function proxyGet(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -540,6 +544,8 @@ export function proxyGet(
   key: IrValueId,
   receiver: IrValueId,
   result: IrValueId,
+  forward: (target: IrValueId) => Arm = (target) => (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
 ): IrInstr[] {
   return internalMethod(b, instr, proxy, {
     trap: "get",
@@ -557,8 +563,7 @@ export function proxyGet(
       ),
       carried(answer, r),
     ],
-    forward: (target) => (r) =>
-      computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+    forward,
   })(result);
 }
 
@@ -941,15 +946,20 @@ const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   defineProperty,
 };
 
-/** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
+/**
+ * (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. `tag`: `proxyTag`,
+ * whose module reads by this one.
+ */
 export const proxiesOf = (
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
+  tag: (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[],
 ): Pick<MemberAccessBuilders, "proxies"> =>
   holdsFamily(program, "proxy")
     ? {
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
+          tag: (instr, proxy, result) => tag(statics(), instr, proxy, result),
           has: (instr, proxy, operand, result) => proxyHas(statics(), instr, proxy, operand, result),
           internal: (instr, trap, proxy, operands, result) => {
             const b = statics();

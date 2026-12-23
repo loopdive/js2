@@ -12,7 +12,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } from "./builtin-prototype-keys.js";
 import { indexKey, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
-import { toIndex } from "./dynamic-buffer.js";
+import { toIndex, viewedBufferBrands } from "./dynamic-buffer.js";
 import { iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import {
   allocated,
@@ -68,7 +68,7 @@ export function listOf(b: ObjectStaticBuilders, values: ValueLoop, result: IrVal
 }
 
 /**
- * The object `source` (§23.2.5.1 step 6): a realm ArrayBuffer is viewed; an object with a default iterator the realm
+ * The object `source` (§23.2.5.1 step 6): a realm buffer is viewed; an object with a default iterator the realm
  * runs, or (#8097) a program's iterator, is listed, then copied; an object without `@@iterator` is read as an
  * array-like (`iteratorMethodOf`, whose aborts name any other).
  */
@@ -106,7 +106,8 @@ function fromObject(
     ];
   };
   const other = branded(b, source, REALM_BRAND.typedArray, typed, iterate);
-  return branded(b, source, REALM_BRAND.arrayBuffer, (r) => fromBuffer(b, instr, element, args, r), other)(result);
+  const viewed: Arm = (r) => fromBuffer(b, instr, element, args, r);
+  return branded(b, source, viewedBufferBrands(b.program), viewed, other)(result);
 }
 
 /**

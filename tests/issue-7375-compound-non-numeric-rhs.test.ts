@@ -91,8 +91,13 @@ describe("#7375 — a numeric compound reads a boolean or string right-hand side
       expect(compoundWriteAdmissible(op, "dynamic", value, false)).toBe(false);
       expect(compoundWriteAdmissible(op, "dynamic", value, true)).toBe(true);
       expect(compoundWriteAdmissible(op, "number", value, true)).toBe(true);
-      expect(compoundWriteAdmissible(ts.SyntaxKind.AsteriskAsteriskEqualsToken, "dynamic", value, true)).toBe(false);
+      // (#8533) `**=` as every other operator.
+      expect(compoundWriteAdmissible(ts.SyntaxKind.AsteriskAsteriskEqualsToken, "dynamic", value, true)).toBe(true);
     }
+    // (#8633) A number slot takes a dynamic right-hand side the same way; `+=` may concatenate there.
+    expect(compoundWriteAdmissible(op, "number", "dynamic", false)).toBe(false);
+    expect(compoundWriteAdmissible(op, "number", "dynamic", true)).toBe(true);
+    expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "dynamic", true)).toBe(false);
     // `n += "3"` concatenates: a string right-hand side of `+=` is never read with ToNumber.
     expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "string", true)).toBe(false);
   });

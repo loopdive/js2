@@ -10,7 +10,7 @@
 // wins. A name no family matches is the program's when it starts with neither `__` nor `native-realm:`, and
 // `unclassified` otherwise (an unnamed function included).
 
-const NR_PREFIX = /^native-realm:"ir-source:v1:[0-9a-f]+:entry:[^"]+":/;
+const NR_PREFIX = /^native-realm:(?:"ir-source:v1:[0-9a-f]+:entry:[^"]+":)?/;
 const SO = "NR:source-objects:js\\.object\\.";
 const PROGRAM_NAME = /^(?!__|native-realm:)./;
 
@@ -87,9 +87,11 @@ const FAMILIES = [
     "NR:builtins:.*:getter",
     SO + "intrinsic",
   ]),
-  family("builtin", "Builtin function bodies (`...:algorithm`, `...:lifted`)", [
+  family("builtin", "Builtin function bodies (`...:algorithm`, `...:lifted`, `__realm_builtin:...`)", [
     "NR:builtins:.*:(algorithm|lifted)",
     "NR:builtins:unmodelled(:.*)?",
+    "__realm_builtin:.*", // added: the shared function of a built-in called through a value (#8455)
+    "__construct:\\d+", // added: the shared function of `new` of a value (#8585)
   ]),
   family("scan", "Fused scanner helpers (pattern-matched tokenizer loops)", [
     SO +

@@ -10,12 +10,12 @@
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
  */
 import {
-  COLLECTION_BRAND,
   COLLECTION_ENTRY,
   KEYED_COLLECTIONS,
   type CollectionMethod,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
+import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   collectionIteratorKind,
@@ -69,7 +69,14 @@ function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, r
       b.intrinsic(instr, "js.number.box", [sum], r),
     ];
   };
-  return b.kindChain(instr, key, result, arm, ["number", ...kinds.filter((kind) => kind !== "number")], CARRIER);
+  return b.answeringProxies.kindChain(
+    instr,
+    key,
+    result,
+    arm,
+    ["number", ...kinds.filter((kind) => kind !== "number")],
+    CARRIER,
+  );
 }
 
 /** The entry of the first operand: its canonical `key`, its `index` (-1 for none) and whether it is `present`. */
@@ -318,7 +325,7 @@ export function collectionMethod(
   result: IrValueId,
 ): IrInstr[] {
   const algorithm: Arm = (r) => ALGORITHMS[name](b, collection, call, r);
-  return requireReceiverBrand(b, call, COLLECTION_BRAND[collection.name], collection.name, name, algorithm, result);
+  return requireReceiverBrand(b, call, REALM_BRAND[collection.name], collection.name, name, algorithm, result);
 }
 
 /**
@@ -381,12 +388,13 @@ export function dynamicCollectionConstruction(
   instr: RealmConstruction,
   ctor: RealmConstructor<"collection">,
   args: readonly IrValueId[],
+  link: (collection: IrValueId) => IrInstr[] = () => [],
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, ctor.name, result);
   if (withoutNew) return withoutNew;
   const [iterable] = args;
-  const create = (r: IrValueId) => b.selectorCall("js.object.create-collection", [], ctor.selector, r);
+  const create = (r: IrValueId) => [...b.selectorCall("js.object.create-collection", [], ctor.selector, r), ...link(r)];
   if (iterable === undefined) return create(result);
   const target = b.fresh();
   const absent = b.holds(instr, iterable, ["undefined", "null"]);

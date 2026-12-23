@@ -77,13 +77,13 @@ function reserveDefinition(f: StringCreateFixture, selected = true) {
     errorDependencies = { strings: f.strings, typeErrorTag: -11 };
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const closures = reserveNativeClosureResources(tx, {
-    key: "closures",
     startingClosureCounter: 0,
     referenceTypes: [],
     requests: [{ kind: "signature", id: "getter", params: [], results: [f64], allocationMode: "ordinary" }],
   });
   const dependencies = {
     access,
+    mappedArguments: false,
     storage: f.storage,
     storageDependencies: f.storageDependencies,
     sameValue,

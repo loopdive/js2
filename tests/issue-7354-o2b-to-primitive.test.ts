@@ -3,7 +3,7 @@
 // #7354 slice O, step O2b — OrdinaryToPrimitive of an ordinary object, decided at run time
 // (src/ir/program/ordinary-to-primitive.ts). No admitted kind is callable, so the answer for every hint is
 // "[object Object]" when the object has no `toString` up to the realm's Object.prototype, and a TypeError when it
-// holds one. ToNumber of that string is NaN, and `+` concatenates it. A program that names `Symbol` refuses by name.
+// holds one. ToNumber of that string is NaN, and `+` concatenates it.
 // A catch that does not read the synthesized TypeError catches it; (#7354 M1) a program that reads a caught value
 // refuses it by name. Every answer program runs twice: node's answer (returns) and a wrong one (throws).
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -160,12 +160,12 @@ describe("#7354 O2b — OrdinaryToPrimitive of an ordinary object", () => {
     expect(await run(source.replace("r !==", "r ==="))).toBe("threw");
   }, 180_000);
 
-  // (#7354 T) The name sits in an uncalled function: `typeof Symbol` now refuses by name, so that function aborts.
-  it("refuses by name in a program that names 'Symbol'", async () => {
-    const result = await compile("var o = { a: 1 }; function n() { return typeof Symbol; } var t = '' + o;", options());
-    expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain("ToPrimitive of an object in a program that names 'Symbol'");
-  });
+  it("answers as node in a program that names 'Symbol', where an object may hold @@toPrimitive", async () => {
+    const body =
+      "var o = { a: 1 }, p = { a: 1 }; function n() { return typeof Symbol; }" +
+      " p[Symbol.toPrimitive] = function (hint) { return hint; }; var out = '' + o + n() + p + `${p}` + (+p);";
+    await agreesWithNode(body, true, runnerOptions());
+  }, 180_000);
 });
 
 // The kernel's HasProperty answers lookup's status: 0 absent, 1 found, 2 a miss at the realm's Object.prototype

@@ -7,30 +7,30 @@
  * running generator. [[GeneratorDone]] records the step's completion: the frame's own completed state sits behind its
  * per-function type, which only the step can cast to.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-export const GENERATOR_FIELD = Object.freeze({
-  frame: OBJECT_FIELD.nextSeq + 1,
-  step: OBJECT_FIELD.nextSeq + 2,
-  done: OBJECT_FIELD.nextSeq + 3,
-} as const);
+/** The private slots in field order, as offsets from the carrier's first. */
+const GENERATOR_SLOT = Object.freeze({ frame: 0, step: 1, done: 2 } as const);
 
 export interface GeneratorOperands {
   readonly generatorTypeIdx: number;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly stepTypeIdx: number;
 }
-export interface GeneratorCreateOperands extends GeneratorOperands {
+export interface GeneratorCreateOperands extends GeneratorOperands, ProxyOperand {
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
   /** The realm's initializer and the global holding %GeneratorPrototype% once it has run. */
   readonly initializer: FuncHandle;
   readonly prototype: number;
-  readonly brand: number;
+  readonly brand: RealmBrand;
   /** The kernel's [[Get]] `(object, key, receiver) -> (status, value)`, its `match`, and the key `prototype`. */
   readonly get: FuncHandle;
   readonly match: FuncHandle;
@@ -50,8 +50,8 @@ const generator = (d: GeneratorOperands): Instr[] => [
 /**
  * `(function, frame, step) -> generator`: a new generator object over a suspended frame (§27.5.3.1 step 2,
  * OrdinaryCreateFromConstructor): its [[Prototype]] is the generator function's `prototype` where that is an ordinary
- * object, %GeneratorPrototype% where it is no object; a function `prototype` (no ordinary object) is the run-time
- * abort.
+ * object, %GeneratorPrototype% where it is no object; a function or a proxy as `prototype` (no ordinary object) is
+ * the run-time abort.
  */
 export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDefinition {
   const PROTOTYPE = 3;
@@ -76,6 +76,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
           get(PROTOTYPE),
           { op: "call", funcIdx: d.match },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+          ...abortOnProxy(d, PROTOTYPE),
           ...object([{ op: "global.get", index: d.prototype }]),
         ],
       },
@@ -100,17 +101,17 @@ export function buildGeneratorResume(d: GeneratorOperands): SourceObjectDefiniti
     locals,
     body: [
       ...generator(d),
-      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.frame },
+      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: d.firstSlot + GENERATOR_SLOT.frame },
       get(2),
       get(1),
       ...generator(d),
-      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.step },
+      { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: d.firstSlot + GENERATOR_SLOT.step },
       { op: "call_ref", typeIdx: d.stepTypeIdx },
       { op: "local.set", index: DONE },
       { op: "local.set", index: VALUE },
       ...generator(d),
       get(DONE),
-      { op: "struct.set", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done },
+      { op: "struct.set", typeIdx: d.generatorTypeIdx, fieldIdx: d.firstSlot + GENERATOR_SLOT.done },
       get(VALUE),
     ],
   };
@@ -118,7 +119,7 @@ export function buildGeneratorResume(d: GeneratorOperands): SourceObjectDefiniti
 
 const completion = (d: GeneratorOperands): Instr[] => [
   ...generator(d),
-  { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: GENERATOR_FIELD.done },
+  { op: "struct.get", typeIdx: d.generatorTypeIdx, fieldIdx: d.firstSlot + GENERATOR_SLOT.done },
 ];
 
 /**

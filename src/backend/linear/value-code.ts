@@ -15,7 +15,12 @@ export function boxAddress(tag: number, nullable?: { readonly scratch: number })
 /** `[jsvalue] -> [address]`: the low word. */
 export const unboxAddress = (): Instr[] => [op("i32.wrap_i64")];
 
+/** `JS_TAG_INT` is zero, so a small integer is its own payload. */
+export const boxInteger = (): Instr[] => [op("i64.extend_i32_u")];
+export const unboxInteger = (): Instr[] => [op("i32.wrap_i64")];
+
 /** `[jsvalue] -> [i32]`. */
+export const isInteger = (): Instr[] => [i64(1n << 32n), op("i64.lt_u")];
 export const isNull = (): Instr[] => [i64(JS_NULL), op("i64.eq")];
 
 /** `[jsvalue] -> [i32]`: the tag lies in `[first, last]`. */

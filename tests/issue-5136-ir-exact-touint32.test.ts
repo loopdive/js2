@@ -6,7 +6,7 @@ import { compile, type CompileResult } from "../src/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
@@ -114,7 +114,7 @@ function resolverFor(module: WasmModule): IrLowerResolver {
 
 async function lowerAndInstantiate(
   fn: IrFunction,
-  emitter: WasmGcEmitter | LinearEmitter,
+  emitter: NeutralEmitter | LinearEmitter,
 ): Promise<{ body: Instr[]; invoke: (value: number) => number }> {
   const module = createEmptyModule();
   const lowered = lowerIrFunctionToWasm(fn, resolverFor(module), emitter).func;
@@ -165,7 +165,7 @@ describe("#5136 exact ToUint32 prerequisite", () => {
     expect(helperStart).toBeGreaterThanOrEqual(0);
     const helperWat = wat.slice(helperStart, helperEnd < 0 ? wat.length : helperEnd);
     expect(helperWat).toContain("i64.reinterpret_f64");
-    expect(helperWat).not.toContain("i64.trunc_sat_f64_s");
+    expect(helperWat).toMatch(/i64\.const 1086\s+i64\.lt_u/); // converts in hardware below 2^63 only
   });
 
   it("freezes one dependency-free composite provider and rejects unsupported consumers", () => {
@@ -219,12 +219,12 @@ describe("#5136 exact ToUint32 prerequisite", () => {
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
 
     const [wasmgc, linear] = await Promise.all([
-      lowerAndInstantiate(prepared.functions[0]!, new WasmGcEmitter()),
+      lowerAndInstantiate(prepared.functions[0]!, new NeutralEmitter()),
       lowerAndInstantiate(prepared.functions[0]!, new LinearEmitter()),
     ]);
     expect(linear.body).toEqual(wasmgc.body);
     expect(wasmgc.body).toEqual(expect.arrayContaining([expect.objectContaining({ op: "i64.reinterpret_f64" })]));
-    expect(wasmgc.body).not.toEqual(expect.arrayContaining([expect.objectContaining({ op: "i64.trunc_sat_f64_s" })]));
+    expect(wasmgc.body).toEqual(expect.arrayContaining([{ op: "i64.const", value: 1086n }]));
     for (const value of EDGE_VALUES) {
       const expected = value >>> 0;
       expect(wasmgc.invoke(value) >>> 0, `WasmGC ToUint32(${String(value)})`).toBe(expected);
