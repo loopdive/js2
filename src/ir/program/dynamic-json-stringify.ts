@@ -34,7 +34,8 @@ import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { appendText, startText } from "./slot-instrs.js";
-import { JSON_SERIALIZE_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { JSON_SERIALIZE_HELPER } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 
 const METHOD = "JSON.stringify";
 /** The kinds Str answers: a JSON text, or `undefined` for a value without a representation. */
@@ -50,7 +51,7 @@ interface Step {
 
 /** Str(`key`, holder) of `value`, the property already read, with the `stack` of open containers: the helper's call. */
 const serialize = (instr: IrInstr, value: IrValueId, key: IrValueId, stack: IrValueId, result: IrValueId): IrInstr =>
-  sharedConversionCall(instr, JSON_SERIALIZE_HELPER, [value, key, stack], result, CARRIER);
+  sharedCall(instr, JSON_SERIALIZE_HELPER, [value, key, stack], result, CARRIER);
 
 /** {@link serialize} into `text`, and the test `missing` of a value without a representation. */
 function serialized(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId, stack: IrValueId) {

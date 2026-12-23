@@ -20,7 +20,8 @@ import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./d
 import type { Arm } from "./dynamic-value-chains.js";
 import { sharesConverting } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
-import { ARRAY_FROM_HELPER, sharedConversionCall } from "./to-primitive-variants.js";
+import { ARRAY_FROM_HELPER } from "./to-primitive-variants.js";
+import { sharedCall } from "./shared-function-family.js";
 
 const FROM = "Array.from";
 const LENGTH = "length";
@@ -176,7 +177,7 @@ export function sharedFrom(
   if (!sharesConverting(b.program)) return body(call);
   const args = [0, 1, 2].map((index) => operand(b, call.instr, call.args[index]));
   const values = [call.receiver, ...args.map((arg) => arg.value)];
-  return (r) => [...args.flatMap((arg) => arg.instrs), sharedConversionCall(call.instr, helper, values, r, CARRIER)];
+  return (r) => [...args.flatMap((arg) => arg.instrs), sharedCall(call.instr, helper, values, r, CARRIER)];
 }
 
 /** The body of a `from`'s shared function. */

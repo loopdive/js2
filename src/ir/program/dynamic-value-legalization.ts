@@ -61,6 +61,7 @@ import {
   dynamicMemberDelete,
   dynamicMemberRead,
   dynamicMemberWrite,
+  MEMBER_ACCESS_ALGORITHMS,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
@@ -168,6 +169,7 @@ import {
   carrierKindOf,
   holdsFamily,
   objectKinds,
+  sharesConverting,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
@@ -276,6 +278,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
+  ...MEMBER_ACCESS_ALGORITHMS,
 ]);
 
 // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -379,6 +382,7 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    sharesComputedAccess: sharesConverting(program),
     errors,
     objects: program.objects,
     stringOf,
