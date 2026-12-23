@@ -11,7 +11,6 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
-import { ownKeyList } from "./own-property-guards.js";
 
 /** `visit` for each key of the realm array that `list` answers, made once, in order; `name` is the loop's slot. */
 export function forEachKey(
@@ -35,26 +34,38 @@ export function forEachKey(
 }
 
 /**
- * §20.1.2.9 Object.getOwnPropertyDescriptors after ToObject: a new object with the descriptor of each own property of
- * `object` under its key, Symbols included. `object` is no Proxy (the caller's `byKind` stops there), so no
- * program code runs between the list and a descriptor, and none is missing.
+ * [[GetOwnProperty]](`key`), then `then` with the descriptor it answers, or nothing where it answers `undefined`.
+ */
+export type DescribeKey = (key: IrValueId, then: (descriptor: IrValueId) => IrInstr[]) => IrInstr[];
+
+/**
+ * {@link DescribeKey} of an `object` that is no proxy, for the keys of its own list: no program code runs between the
+ * list and a descriptor, so none is missing.
+ */
+export const ordinaryDescriptor =
+  (b: ObjectStaticBuilders, object: IrValueId): DescribeKey =>
+  (key, then) => {
+    const descriptor = b.fresh();
+    return [realmCall("js.object.own-descriptor", [object, key], descriptor), ...then(descriptor)];
+  };
+
+/**
+ * §20.1.2.9 Object.getOwnPropertyDescriptors after ToObject: a new object with the descriptor of each key of `list`,
+ * the object's own keys, Symbols included, under that key.
  */
 export function ownPropertyDescriptors(
   b: ObjectStaticBuilders,
   instr: IrInstr,
-  object: IrValueId,
+  list: Arm,
+  describe: DescribeKey,
   result: IrValueId,
 ): IrInstr[] {
   const word = b.fresh();
   return [
     realmCall("js.object.create-default", [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
-    ...forEachKey(b, instr, "described key", ownKeyList(b, instr, b.program, object, "js.object.own-keys"), (key) => {
-      const descriptor = b.fresh();
-      return [
-        realmCall("js.object.own-descriptor", [object, key], descriptor),
-        realmCall("js.object.define-data", [result, key, descriptor, word]),
-      ];
-    }),
+    ...forEachKey(b, instr, "described key", list, (key) =>
+      describe(key, (descriptor) => [realmCall("js.object.define-data", [result, key, descriptor, word])]),
+    ),
   ];
 }
