@@ -70,6 +70,48 @@ export const moduleBindingDescriptor = (read: Instr[], absent: () => Instr[]): I
   { op: "return" },
 ];
 
+/** Where a define's key names an exported binding: `adjust` on the descriptor word's bits, in the i32 `bits`. */
+function adjustModuleBindingWord(
+  d: { readonly entryTypeIdx: TypeHandle; readonly findOwn: FuncHandle },
+  local: { readonly word: number; readonly entry: number; readonly bits: number },
+  adjust: Instr[],
+): Instr[] {
+  return [
+    get(0),
+    get(1),
+    { op: "call", funcIdx: d.findOwn },
+    { op: "local.tee", index: local.entry },
+    { op: "ref.is_null" },
+    { op: "i32.eqz" },
+    when(
+      whereModuleBinding(d.entryTypeIdx, local.entry, [
+        get(local.word),
+        { op: "i32.trunc_f64_s" },
+        { op: "local.set", index: local.bits },
+        ...adjust,
+        get(local.bits),
+        { op: "f64.convert_i32_u" },
+        { op: "local.set", index: local.word },
+      ]),
+    ),
+  ];
+}
+
+/**
+ * §10.4.6.6 step 7: an accessor descriptor is refused, whatever its halves. The stored entry is an accessor, whose
+ * ordinary define would admit the halves it has; it refuses `configurable: true`, which this adds.
+ */
+export const refuseModuleBindingAccessor = (
+  d: { readonly entryTypeIdx: TypeHandle; readonly findOwn: FuncHandle },
+  local: { readonly word: number; readonly entry: number; readonly bits: number },
+): Instr[] =>
+  adjustModuleBindingWord(d, local, [
+    get(local.bits),
+    n(flags.configurable | flags.configurableSpecified),
+    { op: "i32.or" },
+    { op: "local.set", index: local.bits },
+  ]);
+
 /**
  * §10.4.6.6 [[DefineOwnProperty]] of an export with a data or generic descriptor, before the ordinary define: a
  * `writable: true` and a value that is the binding's own ask for no change, so their bits leave the word in the f64
@@ -87,36 +129,20 @@ export function relaxModuleBindingDefine(
     { op: "i32.and" },
     { op: "local.set", index: local.bits },
   ];
-  return [
-    get(0),
-    get(1),
-    { op: "call", funcIdx: d.findOwn },
-    { op: "local.tee", index: local.entry },
-    { op: "ref.is_null" },
-    { op: "i32.eqz" },
-    when(
-      whereModuleBinding(d.entryTypeIdx, local.entry, [
-        get(local.word),
-        { op: "i32.trunc_f64_s" },
-        { op: "local.set", index: local.bits },
-        ...has(flags.writable | flags.writableSpecified),
-        when(clear(flags.writable | flags.writableSpecified)),
-        ...has(flags.hasValue),
-        when([
-          ...read,
-          get(local.value),
-          { op: "call", funcIdx: d.sameValue },
-          when([...clear(flags.hasValue), { op: "ref.null.extern" }, { op: "local.set", index: local.value }]),
-        ]),
-        get(local.bits),
-        { op: "f64.convert_i32_u" },
-        { op: "local.set", index: local.word },
-      ]),
-    ),
-  ];
+  return adjustModuleBindingWord(d, local, [
+    ...has(flags.writable | flags.writableSpecified),
+    when(clear(flags.writable | flags.writableSpecified)),
+    ...has(flags.hasValue),
+    when([
+      ...read,
+      get(local.value),
+      { op: "call", funcIdx: d.sameValue },
+      when([...clear(flags.hasValue), { op: "ref.null.extern" }, { op: "local.set", index: local.value }]),
+    ]),
+  ]);
 }
 
-/** The scratch locals of {@link relaxModuleBindingDefine}, the first at `entry`. */
+/** The scratch locals of the two, the first at `entry`. */
 export const moduleBindingDefineLocals = (entryTypeIdx: TypeHandle): LocalDef[] => [
   { name: "entry", type: { kind: "ref_null", typeIdx: entryTypeIdx } },
   { name: "bits", type: { kind: "i32" } },

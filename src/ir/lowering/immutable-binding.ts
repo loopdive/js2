@@ -20,17 +20,17 @@ interface ImmutableReferenceHost {
 /**
  * (#8466) The reference of a write target whose binding is immutable, or `undefined` for a mutable one. Its write is
  * SetMutableBinding (§9.1.1.1.5): a ReferenceError before the initialization, by the binding's read, then a TypeError.
- * A function expression's own name is always initialized, and a sloppy write to it does nothing.
+ * An import and a function expression's own name are always initialized (whatever the state of the binding an import
+ * names, §9.1.1.5.5), and a sloppy write to the latter does nothing.
  */
 export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHost): CarrierReference | undefined {
   const binding = immutableBindingOf(id);
   if (binding === undefined) return undefined;
-  const ownName = binding === "function name";
   return {
     read: () => host.read(id),
     write: () => {
-      if (!ownName) host.read(id);
-      if (!ownName || host.functionCodeStrict !== false)
+      if (binding === "const") host.read(id);
+      if (binding !== "function name" || host.functionCodeStrict !== false)
         emitThrowTypeErrorAlways(host.builder, "Assignment to constant variable.", host.typeError);
     },
   };

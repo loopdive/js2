@@ -111,9 +111,8 @@ var out = [
 );
 
 it(
-  "honours @@toPrimitive and still refuses unsupported protocols",
+  "honours @@toPrimitive and still refuses @@hasInstance",
   async () => {
-    const unread = (name: string) => `an object's @@${name}, which the realm does not honour`;
     await agreesWithNode(
       `var o = { valueOf: function () { return 1; } };
 o[Symbol.toPrimitive] = function () { return 2; };
@@ -126,14 +125,7 @@ var out = String(o + 1);`,
 H[Symbol.hasInstance] = function () { return true; };
 var is = 1 instanceof H;`,
       runnerOptions(),
-      unread("hasInstance"),
-    );
-    await abortsAtRunTime(
-      `var o = {};
-o[Symbol.toStringTag] = "T";
-var tag = Object.prototype.toString.call(o);`,
-      runnerOptions(),
-      unread("toStringTag"),
+      "an object's @@hasInstance, which the realm does not honour",
     );
   },
   SLOW,
@@ -165,7 +157,7 @@ var out = g.call(Symbol("q"));`,
 );
 
 it(
-  "a family primitive's prototype has its own @@toStringTag, which an heir answers or (naming Symbol) aborts on",
+  "a family primitive's prototype has its own @@toStringTag, which an heir answers, unless it has a tag of its own",
   async () => {
     await agreesWithNode(
       `function tag(v) { return Object.prototype.toString.call(v); }
@@ -182,11 +174,29 @@ var out = [
       true,
       runnerOptions(),
     );
-    await abortsAtRunTime(
-      `var s = Symbol(), heir = Object.create(BigInt.prototype);
-var out = Object.prototype.toString.call(heir);`,
+    await agreesWithNode(
+      `function tag(v) { return Object.prototype.toString.call(v); }
+var heir = Object.create(BigInt.prototype), own = {}; own[Symbol.toStringTag] = "Own";
+var number = {}; number[Symbol.toStringTag] = 1;
+var out = [tag(heir), tag(own), tag(number), tag(Object.create(own))].join("|");`,
+      true,
       runnerOptions(),
-      "an object's @@toStringTag, which the realm does not honour",
+    );
+    await agreesWithNode(
+      `function tag(v) { try { return Object.prototype.toString.call(v); } catch (e) { return "threw " + e; } }
+function getter(get) { return Object.defineProperty({ x: 5 }, Symbol.toStringTag, { get: get }); }
+var throws = getter(function () { throw "g"; }), number = getter(function () { return 1; });
+var self = getter(function () { return "x" + this.x; }), list = [1]; list[Symbol.toStringTag] = "List";
+var out = [tag(throws), tag(Object.create(throws)), tag(number), tag(Object.create(number)), tag(self),
+  tag(Object.create(self, { x: { value: 6 } })), tag(list)].join("|");`,
+      true,
+      runnerOptions(),
+    );
+    await abortsAtRunTime(
+      `var lie = new Proxy({}, { get: function () { return "Lie"; } }), s = Symbol();
+var out = Object.prototype.toString.call(lie);`,
+      runnerOptions(),
+      "dyn.object_tag of a Proxy",
     );
   },
   SLOW,
