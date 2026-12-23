@@ -149,6 +149,26 @@ log("for in", function () { var a = [1, 2, 3], seen = ""; for (var k in a) { see
 );
 
 agrees(
+  "the array methods of a program with a proxy, on an array and on the proxy",
+  `var trace = [];
+var handler = {
+  get: function (t, k, r) { trace.push("get " + typeof k + " " + String(k)); return Reflect.get(t, k, r); },
+  has: function (t, k) { trace.push("has " + typeof k + " " + String(k)); return Reflect.has(t, k); },
+  set: function (t, k, v) { trace.push("set " + typeof k + " " + String(k)); t[k] = v; return true; },
+  deleteProperty: function (t, k) { trace.push("delete " + typeof k + " " + String(k)); return delete t[k]; },
+};
+function run(name, list) {
+  trace = [];
+  var answers = [list.indexOf(3), list.lastIndexOf(1), list.includes(undefined), list.join("-")];
+  answers.push(list.reduce(function (a, b) { return a + b; }), list.pop(), list.shift(), list.reverse().join());
+  answers.push(list.length, 1 in list, 5 in list);
+  print(name + " " + answers.join("|") + " " + trace.join());
+}
+run("array", [1, 2, 3, , 5]);
+run("proxy", new Proxy([1, 2, 3, , 5], handler));`,
+);
+
+agrees(
   "a proxy's traps get the text of the index",
   `${LOG}var handler = {
   get: function (t, k, r) { trace += " get " + typeof k + k; return k === "length" ? t.length : k === "0" ? t[0] : k === "1" ? t[1] : k === "2" ? t[2] : k; },
