@@ -15,8 +15,10 @@ import type { IterationSlots } from "./dynamic-iterator-record.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
+import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
-import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
+import type { ObjectTrap } from "../../shared/contracts/proxy.js";
 import {
   V8_ERROR_KEYS,
   WRAPPER_OF_PRIMITIVE,
@@ -39,7 +41,13 @@ import {
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { heldPrototype } from "./dynamic-member-reads.js";
-import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
+import {
+  ownKeyList,
+  ownPropertyOfKind,
+  unlessStringObject,
+  unlessUnheldOwnKey,
+  type OwnPropertyKey,
+} from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
@@ -93,15 +101,6 @@ type Call = Extract<IrInstr, { kind: "call" }>;
 /** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
-
-/** The second argument gives a named own-property operation a key to pin at the call site. */
-export function hasConstantObjectStaticKey(
-  definitions: ReadonlyMap<IrValueId, IrInstr>,
-  args: readonly IrValueId[],
-): boolean {
-  const key = args[1];
-  return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
-}
 
 /** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
 function keyKeeping(
@@ -404,10 +403,25 @@ export function paddedArguments(
   };
 }
 
+/** (#8158) The `Object` statics that answer a proxy as their first argument ({@link proxyStatic}). */
+const PROXY_ANSWERS = [
+  "getPrototypeOf",
+  "isExtensible",
+  "preventExtensions",
+  "getOwnPropertyDescriptor",
+  "defineProperty",
+  "getOwnPropertyDescriptors",
+  "getOwnPropertyNames",
+  "getOwnPropertySymbols",
+  "keys",
+] as const satisfies readonly NativeObjectStatic[];
+type ProxyAnswer = (typeof PROXY_ANSWERS)[number];
+const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
+  (PROXY_ANSWERS as readonly NativeObjectStatic[]).includes(name);
+
 /**
- * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static
- * that runs the internal method of a trap on its first argument (`OBJECT_TRAPS`, named as the static) answers a proxy
- * by that trap ({@link proxyStatic}).
+ * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static of
+ * {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
@@ -416,52 +430,60 @@ export function objectStatic(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!OBJECT_TRAPS.includes(name as ObjectTrap)) return ordinaryObjectStatic(b, instr, name, args, result);
+  if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
     b,
     instr,
     first,
-    (proxies, proxy) => proxyStatic(b, instr, name as ObjectTrap, proxy, operands, proxies),
+    (proxies, proxy) => proxyStatic(b, instr, name, proxy, operands, proxies),
     (object) => (r) => ordinaryObjectStatic(b, instr, name, [object, ...operands], r),
     CARRIER,
   )(result);
 }
 
-/** (#8158) `Object.<trap>(proxy, …operands)`: the proxy's internal method, its answer the static's. */
+/** (#8158) `Object.<name>(proxy, …operands)`: the proxy's internal methods, their answer the static's. */
 function proxyStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  trap: ObjectTrap,
+  name: ProxyAnswer,
   proxy: IrValueId,
   operands: readonly IrValueId[],
   proxies: ProxyArms,
 ): Arm {
-  switch (trap) {
+  switch (name) {
     case "getPrototypeOf":
-      return (r) => proxies.internal(instr, trap, proxy, [], r);
+      return (r) => proxies.internal(instr, name, proxy, [], r);
     case "isExtensible":
-      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, trap, proxy, [], s), r);
+      return (r) => boxedBoolean(b, instr, (s) => proxies.internal(instr, name, proxy, [], s), r);
     case "preventExtensions":
       // §20.1.2.18 step 3: a `false` answer is the TypeError.
-      return orThrow(b, instr, trap, proxy, (s) => proxies.internal(instr, trap, proxy, [], s));
+      return orThrow(b, instr, name, proxy, (s) => proxies.internal(instr, name, proxy, [], s));
     case "getOwnPropertyDescriptor":
       return (r) => {
         // The arguments are padded to the static's `length`, 2.
         const [operand] = operands as readonly [IrValueId];
         const key = b.fresh();
-        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, trap, proxy, [key], r)];
+        return [...toPropertyKey(b, instr, operand, key), ...proxies.internal(instr, name, proxy, [key], r)];
       };
     case "defineProperty": {
       // §20.1.2.4: ToPropertyKey, then the proxy's [[DefineOwnProperty]], a `false` answer DefinePropertyOrThrow's
       // TypeError. The arguments are padded to the static's `length`, 3.
       const [operand, attributes] = operands as readonly [IrValueId, IrValueId];
       const key = b.fresh();
-      const define = orThrow(b, instr, trap, proxy, (s) =>
-        proxies.internal(instr, trap, proxy, [key, attributes, "throw"], s),
+      const define = orThrow(b, instr, name, proxy, (s) =>
+        proxies.internal(instr, name, proxy, [key, attributes, "throw"], s),
       );
       return (r) => [...toPropertyKey(b, instr, operand, key), ...define(r)];
     }
+    case "getOwnPropertyDescriptors": {
+      const list = proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys");
+      return (r) => ownPropertyDescriptors(b, instr, list, proxyDescriptor(b, instr, proxies, proxy), r);
+    }
+    case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
+    case "keys":
+      return proxyKeyList(b, instr, proxies, proxy, ownKeyListOf("Object", name)!);
   }
 }
 
@@ -485,18 +507,16 @@ const orThrow =
 /**
  * (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`), or for a
  * String object's virtual index (`unlessStringObject`): a define reads stored entries alone.
- * `known` names the key `key` (an operand or a property key), where it is a constant.
  */
 function unlessUnheldKey(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
-  known: string | undefined,
+  property: OwnPropertyKey | undefined,
   then: Arm,
-  key?: IrValueId,
 ): Arm {
-  const supported = unlessStringObject(b, instr, b.program, object, known, then);
-  return unlessUnheldOwnKey(b, instr, b.program, object, known, supported, key);
+  const supported = unlessStringObject(b, instr, b.program, object, property, then);
+  return unlessUnheldOwnKey(b, instr, b.program, object, property, supported);
 }
 
 /**
@@ -526,7 +546,7 @@ export const definePropertyOrThrow = (
         CARRIER,
       )
     : define;
-  return unlessUnheldKey(b, instr, object, constantArgumentOf(b.definitions, operand), described, operand);
+  return unlessUnheldKey(b, instr, object, { key, known: constantArgumentOf(b.definitions, operand) }, described);
 };
 
 /**
@@ -573,7 +593,8 @@ export const ordinaryDefine = (
       ),
     ];
   };
-  return unlessUnheldOwnKey(b, instr, b.program, object, constantArgumentOf(b.definitions, operand), define, key);
+  const known = constantArgumentOf(b.definitions, operand);
+  return unlessUnheldOwnKey(b, instr, b.program, object, { key, known }, define);
 };
 
 /** ToPropertyDescriptor's TypeError message for a value that is no object. */
@@ -699,9 +720,8 @@ function ordinaryObjectStatic(
               instr,
               b.program,
               object,
-              constantArgumentOf(b.definitions, second),
+              { key, known: constantArgumentOf(b.definitions, second) },
               (s) => [realmCall("js.object.own-descriptor", [object, key], s)],
-              second,
             )(r),
           ),
         (kind, r) =>
@@ -719,6 +739,17 @@ function ordinaryObjectStatic(
           const length = b.fresh();
           return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
+        result,
+      );
+    case "getOwnPropertyDescriptors":
+      return byConverted(
+        first,
+        (object) => (r) => {
+          const list = ownKeyList(b, instr, b.program, object, "js.object.own-keys");
+          return ownPropertyDescriptors(b, instr, list, ordinaryDescriptor(b, object), r);
+        },
+        (kind, r) =>
+          nullish(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : [realmCall("js.object.create-default", [], r)],
         result,
       );
     case "getPrototypeOf":

@@ -10,12 +10,12 @@
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
  */
 import {
-  COLLECTION_BRAND,
   COLLECTION_ENTRY,
   KEYED_COLLECTIONS,
   type CollectionMethod,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
+import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   collectionIteratorKind,
@@ -24,7 +24,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import { slotLoop, successor } from "./dynamic-index-loop.js";
@@ -146,18 +146,17 @@ function requireKey(
   return [...held.instrs, b.branch(held.cond, whole, invalid, result, CARRIER)];
 }
 
-/** The operand `callback` evaluated, then `whole` where it is callable (IsCallable, §7.2.3), else a TypeError. */
-function requireCallback(
+/** The operand `callback` evaluated, then `whole` where it is callable, else a TypeError. */
+const requireCallback = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callback: ReturnType<typeof operand>,
   whole: Arm,
   result: IrValueId,
-): IrInstr[] {
-  const callable = b.holds(instr, callback.value, ["function"]);
-  const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The collection's callback is not a function", r);
-  return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
-}
+): IrInstr[] => [
+  ...callback.instrs,
+  ...requireCallable(b, instr, callback.value, "The collection's callback is not a function", whole, result),
+];
 
 const has: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
@@ -325,7 +324,7 @@ export function collectionMethod(
   result: IrValueId,
 ): IrInstr[] {
   const algorithm: Arm = (r) => ALGORITHMS[name](b, collection, call, r);
-  return requireReceiverBrand(b, call, COLLECTION_BRAND[collection.name], collection.name, name, algorithm, result);
+  return requireReceiverBrand(b, call, REALM_BRAND[collection.name], collection.name, name, algorithm, result);
 }
 
 /**

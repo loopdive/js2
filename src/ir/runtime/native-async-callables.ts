@@ -51,11 +51,19 @@ export const NATIVE_ASYNC_CALLABLE_DECLARATIONS: readonly IrRuntimeCallableDecla
   ]),
 ]);
 
-/** Never consult display names, operand guesses or a prefix registry. */
+const symbolOf = ({ binding }: IrFuncRef): string | undefined => ("symbol" in binding ? binding.symbol : undefined);
+
+const DECLARATION_BY_SYMBOL: ReadonlyMap<string | undefined, IrRuntimeCallableDeclaration> = new Map(
+  NATIVE_ASYNC_CALLABLE_DECLARATIONS.map((entry) => [symbolOf(entry.ref), entry]),
+);
+
+/**
+ * Never consult display names, operand guesses or a prefix registry. Many passes ask this for every call of a program,
+ * so it compares the symbol and the kind instead of building binding keys.
+ */
 export function irNativeAsyncCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
-  return NATIVE_ASYNC_CALLABLE_DECLARATIONS.find(
-    (entry) => irCallableBindingKey(entry.ref.binding) === irCallableBindingKey(ref.binding),
-  );
+  const entry = DECLARATION_BY_SYMBOL.get(symbolOf(ref));
+  return entry?.ref.binding.kind === ref.binding.kind ? entry : undefined;
 }
 
 export function irRuntimeCallableHasNoSlot(ref: IrFuncRef): boolean {

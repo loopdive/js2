@@ -111,7 +111,7 @@ export function closureVectorArity(symbol: string): number | undefined {
   return arity === 0 ? undefined : arity;
 }
 
-function taggedArity(symbol: string, prefix: string): number | undefined {
+export function taggedArity(symbol: string, prefix: string): number | undefined {
   if (!symbol.startsWith(prefix)) return undefined;
   const suffix = symbol.slice(prefix.length);
   const value = Number(suffix);

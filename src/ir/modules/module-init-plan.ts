@@ -19,7 +19,7 @@ import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./mo
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
-import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
+import type { RepeatedGlobals, ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 import type {
@@ -88,6 +88,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
+  readonly repeatedGlobals?: RepeatedGlobals;
   /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
   readonly createdProperties?: readonly string[];
   /** (#8045) The global object's properties the Script's declarations create, in creation order. */
@@ -250,16 +251,15 @@ export function localExportTargets(
   return targets;
 }
 
-/** The specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. */
+/** The value specifiers of a local `export { … }` clause (no module specifier) and their local names; else undefined. */
 export function localExportSpecifiers(
   statement: ts.Statement,
 ): readonly { readonly element: ts.ExportSpecifier; readonly localName: string }[] | undefined {
   if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
   if (!ts.isNamedExports(statement.exportClause)) return [];
-  return statement.exportClause.elements.map((element) => ({
-    element,
-    localName: (element.propertyName ?? element.name).text,
-  }));
+  return statement.exportClause.elements
+    .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
+    .map((element) => ({ element, localName: (element.propertyName ?? element.name).text }));
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */
@@ -302,7 +302,10 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
-        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && sharesFunctionBinding(declaration)) {
+        if (
+          input.repeatedGlobals?.has(declaration) ||
+          (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && sharesFunctionBinding(declaration))
+        ) {
           declarationOrdinal++;
           continue;
         }
@@ -511,7 +514,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       scriptVarModel,
       declarationOrder,
       declarationOrdinal,
-      redeclared,
+      (binding) => redeclared.has(binding) || input.repeatedGlobals?.has(binding) === true,
       input.evalVarProperty === true,
     ),
   );
@@ -587,11 +590,11 @@ function nestedVarBindings(
   model: ScriptVarModel,
   declarationOrder: readonly IrModuleBindingDeclaration[],
   firstOrdinal: number,
-  redeclared: ReadonlyMap<ts.Node, number>,
+  ownsNoBinding: (declaration: IrModuleBindingDeclaration) => boolean,
   evalProperty: boolean,
 ): IrModuleInitBindingIntent[] {
   return declarationOrder.slice(firstOrdinal).flatMap((binding, index) => {
-    if (redeclared.has(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
+    if (ownsNoBinding(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
     const declarationOrdinal = firstOrdinal + index;
     const name = binding.name as ts.Identifier;
     // A leaf of a top-level `let`/`const` pattern is lexical; every other binding here is a `var`.

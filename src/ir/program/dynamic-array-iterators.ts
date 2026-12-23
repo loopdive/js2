@@ -9,13 +9,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IterationKind } from "./builtin-prototype-keys.js";
-import type { BuiltinCall, InPlaceCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, InPlaceCall } from "./builtin-method-algorithms.js";
 import { byIndexedFamily, elementAt, iteratedLength, type ElementsOf } from "./dynamic-array-like.js";
 import { createIteratorObject, iteratorObjectNext, type IterationSource } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { F64, booleanOf } from "./dynamic-value-types.js";
-
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
 /**
  * The method `kind` of the prototype whose receiver step `elementsOf` gives (ToObject, or ValidateTypedArray):

@@ -257,9 +257,10 @@ export interface ProgramObjects {
   /** (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, or Reflect as a value. */
   readonly listsOwnKeys?: true;
   /**
-   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, called,
-   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
-   * getter as a value.
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
+   * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
+   * the realm's ones that answers an accessor's getter as a value. (#8651) `Object.getOwnPropertyDescriptors` lists
+   * every own key too (`listsOwnKeys`); through an escaping `Object` alone, a list the realm may lack a key of aborts.
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
@@ -420,6 +421,12 @@ export const holdsIteratorPrototype = (program: LegalizationProgram): boolean =>
  */
 export const namesUnheldSymbol = (objects: Pick<ProgramObjects, "namesSymbol" | "realmFamilies">): boolean =>
   objects.namesSymbol && !objects.realmFamilies.has("symbol");
+/**
+ * (#8585) Whether a site calls the shared function of an algorithm that converts objects. In a program that names an
+ * unheld `Symbol` converting one refuses (`toPrimitive`), which has to stay the refusal of the function at the site.
+ */
+export const sharesConverting = (program: LegalizationProgram): boolean =>
+  program.sharedToPrimitive === true && !namesUnheldSymbol(program.objects);
 /** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
 export const holdsRealmObject = (program: LegalizationProgram): boolean =>
   REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));

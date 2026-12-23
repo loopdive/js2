@@ -7,6 +7,7 @@
  * running generator. [[GeneratorDone]] records the step's completion: the frame's own completed state sits behind its
  * per-function type, which only the step can cast to.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
@@ -29,7 +30,7 @@ export interface GeneratorCreateOperands extends GeneratorOperands, ProxyOperand
   /** The realm's initializer and the global holding %GeneratorPrototype% once it has run. */
   readonly initializer: FuncHandle;
   readonly prototype: number;
-  readonly brand: number;
+  readonly brand: RealmBrand;
   /** The kernel's [[Get]] `(object, key, receiver) -> (status, value)`, its `match`, and the key `prototype`. */
   readonly get: FuncHandle;
   readonly match: FuncHandle;

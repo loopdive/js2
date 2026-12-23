@@ -10,6 +10,7 @@
  * then answers ToString of that primitive. A call tests them in turn ({@link builtinMethodChain}), so an override of
  * any of them is a source function the dispatcher calls.
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { objectToLocaleString, type BuiltinCall } from "./builtin-method-algorithms.js";
@@ -28,7 +29,7 @@ import {
   primitivePrototypeMethod,
   type FamilyPrimitive,
 } from "./builtin-prototype-keys.js";
-import { TO_OBJECT, closureCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, closureCall, hasBrand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
@@ -40,7 +41,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { arrayToString } from "./dynamic-array-join.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
@@ -136,10 +137,10 @@ export const receiverKinds = (b: ChainBuilders, receiver: IrValueId, detached: b
 
 /** `then` where the object `value` carries the realm brand `brand`, else `otherwise`; both answer a `type`. */
 export const branded =
-  (b: ChainBuilders, value: IrValueId, brand: number, then: Arm, otherwise: Arm, type: IrType = CARRIER): Arm =>
+  (b: ChainBuilders, value: IrValueId, brand: RealmBrand, then: Arm, otherwise: Arm, type: IrType = CARRIER): Arm =>
   (r) => {
     const test = b.fresh();
-    return [...b.selectorCall("js.object.has-brand", [value], brand, test), b.branch(test, then, otherwise, r, type)];
+    return [...hasBrand(b, value, brand, test), b.branch(test, then, otherwise, r, type)];
   };
 
 /**
@@ -151,7 +152,7 @@ export function requireBrand(
   instr: IrInstr,
   value: IrValueId,
   kinds: readonly CarrierKind[],
-  brand: number,
+  brand: RealmBrand,
   message: string,
   whole: Arm,
   result: IrValueId,
@@ -174,7 +175,7 @@ export function requireBrand(
 export function requireReceiverBrand(
   b: ChainBuilders,
   { instr, receiver, detached }: Pick<BuiltinCall, "receiver" | "detached"> & { readonly instr: IrInstr },
-  brand: number,
+  brand: RealmBrand,
   prototype: string,
   method: string,
   whole: Arm,
@@ -182,6 +183,20 @@ export function requireReceiverBrand(
 ): IrInstr[] {
   const message = incompatibleReceiver(prototype, method);
   return requireBrand(b, instr, receiver, receiverKinds(b, receiver, detached), brand, message, whole, result);
+}
+
+/** `whole` where `value` is callable (IsCallable, §7.2.3), else the TypeError `message`, into `result`. */
+export function requireCallable(
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  message: string,
+  whole: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const callable = b.holds(instr, value, ["function"]);
+  const invalid: Arm = (r) => typeErrorAnswer(b, instr, message, r);
+  return [...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
 }
 
 /** The TypeError message of `<prototype>.prototype.<method>` called on a receiver without its internal slots. */
@@ -271,6 +286,25 @@ export const tagAnswer =
     return [...objectTagOf(b, program, instr, receiver, tag, kinds), carried(tag, r)];
   };
 
+/** (#8376) {@link tagAnswer} of a receiver that may be a proxy, which answers it through its internal methods. */
+export const receiverTagAnswer = (
+  b: BuiltinMethodBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  receiver: IrValueId,
+  kinds: readonly CarrierKind[] = b.kinds.kindsOf(receiver),
+): Arm =>
+  kinds.includes("proxy")
+    ? withProxies(
+        b,
+        instr,
+        receiver,
+        (proxies, proxy) => (r) => proxies.tag(instr, proxy, r),
+        (object) => tagAnswer(b, program, instr, object),
+        CARRIER,
+      )
+    : tagAnswer(b, program, instr, receiver, kinds);
+
 /**
  * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
  * `receiver`, the Object constructor's own (`heldObjectOf`): its TypeError for `undefined` and `null`, which only a
@@ -286,7 +320,7 @@ function objectPrototypeMethodTest(
   const { instr, method, receiver } = call;
   const answer: Arm =
     name === "toString"
-      ? tagAnswer(b, program, instr, receiver, thisKinds(b, call))
+      ? receiverTagAnswer(b, program, instr, receiver, thisKinds(b, call))
       : (r) =>
           b.kindChain(
             instr,

@@ -9,7 +9,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ITERATION_KINDS, type TypedArrayMethod } from "./builtin-prototype-keys.js";
 import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
 import { arrayAt } from "./dynamic-array-at.js";
@@ -33,8 +33,6 @@ import { typedArrayFilter, typedArrayMap, typedArraySlice, typedArraySubarray } 
 import { typedArrayCopyWithin, typedArraySet } from "./dynamic-typed-array-set.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { carried, numberConst } from "./dynamic-value-types.js";
-
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
 /**
  * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, (#8168) the

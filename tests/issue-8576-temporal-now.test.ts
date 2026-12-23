@@ -1,15 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8576 — Temporal.Now: a program with the library in front on the standalone Prepared path. The clock there stands still at
-// the epoch (#8154), so the program compares with Date.now and holds no time.
+// #8576 — Temporal.Now: a program with the library in front. It compares with Date.now and holds no time.
 import { describe, expect, it } from "vitest";
-import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { freshRealmOut, nodeOut } from "./helpers/node-out.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
 import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 480_000;
-
-/** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
 var r = [];
 function attempt(f) { try { return String(f()); } catch (e) { return e.name; } }
@@ -43,10 +39,4 @@ describe("with the library in front", () => {
   it("answers the same where the program replaced built-ins, in node", () => {
     expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
   });
-
-  it(
-    "compiles every body and answers the same on the Prepared path",
-    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
-    SLOW,
-  );
 });

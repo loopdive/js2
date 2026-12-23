@@ -10,8 +10,7 @@
  * ToString is the same; ToString(message) runs once and only for a message that is not `undefined` (the program's
  * `stringOf`: a message object's `toString` is called, and its throw is catchable); the realm's `js.object.create-error`
  * defines `message` (or none). A call and a construct answer alike (step 1: NewTarget is the active function). (#8108)
- * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}). Any other callee
- * holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is the run-time abort.
+ * A second argument is `options`, whose `cause` InstallErrorCause defines ({@link installErrorCause}).
  *
  * (#8096) AggregateError (§20.5.7.1.1) takes `errors`, `message` and `options`: after the message and its cause,
  * IterableToList of `errors` (the realm's iteration, `forEachIterated`: an iterable other than a realm array is its
@@ -30,8 +29,8 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-keys.js";
 import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { forEachIterated } from "./dynamic-for-of.js";
-import { computedMemberAccess } from "./dynamic-member-access.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { getOfObject } from "./dynamic-proxy.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
@@ -91,10 +90,7 @@ function installErrorCause(
       carried(options, target),
       ...instrs,
       ...hasProperty(b, instr, target, key, has, "cause"),
-      statementIf(has, [
-        ...computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read" } }, cause),
-        ...defineHidden(b, error, key, cause),
-      ]),
+      statementIf(has, [...getOfObject(b, instr, target, key, cause), ...defineHidden(b, error, key, cause)]),
     ]),
   ];
 }

@@ -82,13 +82,12 @@ It holds for functions. Code outside them runs when the library starts, before t
 | **The trace is the guard** (`tests/helpers/built-in-trace.ts`). It runs the library in a realm of its own, in node, and watches every read and write of a property of a built-in, of a public type and of the global object | any use, however it is written: a computed key, an absent field or element, an implicit conversion, a getter of another type | code that its caller does not run, and `in` |
 | **The scan is a help** (`tests/helpers/temporal-built-in-scan.ts`). It reads the source with the type checker | names of built-ins, and syntax that calls one (rule 1, 3 and 5), also in code that never runs | absent fields and elements, members of other types, computed keys, values of type `any` |
 
-The caller of the trace is `tests/helpers/temporal-calls.ts`: every public function and getter with 101 arguments, most of
-them wrong. The trace may show 13 lines of the library: the two error classes (see "Limit"), and 11 lines that read an object
-which the caller passed, as the specification demands.
+The caller of the trace is the table of issue 8712: every public function and getter, 519 answers. It runs in another realm, so
+the trace shows no read of an object of the caller. It may show two lines of the library, the two error classes (see "Limit").
 
 ### Acceptance
 
-- The trace shows only these 13 lines, and the scan finds nothing.
+- The trace shows only these two lines, and the scan finds nothing.
 - With the built-ins replaced after the library has started, the program of each type gives the same answers in Node, and one
   program for all types does on the Prepared path.
 - The number of test262 files that pass in Node does not change.
@@ -99,9 +98,10 @@ which the caller passed, as the specification demands.
 
 On the library of bb465abf06, 2026-12-23:
 
-- The trace shows the 13 allowed lines and no other, over 272,379 calls in 1.5 s. The calls run 92 % of the characters of the
-  library. Seven mistakes that were put into the library for a trial all show, for example a field that is left out of a record
-  and a loop with `for...of`.
+- The trace shows the two allowed lines and no other. The table runs 98 % of the characters of the library. Before issue 8712
+  the caller was a list of 101 arguments for every function, 272,379 calls that ran 92 %; it showed no other built-in either.
+  Seven mistakes that were put into the library for a trial all show, for example a field that is left out of a record and a loop
+  with `for...of`.
 - The scan finds 0 places in the 46 modules that the rule holds for.
 - **In Node**, not compiled: the 4,603 files of `built-ins/Temporal` and the 8 of `Date/prototype/toTemporalInstant` pass, before
   and after the change. The programs of nine types give the same answers with 45 built-ins replaced. The program of
@@ -122,9 +122,9 @@ Reflect and Object, and the iterators of Array and String.
 ### Limit
 
 A program that replaces the global `RangeError` or `TypeError` gets its own class from the library. `intrinsics.ts` names the two
-when it creates an error, because the Prepared path refuses `const kept = TypeError; new kept()` (compiler of 7dea763bf9). When
-[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value) is done, `intrinsics.ts`
-can take the two at the start like the rest.
+when it creates an error, because the Prepared path refused `const kept = TypeError; new kept()` (compiler of 7dea763bf9).
+[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value) allows it since
+2026-12-23, so `intrinsics.ts` can take the two at the start like the rest. That change is not made here.
 
 ### Cost
 
@@ -212,7 +212,7 @@ makes the only write to a built-in: it adds `Date.prototype.toTemporalInstant`. 
 - The list of exported names is `["Temporal"]`. The method on `Date` needs no name.
 - The library must start before the program. `intrinsics.ts` takes the built-ins then.
 - The text is isolated in the sense of issue 8374: after the start the library reads no built-in that a program can replace. The
-  trace of this issue shows it for the code that it runs, 92 % of the library. The exceptions are `RangeError` and `TypeError`, see "Limit".
+  trace of this issue shows it for the code that it runs, 98 % of the library. The exceptions are `RangeError` and `TypeError`, see "Limit".
 - Not checked: whether the compiler's question "may this text write a built-in" also sees a write through the kept
   `defineProperty`.
 

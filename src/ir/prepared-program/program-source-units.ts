@@ -55,7 +55,6 @@ import {
   type LiteralDynamicCodeReceipt,
 } from "../eval/literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
-import { prepareOrdinaryObjectAccessResolver } from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
 import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -198,7 +197,7 @@ function lowerUnitOnce(
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
       scriptLexical();
     if (!global) return undefined;
-    if (writeValue && (imported || !global.identity.mutable))
+    if (writeValue && !global.identity.mutable)
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
     return unitBinding(global);
   };
@@ -216,7 +215,7 @@ function lowerUnitOnce(
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },
-    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
@@ -464,13 +463,10 @@ function prepareSourceBuiltinResolvers(
       input.checker,
       input.sourceFiles,
       roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles),
+      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
     ),
-    ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, {
-      carries: provenance.carries,
-      needsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-      realmOwnsLiterals: nativeDynamicLane(input.policy),
-    }),
+    preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
+    preparedRealmLiteral: provenance.preparedRealmLiteral,
     ...(objectCreate
       ? {
           ...objectCreate.resolver(roots),
