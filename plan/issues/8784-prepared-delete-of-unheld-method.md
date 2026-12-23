@@ -1,10 +1,11 @@
 ---
 id: 8784
 title: "Prepared: `delete root.toString` is not seen where the program never names `Object.prototype` (NaN for a TypeError)"
-status: in-progress
+status: done
 assignee: ttraenkler/session-j
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: s
 sprint: current
@@ -53,6 +54,24 @@ the delete finds nothing, and the conversions answer "[object Object]" for the m
 - `Number({})` and `"" + {}` after each spelling of the delete agree with node.
 - The proving programs keep their bytes; no test262 file with such a delete loses its pass.
 - `list.length = { toString: … }` answers as before in a program with such a delete.
+
+## Result
+
+Standalone, IR path, bef321fdec against 2c7421735c, 2026-12-23, one run each. 473 test262 files (the 45 that spell such
+a delete and the 428 that set an array's length); the runner took 464 of them:
+
+| | Before | After |
+|---|--:|--:|
+| pass | 429 | 436 |
+| fail | 27 | 20 |
+| compile error | 8 | 8 |
+
+No pass is lost. The seven gains delete `Number.prototype.toString` or one like it, and then call the root's:
+`Number/S15.7.2.1_A4`, `Number/prototype/S15.7.3.1_A2_T1`, `Number/prototype/S15.7.4_A1`, `Boolean/S15.6.2.1_A4`,
+`Boolean/prototype/S15.6.3.1_A1`, `String/prototype/S15.5.4_A1`, `String/prototype/constructor/S15.5.4.1_A1_T2`.
+
+Of the 805 programs of `scripts/prepared-byte-identity.mts` (at d93f469de8), 804 are identical. Row 804 changes: its
+realm holds `%Object.prototype.valueOf%`, whose body is new.
 
 ## Not here
 
