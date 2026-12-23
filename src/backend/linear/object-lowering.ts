@@ -21,7 +21,7 @@ import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
 import type { SequenceScans } from "./sequence-scans.js";
 import type { TypeTests } from "./type-tests.js";
-import { boxAddress, boxInteger, boxSubtype, isNull, PRIMITIVES, unboxAddress, unboxInteger } from "./value-code.js";
+import { boxAddress, boxSubtype, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
 
 /** What the lowering of one module's functions shares. */
 export interface ObjectModule {
@@ -72,20 +72,19 @@ export class ObjectLowering {
     if (isNeverNull(type) && !operand.known.nonNull)
       throw new Error(`linear backend: a value that may be null is used as ${JSON.stringify(type)}`);
     if (this.#types.isValue(type) && !this.#types.isValue(from) && (from.kind === "ref" || from.kind === "ref_null")) {
-      const nullable = !operand.known.nonNull;
-      const tag = this.#types.tag(from.typeIdx);
-      const { first, last } = this.#types.range(from.typeIdx);
-      operand.behind.push(
-        ...(tag >= JS_TAG.FLOAT64 && first !== last
-          ? boxSubtype(this.#locals.scratch("i32"), nullable, this.#types.nullValue)
-          : boxAddress(
-              tag,
-              nullable ? { scratch: this.#locals.scratch("i32"), nil: this.#types.nullValue } : undefined,
-            )),
-      );
+      operand.behind.push(...this.#box(from.typeIdx, !operand.known.nonNull));
     } else if (this.#kind(from) !== this.#kind(type))
       throw new Error(`linear backend: ${JSON.stringify(from)} does not convert to ${JSON.stringify(type)}`);
     operand.type = type;
+  }
+  /** `[address] -> [jsvalue]`. */
+  #box(type: number, nullable: boolean): Instr[] {
+    const { nil } = this.#types.encoding;
+    const tag = this.#types.tag(type);
+    const { first, last } = this.#types.range(type);
+    if (tag >= JS_TAG.FLOAT64 && first !== last)
+      return boxSubtype(this.#locals.scratch("i32"), nullable ? nil : undefined);
+    return boxAddress(tag, nullable ? { scratch: this.#locals.scratch("i32"), nil } : undefined);
   }
   popAs(stack: OperandStack, type: ValType): Operand {
     const operand = stack.pop();
@@ -226,10 +225,10 @@ export class ObjectLowering {
         break;
       case "integer.box":
         this.popAs(stack, I32);
-        this.#produce(stack, boxInteger(this.#types.privateTags), reference(SMALL_INTEGER));
+        this.#produce(stack, this.#types.encoding.integer.box(), reference(SMALL_INTEGER));
         break;
       case "integer.unbox":
-        this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...unboxInteger(this.#types.privateTags)], I32);
+        this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...this.#types.encoding.integer.unbox()], I32);
         break;
       case "function.null":
         this.#null({ kind: "funcref" }, stack);
@@ -252,7 +251,7 @@ export class ObjectLowering {
     stack.push(to, { of, known });
   }
   #null(type: ValType, stack: OperandStack): void {
-    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.nullValue) : i32(0)], type);
+    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.encoding.nil) : i32(0)], type);
   }
   /** The type an element of the sequence has outside of it. */
   #element(type: number): ValType {
@@ -264,7 +263,7 @@ export class ObjectLowering {
   }
 
   #isNull(type: ValType): Instr[] {
-    return this.#types.isValue(type) ? isNull(this.#types.nullValue) : [op("i32.eqz")];
+    return this.#types.isValue(type) ? isNull(this.#types.encoding) : [op("i32.eqz")];
   }
   /** `[reference] -> [reference]`. */
   #trapOnNull(operand: Operand): Instr[] {

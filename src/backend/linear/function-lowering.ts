@@ -103,10 +103,10 @@ class FunctionLowering implements FunctionLocals {
     const body = this.#sequence(this.#fn.body, signature.results);
     // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
     const nulls =
-      types.nullValue === 0n
+      types.encoding.nil === 0n
         ? []
         : locals.flatMap(({ type }, index) =>
-            types.isValue(type) ? [i64(types.nullValue), set(parameters + index)] : [],
+            types.isValue(type) ? [i64(types.encoding.nil), set(parameters + index)] : [],
           );
     const numbers = signature.params.flatMap(({ kind }, index) =>
       exported && kind === "f64" ? hostNumber(index) : [],
@@ -231,12 +231,12 @@ class FunctionLowering implements FunctionLocals {
   /** The two instructions that can yield any NaN yield one that no `JSValue` is. */
   #numeric(instr: PlainInstr): Instr[] {
     if (instr.op === "f64.reinterpret_i64")
-      return [...canonicalNan(this.scratch("i64"), this.#module.types.privateTags), instr];
+      return [...canonicalNan(this.#module.types.encoding, this.scratch("i64")), instr];
     if (instr.op !== "f64.promote_f32") return [instr];
     return [
       instr,
       op("i64.reinterpret_f64"),
-      ...canonicalNan(this.scratch("i64"), this.#module.types.privateTags),
+      ...canonicalNan(this.#module.types.encoding, this.scratch("i64")),
       op("f64.reinterpret_i64"),
     ];
   }
@@ -254,11 +254,7 @@ class FunctionLowering implements FunctionLocals {
       case "i64.const":
       case "f32.const":
       case "f64.const":
-        stack.emit([
-          this.#module.types.privateTags && instr.op === "f64.const" && Number.isNaN(instr.value)
-            ? { op: "f64.const", value: NaN }
-            : instr,
-        ]);
+        stack.emit([instr]);
         stack.push({ kind: instr.op.slice(0, 3) as CoreKind });
         return true;
       case "local.get":

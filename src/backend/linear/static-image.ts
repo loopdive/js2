@@ -16,7 +16,6 @@ import {
 import { type DeclaredTypes, isNeverNull } from "./declared-types.js";
 import type { FunctionTable } from "./function-table.js";
 import { align, type FieldLayout, HEADER_COUNT, HEADER_TYPE, type Layouts } from "./record-layout.js";
-import { boxedInteger } from "./value-code.js";
 
 /** A value in the carrier of its type: a bigint is an i64, any other a number. */
 export interface Constant {
@@ -33,7 +32,7 @@ export class StaticImage {
   readonly #functions: FunctionTable;
   #view = new DataView(new ArrayBuffer(1 << 16));
   #end = FIRST_ADDRESS;
-  /** What the globals so far start with: an initializer may read an earlier one. */
+  /** What the globals so far start with, not widened to their types: an initializer may read an earlier one. */
   readonly #globals: Constant[] = [];
 
   constructor(types: DeclaredTypes, layouts: Layouts, functions: FunctionTable) {
@@ -53,12 +52,11 @@ export class StaticImage {
     ];
   }
 
-  /** Keep the initializer's type before widening the value to the global's carrier. */
+  /** What a global of `type` starts with. `sourceType` is the type its initializer gives the value. */
   global(initializer: readonly NeutralInstr[], type: ValType): Constant & { readonly sourceType: ValType } {
     const source = this.#evaluate(initializer);
-    const constant = { type, value: this.#convert(source, type) };
-    this.#globals.push(constant);
-    return { ...constant, sourceType: source.type };
+    this.#globals.push(source);
+    return { type, value: this.#convert(source, type), sourceType: source.type };
   }
 
   #evaluate(initializer: readonly NeutralInstr[]): Constant {
@@ -72,7 +70,7 @@ export class StaticImage {
         case "f64.const":
           stack.push({
             type: { kind: instr.op.slice(0, 3) as "i32" | "i64" | "f32" | "f64" },
-            value: this.#types.privateTags && instr.op === "f64.const" && Number.isNaN(instr.value) ? NaN : instr.value,
+            value: instr.value,
           });
           break;
         case "global.get":
@@ -100,7 +98,7 @@ export class StaticImage {
         case "integer.box":
           stack.push({
             type: { kind: "ref", typeIdx: SMALL_INTEGER },
-            value: boxedInteger(take(1)[0]!.value as number, this.#types.privateTags),
+            value: this.#types.encoding.integer.constant(take(1)[0]!.value as number),
           });
           break;
         case "record.new":
@@ -128,18 +126,16 @@ export class StaticImage {
 
   /** Null, or zero for a number. */
   #null(type: ValType): Constant {
-    return { type, value: this.#types.isValue(type) ? this.#types.nullValue : type.kind === "i64" ? 0n : 0 };
+    return { type, value: this.#types.isValue(type) ? this.#types.encoding.nil : type.kind === "i64" ? 0n : 0 };
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {
     if (isNeverNull(type) && !isNeverNull(from))
       throw new Error(`linear backend: a constant that may be null is used as ${JSON.stringify(type)}`);
     if (!this.#types.isValue(type) || this.#types.isValue(from)) return value;
-    if (value === 0) return this.#types.nullValue;
-    const tag = this.#types.tag((from as { typeIdx: number }).typeIdx);
-    const concrete =
-      tag >= JS_TAG.FLOAT64 ? JS_TAG.FLOAT64 + this.#view.getUint32((value as number) - BLOCK_HEADER.size, true) : tag;
-    return jsValue(concrete, value as number);
+    if (value === 0) return this.#types.encoding.nil;
+    // A constant has the type of the instruction that made it, never a supertype.
+    return jsValue(this.#types.tag((from as { typeIdx: number }).typeIdx), value as number);
   }
 
   #record(typeIdx: number, values: readonly Constant[]): Constant {

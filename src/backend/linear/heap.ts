@@ -79,9 +79,9 @@ export class Heap {
   /** `[length] -> [address]`: every element is its type's default. */
   sequence(type: number): number {
     const element = this.#types.defaultElement(type);
-    if (!this.#types.isValue(element) || this.#types.nullValue === 0n) return this.zeroed(type);
+    if (!this.#types.isValue(element) || this.#types.encoding.nil === 0n) return this.zeroed(type);
     return this.#sink.helper(`__new_nulls_${type}`, [I32], [I32], [], () => [
-      i64(this.#types.nullValue),
+      i64(this.#types.encoding.nil),
       get(0),
       call(this.filled(type)),
     ]);

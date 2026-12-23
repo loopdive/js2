@@ -105,8 +105,7 @@ export class MemoryRegions {
       get(0),
       ...unboxAddress(),
       i32(0),
-      get(0),
-      ...isAddress(0, this.#types.privateTags),
+      ...isAddress(this.#types.encoding, 0),
       op("select"),
     ];
     return [read, call(this.#sink.helper("__address_of", [carrier], [I32], [], body))];

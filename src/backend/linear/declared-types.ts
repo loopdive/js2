@@ -6,7 +6,8 @@
 // A reference that can hold any JavaScript value or object is a NaN-boxed QuickJS `JSValue` in an i64. So is a
 // reference to a string of unknown form, because only the tag tells a rope from a flat string. (#8427) A number and a
 // Boolean have no record: the `JSValue` is all there is. A reference to a record or sequence of one other type is its
-// address in an i32, and a function is its slot in the function table.
+// address in an i32, and a function is its slot in the function table. (#8647) In a closed module the tag of a boxed
+// reference is the number of the object's type.
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
@@ -14,8 +15,9 @@ import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
-import { JS_NULL, JS_TAG } from "../../shared/contracts/quickjs-layout.js";
+import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { I32, I64 } from "./emit.js";
+import { type Primitive, PRIVATE_ENCODING, PUBLIC_ENCODING, type ValueEncoding } from "./value-code.js";
 
 type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
 
@@ -25,11 +27,6 @@ export const isNeverNull = (type: ValType): boolean => type.kind === "ref" || ty
 export const withNull = (type: ValType): ValType =>
   type.kind === "ref" ? { ...type, kind: "ref_null" } : type.kind === "ref_extern" ? { kind: "externref" } : type;
 export const withoutNull = (type: ValType): ValType => (type.kind === "ref_null" ? { ...type, kind: "ref" } : type);
-export type Primitive = Extract<RecordRole, "number" | "boolean">;
-
-// This many high words above the ordinary tags still decode to noncanonical
-// quiet NaNs. They are reserved only in modules with no external values.
-export const PRIVATE_TAG_COUNT = 1 << 16;
 
 export class DeclaredTypes {
   readonly #definitions: readonly Definition[];
@@ -42,13 +39,10 @@ export class DeclaredTypes {
    */
   readonly #ranges: { first: number; last: number }[] = [];
 
-  /** Only a closed module with a numeric interface may use private tags. */
-  readonly privateTags: boolean;
-  /** Private integers never use zero, so default-initialized memory already contains null. */
-  get nullValue(): bigint {
-    return this.privateTags ? 0n : JS_NULL;
-  }
-  constructor(types: readonly TypeDef[], numericBoundary: (signature: (index: number) => FuncTypeDef) => boolean) {
+  readonly encoding: ValueEncoding;
+
+  /** `closed`: no reference leaves the module or enters it, so its values need not be a host's. */
+  constructor(types: readonly TypeDef[], closed: boolean) {
     const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
     this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));
     this.#parents = flat.map((d) => {
@@ -61,19 +55,8 @@ export class DeclaredTypes {
     });
     this.#canonical = canonicalTypes(types, new Map(), { id: 0 }, new Map(roles));
     this.#number();
-    this.privateTags =
-      numericBoundary((index) => this.signature(index)) &&
-      this.objects().every((type) => {
-        const parent = this.parent(type);
-        // A widened reference must preserve its representation. The string
-        // family keeps its existing dedicated tags and is already boxed.
-        return (
-          this.range(type).last < PRIVATE_TAG_COUNT &&
-          (parent === undefined ||
-            this.role(parent) === "string" ||
-            this.#externalTag(parent) === this.#externalTag(type))
-        );
-      });
+    this.encoding =
+      closed && this.objects().every((type) => this.#mayHaveOwnTag(type)) ? PRIVATE_ENCODING : PUBLIC_ENCODING;
     const subtype = this.#definitions.findIndex((d, type) => d.kind === "func" && this.#parents[type] !== undefined);
     if (subtype >= 0) fail(`function type ${subtype} has a supertype`);
     // Only the tag tells the forms of a string apart, so each form needs a role that gives it one.
@@ -99,6 +82,14 @@ export class DeclaredTypes {
       this.#ranges[id] = { first, last: next - 1 };
     };
     roots.forEach(visit);
+  }
+
+  /** Whether there is a tag for `type`, and a reference to it keeps its tag when it is widened to the parent type. */
+  #mayHaveOwnTag(type: number): boolean {
+    if (this.range(type).last >= PRIVATE_ENCODING.recordTags) return false;
+    const parent = this.parent(type);
+    // A reference to a string of unknown form is a whole `JSValue`, so its forms have tags of their own.
+    return parent === undefined || this.role(parent) === "string" || this.#publicTag(parent) === this.#publicTag(type);
   }
 
   /** Every record and sequence type. */
@@ -150,7 +141,7 @@ export class DeclaredTypes {
   }
 
   /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
-  #externalTag(type: number): number {
+  #publicTag(type: number): number {
     for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
       const role = this.role(at);
       if (role === "flat-string") return JS_TAG.STRING;
@@ -160,10 +151,10 @@ export class DeclaredTypes {
     return JS_TAG.MODULE;
   }
 
-  /** A private tag is the canonical number of the concrete allocation, even after widening. */
+  /** The tag of a boxed reference to a `type`. With record tags, one to a subtype has that type's own. */
   tag(type: number): number {
-    const tag = this.#externalTag(type);
-    return this.privateTags && tag === JS_TAG.MODULE ? JS_TAG.FLOAT64 + this.range(type).first : tag;
+    const tag = this.#publicTag(type);
+    return this.encoding.recordTags && tag === JS_TAG.MODULE ? JS_TAG.FLOAT64 + this.range(type).first : tag;
   }
 
   /** Whether a value of `type` is a whole `JSValue`. */

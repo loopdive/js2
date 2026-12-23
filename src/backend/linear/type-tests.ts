@@ -10,7 +10,7 @@ import type { DeclaredTypes } from "./declared-types.js";
 import { get, I32, i32, op, tee, when } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import { HEADER_TYPE, load } from "./record-layout.js";
-import { hasTag, isInteger, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
+import { hasTag, isNull, PRIMITIVES, unboxAddress } from "./value-code.js";
 
 export class TypeTests {
   readonly #types: DeclaredTypes;
@@ -44,11 +44,12 @@ export class TypeTests {
 
   /** `[jsvalue] -> [i32]`, false for null. `scratch` is an i64 local. */
   value(type: number, scratch: number): Instr[] {
-    if (type === SMALL_INTEGER) return isInteger(this.#types.privateTags);
-    if (type < 0) return [...isNull(this.#types.nullValue), op("i32.eqz")];
+    const { encoding } = this.#types;
+    if (type === SMALL_INTEGER) return encoding.integer.test();
+    if (type < 0) return [...isNull(encoding), op("i32.eqz")];
     if (this.#types.role(type) === "string") return hasTag(JS_TAG.STRING, JS_TAG.STRING_ROPE);
     const primitive = this.#types.primitive(type);
-    if (primitive) return PRIMITIVES[primitive].test(this.#types.privateTags);
+    if (primitive) return PRIMITIVES[primitive].test(encoding);
     const tag = this.#types.tag(type);
     if (tag >= JS_TAG.FLOAT64) {
       return hasTag(tag, JS_TAG.FLOAT64 + this.#types.range(type).last);
