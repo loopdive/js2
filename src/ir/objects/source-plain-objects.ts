@@ -84,6 +84,26 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
+/** Unlike a normal member call, super passes the resolved value to a different receiver.
+ * A computed key may select any method available on the realm root. */
+function retainSuperMethods(
+  access: ts.Node,
+  member: string | undefined,
+  families: Set<RealmFamily>,
+  names: Set<string>,
+  values: Set<string>,
+): void {
+  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
+  families.add("object");
+  for (const name of member === undefined
+    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
+    : [member]) {
+    if (PROTOTYPE_METHOD_NAMES.has(name)) names.add(name);
+    if (VALUE_BUILTIN_NAMES.has(name)) values.add(name);
+  }
+}
+
 /** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
@@ -276,6 +296,10 @@ const makesArray = (node: ts.Node): boolean =>
   (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
   copiesDataProperties(node);
 
+// `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
+const isObjectConstructor = (receiver: ts.Expression, globals: RealmGlobals): boolean =>
+  ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -352,9 +376,6 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
-  // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
-  const isObjectConstructor = (receiver: ts.Expression): boolean =>
-    ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
   // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
   // member the program reads: the fold answers the tag.
   const isFoldedTagName = (node: ts.Node): boolean => {
@@ -477,13 +498,15 @@ export function programObjects(
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
+    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
+      retainSuperMethods(memberRead, memberKey?.text, realmFamilies, prototypeMethodNames, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
-        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
+        ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression, globals);
     }
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
