@@ -53,6 +53,8 @@ class ("is exported, and the Prepared path has no class value to export").
 - **Refused by name.** A program with dynamic code (its text may read the class), a class of a Script beside another
   source, a written binding, and a read of `export default C` that may run between the class and that statement (on an
   import cycle, or in a module that imports itself).
+- **Realm libraries (#8373).** Every rule about a program's sources asks about the part a class belongs to (`partOf`): a
+  library's class is no class of a program with dynamic code or of a Script beside another source.
 - **Order.** #8828 evaluates the modules in the order of their requests, so a class's TDZ slot answers every read on a
   cycle, also of a class whose module imports nothing.
 - **Reuse.** `InitializeBinding` is one helper beside the TDZ check (`throw-reference-error.ts`), and one resolver answer

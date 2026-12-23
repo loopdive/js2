@@ -707,3 +707,7 @@ export function isJsPropertyDeclarationTarget(candidate: ts.Declaration): boolea
   if (ts.isIdentifier(candidate) && ts.isCallExpression(parent)) return parent.arguments[0] === candidate;
   return isMemberWriteDeclaration(candidate);
 }
+
+/** Whether only JS property declarations made `symbol` (`x.k = v` of an undeclared `x`): nothing binds the name. */
+export const isExpandoSymbol = ({ declarations }: ts.Symbol): boolean =>
+  declarations?.length ? declarations.every(isJsPropertyDeclarationTarget) : false;

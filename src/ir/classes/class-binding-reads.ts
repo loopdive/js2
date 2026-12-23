@@ -12,6 +12,7 @@ import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition } from "../../shared/binding-writes.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isMetaPropertyName } from "../../shared/new-target-reads.js";
+import { partOf } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { localExportSpecifiers } from "../modules/module-init-plan.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
@@ -104,7 +105,7 @@ export function classesEvaluatedAlone({
   const evaluated = (statement: ts.Statement): statement is ts.ClassDeclaration =>
     ts.isClassDeclaration(statement) &&
     isClassDefinition(statement) &&
-    (sourceFiles.length > 1 ||
+    (partOf(sourceFiles, statement).length > 1 ||
       exportsClass(checker, statement) ||
       classDefinitionExpressions(statement).some(runsAtDefinition) ||
       declaredClassReads(checker, statement).length > 0);

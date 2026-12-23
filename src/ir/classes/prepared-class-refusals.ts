@@ -19,6 +19,7 @@
  *   home object, with the extends work), (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
  *   `arguments`, or calls `eval` directly.
  */
+import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
@@ -105,8 +106,8 @@ export interface ClassValueProgram {
   readonly identity: IrPlanningIdentityContext;
   /** Closures are function objects: the standalone native lane (`source-dynamic-contracts.ts`). */
   readonly functionObjects: boolean;
-  /** A literal eval's or `Function` site's text is a source of the program: what it reads, no rule here sees. */
-  readonly dynamicText: boolean;
+  /** The sources that are a literal eval's or `Function` site's text: what they read, no rule here sees. */
+  readonly dynamicTexts: ReadonlySet<ts.SourceFile>;
   /** (#8825) The program whose entry's exports may present a class value (`exportsCarriers`). */
   readonly carrierExports: CarrierExportProgram;
 }
@@ -119,13 +120,14 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
     ts.forEachChild(node, collect);
   };
   collect(file);
-  // An importer may read a class its own source only exports.
-  const alone = program.identity.sourceFileBySourceId.size === 1;
+  // (#8373) A realm library is a program of its own. An importer may read a class its own source only exports.
+  const sources = partOf([...program.identity.sourceFileBySourceId.values()], file);
+  const alone = sources.length === 1;
   for (const node of classes) {
     const reads = bindingReads(program.checker, node);
     const exported = exportsClass(program.checker, node);
     if (reads === undefined && alone && !exported) continue;
-    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false }, exported);
+    const refusal = classRefusal(program, sources, node, reads ?? { reads: [], written: false }, exported);
     if (refusal) return { node, refusal };
   }
   return undefined;
@@ -133,7 +135,7 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
 
 function classRefusal(
   program: ClassValueProgram,
-  file: ts.SourceFile,
+  sources: readonly ts.SourceFile[],
   node: ts.ClassLikeDeclaration,
   reads: ClassBindingReads,
   exported: boolean,
@@ -146,15 +148,15 @@ function classRefusal(
   const definition = classDefinitionRefusal(node);
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
-  if (program.dynamicText) return unsupported("is in a program with dynamic code, whose text may read it (#7842)");
+  if (sources.some((source) => program.dynamicTexts.has(source)))
+    return unsupported("is in a program with dynamic code, whose text may read it (#7842)");
   const topLevel = ts.isSourceFile(node.parent);
-  const sources = [...program.identity.sourceFileBySourceId.values()];
   // Only a sole Script or a module graph gives a declaration a home (`declarationsReadAsValues`).
   if (topLevel && sources.length > 1 && !sources.every(ts.isExternalModule))
     return unsupported("is a Script's in a program of more than one source (#7842)");
   if (
     topLevel &&
-    !program.identity.moduleInitUnitIdBySourceFile.has(file) &&
+    !program.identity.moduleInitUnitIdBySourceFile.has(node.getSourceFile()) &&
     classDefinitionExpressions(node).some(({ expression }) => directFunctionKey(expression))
   )
     return unsupported("has a computed function key without an enclosing initializer");

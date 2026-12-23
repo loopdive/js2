@@ -7,6 +7,7 @@ import {
   siteCountPrefix,
 } from "./property-read-profile.js";
 import { isLocalAccess } from "../../../wasm/model/instruction-walk.js";
+import { shareLocals } from "../../../wasm/physical/shared-locals.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
@@ -165,10 +166,23 @@ export interface OwnDataReadSites {
 }
 
 /**
+ * (#8757) The end of every way through the finalization. Locals share slots only here, because a step before may ask
+ * whether a local is written once (`passReceiverArguments`). The profile's fingerprint is taken of the shared form.
+ */
+export function shareLocalsAndProfile<M extends PhysicalModuleStorage>(
+  mod: M,
+  training: PropertyReadTrainingRequest<M> | undefined,
+  reads?: OwnDataReadSites,
+): M {
+  const shared = shareLocals(mod);
+  return training ? profileOwnDataReads(shared, training, reads) : shared;
+}
+
+/**
  * Train or apply a profile. One indexed counter array belongs to each training instance;
  * optimized instances have no counters. A module without fused reads has no sites.
  */
-export function profileOwnDataReads<M extends PhysicalModuleStorage>(
+function profileOwnDataReads<M extends PhysicalModuleStorage>(
   fused: M,
   training: PropertyReadTrainingRequest<M>,
   reads?: OwnDataReadSites,

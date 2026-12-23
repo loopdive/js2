@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { librariesFirst, ownSources } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -44,6 +45,7 @@ import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
+import { moduleRequests } from "../modules/module-requests.js";
 import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
@@ -1305,12 +1307,15 @@ function sourceInventoryOptions(
 ): BuildIrUnitInventoryOptions {
   return {
     ...input.inventoryOptions,
-    evaluationOrder: true,
+    requestsModule: moduleRequests(input.checker),
     entrySource: input.entrySource,
     checker: input.checker,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
     evaluatedClass: createsFunctionObjects(input.policy) ? classesEvaluatedAlone(input) : undefined,
-    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
+    resolvedDependencies: librariesFirst(input.sourceFiles, [
+      ...(input.inventoryOptions?.resolvedDependencies ?? []),
+      ...siteDependencies,
+    ]),
   };
 }
 
@@ -1332,7 +1337,7 @@ export function prepareIrProgramSources(
     checker: input.checker,
     identity,
     functionObjects: createsFunctionObjects(input.policy),
-    dynamicText: code.sources.size > 0,
+    dynamicTexts: code.sources,
     carrierExports: input,
     scriptEntry: input.entrySourceGoal === "script" ? input.entrySource : undefined,
   });
@@ -1422,7 +1427,7 @@ export function prepareIrProgramSources(
           scriptVarModel: "with-for-in-of-heads",
           scriptVarProperty: scriptVarProperties?.owns,
           evalVarProperty: code.publishingEvalSources.has(sourceFile),
-          repeatedGlobals: dynamicContracts.repeatedGlobals,
+          repeatsGlobal: dynamicContracts.repeatsGlobal,
           ...dynamicContracts.globalKeyPlan(sourceFile, ambientThisMayBeGlobal),
           blockFunctions: blockFunctions.filter(({ declaration }) => declaration.getSourceFile() === sourceFile),
         }),
@@ -1483,10 +1488,11 @@ export function prepareIrProgramSources(
     );
     prepareDeclarationValueGlobals(values, globalById, globalByDeclaration);
     const functionValues = values.filter(isFunctionDeclarationValue);
-    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
+    const own = ownSources(sourceFiles);
+    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(own[0]!);
     const blockFunctionHomes = scriptBlockFunctionHomes(
       input.checker,
-      sourceFiles,
+      own,
       identity,
       dynamicContracts,
       globalByDeclaration,
@@ -1537,14 +1543,13 @@ export function prepareIrProgramSources(
       promiseDelaysBySource: nativeDelay ? promiseDelaysBySource : undefined,
       certifiedDelays,
       sourceMap:
-        sourceMapProjector === undefined
-          ? undefined
-          : (unit) =>
-              Object.freeze<IrFunctionSourceMapContext>({
-                source: sourceMapSources!.get(unit.sourceId)!,
-                donorUnitId: unit.id,
-                project: sourceMapProjector.project,
-              }),
+        sourceMapProjector &&
+        ((unit) =>
+          Object.freeze<IrFunctionSourceMapContext>({
+            source: sourceMapSources!.get(unit.sourceId)!,
+            donorUnitId: unit.id,
+            project: sourceMapProjector.project,
+          })),
       abortBodies: input.unlowerableBodies,
       literalCode: code,
     };
