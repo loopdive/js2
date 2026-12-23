@@ -271,7 +271,7 @@ export const REALM_BRAND = {
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
   /** (#8386) An async generator object's record (`realm-generator-bodies.ts`), which no generator method accepts. */
-  asyncGenerator: 0x10000000,
+  asyncGenerator: 0x40000000,
 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
