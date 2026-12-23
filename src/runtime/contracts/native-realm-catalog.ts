@@ -7,6 +7,11 @@ import {
   collectionSizeGetterId,
   type KeyedCollection,
 } from "../../shared/contracts/keyed-collections.js";
+import {
+  DISPOSABLE_STACK_FAMILY,
+  DISPOSABLE_STACK_METHODS,
+  DISPOSABLE_STACK_PROTOTYPE,
+} from "../../shared/contracts/disposable-stacks.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
@@ -275,7 +280,10 @@ export const REALM_BRAND = {
   stringIterator: 0x8000000,
   /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
   sharedArrayBuffer: 0x10000000,
+  /** (#8565) A DisposableStack's [[DisposableState]] and [[DisposeCapability]] (`realm-disposable-bodies.ts`). */
+  disposableStack: 0x20000000,
 } as const;
+export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
@@ -475,6 +483,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
  * in, so a prototype listed twice is a compile error (TS1117) instead of a later list silently replacing an earlier.
  */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+  Number: NUMBER_PREDICATES,
   Object: NATIVE_OBJECT_STATICS,
   String: [STRING_FROM_CHAR_CODE],
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
@@ -508,6 +517,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
+  [DISPOSABLE_STACK_PROTOTYPE]: DISPOSABLE_STACK_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -650,16 +660,24 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ]),
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
+/** (#8565) The owners of an `@@dispose`, each with the function it holds: the function object of `dispose`. */
+const DISPOSERS: ReadonlyMap<string, string> = new Map([
+  [intrinsicId(DISPOSABLE_STACK_PROTOTYPE), realmMethodId(DISPOSABLE_STACK_PROTOTYPE, "dispose")],
+]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
- * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable).
+ * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` and (#8565) a disposer's owner's
+ * `@@dispose` (writable, configurable).
  */
 function withSymbolKeys(rows: readonly NativeRealmIntrinsic[]): NativeRealmIntrinsic[] {
   return rows.map((row) => {
-    const [getter, iterator] = [SPECIES_ROWS.get(row.id), DEFAULT_ITERATORS.get(row.id)];
+    const [getter, iterator, disposer] = [SPECIES_ROWS, DEFAULT_ITERATORS, DISPOSERS].map((owners) =>
+      owners.get(row.id),
+    );
     const own = [
       ...(getter === undefined ? [] : [symbolKeyed(accessor("", getter), "Symbol.species")]),
       ...(iterator === undefined ? [] : [symbolKeyed(reference("", iterator), "Symbol.iterator")]),
+      ...(disposer === undefined ? [] : [symbolKeyed(reference("", disposer), "Symbol.dispose")]),
     ];
     return own.length === 0 ? row : { ...row, properties: [...row.properties, ...own] };
   });
@@ -1031,7 +1049,7 @@ const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly strin
  * (#7350 B3a, B3b-0) §22.1.1-3, §21.1.1-3, §20.3.1-3, in `errorRows`' shape: a wrapper constructor (length 1; its
  * statics, own `prototype` {!w, !e, !c}, and Number's value properties), its prototype object (the primitive data,
  * `constructor` and the methods; [[Prototype]] %Object.prototype%) and one row per static and method. The constructor
- * stays identity-only: a realm models it, Number's eight constants and (#7561) `prototype`, not its statics. (#7561)
+ * stays identity-only: a realm models it, Number's constants and predicates, String.fromCharCode and `prototype`. (#7561)
  * Each row is held on its own (`heldWith` itself), so a realm holds the members its program reaches.
  */
 function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
@@ -1056,6 +1074,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "name",
     ...modelled.map((property) => property.key.value),
     ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "Number" ? NUMBER_PREDICATES : []),
     "prototype",
   ];
   return [
@@ -1239,7 +1258,7 @@ function dateRows(): NativeRealmIntrinsic[] {
 }
 /** A family's rows (`dateRows`' shape): an identity-only constructor, a tagged prototype, their members, `getters`. */
 function familyRows(
-  name: "BigInt" | "Symbol" | "Promise" | `Intl.${IntlServiceName}`,
+  name: "BigInt" | "Symbol" | "Promise" | "DisposableStack" | `Intl.${IntlServiceName}`,
   length: number,
   requires: readonly string[],
   statics: readonly Method[],
@@ -1312,6 +1331,8 @@ function promiseRows(): NativeRealmIntrinsic[] {
   }));
   return [{ ...ctor!, identityOnly: [...ctor!.identityOnly!, ...NATIVE_PROMISE_STATICS] }, ...rows, ...abstract];
 }
+/** (#8565) DisposableStack and its prototype. */
+const disposableStackRows = (): NativeRealmIntrinsic[] => familyRows(...DISPOSABLE_STACK_FAMILY);
 /** (#7732) §21.2.1-3: BigInt (length 1) and %BigInt.prototype%. */
 const bigintRows = (): NativeRealmIntrinsic[] =>
   familyRows(
@@ -1828,6 +1849,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...intlRows(),
     ...sharedBufferRows(),
     ...UNLISTED_MEMBER_ROWS,
+    ...disposableStackRows(),
   ]);
   return rows.map((row) => ({
     ...row,
@@ -1902,6 +1924,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
   "%AggregateError%",
   "%SuppressedError%",
+  // (#8565) Next to the error its disposal throws.
+  ...disposableStackRows().map(({ id }) => id),
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.filter((name) => name !== "SharedArrayBuffer").map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
@@ -1941,6 +1965,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
+  // (#8221) Keep every existing selector stable.
+  ...NUMBER_PREDICATES.map((key) => realmMethodId("Number", key)),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

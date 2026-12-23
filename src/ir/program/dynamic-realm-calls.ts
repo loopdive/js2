@@ -269,6 +269,9 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
+/** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
+export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
+
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
@@ -454,7 +457,7 @@ const realmErrorAnswer = (
 ): IrInstr[] =>
   realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
-/** {@link realmErrorAnswer} of a TypeError, a RangeError and (#7732) a SyntaxError. */
+/** {@link realmErrorAnswer} of a TypeError, a RangeError, (#7732) a SyntaxError and (#8565) a ReferenceError. */
 export const typeErrorAnswer = (
   b: ErrorAnswerBuilders,
   instr: IrInstr,
@@ -474,6 +477,13 @@ export const syntaxErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
+export const referenceErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorAnswer(b, realmConstructorId("ReferenceError") as RealmConstructor<"error">, instr, message, result);
 
 /**
  * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the
