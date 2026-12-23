@@ -4,7 +4,7 @@ import type {
   FunctionReservation,
   GlobalReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringOutputPhysicalPlan } from "../program/native-string-output.js";
 import {
   assertNativeStringOutputRequirementsCurrent,
@@ -316,15 +316,15 @@ export function fillNativeStringOutputResources(
     anyStrTypeIdx: l.anyStrTypeIdx,
     consStrTypeIdx: l.consStrTypeIdx,
   };
-  const literal = (): Instr[] => {
+  const literal = (): NeutralInstr[] => {
     const binding = requireNativeStringLiteral(tx, strings, "undefined");
     return binding.kind === "global"
       ? [{ op: "global.get", index: tx.physicalIndex(binding.global) }]
       : [{ op: "call", funcIdx: binding.function.handle }];
   };
   if (pack.stdout) {
-    tx.fillGlobal(pack.stdout.accumulator, [{ op: "ref.null", typeIdx: l.anyStrTypeIdx }]);
-    tx.fillGlobal(pack.stdout.flat, [{ op: "ref.null", typeIdx: l.nativeStrTypeIdx }]);
+    tx.fillGlobal(pack.stdout.accumulator, [{ op: "object.null", type: l.anyStrTypeIdx }]);
+    tx.fillGlobal(pack.stdout.flat, [{ op: "object.null", type: l.nativeStrTypeIdx }]);
   }
   tx.fillOwnedFunction(
     pack.concat,

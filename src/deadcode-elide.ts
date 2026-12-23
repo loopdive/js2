@@ -321,7 +321,7 @@ function mayRecoverUnspelledCapability(node: ts.Node): boolean {
 }
 
 /**
- * The compiles that run this pass, shared by the ordinary compile and the Prepared front door. Host-free
+ * The ordinary compiles that run this pass; the Prepared front door runs it on every target. Host-free
  * targets elide so unreachable bodies do not register host imports (#3418). (#6898) The native regime in a
  * JS environment elides too: which bindings are dead is a question of the implementation, not of the
  * embedder; without it the unused test262 `$262.evalScript` shim kept a live direct `eval` and put every

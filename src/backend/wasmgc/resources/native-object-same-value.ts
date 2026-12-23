@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
@@ -152,14 +152,14 @@ function requireCompletedDependencies(tx: PhysicalModuleReservations, d: NativeO
   requireCompletedNativeStringEquality(tx, d.equality, d.strings);
 }
 // SameValue is reflexive even for NaN. A failed identity check still needs the full dispatch.
-function returnIfSameReference(): Instr[] {
+function returnIfSameReference(): NeutralInstr[] {
   const eqHeapType = -19;
   return [
-    ...[0, 1].flatMap((index): Instr[] => [
+    ...[0, 1].flatMap((index): NeutralInstr[] => [
       { op: "local.get", index },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: index + 2 },
-      { op: "ref.test", typeIdx: eqHeapType },
+      { op: "object.is", type: eqHeapType },
     ]),
     { op: "i32.and" },
     {
@@ -167,10 +167,10 @@ function returnIfSameReference(): Instr[] {
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 2 },
-        { op: "ref.cast", typeIdx: eqHeapType },
+        { op: "object.as", type: eqHeapType },
         { op: "local.get", index: 3 },
-        { op: "ref.cast", typeIdx: eqHeapType },
-        { op: "ref.eq" },
+        { op: "object.as", type: eqHeapType },
+        { op: "object.same" },
         {
           op: "if",
           blockType: { kind: "empty" },

@@ -60,6 +60,8 @@ export const REALM_BRAND = {
   Set: numbered(6),
   WeakMap: numbered(7),
   WeakSet: numbered(8),
+  /** (#8386) An async generator object's record (`realm-generator-bodies.ts`), which no generator method accepts. */
+  asyncGenerator: numbered(9),
   /** (#8570) The weak holders' slots, each by its constructor's name. */
   WeakRef: numbered(13),
   FinalizationRegistry: numbered(14),

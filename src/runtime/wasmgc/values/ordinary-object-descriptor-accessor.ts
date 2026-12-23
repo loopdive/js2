@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import { buildDescriptorCurrentLookup } from "./string-exotic-define-body.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   descriptorFlagBit,
   descriptorTypeError,
@@ -17,7 +17,7 @@ export interface OrdinaryAccessorDescriptorResources extends OrdinaryDescriptorR
 function buildOrdinaryAccessorNonExtensible(
   resources: OrdinaryDescriptorResources,
   d: OrdinaryAccessorNonExtensible,
-): Instr[] {
+): NeutralInstr[] {
   const { objectTypeIdx } = resources;
   const { sealed: OBJ_FLAG_SEALED, frozen: OBJ_FLAG_FROZEN } = resources.flags;
   return d.ownKeyIdx === undefined
@@ -31,8 +31,8 @@ function buildOrdinaryAccessorNonExtensible(
           blockType: { kind: "empty" },
           then: [
             { op: "local.get", index: 5 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
+            { op: "object.non_null" },
+            { op: "record.get", type: objectTypeIdx, field: 4 },
             { op: "i32.const", value: OBJ_FLAG_SEALED | OBJ_FLAG_FROZEN },
             { op: "i32.and" },
             {
@@ -46,7 +46,7 @@ function buildOrdinaryAccessorNonExtensible(
       ];
 }
 
-function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): Instr[] {
+function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): NeutralInstr[] {
   const { objectTypeIdx, propEntryTypeIdx, objFindIdx, objInsertIdx, objGrowIdx } = d;
   const {
     enumerable: FLAG_ENUMERABLE,
@@ -63,8 +63,8 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
   return [
     // efl = e.flags
     { op: "local.get", index: 12 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+    { op: "object.non_null" },
+    { op: "record.get", type: propEntryTypeIdx, field: 2 },
     { op: "local.set", index: 13 },
     // non-configurable current → §10.1.6.3 step 7 rejections
     ...descriptorFlagBit(13, FLAG_CONFIGURABLE),
@@ -114,9 +114,9 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
           then: [
             { op: "local.get", index: 2 },
             { op: "local.get", index: 12 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
-            { op: "extern.convert_any" },
+            { op: "object.non_null" },
+            { op: "record.get", type: propEntryTypeIdx, field: 4 },
+            { op: "value.from_object" },
             { op: "call", funcIdx: d.sameValueIdx },
             { op: "i32.eqz" },
             {
@@ -133,9 +133,9 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
           then: [
             { op: "local.get", index: 3 },
             { op: "local.get", index: 12 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
-            { op: "extern.convert_any" },
+            { op: "object.non_null" },
+            { op: "record.get", type: propEntryTypeIdx, field: 5 },
+            { op: "value.from_object" },
             { op: "call", funcIdx: d.sameValueIdx },
             { op: "i32.eqz" },
             {
@@ -170,7 +170,7 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
     { op: "i32.or" },
     { op: "local.set", index: 8 },
     { op: "local.get", index: 12 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 13 },
     { op: "i32.const", value: -16 },
     { op: "i32.and" },
@@ -178,7 +178,7 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
     { op: "i32.or" },
     { op: "i32.const", value: FLAG_ACCESSOR },
     { op: "i32.or" },
-    { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+    { op: "record.set", type: propEntryTypeIdx, field: 2 },
     // halves: specified → overwrite; absent → preserve (a data entry's
     // slots are already null, so conversion data→accessor is covered)
     { op: "local.get", index: 14 },
@@ -187,10 +187,10 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 12 },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 2 },
-        { op: "any.convert_extern" },
-        { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
+        { op: "value.to_object" },
+        { op: "record.set", type: propEntryTypeIdx, field: 4 },
       ],
     },
     { op: "local.get", index: 15 },
@@ -199,10 +199,10 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 12 },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 3 },
-        { op: "any.convert_extern" },
-        { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
+        { op: "value.to_object" },
+        { op: "record.set", type: propEntryTypeIdx, field: 5 },
       ],
     },
     // converting data→accessor: the data value slot dies.
@@ -213,9 +213,9 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 12 },
-        { op: "ref.as_non_null" },
-        { op: "ref.null", typeIdx: NONE_HEAP },
-        { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
+        { op: "object.non_null" },
+        { op: "object.null", type: NONE_HEAP },
+        { op: "record.set", type: propEntryTypeIdx, field: 1 },
       ],
     },
     // merged in place — return O.
@@ -225,7 +225,7 @@ function buildOrdinaryAccessorExisting(d: OrdinaryAccessorDescriptorResources): 
 }
 
 /** Ordinary arm only. The caller has put the real object/bag in local 6. */
-export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDescriptorResources): Instr[] {
+export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDescriptorResources): NeutralInstr[] {
   const { objectTypeIdx, propEntryTypeIdx, objFindIdx, objInsertIdx, objGrowIdx } = d;
   const {
     enumerable: FLAG_ENUMERABLE,
@@ -242,7 +242,7 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
   return [
     // o = cast<$Object>(any)
     { op: "local.get", index: 6 },
-    { op: "ref.cast", typeIdx: objectTypeIdx },
+    { op: "object.as", type: objectTypeIdx },
     { op: "local.set", index: 5 },
     // hf = trunc_s(flagsF64)
     { op: "local.get", index: 4 },
@@ -278,7 +278,7 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
     // (#2992 S3) e = __obj_find(o, key) — existing live entry → validate + merge in place.
     ...buildDescriptorCurrentLookup(d, 5, 1, 12),
     { op: "local.tee", index: 12 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -288,8 +288,8 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
     // NEW key on a non-extensible object → TypeError (§10.1.6.3 step 2,
     // matches the data-path preflight; previously a silent no-op).
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
+    { op: "object.non_null" },
+    { op: "record.get", type: objectTypeIdx, field: 4 },
     { op: "i32.const", value: OBJ_FLAG_NONEXTENSIBLE },
     { op: "i32.and" },
     {
@@ -299,17 +299,17 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
     },
     // load = o.count + o.tombstones ; cap = o.props.len ; grow at LF 0.7
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 2 },
+    { op: "object.non_null" },
+    { op: "record.get", type: objectTypeIdx, field: 2 },
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 3 },
+    { op: "object.non_null" },
+    { op: "record.get", type: objectTypeIdx, field: 3 },
     { op: "i32.add" },
     { op: "local.set", index: 8 },
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 1 },
-    { op: "array.len" },
+    { op: "object.non_null" },
+    { op: "record.get", type: objectTypeIdx, field: 1 },
+    { op: "sequence.length" },
     { op: "local.set", index: 7 },
     // if (load + 1) * 10 >= cap * 7 → grow
     { op: "local.get", index: 8 },
@@ -324,26 +324,26 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [{ op: "local.get", index: 5 }, { op: "ref.as_non_null" }, { op: "call", funcIdx: objGrowIdx }],
+      then: [{ op: "local.get", index: 5 }, { op: "object.non_null" }, { op: "call", funcIdx: objGrowIdx }],
     },
     // seq = o.nextSeq ; o.nextSeq = seq + 1  (#1837)
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 5 },
+    { op: "object.non_null" },
+    { op: "record.get", type: objectTypeIdx, field: 5 },
     { op: "local.set", index: 11 },
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 11 },
     { op: "i32.const", value: 1 },
     { op: "i32.add" },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 5 },
+    { op: "record.set", type: objectTypeIdx, field: 5 },
     // __obj_insert(o, key, ref.null any, nflags, seq) — value slot stays null
     // for an accessor; this creates the entry (or updates flags in place) and
     // handles growth/tombstone reuse in one place.
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 1 },
-    { op: "ref.null", typeIdx: NONE_HEAP },
+    { op: "object.null", type: NONE_HEAP },
     { op: "local.get", index: 9 },
     { op: "local.get", index: 11 },
     { op: "call", funcIdx: objInsertIdx },
@@ -354,11 +354,11 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
     // a non-extensible object refusing a NEW key — in which case there are no
     // accessor slots to write, so the null-guarded if is a correct no-op.
     { op: "local.get", index: 5 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: objFindIdx },
     { op: "local.tee", index: 12 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -368,20 +368,20 @@ export function buildOrdinaryObjectAccessorDescriptorBody(d: OrdinaryAccessorDes
         // A null externref (absent get/set) converts to a null anyref, which
         // GOPD reads back as `undefined` for that half of the descriptor.
         { op: "local.get", index: 12 },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 2 },
-        { op: "any.convert_extern" },
-        { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 4 },
+        { op: "value.to_object" },
+        { op: "record.set", type: propEntryTypeIdx, field: 4 },
         { op: "local.get", index: 12 },
-        { op: "ref.as_non_null" },
+        { op: "object.non_null" },
         { op: "local.get", index: 3 },
-        { op: "any.convert_extern" },
-        { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 5 },
+        { op: "value.to_object" },
+        { op: "record.set", type: propEntryTypeIdx, field: 5 },
         // e.value = null (clear any prior data value — accessors hold no value)
         { op: "local.get", index: 12 },
-        { op: "ref.as_non_null" },
-        { op: "ref.null", typeIdx: NONE_HEAP },
-        { op: "struct.set", typeIdx: propEntryTypeIdx, fieldIdx: 1 },
+        { op: "object.non_null" },
+        { op: "object.null", type: NONE_HEAP },
+        { op: "record.set", type: propEntryTypeIdx, field: 1 },
       ],
     },
     // return obj (host import returns O)

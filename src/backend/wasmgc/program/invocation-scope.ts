@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 
 /** Recover the native owner's protected expression, including its original operands.
@@ -8,10 +9,10 @@ import { walkChildren, walkInstructionDag } from "../../../wasm/model/instructio
  * unwrapping. Keep the scope intact unless all branches are internal.
  * (#8731) A partly lifted owner saves a parameter in place of a global. */
 export function invocationExpression(
-  body: Instr[],
+  body: NeutralInstr[],
   globals: readonly number[],
   cleared: readonly number[],
-): Instr[] | undefined {
+): NeutralInstr[] | undefined {
   // Match the native owner's save/restore protocol. An unrelated local write
   // before the try can supply an operand inside it, even in a scalar-only module.
   const saved = new Map<string, number>();
@@ -20,7 +21,8 @@ export function invocationExpression(
     const read = body[cursor];
     if (read?.op !== "global.get" && read?.op !== "local.get") break;
     // A lifted argument vector is an eqref parameter: its save casts it back.
-    cursor += read.op === "local.get" && body[cursor + 1]?.op === "ref.cast_null" ? 2 : 1;
+    const cast = body[cursor + 1];
+    cursor += read.op === "local.get" && cast?.op === "object.as" && cast.nullable ? 2 : 1;
     const write = body[cursor++];
     if ((read.op === "global.get" && !globals.includes(read.index)) || write?.op !== "local.set") return;
     const field = `${read.op === "global.get" ? "global.set" : "local.set"} ${read.index}`;
@@ -29,7 +31,7 @@ export function invocationExpression(
   }
   if (saved.size !== globals.length) return;
   const boundary = body[cursor++];
-  function restores(ops: Instr[]): boolean {
+  function restores(ops: NeutralInstr[]): boolean {
     if (ops.length !== 2 * saved.size) return false;
     const remaining = new Map(saved);
     for (let i = 0; i < ops.length; i += 2) {
@@ -42,11 +44,11 @@ export function invocationExpression(
     }
     return true;
   }
-  const clears = (ops: Instr[]): boolean =>
+  const clears = (ops: NeutralInstr[]): boolean =>
     ops.length === 2 * cleared.length &&
     cleared.every((index, i) => {
       const write = ops[2 * i + 1]!;
-      return ops[2 * i]!.op === "ref.null.eq" && write.op === "global.set" && write.index === index;
+      return ops[2 * i]!.op === "object.null" && write.op === "global.set" && write.index === index;
     });
   const returned = body.at(-1);
   if (returned?.op !== "local.get" || !restores(body.slice(cursor, -1))) return;
@@ -76,8 +78,8 @@ export function invocationExpression(
   const saveLocals = new Set(saved.values());
   if (saveLocals.has(result.index)) return;
   const expression = protectedBody.slice(0, -1);
-  const visited = new Map<number, WeakSet<Instr[]>>();
-  function closed(ops: Instr[], depth: number): boolean {
+  const visited = new Map<number, WeakSet<NeutralInstr[]>>();
+  function closed(ops: NeutralInstr[], depth: number): boolean {
     let seen = visited.get(depth);
     if (!seen) visited.set(depth, (seen = new WeakSet()));
     if (seen.has(ops)) return true;
@@ -85,8 +87,8 @@ export function invocationExpression(
     return ops.every((op) => {
       if ((op.op === "local.get" || op.op === "local.set" || op.op === "local.tee") && saveLocals.has(op.index))
         return false;
-      if (op.op === "return" || op.op === "return_call" || op.op === "return_call_ref") return false;
-      if ((op.op === "br" || op.op === "br_if" || op.op === "rethrow") && op.depth >= depth) return false;
+      if (op.op === "return" || op.op === "return_call") return false;
+      if ((op.op === "br" || op.op === "br_if") && op.depth >= depth) return false;
       if (op.op === "br_table" && [op.defaultDepth, ...op.targets].some((d) => d >= depth)) return false;
       if (op.op === "try_table" && op.catches.some((c) => c.depth >= depth)) return false;
       let internal = true;
@@ -102,9 +104,13 @@ export function invocationExpression(
 /** For each read or child call compute which incoming fields can still reach it.
  * A preceding write in the same straight-line sequence kills the input. All
  * block exits and handler joins conservatively retain their entry set. */
-export function incomingContext(ops: Instr[], globals: readonly number[], visit: (i: Instr, incoming: number) => void) {
-  const cache = Array.from({ length: 8 }, () => new WeakSet<Instr[]>());
-  function scan(body: Instr[], mask: number): void {
+export function incomingContext(
+  ops: NeutralInstr[],
+  globals: readonly number[],
+  visit: (i: NeutralInstr, incoming: number) => void,
+) {
+  const cache = Array.from({ length: 8 }, () => new WeakSet<NeutralInstr[]>());
+  function scan(body: NeutralInstr[], mask: number): void {
     const seen = cache[mask]!;
     if (seen.has(body)) return;
     seen.add(body);
@@ -122,10 +128,14 @@ export function incomingContext(ops: Instr[], globals: readonly number[], visit:
 /** Check that no later operation can observe a callee's consumed argument
  * state before its owner exits. A branch may skip later reads; counting them
  * is conservative. Back-edges can reach every read in their loop. */
-export function usesAfterCall(ops: Instr[], consumes: (i: Instr) => boolean, reads: (i: Instr) => number): number {
+export function usesAfterCall(
+  ops: NeutralInstr[],
+  consumes: (i: NeutralInstr) => boolean,
+  reads: (i: NeutralInstr) => number,
+): number {
   let unsafe = 0;
-  const seen = Array.from({ length: 8 }, () => new WeakMap<Instr[], number>());
-  function scan(body: Instr[], after: number): number {
+  const seen = Array.from({ length: 8 }, () => new WeakMap<NeutralInstr[], number>());
+  function scan(body: NeutralInstr[], after: number): number {
     const memo = seen[after]!,
       cached = memo.get(body);
     if (cached !== undefined) return cached;
@@ -137,10 +147,6 @@ export function usesAfterCall(ops: Instr[], consumes: (i: Instr) => boolean, rea
         walkInstructionDag(i.body, (op) => {
           next |= reads(op);
         });
-      if (i.op === "try") {
-        for (const c of i.catches) next |= scan(c.body, after);
-        if (i.catchAll) next |= scan(i.catchAll, after);
-      }
       let children = 0;
       walkChildren(i, (child) => {
         children |= scan(child, next);
@@ -157,15 +163,15 @@ export function usesAfterCall(ops: Instr[], consumes: (i: Instr) => boolean, rea
 /** Both native readers leave argc=-1 and extras=null after returning. Only
  * accept helpers with these two unconditional literal writes and no calls or
  * early normal exits. A trap cannot resume in a Wasm exception handler. */
-export function consumesArguments(body: Instr[], globals: readonly number[]): boolean {
-  const resets = new Set<Instr>();
+export function consumesArguments(body: NeutralInstr[], globals: readonly number[]): boolean {
+  const resets = new Set<NeutralInstr>();
   for (let i = 1; i < body.length; i++) {
     const op = body[i]!,
       value = body[i - 1]!;
     if (op.op !== "global.set") continue;
     if (
       (op.index === globals[1] && value.op === "i32.const" && value.value === -1) ||
-      (op.index === globals[2] && value.op === "ref.null")
+      (op.index === globals[2] && value.op === "object.null")
     )
       resets.add(op);
   }
@@ -180,10 +186,10 @@ export function consumesArguments(body: Instr[], globals: readonly number[]): bo
     "if",
     "unreachable",
     "drop",
-    "ref.null",
-    "ref.is_null",
-    "ref.as_non_null",
-    "struct.get",
+    "object.null",
+    "object.is_null",
+    "object.non_null",
+    "record.get",
     "i32.const",
     "i32.eq",
     "i32.add",

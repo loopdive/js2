@@ -39,6 +39,7 @@ import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { buildIndexedAnchoredLiteralAltSearch } from "./regex-anchored-alt-index.js";
 import { regexFrameReuseEnabled } from "./regex-scratch-pool.js";
 import { ensureRegexLinearSafe, ensureRegexSearchLinear } from "./regex-runtime/linear-search.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** REGEX_STEP_CAP message (§22.2.6.x — cap exhaustion → catchable RangeError). */
 const REGEX_CAP_MESSAGE = "RangeError: regular expression step limit exceeded";
@@ -143,7 +144,13 @@ export function emitClassMatch(ctx: CodegenContext): number {
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeRegexHelpers.set("__regex_class_match", funcIdx);
   const { locals, body } = buildRegExpClassMatchBody({ i32ArrayTypeIdx: i32Arr });
-  pushDefinedFunc(ctx, funcIdx, { name: "__regex_class_match", typeIdx, locals, body, exported: false });
+  pushDefinedFunc(ctx, funcIdx, {
+    name: "__regex_class_match",
+    typeIdx,
+    locals,
+    body: neutralToGc(body),
+    exported: false,
+  });
   return funcIdx;
 }
 
@@ -216,9 +223,9 @@ export function ensureRegexRun(ctx: CodegenContext): number {
     typedLocalJoins: false,
     // (#2723) Host-free targets: a linear-safe program hands the search to the linear PikeVM.
     linearSafeFuncIdx: ensureRegexLinearSafe(ctx, { ensureFrameTypes, regexI32ArrayType, emitClassMatch }),
-    stepCapThrow: capThrow,
+    stepCapThrow: gcFragment(capThrow),
   });
-  pushDefinedFunc(ctx, funcIdx, { name: "__regex_run", typeIdx, locals, body, exported: false });
+  pushDefinedFunc(ctx, funcIdx, { name: "__regex_run", typeIdx, locals, body: neutralToGc(body), exported: false });
   return funcIdx;
 }
 
@@ -254,10 +261,10 @@ export function ensureRegexSearch(ctx: CodegenContext): number {
     strDataTypeIdx: strDataIdx,
     runFuncIdx: runIdx,
     linearSearchFuncIdx: ensureRegexSearchLinear(ctx, { ensureFrameTypes, regexI32ArrayType, emitClassMatch }),
-    poisonThrow,
+    poisonThrow: gcFragment(poisonThrow),
     indexedLiteralAlt: buildIndexedAnchoredLiteralAltSearch(i32Arr, strDataIdx),
   });
-  pushDefinedFunc(ctx, funcIdx, { name: "__regex_search", typeIdx, locals, body, exported: false });
+  pushDefinedFunc(ctx, funcIdx, { name: "__regex_search", typeIdx, locals, body: neutralToGc(body), exported: false });
   return funcIdx;
 }
 

@@ -107,6 +107,7 @@ import { buildOrdinaryObjectGetDefinition } from "../src/runtime/wasmgc/values/o
 import { getterRequirements, prepareGetterProgram } from "./helpers/native-getter-invocation-fixture.js";
 import { isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 import { whileSharedPrototypeChanged } from "./helpers/shared-prototype-change.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const SOURCE = `export function run(seed: number): number {
   const captured = seed;
@@ -350,7 +351,7 @@ function resolver(f: Fixture): IrLowerResolver {
 function fillSource(f: Fixture) {
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, resolver(f), "wasmgc", f.sourceOwner);
+    fillPreparedPrimaryUnit(f.tx, fn, slot, f.signatures.get(id)!, resolver(f), f.sourceOwner);
   }
   requireCompletedNativeSourceClosures(f.tx, f.sourceOwner);
 }
@@ -730,7 +731,7 @@ describe("issued internal ordinary Get ownership", () => {
       undefinedGlobalIdx: f.tx.physicalIndex(f.values.globals.undefined),
     });
     expect(f.get.get.object.locals).toStrictEqual(expected.locals);
-    expect(f.get.get.object.body).toStrictEqual(expected.body);
+    expect(f.get.get.object.body).toStrictEqual(neutralToGc(expected.body));
     const accessor = f.get.get.object.body.find(
       (row) => row.op === "if" && row.then.some((i) => i.op === "call" && i.funcIdx === dispatch.handle),
     );
