@@ -52,3 +52,31 @@ it. Each group becomes a function in the same file, directly above `reserveKerne
 - Same output for each of the 805 programs of `scripts/prepared-byte-identity.mts`; no test changes; no size allowance.
 - 8529 and 8393 merge without a conflict in this file.
 - Quality: one group per function, every parameter is read by the function that takes it, no state is written.
+
+## Result
+
+2026-12-23, code at ff2824f42d (main c76c807739 merged):
+
+| Function | Lines |
+| --- | --: |
+| `reserveKernelResources` | 296 → 91 |
+| `heldFamilies` | 32 |
+| `reserveKernelValues` | 15 |
+| `reserveKernelLayouts` | 40 |
+| `reserveKernelRegExp` | 53 |
+| `reserveKernelFamilies` | 57 |
+| `reserveKernelObjectModel` | 65 |
+
+- **Bytes:** the 805 programs have the same result as main c76c807739: 748 the same bytes, 29 the same refusal, 28 the
+  same thrown error. `tests/issue-7380-prepared-production-setting.test.ts` runs programs of the same list.
+- **Named pull requests:** 8536 (237518d480) and 8529 merge without a conflict; typecheck and `check:func-budget` pass on
+  each merge. 8393 has seven files in conflict, as with main, but not this one. With 8529 and 8393 the function has 94
+  lines.
+- **New conflicts in this file:** 8394, 8491, 8561, 8573, 8605. All but 8394 conflict with main already. A new object
+  family is a flag in `subtypes` of `heldFamilies`; a new resource goes to its group and that group's `return`.
+- **File size:** `native-realm.ts` has 1359 lines, 1478 with 8393. The limit for a file is 1500.
+- **Review** with fresh context on 7d453d4b85: no change of behaviour found. Five findings to fix (three statements of
+  this issue, two comments) and seven optional ones; fixed, except that `reserveKernelRegExp` takes the shared input
+  record for one field, and that two lookups wait for 8529, which changes the lines beside them.
+- **Tests:** seven neighbouring files. 19 tests in five of them fail, on main c76c807739 with the same names and
+  messages; the rest passes.
