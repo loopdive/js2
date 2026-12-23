@@ -1112,7 +1112,8 @@ export interface IrVecAccess {
   /**
    * (#8665) The index surely names an element here: a test around the instruction, or a proof, says so. A backend may
    * leave out its own test, and then reads or overwrites foreign memory if this is wrong. Without it an access outside
-   * the data traps.
+   * the data traps. The tests and proofs compare with `length`, so they need a vector whose data is never shorter than
+   * that: a number vector (#8369), but not an array of the ordinary pipeline, where `a.length = 100` only sets `length`.
    */
   readonly inBounds?: true;
 }

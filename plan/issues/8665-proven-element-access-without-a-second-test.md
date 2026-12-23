@@ -52,13 +52,18 @@ would rely on something it does not say, and a new or forgotten site would be un
 | `src/ir/core/nodes.ts`, `src/ir/builder.ts` | The claim, on the node and as the last argument of `emitVecGet` and `emitVecSet`. |
 | `src/ir/lower-generic.ts`, `src/ir/backend/emitter.ts` | Hand it to the backend. `forof.vec` claims it itself. |
 | `src/ir/backend/neutral-emitter.ts`, `src/wasm/model/neutral-instructions.ts` | `inBounds` on `sequence.get` and `sequence.set`. |
-| `src/backend/linear/object-lowering.ts` | Leaves out the comparison and the trap. |
+| `src/backend/linear/object-lowering.ts` | Leaves out the comparison and the trap (`#testIndex`), and with them its two locals. A write asks `written` with the address of the element, which lies in the same block as the sequence. |
 | `src/wasm/physical/neutral-to-gc.ts` | Unchanged: it drops the claim, so WasmGC modules stay byte for byte the same. |
 
 ### Every place that makes a `vec.get` or `vec.set`
 
-What matters for memory is the size of the data, not `length`: the data never shrinks, and is only replaced by a larger one. So
-a claim holds as long as the vector and the value of the index are those that were tested.
+What matters for memory is the size of the data: it never shrinks, and is only replaced by a larger one. So a claim holds as long
+as the vector and the value of the index are those that were tested.
+
+**The premise.** The tests and proofs compare with `length`, so `length` must never exceed the data. That holds for the number
+vectors of the Prepared path, the only vectors on linear memory: a store to `length` makes a realm array. It does not hold in the
+ordinary pipeline. There `const a: number[] = [1, 2, 3]; a.length = 100; f(a, 50)` reads outside of the data after a test that
+says yes, and traps on WasmGC. It must hold there before that pipeline targets linear memory.
 
 | Place | Test or proof | Claims |
 | --- | --- | --- |
@@ -72,7 +77,7 @@ a claim holds as long as the vector and the value of the index are those that we
 | `vector-method-lowering.ts` `pop` | length not 0, read at the old length - 1 | yes |
 | `vector-method-lowering.ts` `map`, `filter`, `find`, `reduce`, visits | loop below the length; results have the same length; no callback changes the array; `reduce` throws when empty | yes |
 | `array-methods/vec-search-join.ts` | loop between 0 and the length | yes |
-| `lower-generic.ts` `forof.vec` | counter compared with the length that was read together with the data | yes |
+| `lower-generic.ts` `forof.vec` | counter compared with the length that was read together with the data; no program reached it on linear, where the array of a `for-of` is a realm array or refused | yes |
 | `passes/inline-small.ts`, `unroll-and-jam.ts`, `async-linear-prepare.ts` | copy instructions whole, inside of their test; unrolled loops test the last copy | keep it |
 | runtime helpers (`vector-ranges.ts`, `vector-callables.ts`) | write `sequence.get` themselves | no |
 
@@ -122,23 +127,52 @@ after in turns, two passes of 41 and 61 rounds, load 55 to 60. Ratio is after / 
 
 - `slice` shows the noise: its two modules are equal byte for byte.
 - Memory after 100 runs is the same for each of the eleven: 16 MB, 17 MB for push-pop and reduce.
-- Acorn is byte for byte the same module on both backends: none of its accesses gets a claim.
+- Acorn got byte for byte the same module on both backends: none of its accesses has a claim.
 - All 48 WasmGC modules of `benchmarks/suites` are byte for byte those of before. 20 of the 48 linear ones changed, each smaller
   (sort-i32 1,610 to 1,460 bytes, matrix-multiply 2,250 to 2,055), the others are equal.
+- The simpler `#elementBase` after the review takes more from claimed accesses (sort-i32 1,410 bytes, matrix-multiply 1,989) and
+  makes each tested write one `local.tee` longer: at most 106 bytes in a module of 117 KB, 18 with -O3. No difference in time or
+  memory (`pair.mjs`, all 24 benchmarks in turns, 41 and 121 rounds).
 
 ### How the claims were checked
 
-`tests/helpers/element-accesses.ts` compiles a program with every test kept, so that a wrong claim traps on linear memory. It
-patches the emitter from outside, `src/` has no option for it. `tests/helpers/random-bounds-program.ts` writes the functions.
+`tests/helpers/element-accesses.ts` compiles a program so that a wrong claim traps on linear memory: each claimed index is
+compared with the length of the vector, not only with its data, whose spare room would hide an index one too far. It patches the
+builder and the emitter from outside, `src/` has no option for it. `tests/helpers/random-bounds-program.ts` writes the functions.
 
-- 1,200 random functions, 8,099 claims for each target: no wrong answer on WasmGC, on linear with every test kept, and as shipped.
-- The same with a step past 2^31, 40 functions: 8 are wrong, 3 of them trap where the tests are kept. Without the tests two more
-  functions of the module fail, whose memory was overwritten. With the source changes of PR 8486 all 40 are right.
-- 480 more functions in the copy with PR 8486, which adds a copy of the loop with checked bounds, 80 of them with that step:
-  none wrong, 4,444 claims for each target.
-- The suite keeps 24 of the functions, on each of the three. The large run stays a probe, because it takes too long for one.
+Runs of 2026-12-23. The first two are with the functions as they were before the review.
 
-### Left for #8666
+- 1,200 functions, 8,099 claims for each target: no wrong answer on WasmGC, on linear with every index tested, and as shipped.
+  480 more with the source changes of PR 8486, 80 of them with a step past 2^31: none wrong, 4,444 claims.
+- 40 functions with a step past 2^31, without PR 8486: 8 are wrong. Without the tests two more functions of the module fail,
+  whose memory was overwritten. With PR 8486 all 40 are right.
+- 200 functions since the review, 1,334 claims checked against the length: none wrong. With a loop proof that accepts
+  `i <= a.length`, 16 of them trap (15 where the index is only compared with the data, 13 answer wrong as shipped). With
+  `hasElement` weaker by one, 7 trap.
 
-The push of a counted loop stores without a claim, so linear memory still tests it. The literal has the room, so it can say
-`IN_BOUNDS`.
+The suite keeps 24 functions, on linear with checked claims, on linear as shipped and on WasmGC.
+
+### Merge with main
+
+- `tests/issue-3518-logical-vector-lowering.test.ts:257` must expect two claimed reads: PR 8486 has the loop twice.
+- `src/ir/analysis/loop-shape.ts`, `loopBodyMutatesIndexOrArray`: keep both sides, `isStoreTarget` of this branch and
+  `hasDynamicScope` of main.
+- `lower-generic.ts` is split on main: `vec.get` and `vec.set` are in `src/ir/lowering/vec-instructions.ts`.
+- `tests/issue-3760-counter-range.test.ts:202` counted 5 loops instead of 4 in the reviewer's merge, also without this change.
+
+### Review
+
+2026-12-23, a reviewer with fresh context, this branch with PR 8486 merged in: no wrong claim in about 1,100 random programs of its
+own (7,500 claims), 190 written against single claims and all 24 benchmark programs. Its findings:
+
+| Finding | Done |
+| --- | --- |
+| No test noticed a loop proof that accepts `i <= a.length` | The check against the length, three fixed programs, and loops in the random functions that visit elements. Of 200 functions 16 notice that mistake, before none. |
+| The premise about `length` was not written down | Above, and at `IrVecAccess`. |
+| A claimed read needs no local | A read needs none now, a write one. This made the code simpler: no branch was added, and the test is built only where it is used. `tests/issue-8513-call-memory.test.ts` got the claimed write of a reference, which nothing covered. |
+| `for-of` does not reach linear memory | Said in the table. |
+
+### Possible follow-up
+
+The push into the room of a vector (`emitPushInRoom`, #8666) stores without a claim, so linear memory still tests it. Its own test
+says that the data has the place, so it can say `IN_BOUNDS`.

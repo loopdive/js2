@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { elementAccesses } from "./helpers/element-accesses.js";
+import { type ClaimMode, elementAccesses } from "./helpers/element-accesses.js";
 import {
   type Backend,
   BACKENDS,
@@ -125,38 +125,51 @@ describe("#8665 the IR claims every index it has tested or proven", () => {
 });
 
 describe("#8665 the claim of the IR", () => {
-  const compiled = async (body: string, target: "standalone" | "linear", keepTests: boolean) =>
-    (await elementAccesses(() => runAll(program(body), ["run"], target), keepTests)).result.binary;
+  const compiled = async (body: string, target: "standalone" | "linear", mode: ClaimMode) =>
+    (await elementAccesses(() => runAll(program(body), ["run"], target), mode)).result.binary;
 
   it.each(["a loop over the length", "a loop that stores"])("reaches linear memory: %s", async (name) => {
     const [claimed, tested] = [
-      await compiled(PROGRAMS[name]!, "linear", false),
-      await compiled(PROGRAMS[name]!, "linear", true),
+      await compiled(PROGRAMS[name]!, "linear", "ships"),
+      await compiled(PROGRAMS[name]!, "linear", "tests"),
     ];
     expect(claimed.length).toBeLessThan(tested.length);
   });
 
   it("changes nothing on WasmGC", async () => {
     const [claimed, tested] = [
-      await compiled(PROGRAMS.sort!, "standalone", false),
-      await compiled(PROGRAMS.sort!, "standalone", true),
+      await compiled(PROGRAMS.sort!, "standalone", "ships"),
+      await compiled(PROGRAMS.sort!, "standalone", "tests"),
     ];
     expect(claimed.equals(tested)).toBe(true);
   });
 });
 
 const FUNCTIONS_PER_PROGRAM = 8;
+const FOUR = "const a = []; a.push(1); a.push(2); a.push(3); a.push(4); let s = 0; let n = 0;";
+const TO_THE_LENGTH = "for (let i = 0; i <= a.length; i++) { n = a[i] + 1; s += n === n ? n : 100; } return s;";
+const ONE_TOO_FAR: Readonly<Record<string, string>> = {
+  "a loop to the length itself": `${FOUR} ${TO_THE_LENGTH}`,
+  "a loop to the length itself, with room behind it": `${FOUR} a.pop(); ${TO_THE_LENGTH}`,
+  "the index behind the pushes": `${FOUR} n = a[4] + 1; return n === n ? n : 100;`,
+};
 
-/** With every test kept, an index that a claim is wrong about traps. */
 describe.each([
-  { target: "linear", keepTests: true },
-  { target: "linear", keepTests: false },
-  { target: "standalone", keepTests: false },
-] as const)("#8665 random functions around the ends of vectors: %o", ({ target, keepTests }) => {
-  it.each([0, 1, 2])("program %i", async (number) => {
+  { target: "linear", mode: "checked" },
+  { target: "linear", mode: "ships" },
+  { target: "standalone", mode: "ships" },
+] as const)("#8665 around the ends of vectors: %o", ({ target, mode }) => {
+  it.each(Object.entries(ONE_TOO_FAR))("%s", async (_, body) => {
+    const source = program(body);
+    const { result, accesses } = await elementAccesses(() => runAll(source, ["run"], target), mode);
+    expect(result.values).toEqual([expected(source)]);
+    expect(accesses.claimed).toBeGreaterThan(0);
+  });
+
+  it.each([0, 1, 2])("random functions, program %i", async (number) => {
     const names = Array.from({ length: FUNCTIONS_PER_PROGRAM }, (_, i) => `seed${number * FUNCTIONS_PER_PROGRAM + i}`);
     const source = names.map((name) => randomBoundsFunction(name, Number(name.slice(4)))).join("");
-    const { result, accesses } = await elementAccesses(() => runAll(source, names, target), keepTests);
+    const { result, accesses } = await elementAccesses(() => runAll(source, names, target), mode);
     expect(result.values).toEqual(names.map((name) => expected(source, name)));
     expect(accesses.claimed).toBeGreaterThan(3 * FUNCTIONS_PER_PROGRAM);
   });

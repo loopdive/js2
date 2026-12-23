@@ -75,10 +75,21 @@ export function randomBoundsFunction(name: string, seed: number): string {
       return about(subject, `V[${pick(places)}] = W[${pick(PLACES)}] + 1;`);
     return pick([true, false]) ? change(subject, places) : reading(subject);
   };
+  /** An access at the counter of a loop that leaves the length alone: there the loop can prove that it has an element. */
+  const atCounter = (vector: Vector, stores: readonly string[]): string =>
+    about(
+      vector,
+      !pops[vector] && stores.includes("i") && pick([true, false])
+        ? pick([`V[i] = ${pick(VALUES)};`, `V[i] += ${pick(VALUES)};`])
+        : pick([read("i"), "if (V[i] > 2) h += 5;"]),
+    );
   const loop = (counter: string, heads: typeof HEADS, inner: () => string): string => {
     const vector = pick(["a", "b"] as const);
     const { head, stores } = pick(heads);
-    const body = some(() => (pick([1, 2, 3, 4]) === 1 ? inner() : statement(vector, stores)));
+    const visits = pick([true, false]);
+    const body = visits
+      ? some(() => pick([() => atCounter(vector, stores), () => reading(vector)])())
+      : some(() => (pick([1, 2, 3, 4]) === 1 ? inner() : statement(vector, stores)));
     return `for (${about(vector, head)}) { ${body} }`.replace(/\bi\b/g, counter);
   };
   /** An element that a callback reads has no type, and then no array of the program is a vector: it reads only its own. */

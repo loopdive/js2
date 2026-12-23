@@ -366,22 +366,21 @@ export class ObjectLowering {
   }
 
   /**
-   * `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence unless the index is
-   * known to be `inBounds`. Null needs no test: its length is zero or lies outside of memory. The address of the sequence
-   * stays in the local `sequence`.
+   * `[address, index] -> [address, index]`: traps outside of the sequence. Null needs no test of its own: its length is
+   * zero or lies outside of memory.
    */
-  #elementBase(type: number, inBounds: boolean, sequence = this.#locals.scratch("i32")): Instr[] {
-    const { length, elementSize } = this.#module.layouts.sequence(type);
+  #testIndex(type: number): Instr[] {
+    const sequence = this.#locals.scratch("i32");
     const index = this.#locals.scratch("i32", 1);
-    const test = [tee(sequence), ...load(length), get(index), op("i32.le_u"), trapIf(), get(sequence)];
-    return [
-      set(index),
-      ...(inBounds ? [tee(sequence)] : test),
-      get(index),
-      i32(elementSize),
-      op("i32.mul"),
-      op("i32.add"),
-    ];
+    const { length } = this.#module.layouts.sequence(type);
+    const isOutside = [...load(length), get(index), op("i32.le_u")];
+    return [set(index), tee(sequence), ...isOutside, trapIf(), get(sequence), get(index)];
+  }
+
+  /** `[address, index] -> [address the element's offset counts from]`, for an index that is `inBounds` or tested here. */
+  #elementBase(type: number, inBounds: boolean): Instr[] {
+    const { elementSize } = this.#module.layouts.sequence(type);
+    return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
   }
 
   #readElement(type: number, stack: OperandStack, inBounds = false): void {
@@ -395,13 +394,15 @@ export class ObjectLowering {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
-    const sequence = this.#locals.scratch("i32");
+    const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
-    const written = this.#module.calls.written(sequence, value, element);
+    // An address inside of the sequence says as well as its own whether the call made it.
+    const written = this.#module.calls.written(address, value, element);
     stack.emit([
       set(value),
-      ...this.#elementBase(type, inBounds, sequence),
+      ...this.#elementBase(type, inBounds),
+      tee(address),
       ...written,
       get(value),
       ...store(elements),
