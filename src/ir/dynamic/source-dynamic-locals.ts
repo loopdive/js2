@@ -45,8 +45,8 @@ interface LocalFacts {
   readonly stores: readonly IdentifierWrite[];
 }
 
-/** The locals solved together, in joining order, and those of them still assumed typed. */
-interface LocalSolution {
+/** Locals solved together, in joining order, and those of them still assumed typed. */
+interface Solution {
   readonly members: LocalFacts[];
   readonly assumedTyped: Set<ts.VariableDeclaration>;
 }
@@ -67,9 +67,9 @@ export function sourceDynamicLocals(
   storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
-  // The locals being solved. (#8369) A store that reads a number vector asks for that vector's proof, which may ask for
-  // other locals: they are solved on their own, since the answer they get is final and this one's assumption is not.
-  let solving: LocalSolution | undefined;
+  // The locals being solved. A store may ask the plan of an object's member read (#8668) or a number vector's proof
+  // (#8369), which asks `storage` of other locals: that solution is one of its own.
+  let solving: Solution | undefined;
   const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
     const stores =
       ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
@@ -94,15 +94,16 @@ export function sourceDynamicLocals(
     const unbound = initializer === undefined && !isLoopHead(declaration);
     return { carrier, carries: carrier || unbound || (initializer !== undefined && initialCarries(initializer)) };
   };
-  const join = (declaration: ts.VariableDeclaration, { members, assumedTyped }: LocalSolution): void => {
+  const join = (declaration: ts.VariableDeclaration, { members, assumedTyped }: Solution): void => {
     assumedTyped.add(declaration);
     members.push(facts(declaration));
   };
   // Each pass answers every member (one joining meanwhile too), so the last answers all under the final assumption.
   const solve = (first: ts.VariableDeclaration): void => {
-    const solution: LocalSolution = { members: [], assumedTyped: new Set() };
-    const solved = new Map<ts.VariableDeclaration, LocalStorage>();
     const outer = solving;
+    const solved = new Map<ts.VariableDeclaration, LocalStorage>();
+    const solution: Solution = { members: [], assumedTyped: new Set() };
+    const { members, assumedTyped } = solution;
     solving = solution;
     join(first, solution);
     try {

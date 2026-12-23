@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { hasDynamicScope, identifierWritesOf } from "../../shared/binding-writes.js";
+import { directlyWrittenIdentifier, hasDynamicScope, identifierWritesOf } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
@@ -341,13 +341,12 @@ function counterStep(
   counter: ts.VariableDeclaration,
   visiting: Set<ts.VariableDeclaration>,
 ): StaticIntegerRange | undefined {
-  const isCounter = (node: ts.Expression): boolean =>
-    ts.isIdentifier(node) && ctx.oracle.variableDeclarationOf(node) === counter;
-  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression)) {
-    const isIncrement = expression.operator === ts.SyntaxKind.PlusPlusToken && isCounter(expression.operand);
-    return isIncrement ? { min: 1, max: 1 } : undefined;
-  }
-  if (!ts.isBinaryExpression(expression) || !isCounter(expression.left)) return undefined;
+  const isCounter = (node: ts.Expression | undefined): boolean =>
+    node !== undefined && ts.isIdentifier(node) && ctx.oracle.variableDeclarationOf(node) === counter;
+  if (!isCounter(directlyWrittenIdentifier(expression))) return undefined;
+  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression))
+    return expression.operator === ts.SyntaxKind.PlusPlusToken ? { min: 1, max: 1 } : undefined;
+  if (!ts.isBinaryExpression(expression)) return undefined;
   if (expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
     return staticIntegerRangeInner(ctx, expression.right, visiting);
   const sum = expression.right;
