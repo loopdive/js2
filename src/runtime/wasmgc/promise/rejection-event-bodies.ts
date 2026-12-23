@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Optional same-graph Deno event dispatcher: (number, any, any) -> void.
  * The adapter must retain event order and identity without reentering a
@@ -8,14 +9,14 @@ import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instruct
 export function buildPromiseRejectionEvent(
   dispatch: FuncHandle | undefined,
   event: 0 | 1 | 2 | 3,
-  promise: readonly Instr[],
-  value: readonly Instr[],
-): Instr[] {
+  promise: readonly NeutralInstr[],
+  value: readonly NeutralInstr[],
+): NeutralInstr[] {
   if (dispatch === undefined) return [];
   return [
     { op: "f64.const", value: event },
     ...promise,
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     ...value,
     { op: "call", funcIdx: dispatch },
   ];
@@ -29,26 +30,32 @@ export function buildPromiseReactionHandled(
   typeIdx: TypeHandle,
   local: number,
   carrier: "gc" | "extern" = "gc",
-): Instr[] {
-  const promise = (): Instr[] => [
+): NeutralInstr[] {
+  const promise = (): NeutralInstr[] => [
     { op: "local.get", index: local },
-    ...(carrier === "extern" ? [{ op: "any.convert_extern" } as Instr, { op: "ref.cast", typeIdx } as Instr] : []),
+    ...(carrier === "extern"
+      ? [{ op: "value.to_object" } as NeutralInstr, { op: "object.as", type: typeIdx } as NeutralInstr]
+      : []),
   ];
-  const mark = (): Instr[] => [...promise(), { op: "i32.const", value: 1 }, { op: "struct.set", typeIdx, fieldIdx: 4 }];
+  const mark = (): NeutralInstr[] => [
+    ...promise(),
+    { op: "i32.const", value: 1 },
+    { op: "record.set", type: typeIdx, field: 4 },
+  ];
   if (dispatch === undefined) return mark();
   return [
     ...promise(),
-    { op: "struct.get", typeIdx, fieldIdx: 4 },
+    { op: "record.get", type: typeIdx, field: 4 },
     { op: "i32.eqz" },
     ...promise(),
-    { op: "struct.get", typeIdx, fieldIdx: 0 },
+    { op: "record.get", type: typeIdx, field: 0 },
     { op: "i32.const", value: 2 },
     { op: "i32.eq" },
     { op: "i32.and" },
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: [...mark(), ...buildPromiseRejectionEvent(dispatch, 1, promise(), [{ op: "ref.null.extern" }])],
+      then: [...mark(), ...buildPromiseRejectionEvent(dispatch, 1, promise(), [{ op: "value.null" }])],
       else: mark(),
     },
   ];

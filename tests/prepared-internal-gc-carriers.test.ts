@@ -1,20 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { internalGcCarriers } from "../src/backend/wasmgc/program/internal-gc-carriers.js";
-import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
-import { createEmptyModule, type ValType, type WasmModule } from "../src/ir/types.js";
+import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
+import type { ValType } from "../src/ir/types.js";
 
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const ext: ValType = { kind: "externref" },
   any: ValType = { kind: "anyref" },
   i32: ValType = { kind: "i32" };
 function example() {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push({ kind: "func", params: [], results: [i32] });
-  m.globals.push({ name: "value", type: ext, mutable: true, init: [{ op: "ref.null.extern" }] });
+  m.globals.push({ name: "value", type: ext, mutable: true, init: [{ op: "value.null" }] });
   m.functions.push({
     name: "read",
     typeIdx: 0,
@@ -22,20 +23,20 @@ function example() {
     locals: [],
     body: [
       { op: "i32.const", value: -42 },
-      { op: "ref.i31" },
-      { op: "extern.convert_any" },
+      { op: "integer.box" },
+      { op: "value.from_object" },
       { op: "global.set", index: 0 },
       { op: "global.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: -20 },
-      { op: "i31.get_s" },
+      { op: "value.to_object" },
+      { op: "object.as", type: -20 },
+      { op: "integer.unbox" },
     ],
   });
   m.exports.push({ name: "read", desc: { kind: "func", index: 0 } });
   return m;
 }
-function read(m: WasmModule) {
-  const { read } = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports;
+function read(m: NeutralModule) {
+  const { read } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports;
   return (read as () => number)();
 }
 it("keeps a native reference across global storage, removing both conversions while preserving the original model", () => {
@@ -44,7 +45,7 @@ it("keeps a native reference across global storage, removing both conversions wh
   expect(read(base)).toBe(-42);
   expect(read(projected)).toBe(-42);
   expect(projected.globals[0]!.type).toEqual(any);
-  expect(emitWat(projected)).toContain("(ref.null eq)");
+  expect(emitWat(gcProgram(projected))).toContain("(ref.null eq)");
   expect(projected.functions[0]!.body).toHaveLength(base.functions[0]!.body.length - 2);
   expect(base.globals[0]!.type).toEqual(ext);
 });
@@ -63,17 +64,17 @@ it("keeps an internal thrown value on the GC heap through its matching catch", (
           catches: [{ kind: "catch", tagIdx: 0, depth: 0 }],
           body: [
             { op: "i32.const", value: 27 },
-            { op: "ref.i31" },
-            { op: "extern.convert_any" },
+            { op: "integer.box" },
+            { op: "value.from_object" },
             { op: "throw", tagIdx: 0 },
           ],
         },
         { op: "unreachable" },
       ],
     },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: -20 },
-    { op: "i31.get_s" },
+    { op: "value.to_object" },
+    { op: "object.as", type: -20 },
+    { op: "integer.unbox" },
   ];
   expect(read(m)).toBe(27);
   const projected = internalGcCarriers(m);
@@ -108,10 +109,10 @@ it("retains runtime distinctions between structurally similar heap types", () =>
   );
   m.functions[0]!.body = [
     { op: "i32.const", value: 0 },
-    { op: "array.new_default", typeIdx: 1 },
-    { op: "extern.convert_any" },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: 2 },
+    { op: "sequence.new_default", type: 1 },
+    { op: "value.from_object" },
+    { op: "value.to_object" },
+    { op: "object.is", type: 2 },
   ];
   expect(read(m)).toBe(0);
   expect(internalGcCarriers(m)).toBe(m);

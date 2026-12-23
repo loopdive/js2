@@ -153,7 +153,7 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
     [
       "as a ToPrimitive method",
       `var o = { toString: function(){ return ${UNLOWERABLE}; } }; var s = "" + o;`,
-      "<module-init>__closure_0",
+      "<module-init>__closure_1",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
     ["a legalization refusal", "function g(v){ return Function(v); } g({});", "g"],

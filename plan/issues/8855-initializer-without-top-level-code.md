@@ -63,7 +63,7 @@ module decides, and no consumer (`replace`, spread, `Reflect`) knows about the m
 ## Result
 
 - `scripts/prepared-byte-identity.mts`: 798 of 805 outcomes are main's; the other 7 were the removed refusal and now
-  compile (2026-12-23, base fb4884f5f5; the same 798 and 7 after the merge, base 4457040f2b).
+  compile (2026-12-23, base fb4884f5f5; the same 798 and 7 after each merge, bases 4457040f2b and 029d99cb34).
 - Compile time of 800 numeric functions without top-level code, 5 runs in 2 processes each: median 6.3 s on main, 7.0 s
   here (the facts are read twice; the noise is of that order). A program whose sources all run code is not touched.
 - Left: `runsTopLevelCode` of `programFacts` (#8820) decides nothing any more under the compiler's own policy,
@@ -89,5 +89,18 @@ It has two parts, against a main without #8820:
   instead of refusing the program. Here such a program has the caller and the call is compiled. Its test file passes
   on this branch (7 tests), and none of its functions has an abort body any more.
 
-What it does and this change does not: an uncalled function costs next to nothing under its rule (measured on main:
-45 bytes for `function never(a) { return a.map(Math.abs); }`), while here it brings the built-ins it could call (43 KB).
+What it does and this change does not: an uncalled function costs next to nothing under its rule, while here it brings
+the built-ins it could call. Measured on main 029d99cb34 and on this branch merged with it, 2026-12-23:
+
+| Program | main | this change |
+|---|---|---|
+| `function never(a) { return a.map(Math.abs); }` | 45 bytes, abort body | 43,632 bytes |
+| the same beside `export function run() { return 2; }` | 77 bytes, abort body | 44,078 bytes |
+| `function never(a) { return Boolean(...a); }` | refused | 77,400 bytes |
+| a `never` that reads the declaration `g` as a value, beside `run` | refused | 85,036 bytes |
+
+No condition keeps main's size here, on purpose. The facts are read for the whole program, not per function, so "only
+functions nothing reaches need the initializer" takes a reachability walk before them. And leaving out the initializer
+does not leave out the function: it is still lowered, which gives an abort body in the first two rows and refuses the
+program in the last two. The remedy is to drop unreachable declarations before the facts are read, for every
+program, with or without top-level code. That is a change of its own.

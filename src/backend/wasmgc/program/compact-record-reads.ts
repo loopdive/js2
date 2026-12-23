@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { localGet as get } from "../../../runtime/wasmgc/values/emit-idioms.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { guardLiveRecord } from "./compact-record-access.js";
 import { loadValue, nullable, readKey, RECORD_WIDTH, type RecordLayout } from "./compact-record-storage.js";
 
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 const empty = { kind: "empty" } as const;
 const width = 5;
 
 // The fused getter takes a receiver local, an immutable string global and a diagnostic index.
 // Constructor order predicts the positions. Only exact live key identities authorize direct loads.
-function readGroup(ops: Instr[], start: number, receiver: number, fused: number, layouts: readonly number[][]) {
-  const reads: { key: Extract<Instr, { op: "global.get" }>; save: Instr }[] = [];
+function readGroup(ops: NeutralInstr[], start: number, receiver: number, fused: number, layouts: readonly number[][]) {
+  const reads: { key: Extract<NeutralInstr, { op: "global.get" }>; save: NeutralInstr }[] = [];
   for (let i = start; i < ops.length && reads.length < RECORD_WIDTH; i += width) {
     const base = ops[i],
       key = ops[i + 1],
@@ -37,20 +37,20 @@ function readGroup(ops: Instr[], start: number, receiver: number, fused: number,
 }
 
 export function groupRecordReads(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   arity: number,
   d: RecordLayout,
   fused: number,
   layouts: readonly number[][],
   children: Children,
-): WasmFunction {
+): WasmFunction<NeutralInstr> {
   const owner = arity + fn.locals.length;
-  const memo = new WeakMap<Instr[], Instr[]>();
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   let used = false;
-  function rewrite(ops: Instr[]): Instr[] {
+  function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(ops);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(ops, out);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i]!;
@@ -65,8 +65,8 @@ export function groupRecordReads(
               get(owner),
               ...readKey(d, slot),
               key,
-              { op: "ref.cast", typeIdx: d.hashedString },
-              { op: "ref.eq" },
+              { op: "object.as", type: d.hashedString },
+              { op: "object.same" },
               { op: "i32.eqz" },
               { op: "br_if", depth: 0 },
             );
