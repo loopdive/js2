@@ -10,7 +10,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "../analysis/operand-admissibility.js";
-import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
+import { isGlobalFunctionValueSite, readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
   nativeObjectPrototypeMethod,
@@ -96,6 +96,7 @@ export function classifyIdentifierRead<Binding>(
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
   if (resolver?.isPristineBuiltinGlobal && readsGlobalThisObject(expr, resolver.isPristineBuiltinGlobal))
     return { kind: "global-object" };
+  if (readsGlobalFunction(expr, resolver)) return { kind: "global-object-property", typeofRead: isTypeofOperand(expr) };
   const intrinsic = realmIntrinsicRead(expr, resolver);
   if (intrinsic !== undefined) return { kind: "realm-intrinsic", id: intrinsic };
   // Selector-admitted on the dynamic host-free lanes only.
@@ -151,6 +152,15 @@ export function realmIntrinsicRead(
   return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
     ? objectPrototypeMethodId(method)
     : undefined;
+}
+
+// Keep direct calls on their dedicated lowering path, especially direct eval.
+export function readsGlobalFunction(expr: ts.Identifier, resolver: IrFromAstResolver | undefined): boolean {
+  return (
+    resolver?.createsFunctionObjects?.() === true &&
+    isGlobalFunctionValueSite(expr) &&
+    resolver.isPristineBuiltinGlobal?.(expr) === true
+  );
 }
 
 /** The build-time `typeof` answer for an absent global, from the same classification the read uses. */

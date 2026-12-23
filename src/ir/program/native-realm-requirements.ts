@@ -51,6 +51,7 @@ import {
   REALM_MATH_ALGORITHMS,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GLOBAL_FUNCTION_IDS,
   GENERATOR_METHOD_IDS,
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
@@ -950,15 +951,25 @@ function calculate(
   );
   // (#7363) A global direct eval's `var` name, (#8004) or a name nothing binds, read through the global binding object
   // by its constant key.
-  const evalPropertyKeys = access.uses.flatMap(({ feature, constantKey }) =>
+  const bindingKeys = access.uses.flatMap(({ feature, constantKey }) =>
     feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
   );
+  // The realm seeds global functions as configurable properties. A value
+  // read observes the live binding, never an eval-created property.
+  const evalPropertyKeys = bindingKeys.filter((name) => !GLOBAL_FUNCTION_IDS.has(name));
   if (evalPropertyKeys.some(realmGlobalMayHold)) fail("a global-object property read names a global the realm holds");
   // (#8042) An eval's `var` that names a Script var is that var's property, allocated with the Script's.
   const createdProperties = [
     ...new Set([...program.startup.flatMap((plan) => plan.createdProperties ?? []), ...evalPropertyKeys]),
   ].filter((key) => !scriptProperties.includes(key));
-  if (scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (bindingKeys.length || scriptProperties.length || createdProperties.length) held.add(GLOBAL_OBJECT_ID);
+  // The global function descriptors share a single realm row. Seed every
+  // referenced function when a read reaches this group through any name.
+  if (
+    held.has(GLOBAL_OBJECT_ID) &&
+    access.uses.some(({ constantKey }) => constantKey && GLOBAL_FUNCTION_IDS.has(constantKey))
+  )
+    for (const id of GLOBAL_FUNCTION_IDS.values()) held.add(id);
   const scripts = startupScripts(program.startup);
   const script = scripts.length === 1 ? scripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
