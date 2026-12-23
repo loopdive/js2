@@ -299,7 +299,7 @@ describe("pending full catalog population", () => {
       expect(p.entries.find((row) => row.request.intrinsic.id === "%Function.prototype%")!.singleton).toBe(
         f.pack.anchors.functionPrototype,
       );
-      expect(new Set(p.entries.map((row) => row.metadata.metadata.id)).size).toBe(40);
+      expect(new Set(p.entries.map((row) => row.metadata.metadataOrdinal)).size).toBe(40);
       expect(new Set(p.entries.map((row) => row.singleton)).size).toBe(40);
       // (#7615) `%Object%` is held only with Object as a value, so its Construct slot is absent here.
       expect(p.entries.filter((row) => row.construct).map((row) => row.request.intrinsic.id)).toEqual(["%Function%"]);
