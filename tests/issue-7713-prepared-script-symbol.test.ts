@@ -34,7 +34,6 @@ const GUARDED_WRITE = `var o = {}; if (typeof Symbol !== "undefined") { o[Symbol
 const NOT_IN_SCOPE = 'identifier "Symbol" is not in scope';
 
 it.each([
-  ["var Symbol;", "script var 'Symbol' binds the global's existing Symbol"],
   ["function Symbol() {}", NOT_IN_SCOPE],
   ["if (false) Symbol = 1;", 'assignment to undeclared identifier "Symbol"'],
   ["if (false) this.Symbol = 1;", NOT_IN_SCOPE],

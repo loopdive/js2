@@ -1417,14 +1417,15 @@ jobs:
 
   test262-ir-measurement-shard:
     name: test262 IR standalone measurement shard ${{ matrix.chunk }}
-    needs: [compiler-path-measurement-plan, gate]
+    # Not `gate` (#8796): it is a required check itself, so waiting for it only
+    # delays the shards.
+    needs: compiler-path-measurement-plan
     # (#7551) `!cancelled()` + explicit results: `changes` (an ancestor of the
     # plan) does not run on schedule, and GitHub propagates a skipped ancestor
     # through the plan's always() into any dependant without a status function
     # (the #3611 hazard) — the daily full run would be skipped silently.
     if: |
       !cancelled() &&
-      (github.event_name != 'merge_group' || needs.gate.result == 'success') &&
       needs.compiler-path-measurement-plan.outputs.deferred == '' &&
       needs.compiler-path-measurement-plan.result == 'success' &&
       needs.compiler-path-measurement-plan.outputs.run == 'true'

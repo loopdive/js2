@@ -8,7 +8,8 @@
  *
  * (#7354 M1, C1) A built-in prototype is one a program can change only where it can obtain it: (#7561) a wrapper's
  * (`wrappers`), (#7352, #7574) Array's or the root through its family (`realmFamilies`). A receiver the front end
- * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none.
+ * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none, but
+ * (#8523) `getPrototypeOf` hands out the root under any receiver.
  *
  * Folded Object statics bypass property lookup, so a realm containing any such call keeps its statics fixed.
  * When Object escapes and every static call reads the current method, the realm can allow ordinary writes.
@@ -311,6 +312,8 @@ const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 /** (#8651) That read for every own key, on `Object` alone. */
 const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
 const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
+/** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
+const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
 /** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
@@ -558,6 +561,7 @@ export function programObjects(
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
+      if (node.text === "getPrototypeOf") realmFamilies.add("object"); // (#8523) its answer may be the root
     }
     ts.forEachChild(node, visit);
   };
@@ -629,7 +633,11 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
+    ...(readsDescriptors ||
+    [...heldStatics].some(isDescriptorRead) ||
+    LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
+      ? { readsDescriptors: true as const }
+      : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),

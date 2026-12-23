@@ -59,6 +59,7 @@ import {
   realmMethodId,
   REALM_OBJECT_ROWS,
   wrapperMethodId,
+  type NativeObjectPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
@@ -104,7 +105,7 @@ import {
   namesUnheldSymbol,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayLikeElements } from "./dynamic-array-like.js";
@@ -126,6 +127,7 @@ import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
 import {
   ERROR_STACK,
@@ -136,8 +138,8 @@ import {
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
  * member a call `x.name(…)` reads it under (`hasOwnProperty`, `toString`, …); `Function.prototype` is no member's
- * method and has none. `thisless`: it reads no `this`, so a detached call may be it at the call's own site, whose
- * constant arguments (the key a query of the root pins, `unlessUnheldOwnKey`) the caller's vector does not carry.
+ * method and has none. `thisless`: it reads no `this`, so in a program without a built-in caller a detached call may
+ * be it at the call's own site.
  */
 export interface BuiltinRung {
   readonly name?: string;
@@ -213,6 +215,13 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
 
+const OBJECT_PROTOTYPE_ALGORITHMS: Readonly<Record<NativeObjectPrototypeMethod, Algorithm>> = {
+  hasOwnProperty: (b, call, r) => ownProperty(b, call, "hasOwnProperty", r),
+  isPrototypeOf: prototypeOf,
+  propertyIsEnumerable: (b, call, r) => ownProperty(b, call, "propertyIsEnumerable", r),
+  ...OBJECT_ACCESSOR_ALGORITHMS,
+};
+
 /** `slice` of either buffer that owns its bytes. */
 const bufferSliceRung = (name: ByteBuffer): BuiltinRung =>
   identityRung(realmMethodId(`${name}.prototype`, "slice"), (b, call, r) => bufferSlice(b, call, name, r), {
@@ -269,13 +278,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   return [
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
-      .map((name) =>
-        identityRung(
-          objectPrototypeMethodId(name),
-          (b, call, r) => (name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name, r)),
-          { name },
-        ),
-      ),
+      .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
     ...(holdsFamily(program, "wrapper")
       ? BUILTIN_RUNG_NAMES.numberPredicates.map((name) =>
           identityRung(realmMethodId("Number", name), (b, call, r) => numberPredicate(b, call, name, r), {
@@ -500,9 +503,8 @@ export function dynamicPrototypeMethodCall(
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  // Generic calls can use the installed builtin caller. Keep local proofs for named property keys.
-  if (name === undefined && b.program.sharedBuiltinCaller && !hasConstantObjectStaticKey(definitions, args))
-    return undefined;
+  // The dispatcher reaches the installed built-in caller, which answers what no name selects.
+  if (name === undefined && b.program.sharedBuiltinCaller) return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>

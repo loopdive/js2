@@ -172,14 +172,22 @@ export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
 /** (#7580) The native `Object` statics whose algorithms a call through a value can execute. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
+const OBJECT_QUERY_METHODS = ["hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable"] as const;
+/** (#8725) §B.2.2.2-5, which define an accessor property and find one on the [[Prototype]] chain. */
+export const OBJECT_ACCESSOR_METHODS = Object.freeze([
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+] as const);
+export type ObjectAccessorMethod = (typeof OBJECT_ACCESSOR_METHODS)[number];
 /**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
  * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
  */
 export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
-  "hasOwnProperty",
-  "isPrototypeOf",
-  "propertyIsEnumerable",
+  ...OBJECT_QUERY_METHODS,
+  ...OBJECT_ACCESSOR_METHODS,
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
 export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
@@ -195,7 +203,7 @@ export function isNativeNumberDecimalFormatMethod(name: string | undefined): nam
 }
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
- * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
+ * program names one, the realm holds the prototype's together, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
  * `native-realm-requirements.ts`). Object.prototype's P1
  * methods and Function.prototype's `call`, (#7560) `apply` and `bind`.
  */
@@ -204,10 +212,13 @@ export const NATIVE_PROTOTYPE_METHODS = Object.freeze({
   "Function.prototype": Object.freeze(["call", "apply", "bind"] as const),
 });
 /**
- * (#7560) The prototypes of {@link NATIVE_PROTOTYPE_METHODS} whose methods a realm holds one by one, each where a key
- * names it: a program that only calls holds `call` alone.
+ * (#7560) The methods of {@link NATIVE_PROTOTYPE_METHODS} a realm holds one by one, each where a key names it: a
+ * program that only calls holds `call` alone, (#8725) and one that asks `hasOwnProperty` holds no accessor method.
  */
-export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set(["Function.prototype"]);
+export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set([
+  ...NATIVE_PROTOTYPE_METHODS["Function.prototype"],
+  ...OBJECT_ACCESSOR_METHODS,
+]);
 /**
  * (#7574) The Object.prototype methods a realm holds with `Object` (§20.1.3.5-7), each as its own row; the Prepared
  * path answers a call of one by identity (`dynamic-builtin-methods.ts`).
@@ -231,9 +242,9 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (OrdinaryDelete, §10.1.10.1).
+ * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
  */
-export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2 } as const;
+export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 /**
  * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
  * catalog data (keys, catalog ids) or as the instructions pushing each.
@@ -248,36 +259,7 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
     readonly blocking: number;
   }[];
 }
-/**
- * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
- * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
- */
-export const REALM_BRAND = {
-  error: 0x800,
-  array: 0x1000,
-  arrayBuffer: 0x2000,
-  regexp: 0x4000,
-  date: 0x8000,
-  dataView: 0x10000,
-  typedArray: 0x20000,
-  arguments: 0x40000,
-  /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
-  generator: 0x80000,
-  /**
-   * (#8038) A generator function, on its bag (`source-function-object-bodies.ts`): (#8130) its [[Prototype]] is
-   * %GeneratorFunction.prototype%.
-   */
-  generatorFunction: 0x100000,
-  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
-  arrayIterator: 0x1000000,
-  /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
-  mapIterator: 0x2000000,
-  setIterator: 0x4000000,
-  /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
-  stringIterator: 0x8000000,
-  /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
-  sharedArrayBuffer: 0x10000000,
-} as const;
+export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -390,6 +372,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLocaleLowerCase",
   "toLocaleUpperCase",
   "trim",
+  "trimStart",
+  "trimEnd",
   "indexOf",
   "lastIndexOf",
   STRING_MATCH_METHOD,
@@ -955,7 +939,7 @@ const arrayMethods: readonly Method[] = (
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
 const originalValueIntrinsics: readonly string[] = [
-  ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
+  ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
   realmMethodId("Error.prototype", errorToString[0]),
   ...NATIVE_WRAPPER_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1886,6 +1870,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
       : [],
   ),
   "%Object%",
+  ...OBJECT_ACCESSOR_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
   // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.

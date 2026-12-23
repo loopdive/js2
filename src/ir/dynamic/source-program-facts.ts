@@ -17,6 +17,7 @@ import {
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
+import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
@@ -79,16 +80,20 @@ interface ProgramAbsences {
   readonly isolatedSymbolBinding: (node: ts.Identifier) => boolean;
 }
 
-/** The absences the script variables are planned from, before the rest of the facts. */
+/**
+ * The absences the script variables are planned from, before the rest of the facts. (#7672) A `var` in `repeatedGlobals`
+ * leaves its global unchanged.
+ */
 export function programAbsences(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
+  repeatedGlobals: RepeatedGlobals,
 ): ProgramAbsences {
   const globals: RealmGlobals = {
-    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
   };
   let isolated: boolean | undefined;
   return {
