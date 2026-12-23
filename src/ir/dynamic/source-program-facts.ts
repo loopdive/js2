@@ -9,6 +9,7 @@ import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-real
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { isNonReferenceName } from "../../shared/binding-writes.js";
+import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
@@ -17,7 +18,6 @@ import {
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
-import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
@@ -29,6 +29,7 @@ import {
 import type { CodeStrictness } from "../from-ast.js";
 import type { SourceGoalPlan, TopLevelThisPlan } from "../functions/this-binding.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { usesLiteralHome } from "../objects/literal-super.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
 import {
@@ -122,7 +123,7 @@ export const boundCodeStrictness =
       functionCodeStrict !== undefined &&
       isReceiverBindingFunction(code) &&
       !receiverFree?.has(code) &&
-      readsAmbientThisGlobal(code)
+      (readsAmbientThisGlobal(code) || usesLiteralHome(code))
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
@@ -137,6 +138,8 @@ export interface ProgramFactsInput {
   readonly functionObjects: boolean;
   /** The program reads one of its functions as a value. */
   readonly holdsFunctionValues: boolean;
+  /** (#8820) Some source runs top-level code: only its initializer can install the realm's built-in caller. */
+  readonly runsTopLevelCode: boolean;
   readonly topLevelThis: TopLevelThisPlan;
   readonly resolvesScriptVar: ((node: ts.Identifier) => boolean) | undefined;
   readonly lane: ProgramLane;
@@ -149,6 +152,7 @@ export function programFacts({
   absent,
   functionObjects,
   holdsFunctionValues,
+  runsTopLevelCode,
   topLevelThis,
   resolvesScriptVar,
   lane,
@@ -162,7 +166,7 @@ export function programFacts({
     resolvesScriptVar,
     lane,
   );
-  const builtinCaller = functionObjects && callsBuiltinsThroughValues(spelled);
+  const builtinCaller = functionObjects && runsTopLevelCode && callsBuiltinsThroughValues(spelled);
   const functions = spelled.functions || builtinCaller;
   const {
     coercesReceiver,

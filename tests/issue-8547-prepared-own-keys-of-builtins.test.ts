@@ -47,9 +47,11 @@ it("the complete rows list the own keys of the engine, and beyond them only newe
   const differences = [...COMPLETE_ROW_IDS].flatMap((id) => {
     const row = completeRow(id);
     if (!row) return [`${id}: no row`];
-    const listed = new Set(row.properties.map(({ key }) => key.value));
+    const keys = row.properties.map(({ key }) => key.value);
+    const listed = new Set(keys);
     const own = Reflect.ownKeys(intrinsicOf(id)!).map((key) => (typeof key === "symbol" ? key.description! : key));
     return [
+      ...keys.filter((key, index) => keys.indexOf(key) !== index).map((key) => `${id} lists ${key} twice`),
       ...own.filter((key) => !listed.has(key)).map((key) => `${id} lacks ${key}`),
       ...[...listed].filter((key) => !own.includes(key) && !NEWER.includes(key)).map((key) => `${id} adds ${key}`),
     ];
