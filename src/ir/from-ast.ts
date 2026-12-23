@@ -462,7 +462,7 @@ import {
 } from "./bindings/binding-pattern-plan.js";
 import { lowerPatternPlan, readsNoSource, type PatternLoweringHost } from "./bindings/binding-pattern-lowering.js";
 import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "./bindings/literal-pattern-plan.js";
-import { listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
+import { isGlobalConstantVar, listBindsModuleInitGlobals } from "./modules/module-init-vars.js";
 import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
 import {
   isInLoopOfOwnFunction,
@@ -4407,7 +4407,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   if (
     hoisting.matchingVarBinding(d, cx.scope) ||
     // (#8232, #8300) A Script `var` of a function's name has no storage of its own: it stores into the function's.
-    (functionObjects.onPreparedDynamicLane(cx.resolver) && sharesFunctionBinding(d))
+    (functionObjects.onPreparedDynamicLane(cx.resolver) && (sharesFunctionBinding(d) || isGlobalConstantVar(d)))
   ) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
