@@ -55,7 +55,7 @@ import type { IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
-import { locatedFailure } from "../program/owner.js";
+import { diagnosedFailure } from "../program/owner.js";
 import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
@@ -1609,12 +1609,6 @@ export function prepareIrProgramSources(
     if (sourceMap !== undefined) assertPreparedSourceMap(prepared);
     return prepared;
   } catch (error) {
-    const failure = classifyIrFailure(error, "build");
-    if (!diagnostic.active)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `source preparation failed without an original owner: ${failure.detail}`,
-      );
-    return locatedFailure({ inventory, derivedUnits }, diagnostic.active, failure);
+    return diagnosedFailure({ inventory, derivedUnits }, diagnostic, classifyIrFailure(error, "build"));
   }
 }

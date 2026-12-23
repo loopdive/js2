@@ -255,7 +255,7 @@ export function localExportTargets(
 }
 
 /**
- * The specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. (#8162)
+ * The value specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. (#8162)
  * One that names an import is an indirect export (§16.2.1.6.1 step 10.a.ii.4), as `export … from` is: its binding is
  * another module's, which `indirect` imports it from.
  */
@@ -269,13 +269,15 @@ export function localExportSpecifiers(statement: ts.Statement):
   if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
   if (!ts.isNamedExports(statement.exportClause)) return [];
   const { statements } = statement.getSourceFile();
-  return statement.exportClause.elements.map((element) => {
-    const localName = (element.propertyName ?? element.name).text;
-    const indirect = statements.find(
-      (other): other is ts.ImportDeclaration => ts.isImportDeclaration(other) && importsName(other, localName),
-    );
-    return { element, localName, indirect };
-  });
+  return statement.exportClause.elements
+    .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
+    .map((element) => {
+      const localName = (element.propertyName ?? element.name).text;
+      const indirect = statements.find(
+        (other): other is ts.ImportDeclaration => ts.isImportDeclaration(other) && importsName(other, localName),
+      );
+      return { element, localName, indirect };
+    });
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */

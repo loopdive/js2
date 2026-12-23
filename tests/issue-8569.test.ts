@@ -3,7 +3,7 @@
 // #8569 — the top-level bindings of a module that imports other modules on the Prepared whole-program path: they have
 // the homes a leaf module's have, unless a module on an import cycle may read them before the module's prologue ran.
 import { describe, expect, it } from "vitest";
-import { modulesAgreeWithNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import { modulesAgreeWithNode, modulesRefusal, typedModulesAnswer } from "./helpers/prepared-module-agreement.js";
 
 const LEAF = `export function read(o) { return o.x; } export var count = 0; export function bump() { count += 1; }`;
 
@@ -121,6 +121,29 @@ describe("#8569 top-level bindings of an importing module", { timeout: 240_000 }
       ([name]) => name === "entry.mjs" || head.includes(name) || (name !== "missing.mjs" && name !== "ambiguous.mjs"),
     );
     expect(await modulesRefusal(Object.fromEntries(reached) as typeof files)).toContain(refusal);
+  });
+
+  it("names the file of a re-export that does not link, although its module runs no code", async () => {
+    expect(
+      await modulesRefusal({
+        "c.mjs": `export var x = 1;`,
+        "b.mjs": `export { nope } from "./c.mjs";`,
+        "entry.mjs": `import "./b.mjs"; var out = "ran";`,
+      }),
+    ).toContain("b.mjs: export of nope resolves to no binding (missing)");
+  });
+
+  const TYPES = `export interface T { a: number } export const v = 1;`;
+  it.each([
+    [`import { T, v } from "./barrel.ts";`, `export type { T } from "./types.ts"; export { v } from "./types.ts";`],
+    [`import { T, v } from "./barrel.ts";`, `export { type T, v } from "./types.ts";`],
+    [`import { T, v } from "./barrel.ts";`, `interface T { a: number } const v = 1; export { type T, v };`],
+    [`import { T, v } from "./barrel.ts";`, `export type * from "./types.ts"; export { v } from "./types.ts";`],
+    [`import T, { v } from "./barrel.ts";`, `export default interface T { a: number } export const v = 1;`],
+    [`import { T, v } from "./barrel.ts";`, `export interface T { a: number } export const T = 1; export const v = T;`],
+  ])("links an ordinary import of a type: %s of %s", async (head, barrel) => {
+    const entry = `${head} var out = String(v);`;
+    await typedModulesAnswer({ "types.ts": TYPES, "barrel.ts": barrel, "entry.ts": entry }, "1");
   });
 
   it("refuses the bindings of a module on a cycle, and of a module reached from one", async () => {

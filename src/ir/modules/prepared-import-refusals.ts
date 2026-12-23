@@ -28,7 +28,7 @@ import { bindingWrites } from "../../shared/binding-write-index.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 import { isResolvedBinding, type ExportResolution, type ModuleExports } from "./module-export-resolution.js";
 import { IrUnsupportedError } from "../outcomes.js";
-import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
+import { nodeLocation, type IrPlanningDiagnosticOwner, type IrPlanningIdentityContext } from "../planning-identity.js";
 
 /** The slice of the Prepared lowering plan (`SourceUnitLowering`) the refusals read. */
 interface ImportRefusalInput {
@@ -52,15 +52,14 @@ interface RefusalContext extends ImportRefusalInput {
 
 /**
  * The refusal is owned by the terminal unit whose code holds `node`, else by its module's init, else (an import
- * declaration of a module with no top-level code) by a unit of its module, else of the program.
+ * declaration of a module with no top-level code) by a unit of its module, else by none.
  */
 function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail: string): never {
   const source = node.getSourceFile();
-  const sourceId = identity.sourceIdBySourceFile.get(source);
-  const units = identity.inventory.terminalUnits;
+  const sourceId = identity.sourceIdBySourceFile.get(source)!;
   let owner =
     identity.moduleInitUnitIdBySourceFile.get(source) ??
-    (units.find((unit) => unit.sourceId === sourceId) ?? units[0])?.id;
+    identity.inventory.terminalUnits.find((unit) => unit.sourceId === sourceId)?.id;
   for (let scope: ts.Node | undefined = node; scope; scope = scope.parent) {
     const unitId = identity.unitIdByDeclaration.get(scope);
     if (unitId && identity.terminalByUnitId.has(unitId)) {
@@ -69,6 +68,7 @@ function refuse({ identity, diagnostic }: RefusalContext, node: ts.Node, detail:
     }
   }
   diagnostic.active = owner;
+  if (!owner) diagnostic.unowned = nodeLocation(sourceId, node);
   throw new IrUnsupportedError("type-resolution-unsupported", "build", detail);
 }
 

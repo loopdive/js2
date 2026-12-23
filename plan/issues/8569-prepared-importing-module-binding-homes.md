@@ -42,13 +42,15 @@ Census of the 151 failing positive files under `language/module-code`, `language
   answer. `irOwnedScriptVarHome` (values) and `declarationsReadAsValues` (function objects) ask it instead of each
   testing `isLeafModule`. The driver's resolved dependencies go into `createModuleExports`, no longer into both rules.
 - **One graph.** `isLeafModule` goes: `ModuleExports` builds the import graph once and answers "imports no other module",
-  "imports itself" and "may run before its imports" from it.
+  "imports itself" and "may run before its imports" from it. The last searches the graph once from each module, which
+  is quadratic in the worst case.
 - **Reads of its own exports.** A module that imports itself may read a binding before its statement ran. The
   `*default*` home gets a TDZ slot, as a `let` has, and an exported `var` of such a module is never in the typed home,
   whose value before the initializer is 0.
 - **Writes and links.** A write to an imported binding is refused in one place, `prepared-import-refusals.ts`, for every form
   of write; `++` and `+=` overwrote the exporter's variable. An import or re-export of a missing or an ambiguous name
-  is refused there too, whether it is read or not.
+  is refused there too, whether it is read or not. A name that is a type links: TypeScript lets an ordinary import
+  name one, so the resolution answers "unmodelled" and not "missing".
 - **Entry exports.** An exported binding of an importing entry gets the same home (a sole source's already did). The
   export join (`ir-program-presentation.ts`) accepts the dynamic carrier for a binding the checker types a number, which
   is what a binding read before its initializer needs.
