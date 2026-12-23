@@ -473,6 +473,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.set-date-time",
   "js.object.date-utc",
   "js.object.date-component",
+  "js.object.date-iso-string",
   "js.object.to-index",
   "js.object.create-array-buffer",
   "js.object.create-data-view",
@@ -616,6 +617,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -683,6 +685,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.set-date-time",
   "native.js.object.date-utc",
   "native.js.object.date-component",
+  "native.js.object.date-iso-string",
   "native.js.object.to-index",
   "native.js.object.create-array-buffer",
   "native.js.object.create-data-view",
@@ -826,6 +829,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

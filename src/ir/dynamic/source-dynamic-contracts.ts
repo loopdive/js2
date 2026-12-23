@@ -522,6 +522,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
 export interface RefusalOwners {
   /** The declaration a lowered function was lowered from. */
   readonly declarationOf: (unit: IrUnitId) => ts.Node | undefined;
+  /** (#8402) The source function a lowered function's body is written in: also a lifted one's (`sourceFunctionOf`). */
+  readonly sourceOf: (unit: IrUnitId) => ts.Node | undefined;
   /** The function's body is the abort: its statements were never lowered, so no rule reads them. */
   readonly aborted: (fn: ts.FunctionLikeDeclaration) => boolean;
   /**
@@ -1256,7 +1258,7 @@ function ownedGap<T>(fn: IrFunction, owners: RefusalOwners, step: () => T): T {
     if (!(error instanceof DynamicValueGap)) throw error;
     throw ownRefusal(
       new IrUnsupportedError("type-resolution-unsupported", "build", error.message),
-      owners.declarationOf(fn.unitId),
+      owners.sourceOf(fn.unitId),
     );
   }
 }
@@ -1279,6 +1281,6 @@ function refuseUnframedGenerator(fn: IrFunction, owners: RefusalOwners): void {
   if (unframed)
     throw ownRefusal(
       new IrUnsupportedError("body-shape-rejected", "build", `${fn.name}: ${unframed}`),
-      owners.declarationOf(fn.unitId),
+      owners.sourceOf(fn.unitId),
     );
 }
