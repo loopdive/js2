@@ -2,13 +2,13 @@
 /** (#8794) The preparation cleans and verifies a function once, and again only where a later pass changed it. */
 import { afterEach, expect, it, vi } from "vitest";
 import { AllocSiteRegistry } from "../src/ir/alloc-registry.js";
-import type { IrFunction } from "../src/ir/nodes.js";
+import { asBlockId, asValueId, type IrFunction } from "../src/ir/nodes.js";
+import * as allocations from "../src/ir/verify-alloc.js";
 import * as dead from "../src/ir/passes/dead-code.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
 import * as inline from "../src/ir/passes/inline-small.js";
 import { optimizePreparedIrProgramIr } from "../src/ir/prepared-program/program-middleend-ir.js";
 import * as verifier from "../src/ir/verify.js";
-import { asValueId } from "../src/ir/nodes.js";
 import { duplicateFunction, identityFunction, producerInput } from "./helpers/typed-middleend-fixtures.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -70,4 +70,39 @@ it("refuses a function a pass broke between two rounds", () => {
     blocks: [{ ...fn.blocks[0]!, terminator: { kind: "return", values: [asValueId(7)] } }],
   });
   expect(() => optimize(([first, second]) => [first!, broken(second!)])).toThrow(changed.unitId);
+});
+
+/** `identityFunction` over a chain of `length` blocks: simplifyCFG merges one pair of them per hygiene round. */
+const chain = (length: number): IrFunction => {
+  const fn = identityFunction();
+  return {
+    ...fn,
+    blocks: Array.from({ length }, (_, id) => ({
+      ...fn.blocks[0]!,
+      id: asBlockId(id),
+      terminator:
+        id === length - 1 ? fn.blocks[0]!.terminator : { kind: "br", branch: { target: asBlockId(id + 1), args: [] } },
+    })),
+  };
+};
+
+it("goes on with a function that hygiene had not finished in its last round", () => {
+  const { ir } = optimizePreparedIrProgramIr(
+    producerInput([chain(16)]),
+    new AllocSiteRegistry(),
+    controls,
+    createGvnCounters(),
+  );
+  expect(ir.functions[0]!.blocks).toHaveLength(1);
+});
+
+it("checks the allocation provenance of a settled function in every round", () => {
+  const checked = vi.spyOn(allocations, "assertFinalAllocProvenance");
+  optimizePreparedIrProgramIr(
+    producerInput([kept]),
+    new AllocSiteRegistry(),
+    { ...controls, verifyIntermediateAllocations: true },
+    createGvnCounters(),
+  );
+  expect(checked).toHaveBeenCalledTimes(3);
 });
