@@ -72,6 +72,13 @@ const FLOWS: [use: string, expected: string][] = [
     "one",
   ],
   [`console.log((() => y)()); y = 3; console.log(((() => y + 1))());`, "one\n4"],
+  [`const a = [1, 2]; let v = "none"; v = a[5]; console.log(v === undefined, typeof v, v ?? "d");`, "true undefined d"],
+  [`let n; n = 0; [1].forEach(() => { n = "str"; }); let v = true; v = n; console.log(v);`, "str"],
+  [
+    `const it = (function* () { let v = 1; v = "s"; const h = () => [v][0]; yield h(); yield h() + 1; })();
+     console.log(it.next().value, it.next().value);`,
+    "s s1",
+  ],
   [`switch (y) { case "one": y = 5; break; default: y = 6; } console.log(y + 1);`, "6"],
   [`const y$string = "own"; console.log(y, y$string);`, "one own"],
   [`{ let y = 2; y = "in"; console.log(y); } console.log(y);`, "in\none"],
@@ -127,6 +134,16 @@ const STILL_REJECTED: [what: string, source: string, options: { fileName: string
   [
     "a read by an async function that goes on after a store",
     `let x = 1; x = "s"; (async () => { await null; console.log(x); })(); x = 2;`,
+    JS,
+  ],
+  [
+    "a read by a function in the value of the last store",
+    `let x = 1, g; x = "s"; x = (function f() { g = f; console.log([x][0]); return 5; })(); g();`,
+    JS,
+  ],
+  [
+    "a read by a called arrow function inside a pattern",
+    `let x = 1, y; [x, y = (() => x)()] = ["s"]; console.log([y][0]);`,
     JS,
   ],
   [

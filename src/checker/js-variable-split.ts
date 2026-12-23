@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8525) The edits to a parsed file that `js-retyped-variables.ts` decides on: declare the types a variable holds, and
- * split it into one variable per type. All change a file that no program has checked, or that the next one checks anew.
+ * (#8525) The edits to a parsed file that `js-retyped-variables.ts` decides on. Two are for the analysis: declare the
+ * types a variable holds, and complete each `switch`. One is the result: split a variable into one per type. Each
+ * changes a file that no program has checked, or that the next one checks anew.
  */
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
@@ -31,9 +32,14 @@ function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T 
   return node;
 }
 
-/** The declaration of `name` with `type`: in a JSDoc comment in a JavaScript file, else in an annotation. */
-function parsedDeclaration(name: string, type: string, isJs: boolean): ts.VariableDeclaration {
-  const text = isJs ? `var /** @type {${type}} */ ${name};` : `var ${name}: ${type};`;
+/** A declaration of `name`, with `type`: in a JSDoc comment in a JavaScript file, else in an annotation. */
+function declarationOf(name: string, type: string | undefined, isJs: boolean): string {
+  if (type === undefined) return `var ${name};`;
+  return isJs ? `var /** @type {${type}} */ ${name};` : `var ${name}: ${type};`;
+}
+
+/** The variable that the statement `text` declares. */
+function parsedDeclaration(text: string, isJs: boolean): ts.VariableDeclaration {
   return (parsedStatement(text, isJs) as ts.VariableStatement).declarationList.declarations[0]!;
 }
 
@@ -45,7 +51,8 @@ function parsedStatement(text: string, isJs: boolean): ts.Statement {
 /** Declare that `variable` holds `primitives`, in place of an earlier declaration; `WITHDRAWN` leaves it without one. */
 export function declarePrimitives(variable: ts.VariableDeclaration, primitives: ReadonlySet<Primitive>): void {
   const isJs = isParsedAsJs(variable);
-  const source = primitives === WITHDRAWN ? undefined : parsedDeclaration("x", [...primitives].join(" | "), isJs);
+  const text = declarationOf("x", [...primitives].join(" | "), isJs);
+  const source = primitives === WITHDRAWN ? undefined : parsedDeclaration(text, isJs);
   const target = variable as { type?: ts.TypeNode; jsDoc?: ts.JSDoc[] };
   if (!isJs) {
     target.type = source && adoptNode(source.type!, variable.name, variable);
@@ -71,10 +78,10 @@ export function withDefaultClauses(file: ts.SourceFile): ts.SourceFile {
   return file;
 }
 
-/** How to split the variables: the new name at the end of a name, and the variables to declare after one. */
+/** How to split the variables: the new name at the end of a name, and the variables to declare after one, with types. */
 export interface Split {
   readonly names: ReadonlyMap<number, string>;
-  readonly variables: ReadonlyMap<number, ReadonlyMap<string, Primitive>>;
+  readonly variables: ReadonlyMap<number, ReadonlyMap<string, Primitive | undefined>>;
 }
 
 /** Split the variables of the unchecked `file`. Its text stays, for the source of a function and for positions. */
@@ -88,9 +95,9 @@ export function splitVariables(file: ts.SourceFile, split: Split): void {
     } else if (ts.isVariableDeclarationList(node)) {
       const parts = node.declarations.flatMap((declaration) => {
         const variables = [...(split.variables.get(declaration.name.end) ?? [])];
-        // A variable of the type `undefined` has a slot that reads back 0.
-        const typeOf = (type: Primitive) => (type === "undefined" ? "any" : type);
-        const added = variables.map(([name, type]) => parsedDeclaration(name, typeOf(type), isJs));
+        const added = variables.map(([name, type]) =>
+          parsedDeclaration(declarationOf(name, type === "undefined" ? "any" : (type ?? "any"), isJs), isJs),
+        );
         return [declaration, ...added.map((part) => adoptNode(part, declaration.name, node))];
       });
       replaceNodes(node, "declarations", parts);

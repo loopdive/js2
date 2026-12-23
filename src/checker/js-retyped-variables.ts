@@ -5,8 +5,7 @@
  * The checker takes such a variable's type from its initializer and reports every other store as an error, which
  * rejects the program. The program states no such type. So for a rejected file the types each variable holds are
  * declared as a union, and the checker is asked which one the variable has at each read and store. A variable whose
- * type is certain everywhere is split into one per type (`x`, `x$string`): a read finds the last store, because that
- * store had the read's type. Codegen so meets ordinary variables of one type only. This module also decides where the
+ * type is certain everywhere is split into one per type (`x`, `x$string`), and a read goes to the one of its type. Codegen so meets ordinary variables of one type only. This module also decides where the
  * checker's answer is not certain, because it does not see a store or takes a path for impossible that is not.
  */
 import { ts, forEachChild } from "../ts-api.js";
@@ -98,7 +97,7 @@ function runnerOf(node: ts.Node): ts.Node | undefined {
 function runsUntracked(node: ts.Node): boolean {
   for (let child = node; child.parent; child = child.parent) {
     const parent = child.parent;
-    if (ts.isFunctionLike(parent)) return false;
+    if (ts.isFunctionLike(parent) && !runsInPlace(parent)) return false;
     if (ts.isTryStatement(parent) && parent.finallyBlock === child) return true;
     if (ts.isBindingElement(parent) && parent.initializer === child) return true;
     const isTarget = ts.isBinaryExpression(parent)
@@ -207,7 +206,7 @@ function typeAt(oracle: TypeOracle, node: ts.Identifier, writes: readonly Identi
   return types.every((type) => type?.length && type.every((part) => part === first)) ? first : undefined;
 }
 
-/** The end of what may run `store`, a store into `variable`, after code that follows it: a loop around it repeats it. */
+/** Where the last run of `store`, a node that stores into `variable`, has ended: a loop around it repeats it. */
 function endOfStore(store: ts.Node, variable: ts.VariableDeclaration): number {
   const { parent: list } = variable;
   const isFresh = (loop: ts.Node): boolean =>
@@ -238,17 +237,64 @@ function startOfReader(node: ts.Node, variable: ts.VariableDeclaration): number 
   return reader?.getStart();
 }
 
+/** The type `expr` has whatever its operands hold; `undefined` if the checker's word is all there is, as for `a[5]`. */
+function provenPrimitive(expr: ts.Expression): Primitive | undefined {
+  const value = skipOuterExpressions(expr);
+  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isTypeOfExpression(value)) return "string";
+  if (ts.isNumericLiteral(value)) return "number";
+  if (ts.isPrefixUnaryExpression(value)) {
+    if (value.operator === ts.SyntaxKind.ExclamationToken) return "boolean";
+    // A BigInt has the other operators too, but no `+`.
+    return value.operator === ts.SyntaxKind.PlusToken ? "number" : provenPrimitive(value.operand);
+  }
+  if (ts.isConditionalExpression(value)) {
+    const type = provenPrimitive(value.whenTrue);
+    return type === provenPrimitive(value.whenFalse) ? type : undefined;
+  }
+  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    return typeOfSum(provenPrimitive(value.left), provenPrimitive(value.right));
+  }
+  switch (value.kind) {
+    case ts.SyntaxKind.TrueKeyword:
+    case ts.SyntaxKind.FalseKeyword:
+      return "boolean";
+    case ts.SyntaxKind.NullKeyword:
+      return "null";
+    default:
+      return undefined;
+  }
+}
+
+/** The type of the sum of two operands of the proven types `left` and `right`. */
+function typeOfSum(left: Primitive | undefined, right: Primitive | undefined): Primitive | undefined {
+  if (left === "string" || right === "string") return "string";
+  return left === "number" && right === "number" ? "number" : undefined;
+}
+
+/** Whether `write` stores a value that is proven to be of `type`, if the variable of that type holds only such. */
+function isProvenStore(write: IdentifierWrite, type: Primitive): boolean {
+  if (write.kind !== "value") return write.kind === "numeric" || write.kind === "key";
+  const { expr } = write;
+  const isSum = ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken;
+  return (isSum ? typeOfSum(type, provenPrimitive(expr.right)) : provenPrimitive(expr)) === type;
+}
+
 /** The type at each name of a declared variable of `file`, by the name's end, and the variables it is uncertain for. */
 function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: Declared) {
   const oracle = checkerOracleOf(checker);
   const types = new Map<number, Primitive>();
   const uncertain: Declared = new Map();
+  const unproven = new Set<number>();
   const writes = new Map<ts.Identifier, IdentifierWrite[]>();
+  const stores = new Map<ts.Identifier, ts.Node>();
   const addWrite = (write: IdentifierWrite) => writes.set(write.target, [...(writes.get(write.target) ?? []), write]);
   const lastStores = new Map<ts.VariableDeclaration, number>();
   const readers: [variable: ts.VariableDeclaration, start: number][] = [];
   const visit = (node: ts.Node): void => {
-    identifierWritesOf(node).forEach(addWrite);
+    for (const write of identifierWritesOf(node)) {
+      addWrite(write);
+      stores.set(write.target, node);
+    }
     if (ts.isVariableDeclaration(node) && declared.has(node) && !writes.has(node.name as ts.Identifier)) {
       addWrite({ kind: "value", expr: node.initializer!, target: node.name as ts.Identifier });
     }
@@ -260,9 +306,9 @@ function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: De
         else uncertain.set(variable, WITHDRAWN);
         const reader = startOfReader(node, variable);
         if (reader !== undefined) readers.push([variable, reader]);
-        if (writes.has(node)) {
-          lastStores.set(variable, Math.max(lastStores.get(variable) ?? 0, endOfStore(node, variable)));
-        }
+        if (type && writes.get(node)?.some((write) => !isProvenStore(write, type))) unproven.add(node.end);
+        const store = stores.get(node);
+        if (store) lastStores.set(variable, Math.max(lastStores.get(variable) ?? 0, endOfStore(store, variable)));
       }
     }
     forEachChild(node, visit);
@@ -272,7 +318,7 @@ function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: De
   for (const [variable, start] of readers) {
     if (start < lastStores.get(variable)!) uncertain.set(variable, WITHDRAWN);
   }
-  return { types, uncertain };
+  return { types, uncertain, unproven };
 }
 
 /** The split of the `declared` variables of `file`: the initializer's type keeps the name. */
@@ -281,9 +327,10 @@ function splitOf(
   checker: ts.TypeChecker,
   declared: Declared,
   types: ReadonlyMap<number, Primitive>,
+  unproven: ReadonlySet<number>,
 ): Split {
   const names = new Map<number, string>();
-  const variables = new Map<number, Map<string, Primitive>>();
+  const variables = new Map<number, Map<string, Primitive | undefined>>();
   const taken = new Set<string>();
   const collect = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) taken.add(node.text);
@@ -299,7 +346,10 @@ function splitOf(
         let name = `${identifier.text}$${type}`;
         while (taken.has(name)) name += "$";
         names.set(node.end, name);
-        variables.set(end, (variables.get(end) ?? new Map<string, Primitive>()).set(name, type));
+        const added = variables.get(end) ?? new Map<string, Primitive | undefined>();
+        // Codegen trusts a declared type, so an unproven one is not declared: `splitVariables` makes it `any`.
+        const isTyped = !unproven.has(node.end) && !(added.has(name) && added.get(name) === undefined);
+        variables.set(end, added.set(name, isTyped ? type : undefined));
       }
     }
     forEachChild(node, visit);
@@ -350,10 +400,10 @@ function findSplit(original: ts.Program, file: ts.SourceFile): Split {
   for (;;) {
     const checker = programTypeChecker(programWith(original, file));
     const retyped = retypedVariables(file, checker, declared);
-    const { types, uncertain } = typesOfNames(file, checker, declared);
+    const { types, uncertain, unproven } = typesOfNames(file, checker, declared);
     // The types are certain only once every store is known to the declarations.
     const changed = retyped.size > 0 ? retyped : uncertain;
-    if (changed.size === 0) return splitOf(file, checker, declared, types);
+    if (changed.size === 0) return splitOf(file, checker, declared, types, unproven);
     for (const [variable, primitives] of changed) {
       declared.set(variable, primitives);
       declarePrimitives(variable, primitives);
