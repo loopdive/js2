@@ -33,11 +33,13 @@ export const isTopLevelClass = (node: ts.Node): node is ts.ClassDeclaration =>
   ts.isClassDeclaration(node) && ts.isSourceFile(node.parent);
 
 /**
- * Whether `node` is a field's initializer, which runs as a method of its own (§15.7.10), as a function's body does. A
- * node the compiler made has no parent.
+ * Whether `node` is the code of a field's initializer (§15.7.10) or a static block (§15.7.11), which runs as a method of
+ * its own, as a function's body does. A node the compiler made has no parent.
  */
-export const isFieldInitializer = (node: ts.Node): boolean =>
-  node.parent !== undefined && ts.isPropertyDeclaration(node.parent) && node.parent.initializer === node;
+export const isInitializerCode = (node: ts.Node): boolean =>
+  node.parent !== undefined &&
+  ((ts.isPropertyDeclaration(node.parent) && node.parent.initializer === node) ||
+    ts.isClassStaticBlockDeclaration(node.parent));
 
 /** Where a class element lives: on each instance, or on the class. */
 export type ClassPlacement = "instance" | "static";
@@ -64,6 +66,18 @@ export function classFields(node: ts.ClassLikeDeclaration, placement?: ClassPlac
       !isErasedField(member) &&
       (placement === undefined || placementOf(member) === placement) &&
       (member.initializer !== undefined || !ts.isAutoAccessorPropertyDeclaration(member)),
+  );
+}
+
+/** What an initializer unit runs besides adding private methods: a field, or a static block (§15.7.11). */
+export type InitializerElement = ts.PropertyDeclaration | ts.ClassStaticBlockDeclaration;
+
+/** The elements the initializer unit of `placement` runs, in the source's order (§15.7.14 step 31). */
+export function initializerElements(node: ts.ClassLikeDeclaration, placement: ClassPlacement): InitializerElement[] {
+  const fields: ReadonlySet<ts.ClassElement> = new Set(classFields(node, placement));
+  return node.members.filter(
+    (member): member is InitializerElement =>
+      fields.has(member) || (placement === "static" && ts.isClassStaticBlockDeclaration(member)),
   );
 }
 
@@ -99,11 +113,12 @@ export const privateElements = (node: ts.ClassLikeDeclaration): readonly Private
 ];
 
 /**
- * (#8336) Whether a class has an initializer unit of `placement`: one that defines its fields, and (#8385) on an
+ * (#8336) Whether a class has an initializer unit of `placement`: one that runs its elements, and (#8385) on an
  * instance adds the private methods and accessors.
  */
-export const runsInitializer = (node: ts.ClassLikeDeclaration, placement?: ClassPlacement): boolean =>
-  classFields(node, placement).length > 0 || (placement !== "static" && privateMethods(node, "instance").length > 0);
+export const runsInitializer = (node: ts.ClassLikeDeclaration, placement: ClassPlacement): boolean =>
+  initializerElements(node, placement).length > 0 ||
+  (placement === "instance" && privateMethods(node, placement).length > 0);
 
 /**
  * The expression a computed key evaluates; none for a key that evaluates nothing: a name, or a computed string or

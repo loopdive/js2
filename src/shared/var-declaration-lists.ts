@@ -12,6 +12,7 @@
 // script-level for-in or for-of head (`ScriptVarModel`).
 
 import { ts } from "../ts-api.js";
+import { opensVarScope } from "./var-scopes.js";
 
 /** A `var` list: not `let`, `const`, `using` or `await using`. */
 export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean {
@@ -159,7 +160,7 @@ export function isTopLevelStatementDeclaration(declaration: ts.Node): boolean {
  * `var x;` there is reached again after `x` was written, and must not reset it.
  */
 export function isInLoopOfOwnFunction(node: ts.Node): boolean {
-  for (let cur = node.parent; cur && !ts.isFunctionLike(cur); cur = cur.parent)
+  for (let cur = node.parent; cur && !opensVarScope(cur); cur = cur.parent)
     if (ts.isIterationStatement(cur, false)) return true;
   return false;
 }
@@ -263,13 +264,7 @@ export function namesSimpleCatchParameter(name: ts.Identifier): boolean {
 /** A modelled `var` list (`isModuleInitVarList`) has persistent globals; any other `var` still needs hoisting support. */
 export function moduleInitContainsNestedVar(statements: readonly ts.Statement[], model: ScriptVarModel): boolean {
   const findVarDecl = (node: ts.Node): boolean => {
-    if (
-      isModuleInitVarList(node, model) ||
-      ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node)
-    ) {
+    if (isModuleInitVarList(node, model) || opensVarScope(node)) {
       return false;
     }
     if (ts.isVariableDeclarationList(node) && !isLetOrConstDeclarationList(node)) {

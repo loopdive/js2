@@ -393,7 +393,10 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
     const visit = (node: ts.Node): void => {
       // (#7840) A class member's unit presents no slot: only its function object's trampoline calls it. (#8336) Nor do
       // the units that define a class's fields, which its own span names.
-      if (isClassMemberDeclaration(node) || (ts.isClassLike(node) && runsInitializer(node)))
+      if (
+        isClassMemberDeclaration(node) ||
+        (ts.isClassLike(node) && (runsInitializer(node, "instance") || runsInitializer(node, "static")))
+      )
         declarations.push(
           Object.freeze({ sourceFile: source.fileName, start: node.getStart(source), end: node.end, slots: "none" }),
         );

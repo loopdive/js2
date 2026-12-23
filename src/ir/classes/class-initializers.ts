@@ -23,7 +23,13 @@
  * (CreateDataPropertyOrThrow): no setter of the prototype chain runs.
  */
 import { ts } from "../../ts-api.js";
-import { classFields, classHeritage, evaluatedKey, isPrivateField, privateMethods } from "../../shared/class-syntax.js";
+import {
+  classHeritage,
+  evaluatedKey,
+  initializerElements,
+  isPrivateField,
+  privateMethods,
+} from "../../shared/class-syntax.js";
 import { isAnonymousFunctionDefinition } from "../../shared/named-evaluation.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import type { ScopeBinding } from "../from-ast.js";
@@ -46,8 +52,13 @@ import type { FrameScope } from "./derived-constructors.js";
 import { addPrivateMethods } from "./private-elements.js";
 import { addPrivateField } from "./private-fields.js";
 
-/** A field initializer's value; an anonymous function whose key was evaluated takes `functionName`. */
-export type FieldValue = (initializer: ts.Expression, functionName: IrValueId | undefined) => IrValueId;
+/** The lowering of an initializer's source code in its body. */
+export interface InitializerCode {
+  /** A field initializer's value; an anonymous function whose key was evaluated takes `functionName`. */
+  value(initializer: ts.Expression, functionName: IrValueId | undefined): IrValueId;
+  /** A static block, whose `var` and lexical bindings are its own. */
+  block(body: ts.Block): void;
+}
 
 /** The part of a lowering context an initializer closure's body has of its own. */
 interface InitializerBody {
@@ -58,12 +69,12 @@ interface InitializerBody {
 
 /**
  * (#8329) The initializer of a nested class as a callable: a closure of its unit's body ({@link emitClassInitializer})
- * over the bindings of `cx` its field initializers read. `valueIn` lowers a field's value in that body.
+ * over the bindings of `cx` its field initializers read. `codeIn` lowers its source code in that body.
  */
 export function emitInitializerClosure(
   cx: LiftedFunctionHost & CaptureAnalysisHost & CaptureCellContext,
   initializer: ClassInitializer,
-  valueIn: (body: InitializerBody) => FieldValue,
+  codeIn: (body: InitializerBody) => InitializerCode,
 ): IrValueId {
   const signature = { params: classInitializerContract(initializer).params, returnType: irDynamic() };
   const captures = initializerCaptures(initializer, cx);
@@ -75,7 +86,7 @@ export function emitInitializerClosure(
       parameters.map(([name, type], index) => [name, { kind: "local", value: args[index]!, type }]),
     );
     lowerClosureCaptureBindings(captures, types, self!, builder, scope);
-    emitClassInitializer(builder, initializer, scope, valueIn({ builder, scope, funcName }));
+    emitClassInitializer(builder, initializer, scope, codeIn({ builder, scope, funcName }));
     return [builder.emitDynUndefined()];
   };
   const target = liftFunction(cx, funcName, parameters, [irDynamic()], fill, signature, types);
@@ -84,25 +95,30 @@ export function emitInitializerClosure(
 
 /**
  * An initializer unit's body: (#8385) PrivateMethodOrAccessorAdd of its placement's private methods and accessors, then
- * DefineField of each of its fields, on the receiver, in order: (#8458) PrivateFieldAdd of a private one.
+ * DefineField of each of its fields on the receiver ((#8458) PrivateFieldAdd of a private one) and its static blocks, in
+ * the source's order.
  */
 export function emitClassInitializer(
   b: IrFunctionBuilder,
   { node, placement }: ClassInitializer,
   scope: FrameScope,
-  initializerValue: FieldValue,
+  code: InitializerCode,
 ): void {
   const home = b.emitCoerceToExternref(scope.get("this")!.value!);
   const record = scope.get(classRecordName(node))?.value;
   if (placement === "instance" && privateMethods(node, placement).length > 0) addPrivateMethods(b, home, record!);
   // A derived class's `this` is any object its base constructor returns; a base class's is the one [[Construct]] made.
   const homeKind = placement === "instance" && classHeritage(node) ? "any" : "ordinary";
-  for (const field of classFields(node, placement)) {
+  for (const field of initializerElements(node, placement)) {
+    if (ts.isClassStaticBlockDeclaration(field)) {
+      code.block(field.body);
+      continue;
+    }
     const { name, initializer } = field;
     const key = evaluatedKey(name) && recordSlot(b, record!, fieldKeySlot(node, field));
     const names = key !== undefined && initializer && isAnonymousFunctionDefinition(initializer);
     const value = initializer
-      ? initializerValue(initializer, names ? elementKeyFunctionName(b, key) : undefined)
+      ? code.value(initializer, names ? elementKeyFunctionName(b, key) : undefined)
       : b.emitDynUndefined(JS_TAG_IDS.Undefined);
     if (isPrivateField(field)) {
       addPrivateField(b, home, record!, field, value);

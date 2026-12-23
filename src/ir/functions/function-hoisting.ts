@@ -8,7 +8,7 @@
 import { irDynamic, irVal } from "../nodes.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import { updatedIdentifier, identifierValueSymbol, skipOuterExpressions } from "../../shared/binding-writes.js";
-import { isFieldInitializer } from "../../shared/class-syntax.js";
+import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
@@ -31,6 +31,7 @@ import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-de
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
+import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
  * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
@@ -145,7 +146,7 @@ export function functionEntry(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
-  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
+  const formals = parametersOf(body.parent as VarScope);
   const parameters = parameterNames(formals);
   const overlapsNonSimpleParameters = declaresOverNonSimpleParameters(formals, declarations);
   const names = new Map(hoistedBodyNames(body, checker));
@@ -249,7 +250,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);
-    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isFieldInitializer(node)));
+    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isInitializerCode(node)));
   };
   ts.forEachChild(body, (child) => visit(child, false));
   for (const [symbol, declared] of declarations) {
@@ -492,8 +493,8 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
       ts.isMethodDeclaration(node) ||
       // (#8329) A class's constructor and accessors are closures as its methods are.
       (prepared && ts.isClassElement(node) && ts.isFunctionLike(node)) ||
-      // (#8336) So is a field's initializer.
-      (prepared && isFieldInitializer(node))
+      // (#8336) So is the code of an initializer.
+      (prepared && node !== body && isInitializerCode(node))
     ) {
       return;
     }

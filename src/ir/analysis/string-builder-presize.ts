@@ -5,7 +5,7 @@
  */
 import { forEachChild, ts } from "../../ts-api.js";
 import { readEnv } from "../../env.js";
-import { isFunctionScopeBoundary } from "./ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * #1761 — presize info for a string-builder whose final length is provably a

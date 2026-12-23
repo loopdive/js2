@@ -29,11 +29,11 @@ import {
   countedStringAppendCandidateLoops,
   type IrCountedStringAppendPlan,
 } from "../analysis/counted-string-append.js";
-import { isFunctionScopeBoundary } from "../analysis/ast-scope.js";
 import { planStringBuilderPresize, type StringBuilderPresizeInfo } from "../analysis/string-builder-presize.js";
 import { readEnv } from "../../env.js";
 import { widensLocalToDynamic, type CarrierLocalResolver } from "../dynamic/dynamic-local-widening.js";
 import type { IrCountedStringAppendLoweringPlan } from "../ast-lowering-plans.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 function isLoopStatement(node: ts.Node): node is ts.IterationStatement {
   return ts.isForStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node);

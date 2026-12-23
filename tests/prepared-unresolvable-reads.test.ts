@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../src/ts-api.js";
-import { absentProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { expect, it } from "vitest";
 import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -104,5 +104,5 @@ it.each([
     )
     .getTypeChecker();
   const read = (sources[0]!.statements[0] as ts.ExpressionStatement).expression as ts.Identifier;
-  expect(absentProgramGlobal(checker, sources, new Set())(read)).toBe(expected);
+  expect(unboundProgramGlobal(checker, sources, new Set())(read) === "absent").toBe(expected);
 });

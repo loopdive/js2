@@ -199,7 +199,7 @@ const unitsOnly = (
 function memberRefusal(member: ts.ClassElement): string | undefined {
   if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) return undefined;
   if (ts.isPropertyDeclaration(member)) return isErasedField(member) ? undefined : fieldRefusal(member);
-  if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
+  if (ts.isClassStaticBlockDeclaration(member)) return initializerRefusal(member.body, "a static block");
   if (!ts.isMethodDeclaration(member) && !ts.isAccessor(member) && !ts.isConstructorDeclaration(member))
     return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
@@ -222,18 +222,21 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
 
 /**
  * (#8336) A field the value path does not define (`class-initializers.ts`): an auto-accessor (its own step), a
- * computed key that makes a function (as a method's, #8159) or refers to a private name, an initializer with a `super`
- * property (the home object) or a direct `eval`.
+ * computed key that makes a function (as a method's, #8159) or refers to a private name, or what {@link initializerRefusal}
+ * names.
  */
 function fieldRefusal(field: ts.PropertyDeclaration): string | undefined {
   if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Accessor) return "an auto-accessor";
   if (evaluatedKey(field.name) && holds(field.name, ts.isFunctionLike)) return "a computed key that makes a function";
   if (evaluatedKey(field.name) && refersToPrivateName(field.name)) return "a private name in a computed key";
-  if (!field.initializer) return undefined;
-  if (anyNode(field.initializer, (node) => node.kind === ts.SyntaxKind.SuperKeyword))
-    return "a `super` reference in a field initializer";
-  if (anyNode(field.initializer, isDirectEvalCall)) return "a direct `eval` call in a field initializer";
-  return privateLogicalAssignment(field.initializer);
+  return field.initializer && initializerRefusal(field.initializer, "a field initializer");
+}
+
+/** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), a direct `eval`. */
+function initializerRefusal(code: ts.Node, where: string): string | undefined {
+  if (anyNode(code, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return `a \`super\` reference in ${where}`;
+  if (anyNode(code, isDirectEvalCall)) return `a direct \`eval\` call in ${where}`;
+  return privateLogicalAssignment(code);
 }
 
 /**

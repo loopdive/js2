@@ -1090,6 +1090,12 @@ class SourceInventoryBuilder {
     const liftMethods = liftClassMethods(node, directNestedClass, fieldCallInventoryCandidate);
     const fieldCallTerminalMembers: IrNestedClassFieldCallTerminalCandidate[] = [];
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
+    // Static code belongs to the static initializer's unit where the class has one, else to the code around the class.
+    const scanStaticCode = (scan: (terminalOwnerId: IrUnitId | null) => void): void => {
+      if (staticInitializer) scan(staticInitializer);
+      else if (topLevelDeclaration) deferredModuleInitScans.push((moduleOwner) => scan(moduleOwner));
+      else scan(inheritedTerminalOwnerId);
+    };
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
       for (const expression of definitionExpressions) this.scanNode(expression, classRecord.id, terminalOwnerId);
@@ -1120,8 +1126,7 @@ class SourceInventoryBuilder {
           );
           this.scanNode(member.body, unit.id, terminalOwnerId);
         };
-        if (topLevelDeclaration) deferredModuleInitScans.push((moduleOwner) => scan(moduleOwner));
-        else scan(inheritedTerminalOwnerId);
+        scanStaticCode(scan);
         continue;
       }
       if (ts.isPropertyDeclaration(member) && member.initializer) {
@@ -1140,9 +1145,7 @@ class SourceInventoryBuilder {
             );
             this.scanNode(member.initializer!, unit.id, terminalOwnerId);
           };
-          if (staticInitializer) scan(staticInitializer);
-          else if (topLevelDeclaration) deferredModuleInitScans.push((moduleOwner) => scan(moduleOwner));
-          else scan(inheritedTerminalOwnerId);
+          scanStaticCode(scan);
         } else {
           firstInstanceInitializer ??= member;
           instanceInitializers.push(member);

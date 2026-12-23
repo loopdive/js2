@@ -12,7 +12,8 @@
  */
 import { ts, forEachChild } from "../../ts-api.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { collectPatternBindingNames, functionBodyBinds, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { collectPatternBindingNames, functionBodyBinds } from "../analysis/ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,

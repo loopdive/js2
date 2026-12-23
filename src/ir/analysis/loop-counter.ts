@@ -22,14 +22,7 @@ import {
 import { sourceMayPatchPrototype, sourceNamesReflectiveRoute } from "../../shared/intrinsic-prototype-writes.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  bindingOf,
-  bindsBelow,
-  isFunctionScopeBoundary,
-  lexicalVariableDeclarationOf,
-  namesakesOf,
-  unwrittenBindingOf,
-} from "./ast-scope.js";
+import { bindingOf, bindsBelow, lexicalVariableDeclarationOf, namesakesOf, unwrittenBindingOf } from "./ast-scope.js";
 import {
   fitsInt32,
   I32_MAX,
@@ -41,6 +34,7 @@ import {
 import { isInside, isStoredTo } from "./loop-shape.js";
 import { isBitwiseOperator } from "./operand-admissibility.js";
 import { staticIntegerRange, type StaticIntegerRange, type StaticIntegerRangeContext } from "./static-numeric-range.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** The greatest bound a check lets through. No JS engine has a longer string, but an array may claim any `length`. */
 export const MAX_CHECKED_BOUND = 2 ** 30;

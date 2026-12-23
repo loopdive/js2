@@ -45,7 +45,7 @@
  * a wrong "yes" would miscompile, so every uncertain use rejects.
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** How a spread operand's elements are recovered at lowering time. */
 export type SpreadSourceShape =

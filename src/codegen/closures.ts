@@ -125,7 +125,6 @@ import {
   collectBindingPatternNames,
   collectFunctionOwnLocals,
   collectReferencedIdentifiers,
-  isFunctionScopeBoundary,
 } from "../ir/analysis/ast-scope.js";
 export {
   collectBindingPatternNames,
@@ -248,6 +247,7 @@ import {
 } from "./closures/method-trampolines.js";
 import { readEnv } from "../env.js";
 import { jsDocMarksParamOptional } from "../shared/omittable-param.js";
+import { isFunctionScopeBoundary } from "../shared/var-scopes.js";
 export {
   emitObjectMethodAsClosure,
   finalizeMethodTrampolines,

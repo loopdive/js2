@@ -603,13 +603,14 @@ import {
   type ClassValueResolver,
 } from "./classes/class-values.js";
 import type { ClassInitializer } from "./classes/class-initializer-units.js";
-import { emitClassInitializer, emitInitializerClosure, type FieldValue } from "./classes/class-initializers.js";
+import { emitClassInitializer, emitInitializerClosure, type InitializerCode } from "./classes/class-initializers.js";
 import {
   generatorHome,
   isSyncGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
 import * as generatorClosures from "./async/generator-closures.js";
+import { parametersOf, type VarScope } from "../shared/var-scopes.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -2292,7 +2293,7 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, fieldValue(cx));
+  if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, initializerCode(cx));
   lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
@@ -2456,7 +2457,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
-  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
+  for (const parameter of parametersOf(body.parent as VarScope))
     if (hoisting.sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
   assignFunctionValues(declarations, cx);
   return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
@@ -4177,7 +4178,7 @@ const classValueHost = (cx: LowerCtx): ClassValueHost => ({
     }),
   initializerClosure: (initializer) =>
     emitInitializerClosure(cx, initializer, (body) =>
-      fieldValue({
+      initializerCode({
         ...liftedBodyContext(cx, makeUnitSynthetic(body.funcName, [])),
         ...body,
         returnType: irDynamic(),
@@ -4207,11 +4208,20 @@ function lowerNamedDefinition(
   return lowerExpr(initializer, cx, expected);
 }
 
-/** (#8336) The lowering of a field's initializer in `cx`, its initializer's body. */
-const fieldValue =
-  (cx: LowerCtx): FieldValue =>
-  (initializer, functionName) =>
-    boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx);
+/** (#8336) The lowering of an initializer's fields and static blocks in `cx`, its body. */
+const initializerCode = (cx: LowerCtx): InitializerCode => ({
+  value: (initializer, functionName) =>
+    boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx),
+  block: (body) => {
+    const mutatedLets = hoisting.collectMutatedLetNames(body, true);
+    const blockCx = { ...cx, scope: new Map(cx.scope), mutatedLets };
+    const hoisted = hoistFunctionBody(body, blockCx);
+    lowerBodyStatements(
+      body.statements.filter((statement) => !hoisted.has(statement)),
+      blockCx,
+    );
+  },
+});
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
 function admittedReads<Read>(plan: SourceReadPlan<Read> | null): SourceReadPlan<Read> {

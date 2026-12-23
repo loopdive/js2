@@ -12,7 +12,7 @@
  * class refuses (`objectEnvironmentBodyRefusal`).
  */
 import { forEachChild, ts } from "../../ts-api.js";
-import { bindsBelow, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import { bindsBelow } from "../analysis/ast-scope.js";
 import { isInWithBody, isVarDeclarationList, preparedWithBindingName } from "../../shared/var-declaration-lists.js";
 import { PREPARED_WITH_BINDING, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -25,6 +25,7 @@ import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitPreparedHasProperty } from "../objects/native-in.js";
 import { irDynamic, type IrValueId } from "../nodes.js";
 import { lowerReferenceForm, type CallableReference, type ReferenceFormHost } from "./reference-forms.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /** One active record, the `with` statement's, and the scope its statement was entered with. */
 export interface ObjectEnvironment<Scope> {

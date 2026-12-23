@@ -205,12 +205,6 @@ it.each([
     "function f(P, args) { class C extends P { constructor() { super(...args); } } return new C(); }\nf(Object, []);",
     "a spread argument in `super(…)`",
   ],
-  [
-    "a static block in a nested class",
-    "function f() { class C { static {} } return new C(); }\nf();",
-    "a static block",
-  ],
-  ["a static block in a nested class nothing reads", "function f() { class C { static {} } }\nf();", "a static block"],
 ])(
   "refuses %s at select",
   async (_label, source, detail) => expect(await refusal(source, runnerOptions())).toContain(detail),
