@@ -117,6 +117,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
   // One field of a time value, by its position in `DATE_COMPONENTS`.
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
+  // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
+  "js.object.date-iso-string": declaration(
+    "js.object.date-iso-string",
+    DATE_UTC_DEFAULTS.map(() => FLAGS),
+    [EXTERNAL],
+  ),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
   // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
   // view, a checked index, (the value,) ToBoolean of littleEndian and the element type's position in
@@ -176,6 +182,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own).
+  "js.object.transfer-array-buffer": declaration("js.object.transfer-array-buffer", [EXTERNAL, FLAGS], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
@@ -205,6 +213,18 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
   "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
+  // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
+  // the write of them with a new one on top, and their removal, which leaves the stack disposed.
+  "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
+  "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
+  "js.object.dispose-capability-resources": declaration(
+    "js.object.dispose-capability-resources",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.dispose-capability-push": declaration("js.object.dispose-capability-push", [EXTERNAL, EXTERNAL], []),
+  "js.object.disposable-stack-take": declaration("js.object.disposable-stack-take", [EXTERNAL], [EXTERNAL]),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
@@ -284,6 +304,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
+  // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
+  "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [
@@ -359,6 +381,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [I32],
   ),
+  "js.object.init-source-function": declaration(
+    "js.object.init-source-function",
+    [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
+    [],
+  ),
+  "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
+  "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],

@@ -223,10 +223,16 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
  * (#7934) `String(value)` of a carrier on the realm's lane, or null where `value` is none: §22.1.1.1 describes a
  * Symbol where ToString throws, so the call is its own helper (`program/dynamic-wrapper-constructors.ts`).
  */
-export function realmStringCall(value: IrValueId, host: FunctionObjectLoweringHost): IrValueId | null {
-  return createsFunctionObjects(host) && host.builder.typeOf(value).kind === "dynamic"
-    ? host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [value], { kind: "string" })!
-    : null;
+export function realmStringCall(
+  value: IrValueId,
+  operand: ts.Expression,
+  host: FunctionObjectLoweringHost,
+): IrValueId | null {
+  if (!createsFunctionObjects(host)) return null;
+  const kind = host.builder.typeOf(value).kind;
+  if (kind !== "dynamic" && kind !== "closure") return null;
+  const carried = kind === "closure" ? dynamicStoreOperand(value, operand, host, "conversion operand") : value;
+  return host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [carried], { kind: "string" })!;
 }
 
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
