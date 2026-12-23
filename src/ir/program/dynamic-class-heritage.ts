@@ -6,12 +6,11 @@
  * chains (`dynamic-function-operations.ts`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { callWithList, realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, article, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { bindsFunctions, builtinMethodChain } from "./dynamic-builtin-methods.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
-import { callWithList } from "./dynamic-function-methods.js";
 import { builtinSuperTests } from "./dynamic-builtin-super.js";
 import {
   getPrototype,

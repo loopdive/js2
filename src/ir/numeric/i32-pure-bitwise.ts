@@ -93,7 +93,8 @@ const FUNCTION_SCOPE_KINDS = (node: ts.Node): boolean =>
  *
  * (#8416) The consumers ask by name, so a name counts only where it means proven variables alone: every declaration of
  * it in the function is one, every read of it is in the scope of one, and a local that copies another name counts only
- * if that name does. Both proofs have checked the stores into their variables.
+ * if that name does. A function declared outside every such scope may have the name (#8639): no read means it. Both
+ * proofs have checked the stores into their variables.
  */
 export function computeI32PureNames(
   fn: ts.FunctionLikeDeclaration,
@@ -129,6 +130,8 @@ export function computeI32PureNames(
     if (ts.isIdentifier(node) && !inNested) {
       if (isBindingSiteName(node) ? !proven.has(node.parent) : !isNonReferenceName(node) && !isInScope(node))
         refused.add(node.text);
+    } else if (!nested && ts.isFunctionDeclaration(node) && node.name && isInScope(node.name)) {
+      refused.add(node.name.text);
     }
     if (ts.isVariableDeclaration(node) && proven.has(node)) copy(node.name as ts.Identifier, node.initializer);
     else
@@ -137,8 +140,8 @@ export function computeI32PureNames(
       }
     forEachChild(node, (child) => check(child, inNested));
   };
-  const isInScope = (read: ts.Identifier): boolean =>
-    scopes.get(read.text)?.some((scope) => scope.pos <= read.pos && read.end <= scope.end) !== false;
+  const isInScope = ({ text, pos, end }: ts.Identifier): boolean =>
+    scopes.get(text)?.some((scope) => scope.pos <= pos && end <= scope.end) !== false;
   const copy = ({ text: name }: ts.Identifier, value: ts.Expression | undefined): void => {
     const source = value && copiedName(value);
     if (source !== undefined) copies.push({ name, source });

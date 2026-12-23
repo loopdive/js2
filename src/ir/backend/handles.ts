@@ -21,7 +21,8 @@
 // Nothing here changes for Phase 1.
 
 import type { OwnPropertyTest } from "../nodes.js";
-import type { Instr, ValType } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
+import type { ValType } from "../types.js";
 import type { JsTag } from "../js-tag.js";
 import type { IrClassMemberKind, IrFuncRef, IrType, IrTypeRef } from "../nodes.js";
 import type {
@@ -310,7 +311,7 @@ export interface IrDynamicLowering {
    * `__box_boolean`) instead of the unbranded NUMBER default.
    * Throws when the operand kind has no sound box at all (e.g. i64 host).
    */
-  emitBox(from: ValType, hint?: JsTag): readonly Instr[];
+  emitBox(from: ValType, hint?: JsTag): readonly LoweredInstr[];
   /**
    * (#7104) Carrier value for JS `undefined` on the stack — the lane's
    * canonical representation (gc: the `$undefined` tag-1 singleton; host: the
@@ -318,7 +319,7 @@ export interface IrDynamicLowering {
    * standalone externref carrier: the extern-wrapped singleton or
    * `ref.null.extern`, exactly legacy's `emitUndefined`).
    */
-  emitUndefined(): readonly Instr[];
+  emitUndefined(): readonly LoweredInstr[];
   /**
    * (#7104) Carrier on the stack → the lane's string carrier holding JS
    * `typeof` of the value, through the SAME runtime `__typeof` legacy calls
@@ -326,7 +327,7 @@ export interface IrDynamicLowering {
    * into the native string carrier under native strings). Throws on the fast
    * `$AnyValue` strategy, which the selector never claims for this op.
    */
-  emitTypeof(): readonly Instr[];
+  emitTypeof(): readonly LoweredInstr[];
   /**
    * (#7106 S1) Carrier on the stack → the lane's string carrier holding JS
    * `ToString` of the value, through the SAME runtime `__extern_toString`
@@ -335,7 +336,7 @@ export interface IrDynamicLowering {
    * strings). Throws on the fast `$AnyValue` strategy, which the selector
    * never claims for this op.
    */
-  emitToString(): readonly Instr[];
+  emitToString(): readonly LoweredInstr[];
   /**
    * (#7106 S1b) Carrier on the stack → the native string carrier holding
    * `JSON.stringify(value)`, through the SAME native codec root legacy calls
@@ -343,7 +344,7 @@ export interface IrDynamicLowering {
    * where the `native-json-codec` capability holds; throws elsewhere, which
    * the selector's capability gate makes unreachable.
    */
-  emitJsonStringify(): readonly Instr[];
+  emitJsonStringify(): readonly LoweredInstr[];
   /**
    * (#7106 S1c) Carrier on the stack → the lane's string carrier holding
    * `Object.prototype.toString.call(value)`, through the SAME standalone
@@ -352,7 +353,7 @@ export interface IrDynamicLowering {
    * null self slot be pushed beneath the value. Throws where the
    * `native-object-tostring-tag` capability does not hold.
    */
-  emitObjectToStringTag(scratch: () => number): readonly Instr[];
+  emitObjectToStringTag(scratch: () => number): readonly LoweredInstr[];
   /**
    * (#7106 S3a) `callee, arg0 … argN-1` carriers on the stack → the
    * constructed object's carrier, through the SAME ordinary-[[Construct]]
@@ -361,7 +362,7 @@ export interface IrDynamicLowering {
    * `ensureIrDynamicConstructHelper` builds). Throws where the
    * `native-dynamic-construct` capability does not hold.
    */
-  emitConstruct(arity: number): readonly Instr[];
+  emitConstruct(arity: number): readonly LoweredInstr[];
   /**
    * (#7106 S1c) Carrier on the stack → the lane's string carrier (null when
    * the value holds no native string), through the SAME `coerceType(externref
@@ -369,7 +370,7 @@ export interface IrDynamicLowering {
    * string-registered result (`__ir_string_carrier`). Throws where the
    * `native-string-carrier-coercion` capability does not hold.
    */
-  emitStringCarrier(): readonly Instr[];
+  emitStringCarrier(): readonly LoweredInstr[];
   /**
    * (#7106 S1e) Nothing on the stack → the invocation's `arguments.length`
    * as f64: the count half of legacy's arguments prologue (read + clear
@@ -377,7 +378,7 @@ export interface IrDynamicLowering {
    * wrapped once per module (`__ir_arguments_length`). Throws where the
    * `native-arguments-length` capability does not hold.
    */
-  emitArgumentsLength(formals: number): readonly Instr[];
+  emitArgumentsLength(formals: number): readonly LoweredInstr[];
   /**
    * (#7106 S3c) Nothing on the stack → the ordinary function invocation's
    * `this` as the carrier: legacy's `__current_this` ladder (the installed
@@ -385,13 +386,13 @@ export interface IrDynamicLowering {
    * wrapped once per strictness (`__ir_current_this_{sloppy,strict}`). Throws
    * where the `native-current-this` capability does not hold.
    */
-  emitCurrentThis(strict: boolean): readonly Instr[];
+  emitCurrentThis(strict: boolean): readonly LoweredInstr[];
   /**
    * (#7106) Nothing on the stack → the realm's global object as the carrier
    * (legacy's `globalThis` read), wrapped once per module
    * (`__ir_global_object`). Same `native-current-this` lanes.
    */
-  emitGlobalObject(): readonly Instr[];
+  emitGlobalObject(): readonly LoweredInstr[];
   /**
    * (#7106 S3c) Carrier on the stack → i32 `value instanceof F` for the
    * top-level function constructor legacy names `functionName`: the chain walk
@@ -399,26 +400,26 @@ export interface IrDynamicLowering {
    * (`__ir_instanceof_fn_<F>`). Throws where the `native-current-this`
    * capability does not hold.
    */
-  emitInstanceOfFunction(functionName: string): readonly Instr[];
+  emitInstanceOfFunction(functionName: string): readonly LoweredInstr[];
   /**
    * (#7106) Value and target carriers on the stack → i32 `value instanceof
    * target`: legacy's generic runtime operator and its not-callable throw guard,
    * wrapped once per module (`__ir_dyn_instanceof`). Host-free lanes only.
    */
-  emitInstanceOf(): readonly Instr[];
+  emitInstanceOf(): readonly LoweredInstr[];
   /**
    * (#7106 S1i) Nothing on the stack → nothing: publish a direct call site's
    * actual argument count to `__argc` (legacy's `emitSetArgc`), wrapped once
    * per module (`__ir_publish_argc`). Same `native-arguments-length` lanes.
    */
-  emitPublishArgc(count: number): readonly Instr[];
+  emitPublishArgc(count: number): readonly LoweredInstr[];
   /**
    * (#7106 S1g) Receiver then key on the stack (both carriers) → i32 bool:
    * the lane's `__hasOwnProperty` / `__propertyIsEnumerable` provider, exactly
    * legacy's lowering of the propertyHelper uncurried aliases. Throws where the
    * `native-own-property-test` capability does not hold.
    */
-  emitOwnPropertyTest(test: OwnPropertyTest): readonly Instr[];
+  emitOwnPropertyTest(test: OwnPropertyTest): readonly LoweredInstr[];
   /**
    * Carrier on the stack → the partition's payload. Caller must hold a
    * `tag.test` proof (verifier R2); a wasm-null carrier here is a producer
@@ -426,7 +427,7 @@ export interface IrDynamicLowering {
    * NumberI32/Boolean → i32, String → externref, Object/Function → eqref
    * (gc) / externref (host). Throws for Null/Undefined (R2 backstop).
    */
-  emitUnbox(tag: JsTag): readonly Instr[];
+  emitUnbox(tag: JsTag): readonly LoweredInstr[];
   /**
    * Carrier on the stack → i32 (0/1): does the runtime tag match the
    * partition? Number partitions test the CLASS (see the V2 contract above).
@@ -437,7 +438,7 @@ export interface IrDynamicLowering {
    * the singleton-normalization producer slice decides null-carrier policy,
    * see the issue notes + #2106).
    */
-  emitTagTest(tag: JsTag, scratch: () => number): readonly Instr[];
+  emitTagTest(tag: JsTag, scratch: () => number): readonly LoweredInstr[];
   /**
    * Carrier on the stack → i32 (0/1): `ToBoolean(carrier)` (§7.1.2, #2949
    * S5.1). Routes to the SAME `coercion-engine.emitToBoolean` legacy uses —
@@ -448,7 +449,7 @@ export interface IrDynamicLowering {
    * reads a PROVEN boolean's payload), this is defined over EVERY partition
    * and needs no `tag.test` proof.
    */
-  emitToBoolean(): readonly Instr[];
+  emitToBoolean(): readonly LoweredInstr[];
   /**
    * Carrier on the stack → f64: `ToNumber(carrier)` (§7.1.4, #2949 S5.3), the
    * single-operand ToNumber that the numeric-abstract relational lowering
@@ -470,7 +471,7 @@ export interface IrDynamicLowering {
    * number — the S5.P producer admits a dynamic relational operand ONLY against
    * a numeric literal/concrete.
    */
-  emitToNumber(scratch?: () => number): readonly Instr[];
+  emitToNumber(scratch?: () => number): readonly LoweredInstr[];
   /**
    * One carrier on the stack → the operand shape this backend's equality
    * helper takes (#2949 S5.2). Emitted once per operand, immediately after that
@@ -482,7 +483,7 @@ export interface IrDynamicLowering {
    * (It exists as a hook because a future backend might need a real
    * per-operand marshalling; today both are identity.)
    */
-  emitEqOperand(): readonly Instr[];
+  emitEqOperand(): readonly LoweredInstr[];
   /**
    * Two operands on the stack (each run through {@link emitEqOperand}) → i32
    * (0/1): STRICT equality `===` (§7.2.16), routed to the SAME helper the
@@ -495,7 +496,7 @@ export interface IrDynamicLowering {
    *     host's — legacy host `any === any` compares the raw externrefs; the
    *     `__any_*_eq` helper family is the standalone/`noJsHost` branch.)
    */
-  emitStrictEq(negate: boolean): readonly Instr[];
+  emitStrictEq(negate: boolean): readonly LoweredInstr[];
   /**
    * Two operands on the stack → i32 (0/1): LOOSE equality `==` (§7.2.15),
    * routed to the matching legacy backend's helper (D4). `negate` appends
@@ -504,7 +505,7 @@ export interface IrDynamicLowering {
    *     ToPrimitive arms live in the helper body).
    *   - host: `__host_loose_eq` (JS `==`).
    */
-  emitLooseEq(negate: boolean): readonly Instr[];
+  emitLooseEq(negate: boolean): readonly LoweredInstr[];
   /**
    * Two carriers on the stack (`recv`, then `key`) → one carrier: a dynamic
    * member read `recv[key]` / `recv.name` (#3053 U1 / #2949 S5.4). Both
@@ -526,7 +527,7 @@ export interface IrDynamicLowering {
    *   - host: carrier = `externref`; the helper is a thin `__extern_get`
    *     wrapper (the host carrier IS externref).
    */
-  emitMemberGet(): readonly Instr[];
+  emitMemberGet(): readonly LoweredInstr[];
   /**
    * Two carriers on the stack (`recv`, then the boxed index `key`) → one
    * carrier: a dynamic indexed read `recv[i]` (#3053 U1 / #2949 S5.4). The
@@ -536,7 +537,7 @@ export interface IrDynamicLowering {
    * `[call __dyn_member_get]` (the reader is key-uniform) and flips the same
    * `ctx.usesDynMemberGet` latch.
    */
-  emitElementGet(): readonly Instr[];
+  emitElementGet(): readonly LoweredInstr[];
   /**
    * Three carriers on the stack (`recv`, `key`, then `value`) → void: strict
    * statement-position dynamic member assignment (#3795). Both backends call
@@ -546,7 +547,7 @@ export interface IrDynamicLowering {
    * (#7106 S3c) `sloppy` selects `__dyn_member_set_sloppy`, which ignores a
    * failed `[[Set]]` exactly as legacy's sloppy `__extern_set` store does.
    */
-  emitMemberSet(sloppy: boolean): readonly Instr[];
+  emitMemberSet(sloppy: boolean): readonly LoweredInstr[];
 }
 
 /**
