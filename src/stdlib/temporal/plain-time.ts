@@ -6,16 +6,13 @@ import { constructors, createTemporalDuration, createTemporalTime } from "./crea
 import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
 import { toTemporalDurationRecord } from "./duration-record.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import {
   getOptionsObject,
-  getRoundingModeOption,
-  getTemporalFractionalSecondDigitsOption,
+  getSecondsStringSettings,
   getTemporalOverflowOption,
-  getTemporalUnitValuedOption,
   getTimeRoundSettings,
-  resolveSecondsStringPrecision,
   validateTemporalRoundingIncrement,
 } from "./options.js";
 import { plainTimeSlots } from "./slots.js";
@@ -34,9 +31,7 @@ import { maximumTemporalDurationRoundingIncrement } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalTime]]), answering the slot [[Time]]. */
 function requirePlainTime(value: object): TimeRecord {
-  const time = getSlots(plainTimeSlots, value);
-  if (time === undefined) throw typeError("receiver is not a Temporal.PlainTime");
-  return time;
+  return requireSlots(plainTimeSlots, value, "PlainTime");
 }
 
 export class PlainTime {
@@ -142,10 +137,7 @@ export class PlainTime {
   toString(options: unknown = undefined): string {
     const time = requirePlainTime(this);
     const resolved = getOptionsObject(options);
-    const digits = getTemporalFractionalSecondDigitsOption(resolved);
-    const roundingMode = getRoundingModeOption(resolved, "trunc");
-    const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
-    const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+    const { precision, unit, increment, roundingMode } = getSecondsStringSettings(resolved);
     return timeRecordToString(roundTime(time, increment, unit, roundingMode), precision);
   }
 
