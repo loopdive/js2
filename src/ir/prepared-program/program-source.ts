@@ -1332,9 +1332,7 @@ export function prepareIrProgramSources(
   });
   if (refused) return refused;
   const sourceMapCatalog =
-    sourceMapRequest === undefined
-      ? undefined
-      : buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
+    sourceMapRequest && buildPreparedSourceMapCatalog(sourceFiles, inventory, sourceMapRequest, identity);
   const derivedSourceRows = sourceMapRequest === undefined ? undefined : new Map<IrUnitId, IrSourceMapDerivedSource>();
   const startup: IrModuleInitPlan[] = [];
   const allocations = new AllocSiteRegistry();
@@ -1581,9 +1579,7 @@ export function prepareIrProgramSources(
         diagnostic,
       );
     const sourceMap =
-      sourceMapProjector === undefined
-        ? undefined
-        : finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
+      sourceMapProjector && finishSourceMapCatalog(sourceMapProjector, derivedSourceRows!, derivedUnits);
     const dynamic = legalizeDynamicGlobals(functions, globals);
     const prepared: IrProgramSourcePreparation = {
       kind: "prepared",
