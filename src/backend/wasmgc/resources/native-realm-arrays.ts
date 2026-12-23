@@ -231,7 +231,8 @@ const OWN_KEY_LIST_PARTIALS: Readonly<Record<OwnKeyListContract, (requests: Requ
 };
 
 /**
- * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys only for receivers with a complete own key table.
+ * The body of an own-key list `contract` (`OWN_KEY_LISTS`), whose keys are of the kind its row names. Materialize keys
+ * only for receivers with a complete own key table.
  */
 export function nativeRealmOwnKeyListDefinition(
   tx: PhysicalModuleReservations,
