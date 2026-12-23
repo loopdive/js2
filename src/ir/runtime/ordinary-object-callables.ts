@@ -174,6 +174,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own).
+  "js.object.transfer-array-buffer": declaration("js.object.transfer-array-buffer", [EXTERNAL, FLAGS], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
@@ -203,6 +205,18 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
   "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
+  // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
+  // the write of them with a new one on top, and their removal, which leaves the stack disposed.
+  "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
+  "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
+  "js.object.dispose-capability-resources": declaration(
+    "js.object.dispose-capability-resources",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.dispose-capability-push": declaration("js.object.dispose-capability-push", [EXTERNAL, EXTERNAL], []),
+  "js.object.disposable-stack-take": declaration("js.object.disposable-stack-take", [EXTERNAL], [EXTERNAL]),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
