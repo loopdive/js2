@@ -58,10 +58,17 @@ export function octane_teardown() {
 }
 `;
 
+/** The exports with a number signature: the native lanes read no JSDoc type, and only a typed export is host-callable. */
+const typedExports = (epilogue) =>
+  epilogue
+    .replace("octane_run(reps)", "octane_run(reps: number): number")
+    .replace("octane_teardown()", "octane_teardown(): number");
+
 /**
  * Build the driver source for one benchmark.
  * @param {string} bench manifest benchmark key
- * @param {{ tamper?: boolean }} [opts] `tamper` appends the manifest's
+ * @param {{ tamper?: boolean, typed?: boolean }} [opts] `typed` annotates the two exports, which makes the driver a
+ *   TypeScript file (the `ir` lane). `tamper` appends the manifest's
  *   validation-breaking snippet (self-test: a validated bench must then report
  *   `wrong-result`, proving a wrong answer cannot score).
  * @returns {string}
@@ -76,7 +83,7 @@ export function buildDriver(bench, opts = {}) {
     if (!meta.tamper) throw new Error(`benchmark ${bench} has no tamper snippet in manifest.json`);
     parts.push(meta.tamper);
   }
-  parts.push(EPILOGUE);
+  parts.push(opts.typed ? typedExports(EPILOGUE) : EPILOGUE);
   return parts.join("\n");
 }
 
