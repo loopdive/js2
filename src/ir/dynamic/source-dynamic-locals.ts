@@ -10,10 +10,18 @@
  * `n = c ? "s" : 1`), and a local a later store of which from-ast lowers as the dynamic value (provenance's
  * `lowers-dynamic` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
  * concatenates, so the local must hold the value itself, never its ToNumber), and (#8817) of what only the program shows:
- * a top-level binding in its dynamic home, a function's dynamic result, a member of an instance, and a built-in's result, also
- * through a variable that holds the built-in. A ToNumeric compound (`-=`, `++`) stores a number and never widens a number.
- * Still refused by name, by from-ast: a method's result on a receiver with a syntactic annotation (`n = s.charCodeAt(0)`,
- * `s: string`), which some lowerings answer typed, and a read of a global function as a value (`var p = parseInt`).
+ * a top-level binding in its dynamic home, a function's dynamic result, `this` and its members, a member of an instance, a
+ * built-in's result, also through a variable that holds the built-in, and a local of several types (`c ? "a" : 1`, `s || 1`)
+ * that the checker narrows. A ToNumeric compound (`-=`, `++`) stores a number and never widens a number.
+ *
+ * Still refused by name, as a store into a number local:
+ * - a method's result on a receiver with a syntactic annotation (`n = s.charCodeAt(0)`, `s: string`), which some lowerings
+ *   answer typed;
+ * - a local annotated with anything but a primitive type (`let u: string | number = c ? "a" : 1`, `let u: any = …`), once
+ *   the checker narrows it to a number: this module answers for unannotated locals only;
+ * - an imported function's result that is a number (`callCarries` takes it for dynamic, the flow rule refuses it);
+ * - a widened local that is then returned as an annotated `number`.
+ * A value from-ast has no lowering for (`var p = parseInt`, `super.x`, a tagged template) is refused wherever it stands.
  *
  * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.

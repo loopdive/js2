@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8817 — on the Prepared path a function-level local created with a number and later stored a value that only the
-// program shows to be the dynamic value (a script `var`'s, a function's result, a built-in's) aborted its function:
+// program shows to be the dynamic value (a script `var`'s, a function's result, a built-in's, a member of `this`) aborted its function:
 // `assignment to "x" (f64) got dynamic`, `compound assign RHS has no numeric carrier`. It now lives on the dynamic
 // carrier; a local whose stores from-ast lowers to numbers stays an f64.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -86,10 +86,48 @@ function ofRealm() {
 out += show(member(3)) + show(member("s")) + show(added(3)) + show(added("s")) + show(direct(3)) + show(direct("s"));
 out += show(ofClass(3)) + show(ofClass("s")) + show(ofRealm());`;
 
+// The checker types each of these members a number; from-ast reads them off the dynamic `this`, whoever binds it.
+const MEMBERS_OF_THIS = `${SHOW}
+class A {
+  text = "abc"; list = [1, 2]; #own = 5;
+  constructor() { this.w = 4; var n = 0; n = this.w; this.fromConstructor = n; }
+  added() { var t = 0; for (var i = 0; i < 3; i++) t += this.w; return t; }
+  stored() { var n = 0; n = this.w; return n; }
+  aliased() { var self = this, n = 0; n = self.w; return n; }
+  length() { var n = 0; n = this.text.length; n += this.list[1]; return n; }
+  own() { var n = 0; n = this.#own; n += this.#own; return n; }
+  itself() { var n = 0; n = this; return n.w; }
+  arrow() { return (() => { var n = 0; n = this.w; return n; })(); }
+  get read() { var n = 1; n += this.w; return n; }
+  *each() { var n = 0; n = this.w; yield n; }
+  static size = 6;
+  static { var m = 0; m = this.size; out += show(m); }
+  static sized() { var n = 0; n = this.size; return n; }
+}
+class List extends Array { count() { var n = 0; n = this.length; return n; } }
+var a = new A();
+out += show(a.fromConstructor) + show(a.added()) + show(a.stored()) + show(a.aliased()) + show(a.length()) + show(a.own());
+out += show(a.itself()) + show(a.arrow()) + show(a.read) + show(A.sized()) + show(new List(1, 2).count());
+for (var v of a.each()) out += show(v);
+a.w = "s"; out += show(a.added()) + show(a.stored()) + show(a.aliased()) + show(a.read);
+var object = { w: 4, method() { var n = 0; n = this.w; return n; }, get read() { var n = 1; n += this.w; return n; } };
+out += show(object.method()) + show(object.read);
+var top = 7, script = () => { var n = 0; n = this.top; return n; };
+{ let n = 0; n = this.top; out += show(n) + show(script()); }`;
+
 const NARROWED = `${SHOW}
 function string(c) { let u = c ? "a" : 1; let n = 2; if (typeof u === "number") n = u; return n; }
 function orNull(c) { let u = c ? null : 1; let n = 2; if (u !== null) n = u; return n; }
 function orBoolean(c) { let u = c ? true : 1; let n = 2; if (typeof u === "number") n = u; return n; }
+function or(s) { var t = s ? "a" : "", u = t || 1, n = 2; if (typeof u === "number") n = u; return n; }
+function and(s) { var t = s ? "a" : "", u = t && 1, n = 2; if (typeof u === "number") n = u; return n; }
+function nullish(s) { var t = s ? "a" : null, u = t ?? 1, n = 2; if (typeof u === "number") n = u; return n; }
+function assigned(s) { var t = s ? "a" : "", u = (t ||= 1), n = 2; if (typeof u === "number") n = u; return n; }
+function chained(s) { var t = s ? "a" : "", u = t || (s === 0 && 1) || 3, n = 2; if (typeof u === "number") n = u; return n; }
+function ofBoolean(s) { var t = s > 1, u = t || 1, n = 2; if (typeof u === "number") n = u; return n; }
+out += show(or(true)) + show(or(false)) + show(and(true)) + show(and(false)) + show(nullish(true)) + show(nullish(false));
+out += show(assigned(true)) + show(assigned(false)) + show(chained(true)) + show(chained(false)) + show(chained(0));
+out += show(ofBoolean(2)) + show(ofBoolean(0));
 out += show(string(true)) + show(string(false)) + show(orNull(true)) + show(orNull(false));
 out += show(orBoolean(true)) + show(orBoolean(false));`;
 
@@ -108,6 +146,7 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
     ["the result of a built-in the program may have replaced", BUILT_INS],
     ["the result of a built-in held by a variable", HELD_BUILT_INS],
     ["a member of an instance", INSTANCES],
+    ["`this` and its members in a class, an object literal and a Script", MEMBERS_OF_THIS],
     ["a local of several types the checker narrows", NARROWED],
   ])(
     "%s: no abort, agrees with node",
@@ -133,8 +172,9 @@ describe("#8817 a local stored a value the program shows to be dynamic lives on 
       function compound(v) { var n = 1; n *= text; n -= v; return n; }
       function converted(v) { var n = 0; n = +text; n = parseInt(v); n = Number(v); n = v | 0; return n; }
       function constant(v) { var n = 0; n = Number.MAX_VALUE; n = NaN; n = Infinity; n = v ? 1 : 2; return n; }
-      var r = home() + math(1) + compound(1) + converted(1) + constant(1);`;
-    const locals = ["home.n", "math.n", "compound.n", "converted.n", "constant.n"];
+      function joined(v) { var n = 0, a = v ? 1 : 2, b = 3; n = a || b; n = a && b; n = v ? a : b; return n; }
+      var r = home() + math(1) + compound(1) + converted(1) + constant(1) + joined(1);`;
+    const locals = ["home.n", "math.n", "compound.n", "converted.n", "constant.n", "joined.n"];
     expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
   }, 120_000);
 });

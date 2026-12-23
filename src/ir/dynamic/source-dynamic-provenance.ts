@@ -217,10 +217,12 @@ function provenanceWith(
     lowersDynamic,
     resultCarries: mayCarry,
   });
-  // (#8817) Typed arms of several JavaScript types (`c ? "a" : 1`) have no typed slot: from-ast joins them as the
-  // dynamic value. `may-carry` leaves them to the rules about a binding's stores (`storeRetypes`).
-  const joinsSeveralTypes = (node: ts.ConditionalExpression): boolean =>
-    jsTagsOfFact(typeOracle.typeFactOf(node)).size > 1;
+  // (#8817) Typed values of several JavaScript types (`c ? "a" : 1`, `s || 1`) have no typed slot: from-ast joins them
+  // as the dynamic value. `may-carry` leaves them to the rules about a binding's stores (`storeRetypes`).
+  const joinCarries = (join: ts.Expression, one: ts.Expression, other: ts.Expression, question: Question): boolean =>
+    walk(one, question) ||
+    walk(other, question) ||
+    (question === "lowers-dynamic" && jsTagsOfFact(typeOracle.typeFactOf(join)).size > 1);
   const walk = (expression: ts.Expression, question: Question): boolean =>
     staysDynamic(expression) || valueCarries(expression, question);
   /** The value may be the dynamic value for a user that takes a number out of a number vector typed. */
@@ -240,15 +242,12 @@ function provenanceWith(
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
     if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
-    if (ts.isConditionalExpression(node)) {
-      const armCarries = walk(node.whenTrue, question) || walk(node.whenFalse, question);
-      return armCarries || (question === "lowers-dynamic" && joinsSeveralTypes(node));
-    }
+    if (ts.isConditionalExpression(node)) return joinCarries(node, node.whenTrue, node.whenFalse, question);
     if (ts.isBinaryExpression(node))
-      return yieldsOperandOrSum(node) && (walk(node.left, question) || walk(node.right, question));
+      return yieldsOperandOrSum(node) && joinCarries(node, node.left, node.right, question);
     if (answersNumber(node)) return false;
     if (ts.isCallExpression(node)) return answers.callCarries(node, question);
-    if (question === "lowers-dynamic") return answers.lowersDynamic(node);
+    if (question === "lowers-dynamic") return answers.leafLowersDynamic(node);
     switch (node.kind) {
       // Number, Boolean and (#7354 Str) string literals, and the unary operators whose result is a number or a
       // Boolean whatever the operand (`-v`, `!v`, `++v`, (#8668) `v++`). Every other kind (members, calls of anything

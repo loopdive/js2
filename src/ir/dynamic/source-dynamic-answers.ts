@@ -6,12 +6,12 @@
  * from-ast answers through the dispatcher, whatever the checker types it: (#8817) a member of the realm's own object
  * (unless it folds, `source-number-answers.ts`), a member of a value that is itself the dynamic value, every method call
  * but one on an annotated receiver, a call through a binding that holds the dynamic value (`var m = Math.floor; m(x)`),
- * and (#8049) every value the realm makes: an array literal, a function, a class, a regular expression, an instance.
+ * `this` whoever binds it (`environmentRead`), and (#8049) every value the realm makes: an array literal, a function, a
+ * class, a regular expression, an instance.
  */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
-import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding } from "../modules/module-binding-script-var.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
 
@@ -23,8 +23,12 @@ export type Question = "may-carry" | "lowers-dynamic";
 
 type MemberAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
-/** (#8049) The values the realm makes. An array literal here is always the realm's: `sourceNumberVectors` has the others. */
-const REALM_VALUES: ReadonlySet<ts.SyntaxKind> = new Set([
+/**
+ * `this`, and (#8049) the values the realm makes. An array literal here is always the realm's: `sourceNumberVectors` has
+ * the others.
+ */
+const DYNAMIC_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.ThisKeyword,
   ts.SyntaxKind.ObjectLiteralExpression,
   ts.SyntaxKind.ArrayLiteralExpression,
   ts.SyntaxKind.RegularExpressionLiteral,
@@ -44,8 +48,8 @@ export interface DynamicAnswerFacts extends Pick<RealmGlobals, "isPristineGlobal
 
 export interface DynamicAnswers {
   readonly callCarries: (call: ts.CallExpression, question: Question) => boolean;
-  /** from-ast lowers `node`, no binding, call or operator, as the dynamic value. */
-  readonly lowersDynamic: (node: ts.Expression) => boolean;
+  /** from-ast lowers `node`, a leaf of the walk (no binding, call or operator), as the dynamic value. */
+  readonly leafLowersDynamic: (node: ts.Expression) => boolean;
 }
 
 export function sourceDynamicAnswers(facts: DynamicAnswerFacts): DynamicAnswers {
@@ -62,7 +66,7 @@ export function sourceDynamicAnswers(facts: DynamicAnswerFacts): DynamicAnswers 
   };
   const memberLowersDynamic = (member: MemberAccess): boolean => {
     const receiver = skipOuterExpressions(member.expression);
-    return isRealmObject(receiver) || isAmbientThis(receiver) || facts.lowersDynamic(receiver);
+    return isRealmObject(receiver) || facts.lowersDynamic(receiver);
   };
   const callCarries = (call: ts.CallExpression, question: Question): boolean => {
     const direct = sourceFunctionCallee(checker, call);
@@ -84,7 +88,7 @@ export function sourceDynamicAnswers(facts: DynamicAnswerFacts): DynamicAnswers 
   };
   return {
     callCarries,
-    lowersDynamic: (node) => (isMember(node) ? memberLowersDynamic(node) : REALM_VALUES.has(node.kind)),
+    leafLowersDynamic: (node) => (isMember(node) ? memberLowersDynamic(node) : DYNAMIC_KINDS.has(node.kind)),
   };
 }
 

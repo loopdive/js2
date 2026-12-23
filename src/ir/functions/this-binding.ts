@@ -13,7 +13,7 @@
  * parameter (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is
  * `undefined`.
  */
-import { functionLikeReferencesOwnThis, isReceiverBindingFunction } from "../../shared/body-references-own-this.js";
+import { functionLikeReferencesOwnThis } from "../../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../../shared/is-strict-function.js";
 import {
   isFunctionConstructor,
@@ -149,17 +149,6 @@ export function takeNewTarget(builder: IrFunctionBuilder, self: IrValueId): IrVa
   if (type.kind !== "closure") throw new Error("ir/this-binding: the take of new.target needs its own closure");
   const own = builder.emitCoerceToExternref(builder.emitCallablePack(self, type.signature));
   return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_TAKE_NEW_TARGET), [own], irDynamic())!;
-}
-
-/**
- * (#7687) A `this` that `bindEntryThis` binds, the dynamic receiver: a function declaration's or function
- * expression's own, or one an arrow inherits from it. A class member's is its typed `__self`; an object-literal
- * method's or accessor's, and the script's, are not claimed here.
- */
-export function isAmbientThis(node: ts.Expression): boolean {
-  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
-  const binder = ts.findAncestor(node, (ancestor) => isReceiverBindingFunction(ancestor) || ts.isClassLike(ancestor));
-  return binder !== undefined && (ts.isFunctionExpression(binder) || ts.isFunctionDeclaration(binder));
 }
 
 export type TopLevelThisPlan = (node: ts.Node) => "script" | "module" | "undetermined" | undefined;

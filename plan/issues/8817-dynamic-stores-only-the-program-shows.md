@@ -91,6 +91,16 @@ The same comparison holds on main 2cd4ebd567 (row 41 alone). There, two tests of
 `issue-8049-prepared-dynamic-widening` fail with and without this branch, with the same output: they read the names of
 locals that now share a slot (#8757), or expect a refusal of `super` that main no longer gives.
 
+## Second review (2026-12-23)
+
+| finding | outcome |
+| --- | --- |
+| B1: a member of a class's `this` refuses the whole program (`t += this.w`, `n = self.w`, `n = this.w.length`, in a constructor too) | fixed: from-ast reads every `this` as the dynamic value (`environmentRead`), so `this` is one of the kinds that lower to it, whoever binds it. That also closes an object literal's method, a Script's top level, a generator, a static block, a field's arrow and `n = this`. `isAmbientThis`, whose only user this was, is gone |
+| B2: locals of several types are seen through `?:` and `??` only | fixed for `\|\|`, `&&`, `??` and their assignments: one `joinCarries` answers the conditional and the operators. An annotated local (`let u: string \| number`, `any`) stays refused by name; the header of `source-dynamic-locals.ts` lists it with the other gaps |
+| B3: `lowersDynamic` names an input and an output | the output is `leafLowersDynamic` |
+
+Measured on main 645a718e00: `scripts/prepared-byte-identity.mts`, 805 programs, still changes row 41 alone.
+
 ## Left open
 
 - A global function read as a value (`var p = parseInt`) is refused by from-ast ("identifier is not in scope"), whatever is
@@ -100,6 +110,9 @@ locals that now share a slot (#8757), or expect a refusal of `super` that main n
   main). The compile takes 176 s.
 - `n = s.charCodeAt(0)` with an annotated `s: string` is still refused by name: some lowerings answer it typed
   (`matchProvenCharRead`), so widening would box a number.
+- An annotated local that is not of a primitive type, read where the checker narrows it to a number, is still refused by
+  name (B2). So is a widened local returned as an annotated `number`; a class method with any annotated `number` result
+  is refused whatever it returns, as on main.
 - `n = num(1)` with an imported `num` whose result is a number is still refused by the flow rule: `callCarries` asked
   `may-carry` takes every imported function's result for dynamic.
 - A store that aborted could hide a gap of the program: `n = String.fromCharCode(65).length` in a program without any
