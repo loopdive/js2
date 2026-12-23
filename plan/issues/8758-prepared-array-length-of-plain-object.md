@@ -1,7 +1,8 @@
 ---
 id: 8758
 title: "Prepared: an array's `length` set to an object whose `toString` the realm does not hold is a wrong TypeError"
-status: in-progress
+status: done
+completed: 2026-12-23
 created: 2026-12-23
 updated: 2026-12-23
 priority: medium
@@ -52,6 +53,15 @@ property.
   never looks at the error it catches was right by luck and aborts now, and so does one that deleted the root's
   `toString` through `Object.getPrototypeOf({})`.
 - No test262 file that sets a length loses its pass.
+
+## Result
+
+2026-12-23, standalone, IR path, main d92547eaee against 9a08cd5213 (the later commits do not change what a program
+answers):
+
+- 428 test262 files that set a length: 417 pass before and after, and no file changes its verdict.
+- Two reviews with fresh context. The first stopped the version that answered the RangeError; the second found no wrong
+  answer left.
 
 ## Left for later issues
 
