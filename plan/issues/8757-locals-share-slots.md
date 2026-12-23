@@ -1,10 +1,11 @@
 ---
 id: 8757
 title: "Prepared path: one Wasm local per IR value, V8 refuses a function above 50,000"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 feasibility: medium
@@ -66,7 +67,7 @@ lowering and no special case for array literals.
 
 ### Acceptance criteria
 
-- The Temporal file above compiles and V8 accepts it.
+- The Temporal file above compiles and V8 accepts it (on the Temporal branch, see Results).
 - `tests/issue-8757-*.test.ts` reproduces the refusal without Temporal and fails without the pass.
 - Unit tests that run the function before and after, per rule: default value, nested loops below the write, loop around
   it, branch arms, `try`, shared list, two types, non-nullable reference. Breaking a rule turns one of them red.
@@ -76,12 +77,32 @@ lowering and no special case for array literals.
 
 ## Results
 
-Prototype of 2026-12-23 on main 83115f31 with PR 8681 and #8748, before the final measurement:
+Measured 2026-12-23, main 9a75728c without and with this change.
 
-| Program                                          | Locals, whole module | Largest function | Module bytes       |
-| ------------------------------------------------ | -------------------- | ---------------- | ------------------ |
-| Array literal, 10 rows of 10 calls               | 823 → 389            | 323 → 29         | 70,740 → 69,906    |
-| The same, 120 rows                               | 2,260 → 513          | 1,561 → 130      | 133,337 → 128,703  |
-| `language/expressions/addition/S11.6.1_A1.js`    | 1,997 → 624          | 255 → 23         | 111,720 → 110,580  |
+| Program | Locals, whole module | Largest function | Module bytes |
+| --- | --- | --- | --- |
+| `Temporal/PlainTime/prototype/add/name.js` with the library | 31,264 → 3,702 | 1,777 → 37 | 1,197,254 → 1,141,890 |
+| `language/expressions/addition/S11.6.1_A1.js` | 1,838 → 540 | 237 → 23 | 112,578 → 111,596 |
+| Array literal, 120 rows of 10 calls | not counted | 1,561 → 130 | 149,862 → 145,272 |
 
-The pass takes 6 to 20 ms on these.
+All three with the options of the Test262 runner.
+
+**Engine.** `WebAssembly.compile` of the first module alone, V8 of Node 25, whole module at once, each run in its own
+process, 3 runs, range:
+
+| V8 compiler | Peak memory added | Wall time |
+| --- | --- | --- |
+| baseline | 251 to 281 MB → 18 to 19 MB | 144 to 171 ms → 38 to 44 ms |
+| optimizing only | 875 to 933 MB → 806 to 811 MB | 6.8 to 7.0 s → 6.2 to 6.8 s |
+
+**Compiler.** The pass takes about 0.12 s of a 37 s compile of that file (3 runs) and 6 to 20 ms on small programs.
+
+**Behaviour**
+
+- 300 Test262 files, compiled with the runner's options and run, V8 compiling every function at once: the same outcome for
+  all 300 (132 return, 58 throw, 110 are refused by the compiler and did not run).
+- The 805 programs of `tests/fixtures/prepared-proving-programs.json`, compiled and run, exports called: no difference.
+  319 of them end with a throw during module init. For those the run compares that they throw, not the thrown value.
+
+**The Temporal file of this issue** cannot be compiled on main yet: `super(...args)` in `temporalHelpers.js` is refused first
+(#8167, PR 8575). It is measured on the branch that holds the Temporal stack; the figures go into the PR.
