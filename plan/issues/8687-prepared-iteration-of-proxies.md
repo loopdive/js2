@@ -33,8 +33,8 @@ Issue 8541 left the iteration of a proxy out by name. `built-ins/Array/fromAsync
 
 ## Implementation Plan
 
-- **Dispatch.** `byIterableKind` (`src/ir/program/dynamic-for-of.ts`) passes a proxy on to `iteratorMethodOf`, which
-  reads its `@@iterator` by `objectOperation` (issue 8541), once. A missing one is the caller's array-like or TypeError
+- **Dispatch.** `byIterableKind` (`src/ir/program/dynamic-for-of.ts`) passes a proxy on to `symbolMethodOf`, which
+  reads its `@@iterator` by `objectOperation` (issue 8541), once; `for await` reads `@@asyncIterator` there too. A missing one is the caller's array-like or TypeError
   arm, as for any object.
 - **Its iterator.** `iterationByMethod` treats a proxy as an object without a realm brand, as it does a function:
   Array.prototype's `values` walks the indices, whose `length` and elements the shared array-like steps already read by
@@ -60,7 +60,7 @@ well: an array's element is not read, and `value` of an iterator's skipped resul
 - The programs of `tests/issue-8687-ir-iterate-proxies.test.ts` print what node prints, the order of trap calls included.
 - A program that holds no proxy compiles to the same bytes.
 - No test262 file that names `Proxy` and iterates is lost.
-- Quality: the read of `@@iterator` by trap is written once, in `iteratorMethodOf`; elsewhere a proxy is an object as
+- Quality: the read of `@@iterator` by trap is written once, in `symbolMethodOf`; elsewhere a proxy is an object as
   a function is (`IS_OBJECT`); no read by name in the protocol that bypasses `getNamedOf`.
 
 ## Result (2026-12-23)

@@ -53,4 +53,20 @@ print(new Map(traced("map", entries)).get(1));
 var values = [1, 1, 2];
 print(new Set(traced("set", values)).size);
 `));
+
+  it("runs `for await` over a proxy of an array, and over an async iterator that is a proxy and is closed", () =>
+    printsAsNode(`${TRACED}
+var n = 0;
+var iterator = {
+  next: function () { return Promise.resolve({ value: n, done: n++ > 1 }); },
+  "return": function () { print("closed"); return Promise.resolve({}); }
+};
+var iterable = {};
+iterable[Symbol.asyncIterator] = function () { return traced("iterator", iterator); };
+var run = async function () {
+  for await (var v of traced("array", [1, 2])) print(v);
+  for await (var w of traced("iterable", iterable)) { print(w); if (w === 1) break; }
+};
+run().then(function () { print("end"); });
+`));
 });
