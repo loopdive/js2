@@ -87,7 +87,7 @@ const TRACER = String.raw`
 })();`;
 
 const library = readFileSync(process.argv[2], "utf8");
-const context = createContext({ HITS: Object.create(null) });
+const context = createContext({ HITS: Object.create(null), OUT: { push() {} } });
 const expose =
   "Object.defineProperty(globalThis, 'Temporal', { value: Temporal, writable: true, configurable: true });";
 new Script(`(() => { "use strict"; ${library}\n${expose} })()`, { filename: "LIB" }).runInContext(context);
@@ -95,9 +95,7 @@ runInContext(SETUP, context);
 const DESCRIPTOR_KEYS = ["get", "set", "value", "writable", "configurable", "enumerable"];
 context.NAMES = [...new Set(library.match(/[A-Za-z_$][\w$]*/g))].filter((name) => !DESCRIPTOR_KEYS.includes(name));
 new Script(TRACER, { filename: "tracer" }).runInContext(context);
-const programs = process.argv[3]
-  ? Object.values(JSON.parse(readFileSync(process.argv[3], "utf8")))
-  : [`var OUT = { push() {} };\n${CALLS}`];
+const programs = process.argv[3] ? Object.values(JSON.parse(readFileSync(process.argv[3], "utf8"))) : [CALLS];
 for (const program of programs) runInContext(`(function () {${program}\n})()`, context);
 
 const lines = library.split("\n");
