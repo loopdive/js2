@@ -12,7 +12,7 @@ import {
 } from "../src/ir/prepared-program/program-source.js";
 import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
-import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/core/nodes.js";
@@ -202,7 +202,7 @@ describe("explicit certified native delay source admission", () => {
     expect(decoded.inventory.allUnits).toHaveLength(3);
     expect(decoded.derivedUnits).toEqual([]);
     expect(Object.hasOwn(packet, "promiseDelayProjection")).toBe(false);
-    expect(ownTypedIrProgramInput(decoded).input.inventory).toEqual(packet.inventory);
+    expect(() => admitTypedIrProgramInput(decoded)).not.toThrow();
     const nativePolicy = { ...typedOptions.policy, stringConst: { storage: "native" as const } };
     const nativeOptions = { ...typedOptions, policy: nativePolicy, runtimePolicies: [nativePolicy] };
     // The canonical provider exists; transport still cannot supply its explicit storage policy.

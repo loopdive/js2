@@ -579,7 +579,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
