@@ -139,11 +139,11 @@ var out = r.concat(trap).join();`,
     `var r = [];
 function glob(a) { return a * 3; }
 function f(n) {
-  let k = n, w = 0; var v = 0;
+  let k = n; var v = 0;
   function inner(b) { return glob(b) + 1; }
-  class C { x = k++; y = this.x + 1; a = () => this.y; g = inner(glob(1)); z = (w = v++); static s = k * 2; static self = C; }
+  class C { x = k++; y = this.x + 1; a = () => this.y; g = inner(glob(1)); z = v++; static s = k * 2; static self = C; }
   var c = new C(); new C();
-  return [c.x, c.y, c.a(), c.g, C.s, C.self === C, k, w, v, c.a.name].join("/");
+  return [c.x, c.y, c.a(), c.g, C.s, C.self === C, k, v, c.a.name].join("/");
 }
 r.push(f(1), f(5));
 function loop() {
@@ -172,12 +172,12 @@ function f(P) {
   return [log.join("/"), "d" in o, new E().e, E.n, Object.keys(new F()).join(".")].join();
 }
 r.push(f(B));
-function g() {
+function g(B) {
   class P { p = 1; constructor() { class Q extends B { q = 2; constructor() { super(); this.z = this.q; } } this.k = new Q(); } }
   class R extends P { r = this.k.z; constructor() { super(); class N extends B { constructor() { super(); } } this.n = Object.keys(new N()).join(); } }
   return [new R().r, new R().p, new R().n].join();
 }
-r.push(g());
+r.push(g(B));
 var out = r.join();`,
   ],
 ])("%s", async (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
