@@ -40,6 +40,7 @@ import {
 import {
   symbolDescriptiveString,
   unheldSymbolKeyOwners,
+  readSpelledValues,
   wellKnownSymbol,
   wellKnownSymbolNamed,
   wellKnownSymbolOf,
@@ -915,6 +916,7 @@ export function accessSymbolKey(
   const spelled = name === undefined ? "a Symbol key known only at run time" : `Symbol.${name}`;
   const unresolved = unmodelledKeyPath(b, site.instr, site.recv, site.key, site.mode.kind === "write");
   return [
+    ...readSpelledValues(b, b.objects, name),
     ...unresolved.instrs,
     b.branch(
       unresolved.unmodelled,

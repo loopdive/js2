@@ -102,6 +102,7 @@ import {
   holdsIteratorPrototype,
   holdsRegExpExec,
   namesUnheldSymbol,
+  readsSymbolKey,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -433,8 +434,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsIteratorPrototype(program) && objects.iteratorKey
       ? [identityRung(ITERATOR_PROTOTYPE_ITERATOR_ID, (_, call, r) => [carried(call.receiver, r)], {})]
       : []),
-    // (#8589) Function.prototype[@@hasInstance], whose key only a source that names `Symbol` reads.
-    ...(objects.namesSymbol ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
+    // (#8589) Function.prototype[@@hasInstance], held where the source reads its key.
+    ...(readsSymbolKey(objects, "hasInstance") ? [identityRung(HAS_INSTANCE_ID, functionHasInstance, {})] : []),
     // (#8129) String.prototype[@@iterator] alike.
     ...(holdsFamily(program, "stringIterator") && objects.iteratorKey
       ? [identityRung(STRING_ITERATOR_ID, stringIteratorMethod, {})]

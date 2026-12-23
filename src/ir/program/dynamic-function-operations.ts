@@ -35,6 +35,7 @@ import {
   article,
   holdsFamily,
   isOrdinaryObject,
+  readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -475,15 +476,14 @@ function instanceofOperator(
       ];
     };
   const byMethod: Arm = (r) => {
-    const [method, absent, ordinary] = [b.fresh(), b.fresh(), b.fresh()];
-    const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
+    const [method, absent] = [b.fresh(), b.fresh()];
     const absentNotCallable: Arm = (s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)];
+    const realms = realmsOwn(b, instr, method, absent);
     return [
       ...getMethod(b, instr, target, "hasInstance", method, absent),
       ...realms.instrs,
-      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: ordinary, resultType: BOOLEAN },
       b.branch(
-        ordinary,
+        realms.ordinary,
         hasInstanceSteps(b, instr, value, target, absentNotCallable, unwrapsBound),
         called(method),
         r,
@@ -503,6 +503,29 @@ function instanceofOperator(
         BOOLEAN,
       ),
     ];
+  };
+}
+
+/**
+ * Whether InstanceofOperator takes OrdinaryHasInstance: `method` is `absent` or the realm's own. (#8589) The realm holds
+ * its own where the source reads `Symbol.hasInstance`; elsewhere only a complete Function.prototype row (an own-key
+ * list's) does, and a call of it is the run-time abort of a built-in the realm cannot call.
+ */
+function realmsOwn(
+  b: Builders,
+  instr: IrInstr,
+  method: IrValueId,
+  absent: IrValueId,
+): { readonly instrs: readonly IrInstr[]; readonly ordinary: IrValueId } {
+  if (!readsSymbolKey(b.program.objects, "hasInstance")) return { instrs: [], ordinary: absent };
+  const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
+  const ordinary = b.fresh();
+  return {
+    instrs: [
+      ...realms.instrs,
+      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: ordinary, resultType: BOOLEAN },
+    ],
+    ordinary,
   };
 }
 

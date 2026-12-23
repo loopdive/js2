@@ -16,7 +16,7 @@ import {
 import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
+import { readSpelledValues, unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
@@ -89,12 +89,13 @@ export function unlessUnheldOwnKey(
       ? stringKeyed(b, instr, computed, () => identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r)))
       : [],
   );
-  const symbols =
-    key === undefined && keyValue !== undefined ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [];
-  const tests = [...partial, ...symbols];
-  return tests.length === 0 || keyValue === undefined || !program.objects.listsOwnKeys
-    ? builtinMethodChain(b, tests, then, CARRIER)
-    : unlessStored(b, object, keyValue, tests, then);
+  const symbolKey = key === undefined && keyValue !== undefined && b.kinds.kindsOf(keyValue).includes("symbol");
+  const tests = [...partial, ...(symbolKey ? unheldSymbolKeyTests(b, instr, program, object, keyValue) : [])];
+  const guarded =
+    tests.length === 0 || keyValue === undefined || !program.objects.listsOwnKeys
+      ? builtinMethodChain(b, tests, then, CARRIER)
+      : unlessStored(b, object, keyValue, tests, then);
+  return symbolKey ? (r) => [...readSpelledValues(b, program.objects), ...guarded(r)] : guarded;
 }
 
 /** (#8547) The chain of `tests` before `then`, each holding only where `object` does not store `key`. */
@@ -166,8 +167,7 @@ function unheldSymbolKeyTests(
   object: IrValueId,
   key: IrValueId,
 ): (() => BuiltinMethodTest)[] {
-  if (!b.kinds.kindsOf(key).includes("symbol")) return [];
-  return [...unheldSymbolKeyOwners(program)].flatMap(([name, owners]) =>
+  return [...unheldSymbolKeyOwners(program, b.admitted)].flatMap(([name, owners]) =>
     owners.map((id) => () => {
       const owner = identityTest(b, instr, id, object, (r) =>
         b.abort(instr, `the realm does not hold ${id}[Symbol.${name}]`, r),

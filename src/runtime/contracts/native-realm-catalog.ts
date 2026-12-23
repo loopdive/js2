@@ -654,7 +654,15 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
   ["%String.prototype%", STRING_ITERATOR_ID],
 ]);
 /** (#8589) §23.1.3.41: the owner of an `@@unscopables` object, with the object. */
-export const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
+const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
+/**
+ * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
+ * symbol: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for the key.
+ */
+export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, readonly string[]> = new Map([
+  ["hasInstance", [HAS_INSTANCE_ID]],
+  ["unscopables", [...UNSCOPABLES_OBJECTS.values()]],
+]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
  * (getter-only, configurable), (#8119) a default iterator's owner's `@@iterator` (writable, configurable), (#8589)
@@ -1957,6 +1965,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...NUMBER_PREDICATES.map((key) => realmMethodId("Number", key)),
   // (#8589) Appended, so no earlier selector moves.
   HAS_INSTANCE_ID,
+  // (#8589) Appended alike: the object a read of `Symbol.unscopables` names.
+  ARRAY_UNSCOPABLES_ID,
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

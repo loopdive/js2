@@ -58,7 +58,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   HAS_INSTANCE_ID,
-  UNSCOPABLES_OBJECTS,
+  SPELLED_SYMBOL_KEYED_VALUES,
   STRING_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
@@ -350,6 +350,8 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 };
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
+/** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
+const SPELLED_VALUES: ReadonlySet<string> = new Set([...SPELLED_SYMBOL_KEYED_VALUES.values()].flat());
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -372,7 +374,7 @@ function pinDataMethods(uses: readonly Use[]) {
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
       p.key.value !== "constructor" && (all || keys.has(p.key.value) || always.includes(p.key.value))
-        ? propertyFunctions(p)
+        ? propertyFunctions(p).filter((id) => !SPELLED_VALUES.has(id))
         : [],
     );
   };
@@ -739,16 +741,14 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
   ]);
 }
 /**
- * The values a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
- * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`), (#8589) Function.prototype's
- * `@@hasInstance` and Array.prototype's `@@unscopables` object.
+ * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
+ * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`). (#8589) A value only the
+ * program's read of its key reaches (`SPELLED_SYMBOL_KEYED_VALUES`) is held where that read names it.
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
   [WELL_KNOWN_SYMBOL_IDS.split, REGEXP_PROTOTYPE_ID, REGEXP_SPLIT_ID],
   ...SPECIES_CONSTRUCTORS.map((name) => [WELL_KNOWN_SYMBOL_IDS.species, `%${name}%`, speciesGetterId(name)] as const),
   ...[...DEFAULT_ITERATORS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.iterator, owner, value] as const),
-  [WELL_KNOWN_SYMBOL_IDS.hasInstance, FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID],
-  ...[...UNSCOPABLES_OBJECTS].map(([owner, value]) => [WELL_KNOWN_SYMBOL_IDS.unscopables, owner, value] as const),
 ];
 /**
  * The {@link SYMBOL_KEYED_VALUES} of each held owner, where the program reads the symbol: the realm then holds the
@@ -760,11 +760,8 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
   );
   // A computed read or a property descriptor on %Symbol% exposes the same key without a selector call.
   const fromConstructor = held.has(SYMBOL_ID);
-  // A bootstrap owner (Function.prototype, whose @@hasInstance is the one such row) is held in every realm.
   return SYMBOL_KEYED_VALUES.flatMap(([symbol, owner, value]) =>
-    (fromConstructor || read.has(symbol)) && (held.has(owner) || NATIVE_REALM_CATALOG.bootstrap.includes(owner))
-      ? [value]
-      : [],
+    (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
   );
 }
 /**

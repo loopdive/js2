@@ -31,13 +31,17 @@ import {
   holdsFamily,
   holdsIteratorPrototype,
   isSymbolKind,
+  readsSymbolKey,
   type CarrierKind,
   type LegalizationProgram,
+  type ProgramObjects,
 } from "./dynamic-value-kinds.js";
 import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
+  FUNCTION_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ID,
+  SPELLED_SYMBOL_KEYED_VALUES,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
 import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
@@ -95,6 +99,22 @@ export function getMethod(
   ];
 }
 
+/**
+ * (#8589) The reads that name each value a walk for the key `name` (any well-known symbol where `undefined`) may find
+ * because the source reads its key (`SPELLED_SYMBOL_KEYED_VALUES`): the realm holds such a value only where a use
+ * names it, and the source's own read may be in a function the selector refuses.
+ */
+export const readSpelledValues = (
+  b: Pick<ChainBuilders, "realmIntrinsic" | "fresh">,
+  objects: ProgramObjects,
+  name?: WellKnownSymbolName,
+): IrInstr[] =>
+  [...SPELLED_SYMBOL_KEYED_VALUES].flatMap(([key, values]) =>
+    (name ?? key) === key && readsSymbolKey(objects, key)
+      ? values.flatMap((id) => b.realmIntrinsic(id, b.fresh()))
+      : [],
+  );
+
 /** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
 export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
   wellKnownSymbolId(name) === undefined ? undefined : (name as WellKnownSymbolName);
@@ -127,12 +147,14 @@ export function wellKnownSymbolOf(
 /**
  * The built-in objects a realm of `program` holds whose own property under a well-known symbol (§20.4.2) the realm
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
- * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s), (#8589)
- * Function.prototype's @@hasInstance and Array.prototype's @@unscopables are held wherever the program reads the key,
- * so no walk for it finds its owner unanswered.
+ * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever
+ * the program reads @@iterator, so no walk for that key finds its owner unanswered; (#8589) Function.prototype's
+ * @@hasInstance and Array.prototype's @@unscopables only where the source reads the key by name (`readsSymbolKey`).
+ * Function.prototype is on every function's chain, so it counts wherever a value may be a function.
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
+  admitted: readonly CarrierKind[],
 ): ReadonlyMap<WellKnownSymbolName, readonly string[]> {
   // (#8129) String.prototype's @@iterator, held with the String iterators.
   const string =
@@ -145,9 +167,13 @@ export function unheldSymbolKeyOwners(
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
       ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
       : [];
+  const unread = (name: WellKnownSymbolName, owners: readonly string[]) =>
+    readsSymbolKey(program.objects, name) ? [] : owners;
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
     ["toStringTag", iteratorTag],
+    ["unscopables", unread("unscopables", holdsFamily(program, "array") ? ["%Array.prototype%"] : [])],
+    ["hasInstance", unread("hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])],
     [
       "toPrimitive",
       [
