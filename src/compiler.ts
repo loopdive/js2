@@ -4,6 +4,7 @@ import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
 import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { isLibrarySource } from "./ir/realm-library/program-parts.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -1212,9 +1213,11 @@ export function runPreparedIrPipelinePresentation(
   };
   const prepared = prepareIrProgramPresentation({
     preparation: {
-      // (#7363, #7487) A single-source program is its entry and the sources of its literal dynamic-code sites.
+      // (#7363, #7487, #8373) A single-source program is its entry, the realm libraries it names and the sources of its
+      // literal dynamic-code sites.
       sourceFiles: multiAst?.sourceFiles ?? [
         entryAst.sourceFile,
+        ...snapshot.userSourceFiles.filter(isLibrarySource),
         ...(snapshot.literalDynamicCodeSources ?? []).map((row) => row.source),
       ],
       entrySource: entryAst.sourceFile,
