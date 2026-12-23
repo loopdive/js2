@@ -17,7 +17,12 @@
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import {
+  delegatingFunction,
+  isAsyncFunction,
+  isAsyncGeneratorFunction,
+  isSyncGeneratorFunction,
+} from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
@@ -251,8 +256,7 @@ interface ProgramLane {
 
 /** (#8139) A `yield*` of a sync generator. */
 function isSyncDelegation(node: ts.Node): boolean {
-  if (!ts.isYieldExpression(node) || node.asteriskToken === undefined) return false;
-  const fn = ts.findAncestor(node.parent, ts.isFunctionLike);
+  const fn = delegatingFunction(node);
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
@@ -457,6 +461,12 @@ export function programObjects(
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
+    // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
+    if (generatorObjects && isAsyncFunction(node))
+      realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
+    // (#8386) An async generator's body is a coroutine too, and its methods answer promises.
+    if (generatorObjects && isAsyncGeneratorFunction(node))
+      realmFamilies.add("generator").add("function").add("promise").add("asyncGenerator");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
@@ -594,6 +604,9 @@ export function programObjects(
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
+    ...(iteratorKey || namesArrayIterationKind || holdsNamedIterators(realmFamilies, methodValues)
+      ? { holdsIterators: true as const }
+      : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
@@ -615,6 +628,10 @@ export function programObjects(
     regexpUnbuiltMatchParts,
   };
 }
+
+/** (#8358) Whether a generator, or `keys`, `values` or `entries` read as a value, may answer the source an iterator. */
+const holdsNamedIterators = (families: ReadonlySet<RealmFamily>, methodValues: ReadonlySet<string>): boolean =>
+  families.has("generator") || ITERATION_KINDS.some((kind) => methodValues.has(kind));
 
 function reserveArrayWrappers(
   realmFamilies: Set<RealmFamily>,

@@ -3241,6 +3241,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/async-function-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/dynamic-string-call-helper.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19469,6 +19474,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-iterator-helpers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-iterator-record.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20435,6 +20445,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-iterator-accessors.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/shared/contracts/reflect-methods.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20475,6 +20490,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/iterator-members.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/ir/program/dynamic-promise.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20511,6 +20531,26 @@
     },
     {
       "path": "src/ir/program/dynamic-promise-finally.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-functions.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generator-queue.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-async-generators.ts",
       "state": "clean",
       "layer": "ir-program"
     },

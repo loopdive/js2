@@ -149,6 +149,9 @@ export function callable(
     ],
   };
 }
+/** The getter `get <name>` of the property `path` spells, whose algorithm the realm runs. */
+export const nativeGetter = (id: string, name: string, path: string, requires: readonly string[] = []) =>
+  callable(id, `get ${name}`, 0, `get ${path}`, requires, [], false, "native");
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const methodProperties = (parent: string, rows: readonly RealmMethod[], enumerable = false) =>
   rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
