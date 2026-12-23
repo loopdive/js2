@@ -29,7 +29,7 @@ const SECONDS_PER_TIME_UNIT = [3600, 60, 1];
 /**
  * One part of the string: at least one component, their designators in order from position `index` up to `end`. Stores
  * each amount at its designator's position. Answers the fraction of the last component in nanoseconds, or undefined where
- * the text does not match. A fraction ends the string.
+ * the text does not match. A fraction ends the string, which the caller checks.
  */
 function takeComponents(cursor: TextCursor, amounts: Amounts, index: number, end: number): number | undefined {
   let next = index;
@@ -44,8 +44,7 @@ function takeComponents(cursor: TextCursor, amounts: Amounts, index: number, end
     if (next === end || billionths === undefined) return undefined;
     amounts[next] = toIntegerWithTruncation(digits);
     if (hasFraction) {
-      const isAllowed = next >= DATE_DESIGNATORS && atEnd(cursor);
-      return isAllowed ? billionths * SECONDS_PER_TIME_UNIT[next - DATE_DESIGNATORS]! : undefined;
+      return next < DATE_DESIGNATORS ? undefined : billionths * SECONDS_PER_TIME_UNIT[next - DATE_DESIGNATORS]!;
     }
     next++;
   } while (atDigit(cursor));

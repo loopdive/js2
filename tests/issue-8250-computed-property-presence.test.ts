@@ -64,9 +64,14 @@ var out = ["stack" in new Error("m"), has(new Error(),"stack"), "stack" in {}, h
   180000,
 );
 
+it(
+  "(#8589) finds Array.prototype's @@unscopables",
+  () => agrees('var out = "" + Reflect.has(Array.prototype, Symbol.unscopables);'),
+  180000,
+);
+
 for (const [label, body] of [
   ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__proto__");'],
-  ["omitted symbol", 'var out = "" + Reflect.has(Array.prototype, Symbol.unscopables);'],
 ] as const)
   it(
     "refuses an inconclusive miss for " + label,

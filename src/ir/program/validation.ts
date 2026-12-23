@@ -59,6 +59,23 @@ import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-de
 import { irRuntimeCallableHasNoSlot } from "../runtime/native-async-callables.js";
 import { assertPreparedIrRuntimeProjection, assertPreparedIrSemanticRuntimeSeparation } from "./runtime-validation.js";
 
+/** (#8718) The keys a source declares on the global object: distinct, of a realm's own Script, its stored ones `stored`. */
+function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>): boolean {
+  const { globalKeys: keys, readsUnstoredGlobalKey: reads, invocation } = plan;
+  if (reads !== undefined && reads !== true) return true;
+  if (keys === undefined) return stored.size > 0 && invocation.kind !== "called";
+  const storedKeys = keys.filter(({ state }) => state === "stored");
+  return (
+    keys.length === 0 ||
+    invocation.target !== "standalone" ||
+    invocation.kind === "called" ||
+    new Set(keys.map(({ name }) => name)).size !== keys.length ||
+    keys.some(({ name, state }) => !name || !["stored", "declared", "undetermined"].includes(state)) ||
+    storedKeys.length !== stored.size ||
+    storedKeys.some(({ name }) => !stored.has(name))
+  );
+}
+
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
 }
@@ -461,30 +478,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
-    const { createdProperties: created, declaredProperties: declared } = plan;
-    // The global object's keys of the startup Script (`sources`: the startup it must be alone in): distinct names.
-    const invalidRealmKeys = (
-      names: readonly string[] | undefined,
-      excluded: ReadonlySet<string>,
-      sources: readonly IrModuleInitPlan[],
-    ): boolean =>
-      names !== undefined &&
-      (!Array.isArray(names) ||
-        names.length === 0 ||
-        new Set(names).size !== names.length ||
-        names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
-        plan.invocation.target !== "standalone" ||
-        plan.invocation.kind === "called" ||
-        sources.length !== 1);
-    if (invalidRealmKeys(created, scriptProperties, ownsOnlyRealm ? [plan] : program.startup))
-      invalid(`startup source ${source.id} has an invalid created Script property`);
-    if (
-      invalidRealmKeys(declared, new Set(), scripts) ||
-      (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
-    )
-      invalid(`startup source ${source.id} has invalid declared Script properties`);
-    if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
-      invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
+    if (invalidGlobalKeys(plan, scriptProperties))
+      invalid(`startup source ${source.id} has invalid global object keys`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
