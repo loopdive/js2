@@ -416,6 +416,7 @@
         "src/backend/wasmgc/resources/native-builtin-functions.ts",
         "src/backend/wasmgc/resources/native-invocation-substrate.ts",
         "src/backend/wasmgc/program/native-realm-literals.ts",
+        "src/backend/wasmgc/program/native-exception-kind.ts",
         "src/backend/wasmgc/program/native-realm.ts",
         "src/backend/wasmgc/resources/native-realm-object-layouts.ts",
         "src/backend/wasmgc/resources/native-object-realm.ts",
@@ -2393,6 +2394,14 @@
       "destination": "ir-core",
       "owner": "7926",
       "nextBoundary": "Frontend entry bindings of a dynamic function (#7926 defaults, #7928 dynamic patterns, in order; the TDZ refusal, the default conditional, the all-dynamic signature test), called from from-ast's two entry paths; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/bindings/block-shadowing.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8244",
+      "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
     },
     {
       "path": "src/ir/bindings/for-in-lexical.ts",
@@ -18708,6 +18717,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/native-exception-kind.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/native-realm.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -19240,6 +19254,11 @@
     },
     {
       "path": "src/ir/program/string-operands.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-number-predicates.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20456,6 +20475,14 @@
       "path": "src/runtime/contracts/iterator-objects.ts",
       "state": "clean",
       "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/ir/dynamic/bigint-literal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8335",
+      "nextBoundary": "The front end's BigInt literal lowering (#8335): the TypeScript literal node's digits, then one helper call on the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
     },
     {
       "path": "src/backend/linear/bump-allocator.ts",
