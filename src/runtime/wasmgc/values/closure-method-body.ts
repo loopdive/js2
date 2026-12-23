@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { orProxyTest } from "./proxy-realm-bodies.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
@@ -50,11 +51,14 @@ export interface ClosureInvocationFailure {
   readonly builtins?: { readonly rootTypeIdx: number; readonly abort: FuncHandle };
   /** (#7557) Where module-init installs the realm's built-in caller: a built-in callee is the caller's call. */
   readonly builtinCaller?: BuiltinCallerArm;
+  /** (#8602) The realm's proxy carrier, where it holds proxies: a proxy callee too is the caller's call. */
+  readonly proxyTypeIdx?: number;
 }
 
 /**
  * The dispatch's last arm, for the callee in the externref local `callee`: a built-in (a closure-root callee) is the
- * run-time abort, or (#7557) at a `site`, the installed built-in caller's call; any other value is the TypeError.
+ * run-time abort, or (#7557) at a `site`, the installed built-in caller's call, as (#8602) a proxy is; any other value
+ * is the TypeError.
  */
 export function buildClosureInvocationFailure(
   failure: ClosureInvocationFailure,
@@ -74,7 +78,11 @@ export function buildClosureInvocationFailure(
   if (!failure.builtinCaller || !site)
     return [...root, { op: "if", blockType: { kind: "empty" }, then: abort }, ...typeError];
   const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, abort);
-  return [...root, { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError }];
+  return [
+    ...root,
+    ...orProxyTest(callee, failure.proxyTypeIdx),
+    { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError },
+  ];
 }
 
 /**
