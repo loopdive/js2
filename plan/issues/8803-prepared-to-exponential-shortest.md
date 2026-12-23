@@ -93,8 +93,10 @@ Binary size, Prepared standalone with the runner options, 2026-12-23 (bytes, bas
 | string methods + `String(3.25)` | 56,262 | 56,262 (same sha1) |
 | object read + `String(3)` | 43,614 | 43,614 (same sha1) |
 
-A program that calls `toExponential` holds the new callable (+~570 bytes) because the realm's method body serves an
-argument that may be absent; programs without `toExponential` are byte-identical.
+Feature cost, not a regression: every program that calls `toExponential` gains ~570 bytes (+569 to +571 above), also
+one that only calls `toExponential(2)`, because the realm's method body serves an argument that may be absent and so
+holds the new callable. The cost buys the spec answer in place of a named abort. Programs without `toExponential` are
+byte-identical (same sha1).
 
 Follow-up: [#8808](8808-shared-scientific-exponent-writer.md) folds the three `e±k` writers into one and moves this
-body onto the shared string scan once #8460 and #8648 land.
+body onto the shared string scan: the scan move once #8648 lands, the exponent fold after #8460 (or inside it).

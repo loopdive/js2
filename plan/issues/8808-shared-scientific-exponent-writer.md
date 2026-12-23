@@ -24,10 +24,19 @@ Three native bodies write a decimal exponent `e±k` with their own instructions:
 flatten-and-bounds prelude as `stringScan` in `escape-bodies.ts`.
 
 #8803 did not fold them because open PRs rewrite those files: #8460 (neutral object operations) changes the exact and
-Ryū bodies, and #8648 moves `stringScan` into `string-scan.ts`.
+Ryū bodies, and #8648 moves `stringScan` into `string-scan.ts`. #8460 is a large refactor (about 170 `values/`
+files) and is behind main, so the plan keeps the two steps apart.
 
 ## Implementation Plan
 
-After #8460 and #8648 land: one exported `exponentSuffix(put, exponentLocal)` beside the shared emit idioms, used by
-the three bodies; `buildNumberShortestExponentialBody` built on `stringScan`. Acceptance: the emitted Wasm of the
-legacy and Prepared number programs is byte-identical or smaller, and the scoped number tests pass.
+Two independent steps, so the string-scan move does not wait on #8460:
+
+1. **After #8648 lands** (independent of #8460): build `buildNumberShortestExponentialBody` on `stringScan` from
+   `string-scan.ts` and drop its copied frame, prelude, `put`, loop and answer, and its copy of the scan bindings
+   interface (`ShortestExponentialBindings` becomes `StringScanBindings`). Only
+   `number-shortest-exponential-body.ts` changes.
+2. **After #8460 lands, or inside #8460 if that lane agrees**: one exported `exponentSuffix(put, exponentLocal)`
+   beside the shared emit idioms, used by `writeScientific`, the Ryū scientific branch and `exponentDigits`.
+
+Acceptance for each step: the emitted Wasm of the legacy and Prepared number programs is byte-identical or smaller,
+and the scoped number tests (`tests/issue-8803-…`, `tests/issue-8588-…`) pass.
