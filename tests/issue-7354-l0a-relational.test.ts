@@ -6,7 +6,7 @@
 // number) of the left operand, then the right, for every operator; two strings compare by UTF-16 code units; any other
 // pair by ToNumber, NaN on either side answering false.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const OPS = ["<", ">", "<=", ">="];
 const ID = "function id(x) { return x; }\n";
@@ -111,7 +111,7 @@ describe("#7354 L0a — relational operators over the dynamic value", () => {
     );
   });
 
-  it("ends at the run-time abort where a function's source text would be compared", async () => {
-    await abortsAtRunTime('var f = function () {}; var r = f < "g";', runnerOptions());
+  it("compares the function expression using its original source", async () => {
+    await agrees('var f = function () {}; var out = (f < "g") ? "yes" : "no";');
   });
 });

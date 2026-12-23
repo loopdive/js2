@@ -75,6 +75,7 @@ import {
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
+  STRING_RAW,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
@@ -89,6 +90,26 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
+
+/** Unlike a normal member call, super passes the resolved value to a different receiver.
+ * A computed key may select any method available on the realm root. */
+function retainSuperMethods(
+  access: ts.Node,
+  member: string | undefined,
+  families: Set<RealmFamily>,
+  names: Set<string>,
+  values: Set<string>,
+): void {
+  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
+  families.add("object");
+  for (const name of member === undefined
+    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
+    : [member]) {
+    if (PROTOTYPE_METHOD_NAMES.has(name)) names.add(name);
+    if (VALUE_BUILTIN_NAMES.has(name)) values.add(name);
+  }
+}
 
 /**
  * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
@@ -271,7 +292,7 @@ function memberKeyOf(
 }
 
 /** What `programObjects` reads of the program's lane, each documented there. */
-interface ProgramLane {
+export interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
@@ -362,14 +383,16 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
 
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
- * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
- * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
+ * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
+ * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
+ * RegExp literal a RegExp.
  */
 function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
   const makesArray =
     ts.isArrayLiteralExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
     (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
     copiesDataProperties(node);
   return makesArray ? "array" : undefined;
@@ -431,7 +454,7 @@ export function programObjects(
   let iterates = false;
   let iteratesString = false;
   let readsString = false;
-  let namesFromCharCode = false;
+  const stringStatics = new Set<string>();
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   let readsNumberFormat = false;
@@ -552,6 +575,8 @@ export function programObjects(
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
+    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
+      retainSuperMethods(memberRead, memberKey?.text, realmFamilies, prototypeMethodNames, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
@@ -568,8 +593,8 @@ export function programObjects(
     ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
-      namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
+      if (node.text === STRING_RAW || node.text === STRING_FROM_CHAR_CODE) stringStatics.add(node.text);
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
@@ -614,10 +639,8 @@ export function programObjects(
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
-  if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
-  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
-  // Indirect Object(value) takes an arbitrary primitive too.
-  if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
+  if (readsString) for (const name of stringStatics) methodValues.add(name);
+  if (needsPrimitiveWrappers(methodValues, realmFamilies.has("object")))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
@@ -714,4 +737,10 @@ function objectWraps(node: ts.Identifier): readonly NativeWrapperConstructor[] {
   if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
     return [WRAPPER_OF_PRIMITIVE.boolean];
   return Object.values(WRAPPER_OF_PRIMITIVE);
+}
+
+// Object.prototype.valueOf wraps its receiver and Object(value) can take any primitive.
+// String.raw wraps both the template and its raw value.
+function needsPrimitiveWrappers(methods: ReadonlySet<string>, holdsObject: boolean): boolean {
+  return methods.has(STRING_RAW) || (holdsObject && (methods.has("valueOf") || methods.has("Object")));
 }

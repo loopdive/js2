@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
-import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyInvoke, throughProxies } from "./dynamic-proxy-invocation.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
@@ -73,6 +73,7 @@ import {
   dynamicWithBinding,
   dynamicObjectStatic,
   dynamicPropertyKey,
+  dynamicReferenceKey,
   objectStaticOfHelper,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
@@ -130,6 +131,7 @@ import {
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  REFERENCE_KEY_HELPER,
   COPY_SOURCE_HELPER,
   EVALUATED_KEY_HELPER,
   COPY_SOURCE_KEYS_HELPER,
@@ -252,6 +254,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_SOURCE_HELPER, dynamicCopySource],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
   [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
@@ -443,8 +446,6 @@ export function legalizeDynamicValues(
   const { useCounts, sourceEntries, guardSourceEntries, indexOf } = valueUses(fn, definitions, program, boxedNumber);
   const typeofs = typeofComparisons(fn, useCounts);
   const intoCarrier = carrierEntry(builders, types, definitions);
-  const typeofOperand = (instr: IrInstr, value: IrValueId) =>
-    kinds.kindsOf(value).includes("proxy") ? proxyBase(objectStatics, instr, value) : { base: value, instrs: [] };
   const expand = (instr: IrInstr): readonly IrInstr[] => {
     switch (instr.kind) {
       case "closure.new": {
@@ -483,7 +484,7 @@ export function legalizeDynamicValues(
               resultType: instr.resultType,
             },
           ];
-        const checked = typeofOperand(instr, comparison.operand);
+        const checked = throughProxies(objectStatics, instr, comparison.operand);
         return [
           ...checked.instrs,
           ...withSense(fresh, instr, comparison.negate, (result) => anyKind(instr, kinds, checked.base, result)),
@@ -492,7 +493,7 @@ export function legalizeDynamicValues(
       // (#7354 Str2) A `typeof` read other than by a literal comparison is its answer string.
       case "dyn.typeof": {
         if (typeofs.consumed.has(instr.result!)) return [];
-        const checked = typeofOperand(instr, instr.value);
+        const checked = throughProxies(objectStatics, instr, instr.value);
         return [...checked.instrs, ...builders.typeofText(instr, checked.base, instr.result!)];
       }
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).

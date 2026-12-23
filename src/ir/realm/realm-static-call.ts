@@ -231,10 +231,16 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
  * (#7934) `String(value)` of a carrier on the realm's lane, or null where `value` is none: §22.1.1.1 describes a
  * Symbol where ToString throws, so the call is its own helper (`program/dynamic-wrapper-constructors.ts`).
  */
-export function realmStringCall(value: IrValueId, host: FunctionObjectLoweringHost): IrValueId | null {
-  return createsFunctionObjects(host) && host.builder.typeOf(value).kind === "dynamic"
-    ? host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [value], { kind: "string" })!
-    : null;
+export function realmStringCall(
+  value: IrValueId,
+  operand: ts.Expression,
+  host: FunctionObjectLoweringHost,
+): IrValueId | null {
+  if (!createsFunctionObjects(host)) return null;
+  const kind = host.builder.typeOf(value).kind;
+  if (kind !== "dynamic" && kind !== "closure") return null;
+  const carried = kind === "closure" ? dynamicStoreOperand(value, operand, host, "conversion operand") : value;
+  return host.builder.emitCall(irRuntimeFuncRef(IR_DYN_STRING_CALL), [carried], { kind: "string" })!;
 }
 
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
@@ -391,6 +397,7 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "buffer",
   "sharedBuffer",
   "typedArray",
+  "weakHolder",
 ]);
 
 /**
@@ -399,10 +406,11 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
  * (#7354 G1) so is an argument of a call or `new` of an Error constructor the realm holds (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it, or a direct Date, Array, (#7699) RegExp, (#7732)
- * BigInt, (#7934) Symbol, (#8040) Promise or (#7932) buffer constructor argument, (#8039) a Proxy's target or handler
- * (its traps take carriers), or (#7933) the iterable of `new` of a keyed collection, whose values, and a Map's
- * entries, the constructor reads by [[Get]]. RegExp reads ordinary pattern and flags object fields through runtime
- * ToString. Array distinguishes a single numeric length from element values using their runtime kinds.
+ * BigInt, (#7934) Symbol, (#8040) Promise, (#8570) WeakRef or FinalizationRegistry, or (#7932) buffer constructor
+ * argument, (#8039) a Proxy's target or handler (its traps take carriers), or (#7933) the iterable of `new` of a keyed
+ * collection, whose values, and a Map's entries, the constructor reads by [[Get]]. RegExp reads ordinary pattern and
+ * flags object fields through runtime ToString. Array distinguishes a single numeric length from element values using
+ * their runtime kinds.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
   const call = node.parent;
