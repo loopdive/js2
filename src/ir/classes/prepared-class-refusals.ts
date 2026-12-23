@@ -16,6 +16,7 @@
  *   home object, with the extends work), (#7961) has a parameter its entry does not bind (`entryBindingRefusal`), reads
  *   `arguments`, or calls `eval` directly.
  */
+import { partOf } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
 import { materializesStableArguments, ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
@@ -105,7 +106,7 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   };
   collect(file);
   // Another source (a literal eval's or `Function` site's text included) may read any class, which no rule here sees.
-  const alone = program.identity.sourceFileBySourceId.size === 1;
+  const alone = partOf([...program.identity.sourceFileBySourceId.values()], file).length === 1;
   for (const node of classes) {
     const reads = bindingReads(program, node);
     if (reads === undefined && alone) continue;

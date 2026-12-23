@@ -29,7 +29,6 @@ import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import { isErasedField, isStaticElement, runsInitializer, type ClassPlacement } from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
-  createIrBindingId,
   canonicalIrIdentityNumber as canonicalNumber,
   irIdentityComponent as identityComponent,
 } from "./identity-values.js";
@@ -56,6 +55,7 @@ import {
 } from "./classes/class-method-names.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
 import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
   IrSourceKind,
@@ -321,7 +321,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
   }
   if (sourceFile.isDeclarationFile) return "library";
   if (isSyntheticFileName(sourceFile.fileName)) return "synthetic";
-  return "source";
+  return isLibrarySource(sourceFile) ? "realm-library" : "source";
 }
 
 function sourceKeys(
