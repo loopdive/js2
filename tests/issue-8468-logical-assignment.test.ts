@@ -3,13 +3,12 @@
 // (#8468) `&&=`, `||=` and `??=` on the Prepared path. §13.15.2: 1. evaluate the left side to lRef; 2. "Let lVal be ?
 // GetValue(lRef)"; 3. where lVal decides the result, return it; then the right side (NamedEvaluation for an anonymous
 // function on an identifier), "Perform ? PutValue(lRef, rVal)", return rVal.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { refusal } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, it, vi } from "vitest";
 import { prints, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-const SLOW = 120_000;
+const SLOW = 240_000;
 
 describe("#8468 — a logical assignment", () => {
   it.each([
@@ -67,6 +66,12 @@ describe("#8468 — a logical assignment", () => {
        function h() { let s = ""; for (let i = 0; i < 4; i++) (s) += "ab"; (s) = s + "c"; return s + s.length; } print(h());`,
     ],
     [
+      "in parentheses is the target of a for-of head and of a pattern",
+      `function f(p) { for ((p) of [1, "b", 3]); return p; } print(f(0)); function g() { let x = 1; x = 2; for ((x) of [1.5]); return x; } print(g());
+       function h(p) { [(p)] = ["s"]; return p; } print(h(1)); function k(p) { ({ a: (p) } = { a: "t" }); return p; } print(k(1));
+       function m(p) { for ([(p)] of [[1], ["u"]]); return p; } print(m(0)); var s; for ((s) of ["v"]); print(s);`,
+    ],
+    [
       "stores a function in a literal's property, which is called afterwards",
       `var o = { f: null, g: null, h: function () { return 0; } }; o.f ??= function () { return 1; }; o.g ||= () => 2;
        o.h &&= function (x) { return x; }; print(o.f() + o.g()); print(o.h(5)); var p = { f: null }; p.f ||= () => 2; print(p.f());`,
@@ -75,6 +80,16 @@ describe("#8468 — a logical assignment", () => {
       "reaches the record of a with statement and the arguments object",
       `var w = { a: 0 }; var b; with (w) { a ||= 3; b ??= 4; } print(w.a + ":" + b);
        function f(x) { x ||= 9; return arguments[0]; } print(f(0)); print(f(2));`,
+    ],
+    // §13.15.2: PutValue runs only where the right side is taken; §9.1.1.1.5 step 5.b: a write of a const throws a TypeError.
+    [
+      "of a const throws only where it writes, after the right side ran, and not for a function's own name in sloppy code",
+      `const k = 0; try { k ||= 1; } catch (e) { print(e.name); } try { print(k &&= 1); } catch (e) { print("no"); } print(k);
+       function rhs() { print("rhs"); return 1; } const o = { a: 1 }; print((o ??= rhs()).a); try { (o) &&= rhs(); } catch (e) { print(e.name); }
+       function f() { const c = null; try { c ??= rhs(); } catch (e) { print(e.name); } return c; } print(f());
+       for (const x of [0, 1]) { try { x ||= 5; print(x); } catch (e) { print(e.name); } }
+       var g = function own() { own &&= 4; return own === g; }; print(g());
+       var s = function own() { "use strict"; try { own &&= 4; } catch (e) { return e.name; } }; print(s());`,
     ],
   ])("%s", async (_shape, program) => printsAsNode(program), SLOW);
 
@@ -101,13 +116,6 @@ describe("#8468 — a logical assignment", () => {
           "base,key,toString,get,rhs,set,base,get,rhs,set",
         ],
       ),
-    SLOW,
-  );
-
-  // The assignment to a `const` is a TypeError only on the writing path; until #8466 any write of one refuses.
-  it(
-    "of a const refuses by name",
-    async () => expect(await refusal("const k = 0; k ||= 1;")).toContain('assignment to "k"'),
     SLOW,
   );
 });

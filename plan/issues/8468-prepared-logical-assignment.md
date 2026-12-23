@@ -50,19 +50,21 @@ capability-deferred", "unsupported body ExpressionStatement shape").
 
 - Parameters, captured variables, script variables, members, computed members, `with` records and `arguments` agree with node: one evaluation of the
   reference, one Get, no Set where the left side decides.
-- An undeclared name is a ReferenceError at the read. A `const` refuses by name (its TypeError on the writing path follows #8466).
+- An undeclared name is a ReferenceError at the read. A `const` throws its TypeError
+  on the writing path only.
 - A target in parentheses behaves as one without them, for every assignment operator and update.
 - `super` members, private names, `Map` storage and a `let` whose stores change its type stay refused as they are for `=` and `+=`.
 - No pass lost; the control files keep their bytes.
 
 ## Result
 
-2026-12-22, `prepared-census.mts --harness real`. The 133 files before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after: `ab52318b3e`.
+2026-12-22, `prepared-census.mts --harness real`. The 133 files before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after:
+main `4d55a254a3` with this change (2026-12-23).
 
 | Files | Before | After |
 |---|---|---|
 | 133 files with a logical assignment, 32 of them negative tests the census skips, so 101 | 0 pass | 56 pass |
-| 813 control files over all editions, 106 of them negative tests | 707 compile | the same 707 binaries |
+| 707 control programs over all editions, on main `059edb3e54`; 118 of them again on `4d55a254a3` | | the same binaries |
 
 First cause of the 45 that remain:
 
@@ -73,7 +75,7 @@ First cause of the 45 that remain:
 | 4 | BigInt literals |
 | 3 | `base[prop()]` of `null` or `undefined`: a computed access of a nullish base is the bare run-time abort, for `+=` too |
 | 2 | `[[IsHTMLDDA]]` |
-| 1 | a write of a `const` (#8466) |
+| 1 | a block-scoped `let f = function () { … f … }` read inside its own initializer |
 | 1 | a class in a block |
 | 1 | an unknown class `PropertyKey` in the shell functions of `staging/sm` |
 
@@ -82,3 +84,4 @@ First cause of the 45 that remain:
 - `let c; c ||= () => 1` is refused, as `let c; c = () => 1` is.
 - An object as a key converts twice (`o[k] ??= v`), as for `o[k] += v`; the specification asks for once: #8577.
 - `(p, a = (p ??= 3))` in a parameter list throws out of `compile()`, as `(p, a = (p = 3))` does: #8521.
+- `for ((p) in o)` ends at the named run-time abort "for-in head is not an identifier", as any head that is no plain name.

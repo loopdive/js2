@@ -17,7 +17,12 @@ import { heldObjectOf, toObjectOf } from "./dynamic-object-constructors.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
-import { isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import {
+  WRAPPER_OF_PRIMITIVE,
+  isRealmCatalogKey,
+  nativeObjectStatic,
+  objectStaticId,
+} from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
@@ -46,11 +51,12 @@ import {
 } from "./dynamic-member-access.js";
 import {
   IS_OBJECT,
+  objectKinds,
   MEMBER_ACCESS_ARM,
   article,
+  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
-  objectKinds,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -100,6 +106,28 @@ export function hasConstantObjectStaticKey(
   return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
 }
 
+/** `value` as a carrier into `key`: itself where its kind is `kept`, elsewhere its ToString. */
+function keyKeeping(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  key: IrValueId,
+  kept: (kind: CarrierKind) => boolean,
+): IrInstr[] {
+  return b.splitKinds(
+    instr,
+    value,
+    kept,
+    (r) => [carried(value, r)],
+    (others) => (r) => {
+      const text = b.fresh();
+      return [...b.keyTextOf(instr, value, text, others), carried(text, r)];
+    },
+    key,
+    CARRIER,
+  );
+}
+
 /**
  * ToPropertyKey (§7.1.19) of `value`, or of the constant `known`, as a carrier into `key`: (#7934) a Symbol is its own
  * key, any other value its ToString. Literal strings stay visible to the realm's own-property requirement analysis.
@@ -115,18 +143,7 @@ export function toPropertyKey(
     const text = b.fresh();
     return [b.text(known, text), carried(text, key)];
   }
-  return b.splitKinds(
-    instr,
-    value,
-    isSymbolKind,
-    (r) => [carried(value, r)],
-    (strings) => (r) => {
-      const text = b.fresh();
-      return [...b.keyTextOf(instr, value, text, strings), carried(text, r)];
-    },
-    key,
-    CARRIER,
-  );
+  return keyKeeping(b, instr, value, key, isSymbolKind);
 }
 
 /**
@@ -143,44 +160,110 @@ export function dynamicPropertyKey(b: ObjectStaticBuilders, instr: Call): IrInst
 }
 
 /**
- * `REFERENCE_KEY_HELPER(base, key)`: (#8577) GetValue of a member reference (§6.2.5.5 step 3) throws for a base that is
- * no object coercible, then stores ToPropertyKey in the reference, which the later write reads (§6.2.5.6). A primitive
- * key stays as it is: its conversion has no effect a program can see, and an access takes a number without one.
+ * `EVALUATED_KEY_HELPER(value)`: what evaluating a computed key leaves of `value`. An object or a function is its
+ * property key ({@link toPropertyKey}), the conversion that calls the program's `toString` and so must run once, where
+ * the key is evaluated. A primitive stays itself: its conversion is not observable, and a member read by a number
+ * reads an index, which its string would not on a primitive receiver.
+ */
+export function dynamicEvaluatedKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [value, result] = [instr.args[0]!, instr.result!];
+  learnEvaluatedKey(b, value, result);
+  return evaluatedKey(b, instr, value, result);
+}
+
+const evaluatedKey = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, key: IrValueId): IrInstr[] =>
+  keyKeeping(b, instr, value, key, (kind) => !IS_OBJECT[kind]);
+
+function learnEvaluatedKey(b: ObjectStaticBuilders, value: IrValueId, key: IrValueId): void {
+  const held = b.kinds.kindsOf(value);
+  const primitives = held.filter((kind) => !IS_OBJECT[kind]);
+  b.kinds.learn(key, [
+    ...new Set<CarrierKind>([...primitives, ...(primitives.length < held.length ? ["string" as const] : [])]),
+  ]);
+}
+
+/**
+ * `REFERENCE_KEY_HELPER(base, key)`: (#8577) the evaluated key a member reference keeps between its read and its write
+ * (§6.2.5.5 step 3.c.i, §6.2.5.6). An object key throws for a base that is no object coercible before its conversion
+ * runs (step 3.a); a primitive one leaves that to the read, whose message names it.
  */
 export function dynamicReferenceKey(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [base, key] = instr.args as readonly [IrValueId, IrValueId];
   const result = instr.result!;
-  const primitives = b.kinds.kindsOf(key).filter((kind) => !IS_OBJECT[kind]);
-  const objects = objectKinds(b.kinds.kindsOf(key));
-  b.kinds.learn(result, objects.length === 0 ? primitives : [...new Set([...primitives, "string" as const])]);
-  const converted: Arm = (r) => {
-    const text = b.fresh();
-    return [...b.keyTextOf(instr, key, text, objects), carried(text, r)];
-  };
+  learnEvaluatedKey(b, key, result);
+  const refused: Arm = (r) =>
+    b.kindChain(
+      instr,
+      base,
+      r,
+      (kind, s) => typeErrorAnswer(b, instr, unnamedAccessError("read", kind), s),
+      b.kinds.kindsOf(base).filter(nullish),
+      CARRIER,
+    );
   return b.answeringProxies.splitKinds(
     instr,
-    key,
-    (kind) => IS_OBJECT[kind],
+    base,
+    nullish,
     (r) =>
-      b.answeringProxies.splitKinds(
+      b.splitKinds(
         instr,
-        base,
-        nullish,
-        (s) =>
-          b.kindChain(
-            instr,
-            base,
-            s,
-            (kind, t) => typeErrorAnswer(b, instr, unnamedAccessError("read", kind), t),
-            b.kinds.kindsOf(base).filter(nullish),
-            CARRIER,
-          ),
-        () => converted,
+        key,
+        (kind) => IS_OBJECT[kind],
+        refused,
+        () => (s) => [carried(key, s)],
         r,
         CARRIER,
       ),
-    () => (r) => [carried(key, r)],
+    () => (r) => evaluatedKey(b, instr, key, r),
     result,
+    CARRIER,
+  );
+}
+
+/**
+ * `COPY_SOURCE_HELPER(source)`: the object CopyDataProperties (§7.3.26) reads, ToObject(source), or `undefined` where
+ * there is nothing to copy: for `undefined` and `null` (step 3), and for a number, a Boolean, a Symbol or a BigInt,
+ * whose wrapper owns no property. A string's wrapper owns its indices: the String object where the program can make
+ * one (`canMakeWrapper`); elsewhere an empty string copies nothing and any other is the run-time abort.
+ */
+export function dynamicCopySource(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [source, result] = [instr.args[0]!, instr.result!];
+  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    if (kind !== "string") return IS_OBJECT[kind] ? [carried(source, r)] : nothing(r);
+    if (canMakeWrapper(b.program.objects, WRAPPER_OF_PRIMITIVE.string)) return toObjectOf(b, source, kind, r)!.instrs;
+    const characters = b.fresh();
+    const indices: Arm = (s) => b.abort(instr, "CopyDataProperties of a string in a program without String objects", s);
+    return [
+      b.intrinsic(instr, "js.value.to_boolean", [source], characters),
+      b.branch(characters, indices, nothing, r, CARRIER),
+    ];
+  };
+  b.kinds.learn(
+    result,
+    b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
+  );
+  return b.kindChain(instr, source, result, arm, b.kinds.kindsOf(source), CARRIER);
+}
+
+/**
+ * `COPY_SOURCE_KEYS_HELPER(from)`: the [[OwnPropertyKeys]] of what {@link dynamicCopySource} answered, as a realm
+ * array: an object's own keys (the list Reflect.ownKeys answers), none for `undefined`.
+ */
+export function dynamicCopySourceKeys(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const from = instr.args[0]!;
+  const object = b.fresh();
+  b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
+  return b.splitKinds(
+    instr,
+    from,
+    (kind) => IS_OBJECT[kind],
+    (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, "js.object.own-keys")(r)],
+    () => (r) => {
+      const length = b.fresh();
+      return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
+    },
+    instr.result!,
     CARRIER,
   );
 }
@@ -317,7 +400,8 @@ function ordinaryHasProperty(
     ];
   };
   const miss: Arm = (s) => {
-    if (known !== undefined) return refuse(s);
+    // (#8547) A program that copies built-ins asks `"get" in descriptor`: the walk tells there, as for a computed key.
+    if (known !== undefined) return b.program.objects.listsOwnKeys ? named(s) : refuse(s);
     if (!b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
     const string = b.fresh();
@@ -679,6 +763,7 @@ function ordinaryObjectStatic(
         result,
       );
     case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
     case "keys":
       return byConverted(
         first,

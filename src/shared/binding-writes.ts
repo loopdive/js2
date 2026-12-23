@@ -516,6 +516,16 @@ export function isStoreTarget(target: ts.Expression): boolean {
   return storingRootOf(target) !== undefined;
 }
 
+/** `target = v`: a plain assignment, not compound, logical or destructuring. */
+export function isPlainAssignmentTarget(target: ts.Expression): boolean {
+  const user = outermostParenthesized(target).parent;
+  return (
+    ts.isBinaryExpression(user) &&
+    user.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    user.left === outermostParenthesized(target)
+  );
+}
+
 /**
  * True when `target` is the left side of `||=`, `&&=` or `??=`: a store target whose old value is also the
  * expression's value when the assignment does not store. For `&&=` that old value is a falsy one, so a reader that

@@ -35,8 +35,8 @@ Two causes keep 36 test262 files from passing on main `fa8a250c62` (census of 20
 1. `REFERENCE_KEY_HELPER(base, key)` (`dynamic-realm-calls.ts`), beside `PROPERTY_KEY_HELPER`: the front end emits it in `lowerDynamicMemberCompound`,
    which every compound, update and logical assignment of a dynamic member passes. `dynamicMember` says whether the key may need it
    (`keyMayRunCode`): not a name, a concrete primitive or `Symbol.<well-known>`, whose accesses read the key's own definition.
-2. `dynamicReferenceKey` (`dynamic-object-statics.ts`), beside `dynamicPropertyKey`: an object key throws for a nullish base, else becomes its string;
-   any other key stays as it is, so a dynamic number keeps its path. The result is known to hold no object, which spares the read and the write their
+2. `dynamicReferenceKey` (`dynamic-object-statics.ts`), beside `dynamicEvaluatedKey`, whose conversion it uses: an object key throws for a nullish
+   base, else becomes its string; any other key stays as it is, so a dynamic number keeps its path. The result is known to hold no object, which spares the read and the write their
    conversion.
 3. `computedAccess` (`dynamic-member-access.ts`): a nullish base with an object key throws `unnamedAccessError` in place of the abort.
 
@@ -47,7 +47,7 @@ the module-level `nullish` replaces the local one.
 
 - An object, function or proxied access converts its key once; keys of any other kind answer as before.
 - The TypeError is catchable, runs no key conversion, and comes before the right side of a compound and after that of `=`.
-- The control files keep their bytes; no passing test262 file is lost.
+- A program without an access by a key of unknown kind keeps its bytes; no passing test262 file is lost.
 
 ## Result
 
@@ -56,9 +56,11 @@ Census of 2026-12-22 (`prepared-census.mts --harness real`):
 | Files | Before | After |
 | --- | --- | --- |
 | the 36 files, on main `fa8a250c62` with #8468 before, on this branch after | 0 pass | 36 pass |
-| 342 passing files over member writes, `Reflect`, `Proxy` and `Object.prototype` | 342 pass | 342 pass |
+| 330 files over member writes, `Reflect`, `Proxy` and `Object.prototype` | 232 pass, 98 negative tests skipped | the same, 0 lost |
+| 110 more passing files | 110 pass | 110 pass |
 
-The control files (707 programs) keep their bytes against main with #8468.
+Of the 707 control programs 621 keep their bytes and 86 grow by 263 to 728 bytes: a read by a key of unknown kind now holds the message and the
+TypeError where it held the abort. 64 of the 86 include `propertyHelper.js`, which has such reads.
 
 **Difference to node.** For an object or function key and a nullish base the message ends before the key: "Cannot read properties of null", where node
 adds its rendering of the key (`(reading '#<Object>')`) for some.

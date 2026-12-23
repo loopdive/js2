@@ -1,10 +1,11 @@
 ---
 id: 8510
 title: "Measure whether threads on shared linear memory pay for number loops"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-22
 updated: 2026-12-22
+completed: 2026-12-22
 priority: medium
 horizon: m
 complexity: M
@@ -50,25 +51,45 @@ Every result is compared bit for bit with that of one thread.
 
 The answer needed: the least work per loop that pays, and whether the outermost loop is enough.
 
-**First numbers**, 2026-12-22, Apple M5 Max (6 fast and 12 other cores), load average 65 to 75 from other work, so the
-speed-ups are lower bounds and get replaced by a run on a quiet machine:
+**Result**, 2026-12-22, Apple M5 Max (6 fast and 12 other cores). The machine never got quiet: six runs, five minutes
+apart, 18:38 to 19:08, load average 55 to 101 from other work. Each cell is how many times as fast as one thread, median of
+the six runs and the best one. The load hits several threads harder than one, so the medians are lower bounds. Rows above
+2 ms of work are left out where one thread itself varied by more than 1.5.
 
-- Shared memory costs one thread nothing: 0.99 to 1.00 of the speed.
-- Handing over a loop costs 0.1 to 0.2 µs while the helpers wait actively, about 6 µs when they sleep.
-- Two threads are 1.9 to 2.0 times as fast from about 8 µs of work per loop on (matrix with 32 rows). Four threads reach
-  3.3 to 4.0 on big loops, and little below.
-- With sleeping helpers a loop of 30 µs does not get faster (0.9). A loop of 2 ms does (1.3 with two threads, 1.8 with
-  four).
-- `f64x2` and threads do not add up on big arrays: memory becomes the limit, at 2.4 to 2.6.
-- Dividing the outermost loop was enough in every case. All 41 results have the same bits as one thread.
+| Loop, scalar | One thread | 2 threads, awake | 4 threads, awake | 2 threads, asleep | 4 threads, asleep |
+|---|--:|--:|--:|--:|--:|
+| matrix 16 | 0.8 µs | 1.50 (1.55) | 1.64 (2.06) | 0.57 (0.82) | 0.53 (0.61) |
+| matrix 32 | 6.4 µs | 1.91 (2.06) | 1.99 (3.31) | 0.59 (0.68) | 0.65 (0.73) |
+| matrix 48 | 21.6 µs | 1.97 (2.05) | 1.93 (2.81) | 0.81 (0.90) | 0.80 (0.87) |
+| matrix 100 | 201 µs | 1.91 (2.05) | 2.27 (3.03) | 0.99 (1.21) | 1.11 (1.17) |
+| matrix 200 | 2.0 ms | 1.82 (1.91) | 3.11 (3.78) | 0.69 (1.39) | 1.34 (1.96) |
+| `b[i] += 0.5 * a[i]`, 4,096 | 1.7 µs | 1.71 (1.87) | 1.66 (1.68) | 0.52 (0.57) | 0.48 (0.54) |
+| 65,536 | 27.7 µs | 1.98 (2.28) | 2.04 (3.90) | 0.85 (1.01) | 0.81 (0.96) |
+| 262,144 | 113 µs | 2.04 (2.32) | 2.31 (3.14) | 1.00 (1.09) | 1.01 (1.29) |
+| 2,097,152 | 0.93 ms | 2.07 (2.18) | 3.47 (3.83) | 1.10 (1.26) | 1.17 (2.19) |
 
-### 2. Decide who starts the threads
+- Shared memory costs one thread nothing: median 1.00 in every row with a steady time.
+- Handing over a loop costs at most 0.4 µs while the helpers wait actively, 5 to 9 µs in the median when they sleep.
+- **Least work that pays:** about 1 µs per loop with helpers that are awake, about 0.2 ms with helpers that sleep, and
+  a clear gain there only from about 2 ms on.
+- With `f64x2` one thread is 1.1 to 1.9 times as fast. Threads multiply that on matrices (3.2 with four threads at 200
+  rows) and less on long arrays (2.0 to 2.7), where memory is the limit.
+- Smaller blocks beat equal shares from about 0.1 ms on with eight threads (matrix 200: 5.0 against 4.4) and lose below.
+- Dividing the outermost loop was enough in every case. All 41 results have the same bits as one thread, in all six runs.
+
+**Recommendation: stop here for now.** Most loops take microseconds, and then only helpers that wait actively pay, which
+keeps whole cores busy while the program does something else. Programs with loops of 2 ms and more gain 1.3 to 2 with
+helpers that sleep, and need a host that starts them. One thread still loses far more than that elsewhere: the array
+benchmarks are 46 to 490 times slower than V8 (#8529). Take this up again when number loops run on `f64x2` (#8495) and a
+program with long loops asks for it.
+
+### 2. Decide who starts the threads (not started)
 
 Wasm cannot start one. A standalone module needs a contract with its host, and must run without helpers when the host has
 none. In a browser the main thread may not block, and shared memory needs cross-origin isolation. This decision is the
 project lead's, with the numbers of step 1.
 
-### 3. Only if step 1 supports it
+### 3. Only if step 1 supports it (not started)
 
 | Part | Owner |
 |---|---|
