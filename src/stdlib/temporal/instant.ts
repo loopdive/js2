@@ -17,6 +17,7 @@ import {
   timeDurationFromEpochDifference,
   toEpochNanoseconds,
 } from "./epoch.js";
+import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, type SecondsPrecision, isoDateTimeToString } from "./iso-format.js";
 import { parseTemporalInstantString } from "./iso-parse.js";
 import {
@@ -46,21 +47,21 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalInstant]]), answering the slot [[EpochNanoseconds]]. */
 function requireInstant(value: object): EpochNanoseconds {
-  const epoch = instantSlots.get(value);
-  if (epoch === undefined) throw new TypeError("receiver is not a Temporal.Instant");
+  const epoch = getSlots(instantSlots, value);
+  if (epoch === undefined) throw typeError("receiver is not a Temporal.Instant");
   return epoch;
 }
 
 /** ToTemporalInstant, up to the creation of the object. */
 function toTemporalInstant(item: unknown): EpochNanoseconds {
   if (isObject(item)) {
-    const epoch = instantSlots.get(item);
+    const epoch = getSlots(instantSlots, item);
     if (epoch !== undefined) return epoch;
-    const zoned = zonedDateTimeSlots.get(item);
+    const zoned = getSlots(zonedDateTimeSlots, item);
     if (zoned !== undefined) return zoned.epochNanoseconds;
   }
   const text = toPrimitive(item, "string");
-  if (typeof text !== "string") throw new TypeError("expected an instant or a string");
+  if (typeof text !== "string") throw typeError("expected an instant or a string");
   const { date, time, offsetNanoseconds } = parseTemporalInstantString(text);
   return getOffsetEpochNanoseconds(date, time, offsetNanoseconds);
 }
@@ -68,7 +69,7 @@ function toTemporalInstant(item: unknown): EpochNanoseconds {
 /** The duration that AddDurationToInstant adds: a day has no fixed length here, so no date unit is allowed. */
 function toInstantOffset(temporalDurationLike: unknown): TimeDuration {
   const duration = toTemporalDurationRecord(temporalDurationLike);
-  if (hasDatePart(duration)) throw new RangeError("an instant takes no years, months, weeks or days");
+  if (hasDatePart(duration)) throw rangeError("an instant takes no years, months, weeks or days");
   return timeDurationFromComponents(duration);
 }
 
@@ -86,7 +87,7 @@ function temporalInstantToString(
 
 export class Instant {
   constructor(epochNanoseconds: unknown) {
-    instantSlots.set(this, toEpochNanoseconds(epochNanoseconds));
+    setSlots(instantSlots, this, toEpochNanoseconds(epochNanoseconds));
   }
 
   static from(item: unknown): Instant {
@@ -170,7 +171,7 @@ export class Instant {
   }
 
   valueOf(): never {
-    throw new TypeError("use compare() or equals() to compare Temporal.Instant");
+    throw typeError("use compare() or equals() to compare Temporal.Instant");
   }
 
   toZonedDateTimeISO(timeZone: unknown): ZonedDateTime {

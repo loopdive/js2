@@ -5,6 +5,7 @@ import { isObject, valueOr } from "./abstract-ops.js";
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
 import type { EpochNanoseconds } from "./epoch.js";
+import { getSlots, rangeError, typeError } from "./intrinsics.js";
 import { type ParsedDate, UTC_DESIGNATOR, parseTemporalDateTimeString } from "./iso-parse.js";
 import { parseDateTimeUTCOffset } from "./iso-time-parse.js";
 import {
@@ -42,15 +43,15 @@ export function getZonedDateTimeOptions(options: unknown, offsetFallback: Offset
 /** ToTemporalZonedDateTime, up to the creation of the object. */
 export function toTemporalZonedDateTime(item: unknown, options: unknown): ZonedDateTimeSlots {
   if (!isObject(item)) {
-    if (typeof item !== "string") throw new TypeError("expected a zoned date-time, an object or a string");
+    if (typeof item !== "string") throw typeError("expected a zoned date-time, an object or a string");
     const parsed = parseTemporalDateTimeString(item, true);
-    if (parsed.annotations.timeZone === "") throw new RangeError(`${item} has no time zone annotation`);
+    if (parsed.annotations.timeZone === "") throw rangeError(`${item} has no time zone annotation`);
     const timeZone = toTemporalTimeZoneIdentifier(parsed.annotations.timeZone);
     const calendar = toAnnotatedCalendar(parsed.annotations.calendar);
     const { offsetOption } = getZonedDateTimeOptions(options, "reject");
     return { epochNanoseconds: interpretParsedOffset(parsed, timeZone, offsetOption), timeZone, calendar };
   }
-  const slots = zonedDateTimeSlots.get(item);
+  const slots = getSlots(zonedDateTimeSlots, item);
   if (slots !== undefined) {
     getZonedDateTimeOptions(options, "reject");
     return slots;

@@ -3,6 +3,7 @@
 // #8375 — reading options. The order in which a caller invokes these functions is observable, so each one reads a single
 // property and validates it at once.
 import { type PropertyBag, isObject, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
+import { createObject, rangeError, sliceText, typeError } from "./intrinsics.js";
 import {
   AUTO_PRECISION,
   type SecondsPrecision,
@@ -10,6 +11,7 @@ import {
   type ShowCalendar,
   toSecondsStringPrecisionRecord,
 } from "./iso-format.js";
+import { indexOf } from "./lists.js";
 import { floor } from "./mathematical.js";
 import { type RoundingMode, negateRoundingMode } from "./rounding.js";
 import {
@@ -45,9 +47,9 @@ const ROUNDING_MODES = [
 
 /** GetOptionsObject. */
 export function getOptionsObject(options: unknown): PropertyBag {
-  if (options === undefined) return Object.create(null);
+  if (options === undefined) return createObject(null);
   if (isObject(options)) return options;
-  throw new TypeError("options must be an object or undefined");
+  throw typeError("options must be an object or undefined");
 }
 
 /** The option as a string, or undefined. A template literal is ToString, which throws for a Symbol. */
@@ -60,7 +62,7 @@ function getStringOption(options: PropertyBag, property: string): string | undef
 function getOption(options: PropertyBag, property: string, values: readonly string[], fallback: string): string {
   const value = getStringOption(options, property);
   if (value === undefined) return fallback;
-  if (!values.includes(value)) throw new RangeError(`${value} is not a valid value for ${property}`);
+  if (indexOf(values, value) < 0) throw rangeError(`${value} is not a valid value for ${property}`);
   return value;
 }
 
@@ -101,7 +103,7 @@ export function getTemporalShowOffsetOption(options: PropertyBag): ShowOffset {
 
 /** GetDirectionOption, only as a check: a zone with a fixed offset has no transition. */
 export function checkDirectionOption(options: PropertyBag): void {
-  if (getOption(options, "direction", ["next", "previous"], "") === "") throw new RangeError("direction is required");
+  if (getOption(options, "direction", ["next", "previous"], "") === "") throw rangeError("direction is required");
 }
 
 /** GetRoundingIncrementOption. */
@@ -109,14 +111,14 @@ export function getRoundingIncrementOption(options: PropertyBag): number {
   const value = options.roundingIncrement;
   if (value === undefined) return 1;
   const increment = toIntegerWithTruncation(value);
-  if (increment < 1 || increment > 1e9) throw new RangeError("roundingIncrement must be between 1 and 1000000000");
+  if (increment < 1 || increment > 1e9) throw rangeError("roundingIncrement must be between 1 and 1000000000");
   return increment;
 }
 
 /** ValidateTemporalRoundingIncrement: the increment divides the dividend and may equal it only if `inclusive`. */
 export function validateTemporalRoundingIncrement(increment: number, dividend: number, inclusive: boolean): void {
   if (dividend % increment !== 0 || (increment === dividend && !inclusive)) {
-    throw new RangeError(`roundingIncrement must divide ${dividend}${inclusive ? "" : " and be smaller"}`);
+    throw rangeError(`roundingIncrement must divide ${dividend}${inclusive ? "" : " and be smaller"}`);
   }
 }
 
@@ -125,19 +127,20 @@ export function getTemporalFractionalSecondDigitsOption(options: PropertyBag): S
   const value = options.fractionalSecondDigits;
   if (value === undefined) return AUTO_PRECISION;
   if (typeof value !== "number") {
-    if (`${value}` !== "auto") throw new RangeError("fractionalSecondDigits must be a number or 'auto'");
+    if (`${value}` !== "auto") throw rangeError("fractionalSecondDigits must be a number or 'auto'");
     return AUTO_PRECISION;
   }
   const digits = floor(value);
-  if (!(digits >= 0 && digits <= 9)) throw new RangeError("fractionalSecondDigits must be between 0 and 9");
+  if (!(digits >= 0 && digits <= 9)) throw rangeError("fractionalSecondDigits must be between 0 and 9");
   return digits;
 }
 
 /** The unit that an option's value names, which may be plural. The caller validates the category. */
 function toTemporalUnitValue(value: string, key: string): TemporalUnit | "auto" {
   if (value === "auto") return value;
-  const unit = value.endsWith("s") ? value.slice(0, -1) : value;
-  if (temporalUnitCategory(unit) === undefined) throw new RangeError(`${value} is not a valid value for ${key}`);
+  const last = value.length - 1;
+  const unit = last > 0 && value[last] === "s" ? sliceText(value, 0, last) : value;
+  if (temporalUnitCategory(unit) === undefined) throw rangeError(`${value} is not a valid value for ${key}`);
   return unit as TemporalUnit;
 }
 
@@ -167,7 +170,7 @@ export function validateTemporalUnitValue(
   unitGroup: UnitGroup,
 ): TemporalUnit | undefined {
   if (value === undefined) return undefined;
-  if (!isInUnitGroup(value, unitGroup)) throw new RangeError(`${value} is not a ${unitGroup} unit`);
+  if (!isInUnitGroup(value, unitGroup)) throw rangeError(`${value} is not a ${unitGroup} unit`);
   return value;
 }
 
@@ -186,7 +189,7 @@ export function getDifferenceSettings(
   const smallestUnit = valueOr(validateTemporalUnitValue(smallestOption, unitGroup), smallestUnitOfGroup(unitGroup));
   const largestUnit = valueOr(requestedLargest, largerOfTwoTemporalUnits(smallestLargestDefaultUnit, smallestUnit));
   if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
-    throw new RangeError("smallestUnit must not be larger than largestUnit");
+    throw rangeError("smallestUnit must not be larger than largestUnit");
   }
   if (temporalUnitCategory(smallestUnit) === "time") {
     const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
@@ -208,7 +211,7 @@ export interface RoundSettings<Unit> {
 
 /** The options object of a method that takes a unit in its place: a string leaves all other options absent. */
 export function getOptionsUnlessUnit(optionsOrUnit: unknown): PropertyBag {
-  if (optionsOrUnit === undefined) throw new TypeError("options or a unit are required");
+  if (optionsOrUnit === undefined) throw typeError("options or a unit are required");
   return getOptionsObject(typeof optionsOrUnit === "string" ? undefined : optionsOrUnit);
 }
 
@@ -229,7 +232,7 @@ function readRoundSettings(roundTo: unknown) {
   const roundingIncrement = getRoundingIncrementOption(options);
   const roundingMode = getRoundingModeOption(options, "halfExpand");
   const smallestUnit = getUnitOrOption(roundTo, options, "smallestUnit");
-  if (smallestUnit === undefined) throw new RangeError("smallestUnit is required");
+  if (smallestUnit === undefined) throw rangeError("smallestUnit is required");
   return { smallestUnit, roundingMode, roundingIncrement };
 }
 
@@ -255,6 +258,6 @@ export function resolveSecondsStringPrecision(
   fractionalDigitCount: SecondsPrecision,
 ): SecondsStringPrecision {
   const smallestUnit = validateTemporalUnitValue(smallestOption, "time");
-  if (smallestUnit === "hour") throw new RangeError("smallestUnit must not be hour");
+  if (smallestUnit === "hour") throw rangeError("smallestUnit must not be hour");
   return toSecondsStringPrecisionRecord(smallestUnit as TimeUnit | undefined, fractionalDigitCount);
 }

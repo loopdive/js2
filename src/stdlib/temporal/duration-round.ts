@@ -19,6 +19,7 @@ import {
   differencePlainDateTimeWithRounding,
   differencePlainDateTimeWithTotal,
 } from "./duration-relative.js";
+import { rangeError } from "./intrinsics.js";
 import { isoDateToEpochDays } from "./iso-calendar.js";
 import { addDurationToISODateTime } from "./iso-date-time.js";
 import { abs } from "./mathematical.js";
@@ -59,7 +60,7 @@ import {
 } from "./zoned-arithmetic.js";
 
 function rejectCalendarUnit(unit: TemporalUnit): void {
-  if (isCalendarUnit(unit)) throw new RangeError(`the length of a ${unit} depends on relativeTo`);
+  if (isCalendarUnit(unit)) throw rangeError(`the length of a ${unit} depends on relativeTo`);
 }
 
 /** The larger of the largest units of two durations, which must have a fixed length. */
@@ -88,7 +89,7 @@ function dateDurationDays(duration: DurationRecord, relativeTo: PlainDateSlots):
 function toComparableTime(duration: DurationRecord, relativeTo: PlainDateSlots | undefined): TimeDuration {
   if (relativeTo === undefined) return timeDurationWith24HourDays(duration);
   const time = add24HourDays(timeDurationFromComponents(duration), dateDurationDays(duration, relativeTo));
-  if (abs(time.seconds) >= 2 ** 53) throw new RangeError("duration is out of range");
+  if (abs(time.seconds) >= 2 ** 53) throw rangeError("duration is out of range");
   return time;
 }
 
@@ -150,20 +151,20 @@ export function roundDuration(duration: DurationRecord, roundTo: unknown): Durat
   const smallestUnit = valueOr(smallestOption, "nanosecond");
   const existingLargestUnit = defaultTemporalLargestUnit(duration);
   if (largestOption === undefined && smallestOption === undefined) {
-    throw new RangeError("smallestUnit or largestUnit is required");
+    throw rangeError("smallestUnit or largestUnit is required");
   }
   const largestUnit =
     largestOption === undefined || largestOption === "auto"
       ? largerOfTwoTemporalUnits(existingLargestUnit, smallestUnit)
       : largestOption;
   if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
-    throw new RangeError("smallestUnit must not be larger than largestUnit");
+    throw rangeError("smallestUnit must not be larger than largestUnit");
   }
   if (temporalUnitCategory(smallestUnit) === "time") {
     const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
     validateTemporalRoundingIncrement(increment, maximum, false);
   } else if (increment > 1 && largestUnit !== smallestUnit) {
-    throw new RangeError("an increment of a date unit needs the same unit as largestUnit");
+    throw rangeError("an increment of a date unit needs the same unit as largestUnit");
   }
   if (relativeTo !== undefined) {
     const rounding = { roundingIncrement: increment, smallestUnit, roundingMode };
@@ -182,7 +183,7 @@ export function totalDuration(duration: DurationRecord, totalOf: unknown): numbe
   const options = getOptionsUnlessUnit(totalOf);
   const relativeTo = getTemporalRelativeToOption(options);
   const unit = validateTemporalUnitValue(getUnitOrOption(totalOf, options, "unit"), "datetime");
-  if (unit === undefined) throw new RangeError("unit is required");
+  if (unit === undefined) throw rangeError("unit is required");
   if (relativeTo !== undefined) return totalRelativeTo(duration, relativeTo, unit);
   rejectCalendarUnit(defaultTemporalLargestUnit(duration));
   rejectCalendarUnit(unit);

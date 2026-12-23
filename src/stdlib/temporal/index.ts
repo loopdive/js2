@@ -3,6 +3,7 @@
 // #8375 — the namespace object Temporal, with the types that exist so far, and the method on Date.
 import { Duration } from "./duration.js";
 import { Instant } from "./instant.js";
+import { TO_STRING_TAG, datePrototype, defineProperty } from "./intrinsics.js";
 import { LegacyDate } from "./legacy-date.js";
 import { nowFunctions } from "./now.js";
 import { PlainDate } from "./plain-date.js";
@@ -14,12 +15,12 @@ import { ZonedDateTime } from "./zoned-date-time.js";
 
 /** @@toStringTag of a prototype or of the namespace object. */
 function defineToStringTag(target: object, tag: string): void {
-  Object.defineProperty(target, Symbol.toStringTag, { value: tag, configurable: true });
+  defineProperty(target, TO_STRING_TAG, { value: tag, configurable: true });
 }
 
 /** A property as the specification gives it to every function and object of a namespace: it is not enumerable. */
 function defineMember(target: object, name: string, value: unknown): void {
-  Object.defineProperty(target, name, { value, writable: true, configurable: true });
+  defineProperty(target, name, { value, writable: true, configurable: true });
 }
 
 export const Temporal: object = {};
@@ -49,4 +50,4 @@ defineMember(temporalNow, "plainDateISO", nowFunctions.plainDateISO);
 defineMember(temporalNow, "plainTimeISO", nowFunctions.plainTimeISO);
 defineMember(Temporal, "Now", temporalNow);
 
-defineMember(Date.prototype, "toTemporalInstant", LegacyDate.prototype.toTemporalInstant);
+defineMember(datePrototype, "toTemporalInstant", LegacyDate.prototype.toTemporalInstant);

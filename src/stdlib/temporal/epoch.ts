@@ -3,9 +3,10 @@
 // #8375 — exact times: nanoseconds since the epoch, up to 8.64e21 in magnitude. They are held as a time duration (whole
 // seconds and nanoseconds within the second), and BigInt occurs only in this module.
 import { toPrimitive } from "./abstract-ops.js";
+import { bigInt, rangeError, sliceText, typeError } from "./intrinsics.js";
 import { type ISODate, isoDateToEpochDays } from "./iso-calendar.js";
 import { toZeroPaddedDecimalString } from "./iso-format.js";
-import { abs, floor, modulo } from "./mathematical.js";
+import { abs, floor, max, modulo } from "./mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { type TimeDuration, addTimeDuration, createTimeDuration, negateTimeDuration } from "./time-duration.js";
 import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
@@ -23,7 +24,7 @@ function isValidEpochNanoseconds(epoch: EpochNanoseconds): boolean {
 }
 
 function requireValidEpochNanoseconds(epoch: EpochNanoseconds): EpochNanoseconds {
-  if (!isValidEpochNanoseconds(epoch)) throw new RangeError("epoch nanoseconds are out of range");
+  if (!isValidEpochNanoseconds(epoch)) throw rangeError("epoch nanoseconds are out of range");
   return epoch;
 }
 
@@ -33,25 +34,26 @@ const FRACTION_DIGITS = 9;
 /** ToBigInt. The function BigInt accepts a Number too. */
 function toBigInt(value: unknown): bigint {
   const primitive = toPrimitive(value, "number");
-  if (typeof primitive === "number") throw new TypeError("cannot convert a number to a BigInt");
-  return BigInt(primitive as bigint);
+  if (typeof primitive === "number") throw typeError("cannot convert a number to a BigInt");
+  return bigInt(primitive as bigint);
 }
 
 /** ToBigInt and IsValidEpochNanoseconds. The digits are split as text: the Prepared path has no BigInt arithmetic. */
 export function toEpochNanoseconds(value: unknown): EpochNanoseconds {
   const text = `${toBigInt(value)}`;
-  const direction = text.startsWith("-") ? -1 : 1;
-  const digits = direction < 0 ? text.slice(1) : text;
+  const direction = sliceText(text, 0, 1) === "-" ? -1 : 1;
+  const start = direction < 0 ? 1 : 0;
+  const point = max(text.length - FRACTION_DIGITS, start);
   return requireValidEpochNanoseconds({
-    seconds: direction * Number(digits.slice(0, -FRACTION_DIGITS)) + 0,
-    nanoseconds: direction * Number(digits.slice(-FRACTION_DIGITS)) + 0,
+    seconds: direction * +sliceText(text, start, point) + 0,
+    nanoseconds: direction * +sliceText(text, point, text.length) + 0,
   });
 }
 
 /** The BigInt of an exact time, joined as text for the same reason. */
 export function epochNanosecondsToBigInt(epoch: EpochNanoseconds): bigint {
   const prefix = epoch.seconds < 0 || epoch.nanoseconds < 0 ? "-" : "";
-  return BigInt(prefix + abs(epoch.seconds) + toZeroPaddedDecimalString(abs(epoch.nanoseconds), FRACTION_DIGITS));
+  return bigInt(prefix + abs(epoch.seconds) + toZeroPaddedDecimalString(abs(epoch.nanoseconds), FRACTION_DIGITS));
 }
 
 /** The exact time `milliseconds` after the epoch. */

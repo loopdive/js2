@@ -13,6 +13,7 @@ import {
   totalRelativeDuration,
 } from "./duration-relative.js";
 import { type EpochNanoseconds, addInstant, timeDurationFromEpochDifference } from "./epoch.js";
+import { rangeError } from "./intrinsics.js";
 import { type Overflow, getDifferenceSettings, getOptionsObject } from "./options.js";
 import type { ZonedDateTimeSlots } from "./slots.js";
 import {
@@ -85,11 +86,11 @@ export function differenceTemporalZonedDateTime(
   other: ZonedDateTimeSlots,
   options: unknown,
 ): DurationRecord {
-  if (zoned.calendar !== other.calendar) throw new RangeError("the calendars differ");
+  if (zoned.calendar !== other.calendar) throw rangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "datetime", "hour");
   const { largestUnit } = settings;
   if (temporalUnitCategory(largestUnit) === "date" && !timeZoneEquals(zoned.timeZone, other.timeZone)) {
-    throw new RangeError("a difference in days needs the same time zone");
+    throw rangeError("a difference in days needs the same time zone");
   }
   if (compareTimeDuration(zoned.epochNanoseconds, other.epochNanoseconds) === 0) return ZERO_DURATION;
   const { date, time } = differenceZonedDateTimeWithRounding(zoned, other.epochNanoseconds, largestUnit, settings);

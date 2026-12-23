@@ -8,6 +8,9 @@ import ts from "typescript";
 
 /** A module stands after every module whose values it uses. */
 export const TEMPORAL_MODULES = [
+  "intrinsics",
+  "lists",
+  "ascii",
   "slots",
   "create",
   "mathematical",

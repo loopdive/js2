@@ -8,10 +8,11 @@ import "../src/stdlib/temporal/duration.js";
 import { balanceTimeDifference } from "../src/stdlib/temporal/duration-balance.js";
 import { epochDaysToISODate, isoDateToEpochDays } from "../src/stdlib/temporal/iso-calendar.js";
 import { Instant } from "../src/stdlib/temporal/instant.js";
-import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
+import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 240_000;
+const SLOW = 480_000;
 const LIMIT = 8640000000000000000000n;
 const HOUR = 3600000000000n;
 
@@ -70,9 +71,9 @@ r.push(moon.epochNanoseconds, moon.epochMilliseconds, moon.toString(), At.fromEp
 r.push(attempt(() => new At(1)), attempt(() => At.fromEpochMilliseconds(1.5)), attempt(() => moon < moon));
 r.push(At.compare(moon, "1970-01-01T00:00Z"), moon.equals("1969-07-20T21:18:03.876543211+01:00"), moon instanceof At);
 // strings
-for (var text of ["2020-02-29T23:59:60+01:30[UTC]", "19761118T152330.1Z", "2020-01-01T00:00+00:00:00.5", "2020-01-01",
-  "2020-01-01T00:00", "2020-02-30T00:00Z", "2020-01-01T00:00Z[!foo=bar]"])
-  r.push(attempt(() => At.from(text)));
+var texts = ["2020-02-29T23:59:60+01:30[UTC]", "19761118T152330.1Z", "2020-01-01T00:00+00:00:00.5", "2020-01-01",
+  "2020-01-01T00:00", "2020-02-30T00:00Z", "2020-01-01T00:00Z[!foo=bar]"];
+for (var i = 0; i < texts.length; i++) r.push(attempt(() => At.from(texts[i])));
 r.push(attempt(() => At.from({ toString() { return "2020-01-01T00:00Z"; } })), attempt(() => At.from({})));
 // arithmetic, differences and rounding
 r.push(moon.add("PT12H").toString(), moon.subtract({ hours: 5, nanoseconds: 1 }).toString(), attempt(() => moon.add("P1D")));
@@ -81,8 +82,8 @@ r.push(gap.hours, gap.minutes, gap.seconds, moon.since("2024-03-01T00:00Z").seco
 r.push(moon.round({ smallestUnit: "hour", roundingIncrement: 8, roundingMode: "halfEven" }).toString());
 r.push(moon.toString({ smallestUnit: "minute", timeZone: "-05:00" }), moon.toString({ fractionalSecondDigits: 2 }));
 // the time zones of ISO strings
-for (var zone of ["utc", "+0130", "2020-01-01T00:00-08:00", "2020-01-01T00:00Z", "12:30[-03:00]", "2020-01-01", "+01:30:00"])
-  r.push(attempt(() => moon.toZonedDateTimeISO(zone).timeZoneId));
+var zones = ["utc", "+0130", "2020-01-01T00:00-08:00", "2020-01-01T00:00Z", "12:30[-03:00]", "2020-01-01", "+01:30:00"];
+for (i = 0; i < zones.length; i++) r.push(attempt(() => moon.toZonedDateTimeISO(zones[i]).timeZoneId));
 r.push(moon.toZonedDateTimeISO("UTC").epochNanoseconds);
 // the options before the difference and before the time zone, and the other methods
 r.push(attempt(() => moon.until(moon, { largestUnit: "day" })), attempt(() => moon.toString({ smallestUnit: "hour", timeZone: 5 })));
@@ -103,19 +104,13 @@ describe("with the library in front", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
   });
 
-  it(
-    "compiles every body on the Prepared path",
-    async () => {
-      expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
-    },
-    SLOW,
-  );
+  it("answers the same where the program replaced built-ins, in node", () => {
+    expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
+  });
 
   it(
-    "agrees with node on the Prepared path",
-    async () => {
-      await agreesWithNode(PROGRAM, false, runnerOptions());
-    },
+    "compiles every body and answers the same on the Prepared path",
+    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
     SLOW,
   );
 });

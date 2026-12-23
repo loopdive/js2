@@ -2,7 +2,9 @@
 //
 // #8375 — the time zones that need no database: UTC, under its names, and fixed offsets.
 import { isObject, valueOr } from "./abstract-ops.js";
+import { toLowercase } from "./ascii.js";
 import { type EpochNanoseconds, getOffsetEpochNanoseconds } from "./epoch.js";
+import { getSlots, rangeError, typeError } from "./intrinsics.js";
 import { type ParsedTimeZone, parseTimeZoneIdentifier } from "./iso-annotations.js";
 import { type ISODate, epochDaysToISODate, requireISODaysInRange } from "./iso-calendar.js";
 import type { ISODateTime } from "./iso-date-time.js";
@@ -16,12 +18,12 @@ import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY } from "./units.js";
 
 /** GetAvailableNamedTimeZoneIdentifier: every zone here is UTC, and each name keeps its own spelling. */
 function getAvailableNamedTimeZoneIdentifier(name: string): string {
-  const lowercase = name.toLowerCase();
+  const lowercase = toLowercase(name);
   if (lowercase === "utc") return "UTC";
   if (lowercase === "gmt") return "GMT";
   if (lowercase === "etc/utc") return "Etc/UTC";
   if (lowercase === "etc/gmt") return "Etc/GMT";
-  throw new RangeError(`${name} is not an available time zone`);
+  throw rangeError(`${name} is not an available time zone`);
 }
 
 /** FormatOffsetTimeZoneIdentifier. */
@@ -33,24 +35,24 @@ export function formatOffsetTimeZoneIdentifier(offsetNanoseconds: number): strin
 /** The canonical spelling of a time zone identifier. */
 function toAvailableTimeZoneIdentifier(identifier: string): string {
   const parsed = parseTimeZoneIdentifier(identifier);
-  if (parsed === undefined) throw new RangeError(`${identifier} is not a time zone identifier`);
+  if (parsed === undefined) throw rangeError(`${identifier} is not a time zone identifier`);
   if (parsed.offsetNanoseconds === undefined) return getAvailableNamedTimeZoneIdentifier(identifier);
   return formatOffsetTimeZoneIdentifier(parsed.offsetNanoseconds);
 }
 
 /** The steps on `timeZone` in the constructor of ZonedDateTime. */
 export function toConstructorTimeZone(timeZone: unknown): string {
-  if (typeof timeZone !== "string") throw new TypeError("time zone must be a string");
+  if (typeof timeZone !== "string") throw typeError("time zone must be a string");
   return toAvailableTimeZoneIdentifier(timeZone);
 }
 
 /** ToTemporalTimeZoneIdentifier, with ParseTemporalTimeZoneString in it. */
 export function toTemporalTimeZoneIdentifier(timeZoneLike: unknown): string {
   if (isObject(timeZoneLike)) {
-    const zoned = zonedDateTimeSlots.get(timeZoneLike);
+    const zoned = getSlots(zonedDateTimeSlots, timeZoneLike);
     if (zoned !== undefined) return zoned.timeZone;
   }
-  if (typeof timeZoneLike !== "string") throw new TypeError("time zone must be a string or a Temporal.ZonedDateTime");
+  if (typeof timeZoneLike !== "string") throw typeError("time zone must be a string or a Temporal.ZonedDateTime");
   const isIdentifier = parseTimeZoneIdentifier(timeZoneLike) !== undefined;
   return toAvailableTimeZoneIdentifier(isIdentifier ? timeZoneLike : parseTimeZoneOfDateTimeString(timeZoneLike));
 }
@@ -94,7 +96,7 @@ export function interpretISODateTimeOffset(
   if (offsetOption === "use") return getOffsetEpochNanoseconds(isoDate, time, offsetNanoseconds);
   requireISODaysInRange(isoDate);
   if (offsetOption === "reject" && offsetNanoseconds !== getOffsetNanosecondsFor(timeZone)) {
-    throw new RangeError(`the offset is not that of ${timeZone}`);
+    throw rangeError(`the offset is not that of ${timeZone}`);
   }
   return getEpochNanosecondsFor(timeZone, isoDate, time);
 }

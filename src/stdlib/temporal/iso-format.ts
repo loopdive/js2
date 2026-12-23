@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — formatting dates and times as ISO 8601 strings.
+import { sliceText } from "./intrinsics.js";
 import type { ISODate } from "./iso-calendar.js";
 import type { ISODateTime } from "./iso-date-time.js";
 import { abs } from "./mathematical.js";
@@ -43,7 +44,7 @@ export function toSecondsStringPrecisionRecord(
 
 /** ToZeroPaddedDecimalString. */
 export function toZeroPaddedDecimalString(value: number, minimumLength: number): string {
-  let digits = String(value);
+  let digits = `${value}`;
   while (digits.length < minimumLength) digits = "0" + digits;
   return digits;
 }
@@ -54,7 +55,7 @@ export function formatFractionalSeconds(subSecondNanoseconds: number, precision:
   const digits = toZeroPaddedDecimalString(subSecondNanoseconds, 9);
   let length = precision === AUTO_PRECISION ? 9 : precision;
   if (precision === AUTO_PRECISION) while (digits[length - 1] === "0") length--;
-  return "." + digits.slice(0, length);
+  return "." + sliceText(digits, 0, length);
 }
 
 /** TimeRecordToString, with FormatTimeString in it. */

@@ -3,8 +3,8 @@
 // #8527 — Temporal.ZonedDateTime. The time zones are UTC and the fixed offsets.
 import { isPartialTemporalObject } from "./abstract-ops.js";
 import {
-  type CalendarFields,
-  ZONED_DATE_TIME_FIELDS,
+  DATE_TIME_AND_OFFSET_FIELDS,
+  createCalendarFields,
   interpretTemporalDateTimeFields,
   mergeCalendarFields,
 } from "./calendar-fields.js";
@@ -28,6 +28,7 @@ import {
   toEpochNanoseconds,
 } from "./epoch.js";
 import type { Instant } from "./instant.js";
+import { getSlots, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   addDaysToISODate,
@@ -76,13 +77,10 @@ import type { TimeUnit } from "./units.js";
 import { addZonedDateTime, differenceTemporalZonedDateTime } from "./zoned-arithmetic.js";
 import { SHOW_EVERYTHING, temporalZonedDateTimeToString } from "./zoned-format.js";
 
-/** The fields that `with` can change: a time zone among them is an error. */
-const PARTIAL_FIELDS = ZONED_DATE_TIME_FIELDS.filter((name) => name !== "timeZone");
-
 /** RequireInternalSlot(value, [[InitializedTemporalZonedDateTime]]). */
 function requireZonedDateTime(value: object): ZonedDateTimeSlots {
-  const zoned = zonedDateTimeSlots.get(value);
-  if (zoned === undefined) throw new TypeError("receiver is not a Temporal.ZonedDateTime");
+  const zoned = getSlots(zonedDateTimeSlots, value);
+  if (zoned === undefined) throw typeError("receiver is not a Temporal.ZonedDateTime");
   return zoned;
 }
 
@@ -120,26 +118,9 @@ function roundZonedDateTime(zoned: ZonedDateTimeSlots, settings: RoundSettings<T
   return interpretISODateTimeOffset(rounded.isoDate, rounded.time, offset, timeZone, "prefer");
 }
 
-/** The fields of the receiver that Temporal.ZonedDateTime.prototype.with starts from. */
-function toPartialFields(zoned: ZonedDateTimeSlots): CalendarFields {
-  const { isoDate, time } = getLocalDateTime(zoned);
-  return {
-    year: isoDate.year,
-    month: isoDate.month,
-    day: isoDate.day,
-    hour: time.hour,
-    minute: time.minute,
-    second: time.second,
-    millisecond: time.millisecond,
-    microsecond: time.microsecond,
-    nanosecond: time.nanosecond,
-    offset: getOffsetNanosecondsFor(zoned.timeZone),
-  };
-}
-
 export class ZonedDateTime {
   constructor(epochNanoseconds: unknown, timeZone: unknown, calendar: unknown = undefined) {
-    zonedDateTimeSlots.set(this, {
+    setSlots(zonedDateTimeSlots, this, {
       epochNanoseconds: toEpochNanoseconds(epochNanoseconds),
       timeZone: toConstructorTimeZone(timeZone),
       calendar: toConstructorCalendar(calendar),
@@ -277,10 +258,12 @@ export class ZonedDateTime {
   with(temporalZonedDateTimeLike: unknown, options: unknown = undefined): ZonedDateTime {
     const zoned = requireZonedDateTime(this);
     if (!isPartialTemporalObject(temporalZonedDateTimeLike)) {
-      throw new TypeError("expected an object with date or time properties and neither calendar nor timeZone");
+      throw typeError("expected an object with date or time properties and neither calendar nor timeZone");
     }
     requireISOCalendar(zoned.calendar);
-    const fields = mergeCalendarFields(toPartialFields(zoned), temporalZonedDateTimeLike, PARTIAL_FIELDS);
+    const local = getLocalDateTime(zoned);
+    const ownFields = createCalendarFields(local.isoDate, local.time, getOffsetNanosecondsFor(zoned.timeZone));
+    const fields = mergeCalendarFields(ownFields, temporalZonedDateTimeLike, DATE_TIME_AND_OFFSET_FIELDS);
     const { offsetOption, overflow } = getZonedDateTimeOptions(options, "prefer");
     const { isoDate, time } = interpretTemporalDateTimeFields(zoned.calendar, fields, overflow);
     return createWithEpoch(
@@ -373,7 +356,7 @@ export class ZonedDateTime {
   }
 
   valueOf(): never {
-    throw new TypeError("use compare() or equals() to compare Temporal.ZonedDateTime");
+    throw typeError("use compare() or equals() to compare Temporal.ZonedDateTime");
   }
 
   startOfDay(): ZonedDateTime {
@@ -384,7 +367,7 @@ export class ZonedDateTime {
 
   getTimeZoneTransition(directionParam: unknown): null {
     requireZonedDateTime(this);
-    if (directionParam === undefined) throw new TypeError("options or a direction are required");
+    if (directionParam === undefined) throw typeError("options or a direction are required");
     checkDirectionOption(
       typeof directionParam === "string" ? { direction: directionParam } : getOptionsObject(directionParam),
     );

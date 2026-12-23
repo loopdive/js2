@@ -3,6 +3,7 @@
 // #8527 — a date with a time of day, and the operations on it.
 import { calendarDateAdd } from "./calendar-date.js";
 import { type DurationRecord, createDateDuration } from "./duration-record.js";
+import { getSlots, rangeError } from "./intrinsics.js";
 import { type ISODate, addDaysToISODate, compareISODate, isoDateTimeWithinLimits } from "./iso-calendar.js";
 import { floor, truncate } from "./mathematical.js";
 import type { Overflow } from "./options.js";
@@ -27,14 +28,14 @@ export interface ISODateTime {
 
 /** The slots of an object of a type that has a date, or undefined for any other object. A date alone means its midnight. */
 export function getDateTimeSlots(item: object): PlainDateTimeSlots | undefined {
-  const zoned = zonedDateTimeSlots.get(item);
+  const zoned = getSlots(zonedDateTimeSlots, item);
   if (zoned !== undefined) {
     const { isoDate, time } = getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds);
     return { isoDate, time, calendar: zoned.calendar };
   }
-  const date = plainDateSlots.get(item);
+  const date = getSlots(plainDateSlots, item);
   if (date !== undefined) return { isoDate: date.isoDate, time: MIDNIGHT, calendar: date.calendar };
-  return plainDateTimeSlots.get(item);
+  return getSlots(plainDateTimeSlots, item);
 }
 
 /** CompareISODateTime. */
@@ -45,7 +46,7 @@ export function compareISODateTime(one: ISODateTime, two: ISODateTime): number {
 /** `dateTime`, or the RangeError where ISODateTimeWithinLimits is false. */
 export function requireISODateTimeWithinLimits<T extends ISODateTime>(dateTime: T): T {
   const { isoDate, time } = dateTime;
-  if (!isoDateTimeWithinLimits(isoDate, time)) throw new RangeError("date and time are out of range");
+  if (!isoDateTimeWithinLimits(isoDate, time)) throw rangeError("date and time are out of range");
   return dateTime;
 }
 

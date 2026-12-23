@@ -15,6 +15,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
+import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
 import {
   getOptionsObject,
@@ -30,8 +31,8 @@ import { type TimeUnit, largerOfTwoTemporalUnits } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDuration]]). */
 function requireDuration(value: object): DurationRecord {
-  const duration = durationSlots.get(value);
-  if (duration === undefined) throw new TypeError("receiver is not a Temporal.Duration");
+  const duration = getSlots(durationSlots, value);
+  if (duration === undefined) throw typeError("receiver is not a Temporal.Duration");
   return duration;
 }
 
@@ -67,7 +68,7 @@ export class Duration {
       microseconds: toIntegerIfIntegral(microseconds),
       nanoseconds: toIntegerIfIntegral(nanoseconds),
     };
-    durationSlots.set(this, requireValidDuration(duration));
+    setSlots(durationSlots, this, requireValidDuration(duration));
   }
 
   static from(item: unknown): Duration {
@@ -129,7 +130,7 @@ export class Duration {
 
   with(temporalDurationLike: unknown): Duration {
     const duration = requireDuration(this);
-    if (!isObject(temporalDurationLike)) throw new TypeError("expected an object with duration properties");
+    if (!isObject(temporalDurationLike)) throw typeError("expected an object with duration properties");
     return createTemporalDuration(toDurationRecord(temporalDurationLike, duration));
   }
 
@@ -167,7 +168,7 @@ export class Duration {
     const roundingMode = getRoundingModeOption(resolved, "trunc");
     const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
     const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
-    if (precision === MINUTE_PRECISION) throw new RangeError("smallestUnit must not be minute");
+    if (precision === MINUTE_PRECISION) throw rangeError("smallestUnit must not be minute");
     if (unit === "nanosecond" && increment === 1) return temporalDurationToString(duration, precision);
     return temporalDurationToString(roundToPrecision(duration, increment, unit, roundingMode), precision);
   }
@@ -181,7 +182,7 @@ export class Duration {
   }
 
   valueOf(): never {
-    throw new TypeError("use compare() to compare Temporal.Duration");
+    throw typeError("use compare() to compare Temporal.Duration");
   }
 }
 

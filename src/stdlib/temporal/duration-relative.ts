@@ -7,6 +7,7 @@ import { type DurationRecord, ZERO_DURATION, createDateDuration, durationSign } 
 import { type EpochNanoseconds, getUTCEpochNanoseconds } from "./epoch.js";
 import { type ISODate, addDaysToISODate, compareISODate } from "./iso-calendar.js";
 import { compareISODateTime, requireISODateTimeWithinLimits } from "./iso-date-time.js";
+import { indexOf } from "./lists.js";
 import { abs, sign, truncate } from "./mathematical.js";
 import type { DifferenceSettings } from "./options.js";
 import { type RoundingMode, getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
@@ -52,7 +53,12 @@ const NO_TIME: TimeDuration = { seconds: 0, nanoseconds: 0 };
 
 /** The start of a relative duration. With a time zone, every date from it on must be an exact time. */
 export interface RelativeOrigin extends PlainDateTimeSlots {
-  readonly timeZone?: string;
+  readonly timeZone: string | undefined;
+}
+
+/** The start `dateTime` without a time zone. */
+export function plainOrigin(dateTime: PlainDateTimeSlots): RelativeOrigin {
+  return { isoDate: dateTime.isoDate, time: dateTime.time, calendar: dateTime.calendar, timeZone: undefined };
 }
 
 /** The exact time `duration` after `origin`. */
@@ -215,8 +221,8 @@ function bubbleRelativeDuration(
   smallestUnit: TemporalUnit,
 ): InternalDuration {
   let duration = nudged.duration;
-  const last = UNITS_BY_MAGNITUDE.indexOf(largestUnit);
-  for (let index = UNITS_BY_MAGNITUDE.indexOf(smallestUnit) - 1; index >= last; index--) {
+  const last = indexOf(UNITS_BY_MAGNITUDE, largestUnit);
+  for (let index = indexOf(UNITS_BY_MAGNITUDE, smallestUnit) - 1; index >= last; index--) {
     const unit = UNITS_BY_MAGNITUDE[index]!;
     if (unit === "week" && largestUnit !== "week") continue;
     const { date } = duration;
@@ -267,7 +273,7 @@ export function differenceISODateWithRounding(
   const { largestUnit, smallestUnit, roundingIncrement } = settings;
   const date = calendarDateUntil(calendar, one, two, largestUnit);
   if (smallestUnit === finestUnit && roundingIncrement === 1) return date;
-  const origin = { isoDate: one, time: MIDNIGHT, calendar };
+  const origin = { isoDate: one, time: MIDNIGHT, calendar, timeZone: undefined };
   const destination = getUTCEpochNanoseconds(two, MIDNIGHT);
   return roundRelativeDuration({ date, time: NO_TIME }, destination, origin, largestUnit, settings).date;
 }
@@ -303,7 +309,7 @@ export function differencePlainDateTimeWithRounding(
   const difference = differenceISODateTime(one, two, largestUnit);
   if (rounding.smallestUnit === "nanosecond" && rounding.roundingIncrement === 1) return difference;
   const destination = getUTCEpochNanoseconds(two.isoDate, two.time);
-  return roundRelativeDuration(difference, destination, one, largestUnit, rounding);
+  return roundRelativeDuration(difference, destination, plainOrigin(one), largestUnit, rounding);
 }
 
 /** TotalRelativeDuration for the duration from `origin` to the exact time `destination`. */
@@ -333,5 +339,5 @@ export function differencePlainDateTimeWithTotal(
   requireISODateTimeWithinLimits(one);
   requireISODateTimeWithinLimits(two);
   const destination = getUTCEpochNanoseconds(two.isoDate, two.time);
-  return totalRelativeDuration(differenceISODateTime(one, two, unit), destination, one, unit);
+  return totalRelativeDuration(differenceISODateTime(one, two, unit), destination, plainOrigin(one), unit);
 }

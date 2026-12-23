@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — conversions of a language value that every Temporal type shares.
+import { TO_PRIMITIVE, call, hasSlots, rangeError, typeError } from "./intrinsics.js";
 import { abs, truncate } from "./mathematical.js";
 import {
   plainDateSlots,
@@ -26,27 +27,27 @@ export function valueOr<T>(value: T | undefined, fallback: T): T {
 /** ToPrimitive. */
 export function toPrimitive(input: unknown, preferredType: "number" | "string"): unknown {
   if (!isObject(input)) return input;
-  const exotic = (input as { [Symbol.toPrimitive]?: unknown })[Symbol.toPrimitive];
+  const exotic = (input as { readonly [TO_PRIMITIVE]: unknown })[TO_PRIMITIVE];
   if (exotic !== undefined && exotic !== null) {
-    if (typeof exotic !== "function") throw new TypeError("Symbol.toPrimitive is not a function");
-    const result = exotic.call(input, preferredType);
+    if (typeof exotic !== "function") throw typeError("Symbol.toPrimitive is not a function");
+    const result = call(exotic, input, [preferredType]);
     if (!isObject(result)) return result;
-    throw new TypeError("Symbol.toPrimitive returned an object");
+    throw typeError("Symbol.toPrimitive returned an object");
   }
   const names = preferredType === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
   for (let index = 0; index < names.length; index++) {
     const method = input[names[index]!];
     if (typeof method !== "function") continue;
-    const result = method.call(input);
+    const result = call(method, input, []);
     if (!isObject(result)) return result;
   }
-  throw new TypeError("cannot convert an object to a primitive value");
+  throw typeError("cannot convert an object to a primitive value");
 }
 
 /** ToNumber, which `+` is, so that a Symbol and a BigInt throw; then a RangeError unless the number is finite. */
 function toFiniteNumber(argument: unknown): number {
   const number = +(argument as number);
-  if (!(abs(number) < Infinity)) throw new RangeError("expected a finite number");
+  if (!(abs(number) < Infinity)) throw rangeError("expected a finite number");
   return number;
 }
 
@@ -58,14 +59,14 @@ export function toIntegerWithTruncation(argument: unknown): number {
 /** ToPositiveIntegerWithTruncation. */
 export function toPositiveIntegerWithTruncation(argument: unknown): number {
   const integer = toIntegerWithTruncation(argument);
-  if (integer <= 0) throw new RangeError("expected a positive number");
+  if (integer <= 0) throw rangeError("expected a positive number");
   return integer;
 }
 
 /** ToIntegerIfIntegral. */
 export function toIntegerIfIntegral(argument: unknown): number {
   const number = toFiniteNumber(argument);
-  if (truncate(number) !== number) throw new RangeError("expected an integer");
+  if (truncate(number) !== number) throw rangeError("expected an integer");
   return number + 0;
 }
 
@@ -75,10 +76,19 @@ export function readField(bag: PropertyBag, name: string, convert: (value: unkno
   return value === undefined ? undefined : convert(value);
 }
 
+/** Whether a property bag has none of the fields that were read from it. */
+export function areAllAbsent(fields: readonly unknown[]): boolean {
+  for (let index = 0; index < fields.length; index++) {
+    if (fields[index] !== undefined) return false;
+  }
+  return true;
+}
+
 /** IsPartialTemporalObject. */
 export function isPartialTemporalObject(value: unknown): value is PropertyBag {
   if (!isObject(value)) return false;
-  if (plainDateSlots.has(value) || plainYearMonthSlots.has(value) || plainMonthDaySlots.has(value)) return false;
-  if (plainTimeSlots.has(value) || plainDateTimeSlots.has(value) || zonedDateTimeSlots.has(value)) return false;
+  if (hasSlots(plainDateSlots, value) || hasSlots(plainTimeSlots, value)) return false;
+  if (hasSlots(plainYearMonthSlots, value) || hasSlots(plainMonthDaySlots, value)) return false;
+  if (hasSlots(plainDateTimeSlots, value) || hasSlots(zonedDateTimeSlots, value)) return false;
   return value.calendar === undefined && value.timeZone === undefined;
 }

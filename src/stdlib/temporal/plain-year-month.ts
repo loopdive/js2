@@ -8,6 +8,7 @@ import {
   YEAR_MONTH_FIELDS,
   calendarDateFromFields,
   calendarYearMonthFromFields,
+  isoDateToFields,
   mergeCalendarFields,
   prepareCalendarFields,
 } from "./calendar-fields.js";
@@ -22,6 +23,7 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { differenceISODateWithRounding } from "./duration-relative.js";
+import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   compareISODate,
@@ -46,8 +48,8 @@ import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalYearMonth]]). */
 function requirePlainYearMonth(value: object): PlainDateSlots {
-  const slots = plainYearMonthSlots.get(value);
-  if (slots === undefined) throw new TypeError("receiver is not a Temporal.PlainYearMonth");
+  const slots = getSlots(plainYearMonthSlots, value);
+  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainYearMonth");
   return slots;
 }
 
@@ -68,7 +70,8 @@ const YEAR_MONTH: PartialDateType = {
 
 /** The first day of the month, with which the arithmetic works. No PlainDate has that of the earliest month. */
 function toFirstDay({ isoDate, calendar }: PlainDateSlots): ISODate {
-  return calendarDateFromFields(calendar, { year: isoDate.year, month: isoDate.month, day: 1 }, "constrain");
+  const { year, month } = isoDate;
+  return calendarDateFromFields(calendar, isoDateToFields({ year, month, day: 1 }), "constrain");
 }
 
 /** AddDurationToYearMonth, up to the creation of the year and month. */
@@ -76,11 +79,11 @@ function addDurationToYearMonth(yearMonth: PlainDateSlots, duration: DurationRec
   const { calendar } = yearMonth;
   const overflow = getTemporalOverflowOption(getOptionsObject(options));
   if (duration.weeks !== 0 || timeDurationSign(timeDurationWith24HourDays(duration)) !== 0) {
-    throw new RangeError("only years and months can be added to a year and month");
+    throw rangeError("only years and months can be added to a year and month");
   }
   const months = createDateDuration(duration.years, duration.months, 0, 0);
   const added = calendarDateAdd(calendar, toFirstDay(yearMonth), months, overflow);
-  return calendarYearMonthFromFields(calendar, added, overflow);
+  return calendarYearMonthFromFields(calendar, isoDateToFields(added), overflow);
 }
 
 /** DifferenceTemporalPlainYearMonth, up to the creation of the duration. */
@@ -91,7 +94,7 @@ function differenceTemporalPlainYearMonth(
   options: unknown,
 ): DurationRecord {
   const { calendar } = yearMonth;
-  if (calendar !== other.calendar) throw new RangeError("the calendars differ");
+  if (calendar !== other.calendar) throw rangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "year-month", "year");
   if (compareISODate(yearMonth.isoDate, other.isoDate) === 0) return ZERO_DURATION;
   const difference = differenceISODateWithRounding(
@@ -111,9 +114,9 @@ export class PlainYearMonth {
     const calendarId = toConstructorCalendar(calendar);
     const isoDate = { year, month, day: toIntegerWithTruncation(referenceISODay) };
     if (!isValidISODate(isoDate) || !isoYearMonthWithinLimits(isoDate)) {
-      throw new RangeError("year and month are out of range");
+      throw rangeError("year and month are out of range");
     }
-    plainYearMonthSlots.set(this, { isoDate, calendar: calendarId });
+    setSlots(plainYearMonthSlots, this, { isoDate, calendar: calendarId });
   }
 
   static from(item: unknown, options: unknown = undefined): PlainYearMonth {
@@ -185,10 +188,10 @@ export class PlainYearMonth {
   with(temporalYearMonthLike: unknown, options: unknown = undefined): PlainYearMonth {
     const { isoDate, calendar } = requirePlainYearMonth(this);
     if (!isPartialTemporalObject(temporalYearMonthLike)) {
-      throw new TypeError("expected an object with year or month properties and neither calendar nor timeZone");
+      throw typeError("expected an object with year or month properties and neither calendar nor timeZone");
     }
     requireISOCalendar(calendar);
-    const fields = mergeCalendarFields(isoDate, temporalYearMonthLike, YEAR_MONTH_FIELDS);
+    const fields = mergeCalendarFields(isoDateToFields(isoDate), temporalYearMonthLike, YEAR_MONTH_FIELDS);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
     return createTemporalYearMonth(calendarYearMonthFromFields(calendar, fields, overflow), calendar);
   }
@@ -223,10 +226,13 @@ export class PlainYearMonth {
 
   toPlainDate(item: unknown): PlainDate {
     const { isoDate, calendar } = requirePlainYearMonth(this);
-    if (!isObject(item)) throw new TypeError("expected an object with the property day");
+    if (!isObject(item)) throw typeError("expected an object with the property day");
     const { year, month } = isoDate;
     const { day } = prepareCalendarFields(item, ["day"]);
-    return createTemporalDate(calendarDateFromFields(calendar, { year, month, day }, "constrain"), calendar);
+    return createTemporalDate(
+      calendarDateFromFields(calendar, isoDateToFields({ year, month, day }), "constrain"),
+      calendar,
+    );
   }
 
   toString(options: unknown = undefined): string {
@@ -245,7 +251,7 @@ export class PlainYearMonth {
   }
 
   valueOf(): never {
-    throw new TypeError("use compare() or equals() to compare Temporal.PlainYearMonth");
+    throw typeError("use compare() or equals() to compare Temporal.PlainYearMonth");
   }
 }
 

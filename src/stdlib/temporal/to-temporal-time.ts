@@ -1,7 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — ToTemporalTime: a time of day from any value.
-import { type PropertyBag, isObject, readField, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
+import {
+  type PropertyBag,
+  areAllAbsent,
+  isObject,
+  readField,
+  toIntegerWithTruncation,
+  valueOr,
+} from "./abstract-ops.js";
+import { getSlots, typeError } from "./intrinsics.js";
 import { parseTemporalTimeString } from "./iso-parse.js";
 import { getOptionsObject, getTemporalOverflowOption } from "./options.js";
 import { plainDateTimeSlots, plainTimeSlots, zonedDateTimeSlots } from "./slots.js";
@@ -10,11 +18,11 @@ import { getISODateTimeFor } from "./time-zone.js";
 
 /** The slot [[Time]] of a type that has a time of day, or undefined for any other object. */
 function getTimeSlot(item: object): TimeRecord | undefined {
-  const dateTime = plainDateTimeSlots.get(item);
+  const dateTime = getSlots(plainDateTimeSlots, item);
   if (dateTime !== undefined) return dateTime.time;
-  const zoned = zonedDateTimeSlots.get(item);
+  const zoned = getSlots(zonedDateTimeSlots, item);
   if (zoned !== undefined) return getISODateTimeFor(zoned.timeZone, zoned.epochNanoseconds).time;
-  return plainTimeSlots.get(item);
+  return getSlots(plainTimeSlots, item);
 }
 
 /** ToTemporalTimeRecord. `absent` gives the fields that `bag` does not have: midnight for a complete record. */
@@ -25,8 +33,8 @@ export function toTemporalTimeRecord(bag: PropertyBag, absent: TimeRecord): Time
   const minute = readField(bag, "minute", toIntegerWithTruncation);
   const nanosecond = readField(bag, "nanosecond", toIntegerWithTruncation);
   const second = readField(bag, "second", toIntegerWithTruncation);
-  if ([hour, minute, second, millisecond, microsecond, nanosecond].every((field) => field === undefined)) {
-    throw new TypeError("expected an object with at least one time property");
+  if (areAllAbsent([hour, minute, second, millisecond, microsecond, nanosecond])) {
+    throw typeError("expected an object with at least one time property");
   }
   return {
     hour: valueOr(hour, absent.hour),
@@ -41,7 +49,7 @@ export function toTemporalTimeRecord(bag: PropertyBag, absent: TimeRecord): Time
 /** ToTemporalTime, up to the creation of the object. The options are read even where no overflow is possible. */
 export function toTemporalTime(item: unknown, options: unknown): TimeRecord {
   if (!isObject(item)) {
-    if (typeof item !== "string") throw new TypeError("expected a time, an object or a string");
+    if (typeof item !== "string") throw typeError("expected a time, an object or a string");
     const parsed = parseTemporalTimeString(item);
     getTemporalOverflowOption(getOptionsObject(options));
     return parsed;

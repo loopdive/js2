@@ -9,6 +9,16 @@ export function abs(x: number): number {
   return x < 0 ? -x : x;
 }
 
+/** The smaller of two numbers. */
+export function min(x: number, y: number): number {
+  return x < y ? x : y;
+}
+
+/** The larger of two numbers. */
+export function max(x: number, y: number): number {
+  return x < y ? y : x;
+}
+
 /** The sign as -1, 0 or 1, never -0. It stands for Math.sign, which the Prepared path cannot call. */
 export function sign(x: number): number {
   if (x === 0) return 0;

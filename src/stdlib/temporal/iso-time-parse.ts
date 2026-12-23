@@ -2,6 +2,8 @@
 //
 // #8504 — the parts of an ISO 8601 string that tell a time: Time and UTCOffset. Each `take` function parses one
 // nonterminal at the cursor and answers undefined where the text does not match.
+import { rangeError } from "./intrinsics.js";
+import { min } from "./mathematical.js";
 import {
   type TextCursor,
   atDecimalSeparator,
@@ -37,7 +39,7 @@ export function takeTime(cursor: TextCursor, lastSecond: number): TimeRecord | u
   const fraction = atDecimalSeparator(cursor) ? takeFraction(cursor) : 0;
   if (fraction === undefined) return undefined;
   const { millisecond, microsecond, nanosecond } = splitSubSecond(fraction);
-  return { hour, minute, second: Math.min(second, 59), millisecond, microsecond, nanosecond };
+  return { hour, minute, second: min(second, 59), millisecond, microsecond, nanosecond };
 }
 
 /** UTCOffset in nanoseconds. */
@@ -52,6 +54,6 @@ export function takeUTCOffset(cursor: TextCursor): number | undefined {
 export function parseDateTimeUTCOffset(text: string): number {
   const cursor = { text, position: 0 };
   const offset = takeUTCOffset(cursor);
-  if (offset === undefined || !atEnd(cursor)) throw new RangeError(`${text} is not a UTC offset`);
+  if (offset === undefined || !atEnd(cursor)) throw rangeError(`${text} is not a UTC offset`);
   return offset;
 }

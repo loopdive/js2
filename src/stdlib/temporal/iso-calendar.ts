@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — dates of the ISO 8601 calendar.
-import { abs, floor, modulo, sign } from "./mathematical.js";
+import { rangeError } from "./intrinsics.js";
+import { abs, floor, min, modulo, sign } from "./mathematical.js";
 import type { Overflow } from "./options.js";
 import { type TimeRecord, nanosecondsSinceMidnight } from "./time-record.js";
 
@@ -35,10 +36,10 @@ export function isValidISODate(date: ISODate): boolean {
 /** RegulateISODate, for a month and a day of at least 1. */
 export function regulateISODate(date: ISODate, overflow: Overflow): ISODate {
   if (overflow === "constrain") {
-    const month = Math.min(date.month, 12);
-    return { year: date.year, month, day: Math.min(date.day, isoDaysInMonth(date.year, month)) };
+    const month = min(date.month, 12);
+    return { year: date.year, month, day: min(date.day, isoDaysInMonth(date.year, month)) };
   }
-  if (!isValidISODate(date)) throw new RangeError("date is out of range");
+  if (!isValidISODate(date)) throw rangeError("date is out of range");
   return date;
 }
 
@@ -57,7 +58,7 @@ export function isoDateToEpochDays(date: ISODate): number {
 
 /** CheckISODaysRange. */
 export function requireISODaysInRange(date: ISODate): void {
-  if (abs(isoDateToEpochDays(date)) > 1e8) throw new RangeError("date is out of range");
+  if (abs(isoDateToEpochDays(date)) > 1e8) throw rangeError("date is out of range");
 }
 
 /** ISODateTimeWithinLimits: less than a day outside the 10^8 days on each side of the epoch. */
@@ -73,7 +74,7 @@ export function isoDateWithinLimits(date: ISODate): boolean {
 }
 
 export function requireISODateWithinLimits(date: ISODate): ISODate {
-  if (!isoDateWithinLimits(date)) throw new RangeError("date is out of range");
+  if (!isoDateWithinLimits(date)) throw rangeError("date is out of range");
   return date;
 }
 

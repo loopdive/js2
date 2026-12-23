@@ -4,6 +4,7 @@
 import { isObject, isPartialTemporalObject, toIntegerWithTruncation, valueOr } from "./abstract-ops.js";
 import {
   DATE_TIME_FIELDS,
+  createCalendarFields,
   interpretTemporalDateTimeFields,
   mergeCalendarFields,
   prepareCalendarFields,
@@ -27,6 +28,7 @@ import type { Duration } from "./duration.js";
 import { temporalDurationFromInternal } from "./duration-balance.js";
 import { type DurationRecord, negateDuration, toTemporalDurationRecord } from "./duration-record.js";
 import { differencePlainDateTimeWithRounding } from "./duration-relative.js";
+import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
 import {
   type ISODate,
   isLeapYear,
@@ -69,8 +71,8 @@ import type { ZonedDateTime } from "./zoned-date-time.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDateTime]]). */
 function requirePlainDateTime(value: object): PlainDateTimeSlots {
-  const slots = plainDateTimeSlots.get(value);
-  if (slots === undefined) throw new TypeError("receiver is not a Temporal.PlainDateTime");
+  const slots = getSlots(plainDateTimeSlots, value);
+  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainDateTime");
   return slots;
 }
 
@@ -84,7 +86,7 @@ function requireISODateOf(value: object): ISODate {
 /** ToTemporalDateTime, up to the creation of the object. The options are read even where no overflow is possible. */
 function toTemporalDateTime(item: unknown, options: unknown): PlainDateTimeSlots {
   if (!isObject(item)) {
-    if (typeof item !== "string") throw new TypeError("expected a date and time, an object or a string");
+    if (typeof item !== "string") throw typeError("expected a date and time, an object or a string");
     const { date, time, annotations } = parseTemporalDateTimeString(item, false);
     const calendar = toAnnotatedCalendar(annotations.calendar);
     getTemporalOverflowOption(getOptionsObject(options));
@@ -119,7 +121,7 @@ function differenceTemporalPlainDateTime(
   other: PlainDateTimeSlots,
   options: unknown,
 ): DurationRecord {
-  if (dateTime.calendar !== other.calendar) throw new RangeError("the calendars differ");
+  if (dateTime.calendar !== other.calendar) throw rangeError("the calendars differ");
   const settings = getDifferenceSettings(operation, getOptionsObject(options), "datetime", "day");
   const { date, time } = differencePlainDateTimeWithRounding(dateTime, other, settings.largestUnit, settings);
   const difference = temporalDurationFromInternal(date, time, settings.largestUnit);
@@ -154,9 +156,9 @@ export class PlainDateTime {
     };
     const calendarId = toConstructorCalendar(calendar);
     if (!isValidISODate(isoDate) || !isValidTime(time) || !isoDateTimeWithinLimits(isoDate, time)) {
-      throw new RangeError("date and time are out of range");
+      throw rangeError("date and time are out of range");
     }
-    plainDateTimeSlots.set(this, { isoDate, time, calendar: calendarId });
+    setSlots(plainDateTimeSlots, this, { isoDate, time, calendar: calendarId });
   }
 
   static from(item: unknown, options: unknown = undefined): PlainDateTime {
@@ -279,12 +281,10 @@ export class PlainDateTime {
   with(temporalDateTimeLike: unknown, options: unknown = undefined): PlainDateTime {
     const { isoDate, time, calendar } = requirePlainDateTime(this);
     if (!isPartialTemporalObject(temporalDateTimeLike)) {
-      throw new TypeError("expected an object with date or time properties and neither calendar nor timeZone");
+      throw typeError("expected an object with date or time properties and neither calendar nor timeZone");
     }
     requireISOCalendar(calendar);
-    const { year, month, day } = isoDate;
-    const { hour, minute, second, millisecond, microsecond, nanosecond } = time;
-    const current = { year, month, day, hour, minute, second, millisecond, microsecond, nanosecond };
+    const current = createCalendarFields(isoDate, time, undefined);
     const fields = mergeCalendarFields(current, temporalDateTimeLike, DATE_TIME_FIELDS);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
     const changed = interpretTemporalDateTimeFields(calendar, fields, overflow);
@@ -376,7 +376,7 @@ export class PlainDateTime {
   }
 
   valueOf(): never {
-    throw new TypeError("use compare() or equals() to compare Temporal.PlainDateTime");
+    throw typeError("use compare() or equals() to compare Temporal.PlainDateTime");
   }
 }
 

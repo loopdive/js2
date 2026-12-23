@@ -4,6 +4,7 @@
 import { type PropertyBag, isObject } from "./abstract-ops.js";
 import { ZONED_DATE_TIME_FIELDS, interpretTemporalDateTimeFields, prepareCalendarFields } from "./calendar-fields.js";
 import { getTemporalCalendarIdentifierWithISODefault, toAnnotatedCalendar } from "./calendar-id.js";
+import { getSlots, typeError } from "./intrinsics.js";
 import { type ISODate, requireISODateWithinLimits } from "./iso-calendar.js";
 import { getDateTimeSlots } from "./iso-date-time.js";
 import { parseTemporalDateTimeString } from "./iso-parse.js";
@@ -22,7 +23,7 @@ function plainRelativeTo(isoDate: ISODate, calendar: string): RelativeTo {
 
 /** The start in a property bag or in an object of a Temporal type. */
 function toRelativeTo(value: PropertyBag): RelativeTo {
-  const zoned = zonedDateTimeSlots.get(value);
+  const zoned = getSlots(zonedDateTimeSlots, value);
   if (zoned !== undefined) return { plain: undefined, zoned };
   const slots = getDateTimeSlots(value);
   if (slots !== undefined) return plainRelativeTo(slots.isoDate, slots.calendar);
@@ -40,7 +41,7 @@ export function getTemporalRelativeToOption(options: PropertyBag): RelativeTo | 
   const value = options.relativeTo;
   if (value === undefined) return undefined;
   if (isObject(value)) return toRelativeTo(value);
-  if (typeof value !== "string") throw new TypeError("relativeTo must be an object or a string");
+  if (typeof value !== "string") throw typeError("relativeTo must be an object or a string");
   const parsed = parseTemporalDateTimeString(value, true);
   const { date, annotations } = parsed;
   if (annotations.timeZone === "") {

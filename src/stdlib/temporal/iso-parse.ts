@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8375 — ParseISODateTime: ISO 8601 / RFC 9557 strings, one function for each goal that a Temporal type reads.
+import { toLowercase } from "./ascii.js";
+import { rangeError, sliceText } from "./intrinsics.js";
 import { type ParsedAnnotations, takeAnnotations } from "./iso-annotations.js";
 import { type ISODate, isValidISODate } from "./iso-calendar.js";
 import { parseDateTimeUTCOffset, takeSeparator, takeTime, takeUTCOffset } from "./iso-time-parse.js";
+import { indexOf } from "./lists.js";
 import { type TextCursor, atEnd, takeCharacter, takeDigits, takeSign, takeTwoDigits } from "./text-cursor.js";
 import type { TimeRecord } from "./time-record.js";
 
@@ -58,7 +61,7 @@ function parseYearMonth(text: string): ISODate | undefined {
 /** The date in 1972, a leap year, that `text` names as a DateSpecMonthDay. */
 function parseMonthDay(text: string): ISODate | undefined {
   const cursor = { text, position: 0 };
-  if (text.startsWith("--")) cursor.position = 2;
+  if (takeCharacter(cursor, "-") && !takeCharacter(cursor, "-")) return undefined;
   const month = takeDigits(cursor, 2);
   if (month === undefined) return undefined;
   takeCharacter(cursor, "-");
@@ -77,7 +80,7 @@ function parseTimeAndRest(cursor: TextCursor, date: ISODate | undefined): Parsed
   if (takeCharacter(cursor, UTC_DESIGNATOR)) {
     offset = UTC_DESIGNATOR;
   } else if (takeUTCOffset(cursor) !== undefined) {
-    offset = cursor.text.slice(start, cursor.position);
+    offset = sliceText(cursor.text, start, cursor.position);
   } else if (cursor.position !== start) {
     return undefined;
   }
@@ -87,8 +90,8 @@ function parseTimeAndRest(cursor: TextCursor, date: ISODate | undefined): Parsed
 
 /** The part of `text` before its annotations. */
 function withoutAnnotations(text: string): string {
-  const end = text.indexOf("[");
-  return end < 0 ? text : text.slice(0, end);
+  const end = indexOf(text, "[");
+  return end < 0 ? text : sliceText(text, 0, end);
 }
 
 /** AnnotatedTime. Without its designator, a time that could be a month and day or a year and month is an error. */
@@ -117,7 +120,7 @@ function parseRestOfPartialDate(text: string, date: ISODate | undefined): Parsed
   if (date === undefined) return undefined;
   const annotations = takeAnnotations({ text, position: withoutAnnotations(text).length });
   if (annotations === undefined) return undefined;
-  if (annotations.calendar !== "" && annotations.calendar.toLowerCase() !== "iso8601") return undefined;
+  if (annotations.calendar !== "" && toLowercase(annotations.calendar) !== "iso8601") return undefined;
   return { date, time: undefined, offset: "", annotations };
 }
 
@@ -136,7 +139,7 @@ export function parseTemporalTimeString(text: string): TimeRecord {
   let parsed = parseAnnotatedTime(text);
   if (parsed === undefined) parsed = parseAnnotatedDateTime(text);
   if (parsed === undefined || parsed.time === undefined || parsed.offset === UTC_DESIGNATOR) {
-    throw new RangeError(`${text} is not a valid ISO 8601 time`);
+    throw rangeError(`${text} is not a valid ISO 8601 time`);
   }
   return parsed.time;
 }
@@ -151,7 +154,7 @@ export function parseTemporalDateTimeString(text: string, isZonedAllowed: boolea
     parsed === undefined ||
     (parsed.offset === UTC_DESIGNATOR && !(isZonedAllowed && parsed.annotations.timeZone !== ""))
   ) {
-    throw new RangeError(`${text} is not a valid ISO 8601 date`);
+    throw rangeError(`${text} is not a valid ISO 8601 date`);
   }
   return parsed as ParsedDate;
 }
@@ -179,7 +182,7 @@ export interface ParsedInstant {
 export function parseTemporalInstantString(text: string): ParsedInstant {
   const parsed = parseAnnotatedDateTime(text);
   if (parsed === undefined || parsed.date === undefined || parsed.time === undefined || parsed.offset === "") {
-    throw new RangeError(`${text} is not a valid ISO 8601 date and time with a UTC offset`);
+    throw rangeError(`${text} is not a valid ISO 8601 date and time with a UTC offset`);
   }
   const offsetNanoseconds = parsed.offset === UTC_DESIGNATOR ? 0 : parseDateTimeUTCOffset(parsed.offset);
   return { date: parsed.date, time: parsed.time, offsetNanoseconds };
@@ -212,5 +215,5 @@ export function parseTimeZoneOfDateTimeString(text: string): string {
     if (parsed.offset === UTC_DESIGNATOR) return "UTC";
     if (parsed.offset !== "") return parsed.offset;
   }
-  throw new RangeError(`${text} names no time zone`);
+  throw rangeError(`${text} names no time zone`);
 }

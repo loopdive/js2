@@ -9,10 +9,11 @@ import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
 import { roundTimeDuration, timeDurationFromComponents } from "../src/stdlib/temporal/time-duration.js";
 import type { TimeUnit } from "../src/stdlib/temporal/units.js";
 import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
-import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary, TEMPORAL_MODULES } from "./helpers/temporal-library.js";
+import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 240_000;
+const SLOW = 480_000;
 const DIRECTORY = new URL("../src/stdlib/temporal/", import.meta.url);
 
 describe("the modules link into one scope", () => {
@@ -90,9 +91,9 @@ r.push(Time.from({ hour: 25, minute: "3" }), attempt(() => Time.from({ hour: 25 
 r.push(Time.compare("12:00", noon), Time.compare(noon, noon), noon.equals("12:34:56.987654321"));
 r.push(attempt(() => noon < noon), noon instanceof Time);
 // strings: offsets, annotations, ambiguity, and what has no time
-for (var text of ["1234", "T12:34:56.789", "2020-02-29T12:34:60+01:30[Europe/Paris][u-ca=iso8601]", "2021-12", "1214", "2021-02-29T00:00",
-  "2020-01-01", "12:34Z", "12:34[!foo=bar]", "12:34[foo=bar]", "2020-01-01 23:59:59,123456789", "12:34:56-00:00"])
-  r.push(attempt(() => Time.from(text)));
+var texts = ["1234", "T12:34:56.789", "2020-02-29T12:34:60+01:30[Europe/Paris][u-ca=iso8601]", "2021-12", "1214", "2021-02-29T00:00",
+  "2020-01-01", "12:34Z", "12:34[!foo=bar]", "12:34[foo=bar]", "2020-01-01 23:59:59,123456789", "12:34:56-00:00"];
+for (var i = 0; i < texts.length; i++) r.push(attempt(() => Time.from(texts[i])));
 // arithmetic, differences and rounding
 r.push(noon.add("PT12H0.1S"), noon.subtract({ hours: 13, nanoseconds: 322 }), noon.with({ minute: 5 }));
 var gap = noon.until("23:59:59", { largestUnit: "minute", smallestUnit: "second", roundingMode: "ceil" });
@@ -113,9 +114,9 @@ r.push(Time.from(new Temporal.PlainDateTime(2000, 5, 2, 12, 30)));
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("-13849764999999999"), "UTC")));
 r.push(Time.from(new Temporal.ZonedDateTime(BigInt("3661001001001"), "-00:02")));
 r.push(attempt(() => new Temporal.ZonedDateTime(1, "UTC")), attempt(() => new Temporal.PlainDateTime(2023, 2, 29)));
-for (var epoch of [{ valueOf() { return 1; } }, { valueOf() { return "60000000000"; } }, { [Symbol.toPrimitive](hint) { return hint === "number"; } },
-  {}, new Number(5)])
-  r.push(attempt(() => Time.from(new Temporal.ZonedDateTime(epoch, "UTC"))));
+var epochs = [{ valueOf() { return 1; } }, { valueOf() { return "60000000000"; } }, { [Symbol.toPrimitive](hint) { return hint === "number"; } },
+  {}, new Number(5)];
+for (i = 0; i < epochs.length; i++) r.push(attempt(() => Time.from(new Temporal.ZonedDateTime(epochs[i], "UTC"))));
 var out = r.join();`;
 
 /** Not taken from the library: the js-temporal polyfill 0.5.1 gives the same, but accepts a Number as an exact time. */
@@ -132,20 +133,13 @@ describe("with the library in front", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
   });
 
-  it(
-    "compiles every body on the Prepared path",
-    async () => {
-      expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
-    },
-    SLOW,
-  );
+  it("answers the same where the program replaced built-ins, in node", () => {
+    expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
+  });
 
   it(
-    "agrees with node on the Prepared path",
-    async () => {
-      // No second compile with a wrong answer, which would take more than a minute: a failing program was seen to fail.
-      await agreesWithNode(PROGRAM, false, runnerOptions());
-    },
+    "compiles every body and answers the same on the Prepared path",
+    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
     SLOW,
   );
 });

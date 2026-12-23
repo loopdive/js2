@@ -3,7 +3,7 @@
 // #8375 — time durations: up to 2^53 seconds in nanoseconds, which one number cannot hold. A duration is a pair of whole
 // seconds and nanoseconds within the second, both of the duration's sign.
 import type { DurationRecord } from "./duration-record.js";
-import { abs, sign } from "./mathematical.js";
+import { abs, max, sign } from "./mathematical.js";
 import { type RoundingMode, roundNumberToIncrement } from "./rounding.js";
 import { NANOSECONDS_PER_DAY, SECONDS_PER_DAY, type TimeUnit, nanosecondsPerUnit } from "./units.js";
 
@@ -88,7 +88,7 @@ export function roundTimeDuration(
   roundingMode: RoundingMode,
 ): TimeDuration {
   const divisor = nanosecondsPerUnit(unit) * increment;
-  const rest = duration.seconds % (2 * Math.max(1, divisor / 1e9));
+  const rest = duration.seconds % (2 * max(1, divisor / 1e9));
   const rounded = roundNumberToIncrement(rest * 1e9 + duration.nanoseconds, divisor, roundingMode);
   return createTimeDuration(duration.seconds - rest, rounded);
 }

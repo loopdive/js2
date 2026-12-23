@@ -10,6 +10,7 @@ import {
 } from "./create.js";
 import { type EpochNanoseconds, epochMillisecondsToNanoseconds } from "./epoch.js";
 import type { Instant } from "./instant.js";
+import { dateNow } from "./intrinsics.js";
 import type { ISODateTime } from "./iso-date-time.js";
 import type { PlainDate } from "./plain-date.js";
 import type { PlainDateTime } from "./plain-date-time.js";
@@ -27,7 +28,7 @@ function toTimeZoneOrSystem(temporalTimeZoneLike: unknown): string {
 
 /** SystemUTCEpochNanoseconds. */
 function systemUTCEpochNanoseconds(): EpochNanoseconds {
-  return epochMillisecondsToNanoseconds(Date.now());
+  return epochMillisecondsToNanoseconds(dateNow());
 }
 
 /** SystemDateTime. */

@@ -5,10 +5,11 @@
 import { describe, expect, it } from "vitest";
 import { Duration } from "../src/stdlib/temporal/duration.js";
 import { PlainDate } from "../src/stdlib/temporal/plain-date.js";
-import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
+import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 240_000;
+const SLOW = 480_000;
 
 describe("a day that the target month lacks", () => {
   // From January 31 the last day of February is no whole month, and one hour later the next month has begun.
@@ -76,8 +77,8 @@ r.push(Span.compare("P1M", "P30D", { relativeTo: end }), Span.compare("P1M", "P3
 r.push(attempt(() => Span.compare("P1M", "P30D", { relativeTo: "2019-01-31T00:00Z" })), Span.compare("P1M", "P30D", { relativeTo: { year: 2019, month: 2, day: 31 } }), attempt(() => Span.compare("P1D", "P1D", { relativeTo: 5 })));
 // a calendar without arithmetic, and the order of the checks in a difference
 var refused = 0;
-for (var field of ["era", "eraYear", "year", "month", "monthCode", "day", "dayOfWeek", "dayOfYear", "weekOfYear", "yearOfWeek", "daysInWeek", "daysInMonth", "daysInYear", "monthsInYear", "inLeapYear"])
-  if (attempt(() => gregorian[field]) === "RangeError") refused++;
+var fields = ["era", "eraYear", "year", "month", "monthCode", "day", "dayOfWeek", "dayOfYear", "weekOfYear", "yearOfWeek", "daysInWeek", "daysInMonth", "daysInYear", "monthsInYear", "inLeapYear"];
+for (var i = 0; i < fields.length; i++) if (attempt(() => gregorian[fields[i]]) === "RangeError") refused++;
 r.push(refused, attempt(() => gregorian.with({ day: 1 })), attempt(() => gregorian.add("P1D")), attempt(() => gregorian.until(new Day(2024, 5, 7, "gregory"))), gregorian.until(gregorian).toString());
 r.push(attempt(() => leap.until(leap.withCalendar("gregory"))), attempt(() => leap.until(gregorian, { largestUnit: Symbol() })), attempt(() => leap.until(leap, { largestUnit: "hour" })), leap.toLocaleString());
 var out = r.join();`;
@@ -98,19 +99,13 @@ describe("with the library in front", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
   });
 
-  it(
-    "compiles every body on the Prepared path",
-    async () => {
-      expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
-    },
-    SLOW,
-  );
+  it("answers the same where the program replaced built-ins, in node", () => {
+    expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
+  });
 
   it(
-    "agrees with node on the Prepared path",
-    async () => {
-      await agreesWithNode(PROGRAM, false, runnerOptions());
-    },
+    "compiles every body and answers the same on the Prepared path",
+    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
     SLOW,
   );
 });

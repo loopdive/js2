@@ -2,6 +2,8 @@
 //
 // #8375 — the table of Temporal units (§13.15 of the proposal, "Temporal units by descending magnitude"). A unit is its
 // singular name.
+import { indexOf } from "./lists.js";
+
 export type DateUnit = "year" | "month" | "week" | "day";
 export type TimeUnit = "hour" | "minute" | "second" | "millisecond" | "microsecond" | "nanosecond";
 export type TemporalUnit = DateUnit | TimeUnit;
@@ -21,7 +23,7 @@ export const UNITS_BY_MAGNITUDE: readonly TemporalUnit[] = [
 
 /** LargerOfTwoTemporalUnits. */
 export function largerOfTwoTemporalUnits(one: TemporalUnit, two: TemporalUnit): TemporalUnit {
-  return UNITS_BY_MAGNITUDE.indexOf(one) < UNITS_BY_MAGNITUDE.indexOf(two) ? one : two;
+  return indexOf(UNITS_BY_MAGNITUDE, one) < indexOf(UNITS_BY_MAGNITUDE, two) ? one : two;
 }
 
 /** IsCalendarUnit: whether the length depends on the calendar. */
@@ -31,7 +33,7 @@ export function isCalendarUnit(unit: TemporalUnit): boolean {
 
 /** The "Category" column for a value that names a unit, and undefined for any other string. */
 export function temporalUnitCategory(value: string): "date" | "time" | undefined {
-  const index = UNITS_BY_MAGNITUDE.indexOf(value as TemporalUnit);
+  const index = indexOf(UNITS_BY_MAGNITUDE, value);
   if (index < 0) return undefined;
   return index < 4 ? "date" : "time";
 }

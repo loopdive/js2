@@ -4,10 +4,11 @@
 // front on the standalone Prepared path.
 import { describe, expect, it } from "vitest";
 import { Duration } from "../src/stdlib/temporal/duration.js";
-import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
+import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 240_000;
+const SLOW = 480_000;
 
 const UNITS = { day: 86400000000000n, hour: 3600000000000n, second: 1000000000n, microsecond: 1000n, nanosecond: 1n };
 
@@ -98,19 +99,13 @@ describe("with the library in front", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
   });
 
-  it(
-    "compiles every body on the Prepared path",
-    async () => {
-      expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
-    },
-    SLOW,
-  );
+  it("answers the same where the program replaced built-ins, in node", () => {
+    expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
+  });
 
   it(
-    "agrees with node on the Prepared path",
-    async () => {
-      await agreesWithNode(PROGRAM, false, runnerOptions());
-    },
+    "compiles every body and answers the same on the Prepared path",
+    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
     SLOW,
   );
 });

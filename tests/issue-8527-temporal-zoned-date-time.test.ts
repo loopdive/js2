@@ -10,10 +10,11 @@ import type { RoundingMode } from "../src/stdlib/temporal/rounding.js";
 import { MIDNIGHT, balanceTime } from "../src/stdlib/temporal/time-record.js";
 import { NANOSECONDS_PER_DAY, type TimeUnit } from "../src/stdlib/temporal/units.js";
 import { ZonedDateTime } from "../src/stdlib/temporal/zoned-date-time.js";
-import { abortBodies, agreesWithNode, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
+import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 240_000;
+const SLOW = 480_000;
 
 describe("a rounded date and time", () => {
   const round = (day: number, time: object, increment: number, unit: TimeUnit | "day", mode: RoundingMode) => {
@@ -188,19 +189,13 @@ describe("with the library in front", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
   });
 
-  it(
-    "compiles every body on the Prepared path",
-    async () => {
-      expect(await abortBodies(PROGRAM, runnerOptions())).toEqual([]);
-    },
-    SLOW,
-  );
+  it("answers the same where the program replaced built-ins, in node", () => {
+    expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
+  });
 
   it(
-    "agrees with node on the Prepared path",
-    async () => {
-      await agreesWithNode(PROGRAM, false, runnerOptions());
-    },
+    "compiles every body and answers the same on the Prepared path",
+    () => answersWithoutAborts(PROGRAM, ANSWER, runnerOptions()),
     SLOW,
   );
 });

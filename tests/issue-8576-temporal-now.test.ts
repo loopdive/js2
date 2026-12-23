@@ -3,10 +3,11 @@
 // #8576 — Temporal.Now: a program with the library in front on the standalone Prepared path. The clock there stands still at
 // the epoch (#8154), so the program compares with Date.now and holds no time.
 import { describe, expect, it } from "vitest";
-import { answersWithoutAborts, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { answersWithoutAborts, freshRealmOut, nodeOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { linkedTemporalLibrary } from "./helpers/temporal-library.js";
+import { withReplacedBuiltIns } from "./helpers/temporal-replaced-built-ins.js";
 
-const SLOW = 240_000;
+const SLOW = 480_000;
 
 /** One program: the library makes each compile expensive. */
 const PROGRAM = `${linkedTemporalLibrary()}
@@ -33,6 +34,10 @@ const ANSWER =
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {
     expect(nodeOut(PROGRAM)).toBe(ANSWER);
+  });
+
+  it("answers the same where the program replaced built-ins, in node", () => {
+    expect(freshRealmOut(withReplacedBuiltIns(PROGRAM))).toBe(ANSWER);
   });
 
   it(

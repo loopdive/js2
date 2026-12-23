@@ -2,7 +2,10 @@
 //
 // #8375 — the identifiers of the calendars. Only iso8601 has arithmetic; the others are accepted and kept as names.
 import { type PropertyBag, isObject } from "./abstract-ops.js";
+import { toLowercase } from "./ascii.js";
+import { getSlots, rangeError, typeError } from "./intrinsics.js";
 import { parseTemporalCalendarString } from "./iso-parse.js";
+import { indexOf } from "./lists.js";
 import {
   plainDateSlots,
   plainDateTimeSlots,
@@ -33,17 +36,17 @@ const CALENDARS = [
 
 /** CanonicalizeCalendar. */
 function canonicalizeCalendar(identifier: string): string {
-  const lowercase = identifier.toLowerCase();
+  const lowercase = toLowercase(identifier);
   if (lowercase === "ethiopic-amete-alem") return "ethioaa";
   if (lowercase === "islamicc") return "islamic-civil";
-  if (!CALENDARS.includes(lowercase)) throw new RangeError(`${identifier} is not a calendar`);
+  if (indexOf(CALENDARS, lowercase) < 0) throw rangeError(`${identifier} is not a calendar`);
   return lowercase;
 }
 
 /** The steps on `calendar` in every constructor that takes one: absent means iso8601, any other value is a String. */
 export function toConstructorCalendar(calendar: unknown): string {
   if (calendar === undefined) return "iso8601";
-  if (typeof calendar !== "string") throw new TypeError("calendar must be a string");
+  if (typeof calendar !== "string") throw typeError("calendar must be a string");
   return canonicalizeCalendar(calendar);
 }
 
@@ -54,8 +57,9 @@ export function toAnnotatedCalendar(annotation: string): string {
 
 /** The slot [[Calendar]], or undefined for an object of a type without one. */
 function getCalendarSlot(item: object): string | undefined {
-  const dateSlots = plainDateSlots.get(item) || plainYearMonthSlots.get(item) || plainMonthDaySlots.get(item);
-  const slots = dateSlots || plainDateTimeSlots.get(item) || zonedDateTimeSlots.get(item);
+  const dateSlots =
+    getSlots(plainDateSlots, item) || getSlots(plainYearMonthSlots, item) || getSlots(plainMonthDaySlots, item);
+  const slots = dateSlots || getSlots(plainDateTimeSlots, item) || getSlots(zonedDateTimeSlots, item);
   return slots === undefined ? undefined : slots.calendar;
 }
 
@@ -65,7 +69,7 @@ export function toTemporalCalendarIdentifier(calendarLike: unknown): string {
     const calendar = getCalendarSlot(calendarLike);
     if (calendar !== undefined) return calendar;
   }
-  if (typeof calendarLike !== "string") throw new TypeError("calendar must be a string or a Temporal object");
+  if (typeof calendarLike !== "string") throw typeError("calendar must be a string or a Temporal object");
   return canonicalizeCalendar(parseTemporalCalendarString(calendarLike));
 }
 
@@ -79,5 +83,5 @@ export function getTemporalCalendarIdentifierWithISODefault(item: PropertyBag): 
 
 /** Every calendar operation starts here: of the calendars, only iso8601 has arithmetic. */
 export function requireISOCalendar(calendar: string): void {
-  if (calendar !== "iso8601") throw new RangeError(`the calendar ${calendar} is not supported`);
+  if (calendar !== "iso8601") throw rangeError(`the calendar ${calendar} is not supported`);
 }

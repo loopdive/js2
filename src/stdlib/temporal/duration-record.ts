@@ -2,8 +2,9 @@
 //
 // #8375 — the ten components of a duration: reading and checking them, and
 // what follows from their signs.
-import { type PropertyBag, isObject, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
+import { type PropertyBag, areAllAbsent, isObject, readField, toIntegerIfIntegral, valueOr } from "./abstract-ops.js";
 import { parseTemporalDurationString } from "./duration-parse.js";
+import { getSlots, rangeError, typeError } from "./intrinsics.js";
 import { abs, sign } from "./mathematical.js";
 import { durationSlots } from "./slots.js";
 import { timeDurationWith24HourDays } from "./time-duration.js";
@@ -28,10 +29,22 @@ function durationComponents(duration: DurationRecord): number[] {
   return [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds];
 }
 
+/** The position of the first component that is not 0, or -1. */
+function findLeadingComponent(components: readonly number[]): number {
+  for (let index = 0; index < components.length; index++) {
+    if (components[index] !== 0) return index;
+  }
+  return -1;
+}
+
 /** Whether no component has the opposite sign of another. */
 function hasOneSign(duration: DurationRecord): boolean {
   const components = durationComponents(duration);
-  return !(components.some((component) => component < 0) && components.some((component) => component > 0));
+  const direction = durationSign(duration);
+  for (let index = 0; index < components.length; index++) {
+    if (components[index]! * direction < 0) return false;
+  }
+  return true;
 }
 
 /** IsValidDuration. */
@@ -44,7 +57,7 @@ function isValidDuration(duration: DurationRecord): boolean {
 
 /** The duration if it is valid. */
 export function requireValidDuration(duration: DurationRecord): DurationRecord {
-  if (!isValidDuration(duration)) throw new RangeError("duration is out of range or has mixed signs");
+  if (!isValidDuration(duration)) throw rangeError("duration is out of range or has mixed signs");
   return duration;
 }
 
@@ -61,8 +74,8 @@ export function toDurationRecord(bag: PropertyBag, base: DurationRecord): Durati
   const weeks = readField(bag, "weeks", toIntegerIfIntegral);
   const years = readField(bag, "years", toIntegerIfIntegral);
   const components = [years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds];
-  if (components.every((component) => component === undefined)) {
-    throw new TypeError("expected an object with at least one duration property");
+  if (areAllAbsent(components)) {
+    throw typeError("expected an object with at least one duration property");
   }
   return {
     years: valueOr(years, base.years),
@@ -115,20 +128,25 @@ export function negateDuration(duration: DurationRecord): DurationRecord {
 
 /** DurationSign, for a valid duration. */
 export function durationSign(duration: DurationRecord): number {
-  const component = durationComponents(duration).find((value) => value !== 0);
-  return component === undefined ? 0 : sign(component);
+  const components = durationComponents(duration);
+  const index = findLeadingComponent(components);
+  return index < 0 ? 0 : sign(components[index]!);
 }
 
 /** DefaultTemporalLargestUnit. */
 export function defaultTemporalLargestUnit(duration: DurationRecord): TemporalUnit {
-  const index = durationComponents(duration).findIndex((value) => value !== 0);
-  return index < 0 ? "nanosecond" : UNITS_BY_MAGNITUDE[index];
+  const index = findLeadingComponent(durationComponents(duration));
+  return index < 0 ? "nanosecond" : UNITS_BY_MAGNITUDE[index]!;
 }
 
 /** Whether every component of `one` equals that of `two`. */
 export function hasSameComponents(one: DurationRecord, two: DurationRecord): boolean {
+  const components = durationComponents(one);
   const others = durationComponents(two);
-  return durationComponents(one).every((value, index) => value === others[index]);
+  for (let index = 0; index < components.length; index++) {
+    if (components[index] !== others[index]) return false;
+  }
+  return true;
 }
 
 /** Whether DateDurationSign is not 0. */
@@ -139,9 +157,9 @@ export function hasDatePart(duration: DurationRecord): boolean {
 /** ToTemporalDuration, up to the creation of the object. The result is a valid duration. */
 export function toTemporalDurationRecord(item: unknown): DurationRecord {
   if (isObject(item)) {
-    const slots = durationSlots.get(item);
+    const slots = getSlots(durationSlots, item);
     return slots === undefined ? requireValidDuration(toDurationRecord(item, ZERO_DURATION)) : slots;
   }
-  if (typeof item !== "string") throw new TypeError("expected a duration, an object or a string");
+  if (typeof item !== "string") throw typeError("expected a duration, an object or a string");
   return requireValidDuration(parseTemporalDurationString(item));
 }

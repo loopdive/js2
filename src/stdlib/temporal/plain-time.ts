@@ -6,6 +6,7 @@ import { constructors, createTemporalDuration, createTemporalTime } from "./crea
 import type { Duration } from "./duration.js";
 import { balanceTimeDifference } from "./duration-balance.js";
 import { toTemporalDurationRecord } from "./duration-record.js";
+import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import {
   getOptionsObject,
@@ -33,8 +34,8 @@ import { maximumTemporalDurationRoundingIncrement } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalTime]]), answering the slot [[Time]]. */
 function requirePlainTime(value: object): TimeRecord {
-  const time = plainTimeSlots.get(value);
-  if (time === undefined) throw new TypeError("receiver is not a Temporal.PlainTime");
+  const time = getSlots(plainTimeSlots, value);
+  if (time === undefined) throw typeError("receiver is not a Temporal.PlainTime");
   return time;
 }
 
@@ -55,8 +56,8 @@ export class PlainTime {
       microsecond: toIntegerWithTruncation(microsecond),
       nanosecond: toIntegerWithTruncation(nanosecond),
     };
-    if (!isValidTime(time)) throw new RangeError("time is out of range");
-    plainTimeSlots.set(this, time);
+    if (!isValidTime(time)) throw rangeError("time is out of range");
+    setSlots(plainTimeSlots, this, time);
   }
 
   static from(item: unknown, options: unknown = undefined): PlainTime {
@@ -107,7 +108,7 @@ export class PlainTime {
   with(temporalTimeLike: unknown, options: unknown = undefined): PlainTime {
     const time = requirePlainTime(this);
     if (!isPartialTemporalObject(temporalTimeLike)) {
-      throw new TypeError("expected an object with time properties and neither calendar nor timeZone");
+      throw typeError("expected an object with time properties and neither calendar nor timeZone");
     }
     const merged = toTemporalTimeRecord(temporalTimeLike, time);
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
@@ -157,7 +158,7 @@ export class PlainTime {
   }
 
   valueOf(): never {
-    throw new TypeError("use compare() or equals() to compare Temporal.PlainTime");
+    throw typeError("use compare() or equals() to compare Temporal.PlainTime");
   }
 }
 

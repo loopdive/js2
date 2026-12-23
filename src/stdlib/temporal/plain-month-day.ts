@@ -6,11 +6,13 @@ import {
   DATE_FIELDS,
   calendarDateFromFields,
   calendarMonthDayFromFields,
+  isoDateToFields,
   mergeCalendarFields,
   prepareCalendarFields,
 } from "./calendar-fields.js";
 import { requireISOCalendar, toConstructorCalendar } from "./calendar-id.js";
 import { constructors, createTemporalDate, createTemporalMonthDay } from "./create.js";
+import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
 import { type ISODate, compareISODate, isValidISODate, isoDateWithinLimits } from "./iso-calendar.js";
 import { createMonthCode, temporalMonthDayToString } from "./iso-format.js";
 import { parseTemporalMonthDayString } from "./iso-parse.js";
@@ -21,8 +23,8 @@ import { type PartialDateType, toPartialDate } from "./to-partial-date.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalMonthDay]]). */
 function requirePlainMonthDay(value: object): PlainDateSlots {
-  const slots = plainMonthDaySlots.get(value);
-  if (slots === undefined) throw new TypeError("receiver is not a Temporal.PlainMonthDay");
+  const slots = getSlots(plainMonthDaySlots, value);
+  if (slots === undefined) throw typeError("receiver is not a Temporal.PlainMonthDay");
   return slots;
 }
 
@@ -48,9 +50,9 @@ export class PlainMonthDay {
     const calendarId = toConstructorCalendar(calendar);
     const isoDate = { year: toIntegerWithTruncation(referenceISOYear), month, day };
     if (!isValidISODate(isoDate) || !isoDateWithinLimits(isoDate)) {
-      throw new RangeError("month and day are out of range");
+      throw rangeError("month and day are out of range");
     }
-    plainMonthDaySlots.set(this, { isoDate, calendar: calendarId });
+    setSlots(plainMonthDaySlots, this, { isoDate, calendar: calendarId });
   }
 
   static from(item: unknown, options: unknown = undefined): PlainMonthDay {
@@ -73,11 +75,15 @@ export class PlainMonthDay {
   with(temporalMonthDayLike: unknown, options: unknown = undefined): PlainMonthDay {
     const { isoDate, calendar } = requirePlainMonthDay(this);
     if (!isPartialTemporalObject(temporalMonthDayLike)) {
-      throw new TypeError("expected an object with month or day properties and neither calendar nor timeZone");
+      throw typeError("expected an object with month or day properties and neither calendar nor timeZone");
     }
     requireISOCalendar(calendar);
     const { month, day } = isoDate;
-    const fields = mergeCalendarFields({ month, day }, temporalMonthDayLike, DATE_FIELDS);
+    const fields = mergeCalendarFields(
+      isoDateToFields({ year: undefined, month, day }),
+      temporalMonthDayLike,
+      DATE_FIELDS,
+    );
     const overflow = getTemporalOverflowOption(getOptionsObject(options));
     return createTemporalMonthDay(calendarMonthDayFromFields(calendar, fields, overflow), calendar);
   }
@@ -90,10 +96,13 @@ export class PlainMonthDay {
 
   toPlainDate(item: unknown): PlainDate {
     const { isoDate, calendar } = requirePlainMonthDay(this);
-    if (!isObject(item)) throw new TypeError("expected an object with the property year");
+    if (!isObject(item)) throw typeError("expected an object with the property year");
     const { month, day } = isoDate;
     const { year } = prepareCalendarFields(item, ["year"]);
-    return createTemporalDate(calendarDateFromFields(calendar, { year, month, day }, "constrain"), calendar);
+    return createTemporalDate(
+      calendarDateFromFields(calendar, isoDateToFields({ year, month, day }), "constrain"),
+      calendar,
+    );
   }
 
   toString(options: unknown = undefined): string {
@@ -112,7 +121,7 @@ export class PlainMonthDay {
   }
 
   valueOf(): never {
-    throw new TypeError("use equals() to compare Temporal.PlainMonthDay");
+    throw typeError("use equals() to compare Temporal.PlainMonthDay");
   }
 }
 
