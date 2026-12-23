@@ -3608,6 +3608,14 @@
       "nextBoundary": "Separate existing TS-wrapper, module-resolution and mixed identity/type/planning dependencies before frontend closure. This file was already unmigrated before the contracts-only frontend activation; no source behavior changed."
     },
     {
+      "path": "src/checker/ordinary-require.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
       "path": "src/checker/ts5-trace.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18609,6 +18617,16 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/realm-catalog-rows.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/realm-unlisted-members.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/runtime/contracts/realm-error-family.ts",
       "state": "clean",
       "layer": "runtime-contracts"
@@ -19909,6 +19927,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "The `&&`/`||` result selection over the IR builder (#7354); moves with the builder when pure IR contracts are separated from frontend and backend dependencies."
+    },
+    {
+      "path": "src/ir/control-flow/optional-chain.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The lowering of an optional chain over the IR builder (#8587); reads the TS AST like the sibling dynamic member and call arms and moves with them behind the frontend-ts boundary."
     },
     {
       "path": "src/ir/functions/function-member-closure-plan.ts",

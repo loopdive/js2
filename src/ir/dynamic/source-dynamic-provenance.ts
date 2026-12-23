@@ -71,6 +71,8 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
+  /** What the function of `expression` shows of its value is that from-ast lowers it as the dynamic value. */
+  readonly lowersDynamic: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
 }
@@ -242,6 +244,8 @@ export function sourceDynamicProvenance(
     // the yield in its key back into the same object literal.
     if (ts.isObjectLiteralExpression(node) || (question === "may-carry" && ts.isYieldExpression(node))) return true;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
+    if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
@@ -297,6 +301,7 @@ export function sourceDynamicProvenance(
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
+    lowersDynamic: (expression) => walk(expression, "in-function"),
     localNeedsDynamicCarrier,
     preparedOrdinaryPropertyRead: ordinaryPropertyRead,
     preparedRealmLiteral: objectAccess.preparedRealmLiteral,
