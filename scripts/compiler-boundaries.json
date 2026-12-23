@@ -19272,6 +19272,14 @@
       "nextBoundary": "The native generator frames' part of the Prepared provider census (#7874): joins the frames' native-managed providers, resume functions and frame structs to the accepted physical plan; moves with prepared-provider-census.ts at compiler-layer activation."
     },
     {
+      "path": "src/ir/dynamic/source-program-facts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8606",
+      "nextBoundary": "Source-and-checker facts about the whole program that a precompiled library and its consumer share (#8606); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/source-dynamic-contracts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
