@@ -58,18 +58,17 @@ change by a few lines.
 
 ## Result
 
-CPU time per run, node 22.24, seven interleaved rounds in separate processes, minimum, in ms, on a shared box (2026-12-23).
-Base: `7bfc5bddbb`, which is main `abdaae065a` and #8829.
+CPU time per run, node 22.24, five interleaved rounds in separate processes, minimum, in ms, on a shared box (2026-12-23).
+Base: `5fd28e6aa0`, which is main `837d79f823` (with the neutral instructions of #8446) and #8829.
 
 | Bench | Base | This change | | Base, O4 | This change, O4 | | Bytes |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| richards | 3.31 | 2.16 | -35 % | 2.83 | 1.70 | -40 % | 244,585 → 365,547 |
-| deltablue | 7.64 | 4.77 | -38 % | 6.85 | 4.52 | -34 % | 295,196 → 466,004 |
-| splay | 16.5 | 13.7 | noisy | 14.7 | 12.6 | noisy | 219,832 → 310,880 |
-| crypto | 266 | 256 | none (noise) | 222 | 236 | none (noise) | 597,301 → 587,093 |
+| richards | 3.29 | 2.10 | -36 % | 2.81 | 1.68 | -40 % | 245,696 → 366,659 |
+| deltablue | 8.22 | 4.94 | -40 % | 6.82 | 4.54 | -33 % | 295,083 → 465,891 |
+| splay | 15.8 | 15.0 | none (noise) | 14.4 | 15.1 | none (noise) | 220,600 → 311,648 |
+| crypto | 242 | 243 | none (noise) | 230 | 226 | none (noise) | 598,523 → 588,315 |
 
-Splay and crypto spread by 20 to 60 % between rounds. In a quieter run of the same comparison (six rounds, main
-`4457040f2b`) splay took 13.0 → 12.8 and with O4 13.9 → 13.2, crypto 239 → 237 and with O4 221 → 223.
+A round of deltablue took 7.36 → 4.76 (-35 %) on a quieter box.
 
 The parts, on main `4457040f2b`, six rounds: richards 3.32 → 2.55 with the records and caches → 2.09 with the single Get;
 deltablue 7.36 → 5.36 → 4.76.
@@ -83,10 +82,11 @@ more names; five to six rounds:
 | deltablue-wide | 7.38 | 8.17 (+11 %) | bytes of the base |
 | crypto | 239 | 254 (+6 %) | bytes of the base |
 
-- Acorn: `tests/dogfood/acorn-prepared-standalone-corpus.mjs` 23 of 23 trees and 2 of 2 API cases. 3,344,125 → 3,344,031
+- Acorn: `tests/dogfood/acorn-prepared-standalone-corpus.mjs` 23 of 23 trees and 2 of 2 API cases. 3,345,553 → 3,345,459
   bytes; with main's `dynamic-member-access.ts` the bytes are main's, so the single Get is the only difference. The
-  self-parse takes the same time (48.3 and 48.8 ms, five rounds).
-- `scripts/prepared-byte-identity.mts`, 405 of 805 rows against main: no difference. No program of that list reads a
+  self-parse takes the same time within the noise (48.8 and 49.5 ms, three rounds; 48.3 and 48.8 ms, five rounds, before).
+- `scripts/prepared-byte-identity.mts`: no difference in 405 of 805 rows against main `abdaae065a`, nor in 140 rows against
+  the base above. No program of that list reads a
   property of `this`, so it shows only that other programs keep their bytes.
 - The code of these programs grows by 41 to 58 %: each site holds its tests in place.
 
