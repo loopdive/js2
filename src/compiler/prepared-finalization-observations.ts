@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType, WasmModule } from "../ir/types.js";
+import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
 
 interface DescriptorShape {
   readonly prototype: object | null;
@@ -48,7 +49,9 @@ const MAX_INTERNED_SHAPE_KEYS = 8;
 function descriptorFlags({ writable, enumerable, configurable }: PropertyDescriptor): number {
   return Number(writable === true) | (Number(enumerable === true) << 1) | (Number(configurable === true) << 2);
 }
+/** Evidence that no compiler module altered `module`: a self-check, so empty with the self-checks off (#7380). */
 export function observeModuleData(module: WasmModule): readonly DataObservation[] {
+  if (!preparedValidationEnabled()) return [];
   const observations: DataObservation[] = [],
     visited = new Set<object>();
   const shapes = new Map<object | null, ShapeNode>();

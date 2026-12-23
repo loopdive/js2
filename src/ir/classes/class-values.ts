@@ -110,15 +110,15 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   );
   const isStatic = (member: ts.ClassElement) => (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
   const homes = {
-    constructor: elements.some(isStatic) || heritage ? b.emitCoerceToExternref(classValue) : undefined,
+    constructor: elements.some(isStatic) || heritage !== undefined ? b.emitCoerceToExternref(classValue) : undefined,
     prototype:
-      elements.every(isStatic) && !heritage
+      elements.every(isStatic) && heritage === undefined
         ? undefined
         : b.emitCoerceToExternref(
             b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
           ),
   };
-  if (heritage)
+  if (heritage !== undefined)
     b.emitCall(irRuntimeFuncRef(CLASS_HERITAGE_HELPER), [heritage, homes.prototype!, homes.constructor!], DYNAMIC);
   for (const member of elements) {
     const home = homes[isStatic(member) ? "constructor" : "prototype"]!;

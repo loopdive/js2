@@ -37,6 +37,18 @@ const PAIRS =
 
 const PROGRAMS: readonly (readonly [string, string])[] = [
   [
+    "saved atan2 converts y then x, ignores extra operands and preserves signed zero",
+    `${ADD}
+var angle = Math.atan2;
+var trace = "";
+var y = {valueOf: function () { trace += "y"; return -0; }};
+var x = {valueOf: function () { trace += "x"; return 1; }};
+add(angle(y, x, (trace += "arg", y)));
+add(angle(1));
+add(angle(-0, -1));
+out += trace;`,
+  ],
+  [
     "exact trigonometric inputs retain signed zeros and evaluate extras once",
     `${ADD}
 var n = 0;

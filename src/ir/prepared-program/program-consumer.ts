@@ -66,7 +66,7 @@ import {
   preparedNativeStringResolver,
   type NativeStringValueReservationInput,
 } from "../../backend/wasmgc/program/native-string-values.js";
-import { collectNativeStringValueDemands } from "../program/native-string-value-demands.js";
+import { collectNativeStringValueDemands, ownsNativeStrings } from "../program/native-string-value-demands.js";
 import { reserveNativeRefCells } from "../../backend/wasmgc/resources/native-ref-cells.js";
 import {
   prepareNativeSourceClosureInput,
@@ -101,6 +101,7 @@ import {
   planNativeNumberFormatStringLayout,
   planNativeNumberFormatPhysical,
 } from "../../backend/wasmgc/program/native-number-format.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 import { buildInlineNativeStringLiteral } from "../../runtime/wasmgc/values/string-literal-bodies.js";
 import {
   deriveNativeNumberFormatRequirements,
@@ -111,7 +112,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
 import { prepareIrRuntimeManifest } from "../intrinsic-support.js";
 import type { PreparedIrRuntimeManifest, PreparedIrFunction } from "../runtime/contracts/prepared.js";
 import { compareNativeResourceDeclarationShape } from "../../backend/wasmgc/resources/native-resource-declarations.js";
-import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, physicalTypeDefinition } from "../../wasm/physical/type-layout.js";
 import {
   reserveNativeVectorHelper,
   fillNativeVectorHelper,
@@ -361,7 +362,7 @@ export function acceptPreparedIrProgram(
     sourceClosures && planNativeInvocationRequirements(sourceClosures, { utf8Storage: options.utf8Storage === true });
   const standalone = options.backend === "wasmgc" && options.target === "standalone";
   const nativeRealm = standalone ? deriveNativeRealmRequirements(program, runtime, sourceClosures) : undefined;
-  const nativeStrings = standalone
+  const nativeStrings = ownsNativeStrings(options)
     ? prepareNativeProgramStringInput(program, runtime, options, nativeInvocation, nativeRealm)
     : undefined;
   if (nativeStrings && "kind" in nativeStrings) return nativeStrings;
@@ -861,7 +862,7 @@ function fillFormatterSupport(
       const instruction = uses[0]!.instruction;
       if (Object.hasOwn(instruction, "storage") || Object.hasOwn(instruction, "materializer") || value.length > 10000)
         emissionFailed("formatter inline literal exceeds its accepted construction contract");
-      return buildInlineNativeStringLiteral(pack.strings.layout, value);
+      return neutralToGc(buildInlineNativeStringLiteral(pack.strings.layout, value));
     },
   };
   const lowered = lowerIrFunctionBody<Instr[], ValType>(
@@ -871,7 +872,7 @@ function fillFormatterSupport(
     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
   );
   const reserved = pack.functions["radix-body"];
-  const signature = indexPhysicalTypes(module.types).entries[reserved.object.typeIdx]?.definition;
+  const signature = physicalTypeDefinition(module.types, reserved.object.typeIdx);
   if (
     !signature ||
     signature.kind !== "func" ||
@@ -1204,7 +1205,8 @@ function materializePhysicalProgram(
 
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
-  const reservations = new PhysicalModuleReservations(module);
+  const linear = accepted.options.backend === "linear";
+  const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc");
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
   const resourcesByBinding = new Map<IrBindingId, ConsumerReservation>();
@@ -1445,6 +1447,7 @@ function materializePhysicalProgram(
   publishPhysicalExports(plan, abi, reconciliation);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
+  if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
