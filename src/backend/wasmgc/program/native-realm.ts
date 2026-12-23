@@ -15,14 +15,12 @@ import {
   REGEXP_PROTOTYPE_ID,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import {
   fillNativeRealmBuffers,
   nativeRealmBufferInventory,
   reserveNativeRealmBuffers,
 } from "../resources/native-realm-buffers.js";
-import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
-import { DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD } from "../../../runtime/wasmgc/values/closure-layouts.js";
+import { firstSlot, reserveSlotCarrier } from "../resources/native-slot-carriers.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import {
@@ -176,6 +174,7 @@ import {
 } from "../resources/native-symbol-carrier.js";
 import { reserveNativeRealmSymbols } from "../resources/native-realm-symbols.js";
 import { reserveNativeRealmSpecies } from "../resources/native-realm-species.js";
+import { reserveNativeRealmSumPrecise } from "../resources/native-realm-sum-precise.js";
 import {
   declareNativeObjectLayouts,
   reserveNativeObjectLayouts,
@@ -296,10 +295,7 @@ const owners = new WeakMap<NativeRealmReservations, Owner>();
 /** A vector description is data; its association comes from the authenticated selected program. */
 function assertFoundationVectors(input: NativeStringValueReservationInput, plan: NativeVectorResourcePlan): void {
   const { program, projection } = input.demands;
-  const anchor = program.inventory.sources.find((row) => row.kind === "entry");
-  if (!anchor) fail("missing vector entry anchor");
   const expected = deriveNativeVectorResourcePlan({
-    anchor: anchor.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -448,7 +444,6 @@ function beginRealm(
   let population: Population | undefined;
   if (!requirements.source) {
     const closurePlan = declareNativeClosureResources({
-      key: key + ":closures",
       startingClosureCounter: 0,
       requests: requests.requests,
       referenceTypeKeys: requests.referenceTypes.map((row) => row.key),
@@ -496,23 +491,20 @@ export function reserveNativeProgramFoundation(
 }
 
 /**
- * The final subtypes of the extensible ordinary carrier with one internal slot after its fields, at `field` (the index
- * their bodies read): the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the ASCII method bag,
+ * (#8167) a derived constructor's bag, Date's time value.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "ascii-method-bag": {
     name: "$AsciiMethodBag",
-    field: ASCII_METHOD_IDENTITY_FIELD,
     slot: { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false },
   },
   "derived-constructor-bag": {
     name: "$DerivedConstructorBag",
-    field: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
     slot: { name: "[[Prototype]]", type: { kind: "externref" }, mutable: false },
   },
   date: {
     name: "$RealmDate",
-    field: DATE_VALUE_FIELD,
     slot: { name: "[[DateValue]]", type: { kind: "i64" }, mutable: true },
   },
 } as const;
@@ -523,17 +515,8 @@ function reserveOrdinarySlotSubtype(
   object: TypeReservation,
   kind: keyof typeof ORDINARY_SLOT_SUBTYPES,
 ): TypeReservation {
-  const { name, field, slot } = ORDINARY_SLOT_SUBTYPES[kind];
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== field)
-    fail(`${name} needs the extensible ordinary carrier`);
-  return tx.reserveType(`${key}:${kind}`, {
-    kind: "struct",
-    name,
-    final: true,
-    superTypeIdx: object.typeIndex,
-    fields: [...shape.fields, slot],
-  });
+  const { name, slot } = ORDINARY_SLOT_SUBTYPES[kind];
+  return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
 }
 
 function reserveKernelResources(
@@ -582,22 +565,20 @@ function reserveKernelResources(
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
       : undefined;
   const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
-  const layoutRequirements = {
-      key: key + ":objects",
-      ...(wrapperKinds.length ||
-      holdsDate ||
-      holdsBuffers ||
-      regexpLiterals ||
-      holdsAsciiMethodBag ||
-      holdsDerivedConstructors ||
-      holdsCollections ||
-      holdsGenerators ||
-      holdsIterators ||
-      holdsPromises ||
-      holdsDisposableStacks(intrinsics)
-        ? { extensible: true as const }
-        : {}),
-    },
+  const holdsSlotSubtype = [
+    wrapperKinds.length > 0,
+    holdsDate,
+    holdsBuffers,
+    regexpLiterals !== undefined,
+    holdsAsciiMethodBag,
+    holdsDerivedConstructors,
+    holdsCollections,
+    holdsGenerators,
+    holdsIterators,
+    holdsPromises,
+    holdsDisposableStacks(intrinsics),
+  ].includes(true);
+  const layoutRequirements = { key: key + ":objects", ...(holdsSlotSubtype ? { extensible: true as const } : {}) },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
   const wrappers = wrapperKinds.length
@@ -672,6 +653,7 @@ function reserveKernelResources(
   const disposables = reserveNativeRealmDisposables(tx, key + ":disposables", layouts.object, intrinsics);
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
+  const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
   const asciiMethodBag = holdsAsciiMethodBag
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
     : undefined;
@@ -795,6 +777,7 @@ function reserveKernelResources(
     ...(proxies ? { proxies } : {}),
     ...(promises ? { promises } : {}),
     ...(disposables ? { disposables: disposables.carrier } : {}),
+    ...(sumPrecise ? { sumPrecise } : {}),
   });
   return {
     equality,
@@ -822,6 +805,7 @@ function reserveKernelResources(
     disposables,
     realmSymbols,
     species,
+    sumPrecise,
     asciiMethodBag,
     derivedConstructorBag,
     lookup,
@@ -915,6 +899,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(buffers?.functions ?? []),
     ...k.realmSymbols.functions,
     ...(k.species?.functions ?? []),
+    ...(k.sumPrecise?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -940,6 +925,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(indexKeys?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
+    ...(k.sumPrecise?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.derivedConstructorBag ? [k.derivedConstructorBag] : []),
     ...(buffers?.types ?? []),
@@ -1064,6 +1050,7 @@ export function fillNativeRealmResources(
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
     });
     k.species?.fill();
+    k.sumPrecise?.fill();
     const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
     return realmValues;
@@ -1230,6 +1217,7 @@ export function requireCompletedNativeRuntimeSlots(
             cursor: {
               functions: cursors,
               methodBag: k.asciiMethodBag?.typeIndex,
+              firstSlot: firstSlot(k.layouts.object),
               initAscii: initAscii && tx.physicalIndex(initAscii.token),
               initFunction: initFunction && tx.physicalIndex(initFunction.token),
               sameValue: tx.physicalIndex(k.sameValue.sameValue),

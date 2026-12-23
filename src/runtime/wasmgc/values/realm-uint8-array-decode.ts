@@ -10,7 +10,7 @@
  * chunk by chunk, so those before an error stay written, and [[Read]] moves only past a whole chunk.
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { LAST_CHUNK_HANDLINGS, type LastChunkHandling } from "../../contracts/realm-buffer-family.js";
+import { LAST_CHUNK_HANDLINGS, type LastChunkHandling } from "../../../shared/contracts/uint8-array-text.js";
 import {
   f64Const as f64,
   equals,
@@ -24,7 +24,7 @@ import {
   shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
-import { BUFFER_FIELD, carrierLocal, carrierOf, field, type Definition } from "./realm-buffer-bodies.js";
+import { carrierLocal, carrierOf, slotOf, type Definition } from "./realm-buffer-bodies.js";
 import {
   ALPHABET,
   PAD,
@@ -315,12 +315,12 @@ export function buildUint8ArrayDecodeDefinition(d: Uint8ArrayTextOperands): Defi
     table,
     {
       L,
-      limit: [get(L.view), field(d, BUFFER_FIELD.byteLength)],
+      limit: [get(L.view), slotOf(d, "byteLength")],
       store: (byte) => [
         get(L.view),
-        field(d, BUFFER_FIELD.data),
+        slotOf(d, "data"),
         get(L.view),
-        field(d, BUFFER_FIELD.byteOffset),
+        slotOf(d, "byteOffset"),
         get(L.written),
         { op: "i32.add" },
         ...byte,
