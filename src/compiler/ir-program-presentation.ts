@@ -695,9 +695,9 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
   fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
- * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
- * completed one. Answers whether it is needed.
+ * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
+ * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
+ * stays the completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -1145,7 +1145,9 @@ export function beginPreparedPresentationFinalization(
   const { plan, original } = record;
   for (const row of original) verifyDataObservation(row);
   if (emittedPhysicalSetupPlan(presentation.emission) !== plan) finalizationFailure("invalid-presentation");
-  const outputModule = copyModuleData(releaseOwnedFunctions(presentation.emission.module));
+  const released = releaseOwnedFunctions(presentation.emission.module);
+  // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
+  const outputModule = original.length > 0 ? copyModuleData(released) : released;
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,

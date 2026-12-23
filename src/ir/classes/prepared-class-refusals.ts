@@ -26,7 +26,6 @@ import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-un
 import { classDefinitionExpressions } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import {
-  classFields,
   classHeritage,
   isDerivedConstructor,
   evaluatedKey,
@@ -315,9 +314,9 @@ function symbolReads(
 
 /**
  * (#8167) The `super` and `this` uses a member's lowering takes: a derived constructor's own `super(…)` call and its
- * own `this`, read through its record (`derived-constructors.ts`). A spread argument of that call, a `super`
- * property (the home object), a `super` or `this` inside a nested function or arrow of a derived constructor (its
- * record is no capture), and any other `super` are refused.
+ * own `this`, read through its record (`derived-constructors.ts`). A `super` property (the home object), a `super` or
+ * `this` inside a nested function or arrow of a derived constructor (its record is no capture), and any other `super`
+ * are refused.
  */
 function derivedConstructorRefusal(member: ClassMemberDeclaration): string | undefined {
   const derived = isDerivedConstructor(member);
@@ -325,9 +324,6 @@ function derivedConstructorRefusal(member: ClassMemberDeclaration): string | und
   const nested = (node: ts.Node) => ts.findAncestor(node.parent, ts.isFunctionLike) !== member;
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword && (!derived || !ownCall(node) || nested(node))))
     return "a `super` reference other than a derived constructor's own `super(…)` call (#8167)";
-  const spread = (node: ts.Node) =>
-    node.kind === ts.SyntaxKind.SuperKeyword && (node.parent as ts.CallExpression).arguments.some(ts.isSpreadElement);
-  if (holds(member, spread)) return "a spread argument in `super(…)` (#8167)";
   if (derived && holds(member, (node) => node.kind === ts.SyntaxKind.ThisKeyword && nested(node)))
     return "a closure over a derived constructor's `this` (#8167)";
   return undefined;

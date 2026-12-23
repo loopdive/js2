@@ -49,6 +49,17 @@ var out = [s("255") === s("0xff"), s("255") !== s("255"), s("255") === "255", s(
   !!s("-1"), Object.prototype.toString.call(s("1"))].join(",");`);
   }, 120_000);
 
+  // (#8349) These were named aborts until BigInt arithmetic and ordering existed.
+  it("adds, orders and loosely equates BigInts that untyped operands hold", async () => {
+    await agreesWithNode(`function nameOf(f) { try { f(); return "none"; } catch (e) { return e.name; } }
+function add(a, b) { return a + b; }
+function lt(a, b) { return a < b; }
+function eq(a, b) { return a == b; }
+var out = [String(add(BigInt("1"), BigInt("2"))), nameOf(function () { return add(BigInt("1"), 1); }),
+  lt(BigInt("1"), BigInt("2")), lt(BigInt("2"), 1.5), eq(BigInt("1"), 1),
+  eq({ valueOf: function () { return BigInt("5"); } }, 5)].join(",");`);
+  }, 120_000);
+
   it("throws the SyntaxError, RangeError and TypeError node throws", async () => {
     await agreesWithNode(`function nameOf(f) { try { f(); return "none"; } catch (e) { return e.name; } }
 function s(v) { return BigInt(v); }
@@ -91,19 +102,7 @@ var out = Object.keys(o).join(",");`,
   }, 120_000);
 
   it.each([
-    ["b + 1", `function op(a, b) { return a + b; }\nout = String(op(BigInt("1"), 1));`, BIGINT_ABORT.sum],
-    [
-      "b < c",
-      `function op(a, b) { return a < b; }\nout = String(op(BigInt("1"), BigInt("2")));`,
-      BIGINT_ABORT.toNumber,
-    ],
-    ["b == 1", `function op(a, b) { return a == b; }\nout = String(op(BigInt("1"), 1));`, BIGINT_ABORT.toNumber],
     ["+b", `function op(a) { return +a; }\nout = String(op(BigInt("1")));`, BIGINT_ABORT.toNumber],
-    [
-      "o == 5 where o's valueOf answers a BigInt",
-      `function op(a, b) { return a == b; }\nout = String(op({ valueOf: function () { return BigInt("5"); } }, 5));`,
-      BIGINT_ABORT.toNumber,
-    ],
     [
       "a key BigInt.prototype owns, read where the program holds it",
       `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
@@ -112,7 +111,7 @@ var out = Object.keys(o).join(",");`,
   ])(
     "aborts by name at %s",
     async (_label, source, reason) => {
-      // node throws a TypeError for the mixed `+` and for `+b`, which the program catches; the abort is uncatchable.
+      // node throws a TypeError for `+b`, which the program catches; the abort is uncatchable.
       await abortsAtRunTime(
         `function run() {\nvar out;\ntry {\n${source}\n} catch (e) { out = e.name; }\nreturn out;\n}\nvar out = run();`,
         runnerOptions(),

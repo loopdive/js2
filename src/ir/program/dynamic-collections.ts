@@ -24,8 +24,8 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { entryOf, forEachEntry } from "./dynamic-collection-entries.js";
+import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { entryOf, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -73,7 +73,7 @@ const entryPart =
  * CanBeHeldWeakly (§9.14) of `key`, into `cond`: an object, or a symbol the GlobalSymbolRegistry holds no key for
  * (`Symbol.for`'s are refused, a well-known one is not).
  */
-function canBeHeldWeakly(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId) {
+export function canBeHeldWeakly(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId) {
   const cond = b.fresh();
   const unregistered: Arm = (r) => {
     const registryKey = b.fresh();
@@ -112,18 +112,17 @@ function requireKey(
   return [...held.instrs, b.branch(held.cond, whole, invalid, result, CARRIER)];
 }
 
-/** The operand `callback` evaluated, then `whole` where it is callable (IsCallable, §7.2.3), else a TypeError. */
-function requireCallback(
+/** The operand `callback` evaluated, then `whole` where it is callable, else a TypeError. */
+const requireCallback = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callback: ReturnType<typeof operand>,
   whole: Arm,
   result: IrValueId,
-): IrInstr[] {
-  const callable = b.holds(instr, callback.value, ["function"]);
-  const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The collection's callback is not a function", r);
-  return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
-}
+): IrInstr[] => [
+  ...callback.instrs,
+  ...requireCallable(b, instr, callback.value, "The collection's callback is not a function", whole, result),
+];
 
 const has: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
@@ -144,13 +143,21 @@ const get: Algorithm = (b, _collection, operands, result) => {
   ];
 };
 
+/** The removal of `entry` where it is present, answering whether it was. */
+export const removeEntry = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  receiver: IrValueId,
+  entry: Pick<FoundEntry, "index" | "present">,
+  result: IrValueId,
+): IrInstr[] => [
+  statementIf(entry.present, [realmCall("js.object.collection-remove", [receiver, entry.index])]),
+  b.intrinsic(instr, "js.boolean.box", [entry.present], result),
+];
+
 const remove: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
-  return [
-    ...entry.instrs,
-    statementIf(entry.present, [realmCall("js.object.collection-remove", [operands.receiver, entry.index])]),
-    b.intrinsic(operands.instr, "js.boolean.box", [entry.present], result),
-  ];
+  return [...entry.instrs, ...removeEntry(b, operands.instr, operands.receiver, entry, result)];
 };
 
 /**

@@ -47,9 +47,10 @@ function failure(action: () => unknown): PreparedIrProgramInvariantError {
 }
 
 describe("canonical program runtime demand and ABI owners", () => {
-  it("forwards every scanner and ABI value with the same identity", () => {
-    expect(Object.keys(oldDemands).sort()).toEqual(Object.keys(demands).sort());
-    for (const name of Object.keys(demands) as (keyof typeof demands)[]) expect(oldDemands[name]).toBe(demands[name]);
+  it("forwards every compatibility scanner and ABI value with the same identity", () => {
+    // A newer scanner need not join the compatibility module.
+    for (const name of Object.keys(oldDemands) as (keyof typeof oldDemands)[])
+      expect(oldDemands[name]).toBe(demands[name]);
     expect(Object.keys(oldAbi).sort()).toEqual(Object.keys(abi).sort());
     for (const name of Object.keys(abi) as (keyof typeof abi)[]) expect(oldAbi[name]).toBe(abi[name]);
   });
