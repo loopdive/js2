@@ -12,18 +12,16 @@ import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { constructThroughProxies, mayBeProxy } from "./dynamic-proxy-invocation.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
-import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
+import { CONSTRUCT_HELPER, sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
-const CONSTRUCT_HELPER = "__ir_construct:";
 export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
 
 /**
@@ -66,7 +64,6 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");
-const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.kinds.kindsOf(callee).includes("proxy");
 
 /**
  * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
