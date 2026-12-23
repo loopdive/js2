@@ -52,7 +52,7 @@ import { readTest262ExactManifest } from "../scripts/test262-exact-manifest.mjs"
 import { instantiateTest262Module, TEST262_DYNAMIC_CODE_POLICY } from "../scripts/test262-import-object.mjs";
 import { drainAndCaptureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
 import {
-  ITERATOR_BINDING_PREAMBLE,
+  iteratorBindingPreamble,
   needsIteratorBinding as sourceNeedsIteratorBinding,
 } from "../scripts/test262-iterator-binding.mjs";
 import { restoreHostBuiltins } from "./test262-restore-builtins.js";
@@ -2311,7 +2311,7 @@ const TypedArray: any = Object.getPrototypeOf(Int8Array.prototype).constructor;`
     // minimal function whose .prototype === %IteratorPrototype% so tests
     // that do `typeof Iterator === 'function'`, `Iterator.prototype.X`, or
     // `class X extends Iterator {}` have a usable binding.
-    p += ITERATOR_BINDING_PREAMBLE;
+    p += iteratorBindingPreamble();
   }
 
   if (needs262) {

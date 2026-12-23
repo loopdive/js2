@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { discoverFixtureGraph, hasPinnedNamespaceSelfModuleImport } from "./test262-fixture-graph.mjs";
-import { ITERATOR_BINDING_PREAMBLE, needsIteratorBinding } from "./test262-iterator-binding.mjs";
+import { iteratorBindingPreamble, needsIteratorBinding } from "./test262-iterator-binding.mjs";
 
 export {
   discoverFixtureGraph,
@@ -127,8 +127,9 @@ export function provisionIteratorBindingsInOriginalHarnessRecords(tests) {
     }
 
     const prefix = test.contents.slice(0, -body.length);
-    if (prefix.endsWith(ITERATOR_BINDING_PREAMBLE)) continue;
-    test.contents = prefix + ITERATOR_BINDING_PREAMBLE + body;
+    const binding = iteratorBindingPreamble();
+    if (prefix.endsWith(binding)) continue;
+    test.contents = prefix + binding + body;
   }
   return tests;
 }

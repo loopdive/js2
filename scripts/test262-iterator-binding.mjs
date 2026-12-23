@@ -5,6 +5,8 @@
 // JavaScript: both the forked Test262 worker tooling and TypeScript test files
 // consume it without a TypeScript loader.
 
+import { requireTest262CompilerPath } from "./test262-compiler-path.mjs";
+
 // The iterator-helpers proposal exposes `%IteratorPrototype%` through an
 // Array iterator's prototype chain. js2 does not otherwise provide a global
 // `Iterator` constructor BINDING, so tests that extend the intrinsic need a
@@ -41,7 +43,7 @@
 // (`Iterator.name === "Iterator"`, arity 0). Written in the plainest possible
 // dialect (no IIFE, no spread, no `isPrototypeOf`, no `for…of`) because this
 // source is compiled by js2 itself.
-export const ITERATOR_BINDING_PREAMBLE = `
+const bindingPreamble = (copyStatic) => `
 function Iterator() {}
 Iterator.prototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
 var __js2wasmIteratorIntrinsic = Iterator.prototype.constructor;
@@ -53,10 +55,26 @@ if (typeof __js2wasmIteratorIntrinsic === "function") {
     if (__js2wasmIteratorKey === "name") continue;
     if (__js2wasmIteratorKey === "prototype") continue;
     if (typeof __js2wasmIteratorIntrinsic[__js2wasmIteratorKey] !== "function") continue;
-    Iterator[__js2wasmIteratorKey] = __js2wasmIteratorIntrinsic[__js2wasmIteratorKey];
+    ${copyStatic}
   }
 }
 `;
+
+/** The binding of every lane but the IR path's: a static is copied by assignment. */
+export const ITERATOR_BINDING_PREAMBLE = bindingPreamble(
+  "Iterator[__js2wasmIteratorKey] = __js2wasmIteratorIntrinsic[__js2wasmIteratorKey];",
+);
+
+// (#8738) An assignment makes the copy enumerable, which the intrinsic's own static is not. The IR path copies the
+// descriptor. The other lanes keep their text, whose results are measured (above).
+const DESCRIPTOR_BINDING_PREAMBLE = bindingPreamble(
+  "Object.defineProperty(Iterator, __js2wasmIteratorKey, Object.getOwnPropertyDescriptor(__js2wasmIteratorIntrinsic, __js2wasmIteratorKey));",
+);
+
+/** The binding's text on `compilerPath`, by default the one this process measures. Every assembler asks here. */
+export function iteratorBindingPreamble(compilerPath = process.env.TEST262_COMPILER_PATH) {
+  return requireTest262CompilerPath(compilerPath) === "ir" ? DESCRIPTOR_BINDING_PREAMBLE : ITERATOR_BINDING_PREAMBLE;
+}
 
 /**
  * (#6492 round 4b) The predicate is still deliberately broad — a provision

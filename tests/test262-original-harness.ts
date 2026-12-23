@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ITERATOR_BINDING_PREAMBLE, needsIteratorBinding } from "../scripts/test262-iterator-binding.mjs";
+import { iteratorBindingPreamble, needsIteratorBinding } from "../scripts/test262-iterator-binding.mjs";
 import { ts } from "../src/ts-api.js";
 
 interface HarnessMeta {
@@ -203,7 +203,7 @@ function assembleVariant(
 ): OriginalHarnessVariant {
   if (raw) return { source, bodyLineOffset: 0, strict };
 
-  const iteratorBinding = needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
+  const iteratorBinding = needsIteratorBinding(source) ? iteratorBindingPreamble() : "";
 
   // Keep this order byte-for-byte equivalent to test262.fyi/data/runner/read.js:
   // strict directive, async helper, metadata includes, runtime shim, assert.js,
@@ -602,7 +602,7 @@ export function assembleNativeHarness(source: string, meta: HarnessMeta): Native
 
 function assembleLinkedVariant(source: string, strict: boolean): LinkedHarnessVariant {
   const directive = strict ? '"use strict";\n' : "";
-  // (#6492 round 4) The honest assembler appends `ITERATOR_BINDING_PREAMBLE` —
+  // (#6492 round 4) The honest assembler appends `iteratorBindingPreamble()` —
   // the "feature-gated local binding" stratum of `assembleVariant` — whenever
   // the body mentions `Iterator` without declaring it. js2 has no global
   // `Iterator` constructor, so WITHOUT this stratum `typeof Iterator` is
@@ -617,7 +617,7 @@ function assembleLinkedVariant(source: string, strict: boolean): LinkedHarnessVa
   // declines then), and the harness prefix is the PROVIDER's cache key. Moving
   // it into the prefix would fork the provider per-test and destroy the
   // compile-once property the linked lane exists for.
-  const iteratorBinding = needsIteratorBinding(source) ? ITERATOR_BINDING_PREAMBLE : "";
+  const iteratorBinding = needsIteratorBinding(source) ? iteratorBindingPreamble() : "";
   return {
     bodySource: directive + iteratorBinding + source,
     body: iteratorBinding + source,
