@@ -60,7 +60,7 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
   storeSlot(binding: EntryValue, cx: C): void;
   /** The source body, in the body unit: a statement list, or (#8333) an async arrow's concise body. */
   lowerBody(cx: C): void;
-  /** (#8333) An async function's: the closure answers the promise of its body unit's coroutine. */
+  /** (#8333) An async function's: the closure returns the promise its body unit's coroutine settles. */
   readonly async?: true;
 }
 
