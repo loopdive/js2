@@ -5,3 +5,11 @@
  * promise and runs its body, a suspended generator frame, up to its first `await`.
  */
 export const IR_DYN_ASYNC_START = "__ir_dyn_async_start";
+
+/**
+ * (#8386) An async generator's: `IR_DYN_ASYNC_GENERATOR_START(function, coroutine)` answers the suspended async generator
+ * object over its body's frame, `IR_DYN_ASYNC_GENERATOR_FUNCTION(function)` gives a new generator function object
+ * the async family's intrinsics (`dynamic-async-generator-objects.ts`).
+ */
+export const IR_DYN_ASYNC_GENERATOR_START = "__ir_dyn_async_generator_start";
+export const IR_DYN_ASYNC_GENERATOR_FUNCTION = "__ir_dyn_async_generator_function";
