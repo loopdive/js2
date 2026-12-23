@@ -13,13 +13,14 @@ import {
   realmConstructorId,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { createErrorOf, errorOf } from "./dynamic-error-constructors.js";
 import { whereSourceClosure, type BuiltinConstruct, type Construct } from "./dynamic-function-operations.js";
 import { constructionOfList } from "./dynamic-list-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
-import { operand, passedArgument, vectorOf } from "./dynamic-realm-calls.js";
+import { argumentOf, operand, passedArgument, vectorOf } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { DynamicValueGap } from "./dynamic-value-gap.js";
 import { holdsFamily, type LegalizationProgram, type ProgramObjects } from "./dynamic-value-kinds.js";
@@ -162,11 +163,45 @@ const noObject: Arm = (result) => [
   { kind: "const", value: { kind: "null", ty: CARRIER }, result, resultType: CARRIER },
 ];
 
+/** Whether `ctor` constructs as `Error` does, but for the prototype of its object (§20.5.6.1.1). */
+const isPlainError = (ctor: RealmConstructor): ctor is RealmConstructor<"error"> =>
+  ctor.family === "error" && ctor.name !== "AggregateError" && ctor.name !== "SuppressedError";
+
+/** The test for any of the plain errors `ctors`: they share ToString of the message and InstallErrorCause. */
+function plainErrorTest(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  ctors: readonly RealmConstructor<"error">[],
+): BuiltinMethodTest {
+  const [callee, list] = instr.args as [IrValueId, IrValueId];
+  const [first, ...others] = ctors as [RealmConstructor<"error">, ...RealmConstructor<"error">[]];
+  const create = (message: IrValueId): Arm =>
+    builtinMethodChain(
+      b,
+      others.map((ctor) => () => identityTest(b, instr, ctor.id, callee, createErrorOf(b, ctor)(message))),
+      createErrorOf(b, first)(message),
+      CARRIER,
+    );
+  return identityTest(
+    b,
+    instr,
+    ctors.map(({ id }) => id),
+    callee,
+    orAbort(b, instr, "Error", (result) => {
+      const [message, options] = [argumentOf(b, list, 0), argumentOf(b, list, 1)];
+      const error = errorOf(b, { ...instr, result }, create, message.value, options.value);
+      return [...message.instrs, ...options.instrs, ...error];
+    }),
+  );
+}
+
 /** `HELD_CONSTRUCT_HELPER(callee, list)`, the shared function's body: the new object, or null for another callee. */
 export function sharedHeldConstruct(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
   const [callee, list] = instr.args as [IrValueId, IrValueId];
-  const tests = identityTests(b, instr, heldConstructors(b.program.objects), callee, (ctor) =>
-    constructionOfList(b, instr, callee, ctor, list),
-  );
+  const held = heldConstructors(b.program.objects);
+  const errors = held.filter(isPlainError);
+  const others = held.filter((ctor) => !isPlainError(ctor));
+  const tests = identityTests(b, instr, others, callee, (ctor) => constructionOfList(b, instr, callee, ctor, list));
+  if (errors.length > 0) tests.unshift(() => plainErrorTest(b, instr, errors));
   return builtinMethodChain(b, tests, noObject, CARRIER)(instr.result!);
 }

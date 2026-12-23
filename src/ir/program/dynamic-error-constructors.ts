@@ -33,7 +33,7 @@ import { forEachIterated } from "./dynamic-for-of.js";
 import { computedMemberAccess } from "./dynamic-member-access.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
+import { CARRIER, carried, holdsObject, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
 import { numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -43,9 +43,15 @@ const SUPPRESSED_ERROR_KEYS = ["error", "suppressed"] as const;
 
 type ErrorBuilders = Pick<ChainBuilders, "fresh" | "text" | "selectorCall">;
 
-/** A new error of `ctor` with the `message` carrier (null: none) into `result` (`js.object.create-error`). */
-const createError = (b: ErrorBuilders, ctor: RealmConstructor<"error">, message: IrValueId, result: IrValueId) =>
-  b.selectorCall("js.object.create-error", [message], ctor.selector, result);
+/** The arm that makes an error with the `message` carrier (null: none). */
+type CreateError = (message: IrValueId) => Arm;
+
+/** A new error of `ctor` (`js.object.create-error`). */
+export const createErrorOf =
+  (b: ErrorBuilders, ctor: RealmConstructor<"error">): CreateError =>
+  (message) =>
+  (result) =>
+    b.selectorCall("js.object.create-error", [message], ctor.selector, result);
 
 /** The null carrier, `js.object.create-error`'s message where none was given. */
 const noMessage = (result: IrValueId): IrInstr => ({
@@ -104,28 +110,28 @@ export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrVa
   const absent = b.fresh();
   return [
     noMessage(absent),
-    ...createError(b, AGGREGATE_ERROR, absent, result),
+    ...createErrorOf(b, AGGREGATE_ERROR)(absent)(result),
     ...defineOwn(b, result, "errors", errors),
   ];
 }
 
-/** A new error of `ctor` with ToString(`message`) as its own `message`, none where it is `undefined`, into `result`. */
+/** `create`'s error with ToString(`message`) as its own `message`, none where it is `undefined`, into `result`. */
 function errorWithMessage(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: RealmConstructor<"error">,
+  create: CreateError,
   message: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
   const none = (r: IrValueId): IrInstr[] => {
     const absent = b.fresh();
-    return [noMessage(absent), ...createError(b, ctor, absent, r)];
+    return [noMessage(absent), ...create(absent)(r)];
   };
   const converted =
     (held: IrValueId) =>
     (r: IrValueId): IrInstr[] => {
       const [text, value] = [b.fresh(), b.fresh()];
-      return [...b.stringOf(instr, held, text), carried(text, value), ...createError(b, ctor, value, r)];
+      return [...b.stringOf(instr, held, text), carried(text, value), ...create(value)(r)];
     };
   return unlessUndefined(b, instr, message, { absent: none, present: converted }, result, CARRIER);
 }
@@ -161,6 +167,20 @@ function ownSuppression(
   });
 }
 
+/** `create`'s error of the operands `message` and `options`, into the instruction's result. */
+export function errorOf(
+  b: ObjectStaticBuilders,
+  instr: RealmConstruction,
+  create: CreateError,
+  message?: IrValueId,
+  options?: IrValueId,
+): IrInstr[] {
+  return [
+    ...errorWithMessage(b, instr, create, message, instr.result!),
+    ...(options === undefined ? [] : installErrorCause(b, instr, instr.result!, options)),
+  ];
+}
+
 /**
  * `X(message, options)` / `new X(message, options)` of the Error constructor `ctor`, (#8096)
  * `AggregateError(errors, message, options)`, (#8459) `SuppressedError(error, suppressed, message)`, into the
@@ -173,16 +193,13 @@ export function dynamicErrorConstruction(
   args: readonly IrValueId[],
 ): IrInstr[] {
   const error = instr.result!;
-  const create = (message?: IrValueId, options?: IrValueId): IrInstr[] => [
-    ...errorWithMessage(b, instr, ctor, message, error),
-    ...(options === undefined ? [] : installErrorCause(b, instr, error, options)),
-  ];
+  const create = createErrorOf(b, ctor);
   switch (ctor.name) {
     case "AggregateError":
-      return [...create(args[1], args[2]), ...ownErrors(b, instr, error, args[0])];
+      return [...errorOf(b, instr, create, args[1], args[2]), ...ownErrors(b, instr, error, args[0])];
     case "SuppressedError":
-      return [...create(args[2]), ...ownSuppression(b, instr, error, args)];
+      return [...errorOf(b, instr, create, args[2]), ...ownSuppression(b, instr, error, args)];
     default:
-      return create(args[0], args[1]);
+      return errorOf(b, instr, create, args[0], args[1]);
   }
 }
