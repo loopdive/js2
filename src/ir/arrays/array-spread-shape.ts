@@ -6,7 +6,7 @@
  * `vec.new_fixed` allocates a backing array of a COMPILE-TIME count (the
  * WasmGC emitter lowers it to `array.new_fixed`, and the linear emitter to a
  * fixed `[header][len][cap][elements…]` block — see
- * `src/ir/backend/wasmgc-emitter.ts` `emitVecNewFixed`). There is no dynamic
+ * `src/ir/backend/neutral-emitter.ts` `emitVecNewFixed`). There is no dynamic
  * `vec.new(n)` primitive in the IR today, so the only spread sources the IR
  * can lower WITHOUT inventing a new IR node kind are ones whose element count
  * is provable at compile time. Those expand element-wise into the existing
