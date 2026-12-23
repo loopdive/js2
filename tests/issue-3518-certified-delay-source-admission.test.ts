@@ -167,14 +167,14 @@ describe("explicit certified native delay source admission", () => {
     { backend: "wasmgc", target: "host" },
     { backend: "wasmgc", target: "wasi" },
     { backend: "wasmgc", target: "strict-no-host" },
-    { backend: "linear", target: "standalone" },
+    { backend: "linear", target: "host" },
   ] as const)("rejects explicit native source selection under $backend:$target", (policy) => {
     invalid(() => prepareIrProgramSources({ ...input(), policy }));
   });
   it.each([
     { backend: "wasmgc", target: "host" },
     { backend: "wasmgc", target: "wasi" },
-    { backend: "linear", target: "standalone" },
+    { backend: "linear", target: "host" },
   ] as const)("rejects an additional $backend:$target runtime projection", (policy) => {
     invalid(() => prepareWholeIrProgram({ ...input(), runtimePolicies: [typedOptions.policy, policy] }));
   });

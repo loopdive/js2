@@ -80,6 +80,7 @@ export {
   isBrandedBuiltinName,
 } from "./builtin-brands.js";
 import { symbolMemberKeyId } from "../runtime/contracts/well-known-symbols.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * Resolve (and lazily seed) the builtin brand id for `name`. Asserts the brand
@@ -440,7 +441,7 @@ export function buildLazyNativeProtoGetInstrs(ctx: CodegenContext, brand: number
           }
         }
 
-        step = recipe.next({ kind: "parent", instructions: parentInstrs });
+        step = recipe.next({ kind: "parent", instructions: parentInstrs && gcFragment(parentInstrs) });
         break;
       }
       case "member-csv":
@@ -449,7 +450,7 @@ export function buildLazyNativeProtoGetInstrs(ctx: CodegenContext, brand: number
           ctx,
           step.value.kind === "member-csv" ? glue.memberCsv : glue.name,
         );
-        step = recipe.next({ kind: step.value.kind, instructions });
+        step = recipe.next({ kind: step.value.kind, instructions: gcFragment(instructions) });
         break;
       }
       case "seed-companion": {
@@ -464,7 +465,7 @@ export function buildLazyNativeProtoGetInstrs(ctx: CodegenContext, brand: number
       }
     }
   }
-  return step.value;
+  return neutralToGc(step.value);
 }
 
 export function emitLazyNativeProtoGet(ctx: CodegenContext, fctx: FunctionContext, brand: number): boolean {
@@ -700,10 +701,10 @@ function seedSymbolDataProps(
     const defineIdx = ctx.funcMap.get("__defineProperty_value") ?? defineValueIdx;
     if (value === undefined || boxSymbolIdx === undefined) continue;
     seedFctx.body.push(
-      ...buildPrototypeSeedReceiver(),
-      ...buildPrototypeSeedSymbolKey(prop.id, boxSymbolIdx),
+      ...neutralToGc(buildPrototypeSeedReceiver()),
+      ...neutralToGc(buildPrototypeSeedSymbolKey(prop.id, boxSymbolIdx)),
       ...value,
-      ...buildPrototypeSeedDataTail(defineIdx, prop.flags),
+      ...neutralToGc(buildPrototypeSeedDataTail(defineIdx, prop.flags)),
     );
     installed++;
   }
@@ -814,16 +815,16 @@ export function ensureNativeProtoCompanionSeeder(ctx: CodegenContext, brand: num
       const symbolId = symbolMemberKeyId(member);
       const boxSymbolIdx = ctx.funcMap.get("__box_symbol");
       if (symbolId === undefined || boxSymbolIdx === undefined) continue;
-      body.push(...buildPrototypeSeedReceiver());
-      body.push(...buildPrototypeSeedSymbolKey(symbolId, boxSymbolIdx));
+      body.push(...neutralToGc(buildPrototypeSeedReceiver()));
+      body.push(...neutralToGc(buildPrototypeSeedSymbolKey(symbolId, boxSymbolIdx)));
     } else {
-      body.push(...buildPrototypeSeedReceiver());
+      body.push(...neutralToGc(buildPrototypeSeedReceiver()));
       addStringConstantGlobal(ctx, member);
       body.push(...stringConstantExternrefInstrs(ctx, member));
     }
 
     for (const instr of pushBuiltinFnSingletonValueInstrs(ctx, closure)) body.push(instr);
-    body.push(...buildPrototypeSeedMemberTail(member, kind, defineIdx));
+    body.push(...neutralToGc(buildPrototypeSeedMemberTail(member, kind, defineIdx)));
     installed++;
   }
 
@@ -838,16 +839,18 @@ export function ensureNativeProtoCompanionSeeder(ctx: CodegenContext, brand: num
     const boxNumberIdx = typeof value === "number" ? ctx.funcMap.get("__box_number") : undefined;
     if (typeof value === "number" && boxNumberIdx === undefined) continue;
     const body = seedFctx.body;
-    body.push(...buildPrototypeSeedReceiver());
+    body.push(...neutralToGc(buildPrototypeSeedReceiver()));
     addStringConstantGlobal(ctx, key);
     body.push(...stringConstantExternrefInstrs(ctx, key));
     if (typeof value === "number") {
-      body.push(...buildPrototypeSeedNumberValue(value, boxNumberIdx!));
+      body.push(...neutralToGc(buildPrototypeSeedNumberValue(value, boxNumberIdx!)));
     } else {
       addStringConstantGlobal(ctx, value);
       body.push(...stringConstantExternrefInstrs(ctx, value));
     }
-    body.push(...buildPrototypeSeedDataPropertyTail(typeof value === "number" ? "number" : "string", defineIdx));
+    body.push(
+      ...neutralToGc(buildPrototypeSeedDataPropertyTail(typeof value === "number" ? "number" : "string", defineIdx)),
+    );
     installed++;
   }
 
@@ -859,14 +862,16 @@ export function ensureNativeProtoCompanionSeeder(ctx: CodegenContext, brand: num
   const arrayLengthBoxIdx = glue.name === "Array" ? ctx.funcMap.get("__box_number") : undefined;
   if (arrayLengthBoxIdx !== undefined) {
     const body = seedFctx.body;
-    body.push(...buildPrototypeSeedReceiver());
+    body.push(...neutralToGc(buildPrototypeSeedReceiver()));
     addStringConstantGlobal(ctx, "length");
     body.push(...stringConstantExternrefInstrs(ctx, "length"));
-    body.push(...buildPrototypeSeedNumberValue(0, arrayLengthBoxIdx));
+    body.push(...neutralToGc(buildPrototypeSeedNumberValue(0, arrayLengthBoxIdx)));
     body.push(
-      ...buildPrototypeSeedDataTail(
-        ctx.funcMap.get("__defineProperty_value") ?? defineValueIdx,
-        PROTOTYPE_SEED_FLAGS.arrayLength,
+      ...neutralToGc(
+        buildPrototypeSeedDataTail(
+          ctx.funcMap.get("__defineProperty_value") ?? defineValueIdx,
+          PROTOTYPE_SEED_FLAGS.arrayLength,
+        ),
       ),
     );
     installed++;
@@ -884,14 +889,14 @@ export function ensureNativeProtoCompanionSeeder(ctx: CodegenContext, brand: num
     const setter = ensureStandaloneNativeMethodClosure(ctx, brand, set, "method");
     if (!getter || !setter) continue;
     const body = seedFctx.body;
-    body.push(...buildPrototypeSeedReceiver());
+    body.push(...neutralToGc(buildPrototypeSeedReceiver()));
     addStringConstantGlobal(ctx, key);
     for (const instr of stringConstantExternrefInstrs(ctx, key)) body.push(instr);
     for (const instr of pushBuiltinFnSingletonValueInstrs(ctx, getter)) body.push(instr);
     body.push({ op: "extern.convert_any" });
     for (const instr of pushBuiltinFnSingletonValueInstrs(ctx, setter)) body.push(instr);
     body.push({ op: "extern.convert_any" });
-    body.push(...buildPrototypeSeedAccessorTail(defineIdx));
+    body.push(...neutralToGc(buildPrototypeSeedAccessorTail(defineIdx)));
     installed++;
   }
 
@@ -908,11 +913,11 @@ export function ensureNativeProtoCompanionSeeder(ctx: CodegenContext, brand: num
     const defineIdx = ctx.funcMap.get("__defineProperty_value") ?? defineValueIdx;
     if (boxSymbolIdx !== undefined && defineIdx !== undefined) {
       const body = seedFctx.body;
-      body.push(...buildPrototypeSeedReceiver());
-      body.push(...buildPrototypeSeedSymbolKey(4, boxSymbolIdx));
+      body.push(...neutralToGc(buildPrototypeSeedReceiver()));
+      body.push(...neutralToGc(buildPrototypeSeedSymbolKey(4, boxSymbolIdx)));
       addStringConstantGlobal(ctx, glue.symbolTag);
       body.push(...stringConstantExternrefInstrs(ctx, glue.symbolTag));
-      body.push(...buildPrototypeSeedDataTail(defineIdx, PROTOTYPE_SEED_FLAGS.symbolTag));
+      body.push(...neutralToGc(buildPrototypeSeedDataTail(defineIdx, PROTOTYPE_SEED_FLAGS.symbolTag)));
       installed++;
     }
   }

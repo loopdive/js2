@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildWrapperIntrinsicResult,
   buildWrapperMethodPresence,
@@ -40,31 +40,36 @@ export interface ToPrimitiveCoreBindings {
   readonly objVecPushIdx: number;
 }
 export interface ToPrimitiveMethodLiterals {
-  readonly lookup: readonly Instr[];
-  readonly missingLookup?: readonly Instr[];
-  readonly defaultObject?: readonly Instr[];
+  readonly lookup: readonly NeutralInstr[];
+  readonly missingLookup?: readonly NeutralInstr[];
+  readonly defaultObject?: readonly NeutralInstr[];
   readonly wrapperIntrinsic?: ToPrimitiveWrapperIntrinsic;
 }
 export interface ToPrimitiveArgumentsBindings {
   readonly brandIdx: number;
   readonly stringFirst: readonly [ToPrimitiveMethodLiterals, ToPrimitiveMethodLiterals];
-  readonly stringTag: readonly Instr[];
+  readonly stringTag: readonly NeutralInstr[];
   readonly numberFirst: readonly [ToPrimitiveMethodLiterals, ToPrimitiveMethodLiterals];
-  readonly numberTag: readonly Instr[];
+  readonly numberTag: readonly NeutralInstr[];
 }
 export interface ToPrimitiveSymbolBindings {
   readonly boxSymbolIdx: number;
   readonly applyClosureIdx: number;
-  readonly defaultHint: readonly Instr[];
+  readonly defaultHint: readonly NeutralInstr[];
   /** (#6774 S19) native-string `"default"`: an EXPLICIT default hint (loose `==`) keeps a Symbol result. */
-  readonly defaultHintNative: readonly Instr[];
-  readonly errors: readonly [readonly Instr[], readonly Instr[], readonly Instr[], readonly Instr[]];
+  readonly defaultHintNative: readonly NeutralInstr[];
+  readonly errors: readonly [
+    readonly NeutralInstr[],
+    readonly NeutralInstr[],
+    readonly NeutralInstr[],
+    readonly NeutralInstr[],
+  ];
 }
 /** Literal operands are copied per use; they are not semantic arm buffers. */
-export function copyToPrimitiveLiteral(literal: readonly Instr[]): Instr[] {
+export function copyToPrimitiveLiteral(literal: readonly NeutralInstr[]): NeutralInstr[] {
   return structuredClone([...literal]);
 }
-export function buildToPrimitiveNullishNormalization(d: ToPrimitiveCoreBindings): Instr[] {
+export function buildToPrimitiveNullishNormalization(d: ToPrimitiveCoreBindings): NeutralInstr[] {
   return d.nullishToNullIdx === undefined ? [] : [{ op: "call", funcIdx: d.nullishToNullIdx }];
 }
 
@@ -72,17 +77,17 @@ export function buildToPrimitiveResultReturn(
   d: ToPrimitiveCoreBindings,
   localIdx: number,
   includeSymbol = true,
-): Instr[] {
+): NeutralInstr[] {
   const { primitiveTypePredicates, symbolKeysEnabled, symbolTypeIdx } = d;
   return [
     { op: "local.get", index: localIdx },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [{ op: "local.get", index: localIdx }, { op: "return" }],
     },
-    ...primitiveTypePredicates.flatMap((predicateIdx): Instr[] => [
+    ...primitiveTypePredicates.flatMap((predicateIdx): NeutralInstr[] => [
       { op: "local.get", index: localIdx },
       { op: "call", funcIdx: predicateIdx },
       {
@@ -94,19 +99,22 @@ export function buildToPrimitiveResultReturn(
     ...(includeSymbol && symbolKeysEnabled
       ? ([
           { op: "local.get", index: localIdx },
-          { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: symbolTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.is", type: symbolTypeIdx },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: localIdx }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
   ];
 }
 
-export function buildToPrimitiveTypeError(d: ToPrimitiveCoreBindings, message: readonly Instr[]): Instr[] {
+export function buildToPrimitiveTypeError(
+  d: ToPrimitiveCoreBindings,
+  message: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     ...copyToPrimitiveLiteral(message),
     { op: "call", funcIdx: d.typeErrorCtorIdx },
@@ -114,11 +122,14 @@ export function buildToPrimitiveTypeError(d: ToPrimitiveCoreBindings, message: r
   ];
 }
 
-export function buildToPrimitiveStringHint(d: ToPrimitiveCoreBindings, literal: readonly Instr[]): Instr[] {
+export function buildToPrimitiveStringHint(
+  d: ToPrimitiveCoreBindings,
+  literal: readonly NeutralInstr[],
+): NeutralInstr[] {
   const { typeofStringIdx, anyStrTypeIdx, strFlattenIdx, strEqualsIdx } = d;
   return [
     { op: "local.get", index: 1 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
@@ -131,8 +142,8 @@ export function buildToPrimitiveStringHint(d: ToPrimitiveCoreBindings, literal: 
           blockType: { kind: "val", type: { kind: "i32" } },
           then: [
             { op: "local.get", index: 1 },
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: anyStrTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.as", type: anyStrTypeIdx },
             { op: "call", funcIdx: strFlattenIdx },
             ...copyToPrimitiveLiteral(literal),
             { op: "call", funcIdx: strFlattenIdx },
@@ -145,12 +156,12 @@ export function buildToPrimitiveStringHint(d: ToPrimitiveCoreBindings, literal: 
   ];
 }
 
-function implicitObjectToStringFallbackAllowed(d: ToPrimitiveCoreBindings): Instr[] {
+function implicitObjectToStringFallbackAllowed(d: ToPrimitiveCoreBindings): NeutralInstr[] {
   const { objectTypeIdx, objectTerminalAllowsImplicitProtoIdx } = d;
   const L_ANY = d.frame.any;
   return [
     { op: "local.get", index: L_ANY },
-    { op: "ref.cast", typeIdx: objectTypeIdx },
+    { op: "object.as", type: objectTypeIdx },
     { op: "call", funcIdx: objectTerminalAllowsImplicitProtoIdx },
   ];
 }
@@ -158,7 +169,7 @@ function implicitObjectToStringFallbackAllowed(d: ToPrimitiveCoreBindings): Inst
 export function buildToPrimitiveOrdinaryMethod(
   d: ToPrimitiveCoreBindings,
   literals: ToPrimitiveMethodLiterals,
-): Instr[] {
+): NeutralInstr[] {
   const { externGetIdx, externHasIdx, typeofFunctionIdx, callMethod0Idx } = d;
   const { method: L_METHOD, result: L_RESULT } = d.frame;
   const defaultObjectToStringOnMissing = literals.defaultObject !== undefined;
@@ -184,7 +195,7 @@ export function buildToPrimitiveOrdinaryMethod(
     { op: "call", funcIdx: externGetIdx },
     ...buildToPrimitiveNullishNormalization(d),
     { op: "local.tee", index: L_METHOD },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -200,7 +211,7 @@ export function buildToPrimitiveOrdinaryMethod(
                   { op: "local.get", index: d.wrapperPresence!.presentLocal },
                   { op: "i32.eqz" },
                   { op: "i32.and" },
-                ] satisfies Instr[])),
+                ] satisfies NeutralInstr[])),
             {
               op: "if",
               blockType: { kind: "empty" },
@@ -224,7 +235,10 @@ export function buildToPrimitiveOrdinaryMethod(
                           literals.wrapperIntrinsic,
                         )),
                     ...(defaultObjectToStringOnMissing
-                      ? ([...copyToPrimitiveLiteral(literals.defaultObject!), { op: "return" }] satisfies Instr[])
+                      ? ([
+                          ...copyToPrimitiveLiteral(literals.defaultObject!),
+                          { op: "return" },
+                        ] satisfies NeutralInstr[])
                       : []),
                   ],
                 },
@@ -253,9 +267,9 @@ export function buildToPrimitiveOrdinaryMethod(
 
 export function buildSymbolToPrimitive(
   d: ToPrimitiveCoreBindings,
-  isStringHint: Instr[],
+  isStringHint: NeutralInstr[],
   binding: ToPrimitiveSymbolBindings | undefined,
-): Instr[] {
+): NeutralInstr[] {
   if (!d.symbolKeysEnabled || !binding) return [];
   const { boxSymbolIdx, applyClosureIdx } = binding;
   const { externGetIdx, typeofFunctionIdx, objVecNewIdx, objVecPushIdx, symbolTypeIdx } = d;
@@ -268,7 +282,7 @@ export function buildSymbolToPrimitive(
     ...buildToPrimitiveNullishNormalization(d),
     { op: "local.set", index: L_METHOD },
     { op: "local.get", index: L_METHOD },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -290,7 +304,7 @@ export function buildSymbolToPrimitive(
             // `null` where the spec mandates `"default"` (probe p02 logged
             // `LnullRnull`).
             { op: "local.get", index: 1 },
-            { op: "ref.is_null" },
+            { op: "object.is_null" },
             {
               op: "if",
               blockType: { kind: "val", type: { kind: "externref" } },
@@ -309,8 +323,8 @@ export function buildSymbolToPrimitive(
             // consumers must throw before __unbox_number can degrade
             // the carrier to NaN.
             { op: "local.get", index: L_RESULT },
-            { op: "any.convert_extern" },
-            { op: "ref.test", typeIdx: symbolTypeIdx },
+            { op: "value.to_object" },
+            { op: "object.is", type: symbolTypeIdx },
             {
               op: "if",
               blockType: { kind: "empty" },
@@ -337,9 +351,9 @@ export function buildSymbolToPrimitive(
 }
 export function buildArgumentsToPrimitiveArm(
   d: ToPrimitiveCoreBindings,
-  isStringHint: Instr[],
+  isStringHint: NeutralInstr[],
   binding: ToPrimitiveArgumentsBindings | undefined,
-): Instr[] {
+): NeutralInstr[] {
   if (!binding) return [];
   return [
     { op: "local.get", index: 0 },

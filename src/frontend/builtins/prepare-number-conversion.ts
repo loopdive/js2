@@ -21,7 +21,7 @@ type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | R
 function ambientConversionCalls(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   name: ConversionName,
   binding: Pristine | "unaliased",
 ): (call: ts.CallExpression) => boolean {
@@ -88,7 +88,7 @@ function ambientConversionCalls(
 export function prepareNumberConversionResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ): { readonly preparedNumberCall: (call: ts.CallExpression) => boolean } {
   return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
 }
@@ -106,7 +106,7 @@ export function prepareNumberConversionResolver(
 export function prepareConversionResolvers(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Node[],
   pristine: Pristine,
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);

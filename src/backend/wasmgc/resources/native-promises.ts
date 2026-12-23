@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createNativePromiseShape } from "../../../runtime/wasmgc/promise/promise-layout.js";
-
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type {
   PhysicalModuleReservations,
@@ -638,7 +638,7 @@ export function fillNativePromiseResources(
     if (actual !== tx.internFunctionType(params, results)) fail(`dependency signature mismatch: ${token.key}`);
     return token.handle;
   };
-  const string = (binding: NativePromiseStringBinding, text: NativePromiseStringBinding["text"]): Instr[] => {
+  const string = (binding: NativePromiseStringBinding, text: NativePromiseStringBinding["text"]): NeutralInstr[] => {
     if (!binding || binding.text !== text) fail("missing exact native string operand");
     const index = tx.physicalIndex(binding.global);
     if (binding.representation === "externref") {
@@ -646,7 +646,7 @@ export function fillNativePromiseResources(
       return [{ op: "global.get", index }];
     }
     if (binding.global.object.type.kind !== "ref") fail("wrong GC string global");
-    return [{ op: "global.get", index }, { op: "extern.convert_any" }];
+    return [{ op: "global.get", index }, { op: "value.from_object" }];
   };
   const r = dependencies.resolution,
     v = dependencies.values,
@@ -713,9 +713,9 @@ export function fillNativePromiseResources(
         { op: "i32.const", value: 1 },
         { op: "i32.const", value: 0 },
         { op: "f64.const", value: NaN },
-        { op: "ref.null", typeIdx: -19 },
-        { op: "ref.null.extern" },
-        { op: "struct.new", typeIdx: anyType },
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        { op: "value.null" },
+        { op: "record.new", type: anyType },
       ],
     },
     "canonical tag-1 undefined initializer is missing",
@@ -746,7 +746,7 @@ export function fillNativePromiseResources(
     );
     same(
       dependencies.unhandledRejections.head.object,
-      { name: "__unhandled_head", type: EXTERN, mutable: true, init: [{ op: "ref.null.extern" }] },
+      { name: "__unhandled_head", type: EXTERN, mutable: true, init: [{ op: "value.null" }] },
       "invalid unhandled-rejection head",
     );
     unhandledHead = tx.physicalIndex(dependencies.unhandledRejections.head);
@@ -820,7 +820,7 @@ export function fillNativePromiseResources(
     tx.fillGlobal(token, [{ op: "i32.const", value: 0 }]);
   for (const token of [pack.globals.functions, pack.globals.captures, pack.globals.arguments]) {
     if (token.object.type.kind !== "ref_null") fail("wrong queue storage type");
-    tx.fillGlobal(token, [{ op: "ref.null", typeIdx: token.object.type.typeIdx }]);
+    tx.fillGlobal(token, [{ op: "object.null", type: token.object.type.typeIdx }]);
   }
   tx.fillFunction(f.grow, { locals: buildGrowLocals(queue), body: buildGrowBody(queue) });
   tx.fillFunction(f.enqueue, { locals: [], body: buildEnqueueBody(queue) });

@@ -88,6 +88,7 @@ import {
   type NativeCombinator,
   type ObservableElementCarrier,
 } from "./promise-combinators.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 const I32: ValType = { kind: "i32" };
@@ -162,16 +163,17 @@ function ensureDriveAllRuntime(
       name: "__combinator_drive_subscribe",
       typeIdx: subscribeTypeIdx,
       locals: buildSubscribeLocals(ids.promiseTypeIdx),
-      body: buildSubscribeBody({
-        ...captures,
-        promiseTypeIdx: ids.promiseTypeIdx,
-        callbackTypeIdx: rt.callbackTypeIdx,
-        enqueueFuncIdx: rt.enqueueFuncIdx,
-        markRejectionHandledFuncIdx: rt.markRejectionHandledFuncIdx >= 0 ? rt.markRejectionHandledFuncIdx : undefined,
-        rejectionDispatchFuncIdx: rt.rejectionDispatchFuncIdx,
-        resolveValueFuncIdx: resolveValueIdx,
-        bagInit: { op: "ref.null.extern" },
-      }),
+      body: neutralToGc(
+        buildSubscribeBody({
+          ...captures,
+          promiseTypeIdx: ids.promiseTypeIdx,
+          callbackTypeIdx: rt.callbackTypeIdx,
+          enqueueFuncIdx: rt.enqueueFuncIdx,
+          markRejectionHandledFuncIdx: rt.markRejectionHandledFuncIdx >= 0 ? rt.markRejectionHandledFuncIdx : undefined,
+          rejectionDispatchFuncIdx: rt.rejectionDispatchFuncIdx,
+          resolveValueFuncIdx: resolveValueIdx,
+        }),
+      ),
       exported: false,
     });
     ctx.funcMap.set("__combinator_drive_subscribe", subscribeIdx);
@@ -179,12 +181,14 @@ function ensureDriveAllRuntime(
       name: "__combinator_drive_all_fulfill",
       typeIdx: wrapperTypeIdx,
       locals: buildAllFulfillLocals(captures),
-      body: buildAllFulfillBody({
-        ...captures,
-        arrTypeIdx: ids.arrTypeIdx,
-        vecTypeIdx: ids.vecTypeIdx,
-        fulfillFuncIdx: rt.fulfillFuncIdx,
-      }),
+      body: neutralToGc(
+        buildAllFulfillBody({
+          ...captures,
+          arrTypeIdx: ids.arrTypeIdx,
+          vecTypeIdx: ids.vecTypeIdx,
+          fulfillFuncIdx: rt.fulfillFuncIdx,
+        }),
+      ),
       exported: false,
     });
     ctx.funcMap.set("__combinator_drive_all_fulfill", fulfillIdx);
@@ -192,7 +196,7 @@ function ensureDriveAllRuntime(
       name: "__combinator_drive_reject",
       typeIdx: wrapperTypeIdx,
       locals: buildSettleWrapperLocals(captures),
-      body: buildRejectBody(captures, rt.rejectFuncIdx),
+      body: neutralToGc(buildRejectBody(captures, rt.rejectFuncIdx)),
       exported: false,
     });
     ctx.funcMap.set("__combinator_drive_reject", rejectIdx);
