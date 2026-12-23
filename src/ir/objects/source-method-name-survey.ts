@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Which built-in methods a Prepared program's source names, and which of them it may read as values (`programObjects`).
 import { ts } from "../../ts-api.js";
-import { skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import {
   STRING_FROM_CHAR_CODE,
   isNativeNumberDecimalFormatMethod,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { everyYieldedValue } from "../analysis/carrier-expression.js";
 import {
   PROTOTYPE_METHOD_NAMES,
@@ -13,9 +14,25 @@ import {
   familiesOfMethodValue,
   type RealmFamily,
 } from "../program/builtin-prototype-keys.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 
-/** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
+/** (#8157) The read, on `Object` and `Reflect`, whose descriptor can hold an accessor's getter. */
 export const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+/** (#8651) That read for every own key, on `Object` alone. */
+export const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
+export const isDescriptorRead = (name: string | undefined): boolean =>
+  name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
+
+/**
+ * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
+ * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
+ */
+const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  node.text === ERROR_STACK &&
+  (ts.isStringLiteralLike(node) ||
+    ts.isShorthandPropertyAssignment(node.parent) ||
+    (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
+    ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
 /** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
@@ -47,7 +64,7 @@ function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
  * reservation when a computed or reflective read can recover the same method.
  * Defer the decision until all files and their realm families are known.
  */
-export function methodNameSurvey() {
+export function methodNameSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const prototypeMethodNames = new Set<string>();
   const reads = new Set<string>();
   const bindings = new Set<string>();
@@ -67,13 +84,17 @@ export function methodNameSurvey() {
       if (PROTOTYPE_METHOD_NAMES.has(text) || isNativeNumberDecimalFormatMethod(text)) prototypeMethodNames.add(text);
       namesFromCharCode ||= text === STRING_FROM_CHAR_CODE;
       if (presenceKeys.has(node)) return;
-      reflective ||= text === "Reflect" || text === DESCRIPTOR_READ || text === "getOwnPropertyDescriptors";
+      if (spellsErrorStack(node)) reads.add(text);
+      reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
       if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
         bindings.add(text);
       else reads.add(text);
     },
-    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean, readsString: boolean) {
+    reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean, readsString: boolean) {
+      // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
+      if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
+        families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);

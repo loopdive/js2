@@ -23,7 +23,7 @@ const MODELLED = [
   "SuppressedError",
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
-  ...["Math", "JSON", "Reflect", "Intl", "globalThis"],
+  ...["SharedArrayBuffer", "Math", "JSON", "Reflect", "Intl", "Atomics", "globalThis"],
 ];
 
 /**
@@ -64,7 +64,7 @@ describe("#8551 a computed read of the global object", () => {
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      const unmodelled = ["WeakRef", "BigInt64Array", "Atomics", "parseInt", "eval", "queueMicrotask", "Iterator"];
+      const unmodelled = ["WeakRef", "BigInt64Array", "parseInt", "eval", "queueMicrotask", "Iterator"];
       const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, "DisposableStack"];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
@@ -104,10 +104,14 @@ function answer(index) {
   if (index === 6) return globalThis["n" + "o"] === undefined && undefined !== read("Date") ? 1 : 0;
   if (index === 7) return read("Number")("12") + read("Math").max(3, 4) + read("JSON").parse('{"a":3}').a;
   if (index === 8) return new (read("Uint8Array"))(5).length + read("globalThis").Math.min(1, 2);
+  if (index === 9) {
+    const cells = new (read("Int32Array"))(2);
+    return read("Atomics").add(cells, 1, 5) + read("Atomics").load(cells, 1);
+  }
   return 0;
 }`);
       expect([0, 1, 2, 3].map(run)).toEqual([ABORT, ABORT, ABORT, ABORT]);
-      expect([4, 5, 6, 7, 8].map(run)).toEqual([5, 1, 1, 19, 6]);
+      expect([4, 5, 6, 7, 8, 9].map(run)).toEqual([5, 1, 1, 19, 6, 5]);
     },
     SLOW,
   );

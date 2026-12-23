@@ -8,7 +8,8 @@
  *
  * (#7354 M1, C1) A built-in prototype is one a program can change only where it can obtain it: (#7561) a wrapper's
  * (`wrappers`), (#7352, #7574) Array's or the root through its family (`realmFamilies`). A receiver the front end
- * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none.
+ * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none, but
+ * (#8523) `getPrototypeOf` hands out the root under any receiver.
  *
  * Folded Object statics bypass property lookup, so a realm containing any such call keeps its statics fixed.
  * When Object escapes and every static call reads the current method, the realm can allow ordinary writes.
@@ -17,7 +18,7 @@
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
 import { isNonReferenceName, isPlainAssignmentTarget } from "../../shared/binding-writes.js";
 import { setsLiteralPrototype } from "../../shared/property-key-fold.js";
 import { computedReadKey } from "../realm/realm-member-writes.js";
@@ -59,7 +60,7 @@ import { classHeritage } from "../classes/derived-constructors.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 import { objectWraps, reserveWrappers } from "./source-held-wrappers.js";
 import { isCallSpread, iterationSurvey } from "./source-iteration-survey.js";
-import { DESCRIPTOR_READ, methodNameSurvey } from "./source-method-name-survey.js";
+import { DESCRIPTOR_READ, DESCRIPTORS_READ, isDescriptorRead, methodNameSurvey } from "./source-method-name-survey.js";
 import { mayReadMember, realmObjectSurvey } from "./source-realm-object-survey.js";
 import { regExpSurvey } from "./source-regexp-survey.js";
 
@@ -145,7 +146,18 @@ const foldedTagNameTest =
     return receiver !== undefined && isPristineGlobal(receiver);
   };
 
-/**
+/** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
+const listsOwnProperties = (name: string | undefined): boolean =>
+  ownKeyListOf("Object", name) !== undefined || name === DESCRIPTORS_READ;
+
+/** The families whose objects an operation of another family reads or makes; a row may imply a later one. */
+const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: RealmFamily[]])[] = [
+  ["atomics", "typedArray"], // every function validates one
+  ["sharedBuffer", "buffer"],
+  ["typedArray", "buffer", "array"],
+  ["proxy", "array"], // [[Call]] and [[Construct]] trap argument lists
+];
+
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter and (#8316) a call's spread; (#8334) an object spread or an object rest element lists its
@@ -185,7 +197,7 @@ export function programObjects(
   let derivedClasses = false;
   const builtinHeritages = new Set<HeritageConstructor>();
   const methodValues = new Set<string>();
-  const methods = methodNameSurvey();
+  const methods = methodNameSurvey(sourceFiles);
   const iteration = iterationSurvey(stringTyped, globalNames);
   const realm = realmObjectSurvey(globalNames);
   const regexp = regExpSurvey();
@@ -247,6 +259,9 @@ export function programObjects(
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
+    // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
+    if (generatorObjects && isAsyncFunction(node))
+      realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
@@ -264,15 +279,17 @@ export function programObjects(
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
+      realm.noteObjectStatic(read?.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
-    if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
+    if (listsOwnProperties(objectStatic)) realmFamilies.add("array");
+    realm.noteObjectStatic(objectStatic);
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     // (#8157) Object's static read by name or through an escape is in `staticValues`.
     readsDescriptors ||=
-      objectStatic === DESCRIPTOR_READ || mayReadMember(read, "reflect", (member) => member === DESCRIPTOR_READ);
+      isDescriptorRead(objectStatic) || mayReadMember(read, "reflect", (member) => member === DESCRIPTOR_READ);
     functions ||=
       mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
     namesSymbol ||=
@@ -302,14 +319,15 @@ export function programObjects(
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       regexp.noteName(node.text);
       methods.note(node);
+      if (node.text === "getPrototypeOf") realmFamilies.add("object"); // (#8523) its answer may be the root
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
   if (globalNames) reserveGlobalNames(realmFamilies, wrappers, methodValues);
   const { parsesJson, argumentLists, listsOwnKeys, mathOwnProperties } = realm.reserve(realmFamilies, memberNames);
-  if (realmFamilies.has("typedArray") || realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
-  if (realmFamilies.has("typedArray") || realmFamilies.has("proxy")) realmFamilies.add("array"); // proxy trap arguments
+  for (const [family, ...implied] of IMPLIED_FAMILIES)
+    if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
   const { iteratorKey, iteratesString } = iteration.reserve(realmFamilies, methodValues, memberNames);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three
@@ -333,7 +351,7 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   const heldStatics = escapes ? new Set([...HELD_OBJECT_STATICS, ...staticValues]) : staticValues;
-  if (escapes || [...staticValues].some((name) => ownKeyListOf("Object", name))) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(listsOwnProperties)) realmFamilies.add("array");
   const replacesWithList = regexp.reserve(realmFamilies, callsStringMethods || wrappers.has("String"));
   const mayHoldStringObjects = reserveWrappers(
     { realmFamilies, wrappers, memberNames, methodValues },
@@ -343,7 +361,7 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists || replacesWithList ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
+    ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),

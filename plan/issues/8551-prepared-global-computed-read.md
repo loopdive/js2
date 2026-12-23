@@ -134,13 +134,15 @@ of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `
 | `source-regexp-survey.ts` | matches by a RegExp, and the families of their answers |
 | `source-held-wrappers.ts` | the primitive wrappers held |
 
-- `programObjects`: 283 → 199 lines; `source-plain-objects.ts`: 672 → 375 lines. The six files together hold 469 lines of code, before 461
-  (without imports, comments and blank lines); with imports, headers and comments 719, before 672.
+- `programObjects`: 279 → 204 lines; `source-plain-objects.ts`: 699 → 400 lines (main `f0aaa67440` against this change).
+  With their imports, headers and comments the six files together hold 788 lines.
+- Main's later changes to the unsplit function are in the survey each belongs to: `stack` (#8686) in the method names,
+  `Object.getOwnPropertyDescriptors` (#8651) in the method names and the realm objects.
 - Folded: the two walks over "iterates" and "the iterated operand"; three copies of "names this member of a realm object,
   or reads it as a value" (`mayReadMember`); a TypedArray case of `reserveArrayWrappers` its Array case covers; the name
   checks of `validGlobalKeys` and `validGlobalEnumeration` (`distinctNames`); the realm rows looked up again by id.
-- Proof: 805 of 805 rows of `scripts/prepared-byte-identity.mts` equal before and after, and 53 programs written for the
-  moved flags, each with three preludes.
+- Proof: 805 of 805 rows of `scripts/prepared-byte-identity.mts` equal to main `f0aaa67440`, and, before main's later
+  changes, 53 programs written for the moved flags, each with three preludes.
 - One output changes, found in review: a program that iterates a string and names `next` now holds `next` of the String
   iterator as a value, because the iteration survey reserves its families before the method names are read. So
   `var n = "ab"[Symbol.iterator]().next; n.call(it)` answers as in Node, where it aborted by name; other programs that spell
@@ -149,13 +151,13 @@ of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `
 ### Still open
 
 - Abort by name: `BigInt64Array`, `BigUint64Array`, `Float16Array`, `WeakRef`, `FinalizationRegistry`,
-  `SharedArrayBuffer`, `Atomics`, `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `decodeURI`,
+  `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `decodeURI`,
   `eval`, …), the hosts' names (`setTimeout`, `process`, …), and `console` unless the source names a member it models.
 - Other host names (`URL`, `Buffer`, `fetch`) miss, as `typeof URL` answers "undefined": a standalone realm has none.
 - `globalThis.Map` and `globalThis["Map"]` in a program without a computed read, `this[name]`, and an alias
   (`g[name]`) in one still abort.
 - `globalThis?.[name]` aborts, as every optional computed read does.
-- `new C()` of some built-ins reached through a value (`Map`, `Date`, `Array`), and `JSON.stringify` called through
+- `new C()` of some built-ins reached through a value (`Map`, `Date`, `Array`, `SharedArrayBuffer`), and `JSON.stringify` called through
   one: the same abort as for `[Map][0]`.
 - A program without module-init code that reads a built-in as a value is refused ("physical setup cannot be
   materialized"), on the base too: only module-init installs the realm's built-in caller.

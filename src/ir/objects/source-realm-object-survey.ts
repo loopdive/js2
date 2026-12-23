@@ -6,6 +6,7 @@ import { occurrenceIsWriteTarget, outermostParenthesized } from "../../shared/bi
 import { REALM_OBJECT_ROWS, type RealmFamily, type RealmObject } from "../program/builtin-prototype-keys.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isCallSpread } from "./source-iteration-survey.js";
+import { DESCRIPTORS_READ } from "./source-method-name-survey.js";
 
 /** The realm object a name reads, and the member read off it. */
 interface RealmObjectRead {
@@ -45,6 +46,10 @@ export function realmObjectSurvey(readsAll: boolean) {
       // property is observed, or the direct pow member is replaced.
       mathOwnProperties ||=
         read.object.family === "math" && (read.member !== "pow" || occurrenceIsWriteTarget(node.parent));
+    },
+    /** (#8651) `name`: a static of `Object` the program calls or reads; one walks a built-in's own keys. */
+    noteObjectStatic(name: string | undefined) {
+      listsOwnKeys ||= name === DESCRIPTORS_READ;
     },
     reserve(families: Set<RealmFamily>, memberNames: ReadonlySet<string>) {
       if (listsOwnKeys) families.add("array").add("symbol");
