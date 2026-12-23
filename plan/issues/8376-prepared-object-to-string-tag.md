@@ -43,7 +43,7 @@ deleted tag of `JSON`, `Math` or `Reflect`, and a tag set on `Function.prototype
   own properties shows one object without the property: `console`. It gets it, through the existing `toStringTag` row.
 - `Date.prototype` and `RegExp.prototype`, partly modelled, abort for a key their rows do not list. Neither has an own
   @@toStringTag, so the read goes on along the chain (`ABSENT_SYMBOLS`); for a constructor #8350 does the same.
-- A proxy answers through its own arm (`ProxyArms.tag`, `dynamic-proxy.ts`): IsArray and IsCallable of the ultimate
+- A proxy answers through its own arm (`ProxyArms.tag`, `dynamic-proxy-tag.ts`): IsArray and IsCallable of the ultimate
   target, then its [[Get]].
 - The spelled-out call `Object.prototype.toString.call(v)` boxes an operand of any static type (`src/ir/from-ast.ts`).
 

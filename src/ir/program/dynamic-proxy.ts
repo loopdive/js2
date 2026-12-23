@@ -41,8 +41,6 @@ import {
   typeErrorThen,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { tagOr } from "./dynamic-object-tag.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type Arm } from "./dynamic-value-chains.js";
 import { statementIf } from "./dynamic-value-types.js";
 import {
@@ -535,75 +533,6 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
-  const slot = b.slot("proxy base", VALUE);
-  const object = b.fresh(),
-    target = b.fresh(),
-    is = b.fresh(),
-    base = b.fresh();
-  b.kinds.learn(
-    base,
-    b.admitted.filter((kind) => kind !== "proxy"),
-  );
-  const walk: IrInstr = {
-    kind: "while.loop",
-    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
-    condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
-    result: null,
-    resultType: null,
-  };
-  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
-}
-
-/**
- * (#8376) §20.1.3.6 Object.prototype.toString of `proxy` into `result`, a carrier: IsArray and IsCallable of the
- * ultimate target name the builtinTag (a proxy has no other internal slot of its target; no program revokes one:
- * the realm cannot call Proxy.revocable), then the proxy's [[Get]] reads @@toStringTag, which the realm holds of every
- * target.
- */
-function proxyTag(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId): IrInstr[] {
-  if (!b.admitted.includes("symbol"))
-    return b.abort(instr, "Object.prototype.toString of a Proxy in a program that does not name 'Symbol'", result);
-  const { base, instrs } = proxyBase(b, instr, proxy);
-  const [builtin, tag] = [b.fresh(), b.fresh()];
-  const named = (name: string, r: IrValueId): IrInstr[] => {
-    const text = b.fresh();
-    return [b.text(`[object ${name}]`, text), carried(text, r)];
-  };
-  const builtinTag = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind === "function") return named("Function", r);
-    const array = b.fresh();
-    return [
-      ...arrayBrandOfKind(b, base, kind)(array),
-      b.branch(
-        array,
-        (s) => named("Array", s),
-        (s) => named("Object", s),
-        r,
-        CARRIER,
-      ),
-    ];
-  };
-  const targets = objectKinds(b.admitted).filter((kind) => kind !== "proxy");
-  return [
-    ...instrs,
-    ...b.kindChain(instr, base, builtin, builtinTag, targets, CARRIER),
-    ...tagOr(
-      b,
-      instr,
-      (key, r) =>
-        proxyGet(b, instr, proxy, key, proxy, r, (target) => (s) => [
-          realmCall("js.object.get", [target, key, proxy], s),
-        ]),
-      (r) => [b.intrinsic(instr, "js.value.as_string", [builtin], r)],
-      tag,
-    ),
-    carried(tag, result),
-  ];
-}
-
 /**
  * §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. `forward`:
  * the [[Get]] of a target that is no proxy, by default the member read of a key known only at run time.
@@ -1017,16 +946,20 @@ const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   defineProperty,
 };
 
-/** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
+/**
+ * (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. `tag`: `proxyTag`,
+ * whose module reads by this one.
+ */
 export const proxiesOf = (
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
+  tag: (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[],
 ): Pick<MemberAccessBuilders, "proxies"> =>
   holdsFamily(program, "proxy")
     ? {
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
-          tag: (instr, proxy, result) => proxyTag(statics(), instr, proxy, result),
+          tag: (instr, proxy, result) => tag(statics(), instr, proxy, result),
           has: (instr, proxy, operand, result) => proxyHas(statics(), instr, proxy, operand, result),
           internal: (instr, trap, proxy, operands, result) => {
             const b = statics();

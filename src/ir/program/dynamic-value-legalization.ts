@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { proxiesOf, proxyBase } from "./dynamic-proxy.js";
-import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxiesOf } from "./dynamic-proxy.js";
+import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -409,7 +410,7 @@ export function legalizeDynamicValues(
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),
     }),
-    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
+    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
