@@ -13899,14 +13899,6 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/control-flow/counting-loop.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "8334",
-      "nextBoundary": "Frontend emit helper for a counted loop the lowering writes itself (CopyDataProperties, an array pattern's rest element); moves with from-ast's frontend half."
-    },
-    {
       "path": "src/ir/control-flow/fixed-literal-loop-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20263,6 +20255,11 @@
       "destination": "ir-core",
       "owner": "7579",
       "nextBoundary": "Source lowering of an array literal on the Prepared path through the function-object host; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/program/dynamic-copy-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-object-constructors.ts",
