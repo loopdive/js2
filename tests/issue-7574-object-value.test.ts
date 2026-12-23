@@ -2,13 +2,13 @@
 //
 // #7574 — `Object` as a realm value on the Prepared path: `Object` and `Object.prototype` (the realm's root) as values,
 // `Object(v)` / `new Object(v)`, `instanceof Object`, Object.prototype's `toString` / `valueOf` by identity, and a
-// program's write to the root seen by every receiver. What the slice leaves out (statics as values, a write to a static,
-// an own-property query of the root with a key it lacks) refuses or aborts.
+// program's write to the root or to a static seen by every reader. What the slice leaves out (an own-property query of the
+// root with a key it lacks, a static the realm does not hold) aborts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { readFileSync } from "node:fs";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
@@ -120,13 +120,17 @@ var out = "ok";`;
 });
 
 // Review r2: the root's conversion methods answer only where the receiver's chain reaches them. A function's `toString`
-// is Function.prototype's (its source text, which the realm lacks), nearer than the root's.
+// is Function.prototype's (its source text, which a source closure does not carry), nearer than the root's. (#8631) A
+// built-in's is a NativeFunction, whose name part is the implementation's choice.
 describe("#7574 — ToPrimitive reads the root's methods only through the receiver's chain", () => {
   it.each([
-    ["a root method", "var out = String(Object.prototype.hasOwnProperty);"],
-    ["a constructor", "var o = new Object();\nvar out = String(Error);"],
-    ["a static held as a value", "var a = Array.isArray, o = new Object();\nvar out = String(a);"],
-    ["a root method, by +", "var h = Object.prototype.hasOwnProperty;\nvar out = h + 1;"],
+    ["a root method", "var out = String(Object.prototype.hasOwnProperty).slice(-19);"],
+    ["a constructor", "var o = new Object();\nvar out = String(Error).slice(-19);"],
+    ["a static held as a value", "var a = Array.isArray, o = new Object();\nvar out = String(a).slice(-19);"],
+    ["a root method, by +", "var h = Object.prototype.hasOwnProperty;\nvar out = (h + 1).slice(-20);"],
+  ])("answers a NativeFunction for ToString of %s", async (_label, body) => agrees(body), SLOW);
+
+  it.each([
     ["a source function", "var o = new Object(), f = function () { return 1; };\nvar out = String(f);"],
     [
       "a source function beside a written root toString",
@@ -166,7 +170,24 @@ var out = String(id({})) + (id({ valueOf: function () { return 3; } }) + 1) + St
   ])("%s", async (_label, body) => agrees(body), SLOW);
 });
 
-describe("#7574 — what the slice leaves out refuses or aborts", () => {
+describe("#7574 — a written static is the one a call finds", () => {
+  it.each([
+    [
+      "a static written through a value, then called",
+      'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
+    ],
+    [
+      "a static written through a parameter, then called",
+      'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
+    ],
+    [
+      "a static written on the global",
+      "Object.fromEntries = function () { return 1; };\nvar out = String(Object.fromEntries([]));",
+    ],
+  ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7574 — what the slice leaves out aborts", () => {
   it.each([
     ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
     [
@@ -193,23 +214,11 @@ var out = Object.prototype.toString.call(id({}));`,
       "a computed key the realm lacks, off an alias of Object",
       'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
     ],
-    // (#8507) Both refused at compile time while the identity row lacked the statics.
     ["a static the realm cannot call", "var out = String(Object.fromEntries([]));"],
+    // (#8507) As for every static the realm holds fixed: the direct call reads no member.
     [
-      "a static written on the global",
+      "a static the realm can call, written on the global",
       "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
-
-  // These aborted while the realm's `Object` took no write: a write through another name replaces the static.
-  it.each([
-    [
-      "a static written through a value, then called",
-      'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
-    ],
-    [
-      "a static written through a parameter, then called",
-      'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
-    ],
-  ])("answers %s", async (_label, body) => agrees(body), SLOW);
 });

@@ -83,8 +83,9 @@ Measured 2026-12-22 against the head of #8370's PR, b7aafbca57, which this branc
   name of its own any more; `Object.getOwnPropertySymbols` of a typed array answers, which the guard would have stopped.
 - **Strings:** main's `Object.keys` reads a string through a String object (#8399). The walk of `Object.entries`,
   `Object.values`, a spread, an object rest and `Object.assign` still reads the code units and needs none.
-- **Older tests corrected:** `issue-7574-object-value` and `issue-7350-slice1-expando-escape` expected `Object.values` to be
-  refused at compile time. `Object.values = f` on the global is now the run-time abort of every fixed static, and the
-  call of a static the realm lacks is asked of `Object.fromEntries`. Four more rows of the two files were outdated on
-  main: a static written through another name (`var O = Object; O.defineProperty = f`) answers as in node, a write of
+- **A program that assigns to `Object.values` or `Object.entries` on the global now aborts** (`Object.values = f`), as for
+  every static the realm holds fixed. On main it ran, since the statics were not native. A write through another name
+  (`var O = Object; O.values = f`) answers as in node.
+- **Older tests corrected:** the rows of `issue-7574-object-value` and `issue-7350-slice1-expando-escape` that asked
+  `Object.values` for a static the realm lacks. Two rows of the second file were outdated on main: a write of
   `Math.abs` aborts, and a destructuring target refuses with the name of `Number.isNaN`.
