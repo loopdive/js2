@@ -416,6 +416,7 @@
         "src/backend/wasmgc/resources/native-builtin-functions.ts",
         "src/backend/wasmgc/resources/native-invocation-substrate.ts",
         "src/backend/wasmgc/program/native-realm-literals.ts",
+        "src/backend/wasmgc/program/native-exception-kind.ts",
         "src/backend/wasmgc/program/native-realm.ts",
         "src/backend/wasmgc/resources/native-realm-object-layouts.ts",
         "src/backend/wasmgc/resources/native-object-realm.ts",
@@ -18704,6 +18705,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/native-realm-literals.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/native-exception-kind.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
