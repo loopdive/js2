@@ -287,6 +287,45 @@ describe("#8828 evaluation order of an import cycle", { timeout: 240_000 }, () =
     expect(await modulesRefusal(files)).toContain(REFUSAL);
   });
 
+  const D = `export function d(x) { return x + 1; }`;
+  /** The function's value has a home in each; a direct call runs its body and does not read it. */
+  it.each([
+    ["a property", `d.version = 5;`],
+    ["an array", `export const all = [d];`],
+    ["a default export", `export default { d };`],
+    ["a const", `export const e = d;`],
+    ["a callback", `[1].map(d);`],
+    ["a prototype", `export function K() {} K.prototype.d = d;`],
+  ])("calls a function early whose value is used elsewhere: %s", async (_label, use) => {
+    await modulesAgreeWithNode(early(`${D} ${use}`, "d(1)"));
+  });
+
+  it("calls a function early through a namespace import whose value is used elsewhere", async () => {
+    await modulesAgreeWithNode(early(`${D} d.version = 5;`, "ns.d(1)", `import * as ns from "./dep.mjs";`));
+  });
+
+  it.each([
+    ["of a reassigned function", `${D} d = (x) => x + 10;`, "d(1)"],
+    ["with a spread argument", `${D} d.version = 5;`, "d(...[1])"],
+    ["by an optional call", `${D} d.version = 5;`, "d?.(1)"],
+    ["by a method of the function", `${D} d.version = 5;`, "d.call(null, 1)"],
+    ["after a direct call", `${D} d.version = 5;`, "d(1) + d.version"],
+    ["in its own body", `export function d(x) { return d.version; } d.version = 5;`, "d(1)"],
+    ["of a function with a receiver", `export function d(x) { return this ? 0 : x; } d.version = 5;`, "d(1)"],
+    [
+      "for its arguments object",
+      `export function d(x) { const a = arguments; return a.length; } d.version = 5;`,
+      "d(1)",
+    ],
+    ["held in a var", `${D} export var e = d;`, "e(1)", `import { e } from "./dep.mjs";`],
+  ])("refuses an early call that reads a function's value: %s", async (_label, dep, read, importOfDep?: string) => {
+    expect(await modulesRefusal(early(dep, read, importOfDep))).toContain(REFUSAL);
+  });
+
+  it("throws a ReferenceError for an early call of a function value held in a const", async () => {
+    await modulesAgreeWithNode(early(`${D} export const e = d;`, "e(1)", `import { e } from "./dep.mjs";`));
+  });
+
   it("keeps a var on a cycle that is read only after its module has run", async () => {
     await modulesAgreeWithNode({
       "x.mjs": `import { twice } from "./y.mjs"; import { unit } from "./dep.mjs"; var count = 1;
