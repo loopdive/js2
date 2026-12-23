@@ -83,7 +83,9 @@ makes `r` global, replaced every match. Both, and @@split called directly, now a
 (`unlessRecompiling`). #8431's @@split runs these programs. Every other conversion comes before the check or before the
 matcher is read, as in the specification: the subject, a replacement, the `lastIndex` of `exec`, `test`, `match`,
 `search` and `matchAll` (compared with node). A program without the name `compile` keeps its bytes. One that has it and
-converts a harmless object there stops as well.
+converts a harmless object there stops as well, also where `compile` is only a method of its own objects (a template
+engine's): `"a,b".split(/,/, new Number(1))` beside `{ compile() {} }`, and a `replace` whose RegExp has an object as
+`lastIndex`. Main answers both.
 
 ### Second review of #8431 (2026-12-22): two more conversions
 

@@ -1494,9 +1494,10 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
-        ...methodProperties("RegExp.prototype", [regexpCompileMethod]).map(legacyProperty),
         ...REGEXP_SYMBOL_METHODS.map(({ id, key }) => symbolKeyed(reference("", id), key)),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
+        // Behind the accessors, as its own keys were listed before a program could call it.
+        ...methodProperties("RegExp.prototype", [regexpCompileMethod]).map(legacyProperty),
       ]),
       identityOnly: keys,
       // (#7807) §22.2.6 and B.2.4: a string key outside this set is no own property, so a read of it

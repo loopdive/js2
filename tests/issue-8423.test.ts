@@ -118,3 +118,10 @@ it("never uses a matcher that a conversion between its choice and its use replac
     out = out.concat([m.length, m.index, r.lastIndex]).join();
   `);
 }, 600000);
+
+it("lists compile behind the accessors among the prototype's own keys", async () => {
+  await agrees(`
+    var keys = Reflect.ownKeys(RegExp.prototype);
+    var out = "" + keys.length + (keys.indexOf("compile") > keys.indexOf("source"));
+  `);
+}, 600000);

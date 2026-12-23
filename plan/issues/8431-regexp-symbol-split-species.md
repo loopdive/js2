@@ -49,6 +49,9 @@ Census (`prepared-census.mts --harness real --jobs 2`), 2026-12-22, on efac1622e
 `split`, `matchAll`, their RegExp methods, `staging/sm/RegExp` and `String`), each with an earlier result.
 
 - No file that passed before fails now (377 of 377).
+- `"s".split(re, limit)` on a RegExp with an own property besides `lastIndex` aborts by name before the limit is
+  converted. Main ran it and answered as node where the limit's `valueOf` removed that property, but wrongly where the
+  property was `flags`.
 - 29 of the 31 files pass, and `Symbol.split/toint32-limit-recompiles-source.js`. The two left: `split-deleted-flags.js`
   (`String.prototype.split` by a changed RegExp in a program without `Symbol.split`) and `split-trace.js` (a Proxy as the
   answer of `exec`). Both abort by name.
