@@ -1139,7 +1139,9 @@ export function beginPreparedPresentationFinalization(
   const { plan, original } = record;
   for (const row of original) verifyDataObservation(row);
   if (emittedPhysicalSetupPlan(presentation.emission) !== plan) finalizationFailure("invalid-presentation");
-  const outputModule = copyModuleData(releaseOwnedFunctions(presentation.emission.module));
+  const released = releaseOwnedFunctions(presentation.emission.module);
+  // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
+  const outputModule = original.length > 0 ? copyModuleData(released) : released;
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,
