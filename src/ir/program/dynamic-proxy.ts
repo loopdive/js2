@@ -523,6 +523,24 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
+/** Get(`object`, `key`) of an Object into `result`, a Proxy's by its `get` trap: `key` is no member the realm left out. */
+export const getOfObject = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  result: IrValueId,
+): IrInstr[] =>
+  b.answeringProxies.splitKinds(
+    instr,
+    object,
+    (kind) => kind === "proxy",
+    (r) => proxyGet(b, instr, object, key, object, r),
+    () => (r) => [realmCall("js.object.get", [object, key, object], r)],
+    result,
+    CARRIER,
+  );
+
 /**
  * §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. `forward`:
  * the [[Get]] of a target that is no proxy, by default the member read of a key known only at run time.
