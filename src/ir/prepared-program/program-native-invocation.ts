@@ -14,6 +14,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irUnitCallableBindingId } from "../core/callable-bindings.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import {
+  nativeSourceClosureRootRef,
   reserveNativeSourceClosureTypes,
   requireCompletedNativeSourceClosureState,
   resolveNativeSourceClosure,
@@ -175,9 +176,7 @@ export function nativeSourceClosureValueType(
   if (logical.kind !== "closure" && logical.kind !== "callable") return undefined;
   if (!resolveNativeSourceClosure(tx, pack.types, logical.signature))
     fail("logical signature has no selected wrapper owner");
-  return logical.kind === "callable"
-    ? { kind: "externref" }
-    : { kind: "ref", typeIdx: pack.types.closures?.root.typeIndex ?? fail("missing source wrapper root") };
+  return logical.kind === "callable" ? { kind: "externref" } : nativeSourceClosureRootRef(pack.types.closures);
 }
 
 export function nativeSourceClosureResolver(
@@ -226,7 +225,7 @@ export function fillPreparedPrimaryUnit(
   if (association && (association.fn !== fn || association.slot !== slot || owner!.completed.has(fn.unitId)))
     fail("source canonical lowering uses a changed function/slot or repeats completion");
   if (fn.closureSubtype && source && !association) fail("unbound source closure body");
-  const emitter = backend === "wasmgc" ? new WasmGcEmitter(resolver) : new LinearEmitter();
+  const emitter = backend === "wasmgc" ? new WasmGcEmitter(resolver) : new LinearEmitter({ stringRuntime: resolver });
   const lowered = lowerIrFunctionBody<Instr[], ValType>(
     fn,
     resolver,

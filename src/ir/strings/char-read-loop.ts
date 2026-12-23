@@ -56,10 +56,10 @@
 import { ts } from "../../ts-api.js";
 import {
   bodyHasMatchingCharRead,
-  detectI32LoopVar,
   isIncreasingStep,
   loopBodyMutatesStringReadInvariants,
 } from "../analysis/loop-shape.js";
+import { detectI32LoopVar, type CheckedBounds } from "../analysis/loop-counter.js";
 
 /** The recognised shape — receiver + induction variable of a canonical loop. */
 export interface CanonicalCharReadLoop {
@@ -112,10 +112,11 @@ export type ProvenCharReads = ReadonlyMap<string, CharReadProof>;
 export function detectCanonicalCharReadLoopShape(
   stmt: ts.ForStatement,
   isStringTyped: (id: ts.Identifier) => boolean,
+  checkedBounds?: CheckedBounds,
 ): CanonicalCharReadLoop | null {
   // Induction var: same `detectI32LoopVar` shape the i32-promotion uses, plus
   // the strictly-increasing-from-non-negative constraints it lacks.
-  const i32Loop = detectI32LoopVar(stmt);
+  const i32Loop = detectI32LoopVar(stmt, checkedBounds);
   if (!i32Loop) return null;
   const indexName = i32Loop.name;
   if (i32Loop.initValue < 0) return null; // i must start >= 0
