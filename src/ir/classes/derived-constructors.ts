@@ -27,10 +27,12 @@ import {
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
+import { spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
-import { classHeritage, isDerivedConstructor } from "../../shared/class-syntax.js";
+import { isDerivedConstructor } from "../../shared/class-syntax.js";
 import { instanceInitializerName, runInitializer } from "./class-initializer-units.js";
 import { classRecordName } from "./class-record.js";
 import type { ClassValueResolver } from "./class-values.js";
@@ -98,8 +100,8 @@ export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): 
 export type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
 
 interface DerivedConstructorHost {
-  readonly scope: FrameScope;
   readonly builder: IrFunctionBuilder;
+  readonly scope: FrameScope;
   readonly resolver?: ClassValueResolver;
 }
 
@@ -110,14 +112,19 @@ interface DerivedConstructorHost {
  */
 export function derivedSuperCall(
   expr: ts.CallExpression,
-  { scope, builder, resolver }: DerivedConstructorHost,
+  { builder, scope, resolver }: DerivedConstructorHost,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
   const frame = FRAME.map(([name]) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
   const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
-  const args = expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument)));
-  const value = superConstruct(builder, [heritage, object, newTarget, argumentVector(builder, args)]);
+  const args = hasSpreadArgument(expr)
+    ? spreadArgumentList(builder, expr.arguments, lowerArgument)
+    : argumentVector(
+        builder,
+        expr.arguments.map((argument) => builder.emitCoerceToExternref(lowerArgument(argument))),
+      );
+  const value = superConstruct(builder, [heritage, object, newTarget, args]);
   const bound = recordSlot(builder, record, THIS_SLOT);
   throwReferenceErrorIf(builder, bound, "bound", "Super constructor may only be called once");
   setRecordSlot(builder, record, THIS_SLOT, value);

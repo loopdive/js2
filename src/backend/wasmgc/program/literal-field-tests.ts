@@ -12,10 +12,10 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { I31_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -26,16 +26,20 @@ import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 const anyref = { kind: "anyref" } as const;
 const i32 = { kind: "i32" } as const;
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
-const field = (typeIdx: number, fieldIdx: number): Instr => ({ op: "struct.get", typeIdx, fieldIdx });
-const miss: Instr = { op: "br_if", depth: 0 };
-const eqz: Instr = { op: "i32.eqz" };
-const ret: Instr = { op: "return" };
+const field = (typeIdx: number, fieldIdx: number): NeutralInstr => ({
+  op: "record.get",
+  type: typeIdx,
+  field: fieldIdx,
+});
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
+const eqz: NeutralInstr = { op: "i32.eqz" };
+const ret: NeutralInstr = { op: "return" };
 type FieldTest = NonNullable<NativeReceiverSlots["fieldTest"]>;
 
-export function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): Instr[] {
+export function checkedMap({ object, state }: NativeReceiverSlots, value: number, map: number): NeutralInstr[] {
   return [
     get(value),
-    { op: "ref.test", typeIdx: object },
+    { op: "object.is", type: object },
     eqz,
     miss,
     { op: "global.get", index: state },
@@ -43,17 +47,17 @@ export function checkedMap({ object, state }: NativeReceiverSlots, value: number
     { op: "i32.ne" },
     miss,
     get(value),
-    { op: "ref.cast", typeIdx: object },
+    { op: "object.as", type: object },
     field(object, OBJECT_FIELD.flags),
     n(BUILTIN_IDENTITY_ONLY_FLAG),
     { op: "i32.and" },
     miss,
     // Lazy records have no ordinary map yet. Let the original reader handle them.
     get(value),
-    { op: "ref.cast", typeIdx: object },
+    { op: "object.as", type: object },
     field(object, OBJECT_FIELD.props),
     tee(map),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
   ];
 }
@@ -64,13 +68,13 @@ export function hintedPropertyCell(
   { propMap, propEntry, hashedString }: NativeReceiverSlots,
   at: { map: number; cell: number },
   key: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     get(at.map),
-    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "array.len" }, n(1), { op: "i32.sub" }]),
-    { op: "array.get", typeIdx: propMap },
+    ...buildObjectHintedIndex(hashedString, key, [get(at.map), { op: "sequence.length" }, n(1), { op: "i32.sub" }]),
+    { op: "sequence.get", type: propMap },
     tee(at.cell),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...buildExactObjectKeyMatch(propEntry, at.cell, key),
     eqz,
@@ -78,7 +82,7 @@ export function hintedPropertyCell(
   ];
 }
 
-export function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): Instr[] {
+export function liveField(s: NativeReceiverSlots, at: { map: number; cell: number }, key: number): NeutralInstr[] {
   const { propEntry } = s;
   return [
     ...hintedPropertyCell(s, at, key),
@@ -97,25 +101,25 @@ export function emitFalseFieldTests(
   test: FieldTest,
   at: { value: number; map: number; cell: number; key: number },
   keys: readonly number[],
-): Instr[] {
+): NeutralInstr[] {
   const out = checkedMap(slots, at.value, at.map);
-  const nestedMiss: Instr = { op: "br_if", depth: 1 };
+  const nestedMiss: NeutralInstr = { op: "br_if", depth: 1 };
   for (const index of keys) {
     out.push(
       { op: "global.get", index },
-      { op: "ref.cast", typeIdx: slots.hashedString },
+      { op: "object.as", type: slots.hashedString },
       set(at.key),
       ...liveField(slots, at, at.key),
       tee(at.value),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       eqz,
       ifEmpty([
         get(at.value),
-        { op: "ref.test", typeIdx: test.boolean },
+        { op: "object.is", type: test.boolean },
         eqz,
         nestedMiss,
         get(at.value),
-        { op: "ref.cast", typeIdx: test.boolean },
+        { op: "object.as", type: test.boolean },
         field(test.boolean, 0),
         nestedMiss,
       ]),
@@ -126,7 +130,12 @@ export function emitFalseFieldTests(
 
 /** Only exact live own data can bypass the original Get. No observable code runs
  * before a miss. A hit returns the live value or its current truth value. */
-function reader(s: NativeReceiverSlots, test: FieldTest | undefined, fused: number, typeIdx: number): WasmFunction {
+function reader(
+  s: NativeReceiverSlots,
+  test: FieldTest | undefined,
+  fused: number,
+  typeIdx: number,
+): WasmFunction<NeutralInstr> {
   const { propMap, propEntry } = s;
   const { at, locals } = localSlotTable(3, {
     map: { name: "map", type: nullable(propMap) },
@@ -134,14 +143,14 @@ function reader(s: NativeReceiverSlots, test: FieldTest | undefined, fused: numb
   });
   const value = 3 + locals.length;
   if (test) locals.push({ name: "value", type: anyref });
-  const convert: Instr[] = test ? [{ op: "call", funcIdx: test.truth }] : [];
-  const convertHit: Instr[] = test
+  const convert: NeutralInstr[] = test ? [{ op: "call", funcIdx: test.truth }] : [];
+  const convertHit: NeutralInstr[] = test
     ? [
         tee(value),
-        { op: "ref.test", typeIdx: test.boolean },
-        ifEmpty([get(value), { op: "ref.cast", typeIdx: test.boolean }, field(test.boolean, 0), ret]),
+        { op: "object.is", type: test.boolean },
+        ifEmpty([get(value), { op: "object.as", type: test.boolean }, field(test.boolean, 0), ret]),
         get(value),
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         ifEmpty([n(0), ret]),
         get(value),
         ...convert,
@@ -169,7 +178,7 @@ function reader(s: NativeReceiverSlots, test: FieldTest | undefined, fused: numb
 
 /** Preserve every store and later use of the original JS value. The consumer
  * selects a smaller reader but does not establish a type for the payload. */
-function savedConsumer(ops: Instr[], i: number, truth: (op: Instr | undefined) => boolean): boolean {
+function savedConsumer(ops: NeutralInstr[], i: number, truth: (op: NeutralInstr | undefined) => boolean): boolean {
   const save = ops[i];
   const set = save?.op === "local.tee" ? i + 1 : i;
   const store = ops[set],
@@ -179,18 +188,18 @@ function savedConsumer(ops: Instr[], i: number, truth: (op: Instr | undefined) =
     store?.op === "local.set" &&
     read?.op === "local.get" &&
     (read.index === store.index || (save?.op === "local.tee" && read.index === save.index)) &&
-    (truth(use) || (use?.op === "ref.test" && use.typeIdx === I31_HEAP_TYPE))
+    (truth(use) || (use?.op === "object.is" && use.type === SMALL_INTEGER))
   );
 }
 
-export function fuseFieldTests<M extends PhysicalModuleStorage>(
+export function fuseFieldTests<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   test: FieldTest,
   fused: number,
-  children: (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr,
+  children: (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr,
 ): M {
-  const extra: WasmFunction[] = [];
+  const extra: WasmFunction<NeutralInstr>[] = [];
   const signatures: FuncTypeDef[] = [];
   let sig: number | undefined, predicate: number | undefined, value: number | undefined;
   const add = (convert: boolean) => {
@@ -205,7 +214,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
     return target;
   };
   const match = directCallMatcher(mod);
-  const truth = (op: Instr | undefined) => match(op, test.truth);
+  const truth = (op: NeutralInstr | undefined) => match(op, test.truth);
   const functions = mod.functions.map((fn) => {
     let hasRead = false;
     walkInstructionDag(fn.body, (op) => {
@@ -213,11 +222,11 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
     });
     if (!hasRead) return fn;
     let changed = false;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    const rewrite = (ops: Instr[]): Instr[] => {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
       const cached = memo.get(ops);
       if (cached) return cached;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]!;
@@ -230,7 +239,7 @@ export function fuseFieldTests<M extends PhysicalModuleStorage>(
           const consume = truth(ops[i + 3]);
           if (consume || savedConsumer(ops, i + 3, truth)) {
             const target = consume ? (predicate ??= add(true)) : (value ??= add(false));
-            out.push(op, { op: "ref.cast", typeIdx: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
+            out.push(op, { op: "object.as", type: slots.hashedString }, ops[i + 1]!, { op: "call", funcIdx: target });
             i += consume ? 3 : 2;
             changed = true;
             continue;

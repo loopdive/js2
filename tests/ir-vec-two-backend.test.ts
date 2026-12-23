@@ -256,7 +256,9 @@ describe("#2954 LinearEmitter core-op families are byte-identical to WasmGc", ()
     expect(bothEqual((e, out) => e.emitBlock(EMPTY, [...body], out))).toEqual([
       { op: "block", blockType: EMPTY, body },
     ]);
-    expect(bothEqual((e, out) => e.emitLoop(EMPTY, [...body], out))).toEqual([{ op: "loop", blockType: EMPTY, body }]);
+    expect(bothEqual((e, out) => e.emitLoop(EMPTY, [...body], out))).toEqual([
+      { op: "loop", blockType: EMPTY, body, ofProgram: true },
+    ]);
   });
 
   it("direct call — identical", () => {

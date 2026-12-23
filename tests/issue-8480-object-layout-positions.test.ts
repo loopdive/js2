@@ -8,17 +8,17 @@ import { firstSlot, reserveSlotCarrier } from "../src/backend/wasmgc/resources/n
 import { createEmptyModule } from "../src/ir/types.js";
 import * as buffers from "../src/runtime/wasmgc/values/realm-buffer-bodies.js";
 import * as collections from "../src/runtime/wasmgc/values/realm-collection-bodies.js";
+import * as disposables from "../src/runtime/wasmgc/values/realm-disposable-bodies.js";
 import { readRealmDateTime, writeRealmDateTime } from "../src/runtime/wasmgc/values/realm-date-bodies.js";
 import * as generators from "../src/runtime/wasmgc/values/realm-generator-bodies.js";
 import * as iterators from "../src/runtime/wasmgc/values/realm-iterator-bodies.js";
 import * as promises from "../src/runtime/wasmgc/values/realm-promise-bodies.js";
-import { NONE_HEAP_TYPE } from "../src/runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import { NO_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
@@ -59,7 +59,7 @@ const operands = <T extends object>(known: Partial<T>): T =>
   new Proxy(known, {
     get: (target, key) => (key in target ? target[key as keyof T] : String(key).startsWith("throw") ? () => [] : 1),
   }) as T;
-type Body = (firstSlot: number) => Instr[];
+type Body = (firstSlot: number) => NeutralInstr[];
 
 const BODIES: Readonly<Record<string, Body>> = {
   "date-time": (slot) => readRealmDateTime(CARRIER, slot).body,
@@ -113,6 +113,12 @@ const BODIES: Readonly<Record<string, Body>> = {
     "collection clear": collections.buildCollectionClear,
     "collection size": (d) => collections.buildCollectionSize(d, 1, 1 as never, []),
   }),
+  ...ofCarrier<disposables.DisposableOperands>("stackTypeIdx", {
+    "stack disposed": (d) => disposables.buildDisposableSlot(d, "disposed"),
+    "stack capability": (d) => disposables.buildDisposableSlot(d, "capability"),
+    "stack take": disposables.buildDisposableTake,
+    "stack disposed getter": (d) => disposables.buildDisposedGetter(d, 1, []),
+  }),
   ...ofCarrier<buffers.RealmBufferOperands>("bufferTypeIdx", {
     "buffer detach": buffers.buildArrayBufferDetachDefinition,
     "view create": buffers.buildDataViewCreateDefinition,
@@ -125,7 +131,7 @@ const BODIES: Readonly<Record<string, Body>> = {
 
 function ofCarrier<T extends { readonly firstSlot: number }>(
   type: keyof T,
-  bodies: Readonly<Record<string, (d: T) => { readonly body: Instr[] }>>,
+  bodies: Readonly<Record<string, (d: T) => { readonly body: NeutralInstr[] }>>,
 ): Record<string, Body> {
   return Object.fromEntries(
     Object.entries(bodies).map(([name, build]) => [
@@ -139,13 +145,13 @@ function ofCarrier<T extends { readonly firstSlot: number }>(
  * The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access, and without the
  * nulls of a new object's optional fields (#8385, #8482), one for each field it has more.
  */
-function relative(body: Instr[], slot: number): { instructions: string[]; slots: number } {
+function relative(body: NeutralInstr[], slot: number): { instructions: string[]; slots: number } {
   let slots = 0;
   const instructions: string[] = [];
   walkInstructions(body, (instr) => {
-    if (instr.op === "ref.null" && instr.typeIdx === NONE_HEAP_TYPE) return;
-    const access = (instr.op === "struct.get" || instr.op === "struct.set") && instr.typeIdx === CARRIER;
-    const offset = access ? instr.fieldIdx - slot : -1;
+    if (instr.op === "object.null" && instr.type === NO_OBJECT) return;
+    const access = (instr.op === "record.get" || instr.op === "record.set") && instr.type === CARRIER;
+    const offset = access ? instr.field - slot : -1;
     if (offset >= 0) slots++;
     instructions.push(offset >= 0 ? `${instr.op} slot ${offset}` : instr.op);
   });
@@ -166,7 +172,7 @@ describe("slot accesses follow the ordinary object's field count (#8480)", () =>
     });
     const copied: number[] = [];
     walkInstructions(buildLinkConstructorHeritageDefinition(kernel, 901).body, (instr) => {
-      if (instr.op === "struct.get" && instr.typeIdx === CARRIER) copied.push(instr.fieldIdx);
+      if (instr.op === "record.get" && instr.type === CARRIER) copied.push(instr.field);
     });
     expect(copied).toStrictEqual(Array.from({ length: count }, (_, field) => field));
   });

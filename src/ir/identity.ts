@@ -29,7 +29,6 @@ import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import { isErasedField, isStaticElement, runsInitializer, type ClassPlacement } from "../shared/class-syntax.js";
 import {
   createDerivedIrUnitId,
-  createIrBindingId,
   canonicalIrIdentityNumber as canonicalNumber,
   irIdentityComponent as identityComponent,
 } from "./identity-values.js";
@@ -48,8 +47,17 @@ import {
   moduleInitExportAssignment,
   MODULE_INIT_UNIT_NAME,
 } from "./modules/module-init.js";
-import { literalComputedInstanceMethodKey } from "./classes/class-method-names.js";
-import { classDefinitionExpressions } from "./classes/class-definition-expressions.js";
+import {
+  memberBaseName,
+  classMemberLegacyName,
+  functionDisplayName,
+  objectMemberDisplayName,
+} from "./classes/class-method-names.js";
+import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
+import type { RequestsModule } from "./modules/module-requests.js";
+export { privateMemberMangledName } from "./classes/class-method-names.js";
+import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
   IrSourceKind,
@@ -159,6 +167,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`) by these requests, not by name. */
+  readonly requestsModule?: RequestsModule;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
@@ -315,7 +325,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
   }
   if (sourceFile.isDeclarationFile) return "library";
   if (isSyntheticFileName(sourceFile.fileName)) return "synthetic";
-  return "source";
+  return isLibrarySource(sourceFile) ? "realm-library" : "source";
 }
 
 function sourceKeys(
@@ -375,7 +385,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
       const dependency = bySourceFile.get(dependencyFile);
       if (dependency && dependency !== source) dependencies.add(dependency);
     }
-    return [...dependencies].sort((a, b) => compareCanonicalText(a.sourceKey, b.sourceKey));
+    return [...dependencies];
   }
 
   const resolve = (moduleSpecifier: ts.StringLiteral): void => {
@@ -416,6 +426,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
     }
   };
   for (const statement of source.sourceFile.statements) {
+    if (options.requestsModule?.(statement) === false) continue;
     if (
       (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
       statement.moduleSpecifier &&
@@ -431,10 +442,10 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
       resolve(statement.moduleReference.expression);
     }
   }
-  return [...dependencies].sort((a, b) => compareCanonicalText(a.sourceKey, b.sourceKey));
+  return [...dependencies];
 }
 
-/** Dependency-first SCC order; canonical source-key order breaks every tie. */
+/** Dependency-first SCC order; canonical source-key order breaks every tie, unless the caller gives `requestsModule`. */
 function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: string; kind: IrSourceKind }>(
   keyed: readonly T[],
   options: BuildIrUnitInventoryOptions,
@@ -444,7 +455,9 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const lexical = [...keyed].sort(compareSource);
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
-  const edges = new Map(lexical.map((source) => [source, sourceDependencies(source, byKey, bySourceFile, options)]));
+  const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
+  if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
+  const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
   const indices = new Map<T, number>();
   const lowLinks = new Map<T, number>();
   const stack: T[] = [];
@@ -491,70 +504,6 @@ function classMemberUnitKind(
   if (ts.isGetAccessorDeclaration(member)) return `class-${placement}-getter`;
   if (ts.isSetAccessorDeclaration(member)) return `class-${placement}-setter`;
   return `class-${placement}-method`;
-}
-
-/**
- * (#3522 W1-A) The single spelling for a `PrivateIdentifier`-named class member,
- * on every naming path: `#secret` → `__priv_secret`.
- *
- * This is deliberately NOT a new convention. `resolveClassMemberName`
- * (`src/codegen/class-bodies.ts`) and the AST field re-derivation in
- * `buildIrClassShapes` (`src/codegen/index.ts`) already mint exactly this
- * string, and the legacy `ctx.funcMap` key a selected member has to match is
- * built from it. The helper exists so the naming sites that must agree — the
- * display / legacy-match name (`memberBaseName` below), the Phase-1 predicate
- * (`select.ts::phase1MemberName`) and the method-descriptor loop in
- * `buildIrClassShapes` — cannot drift apart; a mismatch between any two of them
- * surfaces as a preparation invariant rather than a clean demote.
- *
- * It lives HERE rather than beside `phase1MemberName` purely for the module
- * graph: `select.ts` already imports `identity.js`, while the reverse edge
- * would close a cycle through `dom-capability` / `propagate` / `type-evidence`.
- *
- * Minting it also closes a pre-existing collision the 2026-09-03 class census
- * recorded: `memberBaseName` returned `<computed>` for EVERY private member, so
- * two private methods in one class shared one legacy match name and one entry
- * in the selection set. Inert while both were refused; a silently lost body the
- * moment either is admitted.
- */
-export function privateMemberMangledName(name: ts.PrivateIdentifier): string {
-  return "__priv_" + name.text.slice(1);
-}
-
-function memberBaseName(name: ts.PropertyName | undefined): string {
-  if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name))) return name.text;
-  if (name && ts.isPrivateIdentifier(name)) return privateMemberMangledName(name);
-  return "<computed>";
-}
-
-function classMemberLegacyName(className: string, member: ts.ClassElement): string | null {
-  if (ts.isConstructorDeclaration(member)) return `${className}_new`;
-  if (!ts.isMethodDeclaration(member) && !ts.isGetAccessorDeclaration(member) && !ts.isSetAccessorDeclaration(member)) {
-    return null;
-  }
-  const base = ts.isMethodDeclaration(member)
-    ? (literalComputedInstanceMethodKey(member) ?? memberBaseName(member.name))
-    : memberBaseName(member.name);
-  if (ts.isGetAccessorDeclaration(member)) return `${className}_get_${base}`;
-  if (ts.isSetAccessorDeclaration(member)) return `${className}_set_${base}`;
-  return `${className}_${base}`;
-}
-
-function functionDisplayName(node: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction): string {
-  if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) return node.name?.text ?? "<anonymous-function>";
-  const parent = node.parent;
-  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
-  if (ts.isPropertyAssignment(parent)) return memberBaseName(parent.name);
-  return "<arrow>";
-}
-
-function objectMemberDisplayName(
-  node: ts.MethodDeclaration | ts.GetAccessorDeclaration | ts.SetAccessorDeclaration,
-): string {
-  const base = memberBaseName(node.name);
-  if (ts.isGetAccessorDeclaration(node)) return `get ${base}`;
-  if (ts.isSetAccessorDeclaration(node)) return `set ${base}`;
-  return base;
 }
 
 const compilerUnitRole = (origin: CompilerSourceOrigin): IrSyntheticUnitRole =>
@@ -786,7 +735,14 @@ class SourceInventoryBuilder {
         continue;
       }
       if (ts.isClassDeclaration(statement)) {
-        const result = this.processClass(statement, null, null, true, this.compilerOrigin(statement));
+        const result = this.processClass(
+          statement,
+          null,
+          null,
+          true,
+          this.compilerOrigin(statement),
+          modulePopulation.length > 0,
+        );
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
         }
@@ -808,7 +764,7 @@ class SourceInventoryBuilder {
         MODULE_INIT_UNIT_NAME,
         "module-init",
         false,
-        deferredModuleInitScans.length > 0
+        firstStaticInitialization && !this.options.classValues
           ? {
               kind: "unsupported",
               code: "static-class-initialization",
@@ -1041,6 +997,7 @@ class SourceInventoryBuilder {
     inheritedTerminalOwnerId: IrUnitId | null,
     topLevelDeclaration: boolean,
     compilerOrigin?: CompilerSourceOrigin,
+    hasStartup = false,
   ): {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
@@ -1098,7 +1055,12 @@ class SourceInventoryBuilder {
     };
     const definitionExpressions = classDefinitionExpressions(node).map((entry) => entry.expression);
     const scanDefinitionExpressions = (terminalOwnerId: IrUnitId | null): void => {
-      for (const expression of definitionExpressions) this.scanNode(expression, classRecord.id, terminalOwnerId);
+      for (const expression of definitionExpressions) {
+        if (classValues && (hasStartup || terminalOwnerId !== null) && directFunctionKey(expression)) {
+          if (topLevelDeclaration) deferredModuleInitScans.push((owner) => this.scanNode(expression, owner, owner));
+          else this.scanNode(expression, lexicalOwnerId ?? classRecord.id, terminalOwnerId);
+        } else this.scanNode(expression, classRecord.id, terminalOwnerId);
+      }
     };
     if (topLevelDeclaration) scanDefinitionExpressions(null);
     else scanDefinitionExpressions(inheritedTerminalOwnerId);

@@ -242,6 +242,31 @@ var out = String(w.valueOf()) + String(o.hasOwnProperty("a")) + w.toString();`,
 describe("#7557 — onto #7580 agrees with node", () => {
   it.each([
     [
+      "Array.prototype.reverse reached by call mutates and returns the receiver",
+      'var a = Array(1, 2); var out = String(Array.prototype.reverse.call(a) === a) + ":" + a[0] + ":" + a[1];',
+    ],
+    ["a call of Function.prototype by name", "var out = typeof Function.prototype(1);"],
+    [
+      "a function's ToString where only the root's toString is written (never the root's answer)",
+      'var P = Function.prototype; Object.prototype.toString = function () { return "R"; }; var f = function () {}; var out = String(f);',
+    ],
+    [
+      "Function.prototype.toString has the standard metadata and preserves exact source",
+      "var t=Function.prototype.toString, f=function /* exact */ () {}; var out=t.name + t.length + typeof t.prototype + t.call(f) + f.toString();",
+    ],
+    [
+      "Function.prototype.toString checks proxy callability without reading handler properties",
+      "var p=new Proxy({}, {get:function(){throw 42;}}); var out=te(function(){Function.prototype.toString.call(p);});",
+    ],
+    [
+      "Function.prototype.toString rejects non-callable receivers",
+      "var t=Function.prototype.toString; var out=te(function(){t.call(null);}) + te(function(){t.call({});}) + te(function(){t.call(undefined);});",
+    ],
+    [
+      "a saved Function.prototype.toString keeps its identity after replacement",
+      'var f=() => 5, t=Function.prototype.toString; Function.prototype.toString=function(){return "replaced";}; var out=t.call(f)+":"+f.toString();',
+    ],
+    [
       "a toString written on Function.prototype answers every function, where the root holds its own",
       `Function.prototype.toString = function () { return "X"; }; var R = Object.prototype;
 var f = function () {}; var mk = function () { return function () {}; }; var g = function () {};
@@ -302,15 +327,10 @@ var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.con
 describe("#7557 — what ends at the run-time abort", () => {
   it.each([
     [
-      "a function's ToString where only the root's toString is written (never the root's answer)",
-      'var P = Function.prototype; Object.prototype.toString = function () { return "R"; }; var f = function () {}; String(f);',
-    ],
-    [
       "a run-time radix outside 2 to 36",
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
     // (#7737) A sloppy callee's undefined or primitive receiver is the global object or ToObject's wrapper now.
-    ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
     [
       "the object tag through a replaced Function.prototype.call",
       'var g = function () { return "g"; }; Function.prototype.call = g;\nvar v = g(); Object.prototype.toString.call(v);',

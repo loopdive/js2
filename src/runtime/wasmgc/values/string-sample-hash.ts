@@ -9,7 +9,8 @@
  * Longer than {@link LONGEST_READ} only the length counts: to read a rope is to flatten it, and a text that grows by a
  * piece at a time and is looked up at each step would be copied whole each time.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   i32Const,
   i32Local,
@@ -48,7 +49,7 @@ export const sampleStringLocals = (d: StringSampleOperands): LocalDef[] => [
  * The hash of the string on the stack as an i64 for `foldWide`, read without gaps where the local `whole` is not
  * 0; the other locals are from `base` on.
  */
-export function sampleString(d: StringSampleOperands, whole: number, base: number): Instr[] {
+export function sampleString(d: StringSampleOperands, whole: number, base: number): NeutralInstr[] {
   const at = (offset: number): number => base + offset;
   const [STRING, FLAT, DATA, FIRST, LAST, DISTANCE, SAMPLE] = [
     at(0),
@@ -59,24 +60,24 @@ export function sampleString(d: StringSampleOperands, whole: number, base: numbe
     at(5),
     at(6),
   ] as const;
-  const flatField = (fieldIdx: number): Instr[] => [
+  const flatField = (fieldIdx: number): NeutralInstr[] => [
     localGet(FLAT),
-    { op: "struct.get", typeIdx: d.nativeStrTypeIdx, fieldIdx },
+    { op: "record.get", type: d.nativeStrTypeIdx, field: fieldIdx },
   ];
-  const length: Instr[] = [
+  const length: NeutralInstr[] = [
     localGet(STRING),
-    { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: NATIVE_STR_FIELD_LEN },
+    { op: "record.get", type: d.anyStrTypeIdx, field: NATIVE_STR_FIELD_LEN },
   ];
-  const fromLeft: Instr[] = [localGet(FIRST), localGet(DISTANCE), { op: "i32.add" }];
-  const fromRight: Instr[] = [localGet(LAST), localGet(DISTANCE), { op: "i32.sub" }];
-  const unit = (position: Instr[]): Instr[] => [
+  const fromLeft: NeutralInstr[] = [localGet(FIRST), localGet(DISTANCE), { op: "i32.add" }];
+  const fromRight: NeutralInstr[] = [localGet(LAST), localGet(DISTANCE), { op: "i32.sub" }];
+  const unit = (position: NeutralInstr[]): NeutralInstr[] => [
     localGet(DATA),
     ...position,
-    { op: "array.get_u", typeIdx: d.nativeStrDataTypeIdx },
+    { op: "sequence.get_unsigned", type: d.nativeStrDataTypeIdx },
   ];
-  const read: Instr[] = [
+  const read: NeutralInstr[] = [
     localGet(STRING),
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "call", funcIdx: d.flatten },
     localSet(FLAT),
     ...flatField(NATIVE_STR_FIELD_DATA),
@@ -88,7 +89,7 @@ export function sampleString(d: StringSampleOperands, whole: number, base: numbe
     i32Const(1),
     { op: "i32.sub" },
     localSet(LAST),
-    ...whileLoopInstrs<Instr>([
+    ...whileLoopInstrs<NeutralInstr>([
       ...fromLeft,
       ...fromRight,
       { op: "i32.gt_s" },
@@ -119,7 +120,7 @@ export function sampleString(d: StringSampleOperands, whole: number, base: numbe
   ];
   return [
     localTee(STRING),
-    { op: "struct.get", typeIdx: d.anyStrTypeIdx, fieldIdx: NATIVE_STR_FIELD_LEN },
+    { op: "record.get", type: d.anyStrTypeIdx, field: NATIVE_STR_FIELD_LEN },
     { op: "i64.extend_i32_u" },
     localSet(SAMPLE),
     ...length,

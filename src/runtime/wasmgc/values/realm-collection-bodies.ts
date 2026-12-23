@@ -8,7 +8,8 @@
  * vectors only grow. Keys are compared by SameValue: the caller canonicalizes -0.
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildIndexAddDefinition,
   findIndexed,
@@ -58,54 +59,54 @@ type CollectionLayout = Pick<
 const COLLECTION = 0;
 
 /** The collection in param 0, cast. */
-const collection = (d: CollectionLayout): Instr[] => [
+const collection = (d: CollectionLayout): NeutralInstr[] => [
   localGet(COLLECTION),
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.collectionTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.collectionTypeIdx },
 ];
-const vectorData = (d: CollectionLayout, slot: number): Instr[] => [
+const vectorData = (d: CollectionLayout, slot: number): NeutralInstr[] => [
   ...readSlot(d, slot),
-  { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.data },
+  { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_FIELD.data },
 ];
-const readSlot = (d: CollectionLayout, slot: number): Instr[] => [
+const readSlot = (d: CollectionLayout, slot: number): NeutralInstr[] => [
   ...collection(d),
-  { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
+  { op: "record.get", type: d.collectionTypeIdx, field: d.firstSlot + slot },
 ];
-const writeSlot = (d: CollectionLayout, slot: number, value: Instr[]): Instr[] => [
+const writeSlot = (d: CollectionLayout, slot: number, value: NeutralInstr[]): NeutralInstr[] => [
   ...collection(d),
   ...value,
-  { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
+  { op: "record.set", type: d.collectionTypeIdx, field: d.firstSlot + slot },
 ];
 /** The number of entries ever appended, live or removed. */
-const used = (d: CollectionLayout): Instr[] => [
+const used = (d: CollectionLayout): NeutralInstr[] => [
   ...readSlot(d, COLLECTION_SLOT.keys),
-  { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.length },
+  { op: "record.get", type: d.vectorTypeIdx, field: VECTOR_FIELD.length },
 ];
-const keyAt = (d: CollectionLayout, index: Instr[]): Instr[] => [
+const keyAt = (d: CollectionLayout, index: NeutralInstr[]): NeutralInstr[] => [
   ...vectorData(d, COLLECTION_SLOT.keys),
   ...index,
-  { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
+  { op: "sequence.get", type: d.vectorArrayTypeIdx },
 ];
 /** Whether the entry at the index `index` pushes is live: its key is no tombstone. */
-const isLive = (d: CollectionLayout, index: Instr[]): Instr[] => [
+const isLive = (d: CollectionLayout, index: NeutralInstr[]): NeutralInstr[] => [
   ...keyAt(d, index),
-  { op: "any.convert_extern" },
-  { op: "ref.test", typeIdx: d.vectorTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.is", type: d.vectorTypeIdx },
   { op: "i32.eqz" },
 ];
-const tombstone = (d: CollectionOperands): Instr[] => [
+const tombstone = (d: CollectionOperands): NeutralInstr[] => [
   ...readSlot(d, COLLECTION_SLOT.keys),
-  { op: "extern.convert_any" },
+  { op: "value.from_object" },
 ];
 /** Store `value` at the i32 local `index` of the vector in the slot `slot`. */
-const store = (d: CollectionOperands, slot: number, index: number, value: Instr[]): Instr[] => [
+const store = (d: CollectionOperands, slot: number, index: number, value: NeutralInstr[]): NeutralInstr[] => [
   ...vectorData(d, slot),
   localGet(index),
   ...value,
-  { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
+  { op: "sequence.set", type: d.vectorArrayTypeIdx },
 ];
 /** Add `delta` to the count of live entries. */
-const resize = (d: CollectionOperands, delta: number): Instr[] =>
+const resize = (d: CollectionOperands, delta: number): NeutralInstr[] =>
   writeSlot(d, COLLECTION_SLOT.size, [...readSlot(d, COLLECTION_SLOT.size), i32Const(delta), { op: "i32.add" }]);
 /** The collection as its index's bodies see it. */
 const indexed = (d: CollectionLayout): IndexedCollection => ({
@@ -123,57 +124,61 @@ const indexed = (d: CollectionLayout): IndexedCollection => ({
   isLive: (index) => isLive(d, index),
 });
 /** Turn the entry at the i32 local `index` into a tombstone that holds no value. */
-const bury = (d: CollectionOperands, index: number): Instr[] => [
+const bury = (d: CollectionOperands, index: number): NeutralInstr[] => [
   ...store(d, COLLECTION_SLOT.keys, index, tombstone(d)),
-  ...store(d, COLLECTION_SLOT.values, index, [{ op: "ref.null.extern" }]),
+  ...store(d, COLLECTION_SLOT.values, index, [{ op: "value.null" }]),
 ];
 /** `for (; index < used; index++) body`, where `body` may leave the function. */
-const scan = (d: CollectionOperands, index: number, body: Instr[]): Instr[] =>
-  counterLoopInstrs<Instr>({ i: index, bound: used(d), body });
-const toIndex = (param: number, local: number): Instr[] => [
+const scan = (d: CollectionOperands, index: number, body: NeutralInstr[]): NeutralInstr[] =>
+  counterLoopInstrs<NeutralInstr>({ i: index, bound: used(d), body });
+const toIndex = (param: number, local: number): NeutralInstr[] => [
   localGet(param),
   { op: "i32.trunc_sat_f64_s" },
   localSet(local),
 ];
-const answerIndex = (local: number): Instr[] => [localGet(local), { op: "f64.convert_i32_s" }, { op: "return" }];
-const NONE: Instr = { op: "f64.const", value: -1 };
+const answerIndex = (local: number): NeutralInstr[] => [localGet(local), { op: "f64.convert_i32_s" }, { op: "return" }];
+const NONE: NeutralInstr = { op: "f64.const", value: -1 };
 
 /** A new, empty vector as its typed reference. */
-const newVector = (d: CollectionOperands): Instr[] => [
+const newVector = (d: CollectionOperands): NeutralInstr[] => [
   { op: "call", funcIdx: d.newVector },
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.vectorTypeIdx },
+  { op: "value.to_object" },
+  { op: "object.as", type: d.vectorTypeIdx },
 ];
 
 /**
  * A new, empty collection whose [[Prototype]] `prototype` pushes (an ordinary object's externref) and whose brand is
  * `brand`, as an externref.
  */
-export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: RealmBrand): Instr[] {
+export function createRealmCollection(
+  d: CollectionOperands,
+  prototype: readonly NeutralInstr[],
+  brand: RealmBrand,
+): NeutralInstr[] {
   return [
     ...nativeObjectHeader(d, prototype, brand),
     ...newVector(d),
     ...newVector(d),
     i32Const(0),
     i32Const(0),
-    { op: "ref.null", typeIdx: d.indexTypeIdx },
+    { op: "object.null", type: d.indexTypeIdx },
     i32Const(0),
     i32Const(0),
-    { op: "struct.new", typeIdx: d.collectionTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.collectionTypeIdx },
+    { op: "value.from_object" },
   ];
 }
 
 /** `(kind) -> collection`: {@link createRealmCollection} of the one of `kinds` whose selector `kind` is, else the last. */
 export function buildCollectionCreate(
-  kinds: readonly { readonly selector: number; readonly create: Instr[] }[],
+  kinds: readonly { readonly selector: number; readonly create: NeutralInstr[] }[],
 ): SourceObjectDefinition {
   const [last, ...earlier] = [...kinds].reverse();
   const externref: ValType = { kind: "externref" };
   return {
     locals: [],
     body: earlier.reduce(
-      (otherwise, { selector, create }): Instr[] => [
+      (otherwise, { selector, create }): NeutralInstr[] => [
         localGet(0),
         i32Const(selector),
         { op: "i32.eq" },
@@ -191,7 +196,7 @@ export function buildCollectionCreate(
 export function buildCollectionFind(d: CollectionOperands): SourceObjectDefinition {
   const [KEY, INDEX, TABLE, HASH, AT] = [1, 2, 3, 4, 5] as const;
   // A tombstone equals no key.
-  const equals: Instr[] = [...keyAt(d, [localGet(INDEX)]), localGet(KEY), { op: "call", funcIdx: d.sameValue }];
+  const equals: NeutralInstr[] = [...keyAt(d, [localGet(INDEX)]), localGet(KEY), { op: "call", funcIdx: d.sameValue }];
   const found = answerIndex(INDEX);
   return {
     locals: [
@@ -203,7 +208,7 @@ export function buildCollectionFind(d: CollectionOperands): SourceObjectDefiniti
     body: [
       ...readSlot(d, COLLECTION_SLOT.index),
       localTee(TABLE),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       ifEmpty(
         [...readSlot(d, COLLECTION_SLOT.first), localSet(INDEX), ...scan(d, INDEX, [...equals, ifEmpty(found)])],
         findIndexed(
@@ -258,7 +263,7 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
       },
       localGet(1),
       { op: "i32.trunc_sat_f64_s" },
-      { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
+      { op: "sequence.get", type: d.vectorArrayTypeIdx },
     ],
   };
 }
@@ -269,9 +274,9 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
  */
 export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinition {
   const [INDEX, HASH] = [4, 5] as const;
-  const append = (slot: number, value: number): Instr[] => [
+  const append = (slot: number, value: number): NeutralInstr[] => [
     ...readSlot(d, slot),
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     localGet(value),
     { op: "call", funcIdx: d.push },
   ];
@@ -326,7 +331,7 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
       ...scan(d, INDEX, bury(d, INDEX)),
       ...writeSlot(d, COLLECTION_SLOT.first, [localGet(INDEX)]),
       ...writeSlot(d, COLLECTION_SLOT.size, [i32Const(0)]),
-      ...writeSlot(d, COLLECTION_SLOT.index, [{ op: "ref.null", typeIdx: d.indexTypeIdx }]),
+      ...writeSlot(d, COLLECTION_SLOT.index, [{ op: "object.null", type: d.indexTypeIdx }]),
       ...writeSlot(d, COLLECTION_SLOT.filled, [i32Const(0)]),
     ],
   };
@@ -340,21 +345,25 @@ export function buildCollectionSize(
   d: Pick<CollectionOperands, "collectionTypeIdx" | "firstSlot">,
   brand: RealmBrand,
   boxNumber: FuncHandle,
-  incompatible: readonly Instr[],
+  incompatible: readonly NeutralInstr[],
 ): SourceObjectDefinition {
-  const typed: Instr[] = [localGet(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.collectionTypeIdx }];
-  const flags: Instr[] = [...typed, { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags }];
+  const typed: NeutralInstr[] = [
+    localGet(0),
+    { op: "value.to_object" },
+    { op: "object.as", type: d.collectionTypeIdx },
+  ];
+  const flags: NeutralInstr[] = [...typed, { op: "record.get", type: d.collectionTypeIdx, field: OBJECT_FIELD.flags }];
   return {
     locals: [],
     body: [
       localGet(0),
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: d.collectionTypeIdx },
+      { op: "value.to_object" },
+      { op: "object.is", type: d.collectionTypeIdx },
       i32If(testBrand(flags, brand), [i32Const(0)]),
       { op: "i32.eqz" },
       ifEmpty([...incompatible]),
       ...typed,
-      { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
+      { op: "record.get", type: d.collectionTypeIdx, field: d.firstSlot + COLLECTION_SLOT.size },
       { op: "f64.convert_i32_s" },
       { op: "call", funcIdx: boxNumber },
     ],

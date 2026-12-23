@@ -60,6 +60,13 @@ var a = new N(), b = new N();
 var out = r.join() + "|" + Object.keys(a).join(".") + "|" + conversions + (b.o + b["3.5"] + b[0] + b["null"]);`,
   ],
   [
+    "a function written as the key is a closure of the code around the class: its source text names the field",
+    `var k = 1;
+class C { [() => k] = 2; static [function () {}] = 3; }
+function make() { return class { [() => 4] = 5; }; }
+var out = [Object.keys(new C()), C["function () {}"], Object.keys(new (make())())].join("|");`,
+  ],
+  [
     // §7.3.32 DefineField step 7: CreateDataPropertyOrThrow(receiver), whatever object the base constructor returned.
     "a computed key on the object a base constructor returns: a frozen one, a String object, a Proxy",
     `var r = [], trap = [], k = "x", l = "length";

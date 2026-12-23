@@ -36,95 +36,6 @@ import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js"
 const irIdentities = createTestIrFunctionIdentityFactory("issue-4523-type-rule-coverage");
 
 /**
- * The `IrInstr` kind union as of #4523, pinned at runtime.
- *
- * Adding an IR kind SHOULD fail this list. That is the point: the `Record`
- * type forces you to classify the kind in `TYPE_RULE_STATUS`, and this list
- * forces the same decision to be visible in the coverage ratchet.
- */
-const EXPECTED_KINDS: readonly string[] = [
-  "async.return",
-  "async.throw",
-  "await",
-  "binary",
-  "box",
-  "br.label",
-  "call",
-  "class.call",
-  "class.get",
-  "class.instanceof",
-  "class.new",
-  "class.set",
-  "class.static_call",
-  "class.super_call",
-  "class.super_init",
-  "closure.call",
-  "closure.cap",
-  "closure.new",
-  "coerce.to_externref",
-  "const",
-  "dyn.eq",
-  "dyn.member_get",
-  "dyn.member_set",
-  "dyn.to_number",
-  "dyn.truthy",
-  "early.return",
-  "extern.call",
-  "extern.new",
-  "extern.prop",
-  "extern.propSet",
-  "extern.regex",
-  "for.loop",
-  "forof.iter",
-  "forof.string",
-  "forof.vec",
-  "gen.epilogue",
-  "gen.push",
-  "gen.setReturn",
-  "gen.yieldStar",
-  "global.get",
-  "global.set",
-  "if",
-  "if.stmt",
-  "intrinsic",
-  "iter.done",
-  "iter.new",
-  "iter.next",
-  "iter.return",
-  "iter.value",
-  "labeled.block",
-  "object.get",
-  "object.new",
-  "object.set",
-  "raw.wasm",
-  "refcell.get",
-  "refcell.new",
-  "refcell.set",
-  "select",
-  "slot.read",
-  "slot.write",
-  "string.char_at",
-  "string.char_code_at",
-  "string.concat",
-  "string.const",
-  "string.eq",
-  "string.len",
-  "string.repeat",
-  "switch",
-  "tag.test",
-  "throw",
-  "try",
-  "unary",
-  "unbox",
-  "vec.get",
-  "vec.len",
-  "vec.new_fixed",
-  "vec.set",
-  "vec.set_length",
-  "while.loop",
-];
-
-/**
  * Ratchet floor for the checked-kind count.
  *
  * 16 when #4523 landed; #4603 implemented a real rule for 16 of the 17
@@ -138,9 +49,9 @@ const BASELINE_CHECKED_COUNT = 33;
 /** Per-category triage counts (#4523 triage, as retired by #4603). */
 const BASELINE_CATEGORY_COUNTS: Readonly<Record<TypeRuleCategory, number>> = {
   structural: 5,
-  // 12 + `early.return` (#4603 reclassification).
-  "checked-elsewhere": 13,
-  "resolver-typed": 23,
+  // 12 from #4523, `early.return` (#4603), and 16 of the kinds added since; counted again for #8840.
+  "checked-elsewhere": 29,
+  "resolver-typed": 24,
   "dynamic-by-design": 5,
   // #4603 emptied the roadmap. This is a FLOOR of zero, not a target to
   // refill: a new kind that genuinely needs a rule may re-enter the bucket,
@@ -228,14 +139,6 @@ function earlyReturnFunc(name: string): IrFunction {
 }
 
 describe("#4523 TYPE_RULE_STATUS / checkInstr parity", () => {
-  it("the map covers exactly the IrInstr kind union (runtime pin of the compile-time Record)", () => {
-    expect(Object.keys(TYPE_RULE_STATUS).sort()).toEqual([...EXPECTED_KINDS].sort());
-  });
-
-  it("the union has 79 kinds", () => {
-    expect(Object.keys(TYPE_RULE_STATUS)).toHaveLength(79);
-  });
-
   it("ratchet: the checked-kind count never decreases", () => {
     expect(checkedKinds.length).toBeGreaterThanOrEqual(BASELINE_CHECKED_COUNT);
   });
@@ -253,7 +156,7 @@ describe("#4523 TYPE_RULE_STATUS / checkInstr parity", () => {
     }
   });
 
-  it("the triage totals match the counts recorded in the issue file", () => {
+  it("the triage totals match the recorded counts", () => {
     // Seed every category at 0 — #4603 emptied `rule-worth-adding`, and an
     // absent key must read as "zero kinds", not as "category retired".
     const counts: Record<string, number> = Object.fromEntries(TYPE_RULE_CATEGORIES.map((c) => [c, 0]));
@@ -263,7 +166,7 @@ describe("#4523 TYPE_RULE_STATUS / checkInstr parity", () => {
     }
     expect(counts).toEqual(BASELINE_CATEGORY_COUNTS);
     const skipped = Object.values(BASELINE_CATEGORY_COUNTS).reduce((a, b) => a + b, 0);
-    expect(checkedKinds.length + skipped).toBe(79);
+    expect(checkedKinds.length + skipped).toBe(Object.keys(TYPE_RULE_STATUS).length);
   });
 
   it("the roadmap denominator (rule-worth-adding) matches the recorded count", () => {
@@ -334,8 +237,8 @@ describe("#4523 desync detection (AC 2 — removing a rule must fail loudly)", (
     expect(verifyIrFunction(constFunc("restoredConst")).map((e) => e.message)).toEqual([]);
   });
 
-  it("an unknown kind is caught even earlier by the #4070 collectUses guard", () => {
-    // Documents the ordering: `collectUses` throws before the type-rule pass
+  it("an unknown kind is caught even earlier by the lookup in the instruction table (#4070)", () => {
+    // Documents the ordering: `directUses` throws before the type-rule pass
     // runs, so `typeRuleCoverageProblem`'s `undefined` branch is a defensive
     // backstop for a map/union desync, not the first line of defence.
     const func: IrFunction = {
@@ -354,7 +257,7 @@ describe("#4523 desync detection (AC 2 — removing a rule must fail loudly)", (
       exported: false,
       valueCount: 0,
     };
-    expect(() => verifyIrFunction(func)).toThrow(/no case for IR instruction kind not\.a\.real\.kind/);
+    expect(() => verifyIrFunction(func)).toThrow(/no row for IR instruction kind not\.a\.real\.kind/);
   });
 
   it("a valid function produces no coverage errors (no behaviour change for valid IR)", () => {

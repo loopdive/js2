@@ -20,6 +20,8 @@ const probes = {
   deletedInherited:
     'var out=""; Object.prototype.p=1; Object.prototype.q=2; for(var k in this){if(k==="p")delete Object.prototype.q;out+=k+",";}',
   helper: 'function collect(obj){var keys="";for(var k in obj)keys+=k+",";return keys;}var out=collect(this);',
+  // A var that names one of the realm's globals leaves its property as it is: not enumerable.
+  declaredIntrinsic: 'var parseInt; var out=""; for(var k in this)out+=k+",";',
   // Properties a write creates follow the declarations, in creation order; a deleted one is gone.
   created: 'var out=""; this.userAdded=1; later=2; made=3; delete made; for(var k in this)out+=k+",";',
   // A declared or hidden key is present, any other is inherited or absent.
@@ -73,7 +75,6 @@ describe("enumerating the standalone Script global object", () => {
     derivedFromGlobal: "var obj=Object.create(this); for(var k in obj) {}",
     // An array index would precede the declared keys, and a global object reached as a prototype is not walked.
     indexOnGlobal: "this[0]=1; for(var k in this) {}",
-    declaredIntrinsic: "var parseInt; for(var k in this) {}",
     reconfigure: 'Object.defineProperty(this,"globalThis",{enumerable:true});for(var k in this){}',
   };
   for (const [name, program] of Object.entries(unproved)) {

@@ -15,7 +15,6 @@ import { isClassMemberDeclaration } from "../ir/classes/class-values.js";
 import { runsInitializer } from "../shared/class-syntax.js";
 import { newTargetParameter } from "../ir/functions/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
-import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
 import type { PipelineOutputContext } from "../compiler.js";
@@ -28,10 +27,10 @@ import {
   type EmittedPreparedIrProgram,
 } from "../ir/prepared-program/program.js";
 import {
+  emittedModuleBoundary,
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
-  emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
 } from "../ir/prepared-program/program-consumer.js";
 import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
@@ -39,7 +38,9 @@ import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/prepared-program/program-physical-plan.js";
 import { preparedIrDataMismatch } from "../ir/program/data.js";
-import { hasStartupWork, runsAtStartup } from "../ir/program/startup.js";
+import { hasStartupWork, moduleEnforcesStartup, runsAtStartup } from "../ir/program/startup.js";
+import { preparedValidationEnabled } from "../shared/contracts/prepared-validation.js";
+import { importCount } from "../wasm/physical/validate-module.js";
 import type { WasmModule } from "../ir/types.js";
 import type { PreparedIrFunction } from "../ir/runtime/contracts/prepared.js";
 import type { IrType } from "../ir/core/types.js";
@@ -58,6 +59,12 @@ import {
 import { copyNumberSlots, registerNumberSlots } from "../backend/wasmgc/program/number-projection.js";
 import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/wasmgc/program/fused-property-read.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
+import {
+  boundaryEntryTarget,
+  moduleGuardHolds,
+  startupAdapterCalls,
+  type ModuleBoundaryReceipt,
+} from "../backend/wasmgc/program/module-boundary.js";
 
 export interface IrProgramPresentationRequest {
   readonly preparation: IrWholeProgramPreparationInput;
@@ -375,13 +382,14 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
       // `export { name }` of one is refused at the export join, whose witness must have a slot.
-      const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+      // (#8162) Another source's export is internal linkage, as a function's is.
+      const modified = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
         // A Boolean global keeps its own `i32` storage, which no global export presents.
         const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
         const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
-        if (exported && !slot)
+        if (modified && exportLeavesProgram(declaration, input) && !slot)
           gap(
             "declaration",
             "non-numeric-boundary",
@@ -492,6 +500,7 @@ function checkAbiExports(
 ): Set<string> {
   const mod = emission.module;
   const { globals } = capture;
+  const guard = emittedModuleBoundary(emission)?.guard;
   const entries = new Map(program.abi.entries.map((entry) => [entry.plan.id, entry]));
   if (entries.size !== program.abi.entries.length)
     gap("abi", "duplicate-binding", "prepared ABI binding identities are not unique");
@@ -571,10 +580,7 @@ function checkAbiExports(
             row.name === binding.binding.names[0] &&
             row.slot !== undefined,
         );
-      const global =
-        slot?.space === "global"
-          ? mod.globals[slot.index - mod.imports.filter((row) => row.desc.kind === "global").length]
-          : undefined;
+      const global = slot?.space === "global" ? mod.globals[slot.index - importCount(mod, "global")] : undefined;
       const type = target.contract.type;
       if (
         !binding ||
@@ -617,7 +623,7 @@ function checkAbiExports(
       slot.space !== "function" ||
       exports.length !== 1 ||
       exports[0]!.desc.kind !== "func" ||
-      exports[0]!.desc.index !== slot.index
+      !exportReaches(mod, guard, exports[0]!.desc.index, slot.index)
     )
       gap(
         "exports",
@@ -627,7 +633,7 @@ function checkAbiExports(
       );
     else {
       const callable = target.contract;
-      const fn = mod.functions[slot.index - functionImportCount(mod)];
+      const fn = mod.functions[slot.index - importCount(mod, "func")];
       const signature = fn && mod.types[fn.typeIdx];
       if (
         !signature ||
@@ -695,9 +701,9 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
   fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
- * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
- * completed one. Answers whether it is needed.
+ * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
+ * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
+ * stays the completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -773,7 +779,12 @@ function joinStartup(
       "startup-census",
       "source order, executable evaluations and startup policy must be complete and consistent",
     );
-  const adapterIndex = emittedStartupAdapterIndex(emission);
+  const boundary = emittedModuleBoundary(emission);
+  const adapterIndex = boundary?.startup;
+  if (Boolean(boundary?.guard) !== executable.some((row) => moduleEnforcesStartup(row.invocation)))
+    gap("startup", "startup-guard", "start-up and exports are guarded exactly when the host calls start-up itself");
+  if (preparedValidationEnabled() && boundary?.guard && !moduleGuardHolds(mod, boundary))
+    gap("startup", "startup-guard", "the module state must be private, start fresh and be set only by start-up");
   let startup: IrProgramPresentationStartup = Object.freeze({ kind: "none", hasTopLevelStatements: false });
   if (executable.length === 0) {
     if (
@@ -789,7 +800,7 @@ function joinStartup(
   } else {
     const unitIds = Object.freeze(executable.flatMap((row) => (row.unitId ? [row.unitId] : [])));
     if (adapterIndex !== undefined) {
-      const adapter = mod.functions[adapterIndex - functionImportCount(mod)];
+      const adapter = mod.functions[adapterIndex - importCount(mod, "func")];
       const signature = adapter && mod.types[adapter.typeIdx];
       const slots = unitIds.map((unitId) => {
         const matches = program.abi.entries.filter(
@@ -800,20 +811,14 @@ function joinStartup(
         );
         return matches.length === 1 ? emittedProgramBindingIndex(emission, matches[0]!.plan.id) : undefined;
       });
+      const calls = adapter && startupAdapterCalls(mod, adapter, boundary?.guard);
       if (
         !signature ||
         signature.kind !== "func" ||
         signature.params.length ||
         signature.results.length ||
-        !adapter ||
-        adapter.locals.length ||
-        adapter.body.length !== unitIds.length ||
-        adapter.body.some(
-          (instruction, index) =>
-            instruction.op !== "call" ||
-            slots[index]?.space !== "function" ||
-            absoluteFuncIndex(mod, instruction.funcIdx) !== slots[index]?.index,
-        )
+        calls?.length !== unitIds.length ||
+        calls.some((index, at) => slots[at]?.space !== "function" || index !== slots[at]?.index)
       )
         gap(
           "startup",
@@ -824,7 +829,7 @@ function joinStartup(
     if (
       unitIds.length !== executable.length ||
       adapterIndex === undefined ||
-      !mod.functions[adapterIndex - functionImportCount(mod)]
+      !mod.functions[adapterIndex - importCount(mod, "func")]
     )
       gap("startup", "startup-adapter", "executable source units require a genuine completed physical startup adapter");
     else if (
@@ -952,7 +957,9 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
       const probes = slots!
         .filter(
           ({ feature }) =>
-            feature === "js.object.try-array-index-read" || feature === "js.object.try-element-field-read",
+            feature === "js.object.get-index" ||
+            feature === "js.object.try-array-index-read" ||
+            feature === "js.object.try-element-field-read",
         )
         .map(({ index }) => index);
       const reads = { get: get.index, receiverLayout, numbers: runtime?.numericCarriers, probes };
@@ -1003,8 +1010,16 @@ function promiseContractMatches(
       : sourceSlotMatches(declaration.fulfillment, promise.fulfillmentType ?? undefined)),
   );
 }
-function functionImportCount(mod: WasmModule): number {
-  return mod.imports.filter((row) => row.desc.kind === "func").length;
+/** (#8016) An export names its unit, or, in a module that guards its exports, the unit's entry. */
+function exportReaches(
+  mod: WasmModule,
+  guard: ModuleBoundaryReceipt["guard"],
+  exported: number,
+  unit: number,
+): boolean {
+  if (!guard) return exported === unit;
+  const entry = mod.functions[exported - importCount(mod, "func")];
+  return entry !== undefined && boundaryEntryTarget(mod, entry, guard) === unit;
 }
 export interface PreparedPresentationFinalization {
   readonly outputModule: WasmModule;
@@ -1076,7 +1091,6 @@ function copyModuleData(module: WasmModule): WasmModule {
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();
-  if (mod.neutral) return result;
   const add = (parent: object, key: PropertyKey, type: ValType): void => {
     if (type.kind !== "ref") return;
     const slots = result.get(parent) ?? new Map<PropertyKey, ValType>();
@@ -1145,7 +1159,9 @@ export function beginPreparedPresentationFinalization(
   const { plan, original } = record;
   for (const row of original) verifyDataObservation(row);
   if (emittedPhysicalSetupPlan(presentation.emission) !== plan) finalizationFailure("invalid-presentation");
-  const outputModule = copyModuleData(releaseOwnedFunctions(presentation.emission.module));
+  const released = releaseOwnedFunctions(presentation.emission.module);
+  // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
+  const outputModule = original.length > 0 ? copyModuleData(released) : released;
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,

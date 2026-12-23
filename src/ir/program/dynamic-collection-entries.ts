@@ -35,10 +35,19 @@ function canonicalKey(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId, r
   );
 }
 
-/**
- * The entry of `value` in `collection`: its canonical `key`, its `index` (negative for none) and whether it is
- * `present`.
- */
+/** The entry of the canonical `key` in `collection`: its `index` (negative for none) and whether it is `present`. */
+export function findEntry(b: ObjectStaticBuilders, collection: IrValueId, key: IrValueId, present = b.fresh()) {
+  const [index, zero] = [b.fresh(), b.fresh()];
+  const instrs: IrInstr[] = [
+    realmCall("js.object.collection-find", [collection, key], index),
+    numberConst(0, zero),
+    booleanOf("f64.ge", index, zero, present),
+  ];
+  return { index, present, instrs };
+}
+export type FoundEntry = ReturnType<typeof findEntry>;
+
+/** The entry of `value` in `collection` ({@link findEntry}) and its canonical `key`. */
 export function entryOf(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -46,18 +55,9 @@ export function entryOf(
   value: IrValueId,
   present = b.fresh(),
 ) {
-  const [key, index, zero] = [b.fresh(), b.fresh(), b.fresh()];
-  return {
-    key,
-    index,
-    present,
-    instrs: [
-      ...canonicalKey(b, instr, value, key),
-      realmCall("js.object.collection-find", [collection, key], index),
-      numberConst(0, zero),
-      booleanOf("f64.ge", index, zero, present),
-    ],
-  };
+  const key = b.fresh();
+  const entry = findEntry(b, collection, key, present);
+  return { ...entry, key, instrs: [...canonicalKey(b, instr, value, key), ...entry.instrs] };
 }
 
 /**

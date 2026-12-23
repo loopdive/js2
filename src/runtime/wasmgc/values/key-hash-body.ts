@@ -4,11 +4,11 @@
  * hash of `string-sample-hash.ts`, a symbol its id. An object has a number of its own, which it gets the first time
  * it is hashed and keeps in the optional field of `object-layouts.ts`; WasmGC offers no address.
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import { SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { i32Const, i32Local, ifEmpty, localGet, localSet, localTee } from "./emit-idioms.js";
 import { foldWide } from "./hash-mixing.js";
 import { holderOfObject, type ObjectHolderOperands } from "./object-holder-bodies.js";
-import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { sampleString, sampleStringLocals, type StringSampleOperands } from "./string-sample-hash.js";
 
 export interface KeyHashOperands extends ObjectHolderOperands, StringSampleOperands {
@@ -24,10 +24,10 @@ export interface KeyHashOperands extends ObjectHolderOperands, StringSampleOpera
 }
 
 const [KEY, WHOLE, VALUE, NUMBER, HOLDER, HASH, SAMPLE] = [0, 1, 2, 3, 4, 5, 6] as const;
-const RETURN: Instr = { op: "return" };
+const RETURN: NeutralInstr = { op: "return" };
 
 /** `HASH ^= HASH >>> shift`. */
-const foldRight = (shift: number): Instr[] => [
+const foldRight = (shift: number): NeutralInstr[] => [
   localGet(HASH),
   localGet(HASH),
   i32Const(shift),
@@ -35,9 +35,9 @@ const foldRight = (shift: number): Instr[] => [
   { op: "i32.xor" },
   localSet(HASH),
 ];
-const scale = (factor: number): Instr[] => [localGet(HASH), i32Const(factor), { op: "i32.mul" }, localSet(HASH)];
+const scale = (factor: number): NeutralInstr[] => [localGet(HASH), i32Const(factor), { op: "i32.mul" }, localSet(HASH)];
 /** Returns the i32 on the stack with every bit spread over the low ones, which pick the slot (MurmurHash3's finalizer). */
-const returnMixed: Instr[] = [
+const returnMixed: NeutralInstr[] = [
   localSet(HASH),
   ...foldRight(16),
   ...scale(0x85ebca6b | 0),
@@ -51,12 +51,12 @@ const returnMixed: Instr[] = [
  * `(key, whole) -> hash`, `whole` saying whether a string is read without gaps. `undefined`, `null` and the booleans,
  * four keys, share the hash 0, and so does every NaN.
  */
-export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]; body: Instr[] } {
-  const isA = (typeIdx: number): Instr[] => [localGet(VALUE), { op: "ref.test", typeIdx }];
-  const identity: Instr[] = [
+export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]; body: NeutralInstr[] } {
+  const isA = (typeIdx: number): NeutralInstr[] => [localGet(VALUE), { op: "object.is", type: typeIdx }];
+  const identity: NeutralInstr[] = [
     localGet(HOLDER),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: d.identityField },
-    { op: "ref.is_null" },
+    { op: "record.get", type: d.objectTypeIdx, field: d.identityField },
+    { op: "object.is_null" },
     ifEmpty([
       { op: "global.get", index: d.identities },
       i32Const(1),
@@ -64,13 +64,13 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
       { op: "global.set", index: d.identities },
       localGet(HOLDER),
       { op: "global.get", index: d.identities },
-      { op: "ref.i31" },
-      { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: d.identityField },
+      { op: "integer.box" },
+      { op: "record.set", type: d.objectTypeIdx, field: d.identityField },
     ]),
     localGet(HOLDER),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: d.identityField },
-    { op: "ref.cast", typeIdx: I31_HEAP_TYPE },
-    { op: "i31.get_s" },
+    { op: "record.get", type: d.objectTypeIdx, field: d.identityField },
+    { op: "object.as", type: SMALL_INTEGER },
+    { op: "integer.unbox" },
     RETURN,
   ];
   return {
@@ -84,13 +84,13 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
     body: [
       ...holderOfObject(d, [localGet(KEY)], VALUE),
       localTee(HOLDER),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "i32.eqz" },
       ifEmpty(identity),
       ...isA(d.anyStrTypeIdx),
       ifEmpty([
         localGet(VALUE),
-        { op: "ref.cast", typeIdx: d.anyStrTypeIdx },
+        { op: "object.as", type: d.anyStrTypeIdx },
         ...sampleString(d, WHOLE, SAMPLE),
         ...foldWide,
         ...returnMixed,
@@ -98,8 +98,8 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
       ...isA(d.symbolTypeIdx),
       ifEmpty([
         localGet(VALUE),
-        { op: "ref.cast", typeIdx: d.symbolTypeIdx },
-        { op: "struct.get", typeIdx: d.symbolTypeIdx, fieldIdx: 0 },
+        { op: "object.as", type: d.symbolTypeIdx },
+        { op: "record.get", type: d.symbolTypeIdx, field: 0 },
         ...returnMixed,
       ]),
       localGet(KEY),
@@ -119,8 +119,8 @@ export function buildKeyHashDefinition(d: KeyHashOperands): { locals: LocalDef[]
       ...isA(d.bigintTypeIdx),
       ifEmpty([
         localGet(VALUE),
-        { op: "ref.cast", typeIdx: d.bigintTypeIdx },
-        { op: "struct.get", typeIdx: d.bigintTypeIdx, fieldIdx: 0 },
+        { op: "object.as", type: d.bigintTypeIdx },
+        { op: "record.get", type: d.bigintTypeIdx, field: 0 },
         ...foldWide,
         ...returnMixed,
       ]),

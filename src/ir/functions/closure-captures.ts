@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { LITERAL_HOME, usesLiteralHome } from "../objects/literal-super.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
@@ -266,6 +267,17 @@ export interface CaptureAnalysisHost {
   readonly builder: IrFunctionBuilder;
 }
 
+/** The names `fn`'s code reads that no identifier in it writes. */
+function inheritedNames(fn: CapturingFunction, host: CaptureAnalysisHost): string[] {
+  const names = isDerivedConstructor(fn) ? [instanceInitializerName(fn.parent as ts.ClassLikeDeclaration)] : [];
+  if (ts.isArrowFunction(fn)) names.push(...arrowInheritedBindings(fn));
+  if (host.scope.has(LITERAL_HOME) && usesLiteralHome(fn)) {
+    names.push(LITERAL_HOME);
+    if (ts.isArrowFunction(fn)) names.push("this");
+  }
+  return names;
+}
+
 /**
  * Walk a closure / nested-function's parameter initializers and body, collecting identifiers that
  * reference outer-scope `local` bindings. Classifies each capture as
@@ -281,11 +293,6 @@ export function analyseClosureCaptures(
   host: CaptureAnalysisHost,
   orderedCaptureNames?: readonly string[],
 ): NestedCapture[] {
-  const inherited = ts.isArrowFunction(fn)
-    ? arrowInheritedBindings(fn)
-    : isDerivedConstructor(fn)
-      ? [instanceInitializerName(fn.parent as ts.ClassLikeDeclaration)]
-      : [];
   const ownParams = new Set<string>();
   if (ts.isFunctionExpression(fn) && fn.name) ownParams.add(fn.name.text);
   for (const p of fn.parameters) {
@@ -294,7 +301,7 @@ export function analyseClosureCaptures(
 
   const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
   if (fn.body) roots.push(fn.body);
-  return codeCaptures({ owner: fn, roots, ownParams, inherited }, host, orderedCaptureNames);
+  return codeCaptures({ owner: fn, roots, ownParams, inherited: inheritedNames(fn, host) }, host, orderedCaptureNames);
 }
 
 /** (#8336) The outer bindings the closure of a nested class's initializer captures (`emitInitializerClosure`). */

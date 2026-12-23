@@ -103,31 +103,18 @@ var out = String(cyclic && json({ a: [1] }) === '{"a":[1]}');
   );
 }, 360000);
 
-it("aborts at run time for a replacer or space, and for a one-argument call without a JSON text", async () => {
-  await abortsAtRunTime(
-    `var stringify = JSON.stringify; stringify({ a: 1 }, function (k, v) { return v; }, 2);`,
-    runnerOptions(),
-    "JSON.stringify with a replacer or space",
-  );
-  await abortsAtRunTime(
-    `JSON.stringify(undefined);`,
-    runnerOptions(),
-    "JSON.stringify of a value without a JSON representation",
-  );
-}, 360000);
-
 it("aborts at run time by name for a Date, whose built-in toJSON the realm has no body for, at the root and nested", async () => {
   // A program with function values: the dispatcher would otherwise call the realm's bodiless `Date.prototype.toJSON`.
   const closures = "var f = function () { return 1; }; f();\n";
   await abortsAtRunTime(
     `${JSON_OF}${closures}json(new Date(0));`,
     runnerOptions(),
-    "JSON.stringify of a Date needs Date.prototype.toISOString",
+    "JSON.stringify of a Date needs Date.prototype.toJSON",
   );
   await abortsAtRunTime(
     `${JSON_OF}${closures}json({ when: [new Date(0)] });`,
     runnerOptions(),
-    "JSON.stringify of a Date needs Date.prototype.toISOString",
+    "JSON.stringify of a Date needs Date.prototype.toJSON",
   );
 }, 360000);
 

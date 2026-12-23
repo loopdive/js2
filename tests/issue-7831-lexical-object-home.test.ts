@@ -2,7 +2,7 @@
 //
 // #7831 — on the Prepared path an owned top-level `let`/`const` whose value the resolver does not type (an object, a
 // RegExp, a function, `null`, a union of them) gets the IR-owned dynamic home instead of refusing the whole program
-// with "module binding <x> has no exact typed storage: unsupported". A binding with a number, boolean or string part
+// with "module binding <x> has no exact typed storage: unsupported". (#8769) So does a string. A number or Boolean
 // keeps the resolver's typed storage, or its refusal.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";

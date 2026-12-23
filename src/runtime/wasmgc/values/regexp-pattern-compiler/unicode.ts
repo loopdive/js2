@@ -117,7 +117,7 @@ function propertyNameTable(): number[] {
 
 const fixedArray = (E: RxEnv, values: readonly number[]): X => [
   ...values.map((value): X[number] => ({ op: "i32.const", value: value | 0 })),
-  { op: "array.new_fixed", typeIdx: E.arr, length: values.length },
+  { op: "sequence.new_fixed", type: E.arr, length: values.length },
 ];
 
 export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
@@ -183,7 +183,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     };
     return [
       ...set(TAB, fixedArray(E, propertyNameTable())),
-      ...set(N, [...get(TAB), { op: "array.len" }]),
+      ...set(N, [...get(TAB), { op: "sequence.length" }]),
       ...set(EQ_AT, c(-1)),
       ...whileLoop("findEq", lt(get(I), get(LEN)), [
         ...if_(eq(src(E, add(get(START), get(I))), c(0x3d)), [...set(EQ_AT, get(I)), ...brk("findEq")]),
@@ -234,7 +234,7 @@ export function defineUnicodeProperties(E: RxEnv, checkedBounds = false): void {
     return [
       ...if_(ge(get(MASK), c(ASCII_BIT)), [...call(fn.range, ST, c(0), c(0x7f)), ...ret()]),
       ...set(TAB, fixedArray(E, spans)),
-      ...set(N, [...get(TAB), { op: "array.len" }]),
+      ...set(N, [...get(TAB), { op: "sequence.length" }]),
       ...set(S, sg(E, F_RLEN)),
       ...whileLoop("spans", lt(get(I), get(N)), [
         ...set(E_, ag(E, get(TAB), get(I))),

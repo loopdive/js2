@@ -6,7 +6,7 @@ import {
   SHARED_RECORD_INITIALIZER,
 } from "../../../shared/contracts/ordinary-record-layout.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -30,18 +30,18 @@ import {
 } from "./compact-record-storage.js";
 import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-bodies.js";
 
-type RewriteChildren = (op: Instr, rewrite: (a: Instr[]) => Instr[]) => Instr;
-type Block = Extract<Instr, { op: "block" }>;
+type RewriteChildren = (op: NeutralInstr, rewrite: (a: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
+type Block = Extract<NeutralInstr, { op: "block" }>;
 
 /** Only reads of the actual property table need an escape. Count, prototype, flags and
  * nextSeq remain up to date, including during reentrant calls from user code. */
-function mapReaders(mod: PhysicalModuleStorage, d: RecordLayout): Set<number> | undefined {
+function mapReaders(mod: PhysicalModuleStorage<NeutralInstr>, d: RecordLayout): Set<number> | undefined {
   const readers = new Set<number>();
   for (const [i, fn] of mod.functions.entries()) {
     let unknown = false;
     walkInstructionDag(fn.body, (op) => {
-      if (op.op === "struct.get" && op.typeIdx === d.object && op.fieldIdx === O.props) readers.add(i);
-      if (op.op === "struct.set" && op.typeIdx === d.object && op.fieldIdx === O.props && i !== d.grow) unknown = true;
+      if (op.op === "record.get" && op.type === d.object && op.field === O.props) readers.add(i);
+      if (op.op === "record.set" && op.type === d.object && op.field === O.props && i !== d.grow) unknown = true;
     });
     if (unknown) return;
   }
@@ -49,22 +49,22 @@ function mapReaders(mod: PhysicalModuleStorage, d: RecordLayout): Set<number> | 
 }
 
 function exposeMap(
-  fn: WasmFunction,
+  fn: WasmFunction<NeutralInstr>,
   arity: number,
   d: RecordLayout,
   expand: number,
   children: RewriteChildren,
-): WasmFunction {
-  const memo = new WeakMap<Instr[], Instr[]>();
+): WasmFunction<NeutralInstr> {
+  const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
   const base = arity + fn.locals.length;
   const read = mapRead(d, expand, base, base + 1);
-  function rewrite(a: Instr[]): Instr[] {
+  function rewrite(a: NeutralInstr[]): NeutralInstr[] {
     const cached = memo.get(a);
     if (cached) return cached;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     memo.set(a, out);
     for (const op of a) {
-      if (op.op === "struct.get" && op.typeIdx === d.object && op.fieldIdx === O.props) out.push(...read);
+      if (op.op === "record.get" && op.type === d.object && op.field === O.props) out.push(...read);
       else out.push(children(op, rewrite));
     }
     return out;
@@ -82,14 +82,19 @@ function exposeMap(
 
 // The source operation receives the evaluated constructor prototype. Only specialize
 // this exact ordinary allocation. Default, null, exotic and internal factories are separate.
-function allocation(fn: WasmFunction, mod: PhysicalModuleStorage, d: RecordLayout): WasmFunction | undefined {
+function allocation(
+  fn: WasmFunction<NeutralInstr>,
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  d: RecordLayout,
+): WasmFunction<NeutralInstr> | undefined {
   const [base, cast, create] = fn.body;
   if (
     fn.body.length !== 3 ||
     base?.op !== "local.get" ||
     base.index !== 0 ||
-    cast?.op !== "ref.cast" ||
-    cast.typeIdx !== d.object ||
+    cast?.op !== "object.as" ||
+    cast.nullable ||
+    cast.type !== d.object ||
     create?.op !== "call" ||
     physicalFunctionIndex(mod, create.funcIdx) !== d.createWithPrototype
   )
@@ -111,7 +116,7 @@ function allocation(fn: WasmFunction, mod: PhysicalModuleStorage, d: RecordLayou
 // The training probe copies a pure prefix of the original getter. Skip only a missing
 // table. Once materialized, the same object can hit at this very site again.
 function profileProbe(fast: Block, object: number): Block | undefined {
-  const i = fast.body.findIndex((op) => op.op === "struct.get" && op.typeIdx === object && op.fieldIdx === O.props);
+  const i = fast.body.findIndex((op) => op.op === "record.get" && op.type === object && op.field === O.props);
   const save = fast.body[i + 1];
   if (i < 0 || save?.op !== "local.set") return;
   return {
@@ -119,7 +124,7 @@ function profileProbe(fast: Block, object: number): Block | undefined {
     body: [
       ...fast.body.slice(0, i + 2),
       get(save.index),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "br_if", depth: 0 },
       ...fast.body.slice(i + 2),
     ],
@@ -127,7 +132,7 @@ function profileProbe(fast: Block, object: number): Block | undefined {
 }
 
 /** Only the closed GC projection reaches this pass. Sites predict cost. All accesses still check the actual object. */
-export function compactRecords<M extends PhysicalModuleStorage>(
+export function compactRecords<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   getter: number,

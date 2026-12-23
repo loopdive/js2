@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8114, #8126) The realm's iterator objects: an array iterator (§23.1.5), a Map iterator (§24.1.5), a Set
- * iterator (§24.2.5) and (#8129) a String iterator (§22.1.5), each a `$RealmIterator` (`realm-iterator-bodies.ts`)
- * branded by its family.
+ * iterator (§24.2.5), (#8129) a String iterator (§22.1.5) and (#8411) a RegExp String iterator (§22.2.9), each a
+ * `$RealmIterator` (`realm-iterator-bodies.ts`) branded by its family.
  */
 import type { CollectionIterationKind } from "../../shared/contracts/keyed-collections.js";
 import type { REALM_BRAND } from "./native-realm-catalog.js";
@@ -18,7 +18,7 @@ export type IterationKind = (typeof ITERATION_KINDS)[number];
 export const ITERATOR_OBJECT_METHODS = ["next"] as const;
 
 /** A family's prototype name, its @@toStringTag, its brand and the contract that creates one with that prototype. */
-interface IteratorObjectFamily {
+export interface IteratorObjectFamily {
   readonly prototype: string;
   readonly tag: string;
   readonly brand: keyof typeof REALM_BRAND;
@@ -50,9 +50,33 @@ export const ITERATOR_OBJECTS = {
     brand: "stringIterator",
     create: "js.object.create-string-iterator",
   },
+  RegExpString: {
+    prototype: "RegExpStringIteratorPrototype",
+    tag: "RegExp String Iterator",
+    brand: "regexpStringIterator",
+    create: "js.object.create-regexp-string-iterator",
+  },
 } as const satisfies Record<string, IteratorObjectFamily>;
 export type IteratorObjectKind = keyof typeof ITERATOR_OBJECTS;
 export const ITERATOR_OBJECT_KINDS = Object.keys(ITERATOR_OBJECTS) as readonly IteratorObjectKind[];
+
+/**
+ * (#8361) The iterators made over others, of the same carrier: an iterator helper object (§27.1.2.1
+ * %IteratorHelperPrototype%), whose object slot holds its state (`dynamic-iterator-helper-object.ts`).
+ */
+export const LAZY_ITERATOR_OBJECTS = {
+  helper: {
+    prototype: "IteratorHelperPrototype",
+    tag: "Iterator Helper",
+    brand: "iteratorHelper",
+    create: "js.object.create-iterator-helper",
+  },
+} as const satisfies Record<string, IteratorObjectFamily>;
+export type LazyIteratorKind = keyof typeof LAZY_ITERATOR_OBJECTS;
+export const LAZY_ITERATOR_KINDS = Object.keys(LAZY_ITERATOR_OBJECTS) as readonly LazyIteratorKind[];
+export const LAZY_ITERATOR_METHODS = ["next", "return"] as const;
+export type LazyIteratorMethod = (typeof LAZY_ITERATOR_METHODS)[number];
+export const lazyIteratorPrototypeId = (kind: LazyIteratorKind): string => `%${LAZY_ITERATOR_OBJECTS[kind].prototype}%`;
 
 /** The iterator objects of the keyed collections that are not weak, by the collection's name. */
 export const COLLECTION_ITERATOR_KINDS = ["Map", "Set"] as const satisfies readonly IteratorObjectKind[];

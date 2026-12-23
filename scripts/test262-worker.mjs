@@ -2166,7 +2166,7 @@ process.on("message", async (msg) => {
       temporal,
       linkedHarness,
       msg.scriptGoal === true,
-      preparedRequest,
+      preparedRequest && { ...preparedRequest, moduleGoal: msg.inferModuleStrictArguments === true },
     );
     preparedResult = result;
     preparedCompilationSucceeded = !compileResultHasErrors(result);

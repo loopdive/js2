@@ -217,17 +217,14 @@ var out = String(at("abc", -1)) + at("abc", 1.5) + at("abc", 1) + at("abc", 7) +
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
-describe("#7693 — out of scope stays the run-time abort", () => {
+describe("#7693 — an index write past a string's length", () => {
   it(
-    "an index write past a string's length, with a setter on String.prototype",
+    "calls a setter on String.prototype",
     () =>
-      abortsAtRunTime(
-        `Object.defineProperty(String.prototype, "5", { set: function (v) {} });
+      agrees(`var log = [];
+Object.defineProperty(String.prototype, "5", { set: function (v) { "use strict"; log.push(this, v); } });
 function w(s) { s[5] = 1; return s.slice(1); }
-var r = w("abc");`,
-        runnerOptions(),
-        "member write '5' of a string whose prototype chain holds the key",
-      ),
+var out = w("abc") + log.join();`),
     SLOW,
   );
 });

@@ -210,7 +210,8 @@ function callsFrom(mod: WasmModule, name: string) {
   if (!fn) throw new Error("Missing source wrapper " + name);
   const calls = new Set<number>();
   walkInstructionDag(fn.body, (op) => {
-    if (op.op === "call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
+    // (#8731) A call in return position is a tail call.
+    if (op.op === "call" || op.op === "return_call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
   });
   return calls;
 }
@@ -277,12 +278,15 @@ function checkAllocationSites(mod: WasmModule) {
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    ["make", false],
+    // `make` constructs a value: the shared function allocates for it (#8585).
+    ["__construct:1", false],
   ] as const) {
     const calls = callsFrom(mod, name);
     expect(calls.has(compact), name).toBe(selected);
     expect(calls.has(ordinary), name).toBe(!selected);
   }
+  const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
+  expect(callsFrom(mod, "make").has(shared), "make").toBe(true);
 }
 
 function counter(mod: WasmModule, name: string) {

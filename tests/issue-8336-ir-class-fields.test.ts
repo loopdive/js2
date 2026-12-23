@@ -34,6 +34,21 @@ var out = [c.x, String(c.y), c.z, c[3], c.f(), c.g.name, c.f.name, c.m(), Object
   d.writable && d.enumerable && d.configurable, "x" in C.prototype, new C().f === c.f].join();`,
   ],
   [
+    // (#8369) Number vectors: an array a field's initializer or a static block reads is captured, not local.
+    "an array and a counter of the function around the class, which its initializers and static block change",
+    `function make() {
+  var a = [], own = [], n = 0;
+  a.push(1);
+  class C { x = a.push(n += 2); y = a[0] + a.length; static { var s = []; s.push(4); a.push(s[0]); this.z = s[0] + s.length; } }
+  for (var i = 0; i < 3; i++) { own.push(i * 2); new C(); }
+  var c = new C();
+  return [c.x, c.y, C.z, n, a.join("."), own[2] + own.length];
+}
+class T { static { var t = []; for (var i = 0; i < 3; i++) t.push(i); T.sum = t[0] + t[1] + t[2]; T.missing = t[3]; } }
+function bare(p) { var s = 0; s += 2; p += 4; class Q { v = s; x = p; static y = s; } return [new Q().v, new Q().x, Q.y]; }
+var out = [make(), T.sum, T.missing, make(), bare(5)].join("|");`,
+  ],
+  [
     "a base constructor defines its fields before it binds a parameter; a derived one where super() returns",
     `var log = [];
 class B { constructor(a = log.push("param")) { log.push("body"); this.b = 1; } p = log.push("field"); }
