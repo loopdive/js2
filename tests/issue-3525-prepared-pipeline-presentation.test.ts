@@ -607,7 +607,9 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
         }
       },
     );
-    it(`executes non-idempotent deferred ${backend} startup zero, once, and deliberately twice`, () => {
+    // (#8016) A standalone module is closed until start-up ran, and runs it once; the linear backend runs as host.
+    const guarded = backend === "wasmgc";
+    it(`executes non-idempotent deferred ${backend} startup zero, once, and ${guarded ? "never" : "deliberately"} twice`, () => {
       const result = artifacts(input(VISITS, backend, { deferTopLevelInit: true }));
       expect(result.startup.kind).toBe("deferred-export");
       if (result.startup.kind !== "deferred-export") throw new Error("missing deferred startup disposition");
@@ -618,16 +620,14 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
         desc: { kind: "func", index: result.startup.adapterIndex },
       });
       expect(result.artifacts.hasTopLevelStatements).toBe(true);
-      const once = instantiate(result);
-      expect(callable(once.exports, "read")()).toBe(0);
-      callable(once.exports, result.startup.exportName)();
-      expect(callable(once.exports, "read")()).toBe(1);
-      const twice = instantiate(result);
-      expect(callable(twice.exports, "read")()).toBe(0);
-      callable(twice.exports, result.startup.exportName)();
-      expect(callable(twice.exports, "read")()).toBe(1);
-      callable(twice.exports, result.startup.exportName)();
-      expect(callable(twice.exports, "read")()).toBe(2);
+      const { exports } = instantiate(result);
+      const read = callable(exports, "read");
+      if (guarded) expect(read).toThrow("unreachable");
+      else expect(read()).toBe(0);
+      callable(exports, result.startup.exportName)();
+      expect(read()).toBe(1);
+      callable(exports, result.startup.exportName)();
+      expect(read()).toBe(guarded ? 1 : 2);
     });
     it(`executes automatic ${backend} startup once through native and actual generated-helper wiring`, async () => {
       const result = artifacts(input(VISITS, backend));

@@ -3,8 +3,8 @@ id: 8016
 title: "Prepared module boundary, slice 1: start-up runs once, a failed start-up closes the module"
 status: done
 created: 2026-12-15
-updated: 2026-12-21
-completed: 2026-12-21
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: s
 feasibility: medium
@@ -17,7 +17,7 @@ parent: 7998
 related: [7998, 7985, 7682]
 assignee: "ttraenkler/claude-perf"
 import-cycles-allow:
-  - ir->backend: 28 # 2026-12-15 (#8016): +1 edge over base 27, src/ir/program-consumer.ts -> src/backend/wasmgc/program/module-boundary.ts, the place #7998 section 2 gives the boundary (open question 4); the consumer already imports its other emission modules from that directory, and no strongly connected component grows
+  - ir->backend: 27 # 2026-12-23 (#8016): +1 edge over main's 26, src/ir/prepared-program/program-consumer.ts -> src/backend/wasmgc/program/module-boundary.ts, the place #7998 section 2 gives the boundary (open question 4); the consumer already imports its other emission modules from that directory, and no strongly connected component grows
 ---
 
 # #8016 — Prepared module boundary, slice 1: start-up runs once, a failed start-up closes the module
@@ -53,8 +53,8 @@ its single plain start-up function under the old key, name and position, so its 
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | new `src/backend/wasmgc/program/module-boundary.ts` (clean, backend-wasmgc) | `reserveModuleBoundary`, `fillModuleBoundary`, `moduleBoundaryReceipt`, `exportedThrough`; the readers `startupAdapterCalls` and `boundaryEntryTarget` rebuild a body from the functions it calls with the same writers and accept it only when the instructions match (an entry also only with its unit's function type); `moduleGuardHolds` checks the guard itself                                                     | 282                                                                 |
 | `src/ir/program/startup.ts`                                                 | `moduleEnforcesStartup`                                                                                                                                                                                                                                                                                 | 104 → 112                                                           |
-| `src/ir/program-physical-plan.ts`                                           | `PhysicalStartup.guarded` (set in `planPhysicalStartup`), `PhysicalExport.canonicalBindingId` (set where `canonicalEntry` resolves it, and for async callbacks)                                                                                                                                         | 1,490 → 1,498                                                       |
-| `src/ir/program-consumer.ts`                                                | `reserveProgramBoundary` replaces the start-up reservation; `fillStartupAdapter` is deleted; `publishPhysicalExports` publishes the entry where one exists; step 6 and `recordEmissionObservation` take the boundary's functions; `emittedModuleBoundary`, and `emittedStartupAdapterIndex` as its view | 1,485 → 1,500; `materializePhysicalProgram` 288 → 282               |
+| `src/ir/prepared-program/program-physical-plan.ts`                                           | `PhysicalStartup.guarded` (set in `planPhysicalStartup`), `PhysicalExport.canonicalBindingId` (set where `canonicalEntry` resolves it, and for async callbacks)                                                                                                                                         | 1,490 → 1,498                                                       |
+| `src/ir/prepared-program/program-consumer.ts`                                                | `reserveProgramBoundary` replaces the start-up reservation; `fillStartupAdapter` is deleted; `publishPhysicalExports` publishes the entry where one exists; step 6 and `recordEmissionObservation` take the boundary's functions; `emittedModuleBoundary`, and `emittedStartupAdapterIndex` as its view | 1,485 → 1,500; `materializePhysicalProgram` 288 → 282               |
 | `src/compiler/ir-program-presentation.ts`                                   | `joinStartup` requires the guard exactly when a start-up row's policy enforces it and reads the start-up body with `startupAdapterCalls` (its own shape test is gone); `checkAbiExports` accepts an export of a unit only through that unit's entry of the same type in a guarded module                | 1,440 → 1,456; `joinStartup` 107 → 106, `checkAbiExports` 178 → 179 |
 | `scripts/ir-whole-program-replay.mjs`                                       | the census counts the boundary's functions as one class; the report adds `boundaryFunctions`                                                                                                                                                                                                            | +6                                                                  |
 | `src/index.ts`                                                              | the doc comment of `deferTopLevelInit` states the contract, rewritten in place                                                                                                                                                                                                                          | 1,625 → 1,619                                                       |
@@ -266,13 +266,38 @@ functions, 3 receipts); `read()` = 132 as expected. Exit 1 for two reasons outsi
 `__module_init()` call the run reports `threw: RuntimeError: unreachable`: the replay never runs start-up, and a
 guarded export called before it traps.
 
-### Open: merge with main
+### 9. Merge with main (2026-12-23)
 
-On 2026-12-21 the branch is 802 commits behind `origin/main`. `git merge-tree` reports content conflicts in
-`src/compiler/ir-program-presentation.ts`, `src/ir/prepared-program/program-consumer.ts` (moved from
-`src/ir/program-consumer.ts`), `src/ir/prepared-program/program-physical-plan.ts` (moved from
-`src/ir/program-physical-plan.ts`) and `scripts/ir-whole-program-replay.mjs`. Under the project rules a `src/**/*.ts`
-conflict is a `[CONFLICT]` task, so this branch has not merged main. That merge moves `reserveProgramBoundary` and the
-boundary part of `publishPhysicalExports` out of the consumer, which would otherwise cross 1,500 lines. After it, the
-size gates (with `LOC_GATE_BASE` at the upstream tip), the import-cycle count and its grant are measured again, and the
-review is run again on the merged head.
+Sections 1 to 8 were measured before the branch merged main; this section is the merged head against `150b81f6e0`.
+
+Conflicts were resolved on main's structure (`src/ir/prepared-program/`), with the mechanism above put back in it. What
+changed beyond that:
+
+- `importCount` is exported from `src/wasm/physical/validate-module.ts`. The copy in `module-boundary.ts` and
+  `functionImportCount` in the presentation are gone.
+- `joinStartup` asks `moduleGuardHolds` only while the Prepared self-checks are on (`preparedValidationEnabled`). It
+  walks every function, and it can only find a fault of the compiler itself. The walk visits a shared body once.
+- `program-consumer.ts` has 1,442 lines (main 1,427), under the 1,500 threshold, because main made it smaller in the meantime.
+  Nothing had to move out of it.
+- The import-cycle grant is 27 instead of 28: main is at 26 two-way `ir->backend` edges.
+
+Two tests outside this branch pinned the old contract and now state the new one:
+`tests/issue-3525-prepared-pipeline-presentation.test.ts` (a deferred WasmGC start-up ran twice, and `read()` answered
+before it; the Linear rows keep that) and `tests/issue-7354-x-dynamic-throw.test.ts` (an export read a dependency's
+uninitialized `const` before start-up; the read now happens during start-up, through an import cycle).
+
+| Check | Result |
+| --- | --- |
+| byte identity, `scripts/prepared-byte-identity.mts` | 805 rows (761 binaries), identical to main |
+| byte identity, 22 small programs in the lanes that do not defer or are not guarded | identical: Prepared standalone 20 binaries, WASI 6, Linear 11, WASI and Linear deferred 6 and 8 (the other rows refuse alike on both sides); public `compile` for standalone, WASI and Linear (standalone and Linear also deferred) identical |
+| the same programs, Prepared standalone with a deferred start-up | the 14 that compile with start-up code gain 54 to 106 bytes; the 6 without start-up code are identical |
+| Acorn, deferred, raw | 23/23 exact ASTs, 2/2 public API matches; 3,419,238 → 3,420,655 bytes (+1,417) |
+| Acorn, `-O4` | 3,207,705 → 3,208,088 bytes (+383) |
+| warm Acorn parse, user CPU, one module per process, medians of 60 parses, 4 runs each | raw 37.07 to 37.94 → 37.10 to 37.66 ms; `-O4` 34.99 to 35.96 → 35.10 to 35.44 ms: no change |
+| replay by hand (section 8) | same report: `boundaryFunctions [3, 4, 5]`, 3 owned functions, 3 receipts |
+
+With base, head and a second base instance in one process the head reads 1 to 8 % slower than both base instances. The
+two base instances have the same bytes, which V8 may compile and tune up as one module, so that arrangement favours
+the base; the runs with one module per process show no difference.
+
+test262 was not run on the merged head: the checkout has no test262 submodule. The merge queue runs the current edition.
