@@ -1,0 +1,343 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8513, #8531, ADR-0017) What a call from the host or a pass of a loop allocates is given back when it ends, unless
+// something that stays may refer to it. Blocks lie in the order of their allocation, so everything allocated since a
+// region began lies behind its start, and only these ways lead there from outside:
+// - an older object: each write of a reference compares the addresses, and the region remembers the oldest target;
+// - a global: they are looked at when the region ends, because some hold a value for a moment only, such as the arguments
+//   of a callback;
+// - a variable of the function that is read again, or the result of a call.
+// Variables of the functions that called this one were filled before the region began.
+//
+// Regions lie inside each other, and each is a small block of the heap that names the one around it. A branch, a return
+// or an exception may leave one without a word. That only delays giving back: whoever ends a region first ends the ones
+// that are still open inside it, and until then writes are compared with a start that is too high, which finds more of
+// them, not fewer.
+
+import type { Instr, ValType } from "../../wasm/model/instructions.js";
+import type { FuncTypeDef } from "../../wasm/model/module-records.js";
+import { BLOCK_HEADER } from "../../shared/contracts/quickjs-layout.js";
+import type { BumpAllocator } from "./bump-allocator.js";
+import type { DeclaredTypes } from "./declared-types.js";
+import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
+import type { ModuleSink } from "./module-sink.js";
+import { load, store } from "./record-layout.js";
+import { isAddress, unboxAddress } from "./value-code.js";
+
+/** A global that a function can write. */
+export interface Root {
+  readonly type: ValType;
+  readonly read: Instr;
+}
+/** A reference that is still read when a region ends. */
+export interface LiveVariable {
+  readonly type: ValType;
+  readonly local: number;
+}
+
+/** The locals of a loop whose passes give back what they allocate. */
+export interface PassLocals {
+  /** The region of the passes, or 0 as long as they have none. */
+  readonly region: number;
+  /** The top of the heap when the loop last looked at its memory. */
+  readonly mark: number;
+}
+
+/** The words of a region's block. */
+const WORDS = {
+  /** The region around it, or 0. */
+  parent: 0,
+  /** Everything allocated since it began, or since the last pass that had to stay, lies from here on. */
+  start: 4,
+  /** The oldest object that got a reference to something at or behind `start`; `NOTHING` when none did. */
+  oldest: 8,
+} as const;
+const BLOCK_SIZE = 12;
+const NOTHING = -1;
+/** A loop looks at its memory each time it has allocated this many bytes: after each pass, the test would cost more than it brings. */
+const BATCH = 1 << 14;
+/** So many regions are searched for the one a write matters to, then one that is too far inside counts. */
+const SEARCHED = 8;
+
+type Variable = "innermost" | "start" | "newestInGlobal";
+
+export class MemoryRegions {
+  readonly #sink: ModuleSink;
+  readonly #types: DeclaredTypes;
+  readonly #allocator: BumpAllocator;
+  readonly #roots: readonly Root[];
+  readonly #variables = new Map<Variable, number>();
+
+  constructor(sink: ModuleSink, types: DeclaredTypes, allocator: BumpAllocator, globals: readonly Root[]) {
+    this.#sink = sink;
+    this.#types = types;
+    this.#allocator = allocator;
+    this.#roots = globals.filter(({ type }) => this.isReference(type));
+  }
+
+  #variable(name: Variable): number {
+    let index = this.#variables.get(name);
+    if (index === undefined) {
+      index = this.#sink.addGlobal({ name: `__region_${name}`, type: I32, mutable: true, init: [i32(0)] });
+      this.#variables.set(name, index);
+    }
+    return index;
+  }
+  #read(variable: Variable): Instr {
+    return { op: "global.get", index: this.#variable(variable) };
+  }
+  #write(variable: Variable): Instr {
+    return { op: "global.set", index: this.#variable(variable) };
+  }
+
+  /** Whether a value of `type` can be the address of an object. */
+  isReference(type: ValType): boolean {
+    if (type.kind !== "ref" && type.kind !== "ref_null") return this.#types.isValue(type);
+    if (type.typeIdx < 0) return true;
+    return this.#types.primitive(type.typeIdx) === undefined && this.#types.definition(type.typeIdx).kind !== "func";
+  }
+  /** Whether an element of the sequence can be the address of an object. */
+  holdsReferences(sequence: number): boolean {
+    return this.isReference(this.#types.sequence(sequence).element);
+  }
+  /** `[] -> [i32]`: the address `read` pushes as a reference of `type`, or zero for a value that is none. */
+  #address(type: ValType, read: Instr): Instr[] {
+    if (!this.#types.isValue(type)) return [read];
+    const carrier = this.#types.carrier(type);
+    const body = (): Instr[] => [get(0), ...unboxAddress(), i32(0), get(0), ...isAddress(), op("select")];
+    return [read, call(this.#sink.helper("__address_of", [carrier], [I32], [], body))];
+  }
+
+  /** `[] -> []`: the value of `type` in the local `value` goes into the object whose address is in the local `target`. */
+  written(target: number, value: number, type: ValType): Instr[] {
+    if (!this.isReference(type)) return [];
+    const note = when([...this.#address(type, get(value)), get(target), this.#noteWrite()]);
+    return [get(target), this.#read("start"), op("i32.lt_u"), note];
+  }
+  /** `[] -> []`: a value of `type` went into the global that `read` reads. */
+  wroteGlobal({ type, read }: Root): Instr[] {
+    if (!this.isReference(type)) return [];
+    const newest = this.#read("newestInGlobal");
+    const body = (): Instr[] => [get(0), newest, op("i32.gt_u"), when([get(0), this.#write("newestInGlobal")])];
+    return [...this.#address(type, read), call(this.#sink.helper("__note_global", [I32], [], [], body))];
+  }
+
+  /** `[] -> [region]`: a region begins. */
+  #begin(): Instr {
+    const block = 0;
+    const body = (): Instr[] => [
+      i32(BLOCK_SIZE),
+      call(this.#allocator.allocate),
+      set(block),
+      ...put(block, "parent", [this.#read("innermost")]),
+      ...put(block, "oldest", [i32(NOTHING)]),
+      get(block),
+      this.#write("innermost"),
+      ...this.#startAtTop(block),
+      get(block),
+    ];
+    return call(this.#sink.helper("__region_begin", [], [I32], [I32], body));
+  }
+  #startAtTop(region: number): Instr[] {
+    const { top } = this.#allocator;
+    return [...put(region, "start", [top]), top, this.#write("start")];
+  }
+
+  /** `[] -> [i32]`: the newest address among the variables. */
+  #newest(variables: readonly LiveVariable[]): Instr[] {
+    const [left, right] = [0, 1];
+    const body = (): Instr[] => [get(left), get(right), get(left), get(right), op("i32.gt_u"), op("select")];
+    const newer = (): Instr => call(this.#sink.helper("__newer", [I32, I32], [I32], [], body));
+    return [i32(0), ...variables.flatMap(({ type, local }) => [...this.#address(type, get(local)), newer()])];
+  }
+  /**
+   * `[region, newest address that is still in use] -> []`: give back what was allocated since the region began, unless
+   * something refers to it, and begin again.
+   */
+  #restart(): Instr {
+    const [region, newest] = [0, 1];
+    const start = word(region, "start");
+    const body = (): Instr[] => [
+      ...this.#closeInner(region),
+      get(newest),
+      ...start,
+      op("i32.ge_u"),
+      ...word(region, "oldest"),
+      ...start,
+      op("i32.lt_u"),
+      op("i32.or"),
+      ...this.#isInGlobal(start),
+      op("i32.or"),
+      when(
+        [...this.#tellParent(region), ...put(region, "oldest", [i32(NOTHING)]), ...this.#startAtTop(region)],
+        [
+          ...this.#allocator.release(start),
+          // No global refers to what is gone, so the newest address in one is an older one.
+          this.#read("newestInGlobal"),
+          ...start,
+          op("i32.gt_u"),
+          when([...start, this.#write("newestInGlobal")]),
+        ],
+      ),
+    ];
+    return call(this.#sink.helper("__region_restart", [I32, I32], [], [], body));
+  }
+  /** `[] -> [i32]`: whether a global refers to something at or behind the address `start` pushes. */
+  #isInGlobal(start: Instr[]): Instr[] {
+    const isNew = ({ type, read }: Root): Instr[] => [...this.#address(type, read), get(0), op("i32.ge_u")];
+    const body = (): Instr[] => [
+      this.#read("newestInGlobal"),
+      get(0),
+      op("i32.ge_u"),
+      when(this.#roots.flatMap((root) => [...isNew(root), when([i32(1), op("return")])])),
+      i32(0),
+    ];
+    return [...start, call(this.#sink.helper("__is_in_global", [I32], [I32], [], body))];
+  }
+
+  /** `[] -> []`: a loop begins. It gets a region once it has allocated `BATCH` bytes. */
+  beforePasses({ region, mark }: PassLocals): Instr[] {
+    return [i32(0), set(region), this.#allocator.top, set(mark)];
+  }
+  /** `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. */
+  pass({ region, mark }: PassLocals, live: readonly LiveVariable[]): Instr[] {
+    const body = (): Instr[] => [get(0), when([get(0), get(1), this.#restart(), get(0)], [this.#begin()], I32)];
+    const { top } = this.#allocator;
+    const next = call(this.#sink.helper("__region_pass", [I32, I32], [I32], [], body));
+    const isDue = [top, get(mark), op("i32.sub"), i32(BATCH), op("i32.gt_u")];
+    return [...isDue, when([get(region), ...this.#newest(live), next, set(region), top, set(mark)])];
+  }
+  /** `[] -> []`: control leaves the loop. */
+  afterPasses({ region }: PassLocals): Instr[] {
+    return [get(region), when(this.#leave(region))];
+  }
+
+  /** `[] -> []`: the region ends, and what it still holds belongs to the one around it. */
+  #leave(region: number): Instr[] {
+    const parent = 1;
+    const body = (): Instr[] => [
+      ...this.#closeInner(0),
+      ...this.#tellParent(0),
+      ...word(0, "parent"),
+      tee(parent),
+      this.#write("innermost"),
+      get(parent),
+      when(word(parent, "start"), [i32(0)], I32),
+      this.#write("start"),
+      // Its own block goes, too, when nothing lies behind it.
+      this.#allocator.top,
+      get(0),
+      i32(BLOCK_SIZE + 4),
+      op("i32.add"),
+      op("i32.eq"),
+      when(this.#allocator.release([get(0), i32(BLOCK_HEADER.size), op("i32.sub")])),
+    ];
+    return [get(region), call(this.#sink.helper("__region_leave", [I32], [], [I32], body))];
+  }
+  /** `[] -> []`: end every region that is still open inside `region`. */
+  #closeInner(region: number): Instr[] {
+    const inner = 1;
+    const body = (): Instr[] => [
+      loop([
+        this.#read("innermost"),
+        tee(inner),
+        get(0),
+        op("i32.eq"),
+        { op: "br_if", depth: 1 },
+        ...this.#tellParent(inner),
+        ...word(inner, "parent"),
+        this.#write("innermost"),
+      ]),
+      ...word(0, "start"),
+      this.#write("start"),
+    ];
+    return [
+      this.#read("innermost"),
+      get(region),
+      op("i32.ne"),
+      when([get(region), call(this.#sink.helper("__region_close_inner", [I32], [], [I32], body))]),
+    ];
+  }
+  /** A write into something older than the region around `region` matters to that one, too. */
+  #tellParent(region: number): Instr[] {
+    return [...word(region, "parent"), ...word(region, "oldest"), this.#noteTarget()];
+  }
+  /** `[region or 0, address] -> []`. */
+  #noteTarget(): Instr {
+    const [region, target] = [0, 1];
+    const body = (): Instr[] => [
+      get(region),
+      when([get(target), ...word(region, "oldest"), op("i32.lt_u"), when(put(region, "oldest", [get(target)]))]),
+    ];
+    return call(this.#sink.helper("__region_note_target", [I32, I32], [], [], body));
+  }
+  /** `[address, target] -> []`: matters to each region that began between the two; the innermost of them tells the others. */
+  #noteWrite(): Instr {
+    const [address, target, region, searched] = [0, 1, 2, 3];
+    const body = (): Instr[] => [
+      get(address),
+      get(target),
+      op("i32.le_u"),
+      when([op("return")]),
+      this.#read("innermost"),
+      set(region),
+      loop([
+        get(region),
+        op("i32.eqz"),
+        when([op("return")]),
+        get(address),
+        ...word(region, "start"),
+        op("i32.ge_u"),
+        get(searched),
+        i32(SEARCHED),
+        op("i32.eq"),
+        op("i32.or"),
+        { op: "br_if", depth: 1 },
+        ...word(region, "parent"),
+        set(region),
+        get(searched),
+        i32(1),
+        op("i32.add"),
+        set(searched),
+      ]),
+      get(region),
+      get(target),
+      this.#noteTarget(),
+    ];
+    return call(this.#sink.helper("__region_note_write", [I32, I32], [], [I32, I32], body));
+  }
+
+  /** The function a host calls instead of `callee`. The program itself calls `callee`, so no such call is inside another. */
+  entry(callee: { readonly index: number; readonly signature: FuncTypeDef }): number {
+    const { params, results } = callee.signature;
+    const held = results.map((type, index) => ({ type, local: params.length + index }));
+    const region = params.length + results.length;
+    const locals = [...results.map((type) => this.#types.carrier(type)), I32];
+    return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
+      // An exception may have ended the last call.
+      i32(0),
+      this.#write("innermost"),
+      this.#begin(),
+      set(region),
+      ...params.map((_, index) => get(index)),
+      call(callee.index),
+      ...held.map(({ local }) => set(local)).reverse(),
+      get(region),
+      ...this.#newest(held.filter(({ type }) => this.isReference(type))),
+      this.#restart(),
+      ...this.#leave(region),
+      ...held.map(({ local }) => get(local)),
+    ]);
+  }
+}
+
+/** `[] -> [i32]`: a word of the region the local names. */
+const word = (region: number, name: keyof typeof WORDS): Instr[] => [
+  get(region),
+  ...load({ storage: "i32", offset: WORDS[name] }),
+];
+const put = (region: number, name: keyof typeof WORDS, value: Instr[]): Instr[] => [
+  get(region),
+  ...value,
+  ...store({ storage: "i32", offset: WORDS[name] }),
+];

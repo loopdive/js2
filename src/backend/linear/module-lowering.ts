@@ -12,12 +12,14 @@ import type { PhysicalModuleStorage } from "../../wasm/physical/module-reservati
 import type { WithBodies } from "../../wasm/physical/neutral-program.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../wasm/physical/validate-module.js";
-import { CallMemory } from "./call-memory.js";
+import { AllocatingCode } from "./allocating-code.js";
+import { BumpAllocator } from "./bump-allocator.js";
 import { DeclaredTypes } from "./declared-types.js";
 import { i32, i64 } from "./emit.js";
 import { type FunctionModule, isObjectOperation, type LoweredGlobal, lowerFunction } from "./function-lowering.js";
 import { FunctionTable } from "./function-table.js";
 import { Heap } from "./heap.js";
+import { MemoryRegions } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
 import { Layouts } from "./record-layout.js";
 import { SequenceScans } from "./sequence-scans.js";
@@ -50,7 +52,8 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   readonly layouts: Layouts;
   readonly functions: FunctionTable;
   readonly tests: TypeTests;
-  readonly calls: CallMemory;
+  readonly regions: MemoryRegions;
+  readonly allocating: AllocatingCode;
   readonly heap: Heap;
   readonly scans: SequenceScans;
   readonly #output: Pick<PhysicalModuleStorage, "types" | "functions" | "globals"> = {
@@ -59,6 +62,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     globals: [],
   };
   readonly #image: StaticImage;
+  readonly #allocator: BumpAllocator;
   readonly #signatures = new Map<string, number>();
   readonly #globals: readonly LoweredGlobal[];
   readonly #added: WasmFunction[] = [];
@@ -72,8 +76,11 @@ class ModuleLowering implements FunctionModule, ModuleSink {
     this.tests = new TypeTests(this.types, this.functions);
     this.#image = new StaticImage(this.types, this.layouts, this.functions);
     this.#globals = this.#lowerGlobals();
-    this.calls = new CallMemory(this, this.types);
-    this.heap = new Heap(this, this.types, this.layouts, this.calls, this.#image.end);
+    this.#allocator = new BumpAllocator(this, this.#image.end);
+    const roots = this.#globals.filter(({ mutable }) => mutable);
+    this.regions = new MemoryRegions(this, this.types, this.#allocator, roots);
+    this.allocating = new AllocatingCode(program);
+    this.heap = new Heap(this, this.types, this.layouts, this.regions, this.#allocator);
     this.scans = new SequenceScans(this, this.layouts);
   }
 
@@ -93,8 +100,7 @@ class ModuleLowering implements FunctionModule, ModuleSink {
       });
       return { ...this.#function(fn.name, signature, locals, body), exported: fn.exported };
     });
-    const roots = this.#globals.filter(({ mutable }) => mutable);
-    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc, roots) }));
+    const exports = this.#program.exports.map((entry) => ({ ...entry, desc: this.#exported(entry.desc) }));
     const pages = Math.ceil(this.#image.end / PAGE_SIZE);
     return {
       ...this.#output,
@@ -109,11 +115,10 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
 
   /** What the host gets: a function that allocates gives its memory back. */
-  #exported(desc: WasmExport["desc"], roots: readonly LoweredGlobal[]): WasmExport["desc"] {
+  #exported(desc: WasmExport["desc"]): WasmExport["desc"] {
     if (desc.kind === "global") return { ...desc, index: this.global(desc.index).index };
-    const { allocator } = this.heap;
-    if (desc.kind !== "func" || !allocator) return desc;
-    return { ...desc, index: this.calls.entry(this.callee(desc.index), roots, allocator) };
+    if (desc.kind !== "func" || !this.#allocator.used) return desc;
+    return { ...desc, index: this.regions.entry(this.callee(desc.index)) };
   }
 
   #function(name: string, signature: FuncTypeDef, locals: ValType[], body: WasmFunction["body"]): WasmFunction {
