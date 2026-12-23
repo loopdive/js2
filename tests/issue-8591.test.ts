@@ -2,8 +2,9 @@
 //
 // #8591 — `using` declarations on the Prepared path. The expected answers are written out from the specification, since
 // node 22 does not parse the declaration; node 25 gives the same ones.
-import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { agreesWithNode, preparedOptions, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { preparedScriptRefusal, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -101,5 +102,61 @@ for (var v of g()) log.push(v);
 var out = log.join();`,
       "1,x,n,yzz,xz",
     ),
+  SLOW,
+);
+
+// A disposal calls through the dispatcher, which a program without a function value must bring too.
+const VALUELESS = {
+  "a function": `function f(v) { using x = v; return 1; }
+var t = "none"; try { f({}); } catch (e) { t = e.name; }
+if (f(null) !== 1 || t !== "TypeError") throw 1;`,
+  "a for-of head": `function f(v) { for (using x of v) {} return 1; } if (f([null]) !== 1) throw 1;`,
+  "the script's own code": `var n = 0; { using x = null; n++; } if (n !== 1) throw 1;`,
+};
+for (const [place, source] of Object.entries(VALUELESS))
+  it(
+    `declares a resource in ${place} of a program without a function value`,
+    async () => expect(await runPrepared(source, runnerOptions())).toBe("returned"),
+    SLOW,
+  );
+it(
+  "declares a resource in a function of a module without a function value",
+  async () =>
+    expect(
+      await runPrepared(`export {};\n${VALUELESS["a function"]}`, { ...preparedOptions(), fileName: "test.mjs" }),
+    ).toBe("returned"),
+  SLOW,
+);
+
+it(
+  "has the early errors of a lexical declaration",
+  async () => {
+    const refused = {
+      "{ using let = null; }": "'let' is disallowed as a lexically bound name",
+      "for (using let of []) {}": "'let' is disallowed as a lexically bound name",
+      "try {} catch (e) { using e = null; }": "Cannot redeclare catch variable 'e'",
+      "function f(a) { using a = null; }": "Duplicate identifier 'a'",
+      "var f = (a) => { using a = null; };": "Duplicate identifier 'a'",
+      "for (using x = null;;) { var x = 1; break; }": "Cannot redeclare block-scoped variable 'x'",
+      "for (using x of []) { var x = 1; }": "Cannot redeclare block-scoped variable 'x'",
+    };
+    for (const [source, message] of Object.entries(refused))
+      expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(message);
+  },
+  SLOW,
+);
+
+it(
+  "may shadow a name of the scopes around it",
+  async () =>
+    expect(
+      await runPrepared(
+        `for (const x of [1]) { using x = null; }
+function f(a) { { using a = null; } return a; }
+try { throw 1; } catch (e) { { using e = null; } }
+if (f(1) !== 1) throw 1;`,
+        runnerOptions(),
+      ),
+    ).toBe("returned"),
   SLOW,
 );
