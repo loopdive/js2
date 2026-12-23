@@ -20508,6 +20508,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-builtin-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20549,11 +20554,6 @@
     },
     {
       "path": "src/ir/program/dynamic-function-operations.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
-      "path": "src/ir/program/dynamic-builtin-super.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20823,7 +20823,17 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-json-format.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-json-stringify.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-json-text.ts",
       "state": "clean",
       "layer": "ir-program"
     },
