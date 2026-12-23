@@ -1,7 +1,8 @@
 ---
 id: 8254
 title: "Support Proxy.revocable and revocation during trap lookup in Prepared IR"
-status: in-progress
+status: done
+completed: 2026-12-23
 created: 2026-12-21
 updated: 2026-12-23
 priority: high
@@ -55,6 +56,17 @@ construction of a proxy were rebuilt in #8602 since.
 - `Proxy.revocable` read as a value and called later answers too: one row of `FAMILY_PROTOTYPE_METHODS`.
 - Acceptance: programs compared with node for each internal method on a revoked proxy; no lost pass in the test262 files
   that name `Proxy.revocable`; one check of revocation in the source.
+
+## Result (2026-12-23, base a5d2dd89, standalone, `TEST262_COMPILER_PATH=ir`)
+
+The 59 test262 files that name revocation and all of `Array.prototype.concat` (125 files): 54 → 91 pass, none lost.
+`new Proxy({ a: 1 }, {})` grows from 100,988 to 102,628 bytes.
+
+A reviewer without the author's conclusion ran about 145 programs against node and found two silent wrong answers, both
+fixed: `concat` asked IsArray before it read `@@isConcatSpreadable`, whose read may revoke the proxy, and `new` missed a
+proxy revoked while its `prototype` is read. Left open, each an abort: `Reflect.ownKeys`, `Reflect.setPrototypeOf`,
+`splice` and `JSON.stringify` of a proxy. Older than this change: a proxy that a `JSON.parse` reviver puts into the holder
+is not walked, and a proxy is no newTarget of an ordinary constructor (#8645).
 
 ## Scope
 
