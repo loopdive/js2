@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -9,7 +9,7 @@ import type { createReceiverLayoutBodies, NativeReceiverSlots } from "./receiver
 import { literalPropertyKey } from "./literal-property-key.js";
 
 type Bodies = ReturnType<typeof createReceiverLayoutBodies>;
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 interface Root {
   reads: number;
   keys: Map<number, number>;
@@ -18,7 +18,7 @@ interface Root {
 
 // A saved operand can have earlier arguments pushed above it. Cross only loads within
 // the same straight-line sequence, never a call, assignment or control-flow edge.
-function moduleOwner(ops: Instr[], i: number): number | undefined {
+function moduleOwner(ops: NeutralInstr[], i: number): number | undefined {
   const base = ops[i];
   if (base?.op === "global.get") return base.index;
   if (base?.op !== "local.get") return;
@@ -32,7 +32,7 @@ function moduleOwner(ops: Instr[], i: number): number | undefined {
 /** One live descriptor per (private global, literal), shared across all callers. Run
  * after compact lowering so the binder can test for lazy storage without exposing it.
  * The receiver pass already checked descriptor identity and all structural writers. */
-export function specializeModuleFields<M extends PhysicalModuleStorage>(
+export function specializeModuleFields<M extends PhysicalModuleStorage<NeutralInstr>>(
   mod: M,
   slots: NativeReceiverSlots,
   fused: number,
@@ -42,12 +42,12 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
   if (mod.imports.length) return mod;
   const external = new Set(mod.exports.flatMap((e) => (e.desc.kind === "global" ? [e.desc.index] : [])));
   const roots = new Map<number, Root>();
-  const sites = new WeakMap<Instr[], Map<number, Root>>();
+  const sites = new WeakMap<NeutralInstr[], Map<number, Root>>();
   const affected = new Set<number>();
   const writes = new Map<number, Set<number>>();
   for (const [index, fn] of mod.functions.entries()) {
-    const seen = new WeakSet<Instr[]>();
-    function scan(ops: Instr[]) {
+    const seen = new WeakSet<NeutralInstr[]>();
+    function scan(ops: NeutralInstr[]) {
       if (seen.has(ops)) return;
       seen.add(ops);
       for (const [i, op] of ops.entries()) {
@@ -98,13 +98,13 @@ export function specializeModuleFields<M extends PhysicalModuleStorage>(
       sig = types[fn.typeIdx]?.definition;
     if (sig?.kind !== "func") return mod;
     const value = sig.params.length + fn.locals.length;
-    const memo = new WeakMap<Instr[], Instr[]>();
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
     let reads = false,
       writes = false;
-    function rewrite(ops: Instr[]): Instr[] {
+    function rewrite(ops: NeutralInstr[]): NeutralInstr[] {
       const existing = memo.get(ops);
       if (existing) return existing;
-      const out: Instr[] = [];
+      const out: NeutralInstr[] = [];
       memo.set(ops, out);
       const uses = sites.get(ops);
       for (let i = 0; i < ops.length; i++) {

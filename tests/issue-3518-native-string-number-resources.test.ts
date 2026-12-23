@@ -35,6 +35,7 @@ import {
   scannerExponentRepairCases,
   executeScannerResourceFixture,
 } from "./fixtures/issue-3518-native-string-number-donor.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 afterEach(async () => {
   await setImmediate();
@@ -60,7 +61,7 @@ describe("decimal power table and scanner resources", () => {
       element: { kind: "f64" },
       mutable: false,
     });
-    const init = scaling.buildDecimalPowerArrayInitializer(43);
+    const init = neutralToGc(scaling.buildDecimalPowerArrayInitializer(43));
     expect(init).toEqual([
       ...Array.from({ length: 309 }, (_, k) => ({ op: "f64.const", value: Number(`1e${k}`) })),
       { op: "array.new_fixed", typeIdx: 43, length: 309 },

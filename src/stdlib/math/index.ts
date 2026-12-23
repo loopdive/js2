@@ -20,6 +20,7 @@
  */
 import { EXACT_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { WasmFunction } from "../../wasm/model/module-records.js";
+import type { NeutralFunction } from "../../wasm/model/neutral-instructions.js";
 import type { TrigStorage } from "../../wasm/physical/trig-storage.js";
 import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
@@ -49,7 +50,7 @@ interface MathWasmFunction extends MathLibrarySignature {
 
 interface MathStorageFunction extends MathLibrarySignature {
   /** As `build`, over the trig storage the emitting module holds (`scratch.ts`). */
-  readonly buildOver: (storage: TrigStorage) => Pick<WasmFunction, "locals" | "body">;
+  readonly buildOver: (storage: TrigStorage) => NeutralFunction;
 }
 
 export type MathLibraryFunction = MathSourceFunction | MathWasmFunction | MathStorageFunction;
