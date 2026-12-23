@@ -236,56 +236,68 @@ export function projectCopyTreeUtf8(source, url, expectedUrl, sha) {
 export function projectFlattenAdapterStaging(source, url, expectedUrl, sha) {
   // Fixed reviewed semantic-delta inverse; the output is the original full-file receipt.
   const pin = {
-    inputHash: "45407b5fd4be2c0d1a6912b23db8b34510f6accdee0ced9a4bcee92d376a40d1",
+    inputHash: "77a6b0db154784a6d52df5f186ab72ad718a0e255144762817f147025549c671",
     outputHash: "00668dc5edcba527d6c8d2bc5638a909f55a5894115d4c30aa1f7b03a50cc9d2",
     deltas: [
       {
         start: 1096,
-        text: 'import type { WasmFunction } from "../wasm/model/module-records.js";\n',
+        text: 'import type { WasmFunction } from "../wasm/model/module-records.js";\nimport { neutralToGc } from "../wasm/physical/neutral-to-gc.js";\n',
         replacement: "",
       },
       {
-        start: 1239,
+        start: 1304,
         text: "  type StringFlattenResources,\n",
         replacement: "",
       },
       {
-        start: 2438,
+        start: 1687,
+        text: ", pushNeutralFunc",
+        replacement: "",
+      },
+      {
+        start: 2520,
         text: '  let copyTreeFunction: WasmFunction;\n  let copyTreeWorklistType: number;\n  let utf8Decoder: StringFlattenResources["utf8Decoder"] = { kind: "absent" };\n',
         replacement: "",
       },
       {
-        start: 4533,
+        start: 4615,
         text: '    // Reserve the actual function object in its historical slot. It is pending,\n    // not executable, until the optional decoder has been registered below.\n    copyTreeWorklistType = wlArrTypeIdx;\n    copyTreeFunction = {\n      name: "__str_copy_tree",\n      typeIdx,\n      locals: [],\n      body: [],\n      exported: false,\n    };\n    pushDefinedFunc(ctx, funcIdx, copyTreeFunction);',
         replacement:
           '    const definition = buildStringCopyTreeDefinition(ctx, wlArrTypeIdx);\n\n    pushDefinedFunc(ctx, funcIdx, {\n      name: "__str_copy_tree",\n      typeIdx,\n      locals: definition.locals,\n      body: definition.body,\n      exported: false,\n    });',
       },
       {
-        start: 6133,
-        text: '    utf8Decoder = { kind: "present", handle: funcIdx };\n',
+        start: 6037,
+        text: '    pushNeutralFunc(ctx, funcIdx, "__str_utf8_to_flat", typeIdx, definition);\n    utf8Decoder = { kind: "present", handle: funcIdx };\n',
+        replacement:
+          '    pushDefinedFunc(ctx, funcIdx, {\n      name: "__str_utf8_to_flat",\n      typeIdx,\n      locals: definition.locals,\n      body: definition.body,\n      exported: false,\n    });\n',
+      },
+      {
+        start: 6176,
+        text: "  // Fill the same pushed object once, using only the decoder minted above.\n  // A decoder construction failure propagates before any completion is claimed.\n  const copyTreeDefinition = buildStringCopyTreeDefinition(ctx, copyTreeWorklistType, utf8Decoder);\n  copyTreeFunction.locals = copyTreeDefinition.locals;\n  copyTreeFunction.body = neutralToGc(copyTreeDefinition.body);\n\n",
         replacement: "",
       },
       {
-        start: 6194,
-        text: "  // Fill the same pushed object once, using only the decoder minted above.\n  // A decoder construction failure propagates before any completion is claimed.\n  const copyTreeDefinition = buildStringCopyTreeDefinition(ctx, copyTreeWorklistType, utf8Decoder);\n  copyTreeFunction.locals = copyTreeDefinition.locals;\n  copyTreeFunction.body = copyTreeDefinition.body;\n\n",
-        replacement: "",
-      },
-      {
-        start: 7566,
+        start: 7561,
         text: '    const copyTreeIdx = ctx.nativeStrHelpers.get("__str_copy_tree")!;\n',
         replacement:
           '    const copyTreeIdx = ctx.nativeStrHelpers.get("__str_copy_tree")!;\n    // #1588 PR-B part 2: present iff --utf8-storage is on.\n    const utf8ToFlatIdx = ctx.nativeStrHelpers.get("__str_utf8_to_flat");\n',
       },
       {
-        start: 8041,
+        start: 8036,
         text: "      utf8Decoder,\n",
         replacement:
           '      utf8Decoder:\n        ctx.utf8Storage && ctx.utf8StrTypeIdx >= 0 && utf8ToFlatIdx !== undefined\n          ? { kind: "present", handle: utf8ToFlatIdx }\n          : { kind: "absent" },\n',
       },
+      {
+        start: 8064,
+        text: '    pushNeutralFunc(ctx, funcIdx, "__str_flatten", typeIdx, definition);\n',
+        replacement:
+          '    pushDefinedFunc(ctx, funcIdx, {\n      name: "__str_flatten",\n      typeIdx,\n      locals: definition.locals,\n      body: definition.body,\n      exported: false,\n    });\n',
+      },
     ],
     region: {
       name: "emitStrFlattenHelpers",
-      start: 2250,
+      start: 2332,
       header: "export function emitStrFlattenHelpers(shared: NativeStrShared): void {\n",
     },
   };

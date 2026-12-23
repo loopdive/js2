@@ -56,6 +56,14 @@ export const booleanOf = (
   result: IrValueId,
 ): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: BOOLEAN });
 
+/** (#8328) The Number of an f64 operation on two Numbers into `result`. */
+export const numberOf = (
+  op: "f64.add" | "f64.sub" | "f64.mul" | "f64.div",
+  lhs: IrValueId,
+  rhs: IrValueId,
+  result: IrValueId,
+): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: F64 });
+
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   kind: "coerce.to_externref",
