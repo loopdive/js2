@@ -24,9 +24,10 @@ import { FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import { BIGINT, choose, operandsHold, pair, type Pair } from "./dynamic-operand-kinds.js";
-import type { Arm, ChainBuilders, conversionBuilders, OperatorExpansion } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, conversionBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import type { OperatorExpansion } from "./shared-operator-site.js";
 
 /** V8's message for a numeric operator of a BigInt and a value of another type (§13.15.3 step 6). */
 const MIXED_TYPES = "Cannot mix BigInt and other types, use explicit conversions";
