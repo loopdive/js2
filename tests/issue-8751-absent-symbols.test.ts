@@ -96,6 +96,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%Math%": Math,
       "%RegExp.prototype%": RegExp.prototype,
       "%SetIteratorPrototype%": iteratorPrototype(new Set()),
+      "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),
       "%TypedArray.prototype%": Object.getPrototypeOf(Uint8Array.prototype),
     };

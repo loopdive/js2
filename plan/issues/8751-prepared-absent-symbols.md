@@ -1,7 +1,8 @@
 ---
 id: 8751
 title: "Prepared IR path: a Symbol key that a partly held built-in object does not own is a known miss (`Array.from(new ArrayBuffer(7))`)"
-status: in-progress
+status: done
+completed: 2026-12-23
 assignee: ttraenkler/session-j
 created: 2026-12-23
 updated: 2026-12-23
@@ -10,7 +11,6 @@ horizon: s
 feasibility: medium
 task_type: implementation
 area: ir
-depends_on: [8758]
 goal: ir-full-coverage
 sprint: current
 related: [8350, 8426, 8687, 8758, 8762]
@@ -63,6 +63,21 @@ What `typeof object[key]` does before and after this change, 2026-12-23:
 - The programs above agree with node, and so does a program that puts an `@@iterator` on `ArrayBuffer.prototype`.
 - `Date.prototype[Symbol.toPrimitive]` and the unlisted RegExp methods keep their abort.
 - A test compares the derived list with node's objects, so that a catalog row cannot leave a Symbol out unnoticed.
-- `Array/fromAsync/asyncitems-arraybuffer.js` and `Array/from/items-is-arraybuffer.js` pass; no pass is lost in the files
+- `Array/from/items-is-arraybuffer.js` passes, and `Array/fromAsync/asyncitems-arraybuffer.js` once async functions
+  compile; no pass is lost in the files
   that read a Symbol of these objects.
 - Programs that hold none of these objects in part keep their bytes; the others change by the mask.
+
+## Result
+
+Measured on 2026-12-23, standalone, IR path, main 60e79b10b5 against efa2fbf03b, one run each on a machine with other
+work. Later changes: the two exceptions are written as a map of lists, tests, and a merge of main.
+
+- 650 test262 files that name one of these objects or a Symbol of theirs: 371 → 375 pass, none lost.
+  `items-is-arraybuffer.js` passes by this change. The other three were at the time limit of 10 s before and moved with
+  the load.
+- Bytes: 799 of the 805 programs of `scripts/prepared-byte-identity.mts` are identical, six change.
+- `asyncitems-arraybuffer.js` does not compile on main yet: its async callback needs the async functions of the Prepared
+  path (PR 8459). This change removes what stopped it after that.
+- Two reviews with fresh context. The first found five faults, among them a length write that broke in a program without a
+  Symbol; the second found the wrong TypeError of #8758 and two small ones. All are fixed.
