@@ -6,10 +6,10 @@
  * (`src/ir/objects/shared-functions.ts`) puts the message together once an access has failed.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { typeErrorValue, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
+import { namedKey, typeErrorValue, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, carried } from "./dynamic-value-types.js";
+import { CARRIER } from "./dynamic-value-types.js";
 import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
 
 /** What failed: the read, write or delete of a property, a write to a read-only one, or one's creation. */
@@ -54,18 +54,9 @@ export function sharedPropertyError(symbol: string): SharedFunction | undefined 
   return sentence && { name: `__property_error:${sentence.access}:${sentence.kind}`, parameters: ["name"] };
 }
 
-type PropertyErrorBuilders = RealmErrorBuilders & Pick<ChainBuilders, "framed" | "intrinsic">;
-
-/**
- * The constant `name` as a carrier. A site names it anew instead of using the access's own key: a second use
- * would keep the key in a local, and the program passes know a read by its constant key (`receiver-layout.ts`).
- */
-export function constantName(
-  b: Pick<RealmErrorBuilders, "fresh" | "text">,
-  name: string,
-): { readonly instrs: IrInstr[]; readonly value: IrValueId } {
-  const [text, value] = [b.fresh(), b.fresh()];
-  return { instrs: [b.text(name, text), carried(text, value)], value };
+export interface PropertyErrorBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "framed" | "intrinsic"> {
+  /** Whether the program's shared functions make these TypeErrors; else each site does. */
+  readonly sharedPropertyErrors: boolean;
 }
 
 /** The TypeError of a sentence around `name`, a carrier, put together into `result`: the shared function's body. */
@@ -85,21 +76,19 @@ export function propertyErrorValue(
   ];
 }
 
-/** Throws the TypeError `error`, which the shared function makes where the program holds shared functions (`shared`). */
-export function throwPropertyError(
-  b: PropertyErrorBuilders,
-  instr: IrInstr,
-  error: PropertyError,
-  shared: boolean,
-): IrInstr[] {
+/**
+ * Throws the TypeError `error`. A constant name is loaded anew instead of taken from the access's own key: a second use
+ * would keep the key in a local, and the program passes know a read by its constant key (`receiver-layout.ts`).
+ */
+export function throwPropertyError(b: PropertyErrorBuilders, instr: IrInstr, error: PropertyError): IrInstr[] {
   const value = b.fresh();
-  const name = typeof error.name === "string" ? constantName(b, error.name) : { instrs: [], value: error.name };
+  const name = typeof error.name === "string" ? namedKey(b, error.name) : { instrs: [], key: error.name };
   const helper = `${PROPERTY_ERROR_HELPER}${error.access}:${error.kind}`;
   return [
     ...name.instrs,
-    ...(shared
-      ? [sharedConversionCall(instr, helper, [name.value], value, CARRIER)]
-      : propertyErrorValue(b, instr, error, name.value, value)),
+    ...(b.sharedPropertyErrors
+      ? [sharedConversionCall(instr, helper, [name.key], value, CARRIER)]
+      : propertyErrorValue(b, instr, error, name.key, value)),
     { kind: "throw", value, result: null, resultType: null },
   ];
 }

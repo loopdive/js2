@@ -35,7 +35,11 @@ export function buildSharedPropertyReadBase(
   const fn = shape.finish();
   const admitted = admittedKinds(program);
   const known = knownKinds(fn, irValueTypes(fn), new Map(), admitted);
-  const b = { ...chainBuilders(fn, allocations, known, admitted, () => undefined), carrier: CARRIER };
+  const b = {
+    ...chainBuilders(fn, allocations, known, admitted, () => undefined),
+    carrier: CARRIER,
+    sharedPropertyErrors: program.sharedToPrimitive === true,
+  };
   const prototypes = { root: holdsFamily(program, "object"), objects: program.objects };
   const result = b.fresh();
   const site = carried(receiver, result);
@@ -43,7 +47,7 @@ export function buildSharedPropertyReadBase(
     if (kind === "object" || kind === "function") return [carried(receiver, value)];
     if (kind === "undefined" || kind === "null")
       return [
-        ...throwPropertyError(b, site, { access: "read", kind, name: key }, program.sharedToPrimitive === true),
+        ...throwPropertyError(b, site, { access: "read", kind, name: key }),
         b.intrinsic(site, "js.value.undefined", [], value),
       ];
     return b.realmIntrinsic(primitiveBase(prototypes, kind)!, value);

@@ -180,8 +180,8 @@ export function fusePropertyReads<M extends PhysicalModuleStorage<NeutralInstr>>
           if (
             raw?.op === "local.get" &&
             raw.index === op.index &&
-            name?.op === key.op &&
-            name.index === key.index &&
+            // The name of the read's own key, also where the key itself is in a local (`o.x += 1`).
+            isGlobal(name) &&
             isCall(normalize, slots.normalize) &&
             store?.op === "local.set" &&
             read?.op === "local.get" &&

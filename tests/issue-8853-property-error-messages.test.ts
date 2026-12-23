@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { laneOptions } from "./helpers/backend-parity.js";
+import { wasmGcStringLiterals } from "./helpers/wat-string-literals.js";
 
 const SLOW = 120_000;
 
@@ -49,17 +50,6 @@ const FAILURES: readonly (readonly [access: string, message: string])[] = [
 const PARAMETERS = "absent, none, key, frozen, callable, text, number, truth";
 const ARGUMENTS = `void 0, null, "computed", Object.freeze({ fixed: 1 }), function () {}, "text", 7, true`;
 
-/** The strings a WasmGC module's text holds as literals. */
-const literals = (wat: string): string[] =>
-  [...wat.matchAll(/((?:i32\.const \d+ )+)array\.new_fixed \d+ (\d+)/g)].map(([, units, length]) =>
-    String.fromCharCode(
-      ...units!
-        .match(/\d+(?= )/g)!
-        .map(Number)
-        .slice(-length!),
-    ),
-  );
-
 describe("#8853 — the messages of a failed property access", () => {
   it.each(["wasmgc", "linear"] as const)(
     "say what they said (%s)",
@@ -87,7 +77,9 @@ describe("#8853 — the messages of a failed property access", () => {
          write({}); read({ alpha: 1 });`,
         "wasmgc",
       );
-      const messages = literals(wat!).filter((text) => /^Cannot (read|set|assign|create|delete)/.test(text));
+      const messages = wasmGcStringLiterals(wat!).filter((text) =>
+        /^Cannot (read|set|assign|create|delete)/.test(text),
+      );
       expect(messages).toContain("Cannot read properties of null (reading '");
       expect(messages).toHaveLength(new Set(messages).size);
       expect(messages.filter((text) => /alpha|beta|gamma/.test(text))).toEqual([]);

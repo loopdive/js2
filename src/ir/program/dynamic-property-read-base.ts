@@ -2,7 +2,7 @@
 
 import type { IrFunction, IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { constantName } from "./dynamic-property-errors.js";
+import { namedKey } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -23,7 +23,10 @@ export function propertyReadBaseDemand(shared: LegalizationProgram["propertyRead
   };
 }
 
-/** The base of the read of the constant key `name` off a receiver that is no ordinary object. */
+/**
+ * The base of the read of the constant key `name` off a receiver that is no ordinary object. The name is always the
+ * read's own key, which the fused reader relies on (`fused-property-read.ts`).
+ */
 export function callPropertyReadBase(
   b: Pick<ChainBuilders, "fresh" | "text">,
   receiver: IrValueId,
@@ -31,6 +34,6 @@ export function callPropertyReadBase(
   target: IrFuncRef,
   result: IrValueId,
 ): IrInstr[] {
-  const key = constantName(b, name);
-  return [...key.instrs, { kind: "call", target, args: [receiver, key.value], result, resultType: CARRIER }];
+  const { instrs, key } = namedKey(b, name);
+  return [...instrs, { kind: "call", target, args: [receiver, key], result, resultType: CARRIER }];
 }

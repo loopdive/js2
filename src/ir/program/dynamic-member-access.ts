@@ -29,7 +29,12 @@ import {
   primitivePrototypeName,
 } from "./builtin-prototype-keys.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { throwPropertyError, unnamedAccessError, type PropertyError } from "./dynamic-property-errors.js";
+import {
+  throwPropertyError,
+  unnamedAccessError,
+  type PropertyError,
+  type PropertyErrorBuilders,
+} from "./dynamic-property-errors.js";
 import { callPropertyReadBase } from "./dynamic-property-read-base.js";
 import {
   MEMBER_ACCESS_ARM,
@@ -55,7 +60,6 @@ import {
   realmCall,
   realmConstructorOf,
   typeErrorThen,
-  type RealmErrorBuilders,
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
@@ -80,12 +84,8 @@ import {
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
-  extends
-    RealmErrorBuilders,
-    Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall" | "framed"> {
+  extends PropertyErrorBuilders, Pick<ChainBuilders, "anyKind" | "splitKinds" | "answeringProxies" | "selectorCall"> {
   readonly propertyReadBase?: () => IrFuncRef;
-  /** (#8853) Whether the program's shared functions make a property's TypeErrors (`throwPropertyError`). */
-  readonly sharedPropertyErrors: boolean;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -219,9 +219,7 @@ type AccessError = string | PropertyError;
 
 /** The TypeError `error` of the access `instr`, then `answer`: the value of an arm that ends in the throw. */
 const accessErrorThen = (b: MemberAccessBuilders, instr: IrInstr, error: AccessError, answer: IrInstr): IrInstr[] =>
-  typeof error === "string"
-    ? typeErrorThen(b, error, answer)
-    : [...throwPropertyError(b, instr, error, b.sharedPropertyErrors), answer];
+  typeof error === "string" ? typeErrorThen(b, error, answer) : [...throwPropertyError(b, instr, error), answer];
 
 /** What sets a read, a write and a delete apart past the receiver chain they share. */
 interface Access {
@@ -836,10 +834,9 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       const verb = writing ? "set" : "read";
       if (wellKnown === "iterator") {
         const description = "Symbol(Symbol.iterator)";
-        const message = writing
-          ? `Cannot set properties of ${receiver} (setting '${description}')`
-          : `${receiver === "null" ? "object null" : receiver} is not iterable (cannot read property ${description})`;
-        return throwTypeError(message, r);
+        if (writing) return throwTypeError({ access: "set", kind: receiver, name: description }, r);
+        const base = receiver === "null" ? "object null" : receiver;
+        return throwTypeError(`${base} is not iterable (cannot read property ${description})`, r);
       }
       const byKey = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
         const arm = MEMBER_ACCESS_ARM[kind];

@@ -41,6 +41,7 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
   const functions = await run(`
     function readLeft(value) { return value.left; }
     function readRight(value) { return value.right; }
+    function addLeft(value) { value.left += 1; return value.left++; }
     function readLength(value) { return value.length; }
     function readIndex(value) { return value[0]; }
     var input = {left:4,right:8,0:'first'};
@@ -59,6 +60,8 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
       ':' + readRight(true) + ':' + readLeft(callable) + ':' + readLength('str') + ':' + readIndex(input);
     Object.defineProperty(Number.prototype, 'left', { value:'later' });
     out += ':' + readLeft(9);
+    out += ':' + addLeft(input) + ':' + input.left;
+    try { addLeft(null); } catch (e) { out += ':' + e.name + ':' + e.message; }
     try { readLeft(null); } catch (e) { out += ':' + e.name + ':' + e.message; }
     try { readRight(undefined); } catch (e) { out += ':' + e.name + ':' + e.message; }
   `);
@@ -72,7 +75,8 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
   const fusedCall = new RegExp(`call ${functions.indexOf(fused)}\\s*$`, "m");
   // (#8853) The helper gets the receiver and the key, and makes the message itself.
   expect(fused).toMatch(new RegExp(String.raw`local\.get 0\s+local\.get 1\s+${normalize.source}`, "m"));
-  for (const name of ["readLeft", "readRight"]) {
+  // (#8853) A compound's read too, whose key is in a local: the write uses it again.
+  for (const name of ["readLeft", "readRight", "addLeft"]) {
     const body = functionNamed(name);
     expect(body).toMatch(fusedCall);
     expect(body).not.toMatch(normalize);

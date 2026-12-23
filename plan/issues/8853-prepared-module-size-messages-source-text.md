@@ -113,8 +113,8 @@ Measured 2026-12-23 on main 120c43a825 and this branch, in one container (Node 2
 
 | Module | Base | Slice 1 | |
 | --- | ---: | ---: | ---: |
-| Acorn alone, WasmGC, as compiled | 2,777,904 | 1,941,780 | -30.1 % |
-| Acorn alone, WasmGC, `-Oz` | 2,441,152 | 1,601,046 | -34.4 % |
+| Acorn alone, WasmGC, as compiled | 2,777,904 | 1,941,438 | -30.1 % |
+| Acorn alone, WasmGC, `-Oz` | 2,441,152 | 1,600,703 | -34.4 % |
 | Corpus driver, WasmGC, as compiled | 3,345,553 | 2,498,955 | -25.3 % |
 | Corpus driver, linear memory, as compiled | 4,242,558 | 3,280,195 | -22.7 % |
 | A strict-mode program of three lines, WasmGC | 49,817 | 48,331 | -3.0 % |
@@ -130,8 +130,14 @@ What changed:
   property's name; one shared function per sentence and receiver kind makes the TypeError, and the site throws it.
 - `__property_read_base` takes the key instead of two finished messages. The fused reader on top of it
   (`fused-property-read.ts`) already has the key, so its table of message pairs, and the limit of 4,096 entries, are gone.
+- A program without shared functions puts the message together at the site. Three such modules of about 23 kB changed by
+  -7, +13 and +267 bytes.
 - A failing access names its property by a constant of its own. Using the access's key a second time keeps it in a
   local, and the passes that specialize reads know one by its constant key: 23 tests failed on that first version.
 
+Review by an agent with fresh context, 2026-12-23: two must-fix findings, both fixed. The read of `o.x += 1` and `o.x++`,
+whose key is in a local, was no longer fused (now pinned in `issue-7756`), and a helper duplicated `namedKey`.
+
 Left for later: a fused read still passes a third operand that carries no value any more. Seven passes tell a read by it, and
-the open pull requests of the fast Acorn lane (8393 and those stacked on it) change the same places, so it goes after them.
+the open pull requests of the fast Acorn lane (8393 and those stacked on it) change the same places, so it goes after them,
+with the comments there that call it a diagnostic index.
