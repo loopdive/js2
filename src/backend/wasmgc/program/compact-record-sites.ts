@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { walkChildren } from "../../../wasm/model/instruction-walk.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
@@ -8,16 +8,16 @@ import { RECORD_WIDTH } from "./compact-record-storage.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import { literalPropertyKey } from "./literal-property-key.js";
 
-type Site = readonly [Instr[], number];
+type Site = readonly [NeutralInstr[], number];
 type RecordSlots = NonNullable<NativeReceiverSlots["records"]>;
-type Children = (op: Instr, visit: (ops: Instr[]) => Instr[]) => Instr;
+type Children = (op: NeutralInstr, visit: (ops: NeutralInstr[]) => NeutralInstr[]) => NeutralInstr;
 
 // This pass only predicts the allocation cost. None of these observations can
 // discharge a JS guard, even for a binding with one syntactic assignment.
-function inspect(body: Instr[], visit: (op: Instr, ops: Instr[], i: number) => void) {
+function inspect(body: NeutralInstr[], visit: (op: NeutralInstr, ops: NeutralInstr[], i: number) => void) {
   const definitions = new Map<number, Site | null>();
-  const seen = new WeakSet<Instr[]>();
-  function scan(ops: Instr[]): void {
+  const seen = new WeakSet<NeutralInstr[]>();
+  function scan(ops: NeutralInstr[]): void {
     if (seen.has(ops)) return;
     seen.add(ops);
     for (const [i, op] of ops.entries()) {
@@ -28,18 +28,23 @@ function inspect(body: Instr[], visit: (op: Instr, ops: Instr[], i: number) => v
     }
   }
   scan(body);
-  return (op: Instr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
+  return (op: NeutralInstr | undefined) => (op?.op === "local.get" ? definitions.get(op.index) : undefined);
 }
 
 function resolve(site: Site | null | undefined) {
   return site && site[0][site[1]];
 }
 
-function target(mod: PhysicalModuleStorage, op?: Instr) {
+function target(mod: PhysicalModuleStorage<NeutralInstr>, op?: NeutralInstr) {
   return op?.op === "call" ? physicalFunctionIndex(mod, op.funcIdx) : undefined;
 }
 
-function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, source: RecordSlots, index: number) {
+function smallConstructor(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: NativeReceiverSlots,
+  source: RecordSlots,
+  index: number,
+) {
   // A constructor used as a value can have a forwarding entry before its receiver prologue.
   let fn = mod.functions[index]!;
   if (target(mod, fn.body[1]) !== slots.receiver) {
@@ -49,7 +54,7 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   }
   const [arg, receiver, save] = fn.body;
   if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return;
-  const keys: Instr[] = [];
+  const keys: NeutralInstr[] = [];
   const definition = inspect(fn.body, (op, ops, i) => {
     if (target(mod, op) !== source.set) return;
     const base = ops[i - 4],
@@ -75,13 +80,13 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
 // Collect the source closure registrations and allocations together. A closure
 // global can have an undefined placeholder before its single initialization.
 export function specializeRecordAllocations(
-  mod: PhysicalModuleStorage,
+  mod: PhysicalModuleStorage<NeutralInstr>,
   slots: NativeReceiverSlots,
   source: RecordSlots,
   getter: number,
   fused: number,
-  functions: WasmFunction[],
-  creator: WasmFunction,
+  functions: WasmFunction<NeutralInstr>[],
+  creator: WasmFunction<NeutralInstr>,
   children: Children,
 ) {
   const readers = new Set<number>();
@@ -110,9 +115,13 @@ export function specializeRecordAllocations(
       }
       // The allocation knows its lifted entry regardless of capture count,
       // receiver storage or an extra private tag emitted for direct calls.
-      const closure = origin?.op === "struct.new" && origin.sourceClosure;
+      const closure = origin?.op === "record.new" && origin.sourceClosure;
+      const initializer = target(mod, ops[i - 2]);
       const entry =
-        closure && !constructors.has(write.index) && target(mod, ops[i - 2]) === source.initFunction
+        closure &&
+        !constructors.has(write.index) &&
+        initializer !== undefined &&
+        source.initFunctions.includes(initializer)
           ? physicalFunctionIndex(mod, closure.target)
           : null;
       constructors.set(write.index, entry);
@@ -144,7 +153,7 @@ export function specializeRecordAllocations(
   const eligible = new Map<number, number[] | undefined>();
   const callers = new Set<number>();
   for (const [index, sites] of candidates) {
-    const selected = new WeakMap<Instr[], Set<number>>();
+    const selected = new WeakMap<NeutralInstr[], Set<number>>();
     let matched = false;
     for (const {
       site: [ops, i],
@@ -159,13 +168,13 @@ export function specializeRecordAllocations(
       matched = true;
     }
     if (!matched || functions[index] !== mod.functions[index]) continue;
-    const memo = new WeakMap<Instr[], Instr[]>();
-    function redirect(ops: Instr[]): Instr[] {
+    const memo = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+    function redirect(ops: NeutralInstr[]): NeutralInstr[] {
       const cached = memo.get(ops);
       if (cached) return cached;
       const offsets = selected.get(ops);
       const out = ops.map(
-        (op, i): Instr => (offsets?.has(i) ? { op: "call", funcIdx: factory } : children(op, redirect)),
+        (op, i): NeutralInstr => (offsets?.has(i) ? { op: "call", funcIdx: factory } : children(op, redirect)),
       );
       memo.set(ops, out);
       return out;

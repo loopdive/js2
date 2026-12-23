@@ -19,7 +19,6 @@ const CONTRACTS = [
   ["js.object.define-attributes", [REF, REF, FLAGS], []],
   ["js.object.get", [REF, REF, REF], [REF]],
   ["js.object.has", [REF, REF], [BOOL]],
-  ["js.object.has-resolved", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError
   ["js.object.create-type-error", [REF], [REF]],
   // (#7350 B3e) its RangeError twin, Number.prototype.toString's radix outside 2–36
@@ -76,18 +75,19 @@ describe("ordinary object semantic contracts", () => {
     (name) => expect(irRuntimeCallableDeclaration(irIntrinsicFuncRef(name))).toBeUndefined(),
   );
 
-  // On standalone WasmGC each contract has one provider, its native one: the manifest lists all of them
+  // On standalone each contract has one provider, its native one: the manifest lists all of them
   // (`ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS`). Selecting a provider is not serving it: since #7354 O1 the native
   // realm serves create-default, define-data and get; (#7354 O4, O3, O2b) create-type-error, set and has; (#7354 G1) has-brand, create-error, error-to-string and intrinsic.
-  it.each(CONTRACTS)("selects the native provider for %s on standalone WasmGC", (name) => {
-    const builder = new RuntimeManifestBuilder({ target: "standalone", backend: "wasmgc" });
-    builder.requestFeature(name);
-    expect(builder.freeze().providers.map((provider) => provider.id)).toEqual([`native.${name}`]);
+  it.each(CONTRACTS)("selects the native provider for %s on standalone, whatever the backend", (name) => {
+    for (const backend of ["wasmgc", "linear"] as const) {
+      const builder = new RuntimeManifestBuilder({ target: "standalone", backend });
+      builder.requestFeature(name);
+      expect(builder.freeze().providers.map((provider) => provider.id)).toEqual([`native.${name}`]);
+    }
   });
 
   // Every other policy still has no provider: the declaration alone materializes nothing there.
   const ELSEWHERE = [
-    { target: "standalone", backend: "linear" },
     { target: "wasi", backend: "wasmgc" },
     { target: "wasi", backend: "linear" },
     { target: "host", backend: "wasmgc" },
@@ -100,7 +100,7 @@ describe("ordinary object semantic contracts", () => {
       expect(() => builder.freeze(), JSON.stringify(policy)).toThrow(
         expect.objectContaining({
           code: "provider-target-unavailable",
-          message: `${name} requires standalone WasmGC`,
+          message: `${name} requires the standalone target`,
         }),
       );
     }

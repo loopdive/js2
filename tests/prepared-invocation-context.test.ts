@@ -2,36 +2,37 @@
 import { expect, it } from "vitest";
 import { liftInvocationContext } from "../src/backend/wasmgc/program/invocation-context.js";
 import { buildStandardTryTable } from "../src/wasm/physical/exception-control.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Instr, type ValType, type WasmModule } from "../src/ir/types.js";
+import type { ValType } from "../src/ir/types.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
 
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { emitGc, type NeutralModule, neutralModule } from "./helpers/neutral-programs.js";
 import { runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const i32: ValType = { kind: "i32" },
   any: ValType = { kind: "anyref" };
 function example(partial = false) {
-  const m = createEmptyModule();
+  const m = neutralModule();
   m.types.push(
     { kind: "func", params: [i32], results: [i32] },
     { kind: "func", params: [], results: [i32] },
     { kind: "array", name: "extras", element: any, mutable: true },
   );
   m.globals.push(
-    { name: "receiver", type: any, mutable: true, init: [{ op: "ref.null.eq" }] },
+    { name: "receiver", type: any, mutable: true, init: [{ op: "object.null", type: COMPARABLE_OBJECT }] },
     { name: "argc", type: i32, mutable: true, init: [{ op: "i32.const", value: -1 }] },
-    { name: "extras", type: { kind: "ref_null", typeIdx: 2 }, mutable: true, init: [{ op: "ref.null", typeIdx: 2 }] },
+    { name: "extras", type: { kind: "ref_null", typeIdx: 2 }, mutable: true, init: [{ op: "object.null", type: 2 }] },
   );
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2] };
   m.types.push({ kind: "func", params: [], results: [] });
   m.tags.push({ name: "private", typeIdx: 3 });
   const fields = partial ? [0] : [0, 1, 2];
-  const saved = fields.flatMap((f): Instr[] => [
+  const saved = fields.flatMap((f): NeutralInstr[] => [
     { op: "global.get", index: f },
     { op: "local.set", index: f + 1 },
   ]);
   const restore = () =>
-    fields.flatMap((f): Instr[] => [
+    fields.flatMap((f): NeutralInstr[] => [
       { op: "local.get", index: f + 1 },
       { op: "global.set", index: f },
     ]);
@@ -43,12 +44,12 @@ function example(partial = false) {
       locals: [],
       body: [
         { op: "global.get", index: 0 },
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         {
           op: "if",
           blockType: { kind: "val", type: i32 },
           then: [{ op: "i32.const", value: 0 }],
-          else: [{ op: "global.get", index: 0 }, { op: "ref.cast", typeIdx: -20 }, { op: "i31.get_s" }],
+          else: [{ op: "global.get", index: 0 }, { op: "object.as", type: -20 }, { op: "integer.unbox" }],
         },
         { op: "local.get", index: 0 },
         { op: "i32.add" },
@@ -61,8 +62,8 @@ function example(partial = false) {
       locals: [],
       body: [
         { op: "i32.const", value: 7 },
-        { op: "ref.func", funcIdx: 0 },
-        { op: "return_call_ref", typeIdx: 0 },
+        { op: "function.value", function: 0 },
+        { op: "function.call", type: 0 },
       ],
     },
     {
@@ -81,7 +82,7 @@ function example(partial = false) {
           { kind: "empty" },
           [
             { op: "local.get", index: 0 },
-            { op: "ref.i31" },
+            { op: "integer.box" },
             { op: "global.set", index: 0 },
             { op: "call", funcIdx: 1 },
             { op: "local.set", index: 4, nativeInvocationResult: true },
@@ -102,14 +103,14 @@ function example(partial = false) {
   );
   return m;
 }
-function execute(m: WasmModule) {
-  const exp = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports;
+function execute(m: NeutralModule) {
+  const exp = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports;
   const scope = exp.scope as (x: number) => number,
     read = exp.read as (x: number) => number;
   expect(exp.alias).toBe(read);
   return [read(4), scope(20), read(4), scope(-3)];
 }
-it("threads the receiver through a typed tail call, retaining scalar entry and alias identity", () => {
+it("threads the receiver through a call of a function value, retaining scalar entry and alias identity", () => {
   const base = example();
   const changed = liftInvocationContext(base);
   expect(changed).not.toBe(base);
@@ -148,8 +149,8 @@ it("keeps a ref.test false whose target the extended closure signature would equ
   base.functions[1]!.body.splice(
     1,
     0,
-    { op: "ref.func", funcIdx: 0 },
-    { op: "ref.test", typeIdx: 4 },
+    { op: "function.value", function: 0 },
+    { op: "object.is", type: 4 },
     { op: "i32.const", value: 100 },
     { op: "i32.mul" },
     { op: "i32.add" },
@@ -169,7 +170,7 @@ it("passes a default to a closure that got the receiver only to keep its signatu
       typeIdx: 4,
       exported: false,
       locals: [],
-      body: [{ op: "local.get", index: 0 }, { op: "local.get", index: 1 }, { op: "ref.is_null" }, { op: "i32.add" }],
+      body: [{ op: "local.get", index: 0 }, { op: "local.get", index: 1 }, { op: "object.is_null" }, { op: "i32.add" }],
     },
     {
       name: "callWide",
@@ -178,17 +179,17 @@ it("passes a default to a closure that got the receiver only to keep its signatu
       locals: [],
       body: [
         { op: "local.get", index: 0 },
-        { op: "ref.null.eq" },
-        { op: "ref.func", funcIdx: 4 },
-        { op: "call_ref", typeIdx: 4 },
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        { op: "function.value", function: 4 },
+        { op: "function.call", type: 4 },
       ],
     },
   );
   base.declaredFuncRefs.push(4);
   base.exports.push({ name: "wide", desc: { kind: "func", index: 5 } });
   const changed = liftInvocationContext(base);
-  const wide = (m: WasmModule) =>
-    (new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports.wide as (x: number) => number)(6);
+  const wide = (m: NeutralModule) =>
+    (new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports.wide as (x: number) => number)(6);
   expect(changed.types[changed.functions[4]!.typeIdx]).toMatchObject({ params: [i32, any, any] });
   // Its caller does not need the receiver itself.
   expect(changed.types[changed.functions[5]!.typeIdx]).toMatchObject({ params: [i32] });
@@ -209,15 +210,68 @@ it("leaves the module alone where the signature to keep distinct is an exception
       body: [{ op: "global.get", index: 0 }, { op: "drop" }],
     },
   ];
-  base.invocationContext = { globals: [0, 1, 2], adapters: [] };
+  base.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [] };
   base.exports = [];
   base.tags[0]!.typeIdx = 4;
   expect(liftInvocationContext(base)).toBe(base);
 });
 
+/** (#8782) `dispatch` records a constructor in the globals 3 and 4 and throws; `scope` clears them on its way out. */
+function constructScope(constructRecord: readonly number[]) {
+  const m = example();
+  const eq: ValType = { kind: "eqref" };
+  for (const name of ["target", "callee"])
+    m.globals.push({ name, type: eq, mutable: true, init: [{ op: "object.null", type: COMPARABLE_OBJECT }] });
+  const read = m.functions[1]!.body;
+  m.functions[1]!.body = [
+    ...[3, 4].flatMap((index): NeutralInstr[] => [
+      { op: "i32.const", value: 1 },
+      { op: "integer.box" },
+      { op: "global.set", index },
+    ]),
+    ...read.slice(0, -1).map((op): NeutralInstr => (op.op === "function.value" ? { op: "call", funcIdx: 0 } : op)),
+    { op: "drop" },
+    { op: "throw", tagIdx: 0 },
+  ];
+  const guard = m.functions[2]!.body.find((op) => op.op === "block")!;
+  if (guard.op !== "block") throw new Error("the adapter's boundary is a block");
+  guard.body.splice(
+    -2,
+    0,
+    ...[3, 4].flatMap((index): NeutralInstr[] => [
+      { op: "object.null", type: COMPARABLE_OBJECT },
+      { op: "global.set", index },
+    ]),
+  );
+  m.functions[3]!.body = [3, 4].flatMap((index, i): NeutralInstr[] => [
+    { op: "global.get", index },
+    { op: "object.is_null" },
+    ...(i ? [{ op: "i32.add" } as const] : []),
+  ]);
+  m.invocationContext = { ...m.invocationContext!, constructRecord };
+  return m;
+}
+it("lifts an adapter that clears the construct record on a throw, and keeps that clearing", () => {
+  const cleared = (m: NeutralModule) => {
+    const { scope, read } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports as Record<
+      string,
+      (x: number) => number
+    >;
+    expect(() => scope!(20)).toThrow(WebAssembly.Exception);
+    return read!(0);
+  };
+  const base = constructScope([3, 4]);
+  const changed = liftInvocationContext(base);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, any] });
+  expect([cleared(base), cleared(changed)]).toEqual([2, 2]);
+});
+it("leaves an adapter alone whose throw clears globals that the runtime did not state", () => {
+  for (const base of [constructScope([]), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);
+});
+
 function argumentScope(observe: boolean) {
   const m = example();
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2], argumentHelpers: [4] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2], argumentHelpers: [4] };
   m.functions[4] = {
     name: "consume",
     typeIdx: 1,
@@ -226,11 +280,11 @@ function argumentScope(observe: boolean) {
     body: [
       { op: "global.get", index: 1 },
       { op: "global.get", index: 2 },
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "drop" },
       { op: "i32.const", value: -1 },
       { op: "global.set", index: 1 },
-      { op: "ref.null", typeIdx: 2 },
+      { op: "object.null", type: 2 },
       { op: "global.set", index: 2 },
     ],
   };
@@ -239,30 +293,30 @@ function argumentScope(observe: boolean) {
     { op: "global.get", index: 1 },
     { op: "i32.sub" },
     { op: "global.get", index: 2 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.add" },
   ];
   m.exports = m.exports.slice(0, 1);
   m.functions[1]!.body = [{ op: "i32.const", value: 0 }];
   const saved = () =>
-    [0, 1, 2].flatMap((f): Instr[] => [
+    [0, 1, 2].flatMap((f): NeutralInstr[] => [
       { op: "global.get", index: f },
       { op: "local.set", index: f + 1 },
     ]);
   const restore = () =>
-    [0, 1, 2].flatMap((f): Instr[] => [
+    [0, 1, 2].flatMap((f): NeutralInstr[] => [
       { op: "local.get", index: f + 1 },
       { op: "global.set", index: f },
     ]);
-  const protectedBody: Instr[] = [
+  const protectedBody: NeutralInstr[] = [
     { op: "local.get", index: 0 },
     { op: "global.set", index: 1 },
     { op: "i32.const", value: 0 },
-    { op: "array.new_default", typeIdx: 2 },
+    { op: "sequence.new_default", type: 2 },
     { op: "global.set", index: 2 },
     { op: "i32.const", value: 0 },
-    { op: "ref.func", funcIdx: 0 },
-    { op: "call_ref", typeIdx: 0 },
+    { op: "function.value", function: 0 },
+    { op: "function.call", type: 0 },
   ];
   if (observe) protectedBody.push({ op: "global.get", index: 1 }, { op: "i32.add" });
   m.functions[2]!.locals = [
@@ -283,8 +337,8 @@ function argumentScope(observe: boolean) {
   ];
   return m;
 }
-function scope(m: WasmModule) {
-  return new WebAssembly.Instance(new WebAssembly.Module(emitBinary(m))).exports.scope as (arg: number) => number;
+function scope(m: NeutralModule) {
+  return new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports.scope as (arg: number) => number;
 }
 it("consumes the incoming count and vector locally when every caller leaves the private frame", () => {
   const m = argumentScope(false),
@@ -328,7 +382,7 @@ it("restores the receiver and arguments after a nested call throws its original 
 
 it("keeps a native dispatch scope that also restores another ambient resource", () => {
   const m = argumentScope(false);
-  m.globals.push({ name: "callee", type: any, mutable: true, init: [{ op: "ref.null.eq" }] });
+  m.globals.push({ name: "callee", type: any, mutable: true, init: [{ op: "object.null", type: COMPARABLE_OBJECT }] });
   m.functions[2]!.body.unshift({ op: "global.get", index: 3 }, { op: "drop" });
   expect(liftInvocationContext(m)).toBe(m);
 });
@@ -387,8 +441,8 @@ it("keeps context visible to a public reader after a trapping invocation", () =>
   const m = example();
   m.exports[1]!.desc = { kind: "func", index: 0 };
   m.functions[1]!.body = [{ op: "unreachable" }];
-  const run = (mod: WasmModule) => {
-    const exp = new WebAssembly.Instance(new WebAssembly.Module(emitBinary(mod))).exports;
+  const run = (mod: NeutralModule) => {
+    const exp = new WebAssembly.Instance(new WebAssembly.Module(emitGc(mod))).exports;
     expect(() => (exp.scope as (arg: number) => number)(20)).toThrow(WebAssembly.RuntimeError);
     return (exp.read as (arg: number) => number)(0);
   };

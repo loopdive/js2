@@ -6,9 +6,9 @@ import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dyna
 import type { Arm } from "./dynamic-value-chains.js";
 import { INDEX, readSlot } from "./dynamic-index-loop.js";
 import { appendAt, emptyArray, wherePositive } from "./dynamic-array-like.js";
-import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import { lengthNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
-import { holdsLiteral } from "./string-operands.js";
+import { codePointWidth, holdsLiteral } from "./string-operands.js";
 
 export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
   const ok = b.fresh();
@@ -33,40 +33,12 @@ function advance(
   subject: IrValueId,
   unicode: IrValueId,
 ): IrInstr[] {
-  const [value, truncated, positive, limit, index, next, boxed] = Array.from({ length: 7 }, b.fresh);
+  const [value, index, next, boxed] = Array.from({ length: 4 }, b.fresh);
   const last = getNamed(b, regexp, "lastIndex", value);
-  const body: IrInstr[] = [
-    ...last.instrs,
-    last.get,
-    ...truncatedNumber(b, instr, value, truncated),
-    ...nonNegative(b, truncated, positive),
-    numberConst(Number.MAX_SAFE_INTEGER, limit),
-    b.intrinsic(instr, "math.min", [positive, limit], index),
-  ];
-  const p = positions(b.fresh, body),
-    at = p.integer(index),
-    one = p.constant(1);
-  const surrogate = (position: IrValueId, low: number) => {
-    const [unit, lo, hi, within] = Array.from({ length: 4 }, b.fresh);
-    body.push(realmCall("js.object.string-char-code-at", [subject, position], unit));
-    const code = p.integer(unit);
-    const lower = p.constant(low),
-      upper = p.constant(low + 0x400);
-    body.push(
-      { kind: "binary", op: "i32.ge_u", lhs: code, rhs: lower, result: lo, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.lt_u", lhs: code, rhs: upper, result: hi, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: lo, rhs: hi, result: within, resultType: BOOLEAN },
-    );
-    return within;
-  };
-  const high = surrogate(at, 0xd800),
-    low = surrogate(p.add(at, one), 0xdc00);
-  const [pair, two] = [b.fresh(), b.fresh()];
-  body.push(
-    { kind: "binary", op: "i32.and", lhs: high, rhs: low, result: pair, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: pair, rhs: unicode, result: two, resultType: BOOLEAN },
-  );
-  const amount = p.asNumber(p.select(two, p.constant(2), one));
+  const body: IrInstr[] = [...last.instrs, last.get, ...lengthNumber(b, instr, value, index)];
+  const p = positions(b.fresh, body);
+  const width = codePointWidth(b, body, subject, p.integer(index));
+  const amount = p.asNumber(p.select(unicode, width, p.constant(1)));
   return [
     ...body,
     { kind: "binary", op: "f64.add", lhs: index, rhs: amount, result: next, resultType: F64 },
@@ -91,17 +63,11 @@ export function eachGlobalMatch(
   visit: (match: IrValueId, matched: IrValueId) => IrInstr[],
 ): IrInstr[] {
   const body: IrInstr[] = [];
-  const u = holdsLiteral(b, body, flags, "u"),
-    v = holdsLiteral(b, body, flags, "v");
-  const [unicode, zero, boxed, match, missing, hit, element, matched, length, empty] = Array.from(
-    { length: 10 },
-    b.fresh,
-  );
+  const unicode = fullUnicode(b, body, flags);
+  const [zero, boxed, match, missing, hit] = Array.from({ length: 5 }, b.fresh);
   const last = namedKey(b, "lastIndex");
-  const first = getNamed(b, match, "0", element);
   return [
     ...body,
-    { kind: "binary", op: "i32.or", lhs: u, rhs: v, result: unicode, resultType: BOOLEAN },
     numberConst(0, zero),
     b.intrinsic(instr, "js.number.box", [zero], boxed),
     ...last.instrs,
@@ -114,18 +80,44 @@ export function eachGlobalMatch(
         { kind: "unary", op: "i32.eqz", rand: missing, result: hit, resultType: BOOLEAN },
       ],
       condValue: hit,
-      body: [
-        ...first.instrs,
-        first.get,
-        ...b.stringOf(instr, element, matched),
-        ...visit(match, matched),
-        stringLength(matched, length),
-        { kind: "binary", op: "f64.eq", lhs: length, rhs: zero, result: empty, resultType: BOOLEAN },
-        statementIf(empty, advance(b, instr, regexp, subject, unicode)),
-      ],
+      body: takeMatch(b, instr, regexp, subject, unicode, match, (matched) => visit(match, matched)),
       result: null,
       resultType: null,
     },
+  ];
+}
+
+/** Whether `flags`, the string, holds `u` or `v`, computed in `body`. */
+export function fullUnicode(b: ObjectStaticBuilders, body: IrInstr[], flags: IrValueId): IrValueId {
+  const unicode = b.fresh();
+  const [u, v] = [holdsLiteral(b, body, flags, "u"), holdsLiteral(b, body, flags, "v")];
+  body.push({ kind: "binary", op: "i32.or", lhs: u, rhs: v, result: unicode, resultType: BOOLEAN });
+  return unicode;
+}
+
+/**
+ * One `match` of a global `regexp`: `visit` with its text, ToString(Get(match, "0")), then lastIndex past an empty one.
+ */
+export function takeMatch(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  regexp: IrValueId,
+  subject: IrValueId,
+  unicode: IrValueId,
+  match: IrValueId,
+  visit: (matched: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const [element, matched, length, none, empty] = Array.from({ length: 5 }, b.fresh);
+  const first = getNamed(b, match, "0", element);
+  return [
+    ...first.instrs,
+    first.get,
+    ...b.stringOf(instr, element, matched),
+    ...visit(matched),
+    stringLength(matched, length),
+    numberConst(0, none),
+    { kind: "binary", op: "f64.eq", lhs: length, rhs: none, result: empty, resultType: BOOLEAN },
+    statementIf(empty, advance(b, instr, regexp, subject, unicode)),
   ];
 }
 

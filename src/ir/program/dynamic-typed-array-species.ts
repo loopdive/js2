@@ -17,6 +17,7 @@ import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /**
@@ -38,8 +39,8 @@ function unlessAbstract(
   return builtinMethodChain(b, [() => identityTest(b, instr, TYPED_ARRAY_ID, ctor, abstract)], otherwise, resultType);
 }
 
-/** A length is unboxed. A subarray passes its buffer, boxed byte offset and boxed count. */
-type CreationArguments = IrValueId | readonly [IrValueId, IrValueId, IrValueId];
+/** A length is unboxed. A subarray passes its buffer, boxed byte offset and, unless it follows it, boxed count. */
+type CreationArguments = IrValueId | readonly [IrValueId, IrValueId] | readonly [IrValueId, IrValueId, IrValueId];
 function creation(b: ObjectStaticBuilders, instr: IrInstr, args: CreationArguments): Creation {
   if (typeof args !== "object") return allocated(args);
   return (element) => (r) => fromBuffer(b, instr, element, args, r);
@@ -143,11 +144,11 @@ export function typedArraySpeciesCreate(
   return [
     ...read.instrs,
     read.get,
-    ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
+    ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
     b.branch(
       valid,
       (r) =>
-        b.splitKinds(
+        b.answeringProxies.splitKinds(
           instr,
           ctor,
           (kind) => kind === "undefined",

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 
@@ -9,7 +10,10 @@ export const contextFields = [0, 1, 2] as const;
 export const selectedFields = (mask: number) => contextFields.filter((f) => (mask & (1 << f)) !== 0);
 
 /** The type each field is passed as. */
-export function contextCarriers(mod: PhysicalModuleStorage, slots: InvocationContextSlots): readonly ValType[] {
+export function contextCarriers(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  slots: InvocationContextSlots,
+): readonly ValType[] {
   // Pass the extra vector as a GC reference. An indexed forward reference in an
   // earlier closure signature would otherwise change its recursive type group.
   return contextFields.map((f) => (f === 2 ? { kind: "anyref" } : mod.globals[slots.globals[f]!]!.type));

@@ -28,8 +28,7 @@ import {
 } from "../../../ir/program/native-value-resources.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
-import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { LoweredInstr, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   NativeStringValueDeclaration,
   NativeStringValueReservationStep,
@@ -312,7 +311,7 @@ export function planNativeStringValuePhysical(
     Object.freeze({ emptyIdentity: options.stringConcatEmptyIdentity ?? true }),
   );
   if ("kind" in outputRequirements) return outputRequirements;
-  const { numbers, booleans, dynamicValues, equality, calls, generatorFrames, regexpPrograms } =
+  const { numbers, booleans, dynamicValues, equality, lengths, calls, generatorFrames, regexpPrograms } =
     selectNativeValueResources(
       demands,
       boolean.selection,
@@ -366,7 +365,9 @@ export function planNativeStringValuePhysical(
     matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
-  if (!numbers && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
+  // What `preparedNativeStringResolver` lowers onto the plan's resources.
+  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
@@ -803,7 +804,7 @@ export function emitPreparedNativeStringLiteral(
   alloc?: AllocSiteId,
   storage?: IrGlobalRef,
   materializer?: IrFuncRef,
-): readonly Instr[] {
+): readonly NeutralInstr[] {
   const owner = ownerFor(pack);
   const requested = tuple(ownerUnitId, value, alloc, storage, materializer);
   const { demands, plan } = owner.input;
@@ -842,9 +843,9 @@ export function preparedNativeStringResolver(
     alloc?: AllocSiteId,
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
-  ) => readonly Instr[];
-  readonly emitStringConcat?: () => readonly Instr[];
-  readonly emitStringEquals: () => readonly Instr[];
+  ) => readonly NeutralInstr[];
+  readonly emitStringConcat?: () => readonly NeutralInstr[];
+  readonly emitStringEquals: () => readonly NeutralInstr[];
   readonly emitStringLen: () => readonly LoweredInstr[];
 } {
   const { output, equality } = pack;

@@ -68,6 +68,7 @@ export function relOperandToF64(v: IrValueId, t: IrType, builder: IrFunctionBuil
  * #2949 S5.3 — lower `dyn < x` / `dyn > x` / `dyn <= x` / `dyn >= x`. Two dynamic operands call the operator's helper
  * (IsLessThan with both ToPrimitives, string compare included); a dynamic operand against a number is the ToNumber of
  * the dynamic side and the `f64` compare, which is exact: a number on one side rules out the string×string compare.
+ * (#8349) Where an operand may be a BigInt (`mayBeBigInt`), the pair takes the helper there too.
  * (#7354 L0a) On the Prepared lane any other pair boxes its concrete operands into the carrier and calls the helper.
  * Returns `null` (clean demote) for a non-relational operator or an operand without a lowering here.
  */
@@ -95,7 +96,9 @@ export function tryLowerDynamicRelational(
   if (lt.kind === "dynamic" && rt.kind === "dynamic") return helper(lhs, rhs);
   // Decided before anything is emitted: a ToNumber of one side that the other side then refuses would run its
   // conversion methods for nothing.
-  if ([lt, rt].every((type) => type.kind === "dynamic" || asVal(type)?.kind === "f64")) {
+  // (#8349) Not where a side may be a BigInt, which has no ToNumber, and whose order against a number is exact.
+  const mayMeetBigInt = host.mayBeBigInt(expr.left) || host.mayBeBigInt(expr.right);
+  if (!mayMeetBigInt && [lt, rt].every((type) => type.kind === "dynamic" || asVal(type)?.kind === "f64")) {
     const lf = relOperandToF64(lhs, lt, host.builder)!;
     const rf = relOperandToF64(rhs, rt, host.builder)!;
     return host.builder.emitBinary(relational.number, lf, rf, BOOL);

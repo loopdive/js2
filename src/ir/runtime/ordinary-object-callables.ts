@@ -13,6 +13,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
+  RUNTIME_BACKENDS,
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS,
   type OrdinaryObjectRuntimeFeature,
@@ -56,6 +57,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-default": declaration("js.object.create-default", [], [EXTERNAL]),
   "js.object.create-arguments": declaration("js.object.create-arguments", [EXTERNAL, EXTERNAL, BOOLEAN], [EXTERNAL]),
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
+  "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
@@ -93,7 +96,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
-  "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
@@ -115,6 +117,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
   // One field of a time value, by its position in `DATE_COMPONENTS`.
   "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
+  // (#8297) ToDateString of a time value (Date.prototype.toString's string), and Date.parse's time value of a string.
+  "js.object.date-to-string": declaration("js.object.date-to-string", [FLAGS], [EXTERNAL]),
+  "js.object.date-parse": declaration("js.object.date-parse", [EXTERNAL], [FLAGS]),
+  // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
+  "js.object.date-iso-string": declaration(
+    "js.object.date-iso-string",
+    DATE_UTC_DEFAULTS.map(() => FLAGS),
+    [EXTERNAL],
+  ),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
   // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
   // view, a checked index, (the value,) ToBoolean of littleEndian and the element type's position in
@@ -125,6 +136,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
   "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
   "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
+  "js.object.data-view-get-bigint": declaration(
+    "js.object.data-view-get-bigint",
+    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL],
+  ),
+  "js.object.data-view-set-bigint": declaration(
+    "js.object.data-view-set-bigint",
+    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [],
+  ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
   "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
   "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),
@@ -163,6 +185,24 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), (#8692) and whether a
+  // resizable one answers a resizable one.
+  "js.object.transfer-array-buffer": declaration(
+    "js.object.transfer-array-buffer",
+    [EXTERNAL, FLAGS, BOOLEAN],
+    [EXTERNAL],
+  ),
+  // (#8692) An ArrayBuffer of a checked byte length under a checked maximum (NaN: a fixed length); the TypeError where
+  // one has a fixed length; its new checked byte length; whether a TypedArray follows its buffer's length.
+  "js.object.create-resizable-array-buffer": declaration(
+    "js.object.create-resizable-array-buffer",
+    [FLAGS, FLAGS],
+    [EXTERNAL],
+  ),
+  "js.object.require-resizable-array-buffer": declaration("js.object.require-resizable-array-buffer", [EXTERNAL], []),
+  "js.object.resize-array-buffer": declaration("js.object.resize-array-buffer", [EXTERNAL, FLAGS], []),
+  "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
+  "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
@@ -193,16 +233,50 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
   // (#8129) A new String iterator over a string.
   "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8411) A new RegExp String iterator over the Array of its RegExp, string and flags.
+  "js.object.create-regexp-string-iterator": declaration(
+    "js.object.create-regexp-string-iterator",
+    [EXTERNAL, I32],
+    [EXTERNAL],
+  ),
   "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
   "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
+  // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
+  // the write of them with a new one on top, and their removal, which leaves the stack disposed.
+  "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
+  "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
+  "js.object.dispose-capability-resources": declaration(
+    "js.object.dispose-capability-resources",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.dispose-capability-push": declaration("js.object.dispose-capability-push", [EXTERNAL, EXTERNAL], []),
+  "js.object.disposable-stack-take": declaration("js.object.disposable-stack-take", [EXTERNAL], [EXTERNAL]),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
-  // [[ProxyHandler]].
+  // [[ProxyHandler]]; (#8602) IsCallable of a value that may be one.
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-revoke": declaration("js.object.proxy-revoke", [EXTERNAL, EXTERNAL], []),
+  "js.object.proxy-callable": declaration("js.object.proxy-callable", [EXTERNAL], [BOOLEAN]),
+  // (#8385) An object's private elements by the class evaluation, its record, that gave them: whether a value has them,
+  // and their addition, false where the object has them already.
+  "js.object.private-elements-find": declaration("js.object.private-elements-find", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.private-elements-add": declaration("js.object.private-elements-add", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8458) Its private field at an index of that class: the field, null without it; its addition with a value, given
+  // how many the class has, false where the object has it already; and a found field's read and write.
+  "js.object.private-field-find": declaration("js.object.private-field-find", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.private-field-add": declaration(
+    "js.object.private-field-add",
+    [EXTERNAL, EXTERNAL, I32, I32, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.private-field-read": declaration("js.object.private-field-read", [EXTERNAL], [EXTERNAL]),
+  "js.object.private-field-write": declaration("js.object.private-field-write", [EXTERNAL, EXTERNAL], []),
   // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
   // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
   // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).
@@ -276,6 +350,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
+  // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
+  "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [
@@ -351,6 +427,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [I32],
   ),
+  "js.object.init-source-function": declaration(
+    "js.object.init-source-function",
+    [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
+    [],
+  ),
+  "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
+  "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
@@ -372,6 +455,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-start": declaration("js.object.string-trim-start", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-end": declaration("js.object.string-trim-end", [EXTERNAL], [EXTERNAL]),
   // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
   "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
@@ -394,6 +479,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8423) The first RegExp takes the second's matcher, with its source and flags: RegExpInitialize of an object that
+  // exists. It answers the first.
+  "js.object.regexp-adopt-matcher": declaration("js.object.regexp-adopt-matcher", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
   // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
   "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),
@@ -408,18 +496,32 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#7771) JSON.parse of a string with a callable reviver or null.
   "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#8360) JSON.rawJSON's frozen object of a checked text.
+  "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
   // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
   "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
   "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
+  // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
+  "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
+  "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
+  "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
+  "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),
+  "js.object.decode-uri-component": declaration("js.object.decode-uri-component", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
   // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#8349) `a <operation> b` of two BigInt carriers (the operation a `BIGINT_ARITHMETIC` value), and a BigInt's
+  // ordering (-1, 0, 1) against another BigInt or against a Number (NaN where the Number is NaN).
+  "js.object.bigint-arithmetic": declaration("js.object.bigint-arithmetic", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.bigint-compare": declaration("js.object.bigint-compare", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.bigint-compare-number": declaration("js.object.bigint-compare-number", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7732) `typeof v === "bigint"`: the realm's own carrier test.
   "js.object.is-bigint": declaration("js.object.is-bigint", [EXTERNAL], [BOOLEAN]),
   // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or
@@ -441,6 +543,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
  */
 const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeature>([
   "js.object.define-accessor",
+  "js.object.bind-export",
   "js.object.descriptor-define",
   "js.object.reflect-array-length",
   "js.object.descriptors-define",
@@ -462,7 +565,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze({ kind: "runtime-callable", symbol: feature } as const),
     }),
   ),
@@ -477,9 +580,7 @@ export function ordinaryObjectCallablePolicyMismatch(
   policy: RuntimeManifestPolicy,
 ): string | undefined {
   if (!Object.hasOwn(DECLARATIONS, feature)) return undefined;
-  return policy.backend === "wasmgc" && policy.target === "standalone"
-    ? undefined
-    : `${feature} requires standalone WasmGC`;
+  return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }
 
 function freshRecordDeclaration(initializer: FreshRecordInitializer) {

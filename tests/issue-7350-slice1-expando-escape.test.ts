@@ -517,23 +517,26 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
       agreesWithNode(`${write}\nvar out = String(Number.isNaN(1));${CALLS}`, true, runnerOptions(), freshRealmOut),
     300000,
   );
-  it(
-    "observes a non-callable after increment",
-    () =>
+  it.each([
+    ["an increment", "Number.isNaN++;"],
+    ["__defineGetter__", `Number.__defineGetter__("isNaN", ${F});`],
+  ])(
+    "observes a non-callable after %s",
+    (_label, write) =>
       agreesWithNode(
-        "Number.isNaN++;var out;try {out=Number.isNaN(1)}catch(e){out=e.name}" + CALLS,
+        `${write}var out;try {out=Number.isNaN(1)}catch(e){out=e.name}${CALLS}`,
         true,
         runnerOptions(),
         freshRealmOut,
       ),
     300000,
   );
-  it.each([
-    ["__defineGetter__", `Number.__defineGetter__("isNaN", ${F});`, NOT_REACHABLE("Number.__defineGetter__")],
-    ["a for-in target", "for (Number.isNaN in {a: 1});", "for-in head is not an identifier"],
-  ])("Number.isNaN(1) after %s refuses", async (_label, write, expected) => {
-    expect(await refusal(`${write}\nvar out = Number.isNaN(1);${CALLS}`, runnerOptions())).toContain(expected);
-  });
+  it.each([["a for-in target", "for (Number.isNaN in {a: 1});", "for-in head is not an identifier"]])(
+    "Number.isNaN(1) after %s refuses",
+    async (_label, write, expected) => {
+      expect(await refusal(`${write}\nvar out = Number.isNaN(1);${CALLS}`, runnerOptions())).toContain(expected);
+    },
+  );
 
   it.each([
     ["String.k = v", "String.k = 1; var out = String(5);", NOT_REACHABLE("String.k")],
@@ -549,8 +552,12 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   });
 
   it.each([
-    `Object.values = ${F}; var out = String(Object.values({}));`,
     `Math.abs = ${F}; var out = String(Math.abs(-1));`,
+    `Object.defineProperty = ${F}; var out = String(Object.defineProperty({}, "a", {}));`,
+    `Object.keys = ${F}; var out = String(Object.keys({}));`,
+    `(Object).keys = ${F}; var out = String(Object.keys({}));`,
+    `Object["keys"] = ${F}; var out = String(Object.keys({}));`,
+    `Object.values = ${F}; var out = String(Object.values({}));`,
   ])(
     "observes a changed static in %s",
     (source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
@@ -564,13 +571,8 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Object", "var O = Object; O.k = 1;"],
   ])("an alias write of %s aborts", (_label, source) => abortsAtRunTime(source + CALLS, runnerOptions()), SLOW);
 
-  // (#7580, #7710) `Object` holds `defineProperty` and `keys` as values, fixed: a write of one, and a new key on the
-  // identity row, abort.
-  it.each([
-    ["Object.defineProperty = f", `Object.defineProperty = ${F}; var out = Object.defineProperty({}, "a", {});`],
-    ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`],
-    ["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1});'],
-  ])(
+  // (#7580) A new key on the identity row aborts.
+  it.each([["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1});']])(
     "%s aborts",
     (_label, source) =>
       abortsAtRunTime(source + CALLS, runnerOptions(), undefined, (body) => runInNewContext(body, {})),

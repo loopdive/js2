@@ -24,18 +24,21 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
-import { entryOf, forEachEntry } from "./dynamic-collection-entries.js";
+import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { entryOf, forEachEntry, type FoundEntry } from "./dynamic-collection-entries.js";
 import { forEachIterated } from "./dynamic-for-of.js";
+import { forEachEntry as forEachIteratedEntry } from "./dynamic-iterated-objects.js";
 import { createIteratorObject } from "./dynamic-iterator-objects.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   callbackCall,
   getNamed,
   operand,
+  ownAllocation,
   realmCall,
   requiresNew,
   typeErrorAnswer,
+  type Allocation,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { setAlgebraMethod } from "./dynamic-set-algebra.js";
@@ -73,7 +76,7 @@ const entryPart =
  * CanBeHeldWeakly (§9.14) of `key`, into `cond`: an object, or a symbol the GlobalSymbolRegistry holds no key for
  * (`Symbol.for`'s are refused, a well-known one is not).
  */
-function canBeHeldWeakly(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId) {
+export function canBeHeldWeakly(b: ObjectStaticBuilders, instr: IrInstr, key: IrValueId) {
   const cond = b.fresh();
   const unregistered: Arm = (r) => {
     const registryKey = b.fresh();
@@ -112,18 +115,17 @@ function requireKey(
   return [...held.instrs, b.branch(held.cond, whole, invalid, result, CARRIER)];
 }
 
-/** The operand `callback` evaluated, then `whole` where it is callable (IsCallable, §7.2.3), else a TypeError. */
-function requireCallback(
+/** The operand `callback` evaluated, then `whole` where it is callable, else a TypeError. */
+const requireCallback = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   callback: ReturnType<typeof operand>,
   whole: Arm,
   result: IrValueId,
-): IrInstr[] {
-  const callable = b.holds(instr, callback.value, ["function"]);
-  const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The collection's callback is not a function", r);
-  return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
-}
+): IrInstr[] => [
+  ...callback.instrs,
+  ...requireCallable(b, instr, callback.value, "The collection's callback is not a function", whole, result),
+];
 
 const has: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
@@ -144,13 +146,21 @@ const get: Algorithm = (b, _collection, operands, result) => {
   ];
 };
 
+/** The removal of `entry` where it is present, answering whether it was. */
+export const removeEntry = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  receiver: IrValueId,
+  entry: Pick<FoundEntry, "index" | "present">,
+  result: IrValueId,
+): IrInstr[] => [
+  statementIf(entry.present, [realmCall("js.object.collection-remove", [receiver, entry.index])]),
+  b.intrinsic(instr, "js.boolean.box", [entry.present], result),
+];
+
 const remove: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
-  return [
-    ...entry.instrs,
-    statementIf(entry.present, [realmCall("js.object.collection-remove", [operands.receiver, entry.index])]),
-    b.intrinsic(operands.instr, "js.boolean.box", [entry.present], result),
-  ];
+  return [...entry.instrs, ...removeEntry(b, operands.instr, operands.receiver, entry, result)];
 };
 
 /**
@@ -297,11 +307,12 @@ function addEntries(
   result: IrValueId,
 ): IrInstr[] {
   const name = adderName(collection);
+  const what = `${collection.name} entries`;
   const adder = b.fresh();
   const read = getNamed(b, target, name, adder);
-  const callable = b.holds(instr, adder, ["function"]);
+  const callable = b.callable(instr, adder);
   const [builtin, pristine] = [b.fresh(), b.fresh()];
-  const add = (args: readonly IrValueId[]): IrInstr[] => [
+  const add = (...args: readonly IrValueId[]): IrInstr[] => [
     b.branch(
       pristine,
       (r) => put(b, collection, { instr, receiver: target, args }, r),
@@ -310,26 +321,12 @@ function addEntries(
       CARRIER,
     ),
   ];
-  const entry = (item: IrValueId): IrInstr[] => {
-    if (!collection.keyed) return add([item]);
-    const [key, value] = [b.fresh(), b.fresh()];
-    const [readKey, readValue] = [getNamed(b, item, "0", key), getNamed(b, item, "1", value)];
-    const object = holdsObject(b, instr, item);
-    const fields: Arm = (r) => [
-      ...readKey.instrs,
-      readKey.get,
-      ...readValue.instrs,
-      readValue.get,
-      ...add([key, value]),
-      carried(item, r),
-    ];
-    const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Iterator value is not an entry object", r);
-    return [...object.instrs, b.branch(object.cond, fields, invalid, b.fresh(), CARRIER)];
-  };
   const fill: Arm = (r) => [
     ...b.realmIntrinsic(realmMethodId(`${collection.name}.prototype`, name), builtin),
     b.intrinsic(instr, "js.value.strict_eq", [adder, builtin], pristine),
-    ...forEachIterated(b, instr, iterable, `${collection.name} entries`, entry),
+    ...(collection.keyed
+      ? forEachIteratedEntry(b, instr, iterable, what, add)
+      : forEachIterated(b, instr, iterable, what, (item) => add(item))),
     carried(target, r),
   ];
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, `'${name}' of the new ${collection.name} is not a function`, r);
@@ -342,13 +339,13 @@ export function dynamicCollectionConstruction(
   instr: RealmConstruction,
   ctor: RealmConstructor<"collection">,
   args: readonly IrValueId[],
-  link: (collection: IrValueId) => IrInstr[] = () => [],
+  allocate: Allocation = ownAllocation,
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, ctor.name, result);
   if (withoutNew) return withoutNew;
   const [iterable] = args;
-  const create = (r: IrValueId) => [...b.selectorCall("js.object.create-collection", [], ctor.selector, r), ...link(r)];
+  const create = allocate((r) => b.selectorCall("js.object.create-collection", [], ctor.selector, r));
   if (iterable === undefined) return create(result);
   const target = b.fresh();
   const absent = b.holds(instr, iterable, ["undefined", "null"]);

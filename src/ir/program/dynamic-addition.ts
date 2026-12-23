@@ -4,7 +4,9 @@
  * adds two Numbers in place and leaves any others to the program's one shared function.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { BIGINT_ABORT } from "./dynamic-bigint.js";
+import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { bigintArithmeticOr } from "./dynamic-numeric-operators.js";
+import { pair } from "./dynamic-operand-kinds.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { SYMBOL_CONVERSION } from "./dynamic-symbol.js";
 import {
@@ -14,13 +16,13 @@ import {
   type ChainBuilders,
   type conversionBuilders,
 } from "./dynamic-value-chains.js";
-import { ADD_ROLE, namesUnheldSymbol, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { ADD_ROLE, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { booleanOf, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { numbersOrShared, type OperatorCall } from "./shared-operator-site.js";
+import { numbersOrShared, sharesOperators, type OperatorCall, type OperatorExpansion } from "./shared-operator-site.js";
 import { SHARED_ADDITION_HELPER } from "./to-primitive-variants.js";
 
-/** What a `+` answers. */
-const SUM_KINDS: readonly CarrierKind[] = ["number", "string"];
+/** What a `+` answers, where the program holds the kind. */
+const SUM_KINDS: readonly CarrierKind[] = ["number", "string", "bigint"];
 
 /**
  * (#7354 Str2-c, F2) The dynamic `+` of two once-evaluated operands (`ADD_ROLE`): each operand's ToPrimitive first
@@ -67,35 +69,23 @@ export function additionBuilder(
       intrinsic(instr, "js.number.box", [total], r),
     ];
   };
-  /** `otherwise`, unless an operand's `+` role is `role`: then `answer`. */
-  const unlessRole = (
-    instr: IrInstr,
-    operands: readonly IrValueId[],
-    role: (typeof ADD_ROLE)[CarrierKind],
-    answer: Arm,
-    otherwise: Arm,
-  ): Arm => {
-    const tests = roleTests(instr, operands, role);
+  /** `otherwise`, unless an operand's `+` role is the TypeError: then `answer`. */
+  const unlessTypeError = (instr: IrInstr, operands: readonly IrValueId[], answer: Arm, otherwise: Arm): Arm => {
+    const tests = roleTests(instr, operands, "type-error");
     if (tests.length === 0) return otherwise;
     return (r) => {
       const { instrs, cond } = disjunction(tests);
       return [...instrs, branch(cond, answer, otherwise, r, CARRIER)];
     };
   };
-  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError, (#7732) a BigInt's the run-time abort.
+  // (#7934) A Symbol operand's numeric `+` is ToNumber's TypeError; (#8349) two BigInts are added exactly, and a
+  // BigInt with any other primitive is the mixed-type TypeError.
   const sum = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] =>
-    unlessRole(
+    unlessTypeError(
       instr,
       operands,
-      "type-error",
       (s) => typeErrorAnswer(builders, instr, SYMBOL_CONVERSION.number, s),
-      unlessRole(
-        instr,
-        operands,
-        "abort",
-        (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
-        (s) => numberSum(instr, operands, s),
-      ),
+      (s) => bigintArithmeticOr(builders, instr, "add", pair(operands), (t) => numberSum(instr, operands, t), s),
     )(r);
   const whole = (instr: OperatorCall, result = instr.result!): IrInstr[] => {
     const { instrs: prelude, values: operands } = primitivesOf(instr, instr.args);
@@ -159,18 +149,22 @@ export function additionBuilder(
       branch(strings, text("string", "string"), beside, instr.result!, CARRIER),
     ];
   };
-  // A program that names a `Symbol` it does not hold refuses ToPrimitive in the function that converts.
-  const sharing = program.sharedToPrimitive && !namesUnheldSymbol(program.objects);
+  const sharing = sharesOperators(program);
   /** (#8474) The `+` at a site: where both operands may be Numbers and one may be more, the shared function has the rest. */
   const site = (instr: OperatorCall): IrInstr[] => {
     const held = instr.args.map((operand) => kinds.kindsOf(operand));
     const undecided =
       held.every((of) => of.includes("number")) && held.some((of) => of.some((kind) => ADD_ROLE[kind] !== "numeric"));
     if (!sharing || !undecided) return whole(instr);
-    // The abort's program-wide site stays at the first addition.
-    if (held.some((of) => of.includes("bigint"))) builders.abortSite(BIGINT_ABORT.sum, true);
-    kinds.learn(instr.result!, SUM_KINDS);
+    kinds.learn(
+      instr.result!,
+      SUM_KINDS.filter((kind) => kind !== "bigint" || builders.admitted.includes(kind)),
+    );
     return numbersOrShared(builders, instr, SHARED_ADDITION_HELPER, (r) => numberSum(instr, instr.args, r));
   };
-  return { site, shared };
+  const expansions = new Map<string, OperatorExpansion>([
+    [IR_DYN_ADD_FN, site],
+    [SHARED_ADDITION_HELPER, shared],
+  ]);
+  return { expansionOf: (symbol: string) => expansions.get(symbol) };
 }

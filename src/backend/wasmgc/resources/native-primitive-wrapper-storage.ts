@@ -262,7 +262,7 @@ export function requireCompletedNativePrimitiveWrapperStorage(
       if (
         preparedIrDataMismatch(
           { locals: token.object.locals, body: token.object.body },
-          { locals: expected.locals, body: expected.body },
+          { locals: expected.locals, body: tx.storedBody(expected.body) },
         )
       )
         fail("noncanonical stateful wrapper body");

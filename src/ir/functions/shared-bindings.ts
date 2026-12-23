@@ -49,7 +49,8 @@ export function storageWithin(region: ts.Node, symbol: ts.Symbol, checker: ts.Ty
   return written.has(symbol) || hasDynamicScope(region) ? "cell" : "copy";
 }
 
-const ownsBindings = (node: ts.Node): boolean => ts.isFunctionLike(node) || ts.isSourceFile(node);
+const ownsBindings = (node: ts.Node): boolean =>
+  ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isSourceFile(node);
 
 function sharedSymbols(region: ts.Node, checker: ts.TypeChecker): SharedSymbols {
   const known = analysed.get(region);

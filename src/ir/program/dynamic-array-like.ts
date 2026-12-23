@@ -9,16 +9,16 @@ import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js"
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { InPlaceCall } from "./builtin-method-algorithms.js";
-import { DETACHED_BUFFER_MESSAGE, REALM_BRAND, isFamilyPrimitive } from "./builtin-prototype-keys.js";
+import { DETACHED_BUFFER_MESSAGE, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily } from "./dynamic-value-kinds.js";
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   TO_OBJECT,
   argumentCount,
-  getNamed,
   isStringObject,
   realmCall,
   typeError,
@@ -26,7 +26,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -40,6 +40,31 @@ export const stringMutation =
   (b: ObjectStaticBuilders, instr: IrInstr, method: string): Arm =>
   (result) =>
     typeErrorAnswer(b, instr, `Array.prototype.${method} cannot change a String's length or characters`, result);
+
+/**
+ * (#8581) `written` of `object`, except a String object where `writes` holds: its first Set or deletion fails, the
+ * TypeError ({@link stringMutation}).
+ */
+export const unlessStringWrite = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  writes: (some: IrValueId) => IrInstr[],
+  written: Arm,
+): Arm => {
+  if (!b.program.objects.mayHoldStringObjects) return written;
+  return (r) => {
+    const [some, fails] = [b.fresh(), b.fresh()];
+    const stringObject = isStringObject(b, instr, object);
+    return [
+      ...stringObject.instrs,
+      ...writes(some),
+      booleanOf("i32.and", stringObject.string, some, fails),
+      b.branch(fails, stringMutation(b, instr, method), written, r, CARRIER),
+    ];
+  };
+};
 
 /**
  * The `onString` of a method that reads a String's elements as an array-like (join, forEach, every, filter): a String converts to its String
@@ -76,7 +101,7 @@ export function arrayLikeReceiver(
 /**
  * ToObject of `value` (held as one of `kinds`) into `object`, for `reader` to read as an array-like: a String answers
  * `onString` where given. Null and undefined are ToObject's TypeError; a primitive whose wrapper the realm does not
- * hold, and (#8120) a Symbol or a BigInt, whose wrapper objects are not implemented, are the run-time abort.
+ * hold is the run-time abort.
  */
 export function arrayLikeObject(
   b: ObjectStaticBuilders,
@@ -87,15 +112,13 @@ export function arrayLikeObject(
   onString: Arm | undefined,
   object: IrValueId,
 ): IrInstr[] {
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     object,
     (kind, r) => {
       if (kind === "string" && onString) return onString(r);
       if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, r);
-      if (isFamilyPrimitive(kind))
-        return b.abort(instr, `${reader} of ${article(kind)}: ${OBJECT_TAG[kind]} objects are not implemented`, r);
       return (
         heldObjectOf(b, b.program.objects, value, kind, r) ??
         b.abort(instr, `${reader} needs an unheld primitive wrapper`, r)
@@ -202,7 +225,7 @@ export function readArrayLikeLength(
   result: IrValueId,
 ): LengthRead {
   const [value, whole] = [b.fresh(), b.fresh()];
-  const length = getNamed(b, object, "length", value);
+  const length = getNamedOf(b, object, "length", value);
   return {
     key: length.key,
     instrs: [
@@ -261,7 +284,7 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
 /** (#8098) Get(`object`, ToString(`index`)) of an integral Number `index` into `value`. */
 export function getIndex(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
   const key = b.fresh();
-  return [...indexKey(b, index, key), realmCall("js.object.get", [object, key, object], value)];
+  return [...indexKey(b, index, key), objectOperation(b, "get", [object, key, object], value)];
 }
 
 /**
@@ -277,8 +300,8 @@ export function presentElement(
 ): IrInstr[] {
   const [has, value] = [b.fresh(), b.fresh()];
   return [
-    realmCall("js.object.has", [object, key], has),
-    statementIf(has, [realmCall("js.object.get", [object, key, object], value), ...present(value)], absent),
+    objectOperation(b, "has", [object, key], has),
+    statementIf(has, [objectOperation(b, "get", [object, key, object], value), ...present(value)], absent),
   ];
 }
 
@@ -305,6 +328,17 @@ export function emptyArray(b: ObjectStaticBuilders, array: IrValueId, count?: nu
     realmCall("js.object.create-array", [length], array),
     ...(count === undefined ? [] : [writeSlot(count, length)]),
   ];
+}
+
+/** CreateDataProperty(`object`, `key`, `value`) on an ordinary object that takes it. */
+export function createDataProperty(
+  b: Pick<ObjectStaticBuilders, "fresh">,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [object, key, value, word])];
 }
 
 /**
@@ -435,7 +469,7 @@ export function setOrThrow(
 ): IrInstr[] {
   const ok = b.fresh();
   return [
-    realmCall("js.object.set", [object, key, value, object], ok),
+    objectOperation(b, "set", [object, key, value, object], ok),
     requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
   ];
 }
@@ -444,7 +478,7 @@ export function setOrThrow(
 export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: IrValueId, key: IrValueId): IrInstr[] {
   const deleted = b.fresh();
   return [
-    realmCall("js.object.delete", [object, key], deleted),
+    objectOperation(b, "delete", [object, key], deleted),
     requireSuccess(b, deleted, `Cannot delete property in Array.prototype.${method}`),
   ];
 }

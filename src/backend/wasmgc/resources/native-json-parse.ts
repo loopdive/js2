@@ -8,23 +8,24 @@ import {
   decimalRounded,
   decimalFromSpan,
 } from "../../../runtime/wasmgc/values/decimal-to-binary64.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
 import {
   CREATE_DATA_PROPERTY as DATA,
   sourceObjectCreate,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 
 const extern: ValType = { kind: "externref" },
   any: ValType = { kind: "anyref" },
   i32: ValType = { kind: "i32" };
-const local = (index: number): Instr => ({ op: "local.get", index });
-const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: number): PlainInstr => ({ op: "call", funcIdx });
 
 export function reserveJsonParser(
   tx: PhysicalModuleReservations,
@@ -81,7 +82,7 @@ export function fillJsonParser(
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   if (!arrays?.indexKey || !kernel.errorCreate)
     throw new Error("JSON.parse requires the realm's Array and SyntaxError");
-  const createError = kernel.errorCreate.handle;
+  const throwSyntaxError = realmErrorThrow("SyntaxError")(k, kernel);
   const { f, decimal } = p;
   const bindings = {
     limbs: p.limbs.typeIndex,
@@ -114,19 +115,9 @@ export function fillJsonParser(
     flattenIdx: flatten.flatten.handle,
     valueFuncIdx: f.value.handle,
     strParseFuncIdx: f.string.handle,
-    throwSyntaxError: (message) => [
-      ...k.text(message),
-      { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf("SyntaxError") },
-      call(createError),
-      { op: "throw", tagIdx: k.exceptionTag },
-      { op: "unreachable" },
-    ],
+    throwSyntaxError: (message) => [...throwSyntaxError(message), { op: "unreachable" }],
   });
-  for (const role of ["value", "string", "text"] as const)
-    tx.fillFunction(f[role], {
-      locals: bodies[role].locals.map(({ type }, i) => ({ name: role + i, type })),
-      body: bodies[role].body,
-    });
+  for (const role of ["value", "string", "text"] as const) tx.fillFunction(f[role], bodies[role]);
   const record = p.reviver.record.typeIndex;
   fillJsonReviver(tx, p.reviver, deps, f.object.handle, f.text.handle);
   tx.fillFunction(
@@ -162,8 +153,8 @@ export function fillJsonParser(
       local(2),
       call(arrays.indexKey.handle),
       local(1),
-      { op: "ref.null.extern" },
-      { op: "ref.null.extern" },
+      { op: "value.null" },
+      { op: "value.null" },
       { op: "f64.const", value: DATA },
       { op: "i32.const", value: 1 },
       call(arrays.define.handle),

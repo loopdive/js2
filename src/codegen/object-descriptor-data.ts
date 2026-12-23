@@ -4,11 +4,14 @@ import type { OrdinaryDescriptorResources } from "../runtime/wasmgc/values/ordin
 import { buildOrdinaryObjectDataDescriptorBody } from "../runtime/wasmgc/values/ordinary-object-descriptor-data.js";
 import type { CodegenContext } from "./context/types.js";
 import { canonicalUndefinedExternInstrs } from "./any-helpers.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** Acquire the real undefined operand at the original descriptor-body call. */
 export function buildObjectDataDescriptorBody(ctx: CodegenContext, resources: OrdinaryDescriptorResources): Instr[] {
-  return buildOrdinaryObjectDataDescriptorBody(resources, [
-    ...canonicalUndefinedExternInstrs(ctx),
-    { op: "any.convert_extern" },
-  ]);
+  return neutralToGc(
+    buildOrdinaryObjectDataDescriptorBody(resources, [
+      ...gcFragment(canonicalUndefinedExternInstrs(ctx)),
+      { op: "value.to_object" },
+    ]),
+  );
 }

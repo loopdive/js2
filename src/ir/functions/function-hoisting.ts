@@ -13,6 +13,7 @@ import {
   identifierValueSymbol,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
+import { isInitializerCode } from "../../shared/class-syntax.js";
 import { isSimpleParameterList, isStrictContext } from "../../shared/is-strict-function.js";
 import {
   isForOfVarHeadList,
@@ -21,7 +22,7 @@ import {
   namesSimpleCatchParameter,
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import {
   argumentsUsePlan,
   collectPatternBindingNames,
@@ -36,6 +37,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { sharedStorage } from "./shared-bindings.js";
 import { directFunctionExit, statementsThroughReturn } from "./function-returns.js";
 import type { ObjectEnvironment } from "../lowering/object-environment.js";
+import { parametersOf, type VarScope } from "../../shared/var-scopes.js";
 
 /**
  * The binding in `scope` that a `var` declarator writes where it stands: its function's var ({@link bodyVarBinding}), or
@@ -150,7 +152,7 @@ export function functionEntry(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
-  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
+  const formals = parametersOf(body.parent as VarScope);
   const parameters = parameterNames(formals);
   const overlapsNonSimpleParameters = declaresOverNonSimpleParameters(formals, declarations);
   const names = new Map(hoistedBodyNames(body, checker));
@@ -239,7 +241,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     }
     if (ts.isFunctionDeclaration(node) && enclosingFunctionBody(node) === body && annexBApplies(node))
       hoisted.add(node.name!.text);
-    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node)));
+    ts.forEachChild(node, (child) => visit(child, inFunction || ts.isFunctionLike(node) || isInitializerCode(child)));
   };
   ts.forEachChild(body, (child) => visit(child, false));
   for (const [symbol, declared] of declarations) {
@@ -398,7 +400,7 @@ export function functionMutations(
     "unselected" | "functionCodeStrict" | "checker" | "resolver" | "constructorInitClassShape"
   >,
 ) {
-  const mutatedLets = collectMutatedLetNames(fn, options.unselected);
+  const mutatedLets = collectMutatedLetNames(fn.body, options.unselected, fn.parameters);
   const mapped = new Set<string>();
   // (#7926) Only a simple parameter list's arguments object is mapped (`argumentsUnmapped`).
   if (
@@ -450,11 +452,15 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 }
 
 /**
- * Locals and parameters explicitly assigned within this function's body, excluding nested functions. (#7377, #8113) On
+ * Locals and parameters explicitly assigned within this body, excluding nested functions. (#7377, #8113) On
  * the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names, and (#8521)
- * the assignments of its parameter list (`(p, a = (p = 5)) => p`).
+ * the assignments of the `parameters` before it (`(p, a = (p = 5)) => p`).
  */
-export function collectMutatedLetNames(fn: ts.FunctionLikeDeclaration, prepared = false): Set<string> {
+export function collectMutatedLetNames(
+  body: ts.ConciseBody | undefined,
+  prepared = false,
+  parameters: readonly ts.ParameterDeclaration[] = [],
+): Set<string> {
   const writes = new Set<string>();
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
@@ -466,15 +472,12 @@ export function collectMutatedLetNames(fn: ts.FunctionLikeDeclaration, prepared 
       if (prepared && node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
       return;
     }
-    if (prepared && ts.isForInStatement(node)) {
-      const head = node.initializer;
-      if (ts.isIdentifier(head)) writes.add(head.text);
-      else if (ts.isVariableDeclarationList(head) && isVarDeclarationList(head)) {
-        const name = head.declarations[0]?.name;
-        if (name && ts.isIdentifier(name)) writes.add(name.text);
-      }
+    // (#8336) So is the code of an initializer.
+    if (prepared && node !== body && isInitializerCode(node)) {
+      return;
     }
-    if (prepared && ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node)) writes.add(node.text);
+    if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
+      writes.add(node.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (
@@ -491,8 +494,8 @@ export function collectMutatedLetNames(fn: ts.FunctionLikeDeclaration, prepared 
     }
     forEachChild(node, visit);
   };
-  if (prepared) fn.parameters.forEach(visit);
-  if (fn.body) visit(fn.body);
+  if (prepared) parameters.forEach(visit);
+  if (body) visit(body);
   return writes;
 }
 

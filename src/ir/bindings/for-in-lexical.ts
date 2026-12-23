@@ -8,12 +8,19 @@ import { demoteToLegacy, IrUnsupportedError } from "../outcomes.js";
 /** The head's `let` or `const`, bound afresh for each key, or "tdz" where the receiver throws on reading it. */
 type LexicalForInHead = "tdz" | { readonly declaration: ts.VariableDeclaration; readonly isConst: boolean };
 
-export interface ForInHead<Target> {
-  readonly name: ts.Identifier;
-  readonly target: Target | undefined;
-  readonly lexical?: LexicalForInHead;
-  readonly throughRecords?: true;
-}
+/**
+ * How a for-in head takes each key: a name (its binding `target`, a `lexical` declaration, the `with` records, or the
+ * loop's own slot where it names none), or (#8346) a web-compat `call`, evaluated and then thrown on.
+ */
+export type ForInHead<Target> =
+  | {
+      readonly kind: "name";
+      readonly name: ts.Identifier;
+      readonly target: Target | undefined;
+      readonly lexical?: LexicalForInHead;
+      readonly throughRecords?: true;
+    }
+  | { readonly kind: "call"; readonly call: ts.CallExpression };
 
 /** The shared declaration shape. Only the Prepared producer can supply lexical heads. */
 export function forInDeclaration(

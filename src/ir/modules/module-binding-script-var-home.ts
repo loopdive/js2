@@ -43,10 +43,11 @@ import {
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
+import { programParts } from "../realm-library/program-parts.js";
 import type { ModuleExports } from "./module-export-resolution.js";
 
-/** The types the resolver has a typed `let`/`const` storage for: none for a union of them or a BigInt. */
-const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
+/** The types a `let`/`const` has a typed global for: none for a union of them, a BigInt or (#8769) a string. */
+const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
 
 /**
  * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
@@ -72,7 +73,8 @@ export function irOwnedScriptVarHome(
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
-  const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
+  // (#8373) A realm library is the sole source of its own part, and leaves the program's sole source the sole one.
+  const soleSources = new Set(programParts(startupSources).flatMap((part) => (part.length === 1 ? part : [])));
   const presentsExports =
     storesDynamic !== undefined && entrySource !== undefined && entryExportsOnlyLocalBindings(checker, entrySource);
   // (#7715, #8569) Such a module's initializer runs before any importer can call back into it. Importers read the same
@@ -81,7 +83,7 @@ export function irOwnedScriptVarHome(
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
     return (
-      source === soleSource ||
+      soleSources.has(source) ||
       (initializesBeforeItsReaders(source) &&
         binding !== undefined &&
         (presentsExports || !sourceModuleExportsSymbol(source, binding, checker)))
@@ -93,9 +95,13 @@ export function irOwnedScriptVarHome(
     // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and store rules.
     // (#7953) A pattern leaf holds what a [[Get]] answered, whatever the checker types it.
     if (moduleBindingLexicalFlags(declaration) !== 0) {
-      const typed = (checker.getTypeAtLocation(declaration.name).flags & TYPED_LEXICAL_STORAGE) !== 0;
+      const { flags } = checker.getTypeAtLocation(declaration.name);
+      const typed = (flags & TYPED_LEXICAL_STORAGE) !== 0;
+      // (#8769) A string has no other home, and it stores no hoisted `undefined`, so a script that runs first reads no
+      // null.
+      const owned = ownsStartup(declaration) || (!leaf && (flags & ts.TypeFlags.StringLike) !== 0);
       return storesDynamic &&
-        ownsStartup(declaration) &&
+        owned &&
         (leaf || (declaration.type === undefined && (!typed || storesDynamic(declaration))))
         ? "dynamic"
         : undefined;

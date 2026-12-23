@@ -11,8 +11,10 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
-import { NATIVE_ERROR_CONSTRUCTORS, OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError, readBuiltinRealmGlobal } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -106,25 +108,6 @@ export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly F
   arrays.define,
 ];
 
-/** The realm's RangeError selector (`js.object.create-error`). */
-const RANGE_ERROR = NATIVE_ERROR_CONSTRUCTORS.indexOf("RangeError");
-
-/**
- * A thrown RangeError whose message is a realm literal. Where the realm holds the Error family it holds RangeError
- * with the family that throws it (`native-realm-requirements.ts`); elsewhere no code reads a thrown value.
- */
-export const realmRangeError =
-  (d: ReturnType<typeof nativeBuiltinFunctionOperands>, { errorCreate }: NativeBuiltinFunctionReservations) =>
-  (message: string): Instr[] =>
-    errorCreate
-      ? [
-          ...d.text(message),
-          { op: "i32.const", value: RANGE_ERROR },
-          { op: "call", funcIdx: errorCreate.handle },
-          { op: "throw", tagIdx: d.exceptionTag },
-        ]
-      : builtinTypeError(d, d.text(message));
-
 export function fillNativeRealmArrays(
   tx: PhysicalModuleReservations,
   arrays: NativeRealmArrays,
@@ -133,6 +116,7 @@ export function fillNativeRealmArrays(
     readonly values: NativeValueReservations;
     /** The descriptor pack's accessor ValidateAndApplyPropertyDescriptor. */
     readonly defineAccessorBody: FunctionReservation;
+    readonly isCallable: FuncHandle;
   },
 ): void {
   const { kernel, values } = dependencies;
@@ -140,6 +124,7 @@ export function fillNativeRealmArrays(
   const operands: RealmArrayOperands = {
     kernel: d,
     read: kernel.functions.get.handle,
+    isCallable: dependencies.isCallable,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
@@ -159,7 +144,7 @@ export function fillNativeRealmArrays(
     anyStringTypeIdx: d.propertyStringType,
     lengthKey: d.lengthKey,
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
-    throwRangeError: realmRangeError(d, kernel),
+    throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
@@ -203,11 +188,11 @@ export function nativePartialOwnKeyReceivers(
     return row.abort.handle;
   };
   return [
-    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as Instr[] },
-    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as Instr[] })),
+    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as NeutralInstr[] },
+    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as NeutralInstr[] })),
     ...d.entries.map(({ id, singleton }) => ({
       id,
-      receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+      receiver: [{ op: "global.get", index: singleton }, { op: "value.from_object" }] as NeutralInstr[],
     })),
   ]
     .filter(({ id }) => ids.includes(id))

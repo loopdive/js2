@@ -39,6 +39,7 @@ on:
     branches: [main]
     paths: &test262-paths
       - ".github/actions/setup-node-pnpm/action.yml"
+      - ".github/workflows/test262-legacy-shards.yml"
       - ".github/workflows/test262-sharded.yml"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -69,6 +70,7 @@ on:
       - "scripts/test262-edition-ratchet.ts"
       - "scripts/test262-edition-ratchet-baseline.json"
       - "scripts/test262-edition-verdict.sh"
+      - "scripts/build-test262-bundles.sh"
       - "scripts/test262-post-merge-alarm.mjs"
       - "scripts/lib/test262-timeout-watch.mjs"
       - ".github/actions/test262-runner-setup/action.yml"
@@ -1323,6 +1325,7 @@ jobs:
       legacy_scope: ${{ steps.legacy.outputs.scope }}
       legacy_chunks: ${{ steps.legacy.outputs.chunks }}
       legacy_matrix: ${{ steps.legacy.outputs.matrix }}
+      legacy_max_parallel: ${{ steps.legacy.outputs.max_parallel }}
     steps:
       - name: Read the current-edition config
         uses: actions/checkout@v5
@@ -1405,26 +1408,32 @@ jobs:
         id: legacy
         env:
           EVENT_NAME: ${{ github.event_name }}
+        # max_parallel: on push 8, so the lane that follows every merge leaves the
+        # ~120 runners to the merge queue (#8833). The daily run starts 40 of these
+        # and 40 full IR shards together, which leaves about 40 for the queue.
         run: |
           if [ "$EVENT_NAME" = push ]; then
             scope=completed
             chunks=$(node -p "require('./scripts/test262-current-edition.json').completedChunks")
+            max_parallel=8
           else
             scope=full
             chunks=102
+            max_parallel=40
           fi
-          { echo "scope=$scope"; echo "chunks=$chunks"; echo "matrix=[$(seq -s, 1 "$chunks")]"; } >> "$GITHUB_OUTPUT"
+          { echo "scope=$scope"; echo "chunks=$chunks"; echo "max_parallel=$max_parallel"; echo "matrix=[$(seq -s, 1 "$chunks")]"; } >> "$GITHUB_OUTPUT"
 
   test262-ir-measurement-shard:
     name: test262 IR standalone measurement shard ${{ matrix.chunk }}
-    needs: [compiler-path-measurement-plan, gate]
+    # Not `gate` (#8796): it is a required check itself, so waiting for it only
+    # delays the shards.
+    needs: compiler-path-measurement-plan
     # (#7551) `!cancelled()` + explicit results: `changes` (an ancestor of the
     # plan) does not run on schedule, and GitHub propagates a skipped ancestor
     # through the plan's always() into any dependant without a status function
     # (the #3611 hazard) — the daily full run would be skipped silently.
     if: |
       !cancelled() &&
-      (github.event_name != 'merge_group' || needs.gate.result == 'success') &&
       needs.compiler-path-measurement-plan.outputs.deferred == '' &&
       needs.compiler-path-measurement-plan.result == 'success' &&
       needs.compiler-path-measurement-plan.outputs.run == 'true'
@@ -1563,13 +1572,21 @@ jobs:
           submodules: recursive
           # The edition baseline is searched on the first-parent lineage.
           fetch-depth: ${{ needs.compiler-path-measurement-plan.outputs.scope == 'edition' && 30 || 1 }}
+          # (#8818) The queue waits for this job. An edition report reads only
+          # these files; a re-check fetches the rest itself.
+          sparse-checkout: |
+            /*
+            ${{ needs.compiler-path-measurement-plan.outputs.scope == 'edition' && '!/*/' || '' }}
+            /.github/actions/
+            /scripts/
+            /test262/
+            /tests/test262-*.ts
+          sparse-checkout-cone-mode: false
           # (#7537) This job runs the measured code; keep no token in .git.
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
-      # (#7537) The bundles are for the re-check; the IR lane links no provider.
-      - uses: ./.github/actions/test262-runner-setup
-        with:
-          providers: "false"
+      - name: Set up node dependencies
+        run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v7
         with:
           pattern: test262-measurement-ir-standalone-shard-*
@@ -1769,24 +1786,13 @@ jobs:
           exit 1
 
   test262-shard:
-    # Heavy 102-shard standalone test262 (#2519) fires ONLY for baseline/manual contexts
-    # — NOT on every PR and (#7551) NOT on every merge:
-    #   schedule (daily) → the legacy-lane audit + baseline update.
-    #   workflow_dispatch → manual reruns.
+    # The legacy standalone matrix (test262-legacy-shards.yml). It gates no PR:
+    # the merge queue gates on the IR current edition (#7551), so there is no
+    # pull_request or merge_group arm (#2519).
+    #   schedule (daily) → the full corpus: the legacy-lane audit + baseline update.
+    #   workflow_dispatch → the same, by hand.
     #   push (#7537) → the completed editions only (16 shards, no promotion),
-    #     so a completed-edition regression shows on the merge that caused it.
-    # The merge queue gates on the IR current edition instead (#7551).
-    # Deliberately NOT on pull_request: the heavy matrix used to run twice per
-    # PR (once at PR-time, once in merge_group), doubling the most expensive CI
-    # cost and adding to the event volume that can soft-throttle merge_group
-    # webhook delivery. PR-time validation is now the cheap gate (typecheck +
-    # lint) only; the merge_group is the authoritative test262 gate. Trade-off:
-    # a real regression is caught when the PR reaches the front of the queue
-    # (it fails there and is ejected) rather than at PR-open time.
-    #
-    # (#7551) merge_group does not run this job: the queue gates on the IR
-    # current edition (`test262-ir-measurement-shard`). This job keeps the
-    # same 102 standalone shards for push baseline updates and manual reruns.
+    #     so a completed-edition regression shows on the merges that caused it.
     needs:
       [
         changes,
@@ -1796,17 +1802,8 @@ jobs:
         admit-measurement-baseline,
         compiler-path-measurement-plan,
       ]
-    # (#7551, #7537) The full legacy lane runs DAILY (schedule) and on
-    # dispatch, no longer per merge: the merge queue gates on the IR current
-    # edition, and this run is the after-the-fact audit plus baseline promotion
-    # for everything else. A push runs only the completed editions. `changes` does not run on schedule, hence a status
-    # function (!cancelled(), so a cancelled run stops) and the explicit
-    # results of the jobs that do run.
-    #
-    # max-parallel 40: the daily run starts this matrix and the full IR one
-    # (also 40) together; 80 of the ~120 runners leaves about 40 for the merge
-    # queue's own IR gate, which then runs its shards in waves instead of
-    # stalling for hours (set on the matrix's `strategy` below).
+    # `changes` does not run on schedule, hence a status function (!cancelled(),
+    # so a cancelled run stops) and the explicit results of the jobs that do run.
     if: |
       !cancelled() &&
       needs.mg-artifact-probe.result == 'success' &&
@@ -1817,210 +1814,25 @@ jobs:
       (github.event_name == 'schedule' ||
        (github.event_name == 'push' && github.actor != 'github-actions[bot]') ||
        (github.event_name == 'workflow_dispatch' && !inputs.compiler_path_measurement))
-    # Runs in PARALLEL with `gate` — both are independently required by the
-    # ruleset (`cheap gate (main-ancestor + lint)` and `merge shard reports`),
-    # so PRs still can't merge unless both pass, but they don't block each
-    # other in execution. Saves ~80s of sequential gate→shards wait per run.
-    # Typecheck + lint also run locally via `.husky/pre-push` so most gate
-    # failures are caught before CI; CI gate is the safety net for
-    # --no-verify pushes and contributors without the hook.
-    name: test262 ${{ matrix.target.name }} shard ${{ matrix.chunk }}
-    runs-on: ubuntu-latest
-    # A shard normally finishes in ~5-8 min; the prior 90-min cap let a single
-    # hung shard (intermittent test262/runner stall, or the setup-node@v6 Node-25
-    # tool-cache miss → flaky direct download) wedge the whole merge queue for up
-    # to 90 min before failing. A bounded timeout fails a hung shard fast so the
-    # merge_group ejects + re-runs instead of stalling every other PR behind it.
-    # 25 → 40 (#4157 defaults flip): tuned emission adds per-compile cost, and
-    # the standalone lane's shards measured 18-22+ min under it — 25 left zero
-    # headroom and timed out 12 shards in merge-group run 31743784768.
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      max-parallel: 40
-      matrix:
-        # The existing 102-shard budget now belongs entirely to standalone.
-        chunk: ${{ fromJson(needs.compiler-path-measurement-plan.outputs.legacy_matrix) }}
-        target:
-          - name: standalone
-            test262_target: standalone
-            result_prefix: test262-standalone
-
-    env:
-      # BASELINE-COMPATIBILITY CONTRACT (#3425): merge_group has no dispatch
-      # input, so this fallback must match refresh-baseline.yml's default and
-      # fallback. Pool contention affects compile_timeout classification; a
-      # candidate measured with 3 workers is not comparable to the currently
-      # published pool-4 baseline. If an audited baseline intentionally moves
-      # to 3 later, change BOTH workflows together after validating the new
-      # baseline rather than changing this gate in isolation.
-      COMPILER_POOL_SIZE: ${{ inputs.compiler_pool_size || '4' }}
-      # The Test262 file fork occasionally lazy-loads the full multi-source
-      # compiler for fixture tests. That process is separate from the four
-      # 512 MiB compiler workers; 512 MiB for the parent proved insufficient
-      # on standalone shards 10/17 in #4402. Match the repo's issue/equivalence
-      # gates and leave compiler-worker limits unchanged.
-      VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"
-      # (#4157 defaults flip) Compiler pool workers default to a 512 MiB
-      # max-old-space (scripts/compiler-pool.ts). Tuned emission allocates
-      # measurably more per compile (bigger bodies, IC arm copies), and V8
-      # near its heap ceiling degrades superlinearly into GC thrash — the
-      # amplifier that turned a ~12-15 % per-compile cost into 40 %+ shard
-      # wall. ubuntu-latest has 16 GB; 4 workers x 1 GiB + the 1 GiB parent
-      # still leaves two-thirds of the machine free.
-      TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"
-      # (#2947) The #2138 IR-first measurement lane: '1' ONLY on a
-      # workflow_dispatch that opted in via the ir_first input; the empty
-      # string on every other event/run is falsy for the compiler's truthyEnv
-      # reader, so all default lanes stay byte-identical. The runner's compile
-      # workers inherit the job env, and results are never cached across runs,
-      # so a flag-on dispatch measures a full fresh compile of every test.
-      JS2WASM_IR_FIRST: ${{ github.event_name == 'workflow_dispatch' && inputs.ir_first && '1' || '' }}
-      # (#3927) Same pattern as JS2WASM_IR_FIRST directly above: '1' only on a
-      # workflow_dispatch that opted in via layout_emit; empty string (falsy for
-      # truthyEnv) everywhere else, so all default lanes stay byte-identical.
-      # The flag is additionally standalone-gated inside the compiler itself.
-      JS2WASM_FNCTOR_LAYOUT_EMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.layout_emit && '1' || '' }}
-      TEST262_INCLUDE_PROPOSALS: ${{ github.event_name != 'workflow_dispatch' && '1' || (inputs.include_proposals && '1' || '0') }}
-      TEST262_CHUNK_TOTAL: ${{ needs.compiler-path-measurement-plan.outputs.legacy_chunks }}
-      RUN_TIMESTAMP: ${{ github.run_id }}-${{ matrix.target.name }}-chunk${{ matrix.chunk }}
-      TEST262_TARGET: ${{ matrix.target.test262_target }}
-      TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}
-      # (#3451 slice 6) THE AUTHORITATIVE HOST ORACLE IS THE LINKED HARNESS.
-      # The harness prefix is compiled once per include-set into a provider
-      # module and each test body is compiled against it, instead of
-      # re-compiling the whole assembly per row. Host cells only: the flag is
-      # honoured exactly when `TEST262_TARGET` resolves to undefined
-      # (tests/test262-shared.ts, `ORACLE_MODE === "linked" && IS_HOST_LANE`),
-      # so the standalone cells of this same matrix are byte-identical to
-      # before. `TEST262_RESULT_PREFIX` is deliberately UNCHANGED, so every
-      # downstream path (merge-report, regression gate, promote-baseline,
-      # edition ratchet, Pages) is untouched and simply carries linked rows.
-      # Rows are stamped `oracle_lane: linked-harness` (or
-      # `linked-harness-fallback`), and ORACLE_VERSION 14 is what makes the
-      # first main run a forward re-baseline rather than a cross-lane refusal.
-      # Measured before the flip (#6486 P3e, run 35178155322): 98.15 % verdict
-      # agreement with the honest lane, 422 pass->fail / 365 fail->pass,
-      # net -57, no uncatchable-trap bucket.
-      TEST262_ORACLE_MODE: linked
-      JS2WASM_EVAL_ENGINE: ${{ matrix.target.test262_target == 'standalone' && (inputs.eval_engine || 'quickjs') || '' }}
-      # (#4654) The standalone lane's eval-heavy rows can legitimately exceed the
-      # 90 s per-test default: a single test262 file that reconstructs a RegExp
-      # through the runtime-eval membrane runs ~65k evals at ~1.6 ms each, so it
-      # needs 130-200 s of honest work. Vitest kills a test that blows the limit
-      # WITHOUT writing a jsonl row, so the run under-reports its own denominator
-      # instead of recording a failure (measured on the same mechanism: 202 of 816
-      # eval-code rows missing at 2 workers). Only tests that would otherwise be
-      # KILLED consume the extra budget; the job's timeout-minutes is the real cap.
-      # Host cells keep the 90 s default (empty = tests/test262-shared.ts default).
-      TEST262_IT_TIMEOUT_MS: ${{ matrix.target.test262_target == 'standalone' && '300000' || '' }}
-      # The shared provider artifact makes QuickJS the authoritative CI
-      # standalone lane. Host cells leave the flag empty; the interpreter
-      # escape hatch still uses this full-tier switch.
-      TEST262_FULL_RUNTIME_EVAL: ${{ matrix.target.test262_target == 'standalone' && '1' || '' }}
-      # #1954 — empty (= run everything) unless the PR body opts into a scope.
-      # Applied in runTest262Chunk BEFORE source read/compile, so out-of-scope
-      # tests cost nothing. Only ever non-empty on pull_request events.
-      TEST262_PATH_FILTER: ${{ needs.changes.outputs.test262_scope }}
-      # (#5353) The compile-once `Temporal` provider, pre-warmed by the
-      # `temporal-provider` job and downloaded above. The worker links it only
-      # when this directory carries a stamp whose key matches the provider it
-      # would build — a cold build is ~42 s against a 30 s fork kill, so an
-      # absent/mismatched stamp means the rows run unlinked (announced on
-      # stderr), never a per-row timeout. (#5383 S3) Standalone cells read the
-      # same directory, keyed to their own stamp.
-      JS2WASM_TEMPORAL_CACHE: .test262-cache/temporal
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          fetch-depth: 1
-
-      # (#7537) Node, pnpm, the dependencies, the bundles and the two provider
-      # artifacts; shared with the IR shards and both re-checks. There is
-      # deliberately NO actions/cache step for .test262-cache: the on-disk
-      # wasm/meta result cache is disabled in the runner (tests/test262-shared.ts
-      # passes empty wasmPath/metaPath to the fork pool). Re-add one together
-      # with that cache if it is ever re-enabled.
-      - name: Setup Node and pnpm (cached)
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Set up the test262 runner
-        uses: ./.github/actions/test262-runner-setup
-        with:
-          providers: "true"
-
-      - name: Select the completed editions' tests (#7537)
-        # A push measures only the editions the legacy lane has finished; the
-        # runner filters discovery before it partitions, so the plan's chunk
-        # count splits exactly this list.
-        if: needs.compiler-path-measurement-plan.outputs.legacy_scope == 'completed'
-        run: |
-          node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions completed \
-            --test262 test262 --out "$RUNNER_TEMP/completed-paths.txt"
-          echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/completed-paths.txt" >> "$GITHUB_ENV"
-
-      - name: Run shard
-        run: |
-          mkdir -p vitest-blob
-          set +e
-          export TEST262_CHUNK_INDEX=$(( ${{ matrix.chunk }} - 1 ))
-          node node_modules/vitest/dist/cli.js run tests/test262-chunk-dynamic.test.ts \
-            --reporter=blob \
-            --outputFile=vitest-blob/blob-${{ matrix.target.name }}-${{ matrix.chunk }}.json
-          exit_code=$?
-          set -e
-          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then
-            echo "Vitest exited with unexpected code $exit_code"
-            exit "$exit_code"
-          fi
-          completion_marker=$(find benchmarks/results -maxdepth 1 -name "${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.shard-*.complete.json" -print -quit)
-          if [ -z "$completion_marker" ] || [ ! -s "$completion_marker" ]; then
-            echo "::error::Test262 shard did not reach afterAll; refusing partial JSONL evidence"
-            exit 2
-          fi
-          node scripts/validate-test262-completeness.mjs \
-            --input "benchmarks/results/${TEST262_RESULT_PREFIX}-results-${RUN_TIMESTAMP}.jsonl" \
-            --manifest "$completion_marker" \
-            --expected-shards 1
-          echo "vitest_exit_code=$exit_code" >> "$GITHUB_OUTPUT"
-
-      - name: Upload shard artifacts
-        id: upload_shard
-        uses: actions/upload-artifact@v6
-        if: always()
-        # #3404 — continue on a transient upload flake so the retry below can
-        # run; only if BOTH attempts fail does the shard (and thus the promote,
-        # which `needs:` the shard job) fail.
-        continue-on-error: true
-        with:
-          retention-days: 1
-          name: test262-${{ matrix.target.name }}-shard-${{ matrix.chunk }}
-          path: |
-            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.jsonl
-            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.shard-*.complete.json
-          if-no-files-found: warn
-
-      # #3404 — a single transient artifact-upload flake (e.g. `Failed to
-      # CreateArtifact: … ETIMEDOUT` on the upload step, NOT a test failure) on
-      # ONE of the 100+ shards otherwise aborts the whole promote. Retry the
-      # upload once; it is idempotent and `overwrite` clears any partially
-      # finalized artifact from the first attempt. This does NOT weaken the
-      # merge step's incomplete-data sanity floor: a genuinely empty shard
-      # (no files) is a `warn`, not a failure, so it never triggers this retry.
-      - name: Retry shard artifact upload on transient flake (#3404)
-        if: always() && steps.upload_shard.outcome == 'failure'
-        uses: actions/upload-artifact@v6
-        with:
-          retention-days: 1
-          name: test262-${{ matrix.target.name }}-shard-${{ matrix.chunk }}
-          overwrite: true
-          path: |
-            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.jsonl
-            benchmarks/results/${{ matrix.target.result_prefix }}-results-${{ env.RUN_TIMESTAMP }}.shard-*.complete.json
-          if-no-files-found: warn
+    # On push one lane at a time (#8833): a merge that lands meanwhile waits, and
+    # a newer one replaces it. The next measured push covers the skipped merges:
+    # `merge-report` compares against the nearest measured commit.
+    concurrency:
+      group: test262-legacy-shards-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
+    name: legacy test262
+    uses: ./.github/workflows/test262-legacy-shards.yml
+    with:
+      scope: ${{ needs.compiler-path-measurement-plan.outputs.legacy_scope }}
+      chunks: ${{ needs.compiler-path-measurement-plan.outputs.legacy_chunks }}
+      matrix: ${{ needs.compiler-path-measurement-plan.outputs.legacy_matrix }}
+      max_parallel: ${{ needs.compiler-path-measurement-plan.outputs.legacy_max_parallel }}
+      path_filter: ${{ needs.changes.outputs.test262_scope }}
+      compiler_pool_size: ${{ inputs.compiler_pool_size || '4' }}
+      eval_engine: ${{ inputs.eval_engine || 'quickjs' }}
+      include_proposals: ${{ github.event_name != 'workflow_dispatch' || inputs.include_proposals }}
+      ir_first: ${{ github.event_name == 'workflow_dispatch' && inputs.ir_first }}
+      layout_emit: ${{ github.event_name == 'workflow_dispatch' && inputs.layout_emit }}
 
   merge-report:
     # Aggregate the 57 shard artifacts per target into test262 reports and gate
@@ -2112,7 +1924,21 @@ jobs:
     steps:
       - name: Fail if required test262 shards did not succeed
         if: env.SHARDS_RAN != 'true' && env.SHARD_SKIP_OK != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAYBE_REPLACED: ${{ github.event_name == 'push' && needs.test262-shard.result == 'cancelled' }}
         run: |
+          # (#8833) A newer merge replaced this push's lane while it waited: no
+          # shard ever started. A shard that hit its timeout is `cancelled` too,
+          # but it has steps.
+          if [ "$MAYBE_REPLACED" = true ]; then
+            started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+              --jq '[.jobs[] | select((.name | test("test262 standalone shard [0-9]+$")) and (.steps | length > 0))] | length')
+            if [ "$started" = 0 ]; then
+              echo "::notice::A newer merge replaced this push's completed-edition run; that run covers this commit."
+              exit 0
+            fi
+          fi
           echo "::error::test262-shard result was '${{ needs.test262-shard.result }}' for ${{ github.event_name }} by ${{ github.actor }}."
           echo "::error::The required 'merge shard reports' check must fail when shards fail or are skipped unexpectedly."
           exit 1
