@@ -130,18 +130,25 @@ function storesAsStatement(node: ts.Node): boolean {
 
 /**
  * Whether the checker keeps track of the store `node` into `variable`. It does not in a `finally`, nor for an outer
- * `catch` when an inner `try` or its `catch` stores, nor does it know the order of all parts of an expression.
+ * `catch` when an inner `try` or its `catch` stores, nor does it know the order of all parts of an expression. And it
+ * takes `var x = 1` in a `catch (x)` for a store into the variable, not into the parameter.
  */
 function isTrackedStore(node: ts.Node, variable: ts.VariableDeclaration): boolean {
   if (runnerOf(node) !== runnerOf(variable) || !storesAsStatement(node)) return false;
   let tries = 0;
   for (let child = node; child.parent && !ts.isFunctionLike(child.parent); child = child.parent) {
     const { parent } = child;
-    if (!ts.isTryStatement(parent) || isFreshIn(variable, parent)) continue;
+    if (isFreshIn(variable, parent)) continue;
+    if (ts.isCatchClause(parent) && isSameName(parent.variableDeclaration?.name, variable.name)) return false;
+    if (!ts.isTryStatement(parent)) continue;
     tries++;
     if (tries > 1 || parent.finallyBlock === child) return false;
   }
   return true;
+}
+
+function isSameName(name: ts.BindingName | undefined, other: ts.BindingName): boolean {
+  return name !== undefined && ts.isIdentifier(name) && ts.isIdentifier(other) && name.text === other.text;
 }
 
 /** Whether `variable` is visible in `scope` only, and new each time it runs. */
@@ -240,7 +247,7 @@ function typeAt(oracle: TypeOracle, node: ts.Identifier, writes: readonly Identi
   // `{ x = 1 } = o` and `var { x } = o` have no place for another name.
   const { parent } = node;
   if (ts.isShorthandPropertyAssignment(parent) && parent.objectAssignmentInitializer) return undefined;
-  const isElement = ts.isBindingElement(parent) && parent.name === node && !parent.dotDotDotToken;
+  const isElement = ts.isBindingElement(parent) && parent.name === node;
   if (isElement && !parent.propertyName && ts.isObjectBindingPattern(parent.parent)) return undefined;
   const types = writes.map((write) => storedPrimitives(oracle, write));
   if (writes.length === 0 || writes.some(readsTarget)) {

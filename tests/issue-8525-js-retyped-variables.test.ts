@@ -83,6 +83,7 @@ const FLOWS: [use: string, expected: string][] = [
     "-1\ntrue",
   ],
   [`let r = ""; let v = 1; v = "ab".slice(1); v = v.charCodeAt(0); r += v; console.log(r);`, "98"],
+  [`var e = 1; try { throw 5; } catch (e) { var e = "bad"; console.log(e); }`, "bad"],
   [`try { let v = 1; try { v = "in"; } catch { v = "out"; } console.log(v); } catch {}`, "in"],
   [`let a, b = 1; b = 2, a = b = "both"; console.log(a, b); for (b = 0; b < 2; b++); console.log(b);`, "both both\n2"],
   [`switch (y) { case "one": y = 5; break; default: y = 6; } console.log(y + 1);`, "6"],
@@ -142,6 +143,11 @@ const STILL_REJECTED: [what: string, source: string, options: { fileName: string
   [
     "a store in a catch that an outer catch sees",
     `let x = 1; try { try { throw 1; } catch { x = "s"; throw 2; } } catch { console.log(x); }`,
+    JS,
+  ],
+  [
+    "a var with the name of the catch parameter it stores into",
+    `var x = 1; x = "s"; try { throw 5; } catch (x) { var x = 2; } console.log(x);`,
     JS,
   ],
   ["a store in a case", `let x = 1; switch (1) { case (x = "s", 1): break; } console.log(x);`, JS],

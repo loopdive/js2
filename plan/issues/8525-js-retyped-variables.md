@@ -49,7 +49,8 @@ compiles today never comes there, so none can change.
   `a = b = 1` and `a = 1, b = 2`), a declaration, or the head of a loop. One amid an
   expression, as in `f(x = 1)` or `case (x = 1)`, leaves the variable whole.
 - So does a store that the checker does not see or loses: in another function, in a
-  `finally`, in a `try` inside another (the outer `catch` misses it), through the
+  `finally`, in a `try` inside another (the outer `catch` misses it), in a
+  `var x` inside `catch (x)` (which stores into the parameter), through the
   global object, in a file with `eval`, `Function` or `with`, or of an exported
   variable. And so does a read inside a destructuring pattern.
 - The checker takes a named or generator function that is called at once for code
@@ -105,5 +106,6 @@ from it keeps the initializer's type. #8524 covers results and `typeof` there.
 
 An accepted program can meet a defect that ordinary variables and values have on
 main: `[3, true]` holds `1` for `true`, `new Set("ab").size` is `0`, `h("one")` for
-`function h(p = 2)` answers `NaN`, `new Map([["b", 1]]).get("b")` is wrong, and for
+`function h(p = 2)` answers `NaN`, `new Map([["b", 1]]).get("b")` is wrong, a boolean from an
+untyped source (`x = a[0]`) fails validation for `x == 1` and `x.toString()`, and for
 `let v = "q"; v = "xy";` so are `f(...v)`, `const { [0]: c } = v` and `o[v] += 2`.
