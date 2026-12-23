@@ -51,8 +51,9 @@ number vectors, which made the case reachable.
 
 ## Result
 
-- The programs above answer as Node does on the Prepared path. Three of the four new rows of `issue-8369` are red on main
-  837d79f823; the fourth pins an index that pushes. One new test in `issue-2134` covers the check itself.
+- The programs above answer as Node does on the Prepared path. Three of the four new rows in
+  `tests/issue-8369-number-vectors.test.ts` are red on main 837d79f823; the fourth pins an index that pushes. One new test in
+  `tests/issue-2134.test.ts` covers the check itself.
 - 805 proving programs (`scripts/prepared-byte-identity.mts`): the same bytes as main 837d79f823. A store or read whose index
   or value calls a helper that writes, such as `%`, gets one more local (4 bytes in the review's example). Its loop of 40
   million stores took the same time before and after (best of 14 runs, 576 ms on both).
