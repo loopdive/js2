@@ -73,8 +73,19 @@ Also changed, beside the arrays:
   no longer so. The other pinned that a write of the global object under a computed key aborts by name; it fails on main
   itself (ceaea116b2), where the write creates the binding, so the case now compares that answer with Node.
 
-Bytes: eleven programs that name no BigInt array (ES5, for-in over the global object, TypedArrays, DataView, BigInt)
-hash the same on both.
+Bytes: twenty programs that name no BigInt array (ES5, for-in over the global object, TypedArrays with species, `from`
+and `Reflect.construct`, DataView, BigInt, RegExp, Proxy, Symbol, Promise and others) hash the same as on main, measured
+again on 2026-12-23 after the review's fixes.
+
+## Refactoring
+
+The code this change touches, in a commit of its own (five files, 23 lines fewer, the same bytes):
+
+- `dynamic-typed-array-species.ts`: `unlessAbstract` lost two parameters both callers passed alike, and
+  `typedArrayCreate` its three tests of one argument's shape (`ofLength` is the length form's check).
+- `dynamic-typed-array.ts`: the link to a `newTarget`'s prototype is a function of its own, `linkedToNewTarget`.
+- `native-realm.ts`, `native-realm-literals.ts`: ten scans of the held rows for an id are one set of ids.
+- `dynamic-bigint.ts` and `dynamic-typed-array.ts` import the `Arm` type instead of declaring it again.
 
 ## Limits
 

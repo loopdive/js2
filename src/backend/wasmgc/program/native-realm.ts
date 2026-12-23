@@ -541,9 +541,10 @@ function reserveKernelResources(
   const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
   // Keep ordinary storage extensible only when the realm reserves an object subtype.
   const heldRows = heldCatalogRows(pack.requirements.description);
+  const heldIds = new Set(heldRows.map(({ id }) => id));
   const wrapperKinds = heldWrapperKinds(heldRows);
-  const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
-  const holdsBuffers = heldRows.some(({ id }) => id === ARRAY_BUFFER_PROTOTYPE_ID);
+  const holdsDate = heldIds.has(DATE_PROTOTYPE_ID);
+  const holdsBuffers = heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
@@ -551,8 +552,8 @@ function reserveKernelResources(
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
-  const holdsGenerators = heldRows.some(({ id }) => id === GENERATOR_PROTOTYPE_ID);
-  const holdsIterators = heldRows.some(({ id }) => ITERATOR_PROTOTYPE_IDS.includes(id));
+  const holdsGenerators = heldIds.has(GENERATOR_PROTOTYPE_ID);
+  const holdsIterators = ITERATOR_PROTOTYPE_IDS.some((id) => heldIds.has(id));
   const holdsPromises = usesPromises(features);
   // The descriptor pack delegates array definitions, including length changes, to this resource.
   const holdsArrays = heldRows.some((row) => row.array);
@@ -586,9 +587,9 @@ function reserveKernelResources(
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
   const buffers = holdsBuffers
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
-        typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
-        uint8ArrayText: heldRows.some(({ id }) => UINT8_ARRAY_FUNCTION_IDS.includes(id)),
-        ...(heldRows.some(({ id }) => id === BIGINT_ARRAY_PROTOTYPE_ID) && { bigints }),
+        typedArrays: heldIds.has(TYPED_ARRAY_PROTOTYPE_ID),
+        uint8ArrayText: UINT8_ARRAY_FUNCTION_IDS.some((id) => heldIds.has(id)),
+        ...(heldIds.has(BIGINT_ARRAY_PROTOTYPE_ID) && { bigints }),
       })
     : undefined;
   const regexpUses = {

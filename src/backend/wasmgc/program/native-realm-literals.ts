@@ -46,6 +46,7 @@ export function planNativeRealmLiterals(
   const prior = cache.get(requirements)?.get(utf8Storage);
   if (prior) return prior;
   const heldRows = heldCatalogRows(requirements.description);
+  const heldIds = new Set(heldRows.map(({ id }) => id));
   const unheld = unheldKeysOf(requirements.description);
   const texts = [
     ...new Set([
@@ -62,13 +63,11 @@ export function planNativeRealmLiterals(
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7932) The buffer bodies' messages, where the realm holds the buffer family.
-      ...(heldRows.some((row) => row.id === ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
+      ...(heldIds.has(ARRAY_BUFFER_PROTOTYPE_ID) ? Object.values(REALM_BUFFER_LITERALS) : []),
       // (#7978) The TypedArray bodies' messages and tags, where the realm holds the TypedArrays.
-      ...(heldRows.some((row) => row.id === TYPED_ARRAY_PROTOTYPE_ID)
-        ? realmTypedArrayLiterals(heldRows.some((row) => row.id === BIGINT_ARRAY_PROTOTYPE_ID))
-        : []),
+      ...(heldIds.has(TYPED_ARRAY_PROTOTYPE_ID) ? realmTypedArrayLiterals(heldIds.has(BIGINT_ARRAY_PROTOTYPE_ID)) : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
-      ...(heldRows.some((row) => row.id === regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      ...(heldIds.has(regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
       // (#7934) The `description` getter's answers for the well-known symbols.
       ...(holdsSymbolDescriptionGetter(requirements.description.intrinsics) ? WELL_KNOWN_SYMBOL_DESCRIPTIONS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.

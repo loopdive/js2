@@ -26,11 +26,9 @@ import {
 import { getPrototype, whereConstructor, type Construct } from "./dynamic-function-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentOf, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /**
  * InitializeTypedArrayFromList / FromArrayLike (§23.2.5.1.4-5) of `source`: a TypedArray of its length, then each
@@ -112,6 +110,26 @@ function fromObject(
 }
 
 /**
+ * `build`'s new TypedArray, linked to `newTarget`'s prototype: GetPrototypeFromConstructor precedes iteration and
+ * buffer offset coercion, but follows ToIndex for a primitive length. The result cannot escape before its link is
+ * installed. A primitive prototype keeps the intrinsic default.
+ */
+const linkedToNewTarget =
+  (b: ObjectStaticBuilders, instr: IrInstr, newTarget: IrValueId, build: Arm): Arm =>
+  (result) => {
+    const [proto, array] = [b.fresh(), b.fresh()];
+    const link = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+      if (isOrdinaryObject(kind)) return [realmCall("js.object.set-prototype-link", [array, proto]), carried(array, r)];
+      return IS_OBJECT[kind] ? b.abort(instr, "exotic TypedArray prototype", r) : [carried(array, r)];
+    };
+    return [
+      ...getPrototype(b.functionOperations, newTarget, proto),
+      ...build(array),
+      ...b.kindChain(instr, proto, result, link, b.functionOperations.admitted, CARRIER),
+    ];
+  };
+
+/**
  * `new` of the TypedArray constructor whose element type is the i32 `element`: without an argument or with a
  * primitive, AllocateTypedArray of ToIndex of it (§23.2.5.1 steps 4 and 7); with an object (a function too),
  * {@link fromObject}.
@@ -124,32 +142,7 @@ function typedArrayConstruction(
   result: IrValueId,
   newTarget?: IrValueId,
 ): IrInstr[] {
-  // GetPrototypeFromConstructor precedes iteration and buffer offset coercion,
-  // but follows ToIndex for a primitive length. The result cannot escape before
-  // its link is installed. A primitive prototype keeps the intrinsic default.
-  const create = (build: Arm): Arm =>
-    newTarget === undefined
-      ? build
-      : (r) => {
-          const [proto, array] = [b.fresh(), b.fresh()];
-          return [
-            ...getPrototype(b.functionOperations, newTarget, proto),
-            ...build(array),
-            ...b.kindChain(
-              instr,
-              proto,
-              r,
-              (kind, s) => {
-                if (isOrdinaryObject(kind))
-                  return [realmCall("js.object.set-prototype-link", [array, proto]), carried(array, s)];
-                if (IS_OBJECT[kind]) return b.abort(instr, "exotic TypedArray prototype", s);
-                return [carried(array, s)];
-              },
-              b.functionOperations.admitted,
-              CARRIER,
-            ),
-          ];
-        };
+  const create = (build: Arm): Arm => (newTarget === undefined ? build : linkedToNewTarget(b, instr, newTarget, build));
   const first = args[0];
   const ofLength: Arm = (r) => {
     const length = b.fresh();
