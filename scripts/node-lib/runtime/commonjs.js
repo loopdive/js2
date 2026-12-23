@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+"use strict";
+/**
+ * Runs a program's own CommonJS files: `Module._load` and `makeRequireFunction` of Node's
+ * `lib/internal/modules/cjs/loader.js`, for a graph the build has already resolved. `program.files` holds, by file name,
+ * the wrapped source (or a JSON text) and what each specifier in it names; `program.cache` the modules entered so far.
+ *
+ * The state is a parameter and not a captured binding: the Prepared path has no `const` yet that a function declared
+ * beside it reads (#8477).
+ */
+function makeRequire(program, module, resolved) {
+  const require = (specifier) => {
+    const target = resolved[specifier];
+    if (target === undefined) return program.requireBuiltin(specifier);
+    return target.file === undefined ? program.requireBuiltin(target.builtin) : load(program, target.file, module);
+  };
+  require.main = program.main;
+  require.cache = program.cache;
+  return require;
+}
+
+function load(program, filename, parent) {
+  const cached = program.cache[filename];
+  if (cached !== undefined) return cached.exports;
+  const file = program.files[filename];
+  const module = { id: filename, path: file.directory, exports: {}, filename, loaded: false, children: [] };
+  program.cache[filename] = module;
+  if (parent === undefined) {
+    module.id = ".";
+    program.main = module;
+  } else parent.children.push(module);
+  try {
+    if (file.json === undefined) {
+      const require = makeRequire(program, module, file.resolved);
+      file.compiled.call(module.exports, module.exports, require, module, filename, file.directory);
+    } else module.exports = JSON.parse(file.json);
+    module.loaded = true;
+  } finally {
+    if (!module.loaded) delete program.cache[filename];
+  }
+  return module.exports;
+}
+
+module.exports = function runMain(files, main, requireBuiltin) {
+  load({ files, requireBuiltin, cache: { __proto__: null }, main: undefined }, main, undefined);
+};

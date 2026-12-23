@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
@@ -109,7 +110,7 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
-export function bindsRealm(plan: IrModuleInitPlan): boolean {
+function bindsRealm(plan: IrModuleInitPlan): boolean {
   return (
     plan.invocation.kind !== "none" ||
     plan.executable ||
@@ -123,11 +124,18 @@ export function bindsRealm(plan: IrModuleInitPlan): boolean {
 }
 
 /**
- * The Scripts the realm starts with. A called eval binds its names at the call. An empty eval text and a literal
- * Function body's source, a declaration-only unit (#8143), bind nothing of the realm.
+ * The Script whose names are the global object's: the only source of the program's own the realm starts with. A called
+ * eval binds its names at the call. An empty eval text (#8739) and a literal Function body's source, a declaration-only
+ * unit (#8143), bind nothing of the realm. A realm library (#8373) adds its properties by itself, before the Script runs.
  */
-export function startupScripts(startup: readonly IrModuleInitPlan[]): readonly IrModuleInitPlan[] {
-  return startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
+export function globalObjectOwner(
+  startup: readonly IrModuleInitPlan[],
+  sources: readonly IrSourceRecord[],
+): IrModuleInitPlan | undefined {
+  const scripts = startup.filter(
+    (plan, index) => plan.invocation.kind !== "called" && sources[index]!.kind !== "realm-library" && bindsRealm(plan),
+  );
+  return scripts.length === 1 ? scripts[0] : undefined;
 }
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */

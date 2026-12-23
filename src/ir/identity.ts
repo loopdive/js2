@@ -28,7 +28,6 @@ import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import {
   createDerivedIrUnitId,
-  createIrBindingId,
   canonicalIrIdentityNumber as canonicalNumber,
   irIdentityComponent as identityComponent,
 } from "./identity-values.js";
@@ -53,9 +52,11 @@ import {
   functionDisplayName,
   objectMemberDisplayName,
 } from "./classes/class-method-names.js";
-import { moduleEvaluationOrder, requestsNoModule } from "./modules/module-evaluation-order.js";
+import { moduleEvaluationOrder } from "./modules/module-evaluation-order.js";
+import type { RequestsModule } from "./modules/module-requests.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
 import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
+import { isLibrarySource } from "./realm-library/program-parts.js";
 import type { IrPreparationFailure } from "./outcomes.js";
 import type {
   IrSourceKind,
@@ -165,8 +166,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-  /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`), not by name. */
-  readonly evaluationOrder?: boolean;
+  /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`) by these requests, not by name. */
+  readonly requestsModule?: RequestsModule;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
@@ -320,7 +321,7 @@ function sourceKind(sourceFile: ts.SourceFile, entry: ts.SourceFile | string | u
   }
   if (sourceFile.isDeclarationFile) return "library";
   if (isSyntheticFileName(sourceFile.fileName)) return "synthetic";
-  return "source";
+  return isLibrarySource(sourceFile) ? "realm-library" : "source";
 }
 
 function sourceKeys(
@@ -421,7 +422,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
     }
   };
   for (const statement of source.sourceFile.statements) {
-    if (options.evaluationOrder && requestsNoModule(statement)) continue;
+    if (options.requestsModule?.(statement) === false) continue;
     if (
       (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
       statement.moduleSpecifier &&
@@ -440,7 +441,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
   return [...dependencies];
 }
 
-/** Dependency-first SCC order; canonical source-key order breaks every tie, unless the caller asks for `evaluationOrder`. */
+/** Dependency-first SCC order; canonical source-key order breaks every tie, unless the caller gives `requestsModule`. */
 function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: string; kind: IrSourceKind }>(
   keyed: readonly T[],
   options: BuildIrUnitInventoryOptions,
@@ -451,7 +452,7 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
   const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
-  if (options.evaluationOrder) return moduleEvaluationOrder(lexical, requested);
+  if (options.requestsModule) return moduleEvaluationOrder(lexical, requested);
   const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
   const indices = new Map<T, number>();
   const lowLinks = new Map<T, number>();

@@ -48,11 +48,16 @@ reached from a cycle and an entry on a cycle all differed, 10 of 10.
 - **Order.** `src/ir/modules/module-evaluation-order.ts`, new: a depth-first walk from the entry. A request of a module that
   is still waiting does not wait for it, which is the specification's order for cycles as well. Sources no request
   reaches follow in their canonical order; beside a Script entry, which requests nothing, nothing changes.
-- **Where it applies.** A new inventory option `evaluationOrder`, which the Prepared producer sets. The inventory itself is
+- **Where it applies.** A new inventory option `requestsModule`, which the Prepared producer gives. The inventory itself is
   in evaluation order there, so the checks above stay as they are, and a separate startup order is not needed. The
   ordinary pipeline does not set it and keeps its ids. `sourceDependencies` returns the requests in source order and the
   canonical order sorts them where it needs to.
-- **Requests.** `import` and `export … from` in any form, once each. `import type` and `export type` request nothing.
+- **Requests.** `src/ir/modules/module-requests.ts`, new, is the one answer, for the order and for the import graph of
+  `ModuleExports`. In a JavaScript file every `import` and `export … from` requests its module. In a TypeScript file the
+  statements tsc emits by default do: a binding no code uses as a value is dropped, and a statement that loses its last
+  binding with it (`import { B }` for a type, `import { type B }`, a default interface, a namespace used in types,
+  `typeof q` in a type, `export { type T } from`). The emit resolver's `isReferencedAliasDeclaration` answers the same, but
+  is internal and needs a full check of the file; the walk reuses `isValueReference` and `identifierValueSymbol`.
 - **Early reads.** On a cycle the right order lets a module call functions of modules that have not run. A `let`, `const` or
   default export answers by its TDZ slot. A `var` or a function's value has none, and a read would give 0 or an
   empty reference where the specification gives `undefined` or the function. `src/ir/modules/early-module-reads.ts`, new,
@@ -79,8 +84,20 @@ reached from a cycle and an entry on a cycle all differed, 10 of 10.
   file changes its verdict.
 - Bytes: seven one-source programs on both pipelines, and three programs of several modules on the ordinary pipeline
   (standalone and gc), are identical. A Prepared program whose names are already in evaluation order is too.
-- Some programs on a cycle that compiled before are refused now: those where early code reads a `var`. Their answer
-  was right or wrong by the names of the files.
+- Refused although nothing runs early. The analysis does not run the program: it counts every `var` that early code
+  names, or a function it names (in any number of steps) names. On a cycle, or in a module reached from one, these
+  compiled before and are refused now, where `g` is a function that reads a `var` of a module that runs later:
+  - `reg(() => g(1))` or `reg(g)` where `reg` does not call its argument, and `export default () => g(1)`;
+  - `if (flag) g(1)` where `flag` is false;
+  - a call of `g` that takes the branch without the `var`.
+
+  A `let` or `const` is not refused there: its TDZ slot answers at run time. Doing the same for a `var` is not small. On
+  a cycle its home is typed (an f64 has no `undefined`), and `undefined` is an object of the realm that only code can
+  store (#8830), so each such home would need the dynamic carrier and a store before the first module runs. #8616.
+- TypeScript's erased imports: 262 files compared statement by statement with what tsc emits, no difference. A module that
+  is named for types alone and requested by none is still part of the program and runs after the entry, where tsc's
+  output would not load it. It ran on the base too.
+- The walk recurses, so 5,000 modules in one chain overflow the stack, as the name order does.
 - A source that no request reaches now runs after a module entry, not at its place by name. The fixture of
   `issue-3525-prepared-source-map-data.test.ts` has one, so its catalog order is updated.
 - The 114 packages of the npm lane's corpus: no case changes its verdict; one refusal names another class.

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
+import { moduleRequests, type RequestsModule } from "./module-requests.js";
 
 /**
  * (#8093) Export resolution over the program's own modules (§16.2.1.6.3 ResolveExport), the one answer the call graph,
@@ -82,7 +83,8 @@ export function createModuleExports(
     return resolution;
   };
   let graph: ImportGraph | undefined;
-  const imports = (): ImportGraph => (graph ??= importGraph(sourceFiles, moduleOf, resolvedDependencies));
+  const imports = (): ImportGraph =>
+    (graph ??= importGraph(sourceFiles, moduleOf, moduleRequests(checker), resolvedDependencies));
   let early: ReadonlySet<ts.SourceFile> | undefined;
   const importsOf = (module: ts.SourceFile): readonly ts.SourceFile[] => imports().get(module)!;
   const mayRunBeforeItsImports = (module: ts.SourceFile): boolean =>
@@ -114,19 +116,20 @@ function importedName(binding: ts.ImportClause | ts.ImportSpecifier): string {
 }
 
 type ResolvedDependencies = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-/** The program modules each module imports or re-exports from, itself included. */
+/** The program modules each module requests (`moduleRequests`), itself included. */
 type ImportGraph = ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 type ModuleOf = (specifier: ts.Expression | undefined) => ts.SourceFile | undefined;
 
 function importGraph(
   sourceFiles: readonly ts.SourceFile[],
   moduleOf: ModuleOf,
+  requestsModule: RequestsModule,
   resolvedDependencies: ResolvedDependencies | undefined,
 ): ImportGraph {
   return new Map(
     sourceFiles.map((source) => {
       const imported = source.statements.map((statement) =>
-        ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+        (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && requestsModule(statement)
           ? moduleOf(statement.moduleSpecifier)
           : undefined,
       );

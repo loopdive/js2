@@ -20,6 +20,7 @@ import {
   ARRAY_TO_STRING_ID,
   BUILTIN_RUNG_NAMES,
   ERROR_TO_STRING_ID,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
   functionPrototypeMethodId,
@@ -202,7 +203,7 @@ export function requireCallable(
   whole: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const callable = b.holds(instr, value, ["function"]);
+  const callable = b.callable(instr, value);
   const invalid: Arm = (r) => typeErrorAnswer(b, instr, message, r);
   return [...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
 }
@@ -389,7 +390,7 @@ export interface ConversionMethod {
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
   if (name !== "valueOf" && name !== "toString") return [];
-  const wrappers = [...program.objects.wrappers];
+  const wrappers = NATIVE_WRAPPER_CONSTRUCTORS.filter((name) => program.objects.wrappers.has(name));
   return [
     ...(name === "toString" && holdsFamily(program, "error")
       ? [
