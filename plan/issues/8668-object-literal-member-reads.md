@@ -104,6 +104,20 @@ passed with the slots `p` and `n` of a library function (`__sh_num_toString_radi
 aborted. The row now names the function with each slot. `g` runs since this change (`n = "abc".length`) and keeps `n` a
 number, `h` keeps `picked` a number, and `f` still aborts (below).
 
+## Follow-up: two writers the proof missed
+
+A member read is a number only where nothing but plain reads reach the literal. Two writers escaped that, and the program
+answered wrong (main dcad3f4e01, 2026-12-23):
+
+| in a function | JavaScript | before |
+| --- | --- | --- |
+| `const o = { x: 1 }; with ({}) { o.x = "s"; } return o.x;`, and `delete o.x` there | `"s"`, `undefined` | wrong |
+| `const o = { x: 1 }; o.q; return o.x;`, where a getter `q` on `Object.prototype` does `this.x = "s"` | `"s"` | wrong |
+
+The checker binds no name in a `with` body, so the references now come from `identifierValueSymbol`, which does. A key the
+literal does not define is no plain read any more: its getter, if the prototype has one, gets the literal as `this`.
+102 generated programs with such a getter: 37 wrong before, none after. 2,192 others give the same outcome as before.
+
 ## Left
 
 - A number that goes through a literal and back into the same slot aborts in TypeScript (`x = v.x` with `{ x: x + 1 }`

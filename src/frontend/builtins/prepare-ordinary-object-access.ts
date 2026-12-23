@@ -2,6 +2,8 @@
 import { ts } from "../typescript.js";
 import type { IrType } from "../../ir/core/types.js";
 import { resolveOrdinaryObjectClosureSignature } from "../../ir/objects/ordinary-object-closure-signatures.js";
+import { deAliasedSymbol } from "../../shared/binding-write-index.js";
+import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { objectLiteralDataPropertyName, setsLiteralPrototype } from "../../shared/property-key-fold.js";
 
 export interface PreparedOrdinaryPropertyRead {
@@ -45,12 +47,14 @@ function definitionOf(literal: ts.ObjectLiteralExpression, key: string): ts.Obje
 
 /**
  * A read `o.k` that neither writes, deletes, calls nor otherwise passes on the property or `o`. A member inside an
- * array or object literal is refused outright: that is where a destructuring assignment target hides.
+ * array or object literal is refused outright: that is where a destructuring assignment target hides. (#8668) A key that
+ * `literal`, the value of `o`, lacks may be a getter's on its prototype, which gets `o` as `this`.
  */
-function isPlainMemberRead(reference: ts.Node): boolean {
+function isPlainMemberRead(literal: ts.ObjectLiteralExpression, reference: ts.Node): boolean {
   const access = reference.parent;
   if (!ts.isPropertyAccessExpression(access) || access.expression !== reference || access.questionDotToken)
     return false;
+  if (!definitionOf(literal, access.name.text)) return false;
   let outer: ts.Node = access;
   while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
   const user = outer.parent;
@@ -80,7 +84,7 @@ function isPlainMemberRead(reference: ts.Node): boolean {
 function membersOnlyRead(literal: ts.ObjectLiteralExpression): boolean {
   const reaches = (node: ts.Node): boolean =>
     node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword
-      ? !isPlainMemberRead(node)
+      ? !isPlainMemberRead(literal, node)
       : ts.forEachChild(node, reaches) === true;
   return !reaches(literal);
 }
@@ -118,11 +122,8 @@ export function prepareOrdinaryObjectAccessResolver(
       const found = new Map<ts.Symbol, ts.Identifier[]>();
       const collect = (node: ts.Node): void => {
         if (ts.isIdentifier(node)) {
-          // `{ o }` names the property it defines; the binding it reads is the shorthand's value symbol.
-          const target =
-            ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
-              ? checker.getShorthandAssignmentValueSymbol(node.parent)
-              : checker.getSymbolAtLocation(node);
+          // In a `with` body too, where the checker binds no name.
+          const target = deAliasedSymbol(checker, identifierValueSymbol(checker, node));
           const known = target && found.get(target);
           if (known) known.push(node);
           else if (target) found.set(target, [node]);
@@ -156,7 +157,11 @@ export function prepareOrdinaryObjectAccessResolver(
     )
       return undefined;
     const literal = declaration.initializer;
-    if (!referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference)))
+    if (
+      !referencesOf(symbol!).every(
+        (reference) => reference === declaration.name || isPlainMemberRead(literal, reference),
+      )
+    )
       return undefined;
     if (literal.properties.some(isAccessor))
       return declaration.parent.flags & ts.NodeFlags.Const && membersOnlyRead(literal) ? literal : undefined;
