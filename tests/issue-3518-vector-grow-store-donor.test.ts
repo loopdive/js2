@@ -19,6 +19,7 @@ import {
   createVectorBaseType,
   createVectorCarrierType,
 } from "../src/runtime/wasmgc/values/vector-grow-store.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 function context(standalone = true) {
   return createCodegenContext(createEmptyModule(), ts.createProgram([], {}).getTypeChecker(), { standalone });
@@ -50,14 +51,13 @@ describe("real legacy adapters retain dense and hole behavior", () => {
           : kind === "f64-hole"
             ? { kind: "f64-hole" as const, bits: HOLE_F64_BITS }
             : { kind: "default" as const };
-      expect({ body: fn.body, locals: fn.locals }).toEqual(
-        buildVectorGrowStoreBody({
-          carrierTypeIndex: kind === "hole-global" ? carrier.superTypeIdx! : index,
-          arrayTypeIndex: data.typeIdx,
-          exceptionTagIndex: ctx.exnTagIdx,
-          gapFill,
-        }),
-      );
+      const { body, locals } = buildVectorGrowStoreBody({
+        carrierTypeIndex: kind === "hole-global" ? carrier.superTypeIdx! : index,
+        arrayTypeIndex: data.typeIdx,
+        exceptionTagIndex: ctx.exnTagIdx,
+        gapFill,
+      });
+      expect({ body: fn.body, locals: fn.locals }).toEqual({ body: neutralToGc(body), locals });
       expect(ctx.mod.globals.length - counts.globals).toBe(kind === "hole-global" ? 1 : 0);
       if (kind === "f64-hole") expect(ctx.f64HoleMarkerEmitted).toBe(true);
       const types = ctx.mod.types.length,

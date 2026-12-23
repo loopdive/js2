@@ -120,9 +120,9 @@ describe("native ref cells through actual source closure lowering", () => {
           walkInstructions(fn.body, (instruction) => {
             operations.push(instruction.op);
           });
-        expect(operations).toContain("struct.new");
-        expect(operations).toContain("struct.get");
-        expect(operations).toContain("struct.set");
+        expect(operations).toContain("record.new");
+        expect(operations).toContain("record.get");
+        expect(operations).toContain("record.set");
         expect(result.run.emitted.module.imports).toEqual([]);
         const run = result.run.exports.run;
         if (typeof run !== "function") throw new Error("actual source run export missing");

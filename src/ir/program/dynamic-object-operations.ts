@@ -44,18 +44,29 @@ export const OBJECT_OPERATION_FUNCTIONS = (Object.keys(PARAMETERS) as ObjectOper
     ] as const,
 );
 
+/** The call of the shared function of `operation` over its operands (the object first), into `result`. */
+export const sharedObjectOperation = <O extends ObjectOperation>(
+  operation: O,
+  operands: ObjectOperands<O>,
+  result: IrValueId,
+): IrInstr => ({
+  kind: "call",
+  target: irRuntimeFuncRef(objectOperationHelper(operation)),
+  args: operands,
+  result,
+  resultType: objectOperationType(operation),
+});
+
 /** `operation` of its operands (the object first) into `result`. */
-export function objectOperation<O extends ObjectOperation>(
+export const objectOperation = <O extends ObjectOperation>(
   b: Pick<ChainBuilders, "kinds">,
   operation: O,
   operands: ObjectOperands<O>,
   result: IrValueId,
-): IrInstr {
-  const args = operands as readonly IrValueId[];
-  if (!b.kinds.kindsOf(args[0]!).includes("proxy")) return realmCall(`js.object.${operation}`, args, result);
-  const target = irRuntimeFuncRef(objectOperationHelper(operation));
-  return { kind: "call", target, args, result, resultType: objectOperationType(operation) };
-}
+): IrInstr =>
+  b.kinds.kindsOf(operands[0]!).includes("proxy")
+    ? sharedObjectOperation(operation, operands, result)
+    : realmCall(`js.object.${operation}`, operands, result);
 
 /** Get(`object`, `name`) into `result`, and the key it reads: `getNamed` of an object that may be a proxy. */
 export function getNamedOf(

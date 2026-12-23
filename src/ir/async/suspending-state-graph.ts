@@ -16,6 +16,7 @@ import {
   type IrAsyncSpillUpdate,
   type IrAsyncTerminator,
 } from "../core/async-plan.js";
+import type { SuspensionMark } from "../../shared/contracts/frame-auxiliaries.js";
 import {
   asVal,
   collectTerminatorUses,
@@ -38,7 +39,7 @@ export type Resolve = (value: IrValueId) => IrValueId;
 /** The cause-specific fields of a suspend terminator. */
 export type SuspendCause =
   | { readonly awaited: IrValueId }
-  | { readonly cause: "yield"; readonly yielded: IrValueId; readonly delegated?: true }
+  | { readonly cause: "yield"; readonly yielded: IrValueId; readonly mark?: SuspensionMark }
   | { readonly cause: "start"; readonly functionObject: IrValueId };
 
 export interface GraphState {

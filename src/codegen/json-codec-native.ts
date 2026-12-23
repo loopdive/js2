@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../runtime/wasmgc/values/json-parse-bodies.js";
 /**
  * Pure-Wasm dynamic JSON codec for standalone / WASI targets — #1599 Phase 2
@@ -2086,29 +2087,29 @@ export function emitJsonParseText(ctx: CodegenContext): number {
     flattenIdx,
     valueFuncIdx,
     strParseFuncIdx,
-    throwSyntaxError,
+    throwSyntaxError: (message) => gcFragment(throwSyntaxError(message)),
   });
   pushDefinedFunc(ctx, valueFuncIdx, {
     name: "__json_parse_value",
     typeIdx: valueTypeIdx,
     locals: bodies.value.locals,
-    body: deepCloneInstrs(bodies.value.body),
+    body: deepCloneInstrs(neutralToGc(bodies.value.body)),
     exported: false,
-  } as unknown as (typeof ctx.mod.functions)[number]);
+  });
   pushDefinedFunc(ctx, strParseFuncIdx, {
     name: "__json_parse_str",
     typeIdx: strParseTypeIdx,
     locals: bodies.string.locals,
-    body: deepCloneInstrs(bodies.string.body),
+    body: deepCloneInstrs(neutralToGc(bodies.string.body)),
     exported: false,
-  } as unknown as (typeof ctx.mod.functions)[number]);
+  });
   pushDefinedFunc(ctx, textFuncIdx, {
     name: JSON_PARSE_TEXT_FN,
     typeIdx: textTypeIdx,
     locals: bodies.text.locals,
-    body: deepCloneInstrs(bodies.text.body),
+    body: deepCloneInstrs(neutralToGc(bodies.text.body)),
     exported: false,
-  } as unknown as (typeof ctx.mod.functions)[number]);
+  });
 
   return textFuncIdx;
 }

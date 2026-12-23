@@ -8,7 +8,7 @@ import { irVecElemSetSymbol } from "../core/vector-runtime.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
-import type { RuntimeFeature, RuntimeProviderDefinition } from "./contracts/manifest.js";
+import { RUNTIME_BACKENDS, type RuntimeFeature, type RuntimeProviderDefinition } from "./contracts/manifest.js";
 import {
   nativeAsyncCallMismatch,
   nativeAsyncCallableValueTypes,
@@ -60,7 +60,7 @@ export const VECTOR_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze({
         kind: "runtime-callable",
         symbol: VECTOR_CALLABLE_DECLARATIONS[element].ref.name,
@@ -89,9 +89,7 @@ export function vectorCallablePolicyMismatch(
   policy: RuntimeManifestPolicy,
 ): string | undefined {
   if (!DECLARATIONS.some((declaration) => declaration.feature === feature)) return undefined;
-  return policy.backend === "wasmgc" && policy.target === "standalone"
-    ? undefined
-    : `${feature} requires standalone WasmGC`;
+  return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }
 
 export class IrVectorCallableError extends Error {

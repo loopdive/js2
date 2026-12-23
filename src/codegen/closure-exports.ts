@@ -71,6 +71,7 @@ import {
   STANDALONE_TIMER_CALLBACK_MANIFEST_MAGIC,
   planStandaloneTimerCallbackExports,
 } from "../runtime/contracts/timer-capability.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const CLOSURE_HOST_BRIDGE_ROLE = "closure-host-bridge";
 const CLOSURE_HOST_BRIDGE_MANIFEST_NAME = "__\0js2_closure_host_bridge";
@@ -533,9 +534,9 @@ function externToClosureParamRef(ctx: CodegenContext, paramType: ValType): Instr
   if (paramType.kind === "ref" || paramType.kind === "ref_null") {
     const helperName = buildVecFromExternMaterializer(ctx, paramType.typeIdx);
     const helperIdx = helperName !== undefined ? ctx.funcMap.get(helperName) : undefined;
-    if (helperIdx !== undefined) return buildClosureReferenceArgument(paramType, helperIdx);
+    if (helperIdx !== undefined) return neutralToGc(buildClosureReferenceArgument(paramType, helperIdx));
   }
-  return buildClosureReferenceArgument(paramType);
+  return neutralToGc(buildClosureReferenceArgument(paramType));
 }
 
 /** Does any user formal of this closure func type convert as a nullable ref? */
@@ -554,9 +555,9 @@ function externToClosureI64(
 ): Instr[] {
   if (paramType.bigint === true) {
     const toBigintIdx = ctx.funcMap.get("__to_bigint");
-    if (toBigintIdx !== undefined) return buildClosureI64Argument(argLocalIdx, toBigintIdx, undefined);
+    if (toBigintIdx !== undefined) return neutralToGc(buildClosureI64Argument(argLocalIdx, toBigintIdx, undefined));
   }
-  return buildClosureI64Argument(argLocalIdx, undefined, ctx.funcMap.get("__unbox_number"));
+  return neutralToGc(buildClosureI64Argument(argLocalIdx, undefined, ctx.funcMap.get("__unbox_number")));
 }
 
 /**
@@ -789,7 +790,7 @@ function emitClosureCallExportN(ctx: CodegenContext, arity: number): void {
         if (paramType.kind === "f64") {
           const unboxIdx = ctx.funcMap.get("__unbox_number");
           if (unboxIdx !== undefined) {
-            return externToClosureF64(argLocalIdx, unboxIdx, isUndefinedIdx);
+            return neutralToGc(externToClosureF64(argLocalIdx, unboxIdx, isUndefinedIdx));
           }
         } else if (paramType.kind === "i32") {
           // A host boolean may arrive as the engine's i31 numeric carrier in
@@ -1122,11 +1123,13 @@ function buildFuncrefExtraction(
   anyLocal: number,
   funcLocal: number,
 ): Instr[] {
-  return buildClosureFuncrefExtraction(
-    { rootTypeIdx: getFuncRefWrapperRootTypeIdx(ctx), types: ctx.mod.types },
-    entries,
-    anyLocal,
-    funcLocal,
+  return neutralToGc(
+    buildClosureFuncrefExtraction(
+      { rootTypeIdx: getFuncRefWrapperRootTypeIdx(ctx), types: ctx.mod.types },
+      entries,
+      anyLocal,
+      funcLocal,
+    ),
   );
 }
 
@@ -1369,12 +1372,14 @@ export function emitClosureMethodCallExportN(ctx: CodegenContext, arity: number,
         const helperName = buildVecFromExternMaterializer(ctx, paramType.typeIdx);
         materializer = helperName !== undefined ? ctx.funcMap.get(helperName) : undefined;
       }
-      return buildClosureMethodArgument(argLocalIdx, formalIndex, paramType, argcGlobalIdx, {
-        unboxNumber,
-        toBigInt,
-        materializer,
-        isUndefined: isUndefinedIdx,
-      });
+      return neutralToGc(
+        buildClosureMethodArgument(argLocalIdx, formalIndex, paramType, argcGlobalIdx, {
+          unboxNumber,
+          toBigInt,
+          materializer,
+          isUndefined: isUndefinedIdx,
+        }),
+      );
     };
 
     // User args occupy locals [2..arity+1]. Push fixed formals, then build the
@@ -1414,8 +1419,10 @@ export function emitClosureMethodCallExportN(ctx: CodegenContext, arity: number,
       extrasVecTypeIdx,
       extrasArrTypeIdx,
     });
-    if (applyTail) setupInstrs.push(...applyTail.appendExtras(extrasArgvGlobalIdx));
-    const callBody = buildClosureMethodCallBody(entry, anyLocal, funcLocal, setupInstrs, argInstrs);
+    if (applyTail) setupInstrs.push(...gcFragment(applyTail.appendExtras(extrasArgvGlobalIdx)));
+    const callBody = neutralToGc(
+      buildClosureMethodCallBody(entry, anyLocal, funcLocal, setupInstrs, gcFragment(argInstrs)),
+    );
     callBody.push(...buildClosureResultBoxing(ctx, entry.returnType, boxNumberIdx));
 
     const entryMatches: Instr[] = entry.rest
@@ -1877,13 +1884,14 @@ function buildClosureArityProbe(
 ): Instr[] | undefined {
   const entries = collectClosureArityEntries(ctx);
   if (entries.length === 0) return undefined;
-  return buildRuntimeClosureArityProbe(
+  const probe = buildRuntimeClosureArityProbe(
     { rootTypeIdx: getFuncRefWrapperRootTypeIdx(ctx), types: ctx.mod.types },
     entries,
     valueLocal,
     anyLocal,
     funcLocal,
   );
+  return probe && neutralToGc(probe);
 }
 
 /**
@@ -1967,9 +1975,9 @@ export function emitClosureArityExport(ctx: CodegenContext): void {
         { name: "__any", type: { kind: "anyref" } },
         { name: "__funcref", type: { kind: "funcref" } },
       ],
-      body,
+      body: neutralToGc(body),
       exported: true,
-    } as WasmFunction,
+    },
     CLOSURE_HOST_BRIDGE_ORDINAL.closureArity,
   );
   // Native in-module callers (notably `__apply_closure`) need the same
