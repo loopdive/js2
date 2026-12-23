@@ -78,6 +78,7 @@ describe("#7551 edition path list", () => {
     for (const config of [
       { edition: "Proposals", chunks: 8 },
       { edition: "ES5", chunks: 0 },
+      { edition: "ES2015", gatedThrough: "ES5", chunks: 8 },
     ]) {
       writeFileSync(bad, JSON.stringify(config));
       expect(() => readCurrentEdition(bad)).toThrow();

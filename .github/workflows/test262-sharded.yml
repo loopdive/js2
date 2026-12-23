@@ -8,7 +8,7 @@ on:
   # PR-level test262 check is therefore NOT conformance evidence.
   #
   # (#7551, #7537) Cadence since 2026-11-27:
-  #   merge_group → the IR path, CURRENT ES EDITION only
+  #   merge_group → the IR path, every edition through `gatedThrough` (#8864: ES2015)
   #     (scripts/test262-current-edition.json); `merge shard reports` fails on
   #     a per-test pass → not-pass against the base commit's IR measurement,
   #     and auto-park parks the PR with the regressed tests listed. A first
@@ -1287,8 +1287,8 @@ jobs:
     name: select IR standalone measurement scope
     # #7551 — two scopes, one job graph:
     #   merge_group (the queue's gate) and push (a merge the queue did not
-    #     measure: a direct push) → the CURRENT ES edition only
-    #     (scripts/test262-current-edition.json: edition + shard count), diffed
+    #     measure: a direct push) → every edition through `gatedThrough`
+    #     (scripts/test262-current-edition.json, with the shard count; #8864), diffed
     #     per test against the nearest earlier IR measurement; uploaded as
     #     `test262-ir-standalone-edition-measurement`. A queue run measures the
     #     exact tree that lands, so the push after it reuses that artifact and
@@ -1487,12 +1487,12 @@ jobs:
         with:
           providers: "false"
 
-      - name: Select the current edition's tests (#7551)
+      - name: Select the gated editions' tests (#7551, #8864)
         # The runner filters discovery before it partitions, so the plan's
         # chunk count splits exactly this list.
         if: needs.compiler-path-measurement-plan.outputs.scope == 'edition'
         run: |
-          node --experimental-strip-types scripts/test262-edition-scope.ts paths \
+          node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions gated \
             --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
           echo "TEST262_PATH_FILTER_FILE=$RUNNER_TEMP/edition-paths.txt" >> "$GITHUB_ENV"
 
@@ -1589,8 +1589,11 @@ jobs:
           # file list, so a narrowed discovery cannot shrink the run unnoticed.
           expected=()
           if [ "$SCOPE" = edition ]; then
-            node --experimental-strip-types scripts/test262-edition-scope.ts paths \
+            node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions gated \
               --test262 test262 --out "$RUNNER_TEMP/edition-paths.txt"
+            # The site counts only the current edition's rows of this run (#8864).
+            node --experimental-strip-types scripts/test262-edition-scope.ts paths --editions current \
+              --test262 test262 --out ir-measurement/edition-paths.txt
             expected+=(--expected-paths-file "$RUNNER_TEMP/edition-paths.txt")
           fi
           node scripts/validate-test262-completeness.mjs --input ir-measurement/results.jsonl \
@@ -1604,7 +1607,7 @@ jobs:
           EVAL_ENGINE: ${{ inputs.eval_engine || 'quickjs' }}
         run: |
           editions=()
-          if [ -n "$EDITION" ]; then editions+=(--editions current); fi
+          if [ -n "$EDITION" ]; then editions+=(--editions gated); fi
           # Same revision read as the regression gate's (#1081): the submodule pin, never the outer HEAD.
           node --experimental-strip-types scripts/test262-edition-scope.ts meta --scope "$SCOPE" "${editions[@]}" \
             --compiler-path ir --target standalone \
@@ -1650,7 +1653,7 @@ jobs:
           TEST262_WORKER_MAX_OLD_SPACE_SIZE: "1024"
         run: |
           set +e
-          scripts/test262-edition-verdict.sh ir-measurement/results.jsonl ir-measurement/scope.json current \
+          scripts/test262-edition-verdict.sh ir-measurement/results.jsonl ir-measurement/scope.json gated \
             ir-baseline ir-measurement/prs.json ir-measurement
           code=$?
           # 3 = regression found (the script writes its JSON report first); any
@@ -1750,10 +1753,8 @@ jobs:
       - name: Fail on an edition regression (#7551)
         # After the upload, so a regressed main commit is still the next run's baseline.
         if: env.SCOPE == 'edition' && steps.edition_report.outputs.verdict == 'regression'
-        env:
-          EDITION: ${{ needs.compiler-path-measurement-plan.outputs.edition }}
         run: |
-          echo "::error::$EDITION tests went pass -> not pass on the IR path — the job summary lists them"
+          echo "::error::tests of the gated editions went pass -> not pass on the IR path — the job summary lists them"
           exit 1
       # The "[infra]" suffix is what auto-park keys on: a crashed report is no
       # verdict, so the queue retries instead of parking the PR.

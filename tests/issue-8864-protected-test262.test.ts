@@ -1,6 +1,6 @@
 // #8864 — a test262 test that was ever green on the standalone IR path stays
-// green, and every edition up to ES2015 is measured: the scope, the ever-green
-// list, what is judged a loss, who is charged, and the lane's workflow.
+// green: through ES2015 in the merge queue, the rest on main after the merge. The
+// scopes, the ever-green list, what is judged a loss, who is charged, and the lane's workflow.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +11,9 @@ import {
   type ScopeMeta,
   buildReport,
   completedRuleStatuses,
+  gatedScope,
   protectedScope,
+  readCurrentEdition,
   renderSummary,
   scopePaths,
 } from "../scripts/test262-edition-scope.ts";
@@ -39,14 +41,45 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-describe("#8864 protected scope", () => {
-  it("holds ES2015 whole and later editions' ever-green tests, not the edition the queue gates", () => {
-    const evergreen = new Set([ES5, ES2022_GREEN, "test/removed-upstream.js"]);
-    expect(scopePaths(root, protectedScope(5, evergreen))).toEqual([ES2022_GREEN, ES2015].sort());
+describe("#8864 scopes", () => {
+  const evergreen = new Set([ES5, ES2015, ES2022_GREEN, "test/removed-upstream.js"]);
+
+  it("the queue gates ES5 and ES2015 whole; later ever-green tests are measured after the merge", () => {
+    expect(readCurrentEdition()).toMatchObject({ edition: "ES5", gatedThrough: "ES2015", gatedYear: 2015 });
+    expect(scopePaths(root, gatedScope("", 2015))).toEqual([ES2015, ES5].sort());
+    expect(scopePaths(root, protectedScope(2015, evergreen))).toEqual([ES2022_GREEN]);
   });
 
-  it("takes ES5 back when the queue moves on to ES2015", () => {
-    expect(scopePaths(root, protectedScope(2015, new Set()))).toEqual([ES5]);
+  it("no ever-green test falls between the two", () => {
+    for (const year of [5, 2015, 2022]) {
+      const covered = [...scopePaths(root, gatedScope("", year)), ...scopePaths(root, protectedScope(year, evergreen))];
+      expect(covered, String(year)).toEqual(expect.arrayContaining([ES5, ES2015, ES2022_GREEN]));
+    }
+  });
+
+  it("widening the gate keeps ES5 compared with the last ES5 run; narrowing it compares nothing", () => {
+    const at = (gatedThrough?: string): ScopeMeta => ({
+      scope: "edition",
+      edition: "ES5",
+      gatedThrough,
+      sourceSha: "a",
+      test262Sha: "t",
+      evalEngine: "quickjs",
+    });
+    const compare = (before: ScopeMeta, now: ScopeMeta) =>
+      buildReport({
+        run: new Map([
+          [ES5, "fail"],
+          [ES2015, "fail"],
+        ]),
+        meta: now,
+        paths: new Set([ES5, ES2015]),
+        baseline: { statuses: new Map([[ES5, "pass"]]), meta: before },
+      });
+    const widened = compare(at(), at("ES2015"));
+    expect(widened.diff).toMatchObject({ regressions: [{ file: ES5, now: "fail" }], unbaselined: 1 });
+    expect(renderSummary(widened)).toContain("ES5 through ES2015");
+    expect(compare(at("ES2015"), at("ES5")).baseline).toBeNull();
   });
 });
 
@@ -135,7 +168,7 @@ describe("#8864 verdict and alarm", () => {
     test262Sha: "t262",
     evalEngine: "quickjs",
   });
-  const paths = new Set([ES2015, ES2022_GREEN]);
+  const paths = new Set([ES2022_RED, ES2022_GREEN]);
   const evergreen = new Set([ES2022_GREEN]);
   const report = (run: Record<string, string>, before?: Record<string, string>) =>
     buildReport({
@@ -150,7 +183,10 @@ describe("#8864 verdict and alarm", () => {
     });
 
   it("charges a new loss to the PRs since the last measurement; a test that never passed is no loss", () => {
-    const r = report({ [ES2015]: "fail", [ES2022_GREEN]: "fail" }, { [ES2015]: "fail", [ES2022_GREEN]: "pass" });
+    const r = report(
+      { [ES2022_RED]: "fail", [ES2022_GREEN]: "fail" },
+      { [ES2022_RED]: "fail", [ES2022_GREEN]: "pass" },
+    );
     expect(r.diff!.regressions).toEqual([{ file: ES2022_GREEN, now: "fail" }]);
     const [incident] = incidents(r, "protected", [9001]);
     expect(incident).toMatchObject({ kind: "regression", prs: [9001] });
@@ -166,14 +202,17 @@ describe("#8864 verdict and alarm", () => {
   });
 
   it("an old loss is listed on every run and charged to nobody again", () => {
-    const r = report({ [ES2015]: "pass", [ES2022_GREEN]: "fail" }, { [ES2015]: "pass", [ES2022_GREEN]: "fail" });
+    const r = report(
+      { [ES2022_RED]: "pass", [ES2022_GREEN]: "fail" },
+      { [ES2022_RED]: "pass", [ES2022_GREEN]: "fail" },
+    );
     expect(incidents(r, "protected", [9001])).toEqual([]);
     expect(r.lostEvergreen).toEqual([{ file: ES2022_GREEN, now: "fail" }]);
     expect(renderSummary(r)).toContain("Passed once, do not pass now (old losses included): 1");
   });
 
   it("the first run reports what is already lost and labels no PR", () => {
-    const r = report({ [ES2015]: "fail", [ES2022_GREEN]: "fail" });
+    const r = report({ [ES2022_RED]: "fail", [ES2022_GREEN]: "fail" });
     expect(incidents(r, "protected", [9001])).toMatchObject([{ kind: "noBaseline", prs: [] }]);
   });
 });
@@ -196,9 +235,9 @@ describe("#8864 workflow", () => {
     }
   });
 
-  it("leaves the runners to the merge queue: one run at a time, ten shards, never on a PR", () => {
+  it("leaves the runners to the merge queue: one run at a time, six shards, never on a PR", () => {
     expect(lane).toContain("cancel-in-progress: false");
-    expect(lane).toContain("max-parallel: 10");
+    expect(lane).toContain("max-parallel: 6");
     expect(lane).not.toMatch(/^ {2}(pull_request|merge_group):/m);
   });
 

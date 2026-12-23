@@ -1,10 +1,9 @@
 name: Test262 protected tests
 
 # #8864 (project-lead decision 2026-12-23): a test262 test that was ever green
-# on the standalone IR path stays green, and every edition up to ES2015 is
-# measured. The merge queue gates the current edition (#7551); this lane
-# measures the rest of that promise on main after the merge, because in the
-# queue it would cost about four times the runners.
+# on the standalone IR path stays green. The merge queue gates every edition up
+# to ES2015 (`gatedThrough` in scripts/test262-current-edition.json); this lane
+# measures the ever-green tests of everything else on main after the merge.
 #
 # One run at a time, the newest merge next: a waiting run that a newer merge
 # replaces is cancelled, and the newer one covers its PRs. A test that passed in
@@ -41,7 +40,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  CHUNKS: "32"
+  CHUNKS: "12"
   MEASUREMENT: test262-ir-standalone-protected-measurement
   # What judges a row: the queue's IR shards (`test262-ir-measurement-shard` in
   # test262-sharded.yml) use the same values.
@@ -94,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       # The merge queue needs the other runners of the ~120.
-      max-parallel: 10
+      max-parallel: 6
       matrix:
         chunk: ${{ fromJSON(needs.select.outputs.matrix) }}
     env:
