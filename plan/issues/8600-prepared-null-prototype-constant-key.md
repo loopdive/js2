@@ -88,6 +88,9 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 The last row is the cost of reading a method's name in an assignment pattern as a read (`isCalledOrDefinedMember`); it makes
 `({ map: a } = [1]); a.call(…)` answer, which aborts on main.
 
+Seven rows of older test files pinned the abort these reads ended at (`issue-7354-m-refusals`, `-f1b-function-objects`, `-o4-member-read`,
+`-p1-method-values`). They compare with node now.
+
 ## Limits
 
 - A name that no member access or pattern spells ends by name: `const k = "toString"; ({})[k]()`, `Reflect.get({}, "toString")`, and an own method
