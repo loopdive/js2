@@ -16,7 +16,6 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import { ERROR_ID } from "../../../ir/program/builtin-prototype-keys.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -1274,7 +1273,7 @@ const ROWS = {
       const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
       const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
-      const errorKeys = unheld.objects.find(({ object }) => object === ERROR_ID)?.keys ?? [];
+      const errorKeys = unheld.objects.find(({ object }) => object === "%Error%")?.keys ?? [];
       return buildSourceObjectUnheldDefinition(operands, errorKeys.map(key), {
         anyReceiver: unheld.anyReceiver.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
