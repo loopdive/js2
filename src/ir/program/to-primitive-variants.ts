@@ -8,7 +8,8 @@
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
  * its sites call (`src/ir/objects/shared-functions.ts`), whose body the dynamic-value legalization writes as the algorithm.
  * The table below also names the built-in algorithms that are shared by themselves: the joins of an Array, (#8363)
- * `JSON.stringify`, (#8575) the two `from` and (#8822) `super(…)` of a built-in.
+ * `JSON.stringify`, (#8575) the two `from`, (#8822) `super(…)` of a built-in and (#8829) the rare receivers of a sloppy
+ * `this`.
  */
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -91,6 +92,9 @@ export const TYPED_ARRAY_FROM_HELPER = "__ir_typed_array_from";
 /** (#8822) `super(…)` of a built-in parent: the parent, the new object's prototype and the argument vector. */
 export const SUPER_BUILTIN_HELPER = "__ir_super_builtin";
 
+/** (#8829) The `this` sloppy code binds for a receiver that is no ordinary object (`dynamic-this-binding.ts`). */
+export const BIND_THIS_HELPER = "__ir_bind_this";
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
@@ -118,6 +122,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
+  [BIND_THIS_HELPER, { name: "__bind_this", parameters: VALUE }],
   [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),

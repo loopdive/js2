@@ -103,14 +103,20 @@ export interface IrModuleInitPlan {
   readonly readsUnstoredGlobalKey?: true;
   /** (#8213) The global functions whose property the realm leaves out (`realm/global-function-values.ts`); absent: none. */
   readonly unseededGlobalFunctions?: readonly string[];
+  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  readonly storesUndefined?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "unseededGlobalFunctions"].filter((field) =>
-    Object.hasOwn(plan, field),
-  ),
+  ...[
+    "restrictedGlobalConflict",
+    "globalKeys",
+    "readsUnstoredGlobalKey",
+    "unseededGlobalFunctions",
+    "storesUndefined",
+  ].filter((field) => Object.hasOwn(plan, field)),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -147,9 +153,17 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
 }
 
-/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+/**
+ * GlobalDeclarationInstantiation can throw even when there are no initializers, and (#8862) a dynamic binding without
+ * one is `undefined` only once the init has stored that.
+ */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined">,
 ): boolean {
-  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
+  return (
+    plan.evaluations.length > 0 ||
+    plan.liveSeeds.length > 0 ||
+    plan.restrictedGlobalConflict === true ||
+    plan.storesUndefined === true
+  );
 }

@@ -11,11 +11,11 @@ import {
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import type { CallMemory } from "./call-memory.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
 import type { FunctionTable } from "./function-table.js";
 import type { Heap } from "./heap.js";
+import type { MemoryRegions } from "./memory-regions.js";
 import type { Fact, Known, LocalFacts } from "./local-facts.js";
 import type { Operand, OperandStack, Proof } from "./operand-stack.js";
 import { type Layouts, load, store } from "./record-layout.js";
@@ -28,7 +28,7 @@ export interface ObjectModule {
   readonly types: DeclaredTypes;
   readonly layouts: Layouts;
   readonly heap: Heap;
-  readonly calls: CallMemory;
+  readonly regions: MemoryRegions;
   readonly scans: SequenceScans;
   readonly tests: TypeTests;
   readonly functions: FunctionTable;
@@ -279,7 +279,7 @@ export class ObjectLowering {
   #beforeWrite(type: ValType, nonNull: boolean): Instr[] {
     const address = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(type), 2);
-    const written = this.#module.calls.written(address, value, type);
+    const written = this.#module.regions.written(address, value, type);
     if (nonNull && !written.length) return [];
     const hold = nonNull ? [set(address)] : [tee(address), op("i32.eqz"), trapIf()];
     return [set(value), ...hold, ...written, get(address), get(value)];
@@ -399,7 +399,7 @@ export class ObjectLowering {
     const sequence = this.#locals.scratch("i32");
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
-    const written = this.#module.calls.written(sequence, value, element);
+    const written = this.#module.regions.written(sequence, value, element);
     stack.emit([set(value), ...this.#elementBase(type, sequence), ...written, get(value), ...store(elements)]);
   }
 }
