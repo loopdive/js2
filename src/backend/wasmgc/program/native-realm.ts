@@ -499,13 +499,16 @@ export function reserveNativeProgramFoundation(
 }
 
 /**
- * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the source function bag, the ASCII method bag,
- * (#8167) a derived constructor's bag, Date's time value.
+ * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: (#8327) the bag of a
+ * source function with its text, the ASCII method bag, (#8167) a derived constructor's bag, Date's time value.
+ * `js.object.has-source-text` tests the first by its type. Its slot is never written, but mutable: that alone keeps the
+ * type apart from the extern slots of the others and of a BigInt object where a closed module's `externref` becomes
+ * `anyref`; two types that become equal there stop the projection of the whole module.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "source-function-bag": {
     name: "$SourceFunctionBag",
-    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: false },
+    slot: { name: "[[SourceText]]", type: { kind: "anyref" }, mutable: true },
   },
   "ascii-method-bag": {
     name: "$AsciiMethodBag",

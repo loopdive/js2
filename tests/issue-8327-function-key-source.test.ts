@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it, expect } from "vitest";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { abortsAtRunTime, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 import { runInNewContext, constants } from "node:vm";
@@ -41,3 +42,13 @@ it.each(["delete Function.prototype.toString", "Reflect.deleteProperty(Function.
   },
   180000,
 );
+
+it("holds the values of a module with source functions in their internal form", async () => {
+  // A sloppy `this` may be a BigInt object, whose type has one extern slot: the bag that keeps a text must differ.
+  const source = "function f() { return this.a; } if (f.call({ a: 7 }) !== 7) throw 1;";
+  const result = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
+  expect(result.errors.map(({ message }) => message)).toEqual([]);
+  expect(result.wat).not.toMatch(/extern\.convert_any|any\.convert_extern/);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(result.binary)));
+  (exports.__module_init as () => void)();
+}, 180000);

@@ -24,7 +24,7 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
-/** Anyref keeps this layout structurally distinct from the externref ASCII authorization slot. */
+/** (#8327) The text a source function's bag keeps, or with `check` whether its bag is one that keeps a text. */
 export function sourceTextBody(
   k: BuiltinFunctionPrototypeOperands,
   bag: number,
