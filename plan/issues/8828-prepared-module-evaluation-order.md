@@ -81,3 +81,6 @@ reached from a cycle and an entry on a cycle all differed, 10 of 10.
   (standalone and gc), are identical. A Prepared program whose names are already in evaluation order is too.
 - Some programs on a cycle that compiled before are refused now: those where early code reads a `var`. Their answer
   was right or wrong by the names of the files.
+- A source that no request reaches now runs after a module entry, not at its place by name. The fixture of
+  `issue-3525-prepared-source-map-data.test.ts` has one, so its catalog order is updated.
+- The 114 packages of the npm lane's corpus: no case changes its verdict; one refusal names another class.
