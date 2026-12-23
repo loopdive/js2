@@ -99,6 +99,30 @@ describe("#8812: a program's own static on a built-in constructor", () => {
   );
 
   it(
+    "that hides a member of Function.prototype or Object.prototype is read and called",
+    () =>
+      agrees(`
+      var root = Object.prototype, out = "";
+      Array.toString = function () { return "own" + (this === Array); };
+      out += Array.toString() + Array["toString"].length + String(Array) + (Array.toString === root.toString);
+      Error.toString = 3; Date.constructor = 4; out += Error.toString + "," + Date.constructor;
+      Map.valueOf = function () { return "value"; }; out += Map.valueOf();
+      Object.defineProperty(Set, "toString", { get: function () { return this === Set; } }); out += Set.toString;
+    `),
+    SLOW,
+  );
+
+  it(
+    "is written through a parenthesized constructor or Math",
+    () =>
+      agrees(`
+      (Object).create = function () { return 5; }; (Math).pow = function () { return 6; };
+      var out = Object.create({}) + "," + Math.pow(2, 2) + delete (Object).create + typeof Object.create;
+    `),
+    SLOW,
+  );
+
+  it(
     "leaves a parameter that shadows the constructor's name alone",
     () =>
       agrees(`
@@ -112,12 +136,29 @@ describe("#8812: a program's own static on a built-in constructor", () => {
 describe("#8812: what the realm still cannot answer is named", () => {
   it.each([
     ["Array.fromAsync = 1;", "Array.fromAsync is not reachable"],
-    ["var read = String.fromCodePoint;", "String.fromCodePoint is not reachable"],
+    ["var read = Number.parseFloat;", "Number.parseFloat is not reachable"],
+    ["SharedArrayBuffer.extend = 1;", "SharedArrayBuffer.extend is not reachable"],
   ])("%s", async (source, expected) => expect(await refusal(source, runnerOptions())).toContain(expected), SLOW);
 
   it(
     "a key known only at run time stops the program",
     () => abortsAtRunTime(`function put(o, k) { o[k] = 1; } put(Array, "un" + "known"); var out = "";`),
+    SLOW,
+  );
+});
+
+describe("#8812: a read past the program's own member stops by name", () => {
+  const LACKS = "member read 'toString' of a function needs Function.prototype's properties";
+  it.each([
+    ["never written", "var out = typeof Array.toString;"],
+    ["never written, beside a held Object.prototype", "var root = Object.prototype; var out = typeof Array.toString;"],
+    ["deleted again", "Array.toString = 1; delete Array.toString; var out = typeof Array.toString;"],
+    ["inherited from a constructor", "Error.toString = 1; var out = TypeError.toString;"],
+  ])(
+    "%s",
+    async (_label, source) => {
+      await abortsAtRunTime(source, runnerOptions(), LACKS, freshRealmOut);
+    },
     SLOW,
   );
 });

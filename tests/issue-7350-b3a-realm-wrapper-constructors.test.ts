@@ -164,8 +164,8 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
   it(
     "still refuses an actual omitted own property",
     async () => {
-      expect(await refusal("var out = String.fromCodePoint;", runnerOptions())).toContain(
-        "String.fromCodePoint is not reachable on this path yet",
+      expect(await refusal("var out = Number.parseFloat;", runnerOptions())).toContain(
+        "Number.parseFloat is not reachable on this path yet",
       );
     },
     SLOW,
@@ -186,7 +186,7 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
   );
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
-    ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
+    ["a static's call", 'var p = Number.parseFloat("1");', "Number.parseFloat is not reachable on this path yet"],
   ])("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });

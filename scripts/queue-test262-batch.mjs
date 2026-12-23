@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // Two-entry HEADGREEN batches. Never publish a verdict on an unmeasured prefix.
+// Only the first two entries can share a run, however many the queue builds
+// (#8819): a tip that deferred in turn would leave the head without a verdict.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -15,7 +17,7 @@ export function successor(repo, head) {
   const [a, b] = queue?.entries?.nodes ?? [];
   if (
     config?.mergingStrategy !== "HEADGREEN" ||
-    config.maximumEntriesToBuild !== 2 ||
+    !(config.maximumEntriesToBuild >= 2) ||
     !(config.maximumEntriesToMerge >= 2) ||
     !(config.checkResponseTimeout >= 5400) ||
     !sha.test(head) ||
