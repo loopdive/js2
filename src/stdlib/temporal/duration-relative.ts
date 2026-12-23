@@ -319,6 +319,7 @@ export function totalRelativeDuration(
   const direction = internalDurationSign(duration) < 0 ? -1 : 1;
   const window = findNudgeWindow(direction, duration.date, destination, origin, 1, unit);
   const { part, length } = progressInWindow(direction, window, destination);
+  // `length` is not zero: only a time zone that skips a whole day has an empty window, and UTC and the offsets skip nothing.
   return direction * nearestQuotient(abs(window.lower), part, length);
 }
 

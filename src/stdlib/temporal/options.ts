@@ -269,7 +269,7 @@ export function resolveSecondsStringPrecision(
 }
 
 /** How a `toString` method rounds the seconds and how many digits it writes. */
-export interface SecondsStringSettings extends SecondsStringPrecision {
+interface SecondsStringSettings extends SecondsStringPrecision {
   readonly roundingMode: RoundingMode;
 }
 
