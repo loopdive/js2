@@ -59,11 +59,14 @@ controls and a sample of the generator and async function files; a program witho
 
 ## Result
 
-Measured 2026-12-23 with the census of the Prepared path, base `aab80e8382` (#8162 plus #8333's branch at
-`2e359ff915`): of the 251 files of `language/module-code/top-level-await`, 13 pass before and 177 after.
+Measured 2026-12-23 with the census of the Prepared path, base main `3d4df07838` with #8162's branch merged in:
 
+- 251 files of `language/module-code/top-level-await`: 13 pass before, 177 after.
+- 151 positive files of `language/{module-code,import,export}`: 46 pass, no verdict changed.
+- 151 control files of generators, async functions and promises: 108 pass, no verdict changed. 72 of them, all with
+  promises, have other bytes, since their initializer runs in a `try` now; the other 79 answer the same bytes or message.
 - **Simplified in the touched code:** starting a generator body is one function for closures and modules; one test for
-  `await` (`suspendsAtAwait`) replaces two. 151 control files of generators, async functions, promises and modules give the same binaries before and after.
+  `await` (`suspendsAtAwait`) replaces two; `irTypeAssignable` leaves `from-ast.ts` for a module of its own.
 
 ## Limits
 
