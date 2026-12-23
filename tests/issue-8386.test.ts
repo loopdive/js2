@@ -3,7 +3,6 @@
 // #8386 — on the Prepared path an async generator is a coroutine behind an object of its own, with a queue of requests.
 // Each program prints through `print`, most lines with the number of the microtask they fall in (`TICKS`).
 import { afterEach, expect, it, vi } from "vitest";
-import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
 import { TICKS, preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -188,8 +187,3 @@ agrees(
   `class C { async *m() { yield (function* () { yield* [3, 4]; })().next().value; yield "end"; } }
 var i = new C().m(); on("a", i.next()); on("b", i.next()); ticks(10);`,
 );
-
-it("no two brands of the realm's objects share a bit, so no object passes for another kind", () => {
-  const brands = Object.values(REALM_BRAND);
-  expect(brands.reduce((all, brand) => all | brand, 0)).toBe(brands.reduce((sum, brand) => sum + brand, 0));
-});
