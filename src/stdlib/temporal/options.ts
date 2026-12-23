@@ -26,11 +26,14 @@ import type { ShowOffset, ShowTimeZone } from "./zoned-format.js";
 export type Overflow = "constrain" | "reject";
 export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
 
-export interface DifferenceSettings {
-  readonly smallestUnit: TemporalUnit;
-  readonly largestUnit: TemporalUnit;
+export interface RoundSettings<Unit> {
+  readonly smallestUnit: Unit;
   readonly roundingMode: RoundingMode;
   readonly roundingIncrement: number;
+}
+
+export interface DifferenceSettings extends RoundSettings<TemporalUnit> {
+  readonly largestUnit: TemporalUnit;
 }
 
 const ROUNDING_MODES = [
@@ -210,12 +213,6 @@ export function getDifferenceSettings(
     roundingMode: operation === "since" ? negateRoundingMode(roundingMode) : roundingMode,
     roundingIncrement,
   };
-}
-
-export interface RoundSettings<Unit> {
-  readonly smallestUnit: Unit;
-  readonly roundingMode: RoundingMode;
-  readonly roundingIncrement: number;
 }
 
 /** The options object of a method that takes a unit in its place: a string leaves all other options absent. */

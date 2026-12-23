@@ -9,7 +9,7 @@ import { type ISODate, addDaysToISODate, compareISODate } from "./iso-calendar.j
 import { compareISODateTime, requireISODateTimeWithinLimits } from "./iso-date-time.js";
 import { indexOf } from "./lists.js";
 import { abs, sign, truncate } from "./mathematical.js";
-import type { DifferenceSettings } from "./options.js";
+import type { DifferenceSettings, RoundSettings } from "./options.js";
 import { type RoundingMode, getUnsignedRoundingMode, roundNumberToIncrement, roundsToUpper } from "./rounding.js";
 import type { PlainDateTimeSlots } from "./slots.js";
 import {
@@ -41,12 +41,6 @@ import {
 export interface InternalDuration {
   readonly date: DurationRecord;
   readonly time: TimeDuration;
-}
-
-export interface Rounding {
-  readonly roundingIncrement: number;
-  readonly smallestUnit: TemporalUnit;
-  readonly roundingMode: RoundingMode;
 }
 
 const NO_TIME: TimeDuration = { seconds: 0, nanoseconds: 0 };
@@ -157,7 +151,7 @@ function nudgeToCalendarUnit(
   date: DurationRecord,
   destination: EpochNanoseconds,
   origin: RelativeOrigin,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): NudgeResult {
   const { roundingIncrement: increment, smallestUnit, roundingMode } = rounding;
   const window = findNudgeWindow(direction, date, destination, origin, increment, smallestUnit);
@@ -177,7 +171,7 @@ function nudgeToZonedTime(
   direction: number,
   duration: InternalDuration,
   origin: RelativeOrigin,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): NudgeResult {
   const { roundingIncrement: increment, smallestUnit, roundingMode } = rounding;
   const { date } = duration;
@@ -198,7 +192,7 @@ function nudgeToDayOrTime(
   duration: InternalDuration,
   destination: EpochNanoseconds,
   largestUnit: TemporalUnit,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): NudgeResult {
   const { roundingIncrement: increment, smallestUnit, roundingMode } = rounding;
   const time = add24HourDays(duration.time, duration.date.days);
@@ -245,7 +239,7 @@ export function roundRelativeDuration(
   destination: EpochNanoseconds,
   origin: RelativeOrigin,
   largestUnit: TemporalUnit,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): InternalDuration {
   const { smallestUnit } = rounding;
   const direction = internalDurationSign(duration) < 0 ? -1 : 1;
@@ -301,7 +295,7 @@ export function differencePlainDateTimeWithRounding(
   one: PlainDateTimeSlots,
   two: PlainDateTimeSlots,
   largestUnit: TemporalUnit,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): InternalDuration {
   if (compareISODateTime(one, two) === 0) return { date: ZERO_DURATION, time: NO_TIME };
   requireISODateTimeWithinLimits(one);

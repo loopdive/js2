@@ -15,7 +15,6 @@ import {
 } from "./duration-record.js";
 import {
   type InternalDuration,
-  type Rounding,
   differencePlainDateTimeWithRounding,
   differencePlainDateTimeWithTotal,
 } from "./duration-relative.js";
@@ -24,6 +23,7 @@ import { isoDateToEpochDays } from "./iso-calendar.js";
 import { addDurationToISODateTime } from "./iso-date-time.js";
 import { abs } from "./mathematical.js";
 import {
+  type RoundSettings,
   getOptionsUnlessUnit,
   getRoundingIncrementOption,
   getRoundingModeOption,
@@ -120,7 +120,7 @@ function roundRelativeTo(
   duration: DurationRecord,
   relativeTo: RelativeTo,
   largestUnit: TemporalUnit,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): InternalDuration {
   const { plain, zoned } = relativeTo;
   if (zoned === undefined) {

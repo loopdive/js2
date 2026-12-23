@@ -7,14 +7,13 @@ import { type DurationRecord, ZERO_DURATION, hasDatePart, negateDuration } from 
 import {
   type InternalDuration,
   type RelativeOrigin,
-  type Rounding,
   differenceISODateTime,
   roundRelativeDuration,
   totalRelativeDuration,
 } from "./duration-relative.js";
 import { type EpochNanoseconds, addInstant, timeDurationFromEpochDifference } from "./epoch.js";
 import { rangeError } from "./intrinsics.js";
-import { type Overflow, getDifferenceSettings, getOptionsObject } from "./options.js";
+import { type Overflow, type RoundSettings, getDifferenceSettings, getOptionsObject } from "./options.js";
 import type { ZonedDateTimeSlots } from "./slots.js";
 import {
   compareTimeDuration,
@@ -51,7 +50,7 @@ export function differenceZonedDateTimeWithRounding(
   zoned: ZonedDateTimeSlots,
   destination: EpochNanoseconds,
   largestUnit: TemporalUnit,
-  rounding: Rounding,
+  rounding: RoundSettings<TemporalUnit>,
 ): InternalDuration {
   const { roundingIncrement, smallestUnit, roundingMode } = rounding;
   if (temporalUnitCategory(largestUnit) === "time") {
