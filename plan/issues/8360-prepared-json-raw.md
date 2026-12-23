@@ -39,8 +39,8 @@ Measured 2026-12-22 on main `3639247a`, test262's runner, Prepared path, standal
 - **Brand:** `rawJson: numbered(17)` in the brand table of #8634 (`src/shared/contracts/realm-brands.ts`). It is only
   ever tested alone, so it needs no bit. `markBrand` sets it, `hasBrand` tests it.
 - **`JSON.stringify`:** one branch before the container, emitted only where the source names `rawJSON`.
-- **One reader of a code unit and one test of a surrogate pair:** `positions().unitAt` and `pairAt`. They replace the
-  copies in `dynamic-string-iterators.ts` and `regexp-global-match.ts`.
+- **The first and last code unit** are read by `codeUnitAt` (`string-operands.ts`). This change brought a shared reader and
+  surrogate-pair test of its own; main's `codeUnitAt` and `codePointWidth` replaced them in the merge of 2026-12-23.
 
 Acceptance:
 
@@ -63,4 +63,5 @@ proxy of a raw object and `"toString" in raw` stop at the existing named aborts.
 
 ## Result
 
-2026-12-22, main `3639247a` against this change: of the 21 files 11 pass before and 14 after, none lost.
+2026-12-22, main `3639247a` against this change: of the 21 files 11 pass before and 14 after, none lost. 2026-12-23,
+with what main has gained since (`899d79c3cf` merged): 19.
