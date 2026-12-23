@@ -551,6 +551,7 @@
         "src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-data.ts",
         "src/runtime/wasmgc/values/ordinary-object-key-definitions.ts",
+        "src/runtime/wasmgc/values/ordered-own-keys.ts",
         "src/runtime/wasmgc/values/ordinary-object-storage-bodies.ts",
         "src/runtime/wasmgc/values/ordinary-object-storage-definitions.ts",
         "src/runtime/wasmgc/values/prototype-companion-body.ts",
@@ -3103,6 +3104,11 @@
     },
     {
       "path": "src/shared/contracts/function-source-text.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/native-function-source.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -13053,6 +13059,14 @@
       "nextBoundary": "The protected regions (try/catch/finally handlers and completion records) of a suspending body's state graph (#8137): pure IR over the plan contract; moves with suspending-state-graph.ts."
     },
     {
+      "path": "src/ir/async/suspending-write-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8714",
+      "nextBoundary": "The order in which a buffer of a suspending body writes slots and uses values: pure IR; moves with suspending-state-graph.ts."
+    },
+    {
       "path": "src/ir/async/generator-closures.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13645,6 +13659,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/eval/block-publication.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8317",
+      "nextBoundary": "Move the TypeScript proof of statement and global descriptor safety into the frontend with literal eval admission."
+    },
+    {
       "path": "src/ir/eval/global-var-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13683,6 +13705,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/eval/switch-completion.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8284",
+      "nextBoundary": "Move the TypeScript switch completion proof with literal eval admission into the frontend."
     },
     {
       "path": "src/legacy/ir-bridge/extern-support.ts",
@@ -17138,6 +17168,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/ordinary-object-key-definitions.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/ordered-own-keys.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
