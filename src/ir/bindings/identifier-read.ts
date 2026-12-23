@@ -57,7 +57,7 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "unresolvable-read" }
   | { readonly kind: "unresolved" };
 
-interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
+export interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
   readonly scope: ReadonlyMap<string, Binding>;
   readonly resolver?: IrFromAstResolver;
   readonly oracle?: TypeOracle;
@@ -149,14 +149,6 @@ export function realmIntrinsicRead(
   return method !== undefined && resolver.unboundGlobalName?.(expr) === "object-prototype"
     ? objectPrototypeMethodId(method)
     : undefined;
-}
-
-/** The build-time `typeof` answer for an absent global, from the same classification the read uses. */
-export function absentGlobalTypeof<Binding>(
-  expr: ts.Identifier,
-  cx: IdentifierReadContext<Binding>,
-): "undefined" | undefined {
-  return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
 }
 
 export function isTypeofOperand(expr: ts.Identifier): boolean {
