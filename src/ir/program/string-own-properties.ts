@@ -13,7 +13,7 @@ import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import type { OwnPropertyQuery } from "./own-property-guards.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { isStringObject, realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, stringLength, type Positions } from "./string-positions.js";
 
@@ -106,6 +106,22 @@ function indexOfKey(b: Pick<ChainBuilders, "fresh" | "anyKind">, instr: IrInstr,
     ...b.anyKind(instr, ["undefined"], unit, missing),
   ];
   return { unit, missing, instrs };
+}
+
+/** Whether `object` is a String object that owns the index the property key `key` names, into the Boolean `result`. */
+export function stringObjectOwnsIndex(
+  b: ChainBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  key: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const { data, string, instrs } = isStringObject(b, instr, object);
+  const owns: Arm = (r) => {
+    const { missing, instrs: read } = indexOfKey(b, instr, data, key);
+    return [...read, { kind: "unary", op: "i32.eqz", rand: missing, result: r, resultType: BOOLEAN }];
+  };
+  return [...instrs, b.branch(string, owns, (r) => [booleanConst(false, r)], result, BOOLEAN)];
 }
 
 /** `length` where the string `key` is `"length"`, a string's one own key that is no index; `other` otherwise. */

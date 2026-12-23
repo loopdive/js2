@@ -23,14 +23,6 @@ import {
 afterEach(() => vi.restoreAllMocks());
 
 describe("#7354 M1 — the TypeError the legalization raises", () => {
-  // (#7354 G1) V8 gives an error an own `stack`; the realm answers the specification (none), so the read refuses by
-  // name and its function is the run-time abort rather than answer either.
-  it(
-    "ends M2: an error's stack at the run-time abort",
-    () => abortsAtRunTime("function f(v){ try { return v.a; } catch (e) { return e.stack; } } f(null);"),
-    180_000,
-  );
-
   // (#7354 G1) These ended at the abort (C2) while the caught error was its own kind: it is an ordinary object now.
   it.each([
     [
@@ -40,6 +32,11 @@ describe("#7354 M1 — the TypeError the legalization raises", () => {
     [
       "M2: an error's toString",
       "function f(v){ try { return v.a; } catch (e) { return e.toString === Error.prototype.toString; } } var out = String(f(null));",
+    ],
+    [
+      // (#8686) Its text differs from V8's: no frames.
+      "M2: the type of an error's stack",
+      "function f(v){ try { return v.a; } catch (e) { return typeof e.stack; } } var out = f(null);",
     ],
     [
       "M2: a write to a caught error",
@@ -159,6 +156,8 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
     ["C6: a strict __proto__ write", '"use strict"; function f(v){ v.__proto__ = 2; } f(1);'],
+    // (#7574) `Object` is a value whose identity row lacks the static: its call compiles and names the lack where it runs.
+    ["G45: an Object static that is not native", "var o = {}; Object.assign(o, {});"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 
   // The kinds that answer still answer beside an aborting one.
@@ -197,6 +196,12 @@ it("ends G45: an Object static that is not native at the run-time abort", async 
     "call of a different builtin through a method value",
   );
 }, 180_000);
+
+it(
+  "ends G45: an Object static that is not native at the run-time abort",
+  () => abortsAtRunTime("var o = {}; Object.assign(o, {});"),
+  180_000,
+);
 
 it(
   "answers G45: in through ordinary property lookup",
