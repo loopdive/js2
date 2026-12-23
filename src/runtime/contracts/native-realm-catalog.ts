@@ -9,7 +9,7 @@ import {
 } from "../../shared/contracts/keyed-collections.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
-import { MATH_METHOD_LENGTHS } from "../../shared/contracts/math-methods.js";
+import { MATH_METHOD_LENGTHS, MATH_SUM_PRECISE } from "../../shared/contracts/math-methods.js";
 import {
   NATIVE_PROMISE_METHODS,
   NATIVE_PROMISE_STATICS,
@@ -74,8 +74,20 @@ import {
   type BufferAccessorOwner,
 } from "./realm-buffer-family.js";
 
-/** (#7932, #7978) The buffer family's names and contracts live beside the catalog, which re-exports them. */
+import {
+  ERROR_IS_ERROR,
+  ES5_ERROR_CONSTRUCTORS,
+  NATIVE_ERROR_CONSTRUCTORS,
+  errorParameters,
+  type NativeErrorConstructor,
+} from "./realm-error-family.js";
+
+/**
+ * (#7932, #7978) The buffer family's and (#8353) the Error family's names and contracts live beside the catalog, which
+ * re-exports them.
+ */
 export * from "./realm-buffer-family.js";
+export * from "./realm-error-family.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -291,8 +303,14 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   "propertyIsEnumerable",
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
-export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision"] as const;
+export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision", "toExponential"] as const;
 export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
+/** (#8588) The `mode` operand of `js.object.number-format-exact`: which digits the method's argument counts. */
+export const NUMBER_FORMAT_MODE: Readonly<Record<NativeNumberDecimalFormatMethod, number>> = {
+  toFixed: 0,
+  toPrecision: 1,
+  toExponential: 2,
+};
 export function isNativeNumberDecimalFormatMethod(name: string | undefined): name is NativeNumberDecimalFormatMethod {
   return NUMBER_DECIMAL_FORMAT_METHODS.some((method) => method === name);
 }
@@ -321,29 +339,6 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
-const ES5_ERROR_CONSTRUCTORS = [
-  "Error",
-  "EvalError",
-  "RangeError",
-  "ReferenceError",
-  "SyntaxError",
-  "TypeError",
-  "URIError",
-] as const;
-/**
- * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
- * ES5 ones, so their selectors stay.
- */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
-export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
-/**
- * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
- * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
- */
-export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12, SyntaxError: -13 } as const);
-/** (#7350 B3e, #7699) The errors a realm builds beyond its TypeError, each only where the program can raise it. */
-export type RaisedErrorName = Exclude<keyof typeof NATIVE_ERROR_TAGS, "TypeError">;
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -430,6 +425,9 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "slice",
   "reverse",
   "sort",
+  "shift",
+  "unshift",
+  "at",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -480,6 +478,29 @@ export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 /** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
 const DATE_PARSE_METHOD = "parse";
+const html = (tag: string, attribute?: string) => ({ tag, attribute });
+/**
+ * (#3069, #8588) §B.2.2.2–§B.2.2.14: the Annex B String.prototype HTML methods, each CreateHTML of its tag and, for a
+ * method of one argument, of the attribute that argument's value fills.
+ */
+export const STRING_HTML_METHODS = {
+  anchor: html("a", "name"),
+  big: html("big"),
+  blink: html("blink"),
+  bold: html("b"),
+  fixed: html("tt"),
+  fontcolor: html("font", "color"),
+  fontsize: html("font", "size"),
+  italics: html("i"),
+  link: html("a", "href"),
+  small: html("small"),
+  strike: html("strike"),
+  sub: html("sub"),
+  sup: html("sup"),
+} as const;
+export type StringHtmlMethod = keyof typeof STRING_HTML_METHODS;
+export const STRING_HTML_METHOD_NAMES = Object.keys(STRING_HTML_METHODS) as StringHtmlMethod[];
+export const isStringHtmlMethod = (name: string): name is StringHtmlMethod => Object.hasOwn(STRING_HTML_METHODS, name);
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLowerCase",
   "toUpperCase",
@@ -502,6 +523,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "startsWith",
   "endsWith",
   "repeat",
+  ...STRING_HTML_METHOD_NAMES,
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
@@ -584,6 +606,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
+  Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -672,6 +695,8 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   legacy: true,
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
+/** (#8353) §20.5.2.1: Error.isError reads only its argument's [[ErrorData]] slot. */
+const isError: readonly Method[] = [[ERROR_IS_ERROR, 1, []]];
 /**
  * A plain object the realm serves under the global `name`: its `methods` as own properties, each row held on its
  * own. `identityOnly`: the members modelled, where the object has more.
@@ -709,7 +734,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2"],
+  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", MATH_SUM_PRECISE],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -850,15 +875,9 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
-const ERROR_REQUIRES = [
-  "OrdinaryCreateFromConstructor",
-  "ToString",
-  "CreateNonEnumerableDataPropertyOrThrow",
-  "InstallErrorCause",
-];
 /**
- * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7: a constructor (length 1, AggregateError's 2 with its
- * IterableToList of `errors`; own `prototype` read only; a NativeError's and AggregateError's [[Prototype]] is %Error%)
+ * (#7354 G1) §20.5.1-20.5.3, §20.5.6, (#8096) §20.5.7, (#8459) SuppressedError: a constructor
+ * ({@link errorParameters}; own `prototype` read only; every other one's [[Prototype]] is %Error%)
  * and its prototype object (`constructor`, `name`, `message` "", and Error.prototype's `toString`; [[Prototype]]
  * %Object.prototype% for Error.prototype, %Error.prototype% for the others).
  */
@@ -866,18 +885,18 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
   const id = `%${name}%`,
     prototype = `%${name}.prototype%`,
     base = name === "Error",
-    aggregate = name === "AggregateError";
+    { length, requires } = errorParameters(name);
   const ctor = callable(
     id,
     name,
-    aggregate ? 2 : 1,
+    length,
     name,
-    aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
-    [reference("prototype", prototype, false, false)],
+    requires,
+    [reference("prototype", prototype, false, false), ...(base ? methodProperties(name, isError) : [])],
     true,
     "native",
   );
-  return [
+  const family: NativeRealmIntrinsic[] = [
     { ...ctor, aliases: [id, name], ...(base ? {} : { prototype: "%Error%" }) },
     {
       id: prototype,
@@ -896,7 +915,10 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
       ],
     },
     ...(base ? members("Error.prototype", [errorToString]) : []),
-  ].map((row) => ({ ...row, heldWith: id }));
+  ];
+  // (#8353) The static is held on its own: only a program that reaches it holds its function object.
+  const statics = base ? members(name, isError) : [];
+  return [...family.map((row) => ({ ...row, heldWith: id })), ...statics.map((row) => ({ ...row, heldWith: row.id }))];
 }
 /** (#7350 B3a) §21.1.2: the Number value properties the realm models, each {!w, !e, !c}. */
 const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
@@ -972,19 +994,9 @@ const WRAPPER_MEMBERS: Readonly<
     ],
     legacy: [
       ["substr", 2, ["RequireObjectCoercible", "ToString", "ToIntegerOrInfinity"]],
-      ["anchor", 1, ["CreateHTML"]],
-      ["big", 0, ["CreateHTML"]],
-      ["blink", 0, ["CreateHTML"]],
-      ["bold", 0, ["CreateHTML"]],
-      ["fixed", 0, ["CreateHTML"]],
-      ["fontcolor", 1, ["CreateHTML"]],
-      ["fontsize", 1, ["CreateHTML"]],
-      ["italics", 0, ["CreateHTML"]],
-      ["link", 1, ["CreateHTML"]],
-      ["small", 0, ["CreateHTML"]],
-      ["strike", 0, ["CreateHTML"]],
-      ["sub", 0, ["CreateHTML"]],
-      ["sup", 0, ["CreateHTML"]],
+      ...STRING_HTML_METHOD_NAMES.map(
+        (name): Method => [name, STRING_HTML_METHODS[name].attribute === undefined ? 0 : 1, ["CreateHTML"]],
+      ),
     ],
   },
   Number: {
@@ -2012,8 +2024,9 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%Object%",
   // (#8039) Appended past the second Object selector, so no earlier selector moves.
   ...proxyRows().map(({ id }) => id),
-  // (#8096) Not with the ES5 Error constructors: appended, so no earlier selector moves.
+  // (#8096, #8459) Not with the ES5 Error constructors, whose selectors stay where they are.
   "%AggregateError%",
+  "%SuppressedError%",
   // (#8108) Appended, so no earlier selector moves.
   ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
@@ -2046,6 +2059,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
+  // (#8353) Appended, so no earlier selector moves.
+  realmMethodId("Error", ERROR_IS_ERROR),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

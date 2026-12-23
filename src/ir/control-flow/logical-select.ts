@@ -46,9 +46,8 @@ export interface ShortCircuitHost<Cx> {
   truth(value: IrValueId, operand: ts.Expression, opName: string, cx: Cx): IrValueId;
   /** An operand as the dynamic value. */
   carrier(value: IrValueId, operand: ts.Expression, side: "left" | "right", opName: string, cx: Cx): IrValueId;
-  /** The context of code that may not run, and the join of what it recorded into the context after it. */
-  fork(cx: Cx): Cx;
-  join(cx: Cx, arm: Cx): void;
+  /** The instructions of `lower`, which a branch may skip. */
+  skippableBody(cx: Cx, lower: (arm: Cx) => void): IrInstr[];
 }
 
 /**
@@ -71,10 +70,9 @@ export function selectShortCircuit<Cx extends { readonly builder: IrFunctionBuil
   if (isNullish && nullishLeftDecides(irOperandFamily(leftType, left.source))) return left.value;
   const leftCarrier = () => host.carrier(left.value, left.source, "left", opName, cx);
   const cond = isNullish ? emitNullishTest(builder, leftCarrier()) : host.truth(left.value, left.source, opName, cx);
-  const arm = host.fork(cx);
   let rhs!: IrValueId;
   let mixed = false;
-  const rhsBody = builder.collectBodyInstrs(() => {
+  const rhsBody = host.skippableBody(cx, (arm) => {
     rhs = right.lower(arm);
     const rightType = builder.typeOf(rhs);
     if (booleanPosition) rhs = host.truth(rhs, right.source, opName, arm);
@@ -83,7 +81,6 @@ export function selectShortCircuit<Cx extends { readonly builder: IrFunctionBuil
       rhs = host.carrier(rhs, right.source, "right", opName, arm);
     }
   });
-  host.join(cx, arm);
   const lhs = booleanPosition ? cond : mixed ? leftCarrier() : left.value;
   const resultType = booleanPosition ? irBool() : mixed ? irDynamic() : leftType;
   return emitLogicalSelect(builder, op !== ts.SyntaxKind.BarBarToken, { cond, lhs, rhsBody, rhs }, resultType);

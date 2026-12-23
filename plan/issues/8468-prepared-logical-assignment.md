@@ -50,7 +50,8 @@ capability-deferred", "unsupported body ExpressionStatement shape").
 
 - Parameters, captured variables, script variables, members, computed members, `with` records and `arguments` agree with node: one evaluation of the
   reference, one Get, no Set where the left side decides.
-- An undeclared name is a ReferenceError at the read. A `const` refuses by name (its TypeError on the writing path follows #8466).
+- An undeclared name is a ReferenceError at the read. A `const` throws its TypeError
+  on the writing path only.
 - A target in parentheses behaves as one without them, for every assignment operator and update.
 - `super` members, private names, `Map` storage and a `let` whose stores change its type stay refused as they are for `=` and `+=`.
 - No pass lost; the control files keep their bytes.
@@ -73,7 +74,6 @@ First cause of the 45 that remain:
 | 4 | BigInt literals |
 | 3 | `base[prop()]` of `null` or `undefined`: a computed access of a nullish base is the bare run-time abort, for `+=` too |
 | 2 | `[[IsHTMLDDA]]` |
-| 1 | a write of a `const` (#8466) |
 | 1 | a class in a block |
 | 1 | an unknown class `PropertyKey` in the shell functions of `staging/sm` |
 
