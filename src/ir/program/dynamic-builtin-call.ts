@@ -5,7 +5,7 @@
  * ladder: (#7560) Function.prototype's `call`, `apply` and `bind` and a bound function where the source spells them
  * ({@link functionMethodRungs}), then every built-in a value of the program may be ({@link valueRungs}); any other
  * built-in is the run-time abort, as it was before the caller existed. None of them has a [[Construct]]
- * ({@link heldNonConstructors}).
+ * ({@link heldNonConstructors}). (#8602) A proxy reaches the caller too, for its [[Call]].
  *
  * (#8455) The ladder answers a value's built-in by a call of that built-in's shared function
  * ({@link dynamicBuiltinFunction}, the algorithm a method call writes at its site). One body holding every algorithm
@@ -16,14 +16,15 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { builtinMethodChain } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { argumentOf, builtinFunctionHelper } from "./dynamic-realm-calls.js";
+import { proxyCall } from "./dynamic-proxy-invocation.js";
 import { heldStringStaticIds, stringStaticTests } from "./dynamic-string-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 
 /** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, (#8540) `Atomics.wait`'s four. */
 const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(program, "atomics") ? 4 : 3);
@@ -77,7 +78,7 @@ export function dynamicBuiltinFunction(b: FunctionMethodBuilders, instr: Call, k
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
 export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
   const { call, reads } = callerCall(b, instr);
-  const { callee, argumentVector: vector } = call;
+  const { callee, receiver, argumentVector: vector } = call;
   const methods = functionMethodRungs(b.program);
   const shared =
     (rung: BuiltinRung): Arm =>
@@ -97,5 +98,23 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       CARRIER,
     )(r),
   ];
-  return builtinMethodChain(b, stringStaticTests(b, instr, callee, vector), fixed, CARRIER)(instr.result!);
+  // The callees that read the whole vector: (#8602) a proxy, whose [[Call]] this is, and String's statics.
+  const variadic = [
+    ...(b.admitted.includes("proxy") ? [() => proxyTest(b, instr, callee, receiver, vector)] : []),
+    ...stringStaticTests(b, instr, callee, vector),
+  ];
+  return builtinMethodChain(b, variadic, fixed, CARRIER)(instr.result!);
+}
+
+/** Whether `callee` is a proxy, answering its [[Call]]. */
+function proxyTest(
+  b: FunctionMethodBuilders,
+  instr: Call,
+  callee: IrValueId,
+  receiver: IrValueId,
+  vector: IrValueId,
+): BuiltinMethodTest {
+  const cond = b.fresh();
+  const instrs = b.kindTest(instr, "proxy", callee, cond, BOOLEAN);
+  return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, vector) };
 }

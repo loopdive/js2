@@ -161,20 +161,26 @@ export type BufferListsAreComplete = AssertNever<Exclude<BufferListField, typeof
 /** Whether a field holds one buffer per clause. The name decides: an empty list looks like an empty buffer. */
 export const isBufferList = (name: string, _value: BufferValue): _value is BufferList => name === BUFFER_LIST;
 
-const NO_FIELDS: readonly string[] = [];
 interface FieldNames {
-  readonly operands?: readonly string[];
-  readonly buffers?: readonly string[];
+  readonly operands: readonly string[];
+  readonly buffers: readonly string[];
 }
+/** The rows as a map: every walk over the IR looks a kind up here, and a keyed read of the large literal is slow. */
+const LAYOUTS: ReadonlyMap<string, FieldNames> = new Map(
+  Object.entries<Partial<FieldNames>>(IR_INSTR_FIELDS).map(([kind, { operands = [], buffers = [] }]) => [
+    kind,
+    { operands, buffers },
+  ]),
+);
 function layoutOf(kind: IrInstrKind): FieldNames {
-  const layout: FieldNames | undefined = IR_INSTR_FIELDS[kind];
+  const layout = LAYOUTS.get(kind);
   // A walk that skipped an unknown kind would miss its uses, or leave them unrenamed (#4070).
-  if (layout === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind as string}`);
+  if (layout === undefined) throw new Error(`ir/instruction-fields: no row for IR instruction kind ${kind}`);
   return layout;
 }
 
-export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands ?? NO_FIELDS;
-export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers ?? NO_FIELDS;
+export const operandFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).operands;
+export const bufferFields = (kind: IrInstrKind): readonly string[] => layoutOf(kind).buffers;
 
 /** Rebuild `instr` with `mapField` applied to the fields `names`; the original `instr` when none changed. */
 export function mapFields<T>(

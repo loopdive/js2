@@ -54,8 +54,14 @@ belongs to the serializer in [#3030](3030-ir-interchange-contract.md).
 - All 98 kinds, old switches against the new code with full, single, empty and no-op renames: no difference, except that
   `directUses` also lists the arm values of an `if`, which `usesAtEntry` leaves out as before. The async rewrite refuses
   the same 22 kinds.
-- 805 programs of `scripts/prepared-byte-identity.mts` and Acorn (2,726,681 bytes): byte-identical to main 0e7217ba01.
-- Compile time of Acorn, three alternating runs each: 31.8, 32.9, 35.1 s on main; 30.4, 33.0, 38.4 s here. The box was
-  getting slower during the runs, so no difference can be read from this.
+- 805 programs of `scripts/prepared-byte-identity.mts`, and Acorn on the Prepared path (2,776,435 bytes): byte-identical to
+  main.
+- Correction for #8838 and #8839: their Acorn comparison ran on the ordinary pipeline, because `compile` of `src/index.ts`
+  ignores the option without `version: 1` and the Prepared entry. Repeated on `src/test262/test262-prepared-entry.ts`: each
+  merge has the same Acorn bytes as its first parent.
+- That repeat showed that the table made the compiler slower: in a CPU profile of Acorn (about 35 s) the walks over the IR
+  took 1.9 s before #8838 and 3.2 s with the table. A keyed read of a literal with 98 keys costs about 60 ns. The rows are
+  now read through a `Map`, and `forEachInstrDeep` leaves early at an instruction without buffers: 2.5 s against 2.1 s,
+  about 1 % of the compile. One profile each, so small differences are noise.
 - `tests/issue-4523-type-rule-coverage.test.ts` failed on main in four tests: it pinned a list of 79 kinds by hand, and
   there are 98. The list is gone (the `Record` type already covers every kind), the totals are counted again.
