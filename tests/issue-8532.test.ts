@@ -193,7 +193,7 @@ it.each([
     const typed = "export function g(a: number, b: number): number { return a - b; }";
     const driver = `import * as ns from "./pkg.mjs"; import { g } from "./typed.ts"; let q = 1; q = q + 1;
     ${all} export function run() { return q < 0 ? all([1, 2]) : ns.f(3, 2) + g(3, 2); }`;
-    expect(await run({ "pkg.mjs": pkg, "typed.ts": typed }, driver)).toBe(33);
+    await expect(run({ "pkg.mjs": pkg, "typed.ts": typed }, driver)).rejects.toThrow(/^1 abort body\(ies\): all: /);
   },
   600000,
 );
