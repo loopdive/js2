@@ -12,7 +12,6 @@
 import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js";
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
-  GLOBAL_VALUE_NAMES,
   HOST_ONLY_GLOBAL_NAMES,
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
@@ -568,28 +567,23 @@ export const realmGlobalMayHold = (name: string): boolean =>
     Object.hasOwn(Object.prototype, name));
 
 /**
- * (#7672) Whether a standalone realm's global object has its own property `name` before any code runs: a language
- * global, not a host's or test262's name (`self`, `print`).
- */
-export const realmOwnsGlobal = (name: string): boolean =>
-  (REALM_GLOBAL_NAMES.has(name) || GLOBAL_VALUE_NAMES.has(name)) && !isUnheldGlobalName(name);
-
-/**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
  * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put.
  */
 const STANDALONE_GLOBAL_NAMES = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => name !== INTL_NAMESPACE), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
+const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAMES);
+
+/** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
+export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
  * of its globals, whose existing property the declaration binds without making it enumerable.
  */
 export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
-  return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
-    ? undefined
-    : { declared, hidden: STANDALONE_GLOBAL_NAMES };
+  return declared.some(realmOwnsGlobal) ? undefined : { declared, hidden: STANDALONE_GLOBAL_NAMES };
 }
 
 /**

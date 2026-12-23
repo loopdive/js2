@@ -49,7 +49,6 @@
  *    is computed to a fixpoint so a live statement's mentions always revive
  *    everything it references.
  */
-import { blankPreservingLines } from "./shared/blank-source.js";
 import { constantStringValue } from "./shared/literal-string-value.js";
 import { forEachChild, ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
@@ -647,7 +646,12 @@ export function elideDeadTopLevelBindings(
   // ── Blank: `;` + same-length whitespace, newlines preserved ──────────
   let out = source;
   for (const cand of dropped) {
-    const blank = ";" + blankPreservingLines(out.slice(cand.start + 1, cand.end));
+    const region = out.slice(cand.start, cand.end);
+    let blank = ";";
+    for (let i = 1; i < region.length; i++) {
+      const ch = region[i];
+      blank += ch === "\n" || ch === "\r" ? ch : " ";
+    }
     out = out.slice(0, cand.start) + blank + out.slice(cand.end);
   }
 

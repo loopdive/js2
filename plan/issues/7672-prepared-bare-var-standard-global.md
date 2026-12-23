@@ -32,41 +32,48 @@ functions) read as `undefined` after such a `var`, without a message.
 
 ## Implementation Plan
 
-`var X;` of a name the global object already has declares nothing (CreateGlobalVarBinding, §9.1.1.4.17). So the front
-door of the Prepared path takes the declarator out, and no later stage needs to know about it.
+`var X;` of a name the global object already has makes no binding (CreateGlobalVarBinding, §9.1.1.4.17) and stores
+nothing when it runs. So the Prepared path gives it no variable, and the name stays the realm's.
 
-- New `src/test262/prepared-valueless-global-vars.ts`, beside the dead-binding elision and in its shape: it decides on
-  the parsed sources, blanks at the same length, and only a changed graph is analyzed again.
-- Which names: `realmOwnsGlobal` in `builtin-prototype-keys.ts`, from the realm catalog and the shared table of language
-  globals. No list of its own. Host and test262 names (`self`, `print`) are not in it.
-- Only the global scope of a Script: not a function body, a class static block, a namespace or a module.
-- A name that is assigned anywhere, or bound by a function, class, lexical or `catch` declaration, keeps its `var`.
-- Reuse: one `blankPreservingLines` (`src/shared/blank-source.ts`) replaces two copies and the elision's inline loop.
+- New `src/ir/realm/valueless-global-vars.ts` answers which declarators those are, once per program, beside
+  `script-var-properties.ts`: a `var X;` in the global scope of the entry Script (a block or a `for (;;)` head
+  included), whose name no other declaration binds there and no code writes. `source-dynamic-contracts.ts` asks it
+  where the source goal is known, so a module's `var` is never one.
+- The set goes to the places that decide what a declaration binds: the pristine rule (`builtin-global-binding.ts`),
+  the startup plan, the storage plan and the resolver. No source text is rewritten.
+- Everything else keeps its rule: a second declaration with a value, a loop head, a pattern or a write leaves the
+  refusal by name (`scriptVarOfRealmGlobal`) or the name's own variable in place.
+- One list of the realm's global names: `realmOwnsGlobal` and `globalObjectEnumeration` read the same set.
 
-Rejected: letting the name's own variable start with the realm's function. The slot has no place for a start expression,
-and the name would still count as the program's, so `Math.exp(0)` would be a call by value.
+Rejected: a variable that starts with the realm's value. Every `Math.abs(x)` would become a call through a variable,
+where the known global is folded today. It stays the way for names the program writes (#8729).
+Rejected after review: taking the declarator out of the source text. It lost syntax errors and answered wrongly where
+another `var` of the name had a value.
 
-Quality criterion: one predicate, one place; `from-ast.ts` and the binding resolver stay unchanged.
+Quality criterion: one predicate, one place; `from-ast.ts` stays unchanged.
 
-## Result (2026-12-23, base main 39e4cc268c)
+## Result (2026-12-23, base main 36388b7e14)
 
-| program | main | now |
-| --- | --- | --- |
-| `var X;`, then a use, for `Math`, `Object`, `Array`, `Function`, `String`, `Boolean`, `Error`, `Map` | refused by name | as node |
-| `var encodeURI; typeof encodeURI` | a wrong answer | what the program without the `var` does |
-| `var parseInt; parseInt("7")` | `undefined` called, or refused | as node |
-| `var parseInt; var parseInt = f;` | refused | as node |
-| `var parseInt; parseInt = f;` | as node | the same |
+90 programs against node on both trees, among them every program of the review:
 
-45 probes against node on both trees: 8 agree on main and now, 14 only now, none only on main, 23 on neither. The 23
-are refusals and aborts of other gaps (`eval` text, a global object write, `typeof parseInt`); for 11 of them the same
-program without the `var` was run on main and gives the same outcome. test262 holds four files with such a `var`; the three in
-`language/types` did not compile in the full run of main e5731fa4c2 and pass now, the fourth, in `staging`, passes.
+| main | now | programs |
+| --- | --- | ---: |
+| as node | as node | 13 |
+| refused | as node | 21 |
+| wrong answer | as node | 2 |
+| wrong answer | refused | 1 |
+| refused | stops at a run-time abort | 4 |
+| stops at a run-time abort | refused | 1 |
+| refused | refused | 46 |
 
-`scripts/prepared-byte-identity.mts`: all 805 outcomes are main's.
+The remaining two are a module's own `var` (undefined on both, as it should be) and `var toString;`, where only the
+probe's fresh `vm` context differs: in node's own realm the answer is `undefined`, as here. No program agrees with node only on main. The four
+aborts write or read the global object under a key the program computes or defines (`Object.defineProperty(this,
+"Math", …)`); the same programs without the `var` abort on main too.
 
 ## Limits
 
 - `var parseInt; parseInt("7"); parseInt = f;` still reads `undefined` before the assignment (#8729).
 - `var Math; Math = v;` is still refused by name.
-- An `eval` text's own `var X;` keeps today's rules.
+- `var undefined;` is still refused.
+- A program of several startup scripts keeps the refusal.

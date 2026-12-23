@@ -34,6 +34,7 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
+  repeatedGlobals: ReadonlySet<ts.VariableDeclaration>,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -304,13 +305,23 @@ export function scriptVarProperties(
     },
     /**
      * (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order; (#8143) whether
-     * code may read a key of the global object that neither they nor the created keys name.
+     * code may read a key of the global object that neither they nor the created keys name; (#7672) the `var`s that bind
+     * nothing.
      */
     declaredIn: (file: ts.SourceFile) =>
       file === script && scriptGoal
-        ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUnstoredKeys }
+        ? { declaredProperties: createdDeclarationKeys(script, repeatedGlobals), readsUnstoredKeys, repeatedGlobals }
         : undefined,
   };
+}
+
+/** (#7672) {@link scriptGlobalDeclarationKeys} without the names whose `var`s only repeat a property the realm holds. */
+function createdDeclarationKeys(
+  script: ts.SourceFile,
+  repeatedGlobals: ReadonlySet<ts.VariableDeclaration>,
+): readonly string[] | undefined {
+  const repeated = new Set([...repeatedGlobals].map((declaration) => (declaration.name as ts.Identifier).text));
+  return scriptGlobalDeclarationKeys(script)?.filter((name) => !repeated.has(name));
 }
 
 export function excludedGlobalKey(name: string): boolean {

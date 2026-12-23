@@ -497,17 +497,16 @@ export function makeIrRegExpExpressionPredicate(checker: ts.TypeChecker): (expr:
 export function makeIrAmbientBindingPredicate(
   checker: ts.TypeChecker,
   quantifier: "some" | "every" | "every-but-expando" | "no-user" = "some",
+  repeated?: ReadonlySet<ts.Node>,
 ): (node: ts.Identifier) => boolean {
   const isLib = (declaration: ts.Declaration): boolean => declaration.getSourceFile().isDeclarationFile;
-  const expando = quantifier === "every-but-expando";
-  const binds = (d: ts.Declaration) => !isLib(d) && !(expando && isJsPropertyDeclarationTarget(d));
+  const binds = (d: ts.Declaration) =>
+    !isLib(d) && !repeated?.has(d) && !(quantifier === "every-but-expando" && isJsPropertyDeclarationTarget(d));
   return (node) => {
     try {
       const symbol = checker.getSymbolAtLocation(node) ?? withBodyReferenceSymbol(node, checker);
       if (symbol === undefined) return false;
-      const declarations = [symbol.valueDeclaration, ...(symbol.declarations ?? [])].filter(
-        (declaration): declaration is ts.Declaration => declaration !== undefined,
-      );
+      const declarations = [symbol.valueDeclaration ?? [], symbol.declarations ?? []].flat();
       if (quantifier === "some") return declarations.some(isLib);
       return (quantifier === "no-user" || declarations.some(isLib)) && !declarations.some(binds);
     } catch {
@@ -969,6 +968,8 @@ export interface IrModuleBindingResolverOptions {
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** (#7831) A `let`/`const`'s home where the pipeline allocates its own globals; only `dynamic` is read. */
   readonly lexicalHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  /** (#7672) The declarations that repeat a global of the realm and bind nothing (`valuelessGlobalVars`). */
+  readonly repeatedGlobals?: ReadonlySet<ts.Node>;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -2383,9 +2384,8 @@ export function makeIrLegacyModuleBindingResolver(
   checker: ts.TypeChecker,
   options: IrModuleBindingResolverOptions,
 ): IrLegacyModuleBindingResolver {
-  const isAmbientBinding = makeIrAmbientBindingPredicate(checker);
   const classifyPrimitiveExpression = makeIrPrimitiveExpressionClassifier(checker);
-  const isLibOnlyBinding = makeIrAmbientBindingPredicate(checker, "every");
+  const isLibOnlyBinding = makeIrAmbientBindingPredicate(checker, "every", options.repeatedGlobals);
   const resolveCapabilityExtern = options.resolveCapabilityExternBinding;
   const stableFunctionCallPlans = new Map<ts.FunctionDeclaration, IrStableFunctionCallPlan | null>();
   const inspectDirectBinding = (node: ts.Identifier, writeValue?: ts.Expression): IrLegacyModuleBindingInspection => {
@@ -2516,7 +2516,7 @@ export function makeIrLegacyModuleBindingResolver(
         return false;
       }
     },
-    isAmbientBinding,
+    isAmbientBinding: makeIrAmbientBindingPredicate(checker),
     isLibOnlyBinding,
     undefinedReadOf: (node: ts.Identifier) => (options.oracle ?? checkerOracleOf(checker)).undefinedReadOf(node),
     readsStringValue: (node: ts.Identifier) =>

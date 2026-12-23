@@ -12,7 +12,6 @@
  * (JSON literal + spaces). Source offsets therefore remain stable and the
  * existing diagnostic/source-map PositionMap needs no new rewrite segment.
  */
-import { blankPreservingLines } from "../shared/blank-source.js";
 import { ts } from "../ts-api.js";
 
 const UNSUPPORTED = Symbol("ground-fold-unsupported");
@@ -716,6 +715,10 @@ function resolveRelativeModule(
     if (actual) return actual;
   }
   return null;
+}
+
+function blankPreservingLines(source: string): string {
+  return source.replace(/[^\r\n]/g, " ");
 }
 
 function emptyNullPrototypeConstructorFactory(input: ts.Expression): boolean {

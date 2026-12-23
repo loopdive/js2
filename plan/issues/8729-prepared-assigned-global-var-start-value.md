@@ -21,7 +21,7 @@ related: [7672, 7354]
 ## Problem
 
 `var X;` of a name the global object already has keeps the existing value (CreateGlobalVarBinding, §9.1.1.4.17).
-#7672 takes such a declarator out of the program, but only where nothing assigns the name. An assigned name keeps a
+#7672 gives such a declarator no variable, but only where nothing assigns the name. An assigned name keeps a
 variable of its own, which starts at `undefined`:
 
 ```js

@@ -1,108 +1,123 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#7672) A script-level `var X;` of a global the realm holds declares nothing: the name keeps the built-in.
+// (#7672) A script-level `var X;` of a global the realm holds makes no binding: the name keeps the built-in. Another
+// declaration or a write of the name keeps the rules it had: a value as node's or a refusal, never the old object.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { blankValuelessGlobalVars } from "../src/test262/prepared-valueless-global-vars.js";
-import { ts } from "../src/ts-api.js";
-import type { CompileTargetProfile } from "../src/target-profile.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { compile } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 240_000;
-const profile = { backend: "wasmgc", target: "standalone" } as CompileTargetProfile;
-const mask = (text: string, options = {}) => {
-  const source = ts.createSourceFile("a.js", text, ts.ScriptTarget.Latest, true);
-  return blankValuelessGlobalVars({ "a.js": text }, [source], profile, options)["a.js"];
-};
+const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 
 describe("#7672 — a valueless var of an existing global", () => {
+  it.each([
+    [
+      "the namespaces, constructors and global functions stay in place",
+      `var Math, JSON; var Object, Array; var Function; var String, Number, Boolean; var Error, Map, Date;
+       var isNaN, isFinite, parseInt, parseFloat, escape; var Uint8Array;
+       var g = function () { return Math.exp(0) + Math.abs(-2); };
+       var out = g() + typeof Object.create(null) + Array.isArray([]) + (g instanceof Function) + String(12) +
+         Number("7") + Boolean("") + new Error("m").message + isNaN(NaN) + isFinite(1) + parseInt("12px") +
+         parseFloat("1.5x") + escape("a b") + JSON.stringify([1]) + new Map().size + new Date(0).getTime() +
+         new Uint8Array(3).length;`,
+    ],
+    [
+      "a block, a loop head, a list and a branch that never runs",
+      `var a = 1, isNaN, b = 2; for (var Math, i = 0; i < 1; i++) { var Date; } if (false) { var parseInt; }
+       { var Array; } var Math, Math;
+       var out = a + b + isNaN(NaN) + typeof Math + typeof Date + parseInt("7") + Array.isArray([]);`,
+    ],
+    [
+      "the property of the global object",
+      `var Math; var globalThis; var c = 0; for (var k in this) if (k === "Math") c++;
+       var out = c + String("Math" in this) + typeof globalThis + (globalThis === this);`,
+    ],
+    ["strict code", `"use strict"; var Math; var out = "" + Math.abs(-1);`],
+    ["a var inside a function is a local", `function f() { var Math; return typeof Math; } var out = f();`],
+    [
+      "a member written on the built-in",
+      `var Math; Math.foo = 3; var Array; Array.prototype.q = 1; var out = "" + Math.foo + [].q;`,
+    ],
+    [
+      "a name the program writes holds what it writes",
+      `var parseInt; parseInt = function () { return 5; }; var isNaN; [isNaN] = [3];
+       var isFinite; for (isFinite in { a: 1 }); var parseFloat; parseFloat++;
+       var out = parseInt("1") + isNaN + isFinite + parseFloat;`,
+    ],
+    [
+      "a name a loop head or a pattern declares too",
+      `var parseInt; for (var parseInt of [1, 2]) {} var isNaN; for (var isNaN in { a: 1 }) {}
+       var escape; var { escape } = { escape: 4 }; var out = parseInt + isNaN + escape;`,
+    ],
+  ])("%s", (_, source) => agrees(source), SLOW);
+
+  // node's own realm answers `undefined` (a `vm` context answers for its sandbox object instead): the global object
+  // inherits the name, so the `var` creates a property.
   it(
-    "leaves the namespace, the constructors and the global functions in place",
-    () =>
-      agreesWithNode(
-        `var Math; var Object, Array; var Function; var String; var Number; var Boolean; var Error; var isNaN, isFinite;
-         var parseInt, parseFloat;
-         var g = function () { return Math.exp(0) + Math.abs(-2); };
-         var out = g() + typeof Object.create(null) + Array.isArray([]) + (g instanceof Function) + String(12) +
-           Number("7") + Boolean("") + new Error("m").message + isNaN(NaN) + isFinite(1) + parseInt("12px") +
-           parseFloat("1.5x");`,
-        true,
-        runnerOptions(),
-        freshRealmOut,
-      ),
+    "a var of an inherited name is a new property",
+    () => agreesWithNode("var toString; var out = typeof toString;", true, runnerOptions(), () => "undefined"),
     SLOW,
   );
-
-  it(
-    "in a list, a loop head and a branch that never runs",
-    () =>
-      agreesWithNode(
-        `var a = 1, isNaN, b = 2; for (var Math, i = 0; i < 1; i++) { var Date; } if (false) { var parseInt; }
-         var out = a + b + isNaN(NaN) + typeof Math + typeof Date + parseInt("7");`,
-        true,
-        runnerOptions(),
-        freshRealmOut,
-      ),
-    SLOW,
-  );
-
-  it(
-    "an initializer still replaces the built-in, also after a valueless var of the name",
-    () =>
-      agreesWithNode(
-        `var Math = { abs: function () { return 5; } }; var parseInt; var parseInt = function () { return 6; };
-         var out = "" + Math.abs(-1) + parseInt("1");`,
-        true,
-        runnerOptions(),
-        freshRealmOut,
-      ),
-    SLOW,
-  );
-
-  it(
-    "a name the program assigns keeps the value it assigns",
-    () =>
-      agreesWithNode(
-        `var parseInt; parseInt = function () { return 5; }; var isNaN; [isNaN] = [3];
-         var isFinite; for (isFinite in { a: 1 }); var out = parseInt("1") + isNaN + isFinite;`,
-        true,
-        runnerOptions(),
-        freshRealmOut,
-      ),
-    SLOW,
-  );
-
-  it("blanks the declarators at their positions", () => {
-    expect(mask("var Math;f")).toBe(";        f");
-    expect(mask("var Math, x = 1, Array, y")).toBe("var       x = 1,        y");
-    expect(mask("var a = b, Math\n(c)")).toBe("var a = b;     \n(c)");
-    expect(mask("if (a) var x, Math; else b")).toBe("if (a) var x;       else b");
-    expect(mask("a = b\nvar Math; (c)()")).toBe("a = b\n;         (c)()");
-    expect(mask("l: var Math; do var Math; while (0)")).toBe("l: ;         do ;         while (0)");
-    expect(mask('var Math; "use strict"')).toBe(';         "use strict"');
-    expect(mask("for (var i = 0, Math;;) {}")).toBe("for (var i = 0      ;;) {}");
-  });
 
   it.each([
-    "let Math; var Math;",
-    "function Math() {} var Math;",
-    "try {} catch (isNaN) { var isNaN; }",
-    "for (var Math in o);",
-    "function f() { var Math; }",
-    "class C { static { var Math; } }",
-    "(class { static { var Math; } });",
-    "namespace N { var Math; }",
-    "var parseInt; parseInt = 1;",
-    "var parseInt; function f() { parseInt++; }",
-    "var parseInt; [parseInt] = [1];",
-    "var parseInt; for (parseInt in {});",
-    "var eval;",
-    "var self, print, toString;",
-    "var Math; export {};",
-  ])("keeps %s", (text) => expect(mask(text)).toBe(text));
+    "var Math = 5;",
+    "var Math = Math;",
+    "if (!Math) { var Math = 5; }",
+    "for (var Math of [1]) {}",
+    "for (var Math in { a: 1 }) {}",
+    "for (Math of [1]) {}",
+    "var { Math } = { Math: 4 };",
+    "({ Math } = { Math: 4 });",
+    "Math = 4;",
+    "Math++;",
+  ])(
+    "refuses by name beside %s",
+    async (other) =>
+      expect(await refusal(`var Math; var out = typeof Math; ${other}`, runnerOptions())).toContain(
+        "script var 'Math' binds the global's existing Math",
+      ),
+    SLOW,
+  );
 
-  it("keeps a module's own var", () => {
-    expect(mask("var Math;", { inferModuleStrictArguments: true })).toBe("var Math;");
-  });
+  it.each([
+    "globalThis.Math = 1;",
+    "this.Math = 1;",
+    "delete globalThis.Math;",
+    'delete this["Math"];',
+    'var g = this; g["Ma" + "th"] = 1;',
+    'Object.defineProperty(this, "Math", { value: 1 });',
+  ])(
+    "never answers the old object after %s",
+    async (write) => {
+      const result = await compile(`var Math; ${write} if (typeof Math === "object") throw 1;`, runnerOptions());
+      if (!result.success) return;
+      const { instance } = instantiatePreparedArtifact(result);
+      expect(() => (instance.exports.__module_init as () => void)()).toThrow(WebAssembly.RuntimeError);
+    },
+    SLOW,
+  );
+
+  it.each(["var Math 1;", "var Math Array;", "var Math.x;", "var NaN {};"])(
+    "keeps the syntax error of %s",
+    async (source) => expect((await compile(source, runnerOptions())).success).toBe(false),
+    SLOW,
+  );
+
+  it(
+    "a module's var is its own variable and starts at undefined",
+    async () => {
+      const module = { ...runnerOptions(), scriptGoal: false, inferModuleStrictArguments: true };
+      const result = await compile(`var parseInt; if (typeof parseInt !== "undefined") throw 1;`, module);
+      expect(result.success, result.errors[0]?.message).toBe(true);
+      const { instance } = instantiatePreparedArtifact(result);
+      (instance.exports.__module_init as () => void)();
+      expect(await refusal("var Math; var out = typeof Math;", module)).toContain(
+        "script var 'Math' binds the global's existing Math",
+      );
+    },
+    SLOW,
+  );
 });
