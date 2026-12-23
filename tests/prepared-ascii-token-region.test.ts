@@ -11,6 +11,8 @@ import * as runtime from "../src/runtime/wasmgc/values/advance-ascii-prefix-body
 import * as emitter from "../src/emit/binary.js";
 import { physicalFunctionIndex } from "../src/wasm/physical/validate-module.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
+import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
+import { neutralModule } from "./helpers/neutral-programs.js";
 import { ASCII_TOKEN_REGION_PUNCTUATION } from "../src/shared/contracts/ascii-token-region.js";
 import { asciiDispatchParent } from "../src/backend/wasmgc/program/ascii-dispatch-parent.js";
 import { BUILTIN_REALM_INITIALIZED } from "../src/runtime/wasmgc/values/builtin-function-bodies.js";
@@ -330,8 +332,6 @@ export function miss() {
 `;
   const driver = String.raw`
 import { hit, miss } from "./scanner.mjs";
-import type { NeutralInstr } from "../src/wasm/model/neutral-instructions.js";
-import { neutralModule } from "./helpers/neutral-programs.js";
 export function hitWasm(): number { return +hit(); }
 export function missWasm(): number { return +miss(); }
 `;
@@ -426,7 +426,7 @@ it("rejects a shared parent proof after alias effects or reassignment", () => {
     { op: "record.set", type: 1, field: OBJECT_FIELD.proto },
     { op: "record.set", type: 1, field: OBJECT_FIELD.flags },
     { op: "global.set", index: slots.state },
-    { op: "call_ref", typeIdx: 2 },
+    { op: "function.call", type: 2 },
   ] satisfies NeutralInstr[]) {
     mod.functions[2]!.body.push(effect);
     expect(audit()).toBeUndefined();

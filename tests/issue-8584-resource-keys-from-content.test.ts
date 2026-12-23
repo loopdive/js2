@@ -70,7 +70,7 @@ async function ledger(fileName: string, source: string) {
         ? undefined
         : typeof part === "bigint"
           ? `${part}n`
-          : name === "typeIdx" || name === "superTypeIdx"
+          : name === "typeIdx" || name === "superTypeIdx" || (name === "type" && typeof part === "number")
             ? (keyOf.get(part) ?? part)
             : part?.op === "global.get"
               ? { op: part.op, global: globals[part.index]!.key }

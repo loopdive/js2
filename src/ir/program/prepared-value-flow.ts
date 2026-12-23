@@ -16,7 +16,7 @@ import {
 import type { IrType } from "../core/types.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import { carrierKindOf, KIND_ORDER, TYPEOF_NAME, type CarrierKind } from "./dynamic-value-kinds.js";
+import { carrierKindOf, KIND_ORDER, typeofCanAnswer, type CarrierKind } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { typeofComparisons } from "./typeof-comparisons.js";
 
@@ -112,7 +112,7 @@ function addKindFlow(
       const comparison = comparisons?.get(condition);
       const probe = definitions.get(condition);
       if (comparison?.operand === value) {
-        accepts = (kind) => (TYPEOF_NAME[kind] === comparison.literal) === (taken !== comparison.negate);
+        accepts = (kind) => typeofCanAnswer(kind, comparison.literal, taken !== comparison.negate);
       } else if (prepared && probe && probe.kind !== "tag.test") {
         const test = preparedTagProbe(probe);
         if (test?.value === value && (probe.kind === "intrinsic" || preparedCarrier(types.get(value))))
