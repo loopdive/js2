@@ -89,5 +89,4 @@ Measured 2026-12-22 against the head of #8370's PR, b7aafbca57, which this branc
   `typeof`) runs and uses the built-in; `Object.values = Object.values || f` aborts, although it writes the same value, as
   `Object.keys = Object.keys || f` does on main (#8736).
 - **Older tests corrected:** the rows of `issue-7574-object-value` and `issue-7350-slice1-expando-escape` that asked
-  `Object.values` for a static the realm lacks. Two rows of the second file were outdated on main: a write of
-  `Math.abs` answers as in node, and a destructuring target refuses with the name of `Number.isNaN`.
+  `Object.values` for a static the realm lacks.
