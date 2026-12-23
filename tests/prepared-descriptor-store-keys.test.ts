@@ -35,7 +35,7 @@ const slots: NativeReceiverSlots = {
   propMap: 2,
   propEntry: 3,
   hashedString: 5,
-  records: { create: 0, fresh: 0, initFunction: 0, prototypeKey: 0, set: 1, undefinedGlobal: 0, copyFour: 1 },
+  records: { create: 0, fresh: 0, initFunctions: [0], prototypeKey: 0, set: 1, undefinedGlobal: 0, copyFour: 1 },
 };
 function fixture() {
   const mod = createEmptyModule();

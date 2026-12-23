@@ -14,9 +14,9 @@ import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-
 import { EQ_HEAP_TYPE } from "../../../runtime/wasmgc/values/prototype-receiver-bodies.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import type { StructTypeDef } from "../../../wasm/model/module-records.js";
+import type { StructTypeDef, TypeDef } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
-import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { indexPhysicalTypes, physicalTypeDefinition } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
 import { addPrototypeRetirement } from "./compact-record-parents.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
@@ -284,8 +284,70 @@ function installParentProbe(
   return { slow, warm };
 }
 
+interface MarkedBag {
+  readonly typeIdx: number;
+  readonly fieldIdx: number;
+  readonly types: TypeDef[];
+  readonly initialize: Instr[];
+}
+
+/** The bag type `definition` with a trailing flag, 0 in a new bag, for the `call` proven absent from it. */
+const withCallAbsent = (definition: StructTypeDef): StructTypeDef => ({
+  ...definition,
+  fields: [...definition.fields, { name: "callAbsent", type: i32, mutable: true }],
+});
+
+/** Whether the initializer's bag, pushed before `at`, is saved and becomes its closure's. */
+const publishesBag = (init: readonly Instr[], at: number) => {
+  const [save, publish] = init.slice(at, at + 2);
+  return save?.op === "local.tee" && publish?.op === "struct.set" && publish.fieldIdx === CLOSURE_BAG_FIELD_IDX;
+};
+
+/** The plain ordinary bag `createNull` makes, as a new subtype of its own. */
+function markedPlainBag(
+  mod: PhysicalModuleStorage,
+  slots: NativeReceiverSlots,
+  object: StructTypeDef,
+  init: readonly Instr[],
+  createNull: number,
+): MarkedBag | undefined {
+  const match = directCallMatcher(mod);
+  const at = init.findIndex((op) => match(op, createNull));
+  const factory = mod.functions[createNull]!;
+  const allocation = factory.body.at(-1);
+  if (at < 0 || factory.locals.length || allocation?.op !== "struct.new" || allocation.typeIdx !== slots.object) return;
+  if (!publishesBag(init, at + 1)) return;
+  const typeIdx = indexPhysicalTypes(mod.types).entries.length;
+  const bag = { ...object, name: "$SourceCallBag", superTypeIdx: slots.object, final: true };
+  return {
+    typeIdx,
+    fieldIdx: object.fields.length,
+    types: [...mod.types, withCallAbsent(bag)],
+    initialize: [
+      ...init.slice(0, at),
+      ...factory.body.slice(0, -1),
+      n(0),
+      { op: "struct.new", typeIdx },
+      ...init.slice(at + 1),
+    ],
+  };
+}
+
+/** (#8327) The bag that keeps a function's text. Its initializer alone makes one, so the type itself takes the flag. */
+function markedTextBag(mod: PhysicalModuleStorage, init: readonly Instr[], typeIdx: number): MarkedBag | undefined {
+  const at = init.findIndex((op) => op.op === "struct.new" && op.typeIdx === typeIdx);
+  const definition = physicalTypeDefinition(mod.types, typeIdx);
+  if (at < 0 || !publishesBag(init, at + 1) || definition?.kind !== "struct") return;
+  return {
+    typeIdx,
+    fieldIdx: definition.fields.length,
+    types: mod.types.map((type) => (type === definition ? withCallAbsent(definition) : type)),
+    initialize: [...init.slice(0, at), n(0), ...init.slice(at)],
+  };
+}
+
 /** A scalar on the actual source bag remembers absence, never the closure or
- * prototype values. The initializer installs this subtype only on new bags. */
+ * prototype values. The initializer installs it only on new bags. */
 export function installSourceClosureCallProof(
   mod: PhysicalModuleStorage,
   slots: NativeReceiverSlots,
@@ -294,37 +356,16 @@ export function installSourceClosureCallProof(
 ): void {
   const site = slots.sourceCallProbe;
   if (!site || !literalPropertyKey(mod.globals[site.callKey], slots.hashedString)) return;
-  const init = mod.functions[site.initFunction],
-    factory = mod.functions[site.createNull],
-    probe = mod.functions[site.probe];
-  if (!init || !factory || !probe || factory.locals.length) return;
-  const match = directCallMatcher(mod);
-  const initAt = init.body.findIndex((op) => match(op, site.createNull));
-  const allocation = factory.body.at(-1);
-  const save = init.body[initAt + 1],
-    publish = init.body[initAt + 2];
-  if (
-    initAt < 0 ||
-    save?.op !== "local.tee" ||
-    publish?.op !== "struct.set" ||
-    publish.fieldIdx !== CLOSURE_BAG_FIELD_IDX ||
-    allocation?.op !== "struct.new" ||
-    allocation.typeIdx !== slots.object
-  )
-    return;
+  const init = mod.functions[site.initFunction]!;
+  const probe = mod.functions[site.probe]!;
+  const marked =
+    site.sourceBag === undefined
+      ? markedPlainBag(mod, slots, object, init.body, site.createNull)
+      : markedTextBag(mod, init.body, site.sourceBag);
   const window = absenceWindow(probe.body, slots);
   const insert = mod.functions[slots.insert];
-  if (!window || !insert) return;
-  const fieldIdx = object.fields.length;
-  const typeIdx = indexPhysicalTypes(mod.types).entries.length;
-  const bagType: StructTypeDef = {
-    kind: "struct",
-    name: "$SourceCallBag",
-    superTypeIdx: slots.object,
-    final: true,
-    fields: [...object.fields, { name: "callAbsent", type: i32, mutable: true }],
-  };
-  const types = [...mod.types, bagType];
+  if (!marked || !window || !insert) return;
+  const { typeIdx, fieldIdx, types } = marked;
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   if (ids.indexOf(ids[typeIdx]!) !== ids.lastIndexOf(ids[typeIdx]!)) return;
   const clear = ifEmpty([get(0), cast(typeIdx), n(0), { op: "struct.set", typeIdx, fieldIdx }]);
@@ -457,17 +498,8 @@ export function installSourceClosureCallProof(
       ifEmpty([get(bag), cast(typeIdx), n(1), { op: "struct.set", typeIdx, fieldIdx }]),
     ]),
   ];
-  mod.types.push(bagType);
-  mod.functions[site.initFunction] = {
-    ...init,
-    body: [
-      ...init.body.slice(0, initAt),
-      ...factory.body.slice(0, -1),
-      n(0),
-      { op: "struct.new", typeIdx },
-      ...init.body.slice(initAt + 1),
-    ],
-  };
+  mod.types.splice(0, mod.types.length, ...types);
+  mod.functions[site.initFunction] = { ...init, body: marked.initialize };
   mod.functions[slots.insert] = { ...insert, body: retire(insert.body) };
   mod.functions[site.probe] = {
     ...probe,

@@ -118,7 +118,7 @@ export function specializeRecordAllocations(
       // receiver storage or an extra private tag emitted for direct calls.
       const closure = origin?.op === "struct.new" && origin.sourceClosure;
       const entry =
-        closure && !constructors.has(write.index) && target(mod, ops[i - 2]) === source.initFunction
+        closure && !constructors.has(write.index) && source.initFunctions.includes(target(mod, ops[i - 2])!)
           ? physicalFunctionIndex(mod, closure.target)
           : null;
       constructors.set(write.index, entry);

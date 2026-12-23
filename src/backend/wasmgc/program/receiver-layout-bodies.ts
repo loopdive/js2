@@ -33,7 +33,8 @@ export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
     readonly fresh: number;
-    readonly initFunction: number;
+    /** The realm's initializers of a source function's bag, (#8327) with its text or without. */
+    readonly initFunctions: readonly number[];
     readonly prototypeKey: number;
     readonly construction?: {
       readonly constructible: number;
@@ -67,7 +68,7 @@ export interface NativeReceiverSlots {
     /** (#8480) The field of the method bag that holds the method's identity. */
     readonly firstSlot: number;
     readonly initAscii?: number;
-    readonly initFunction?: number;
+    readonly initFunctions: readonly number[];
     readonly sameValue: number;
   };
   readonly hintedLookups?: {
@@ -106,6 +107,8 @@ export interface NativeReceiverSlots {
   readonly sourceCallProbe?: {
     readonly probe: number;
     readonly initFunction: number;
+    /** (#8327) The bag that keeps a function's text, where `initFunction` makes it. */
+    readonly sourceBag?: number;
     readonly createNull: number;
     readonly callKey: number;
   };

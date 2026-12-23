@@ -1210,6 +1210,11 @@ const cursorFeatures = new Set<string>([
   ...stringCursorFeatures,
 ]);
 
+const recordInitializers = new Set<string>([SHARED_RECORD_INITIALIZER, DISTINCT_RECORD_INITIALIZER]);
+
+/** The initializers of a source function's bag: of its own properties, and (#8327) of its text too. */
+const functionInitializers = new Set<string>(["js.object.init-function", "js.object.init-source-function"]);
+
 const hintedLookupFeatures = new Set<string>([
   "js.object.try-regexp-test",
   "js.object.try-regexp-line-terminator-range",
@@ -1276,21 +1281,19 @@ export function requireCompletedNativeRuntimeSlots(
     k && nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies).functions;
   const number = pack?.strings.number;
   const values = number?.values;
-  const create = sourceObjects.find((row) => row.feature === "js.object.create-with-prototype");
-  const fresh = sourceObjects.find((row) => row.feature === DISTINCT_RECORD_INITIALIZER);
-  const set = sourceObjects.find((row) => row.feature === "js.object.set");
-  const fieldRead = sourceObjects.find((row) => row.feature === "js.object.try-element-field-read");
-  const copy = sourceObjects.find((row) => row.feature === "js.object.try-copy-own-data");
-  const copyFour = sourceObjects.find((row) => row.feature === "js.object.try-copy-four-own-data");
-  const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
-  const constructible = sourceObjects.find((row) => row.feature === "js.object.is-constructor");
-  const closureLayout = sourceObjects.find((row) => row.feature === "js.object.has-source-closure-layout");
+  const intrinsicIndices = (names: ReadonlySet<string>) =>
+    sourceObjects.filter(({ feature }) => names.has(feature)).map(({ token }) => tx.physicalIndex(token));
+  const intrinsicIndex = (name: NativeSourceObjectFeature): number | undefined => intrinsicIndices(new Set([name]))[0];
+  const create = intrinsicIndex("js.object.create-with-prototype");
+  const fresh = intrinsicIndex(DISTINCT_RECORD_INITIALIZER);
+  const set = intrinsicIndex("js.object.set");
+  const constructible = intrinsicIndex("js.object.is-constructor");
   const dynamic = number?.dynamicValues;
   const construction =
-    k && values && constructible && dynamic?.isFunction && dynamic.isString && dynamic.isUndefined
+    k && values && constructible !== undefined && dynamic?.isFunction && dynamic.isString && dynamic.isUndefined
       ? {
-          constructible: tx.physicalIndex(constructible.token),
-          closureLayout: closureLayout && tx.physicalIndex(closureLayout.token),
+          constructible,
+          closureLayout: intrinsicIndex("js.object.has-source-closure-layout"),
           isFunction: tx.physicalIndex(dynamic.isFunction),
           isUndefined: tx.physicalIndex(dynamic.isUndefined),
           primitive: new Set(
@@ -1298,40 +1301,38 @@ export function requireCompletedNativeRuntimeSlots(
           ),
         }
       : undefined;
-  const initAscii = sourceObjects.find((row) => row.feature === "js.object.init-ascii-method");
-  const initFunction = sourceObjects.find((row) => row.feature === "js.object.init-function");
+  const initFunctions = intrinsicIndices(functionInitializers);
   const prototypeKey = pack?.strings.strings.literals.find((literal) => literal.text === "prototype");
   const records =
-    create && fresh && set && values && initFunction && prototypeKey?.kind === "global"
+    create !== undefined &&
+    fresh !== undefined &&
+    set !== undefined &&
+    values &&
+    initFunctions.length > 0 &&
+    prototypeKey?.kind === "global"
       ? {
-          create: tx.physicalIndex(create.token),
-          fresh: tx.physicalIndex(fresh.token),
-          initFunction: tx.physicalIndex(initFunction.token),
+          create,
+          fresh,
+          initFunctions,
           construction,
           prototypeKey: tx.physicalIndex(prototypeKey.global),
-          copy: copy && tx.physicalIndex(copy.token),
-          copyFour: copyFour && tx.physicalIndex(copyFour.token),
-          replace: replace && tx.physicalIndex(replace.token),
-          fieldRead: fieldRead && tx.physicalIndex(fieldRead.token),
-          set: tx.physicalIndex(set.token),
+          copy: intrinsicIndex("js.object.try-copy-own-data"),
+          copyFour: intrinsicIndex("js.object.try-copy-four-own-data"),
+          replace: intrinsicIndex("js.object.try-replace-data-pair"),
+          fieldRead: intrinsicIndex("js.object.try-element-field-read"),
+          set,
           undefinedGlobal: tx.physicalIndex(values.globals.undefined),
         }
       : undefined;
   const methods = pack && hasLayoutOpportunity(pack.requirements);
-  const intrinsicIndex = (name: NativeSourceObjectFeature) => {
-    const row = sourceObjects.find(({ feature }) => feature === name);
-    return row && tx.physicalIndex(row.token);
-  };
-  const cursors = sourceObjects
-    .filter(({ feature }) => cursorFeatures.has(feature))
-    .map(({ token }) => tx.physicalIndex(token));
-  const hintedLookups = sourceObjects
-    .filter(({ feature }) => hintedLookupFeatures.has(feature))
-    .map(({ token }) => tx.physicalIndex(token));
+  const cursors = intrinsicIndices(cursorFeatures);
+  const hintedLookups = intrinsicIndices(hintedLookupFeatures);
   const receiver = invocation?.receiver;
   const arrayPush = intrinsicIndex("js.object.try-array-push-one");
   const sourceCallProbe = intrinsicIndex("js.object.try-read-function-prototype-data");
-  const sourceInitFunction = intrinsicIndex("js.object.init-function");
+  // (#8327) A program calls the functions with a text, where it has any.
+  const sourceTextInit = intrinsicIndex("js.object.init-source-function");
+  const sourceInitFunction = sourceTextInit ?? intrinsicIndex("js.object.init-function");
   const callKey =
     pack &&
     sourceCallProbe !== undefined &&
@@ -1402,8 +1403,8 @@ export function requireCompletedNativeRuntimeSlots(
                 wordEntry: intrinsicIndex("js.object.try-ascii-word-entry"),
                 methodBag: k.asciiMethodBag?.typeIndex,
                 firstSlot: firstSlot(k.layouts.object),
-                initAscii: initAscii && tx.physicalIndex(initAscii.token),
-                initFunction: initFunction && tx.physicalIndex(initFunction.token),
+                initAscii: intrinsicIndex("js.object.init-ascii-method"),
+                initFunctions,
                 sameValue: tx.physicalIndex(k.sameValue.sameValue),
               },
             }),
@@ -1446,6 +1447,7 @@ export function requireCompletedNativeRuntimeSlots(
               sourceCallProbe: {
                 probe: sourceCallProbe,
                 initFunction: sourceInitFunction,
+                ...(sourceTextInit !== undefined && { sourceBag: k.sourceBag!.typeIndex }),
                 createNull: tx.physicalIndex(k.storage.createNull),
                 callKey: callKey.index,
               },
@@ -1460,9 +1462,7 @@ export function requireCompletedNativeRuntimeSlots(
               },
             }),
           arrayPush: pushProof,
-          initializers: sourceObjects
-            .filter(({ feature }) => feature === SHARED_RECORD_INITIALIZER || feature === DISTINCT_RECORD_INITIALIZER)
-            .map(({ token }) => tx.physicalIndex(token)),
+          initializers: intrinsicIndices(recordInitializers),
         },
       }),
     ...(values && {

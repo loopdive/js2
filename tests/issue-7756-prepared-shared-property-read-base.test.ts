@@ -564,7 +564,8 @@ it("reuses only the live source bag's call absence and reads the current parent 
   expect(native).toMatch(/\(local \$callParentBag /);
   expect(native).toMatch(/\(local \$callParentEntry /);
   expect(native).toMatch(/\(local \$callParentOwner /);
-  const marker = /struct\.set \d+ 6/;
+  // The flag follows the slot of the function's text (#8327).
+  const marker = /struct\.set \d+ 7/;
   expect(native).toMatch(marker);
   const insert = functions.find((body) => body.startsWith("$__ordinary_object_insert "));
   expect(insert).toMatch(marker);

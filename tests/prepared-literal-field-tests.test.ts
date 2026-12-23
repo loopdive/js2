@@ -72,7 +72,7 @@ function fixture(body: Instr[], mutable = false) {
     insert: 0,
     grow: 0,
     initializers: [],
-    records: { create: 0, fresh: 0, initFunction: 0, prototypeKey: 0, set: 0, undefinedGlobal: 2 },
+    records: { create: 0, fresh: 0, initFunctions: [0], prototypeKey: 0, set: 0, undefinedGlobal: 2 },
   };
   return fuseFieldTests(mod, slots, { truth: 1, boolean }, 0, rewriteChildren, undefined);
 }

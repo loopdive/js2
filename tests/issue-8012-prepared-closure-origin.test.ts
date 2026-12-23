@@ -31,7 +31,9 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
 >) {
   const init = mod.functions.find((fn) => fn.name === "<module-init>")!;
   const ops = init.body;
-  const i = ops.findIndex((op) => op.op === "call" && physicalFunctionIndex(mod, op.funcIdx) === records.initFunction);
+  const i = ops.findIndex(
+    (op) => op.op === "call" && records.initFunctions.includes(physicalFunctionIndex(mod, op.funcIdx)),
+  );
   const call = ops[i],
     read = ops[i + 1],
     store = ops[i + 2];
@@ -71,8 +73,8 @@ function checkRegistration([mod, slots, records, getter, fused, , creator, child
 it.each(["untagged", "method", "constructor"])(
   "tracks the stored closure through physical allocation (%s)",
   async (origin) => {
-    // A direct new Entry now supplies its own candidate. Isolate the no-tag control
-    // and exercise both independent ways the backend can tag this allocation.
+    // A direct new Entry supplies its own candidate. Exercise both independent ways the
+    // backend can tag this allocation, and the control without a tag or a candidate.
     const constructorHint =
       origin === "untagged" ? vi.spyOn(projection, "sourceEntryCandidate").mockReturnValue(undefined) : undefined;
     const hint = vi.spyOn(hints, "prototypeMethodCandidate").mockImplementation((node) => {
@@ -89,8 +91,10 @@ it.each(["untagged", "method", "constructor"])(
       const plan = spy.mock.calls.at(-1);
       if (!plan) throw new Error("Missing compact record planning");
       expect(plan[0].functions.some((fn) => fn.name.startsWith("__guarded_method_"))).toBe(origin !== "untagged");
-      expect(spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length)).toEqual([3]);
-      checkRegistration(plan);
+      const layouts = spy.mock.results.at(-1)?.value?.layouts.map((keys) => keys.length);
+      // (#8585) `new` without a candidate is the shared function's, which constructs any callee: no site to specialize.
+      expect(layouts).toEqual(origin === "untagged" ? undefined : [3]);
+      if (origin !== "untagged") checkRegistration(plan);
     } finally {
       spy.mockRestore();
       hint.mockRestore();
