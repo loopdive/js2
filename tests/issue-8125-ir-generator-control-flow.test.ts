@@ -204,9 +204,9 @@ function* indexed(a) { yield arguments[0 + 0]; }
 var out = typeof held + typeof legalized + typeof indexed;`;
       await agreesWithNode(program, true, runnerOptions());
       expect((await abortBodies(program, runnerOptions())).sort()).toEqual([
-        "<module-init>__closure_3: ir/from-ast: <module-init>__closure_3__generator: its frame cannot hold value 3 of type string",
         "indexed: ir/from-ast: a generator's arguments object (indexed)",
-        // (#8137) `legalized` is held: the string its legalization computes fuses into its reader's helper.
+        // (#8137) `legalized` is held: the string its legalization computes fuses into its reader's helper. (#8595) So is
+        // `held`: the frame holds its string's view.
       ]);
     },
     SLOW,

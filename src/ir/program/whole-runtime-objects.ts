@@ -42,6 +42,8 @@ const FAMILIES: Readonly<Record<RealmFamily, true>> = {
   arrayIterator: true,
   collectionIterator: true,
   stringIterator: true,
+  asyncFunction: true,
+  atomics: true,
 };
 
 /**

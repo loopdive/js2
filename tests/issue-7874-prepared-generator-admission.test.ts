@@ -59,11 +59,11 @@ numbers();`,
   );
 
   it(
-    "a body the frame cannot hold is refused by name: by the producer, or as the generator's abort body at its call",
+    "a body the producer cannot represent is refused by name: by the producer, or as the generator's abort body at its call",
     async () => {
       // (#8125) The producer runs on the body unit as it is lowered, so its refusal is the declaration's, by name.
-      expect(await abortBodies(`export function* g(a) { var s = typeof a; yield 1; yield s; } g(1);`)).toEqual([
-        "g: ir/from-ast: g__generator: its frame cannot hold value 3 of type string",
+      expect(await abortBodies(`export function* g() { yield "a" === "b"; } g();`)).toEqual([
+        "g: ir/from-ast: g__generator: the generator producer cannot represent its body",
       ]);
       const sent = `export function* g() { yield arguments[0 + 0]; }`;
       const name = "ir/from-ast: a generator's arguments object (g)";
