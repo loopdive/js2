@@ -8,6 +8,13 @@
 // are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { INTL_ID } from "../src/shared/contracts/intl-services.js";
+import {
+  MATH_OWN_PROPERTIES_SELECTOR,
+  MUTABLE_OBJECT_SELECTOR,
+  NATIVE_INTRINSIC_SELECTORS,
+  realmIntrinsicSelector,
+} from "../src/runtime/contracts/native-realm-catalog.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -111,3 +118,10 @@ it(
   },
   SLOW,
 );
+
+it("Intl's rows take selectors after the two that generated code fixes", () => {
+  const fixed = Math.max(MATH_OWN_PROPERTIES_SELECTOR, MUTABLE_OBJECT_SELECTOR);
+  const rows = NATIVE_INTRINSIC_SELECTORS.filter((id) => id.includes("Intl"));
+  expect(rows).toContain(INTL_ID);
+  for (const id of rows) expect(realmIntrinsicSelector(id)).toBeGreaterThan(fixed);
+});
