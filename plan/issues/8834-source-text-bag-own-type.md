@@ -31,7 +31,7 @@ BigInt in the program. After the projection the two are the same type, so the wh
 
 ## Measurement
 
-Octane drivers on the Prepared path, base `c0a2f926dc`, 2026-12-23, node 22.24. CPU time per run, 9 interleaved rounds,
+Octane drivers on the Prepared path, base `3151f56d15`, 2026-12-23, node 22.24. CPU time per run, 9 interleaved rounds,
 each in its own process, median (minimum) in ms. The box was busy (load 5 to 7).
 
 | Bench | Main | With the fix | Median | Bytes |
@@ -56,5 +56,8 @@ Acceptance: the test fails without the flag; no runtime body changes.
 Done as planned. Both new rows fail without the flag. The neighbours pass: `prepared-internal-gc-carriers` (8),
 `issue-7487` and `issue-8631` (26), `issue-8327`, `issue-7981` and `issue-7756` (27). The first 40 programs of
 `scripts/prepared-byte-identity.mts` are byte-identical to main; they hold no source text.
+
+On `3151f56d15` twelve rows of `issue-7981`, `issue-7983` and `issue-7756`, which read the specialized module, fail. With
+the fix nine of them pass; the three of `issue-7983` still fail.
 
 A later type can bring the same loss back without a failing test. The projection gives up silently.
