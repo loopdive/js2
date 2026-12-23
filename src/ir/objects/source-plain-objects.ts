@@ -616,10 +616,10 @@ export function programObjects(
         prototypeMethodNames.add(node.text);
       if (isNativeStringStatic(node.text)) namedStringStatics.add(node.text);
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
-      if (node.text === "waitAsync") realmFamilies.add("promise"); // (#8846) its answer's `value`
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
       if (!valueOfPresenceKeys?.has(node)) methods.note(node);
+      if (node.text === "waitAsync") realmFamilies.add("promise"); // (#8846) its answer's `value`
       if (node.text === "getPrototypeOf") realmFamilies.add("object"); // (#8523) its answer may be the root
     }
     ts.forEachChild(node, visit);

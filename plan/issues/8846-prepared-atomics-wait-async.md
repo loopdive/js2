@@ -16,7 +16,7 @@ language_feature: atomics
 es_edition: ES2024
 goal: ir-full-coverage
 depends_on: [8540, 8071]
-related: [674, 8154, 8365, 8633, 8653]
+related: [674, 8154, 8365, 8653, 8692]
 assignee: "ttraenkler/atomics-wait"
 ---
 
@@ -32,7 +32,7 @@ stop of the other 43:
 | Files | Blocker |
 | --- | --- |
 | 31 `waitAsync`, 5 `pause` | the function is absent |
-| 5 | a growable SharedArrayBuffer or a resizable ArrayBuffer (#8640, #8694) |
+| 5 | a growable SharedArrayBuffer (3), a resizable ArrayBuffer (2) |
 | 1 | `immutable-arraybuffer`, a proposal |
 | 1 (`wait/cannot-suspend-throws.js`) | written for a host whose agent cannot block (`CanBlockIsFalse`); this one can |
 
@@ -101,10 +101,17 @@ open in the first four rows, without those:
 
 | Files | Reason |
 | --- | --- |
-| 5 `retrieve-length-before-index-coercion*` | growable and resizable buffers (#8640, #8694) |
+| 5 `retrieve-length-before-index-coercion*` | 2 resizable ArrayBuffers, which pass on a scratch merge with PR 8694; 3 growable SharedArrayBuffers, which that PR does not bring |
 | `waitAsync/true-for-timeout.js`, `waitAsync/returns-result-object-value-is-promise-resolves-to-timed-out.js` | `$262.agent` for its clock and `setTimeout`, which the runner's `$262` lacks |
 | `wait/cannot-suspend-throws.js` | `CanBlockIsFalse` |
 | `notify/immutable-buffer-returns-0.js` | `immutable-arraybuffer` |
 
 109 files start a second agent (`waitAsync` 50, `wait` 43, `notify` 16; 42 of them under `bigint/`): the 67 others all
 throw on main, at the first use of `$262.agent`; 12 of them, run here again, still do.
+
+### Next slices
+
+- BigInt elements in Atomics, on PR 8690: on a scratch merge 5 of the 35 `bigint/` files without a second agent
+  pass and 29 end at a run-time abort, which that PR names `Atomics.<name> of a BigInt element`. The waiter list needs no change: it keys on byte positions.
+- Growable SharedArrayBuffers, on PR 8694: 43 `SharedArrayBuffer` files and the 3 above.
+- `Reflect.construct(SharedArrayBuffer, …)` with another new.target: 4 files.
