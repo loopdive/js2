@@ -693,13 +693,14 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
 // These rows supply the function values. Calls through an alias retain the
 // named unavailable algorithm until the realm has that call implementation.
+// Each is held alone, so a program that reads none of them carries none.
 const globalFunctions = [
   callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
   callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
   callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
   callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
   callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
-];
+].map((row) => ({ ...row, heldWith: row.id }));
 export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
   globalFunctions.map((row) => [row.callable!.initialName, row.id]),
 );
