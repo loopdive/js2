@@ -266,6 +266,7 @@ import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
 import { hasTailCall, isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
+import { irTypeAssignable } from "./core/type-assignability.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { dynamicFunctionObject, enclosingFunctionBody } from "./functions/function-declaration-values.js";
 import * as hoisting from "./functions/function-hoisting.js";
@@ -475,6 +476,7 @@ import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
+  isAwaitUsingDeclarationList,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
   type ScriptVarModel,
@@ -2288,7 +2290,7 @@ export function lowerFunctionAstToIr(
     const values = lowerModuleInitBody(
       stmts,
       cx,
-      lowerStmt,
+      MODULE_INIT_LOWERING,
       options.evalCompletion ? lowerDynamicStoreOperand : undefined,
     );
     terminateImplicitSourceReturn(cx, values);
@@ -4413,8 +4415,19 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   lowerBindingPattern(pattern, source, isConst, cx);
 }
 
+/** (#8722) Refuse the declaration list or loop head `list` if it is an `await using`: no scope disposes its resources. */
+function refuseAwaitUsing(list: ts.Node, cx: LowerCtx): void {
+  if (
+    ts.isVariableDeclarationList(list) &&
+    isAwaitUsingDeclarationList(list) &&
+    functionObjects.onPreparedDynamicLane(cx.resolver)
+  )
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: 'await using' declaration in ${cx.funcName}`);
+}
+
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
+  refuseAwaitUsing(d.parent, cx);
   if (isPatternDeclaration(d)) {
     lowerDeclarationPattern(d, isConst, cx);
     return;
@@ -7874,50 +7887,6 @@ function lowerDirectCall(
 }
 
 /**
- * (#2856 C4) Wasm-level assignability for direct-call arguments. Exact
- * IrType equality, plus sound widenings: a tag-refined dynamic carrier into
- * an unrefined dynamic parameter, and the vec-literal-as-argument shape's
- * NON-NULL `(ref $T)` value into `(ref null $T)`. The reverse directions stay
- * rejected.
- */
-function irTypeAssignable(actual: IrType, expected: IrType): boolean {
-  if (irTypeEquals(actual, expected)) return true;
-  if (actual.kind === "dynamic" && expected.kind === "dynamic" && expected.tag === undefined) return true;
-  if (
-    actual.kind === "vec" &&
-    expected.kind === "vec" &&
-    !actual.nullable &&
-    expected.nullable &&
-    irTypeEquals(actual.elementType, expected.elementType)
-  ) {
-    return true;
-  }
-  const a = asVal(actual);
-  const e = asVal(expected);
-  if (
-    a !== null &&
-    e !== null &&
-    a.kind === "ref" &&
-    e.kind === "ref_null" &&
-    (a as { typeIdx: number }).typeIdx === (e as { typeIdx: number }).typeIdx
-  ) {
-    return true;
-  }
-  // (#3144) class<Sub> flows into a class<Parent> param when Parent is on
-  // Sub's projected parent chain: legacy registers the subclass struct as a
-  // declared WasmGC subtype of the parent struct (#3000-E — `(ref $Sub)`
-  // already flows into `(ref $Parent)` for `super(...)`), so the raw call
-  // typechecks with no coercion. `shape.parent` is present exactly for the
-  // single-level local subclasses whose parent projected — the sound set.
-  if (actual.kind === "class" && expected.kind === "class") {
-    for (let s = actual.shape.parent; s; s = s.parent) {
-      if (s.classId === expected.shape.classId) return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Slice 3 / #3214 B0: lower a call-by-value to an internal closure or a
  * boundary callable binding. The lowered `closure.call` emits canonical-root
  * self, args, root self again, field-0 funcref extraction, and call_ref.
@@ -10936,6 +10905,7 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   }
   // (#8333) `for await` iterates by @@asyncIterator and awaits each result, which this sync iteration does not.
   if (stmt.awaitModifier) demoteToLegacy("body-shape-rejected", `ir/from-ast: for await (${cx.funcName})`);
+  refuseAwaitUsing(stmt.initializer, cx);
   // 1. Lower the iterable. Pass an externref hint — the actual IR type
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
@@ -16754,7 +16724,32 @@ function lowerGeneratorClosureStart(
   cx: LowerCtx,
   coroutine = false,
 ): void {
-  generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, {
+  generatorClosures.lowerGeneratorClosureStart(
+    self,
+    functionObject,
+    cx,
+    generatorBodyLowering(lowerBody, cx, coroutine),
+  );
+}
+
+/** (#8722) `ModuleInitLowering.startCoroutine`. */
+function startModuleCoroutine(statements: readonly ts.Statement[], cx: LowerCtx): IrValueId {
+  const lowerBody = (body: LowerCtx) => {
+    for (const statement of statements) lowerStmt(statement, body);
+    terminateImplicitSourceReturn(body, [body.builder.emitDynUndefined(JS_TAG_IDS.Undefined)]);
+  };
+  const fn = cx.builder.emitDynUndefined();
+  return generatorClosures.startGeneratorBody(undefined, fn, cx, generatorBodyLowering(lowerBody, cx, true));
+}
+
+const MODULE_INIT_LOWERING = { lowerStatement: lowerStmt, startCoroutine: startModuleCoroutine };
+
+function generatorBodyLowering(
+  lowerBody: (cx: LowerCtx) => void,
+  cx: LowerCtx,
+  coroutine: boolean,
+): generatorClosures.GeneratorBodyLowering<LowerCtx> {
+  return {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
       ...cx,
       builder,
@@ -16766,7 +16761,7 @@ function lowerGeneratorClosureStart(
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
     lowerBody,
     ...(coroutine ? { async: true as const } : {}),
-  });
+  };
 }
 
 // ---------------------------------------------------------------------------

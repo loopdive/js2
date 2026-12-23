@@ -3,7 +3,7 @@
  * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`,
  * (#8365) `new SharedArrayBuffer(…)` and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1,
  * §25.2.3.1, §25.3.2.1), and DataView.prototype's accessors by the callee's identity (GetViewValue and SetViewValue,
- * §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry.
+ * §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry; (#8571) ArrayBuffer.prototype's transfers (§25.1.6.7-8).
  *
  * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
@@ -15,16 +15,24 @@ import {
   BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
   SHARED_BUFFER_CREATION,
+  type BufferTransferMethod,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { bigintOf } from "./dynamic-bigint.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  realmCall,
+  requiresNew,
+  typeErrorAnswer,
+  unlessUndefined as valueUnlessUndefined,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { holdsObject, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
@@ -136,6 +144,30 @@ export const DETACH_ARRAY_BUFFER_ENTRY = "__js2wasm_detach_array_buffer";
 export const hostDetachArrayBuffer = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   holdsFamily(b.program, "buffer") ? [realmCall("js.object.detach-array-buffer", [instr.args[0]!])] : [];
 
+/**
+ * (#8571) `transfer(newLength)` or `transferToFixedLength(newLength)` on the call's receiver (§25.1.6.7-8): ToIndex of
+ * a given length, then the realm's ArrayBufferCopyAndDetach, whose detachment check follows it. The two differ only
+ * for a resizable buffer, which the realm does not make.
+ */
+export function bufferTransfer(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: BufferTransferMethod,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver, args } = call;
+  const transfer: Arm = (r) => {
+    const byteLength = b.fresh();
+    const ownLength: Arm = (s) => [numberConst(NaN, s)];
+    const given = (): Arm => (s) => toIndex(b, instr, args[0], s);
+    return [
+      ...valueUnlessUndefined(b, instr, args[0], { absent: ownLength, present: given }, byteLength, F64),
+      realmCall("js.object.transfer-array-buffer", [receiver, byteLength], r),
+    ];
+  };
+  return requireReceiverBrand(b, call, BYTE_BUFFERS.ArrayBuffer.brand, "ArrayBuffer", name, transfer, result);
+}
+
 /** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
 export function dynamicBufferConstruction(
   b: ObjectStaticBuilders,
@@ -149,9 +181,21 @@ export function dynamicBufferConstruction(
   return ctor.name === "DataView" ? dataView(b, instr, args, result) : byteBuffer(b, instr, ctor.name, args, result);
 }
 
+/** The conversion of a set's `value` into `result`: ToBigInt for a BigInt element, else ToNumber (absent: `undefined`). */
+function elementValue(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  bigint: boolean,
+  result: IrValueId,
+): IrInstr[] {
+  if (bigint) return bigintOf(b, instr, value, result, "reject");
+  return value === undefined ? [numberConst(NaN, result)] : b.toNumber(instr, value, result);
+}
+
 /**
  * DataView.prototype's `get<Element>(byteOffset, littleEndian)` or `set<Element>(byteOffset, value, littleEndian)` on
- * the call's receiver: RequireInternalSlot, ToIndex of the offset, ToNumber of a set's value, ToBoolean, then the
+ * the call's receiver: RequireInternalSlot, ToIndex of the offset, the conversion of a set's value, ToBoolean, then the
  * realm's read or write, whose bounds check follows every conversion.
  */
 export function dataViewMethod(
@@ -161,28 +205,30 @@ export function dataViewMethod(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver, args } = call;
-  const { selector, stores } = DATA_VIEW_ACCESSES[name];
+  const { bigint, contract, selector, stores } = DATA_VIEW_ACCESSES[name];
   const [byteOffset, value, littleEndian] = stores ? args : [args[0], undefined, args[1]];
   const access: Arm = (r) => {
-    const [index, number, little, answer] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const [index, element, little] = [b.fresh(), b.fresh(), b.fresh()];
     const converted = [
       ...toIndex(b, instr, byteOffset, index),
-      ...(!stores ? [] : value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
+      ...(stores ? elementValue(b, instr, value, bigint, element) : []),
       littleEndian === undefined
         ? i32Const(0, little)
         : b.intrinsic(instr, "js.value.to_boolean", [littleEndian], little),
     ];
-    return stores
-      ? [
-          ...converted,
-          ...b.selectorCall("js.object.data-view-set", [receiver, index, number, little], selector, null),
-          b.intrinsic(instr, "js.value.undefined", [], r),
-        ]
-      : [
-          ...converted,
-          ...b.selectorCall("js.object.data-view-get", [receiver, index, little], selector, answer),
-          b.intrinsic(instr, "js.number.box", [answer], r),
-        ];
+    if (stores) {
+      return [
+        ...converted,
+        ...b.selectorCall(contract, [receiver, index, element, little], selector, null),
+        b.intrinsic(instr, "js.value.undefined", [], r),
+      ];
+    }
+    if (bigint) b.kinds.learn(r, ["bigint"]);
+    return [
+      ...converted,
+      ...b.selectorCall(contract, [receiver, index, little], selector, bigint ? r : element),
+      ...(bigint ? [] : [b.intrinsic(instr, "js.number.box", [element], r)]),
+    ];
   };
   return requireReceiverBrand(b, call, REALM_BRAND.dataView, "DataView", name, access, result);
 }

@@ -47,12 +47,17 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
+import { programObjects } from "../objects/source-plain-objects.js";
+import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
   unboundProgramGlobal,
   type UnboundGlobalName,
+  foldsBuiltinMember,
+  mayReadComputedKey,
+  pristineBuiltinGlobal,
   readsGlobalThisObject,
   scriptVarOfRealmGlobal,
   unchangedGlobalMember,
@@ -105,6 +110,7 @@ import {
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
+import { checkerOracleOf } from "../modules/module-bindings.js";
 import { planSourceGoal, planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
@@ -180,6 +186,14 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/** (#8496) `programObjects`' `onlyRegExpPatterns`. */
+const onlyRegExpPatternsOf =
+  (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], oracle: TypeOracle | undefined) => (): boolean =>
+    onlyRegExpPatterns(sourceFiles, {
+      constInitializerOf: (id) => (oracle ?? checkerOracleOf(checker)).constInitializerOf(id),
+      mayReadComputedKey: mayReadComputedKey(checker, sourceFiles),
+    });
 
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
@@ -649,6 +663,8 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      moduleNamespaces: declarationValues.some(ts.isSourceFile),
+      onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
   });
   const { held: objects, costs } = facts;

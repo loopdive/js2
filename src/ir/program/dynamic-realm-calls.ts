@@ -372,12 +372,10 @@ export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /**
- * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
- * element): the object it reads for a source, or `undefined` where the source has nothing to copy
- * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ * The front end's helper symbol of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): `(target, source, ...excluded)` (`dynamicCopyDataProperties`).
  */
-export const COPY_SOURCE_HELPER = "__ir_copy_source";
-export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
+export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
@@ -516,6 +514,10 @@ function realmErrorThen(
 export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, REALM_TYPE_ERROR, message);
 
+/** An Error with `message` ({@link realmError}). */
+export const plainError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, realmConstructorId("Error") as RealmConstructor<"error">, message);
+
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, REALM_TYPE_ERROR, message, answer);
@@ -535,7 +537,7 @@ const realmErrorAnswer = (
 ): IrInstr[] =>
   realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
-/** {@link realmErrorAnswer} of a TypeError, a RangeError and (#7732) a SyntaxError. */
+/** {@link realmErrorAnswer} of a TypeError, a RangeError, (#7732) a SyntaxError and (#8565) a ReferenceError. */
 export const typeErrorAnswer = (
   b: ErrorAnswerBuilders,
   instr: IrInstr,
@@ -555,6 +557,13 @@ export const syntaxErrorAnswer = (
   result: IrValueId,
 ): IrInstr[] =>
   realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
+export const referenceErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorAnswer(b, realmConstructorId("ReferenceError") as RealmConstructor<"error">, instr, message, result);
 
 /**
  * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the

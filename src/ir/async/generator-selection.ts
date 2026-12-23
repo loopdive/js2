@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { hasAsyncModifier } from "./promise-delay.js";
 import { ts } from "../../ts-api.js";
+import { isAwaitUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import { IrUnsupportedError } from "../outcomes.js";
 
@@ -79,3 +80,15 @@ export const isSyncGeneratorDeclaration = (node: ts.Node): boolean =>
  */
 export const isAsyncFunction = (node: ts.Node): node is ts.FunctionLikeDeclaration =>
   ts.isFunctionLike(node) && !(node as ts.FunctionLikeDeclaration).asteriskToken && hasAsyncModifier(node);
+
+/**
+ * (#8722) Whether `node` suspends the code that evaluates it: at an `await`, a `for await`, or the end of an
+ * `await using`'s scope. Of a function that code evaluates only a computed name.
+ */
+export const suspendsAtAwait = (node: ts.Node): boolean =>
+  ts.isAwaitExpression(node) ||
+  (ts.isForOfStatement(node) && node.awaitModifier !== undefined) ||
+  (ts.isVariableDeclarationList(node) && isAwaitUsingDeclarationList(node)) ||
+  (ts.isFunctionLike(node)
+    ? node.name !== undefined && ts.isComputedPropertyName(node.name) && suspendsAtAwait(node.name)
+    : ts.forEachChild(node, (child) => suspendsAtAwait(child) || undefined) === true);

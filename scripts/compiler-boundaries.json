@@ -552,6 +552,7 @@
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
         "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+        "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -2555,6 +2556,11 @@
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
     },
     {
+      "path": "src/ir/program/dynamic-iterated-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-addition.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3544,6 +3550,11 @@
       "layer": "ir-core"
     },
     {
+      "path": "src/ir/core/type-assignability.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/frame-forms.ts",
       "state": "clean",
       "layer": "ir-core"
@@ -3751,6 +3762,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "New #8573 leaf of src/checker/index.ts (marks the parsed source before the binder runs); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+    },
+    {
+      "path": "src/checker/parse-user-source.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "New #8722 leaf of src/checker/index.ts (the parse of a user source with each statement once); it depends only on the TS wrapper and moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/program-type-checker.ts",
@@ -13892,14 +13911,6 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
-      "path": "src/ir/control-flow/counting-loop.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "ir-core",
-      "owner": "8334",
-      "nextBoundary": "Frontend emit helper for a counted loop the lowering writes itself (CopyDataProperties, an array pattern's rest element); moves with from-ast's frontend half."
-    },
-    {
       "path": "src/ir/control-flow/fixed-literal-loop-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14588,6 +14599,14 @@
       "nextBoundary": "Frontend source-shape admission for the uses of a RegExp match result (an `.exec` call or a `regexp-match` script var, #7106 levers R2/S2); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/regexp/regexp-pattern-operands.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8496",
+      "nextBoundary": "Frontend source question for the operands of `match` and `search` (#8496); move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/module-binding-value-kinds.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14778,6 +14797,14 @@
       "destination": "frontend-ts",
       "owner": "8093",
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-namespace-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8162",
+      "nextBoundary": "Emits a module's namespace object in its module-init from the export-graph resolver's names (#8162). Move with module-init-chunk-lowering.ts and module-export-resolution.ts when the frontend is split from ir-core."
     },
     {
       "path": "src/ir/modules/prepared-import-refusals.ts",
@@ -17685,6 +17712,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/module-namespace-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/fresh-ordinary-record-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -20232,6 +20264,11 @@
       "nextBoundary": "Source lowering of an array literal on the Prepared path through the function-object host; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/program/dynamic-copy-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-object-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20528,6 +20565,14 @@
       "destination": "frontend-ts",
       "owner": "7773",
       "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
+    },
+    {
+      "path": "src/ir/objects/promise-syntax-families.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354",
+      "nextBoundary": "The checker-and-source predicate whether a Prepared program's objects are plain (#7354 O2): which literals and member writes could change ToPrimitive or a built-in prototype; moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
       "path": "src/ir/objects/source-plain-objects.ts",
@@ -21015,6 +21060,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/disposable-stacks.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/weak-holders.ts",
       "state": "clean",
       "layer": "foundation"
@@ -21213,7 +21263,17 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-disposable-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-iterators.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-disposables.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -21224,6 +21284,16 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-objects.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-dispose.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-disposable-stacks.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21274,6 +21344,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/bigint-bit-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-element-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

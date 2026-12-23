@@ -67,9 +67,7 @@ import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import { argumentsCount, dynamicCurrentThis, dynamicInstanceOf } from "./dynamic-function-operations.js";
 import {
-  dynamicCopySource,
   dynamicEvaluatedKey,
-  dynamicCopySourceKeys,
   dynamicHasProperty,
   dynamicWithBinding,
   dynamicObjectStatic,
@@ -109,6 +107,7 @@ import {
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
+import { dynamicCopyDataProperties } from "./dynamic-copy-properties.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
 import { sharedArrayFrom } from "./dynamic-array-from.js";
 import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
@@ -132,9 +131,8 @@ import {
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
   REFERENCE_KEY_HELPER,
-  COPY_SOURCE_HELPER,
+  COPY_DATA_PROPERTIES_HELPER,
   EVALUATED_KEY_HELPER,
-  COPY_SOURCE_KEYS_HELPER,
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
@@ -144,15 +142,14 @@ import {
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
-  type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
-import { asyncFunctionStart } from "./dynamic-async-functions.js";
-import { IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
-import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
+import { asyncFunctionStart, asyncOutcome } from "./dynamic-async-functions.js";
+import { IR_DYN_ASYNC_OUTCOME, IR_DYN_ASYNC_START } from "../../shared/contracts/async-function-helper.js";
+import { GLOBAL_OBJECT_ID } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
   chainBuilders,
@@ -257,11 +254,11 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
+  [IR_DYN_ASYNC_OUTCOME, asyncOutcome],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
   [REFERENCE_KEY_HELPER, dynamicReferenceKey],
-  [COPY_SOURCE_HELPER, dynamicCopySource],
+  [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
-  [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],

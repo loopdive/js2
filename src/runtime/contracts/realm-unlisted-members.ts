@@ -7,8 +7,6 @@
  */
 import type { RealmMethod } from "../../shared/contracts/realm-method.js";
 import {
-  accessor,
-  accessorFunction,
   callable,
   legacyProperty,
   realmMethodId,
@@ -43,15 +41,6 @@ const symbolMethod =
       rows: [heldAlone(callable(id, `[Symbol.${symbol}]`, length, `${owner} [ @@${symbol} ]`, requires))],
     };
   };
-const getter =
-  (owner: string) =>
-  (name: string): UnlistedMembers => {
-    const id = `%get ${owner}.${name}%`;
-    return {
-      properties: [accessor(name, id)],
-      rows: [heldAlone(accessorFunction("get", id, name, `${owner}.${name}`, ["RequireInternalSlot"]))],
-    };
-  };
 /** The global function `name`, which `Number` holds too (§21.1.2.12-13). */
 const globalFunction = (name: string, length: number): UnlistedMembers => ({
   properties: [reference(name, `%${name}%`)],
@@ -59,21 +48,15 @@ const globalFunction = (name: string, length: number): UnlistedMembers => ({
 });
 
 const dataView = method("DataView.prototype");
-const buffer = { method: method("ArrayBuffer.prototype"), getter: getter("ArrayBuffer.prototype") };
 const regexpSymbol = symbolMethod("RegExp.prototype");
 const compile = method("RegExp.prototype")(["compile", 2, ["RegExpInitialize"]]);
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
-  "%ArrayBuffer.prototype%": [
-    ...["maxByteLength", "resizable", "detached"].map(buffer.getter),
-    buffer.method(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]]),
-    buffer.method(["transfer", 0, ["ArrayBufferCopyAndDetach"]]),
-    buffer.method(["transferToFixedLength", 0, ["ArrayBufferCopyAndDetach"]]),
+  "%ArrayBuffer.prototype%": [method("ArrayBuffer.prototype")(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]])],
+  "%DataView.prototype%": [
+    dataView(["getFloat16", 1, ["GetViewValue"]]),
+    dataView(["setFloat16", 2, ["SetViewValue"]]),
   ],
-  "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
-    dataView([`get${element}`, 1, ["GetViewValue"]]),
-    dataView([`set${element}`, 2, ["SetViewValue"]]),
-  ]),
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
   "%Number%": [globalFunction("parseFloat", 1), globalFunction("parseInt", 2)],

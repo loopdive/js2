@@ -19,6 +19,7 @@ import {
   DATA_VIEW_ELEMENTS,
   DETACHED_BUFFER_MESSAGE,
   ELEMENT_SIZE,
+  type NamedBufferAccessor,
   type TypedArrayElement,
 } from "../../contracts/realm-buffer-family.js";
 import { f64Const as f64, i32Const as i32, localGet as get, localSet as set } from "./emit-idioms.js";
@@ -75,6 +76,7 @@ export interface RealmBufferOperands {
     readonly sharedArrayBuffer?: number;
   };
   readonly boxNumber: FuncHandle;
+  readonly boxedBooleanTypeIdx: number;
   readonly throwTypeError: (message: string) => Instr[];
   readonly throwRangeError: (message: string) => Instr[];
 }
@@ -200,15 +202,17 @@ export function buildToIndexDefinition(d: RealmBufferOperands): Definition {
 /** The buffers that own their bytes, by the name of their brand and prototype. */
 export type ByteBufferKind = "arrayBuffer" | "sharedArrayBuffer";
 
-/** A fresh, zero-filled buffer of `kind` of the i32 byte length `byteLength` pushes, which it pushes twice. */
-export const byteBufferOf = (d: RealmBufferOperands, kind: ByteBufferKind, byteLength: Instr[]): Instr[] =>
+/** A fresh buffer of `kind` that owns the byte array `data` pushes, of the i32 byte length `byteLength` pushes. */
+const byteBufferOn = (d: RealmBufferOperands, kind: ByteBufferKind, data: Instr[], byteLength: Instr[]): Instr[] =>
   allocate(d, [{ op: "global.get", index: d.prototypes[kind]! }], REALM_BRAND[kind], [
-    ...byteLength,
-    { op: "array.new_default", typeIdx: d.bytesTypeIdx },
+    ...data,
     { op: "ref.null.extern" },
     i32(0),
     ...byteLength,
   ]);
+/** A fresh, zero-filled buffer of `kind` of the i32 byte length `byteLength` pushes, which it pushes twice. */
+export const byteBufferOf = (d: RealmBufferOperands, kind: ByteBufferKind, byteLength: Instr[]): Instr[] =>
+  byteBufferOn(d, kind, [...byteLength, { op: "array.new_default", typeIdx: d.bytesTypeIdx }], byteLength);
 
 /**
  * `js.object.create-array-buffer(byteLength) -> buffer`: AllocateArrayBuffer of an index (§25.1.3.1), zero-filled;
@@ -224,9 +228,18 @@ export function buildByteBufferCreateDefinition(d: RealmBufferOperands, kind: By
   };
 }
 
+/** DetachArrayBuffer (§25.1.3.5) of the carrier in the local `buffer`: its bytes cleared and its byte length 0. */
+const detach = (d: CarrierOperands & Pick<RealmBufferOperands, "bytesTypeIdx">, buffer: number): Instr[] => [
+  get(buffer),
+  { op: "ref.null", typeIdx: d.bytesTypeIdx },
+  setSlot(d, "data"),
+  get(buffer),
+  i32(0),
+  setSlot(d, "byteLength"),
+];
+
 /**
- * (#8168) `js.object.detach-array-buffer(object)`: DetachArrayBuffer (§25.1.3.5) where `object` is a realm ArrayBuffer,
- * its bytes cleared and its byte length 0.
+ * (#8168) `js.object.detach-array-buffer(object)`: DetachArrayBuffer (§25.1.3.5) where `object` is a realm ArrayBuffer.
  */
 export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Definition {
   const buffer = 1;
@@ -238,12 +251,68 @@ export function buildArrayBufferDetachDefinition(d: RealmBufferOperands): Defini
       { op: "if", blockType: empty, then: [{ op: "return" }] },
       ...carrierOf(d, 0),
       set(buffer),
-      get(buffer),
-      { op: "ref.null", typeIdx: d.bytesTypeIdx },
-      setSlot(d, "data"),
-      get(buffer),
-      i32(0),
-      setSlot(d, "byteLength"),
+      ...detach(d, buffer),
+    ],
+  };
+}
+
+/**
+ * (#8571) `js.object.transfer-array-buffer(buffer, byteLength) -> buffer`: ArrayBufferCopyAndDetach (§25.1.3.6) from its
+ * detachment check on, to the index `byteLength`, or to the buffer's own length where it is NaN. The bytes of an
+ * unchanged length move to the new buffer; another length copies them, the rest zero.
+ */
+export function buildArrayBufferTransferDefinition(d: RealmBufferOperands): Definition {
+  const [byteLength, source, data, length] = [1, 2, 3, 4];
+  const sourceLength = [get(source), slotOf(d, "byteLength")];
+  const sourceData = [get(source), slotOf(d, "data")];
+  return {
+    locals: [
+      carrierLocal(d, "source"),
+      { name: "data", type: { kind: "ref_null", typeIdx: d.bytesTypeIdx } },
+      { name: "length", type: { kind: "i32" } },
+    ],
+    body: [
+      ...carrierOf(d, 0),
+      set(source),
+      ...detachedTypeErrorWhere(d, detached(d, [get(source)])),
+      ...rangeErrorAbove(d, byteLength, [i32(MAX_BYTE_LENGTH)], REALM_BUFFER_LITERALS.allocation),
+      ...sourceData,
+      set(data),
+      get(byteLength),
+      get(byteLength),
+      { op: "f64.eq" },
+      {
+        op: "if",
+        blockType: value({ kind: "i32" }),
+        then: [get(byteLength), { op: "i32.trunc_sat_f64_s" }],
+        else: sourceLength,
+      },
+      set(length),
+      get(length),
+      ...sourceLength,
+      { op: "i32.ne" },
+      {
+        op: "if",
+        blockType: empty,
+        then: [
+          get(length),
+          { op: "array.new_default", typeIdx: d.bytesTypeIdx },
+          set(data),
+          get(data),
+          i32(0),
+          ...sourceData,
+          i32(0),
+          get(length),
+          ...sourceLength,
+          get(length),
+          ...sourceLength,
+          { op: "i32.lt_u" },
+          { op: "select" },
+          { op: "array.copy", dstTypeIdx: d.bytesTypeIdx, srcTypeIdx: d.bytesTypeIdx },
+        ],
+      },
+      ...byteBufferOn(d, "arrayBuffer", [get(data)], [get(length)]),
+      ...detach(d, source),
     ],
   };
 }
@@ -465,7 +534,7 @@ export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
  * TypeError where its buffer is detached and the RangeError where it ends past the view (§25.3.1.5 steps 9-11), else
  * the view into `view` and the window's first byte in its byte array into `start`.
  */
-function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): Instr[] {
+export function viewWindow(d: RealmBufferOperands, index: number, size: number, view: number, start: number): Instr[] {
   return [
     ...carrierOf(d, 0),
     set(view),
@@ -580,8 +649,37 @@ export function buildDataViewSetDefinition(d: RealmBufferOperands): Definition {
   };
 }
 
-/** What a getter answers from the carrier in the local `carrier`: one of its window's numbers, or its buffer. */
-export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length";
+/** What a getter answers from its carrier: one of its window's numbers, its buffer, or (#8571) a buffer's state. */
+export type BufferSlot = "buffer" | "byteLength" | "byteOffset" | "length" | NamedBufferAccessor;
+
+/** The value (an externref) of `slot` of the carrier in the local `carrier`, past {@link detachedView}'s answer. */
+function slotValue(d: RealmBufferOperands, slot: BufferSlot, carrier: number): Instr[] {
+  const number = (count: Instr[]): Instr[] => [
+    ...count,
+    { op: "f64.convert_i32_s" },
+    { op: "call", funcIdx: d.boxNumber },
+  ];
+  const boolean = (test: Instr[]): Instr[] => [
+    ...test,
+    { op: "struct.new", typeIdx: d.boxedBooleanTypeIdx },
+    { op: "extern.convert_any" },
+  ];
+  switch (slot) {
+    case "buffer":
+      return [get(carrier), slotOf(d, "buffer")];
+    case "length":
+      return number(elementCount(d, [get(carrier)]));
+    case "detached":
+      return boolean(detached(d, [get(carrier)]));
+    // No buffer of the realm is resizable: its maximum is the length it has.
+    case "resizable":
+      return boolean([i32(0)]);
+    case "maxByteLength":
+      return number([get(carrier), slotOf(d, "byteLength")]);
+    default:
+      return number([get(carrier), slotOf(d, slot)]);
+  }
+}
 
 /**
  * (#8168) What a view's getter of a number answers where its buffer is detached: a DataView's throws the TypeError
@@ -596,7 +694,7 @@ function detachedView(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlo
 }
 
 /**
- * A prototype getter `(this) -> value` (§25.1.6.1, §25.3.4.1-3): the slot `slot` of a carrier with `brand`, the
+ * A prototype getter `(this) -> value` (§25.1.6.1-4, §25.3.4.1-3): the slot `slot` of a carrier with `brand`, the
  * TypeError for any other `this`.
  */
 export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: RealmBrand, slot: BufferSlot): Definition {
@@ -610,8 +708,7 @@ export function buildBufferGetterDefinition(d: RealmBufferOperands, brand: Realm
       ...carrierOf(d, 0),
       set(carrier),
       ...detachedView(d, brand, slot, carrier),
-      ...(slot === "length" ? elementCount(d, [get(carrier)]) : [get(carrier), slotOf(d, slot)]),
-      ...(slot === "buffer" ? [] : ([{ op: "f64.convert_i32_s" }, { op: "call", funcIdx: d.boxNumber }] as Instr[])),
+      ...slotValue(d, slot, carrier),
     ],
   };
 }

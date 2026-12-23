@@ -20,6 +20,8 @@ export const ORDINARY_OBJECT_DESCRIPTOR_ENCODING = Object.freeze({
   enumerable: 2,
   configurable: 4,
   accessor: 8,
+  /** (#8162) An exported binding of a module namespace object (`module-namespace-bodies.ts`). */
+  moduleBinding: 16,
   tombstone: 128,
   nonExtensible: 1,
   sealed: 2,
