@@ -12,8 +12,7 @@
 // A file that ES modules evaluate at the right moment anyway needs no function of its own. The graph is built in
 // `resolve/cjs-loader-graph.ts`. The file's code turns strict, as every ES module's is.
 
-import { extractRequireSpecifier } from "./cjs-rewrite.js";
-import { resolvesToSourceBinding } from "./ir/analysis/ast-scope.js";
+import { type UnsupportedUse, type WrapperNames, wrapperNames } from "./cjs-wrapper-names.js";
 import { forEachOwnScopeUse } from "./shared/body-references-own-this.js";
 import { ts } from "./ts-api.js";
 
@@ -23,84 +22,147 @@ interface TextEdit {
   readonly text: string;
 }
 
-export interface RequireCall {
-  readonly specifier: string;
-  readonly call: ts.Node;
+/** Which modules a CommonJS file's text is linked to. */
+export interface CommonJsLinks {
+  /** The specifiers the graph has a module for. */
+  readonly linked: ReadonlySet<string>;
+  /** Whether `require.main` is undefined, as in a program whose entry is an ES module. */
+  readonly entryIsEsModule: boolean;
 }
 
-/** The calls `require("x")` that mean Node's `require`, not a binding of the file. */
-export function requireCalls(source: ts.SourceFile): RequireCall[] {
-  const calls: RequireCall[] = [];
-  const visit = (node: ts.Node): void => {
-    const specifier = extractRequireSpecifier(node);
-    if (specifier !== null && !resolvesToSourceBinding((node as ts.CallExpression).expression as ts.Identifier))
-      calls.push({ specifier, call: node });
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return calls;
+/** `base`, or a longer name that the file's text does not have. */
+function freshName(source: ts.SourceFile, base: string): string {
+  let name = base;
+  while (source.text.includes(name)) name += "_";
+  return name;
 }
 
-/** `require` for every use that names no linked module: it fails as Node does where a module is missing. */
-const MISSING_MODULE = `function require(id) {
-  const error = new Error("Cannot find module '" + id + "'");
+/**
+ * Functions that end the program, by what they stand for: a caught error would let the program go on with an answer
+ * Node does not give. `import()` has no lowering on the Prepared path, so its function is one that aborts and that a
+ * build names (`ir/control-flow/abort-bodies.ts`). The caller, not the message, says which file it was.
+ */
+class Aborts {
+  readonly functions = new Map<string, string>();
+
+  constructor(private readonly source: ts.SourceFile) {}
+
+  /** The name of the function for `what`. */
+  name(what: string): string {
+    const name = freshName(this.source, `__cjs_unsupported_${what.replace(/\W+/g, "_")}`);
+    this.functions.set(name, `function ${name}() {\n  return import(${JSON.stringify(`unsupported: ${what}`)});\n}\n`);
+    return name;
+  }
+
+  call(what: string): string {
+    return `${this.name(what)}()`;
+  }
+
+  /** `use` replaced by an abort. */
+  edit({ node, isCallee, what }: UnsupportedUse): TextEdit {
+    const abort = isCallee ? this.name(what) : this.call(what);
+    return replacement(node, ts.isShorthandPropertyAssignment(node.parent) ? `${node.getText()}: ${abort}` : abort);
+  }
+}
+
+/** `require` for a name with no linked module: it fails as Node does where a module is missing. */
+const MISSING_MODULE = `const error = new Error("Cannot find module '" + id + "'");
   error.code = "MODULE_NOT_FOUND";
   throw error;
-}
 `;
+
+/**
+ * The function `require` that is left in the file's text. One that is passed on can be called with any name: with a
+ * linked one it loads the module, with one that has no module it fails, and with a name the graph never saw it aborts.
+ */
+function requireFunction(names: WrapperNames, loaders: ReadonlyMap<string, string>, aborts: Aborts): string {
+  if (!names.keepsRequire && names.requires.every(({ specifier }) => loaders.has(specifier))) return "";
+  if (!names.passesRequire) return `function require(id) {\n  ${MISSING_MODULE}}\n`;
+  const isOneOf = (specifiers: readonly string[]) =>
+    specifiers.map((specifier) => `id === ${JSON.stringify(specifier)}`).join(" || ");
+  const loads = [...loaders].map(([specifier, loader]) => `  if (${isOneOf([specifier])}) return ${loader}();\n`);
+  const missing = [...requiredSpecifiers(names)].filter((specifier) => !loaders.has(specifier));
+  const unseen = `  ${missing.length > 0 ? `if (!(${isOneOf(missing)})) ` : "return "}${aborts.call("require of a computed name")};\n`;
+  return `function require(id) {\n${loads.join("")}${unseen}${missing.length > 0 ? `  ${MISSING_MODULE}` : ""}}\n`;
+}
+
+/** Every specifier the file may require. */
+export function requiredSpecifiers({ requires, passesRequire, passedSpecifiers }: WrapperNames): ReadonlySet<string> {
+  return new Set([...requires.map(({ specifier }) => specifier), ...(passesRequire ? passedSpecifiers : [])]);
+}
 
 function applyEdits(text: string, edits: readonly TextEdit[]): string {
   let result = "";
   let position = 0;
-  for (const { start, end, text: replacement } of [...edits].sort((a, b) => a.start - b.start)) {
-    result += text.slice(position, start) + replacement;
+  for (const { start, end, text: inserted } of [...edits].sort((a, b) => a.start - b.start)) {
+    result += text.slice(position, start) + inserted;
     position = end;
   }
   return result + text.slice(position);
 }
 
 /** The module's own `this`, which is its first `exports` object. */
-function ownThisEdits(source: ts.SourceFile): TextEdit[] {
+function ownThisEdits(source: ts.SourceFile, name: string): TextEdit[] {
   const edits: TextEdit[] = [];
   forEachOwnScopeUse(
     [source],
     (node) => node.kind === ts.SyntaxKind.ThisKeyword,
-    (use) => void edits.push({ start: use.getStart(source), end: use.end, text: "__cjs_this" }),
+    (use) => void edits.push(replacement(use, name)),
   );
   return edits;
 }
 
-/** A CommonJS file's text with its `require` calls linked, and what that text needs in front of it. */
-function linkSource(source: ts.SourceFile, linked: ReadonlySet<string>) {
-  const loaders = new Map([...linked].map((specifier, index) => [specifier, `__cjs_dep${index}`]));
-  const calls = requireCalls(source).filter(({ specifier }) => loaders.has(specifier));
-  const thisEdits = ownThisEdits(source);
-  const callEdits = calls.map(({ specifier, call }) => ({
-    start: call.getStart(source),
-    end: call.end,
-    text: `${loaders.get(specifier)}()`,
-  }));
-  const usesRequire = [...source.text.matchAll(/\brequire\b/g)].length > calls.length;
+const replacement = (node: ts.Node, text: string): TextEdit => ({ start: node.getStart(), end: node.end, text });
+
+/** `require("x")` as a call of the loader; further arguments are still evaluated. */
+function requireEdit(call: ts.CallExpression, loader: string): TextEdit {
+  return call.arguments.length === 1 ? replacement(call, `${loader}()`) : replacement(call.expression, loader);
+}
+
+/** A CommonJS file's text with its `require` calls linked, and what that text needs around it. */
+function linkSource(source: ts.SourceFile, { linked, entryIsEsModule }: CommonJsLinks) {
+  const names = wrapperNames(source);
+  const aborts = new Aborts(source);
+  const dependency = freshName(source, "__cjs_dep");
+  const loaders = new Map([...linked].map((specifier, index) => [specifier, `${dependency}${index}`]));
+  const thisName = freshName(source, "__cjs_this");
+  const thisEdits = ownThisEdits(source, thisName);
+  const edits = [
+    ...thisEdits,
+    ...names.requires.map(({ specifier, call }) =>
+      loaders.has(specifier) ? requireEdit(call, loaders.get(specifier)!) : replacement(call.expression, "require"),
+    ),
+    ...names.unsupported.map((use) => aborts.edit(use)),
+    ...names.mainReads.map((read) =>
+      replacement(read, entryIsEsModule ? "(void 0)" : aborts.call("require.main of a CommonJS entry")),
+    ),
+  ];
   const imports = [...loaders].map(
     ([specifier, loader]) => `import { __cjs_load as ${loader} } from ${JSON.stringify(specifier)};\n`,
   );
+  const requireText = requireFunction(names, loaders, aborts);
   return {
-    prelude: imports.join("") + (usesRequire ? MISSING_MODULE : ""),
+    prelude: imports.join("") + [...aborts.functions.values()].join("") + requireText,
     // A `#!` line is a comment only at the start of a file.
-    text: applyEdits(source.text, [...thisEdits, ...callEdits]).replace(/^#!/, "//"),
-    usesThis: thisEdits.length > 0,
+    text: applyEdits(source.text, edits).replace(/^#!/, "//"),
+    /** The name of the module's own `this`, where it is used. */
+    thisName: thisEdits.length > 0 ? thisName : undefined,
+    /** The members of the file's `module` object. */
+    module: names.readsModuleRequire ? "{ exports: {}, require: require }" : "{ exports: {} }",
+    /** A `var require` of the file is the wrapper's parameter. */
+    bindsRequire: names.replaced.has("require") && names.keepsRequire,
   };
 }
 
 /**
- * The ES module for the CommonJS file `source`; `linked` holds the specifiers the graph has a module for. It runs the
- * file when it is evaluated itself (`cjs-load-order.ts` says where that is as in Node).
+ * The ES module for the CommonJS file `source`. It runs the file when it is evaluated itself (`cjs-load-order.ts` says
+ * where that is as in Node).
  */
-export function evaluatedCommonJs(source: ts.SourceFile, linked: ReadonlySet<string>): string {
-  const { prelude, text, usesThis } = linkSource(source, linked);
-  return `${prelude}var module = { exports: {} };
+export function evaluatedCommonJs(source: ts.SourceFile, links: CommonJsLinks): string {
+  const { prelude, text, thisName, module } = linkSource(source, links);
+  return `${prelude}var module = ${module};
 var exports = module.exports;
-${usesThis ? "const __cjs_this = module.exports;\n" : ""}export function __cjs_load() {
+${thisName ? `const ${thisName} = module.exports;\n` : ""}export function __cjs_load() {
   return module.exports;
 }
 ${text}
@@ -113,23 +175,23 @@ ${text}
  */
 export function loadedCommonJs(
   source: ts.SourceFile,
-  linked: ReadonlySet<string>,
+  links: CommonJsLinks,
   cycleSpecifier: string | undefined,
 ): string {
-  const { prelude, text, usesThis } = linkSource(source, linked);
+  const { prelude, text, thisName, module, bindsRequire } = linkSource(source, links);
   const link =
     cycleSpecifier === undefined
       ? ""
       : `import { __cjs_link } from ${JSON.stringify(cycleSpecifier)};\n__cjs_link(__cjs_load);\n`;
   return `${prelude}${link}var __cjs_module = null;
-function __cjs_body(module, exports${usesThis ? ", __cjs_this" : ""}) {
+function __cjs_body(module, exports${bindsRequire ? ", require" : ""}${thisName ? `, ${thisName}` : ""}) {
 ${text}
 }
 export function __cjs_load() {
   if (__cjs_module === null) {
-    __cjs_module = { exports: {} };
+    __cjs_module = ${module};
     try {
-      __cjs_body(__cjs_module, __cjs_module.exports${usesThis ? ", __cjs_module.exports" : ""});
+      __cjs_body(__cjs_module, __cjs_module.exports${bindsRequire ? ", require" : ""}${thisName ? ", __cjs_module.exports" : ""});
     } catch (error) {
       __cjs_module = null;
       throw error;
@@ -159,7 +221,10 @@ export function jsonAsCommonJs(json: string): string {
   return `module.exports = ${text.includes("__proto__") ? `JSON.parse(${JSON.stringify(text)})` : text};`;
 }
 
-/** What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. */
+/**
+ * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. A name
+ * that is no own property of `module.exports` is undefined, as in Node.
+ */
 export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>): string {
   const reads: string[] = [];
   const exported = ["__cjs_exports as default"];
@@ -168,7 +233,8 @@ export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>)
     const isIdentifier = /^[A-Za-z_$][\w$]*$/.test(name);
     const quoted = JSON.stringify(name);
     exported.push(`__cjs_export${reads.length} as ${isIdentifier ? name : quoted}`);
-    reads.push(`const __cjs_export${reads.length} = __cjs_exports${isIdentifier ? `.${name}` : `[${quoted}]`};\n`);
+    const read = `__cjs_exports${isIdentifier ? `.${name}` : `[${quoted}]`}`;
+    reads.push(`const __cjs_export${reads.length} = Object.hasOwn(__cjs_exports, ${quoted}) ? ${read} : void 0;\n`);
   }
   return `import { __cjs_load } from ${JSON.stringify(loaderSpecifier)};
 const __cjs_exports = __cjs_load();

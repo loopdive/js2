@@ -207,10 +207,9 @@ class CjsExports implements CjsExportNames {
     return source[initializer.getStart() + value.length] === ",";
   }
 
-  private reexport(value: ts.Expression): boolean {
+  private reexport(value: ts.Expression): void {
     const specifier = leadingRequire(value);
     if (specifier !== undefined) this.reexports.add(specifier);
-    return specifier !== undefined;
   }
 
   private define([target, name, descriptor]: readonly ts.Expression[]): void {

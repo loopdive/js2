@@ -14,6 +14,7 @@ import { cjsExportNames } from "../src/cjs-export-names.ts";
 import { ModuleResolver } from "../src/index.ts";
 import { resolveCjsLoaderGraph } from "../src/resolve/cjs-loader-graph.ts";
 import type { KeyedProjectGraph } from "../src/resolve.ts";
+import { compileMulti } from "../src/test262/test262-prepared-entry.ts";
 import { ts } from "../src/ts-api.ts";
 
 type Files = Record<string, string>;
@@ -53,7 +54,8 @@ function runGraphInNode({ files, projectResolutions }: KeyedProjectGraph, key: s
     let linked = text;
     for (const [specifier, target] of Object.entries(projectResolutions[name] ?? {})) {
       const path = posix.relative(posix.dirname(name), target);
-      linked = linked.replaceAll(JSON.stringify(specifier), JSON.stringify(`./${path}.mjs`));
+      for (const keyword of ["from", "import"])
+        linked = linked.replaceAll(`${keyword} ${JSON.stringify(specifier)}`, `${keyword} "./${path}.mjs"`);
     }
     modules[`${name}.mjs`] = linked;
   }
@@ -195,6 +197,52 @@ const PROGRAMS: Record<string, Files> = {
     "node_modules/dep/esm.mjs": "export default 'esm';",
     "node_modules/dep/cjs.js": "module.exports = 'cjs';",
   },
+  "only own properties of module.exports are named exports": {
+    ...main(`import a, { x, y, toString as t } from "./a.js";`, `String(x) + "," + a.x + "," + y + "," + typeof t`),
+    "a.js":
+      "function F() {}\nF.prototype.x = 'inherited';\nif (0) { exports.x = 1; exports.toString = 1; }\nmodule.exports = new F();\nmodule.exports.y = exports.y = 'own';",
+  },
+  "the file's own module, exports and require in inner scopes and patterns": {
+    ...main(`import a from "./a.js";\nimport b from "./b.js";`, `a.x + "," + b.x`),
+    "a.js": "exports.x = 'good';\nmodule = { exports: { x: 'bad' } };",
+    "b.js":
+      "exports.x = 'good';\ntry { throw { exports: {} }; } catch (module) { module.exports = 'bad'; }\n(function (module, exports) { module.exports = exports.x = 'bad'; })({}, {});\n{ let module = {}; const require = 1; module.exports = require; }",
+  },
+  "require with more arguments, of a template, on module": {
+    ...main(`import a from "./a.js";`, `a`),
+    "a.js": "module.exports = [require('./b', 0), require(`./b`), module.require('./b'), typeof require].join();",
+    "b.js": "module.exports = 'b';",
+  },
+  "names like the loader's own": {
+    ...main(`import a from "./a.js";`, `a`),
+    "a.js": "function __cjs_dep0() { return 'mine'; }\nmodule.exports = __cjs_dep0() + require('./b')();",
+    "b.js": "function __cjs_load() { return 'b'; }\nmodule.exports = __cjs_load;",
+  },
+  "require.main in a program started by an ES module": {
+    ...main(`import a from "./a.js";`, `a`),
+    "a.js": "module.exports = require.main === module ? 'main' : 'library';",
+  },
+  "a counter behind files that only forward": {
+    ...main(`import f from "./a.js";\nimport { g } from "./b.js";`, `f(3) + "," + g(3)`),
+    "a.js": "module.exports = require('./x');",
+    "b.js":
+      "Object.defineProperty(exports, '__esModule', { value: true });\nexports.g = void 0;\nvar _x = _interopRequireDefault(require('./x'));\nfunction _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }\nexports.g = function (n) { return _x.default(n); };",
+    "x.js":
+      "'use strict';\nlet count = 0;\nfunction inc() { count++; return count; }\nmodule.exports = function f(n) { inc(); return inc() + n; };",
+  },
+  "a store between two requires is seen by the second": {
+    ...main(`import a from "./a.js";`, `a.seen`),
+    "a.js": "module.exports = require('./b');\nmodule.exports.z = 1;\nmodule.exports.seen = require('./c').v;",
+    "b.js": "module.exports = {};",
+    "c.js": "exports.v = require('./b').z;",
+  },
+  "a branch that is not taken loads nothing": {
+    ...main(`import "./a.js";\nimport log from "./log.js";`, `log.join("")`),
+    ...LOG,
+    "a.js": "var x = 0 ? require('./b') : 1;\nvar y = 0 && require('./b');\nvar z = require('./c');",
+    "b.js": "require('./log').push('b');",
+    "c.js": "require('./log').push('c');",
+  },
   "a file that returns, after a #! line": {
     ...main(`import a from "./a.js";`, `a.early + "," + a.late`),
     "a.js": "#!/usr/bin/env node\nexports.early = 1;\nif (exports.early) return;\nexports.late = 2;",
@@ -230,21 +278,75 @@ describe("#8815 the loader graph", () => {
     expect(await runCompiled(graph, key)).toContain("refused: ");
   });
 
-  it("fails at a built-in, an external and a computed require, only when it runs", { timeout: 120_000 }, async () => {
+  it("fails at a built-in and an external, only when it runs", { timeout: 120_000 }, async () => {
     const root = writeTree({
-      ...main(`import a from "./a.js";`, `[a("fs"), a("ext"), a("computed"), typeof a].join()`),
+      ...main(`import a from "./a.js";`, `[a("fs"), a("ext"), typeof a].join()`),
       "a.js": `function attempt(load) { try { load(); return "loaded"; } catch (error) { return error.message; } }
 module.exports = function (what) {
   if (what === "fs") return attempt(function () { return require("node:fs"); });
-  if (what === "ext") return attempt(function () { return require("ext"); });
-  return attempt(function () { return require("./" + what); });
+  return attempt(function () { return require("ext"); });
 };`,
       "node_modules/ext/index.js": "module.exports = 1;",
     });
     const { graph, key } = graphOf(root, "main.mjs", ["ext"]);
     expect(Object.keys(graph.files)).not.toContain("./node_modules/ext/index.js");
-    const missing = ["node:fs", "ext", "./computed"].map((id) => `Cannot find module '${id}'`);
+    const missing = ["node:fs", "ext"].map((id) => `Cannot find module '${id}'`);
     expect(await runCompiled(graph, key)).toBe([...missing, "function"].join());
+  });
+
+  it.each([
+    ["a computed name", "require('./' + name)", "require_of_a_computed_name"],
+    ["resolve", "typeof require.resolve('./b')", "require_resolve"],
+    ["parent", "module.parent.id", "module_parent"],
+    ["the module's arguments", "arguments.length", "arguments_of_the_module"],
+    ["__dirname", "[{ __dirname }]", "___dirname"],
+  ])("ends the program, uncaught, at what no loader provides: %s", { timeout: 120_000 }, async (_what, use, name) => {
+    const root = writeTree({
+      ...main(`import a from "./a.js";`, `a`),
+      "a.js": `var name = 'b';\nvar r;\ntry { r = ${use}; } catch (error) { r = 'caught'; }\nmodule.exports = r;`,
+      "b.js": "module.exports = 'b';",
+    });
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(() => runGraphInNode(graph, key)).toThrow();
+    // A CI benchmark takes no program with such a function; the compiler itself builds it, and it traps there.
+    expect(await runCompiled(graph, key)).toMatch(new RegExp(`^abort-body: .*${name}:`));
+    const typed = typedEntryProgram(graph.files[key]!, [{ name: "result", arity: 0 }], key);
+    const compiled = await compileMulti({ ...graph.files, ...typed.files }, typed.entry, {
+      allowJs: true,
+      target: "standalone",
+      projectResolutions: graph.projectResolutions,
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+    });
+    const module = new WebAssembly.Module(compiled.binary as BufferSource);
+    // The module runs when it is instantiated, and its `try` does not see the trap.
+    expect(() => new WebAssembly.Instance(module, {})).toThrow(WebAssembly.RuntimeError);
+  });
+
+  /** A file that hands `require` on, and what it then loads: all must be in the graph. */
+  it.each([
+    ["an alias", "var r = require;\nexports.v = r('./b');"],
+    [
+      "TypeScript's UMD wrapper",
+      "(function (factory) {\n  if (typeof module === 'object' && typeof module.exports === 'object') { var v = factory(require, exports); if (v !== undefined) module.exports = v; }\n  else if (typeof define === 'function' && define.amd) { define(['require', 'exports', './b'], factory); }\n})(function (require, exports) { exports.v = require('./b'); });",
+    ],
+    ["a var that starts as Node's", "var require = require || null;\nexports.v = require('./b');"],
+    ["module as a value", "var m = module;\nexports.v = m.require('./b');"],
+    ["a name known from another call", "var name = './b';\nexports.v = require(name);\nif (0) require('./b');"],
+  ])("links what a passed-on require loads: %s", (_what, text) => {
+    const root = writeTree({
+      ...main(`import a from "./a.js";`, `a.v`),
+      "a.js": text,
+      "b.js": "module.exports = 'b';",
+    });
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(runGraphInNode(graph, key)).toBe("b");
+  });
+
+  it("does not fold a process.env name the file stores into", () => {
+    const text = "try { process.env.JS2_X = 'on'; } catch (error) {}\nmodule.exports = process.env.JS2_X;";
+    const root = writeTree({ ...main(`import a from "./a.js";`, `a`), "a.js": text });
+    const { files } = graphOf(root, "main.mjs").graph;
+    expect(files["./a.js"]).toContain(text);
   });
 
   it("keeps `__proto__` in JSON a property", () => {
@@ -261,15 +363,32 @@ module.exports = function (what) {
     const root = writeTree({
       ...main(`import "./a.js";`, `0`),
       "a.js": "var first = require('./first');\nvar cycle = require('./cycle');\nvar after = require('./after');",
-      "first.js": "exports.f = function () { return require('./nested'); };",
+      "first.js": "exports.f = function () { return require('./nested') + require('./timeless'); };",
       "cycle.js": "require('./back');",
       "back.js": "require('./cycle');",
-      "after.js": "",
-      "nested.js": "",
+      "after.js": "exports.now = Date.now();",
+      "nested.js": "exports.now = Date.now();",
+      "timeless.js": "exports.f = require('./forward');\nexports.f.twice = function (x) { return 2 * x; };",
+      "forward.js": "function F() {}\nF.prototype.x = 60 * 60;\nmodule.exports = F;",
     });
     const { files } = graphOf(root, "main.mjs").graph;
     const onDemand = Object.keys(files).filter((name) => files[name]!.includes("function __cjs_body("));
-    expect(onDemand.sort()).toEqual(["./after.js", "./back.js", "./cycle.js", "./nested.js"]);
+    // `timeless.js` stores into what `forward.js` made, so it has an order; `forward.js` has none.
+    expect(onDemand.sort()).toEqual(["./after.js", "./back.js", "./cycle.js", "./nested.js", "./timeless.js"]);
+  });
+
+  it.each([
+    "function x() { return 1; }\nfunction x() { return 2; }\nmodule.exports = x();",
+    "var x;\nfunction x() { return 2; }\nmodule.exports = x();",
+    "function exports() {}\nmodule.exports = 2;",
+    "exports.v = 2;\nfor (var module of [{ exports: 'bad' }]) {}",
+    "exports.v = 2;\nvar { module } = { module: { exports: 'bad' } };",
+    "if (true) { var { module: [module] } = { module: [{}] }; }\nmodule.exports = 1;\nthis.v = 2;",
+  ])("keeps in a function what no module may declare: %s", (text) => {
+    const root = writeTree({ ...main(`import a from "./a.js";`, `a.v ?? a`), "a.js": text });
+    const { graph, key } = graphOf(root, "main.mjs");
+    expect(graph.files["./a.js"]).toContain("function __cjs_body(");
+    expect(runGraphInNode(graph, key)).toBe("2");
   });
 
   it("takes a CommonJS entry to the module that loads it, and leaves ES modules as they are", () => {

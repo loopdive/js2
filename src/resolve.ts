@@ -3,7 +3,7 @@ import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
 import { rewriteCjsRequire } from "./cjs-rewrite.js";
-import { foldStandaloneProcessEnvBranches, foldStandaloneProcessEnvReads } from "./cjs-standalone-env-fold.js";
+import { foldStandaloneProcessEnv, foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
@@ -16,6 +16,12 @@ import {
 import { requestedCompileTarget } from "./target-profile.js";
 
 export { type KeyedProjectGraph, keyedProjectGraph } from "./resolve/keyed-project-graph.js";
+
+interface PackageScope {
+  readonly directory: string;
+  /** What the manifest's JSON holds: null, or a value whose members may have any type. */
+  readonly manifest: { readonly imports?: unknown; readonly type?: unknown } | null;
+}
 
 export interface ModuleResolutionDiagnostic {
   message: string;
@@ -82,8 +88,7 @@ export class ModuleResolver {
     const define = options?.define;
     const target = requestedCompileTarget(options);
     this.esmPackageExports = target === "standalone";
-    this.foldEnvironment = (source) =>
-      foldStandaloneProcessEnvReads(foldStandaloneProcessEnvBranches(source, define), define);
+    this.foldEnvironment = (source) => foldStandaloneProcessEnv(source, define);
     this.foldSource =
       target === "standalone"
         ? (source, filePath) =>
@@ -316,10 +321,8 @@ export class ModuleResolver {
 
   /** The `type` of the package `filePath` belongs to, which tells Node how to load its `.js` files. */
   packageType(filePath: string): string | undefined {
-    const scope = this.nearestPackageScope(filePath);
-    if (scope === null) return undefined;
-    const manifest = JSON.parse(getFs()!.readFileSync(path.join(scope, "package.json"), "utf-8"));
-    return manifest.type;
+    const type = this.packageScope(filePath)?.manifest?.type;
+    return typeof type === "string" ? type : undefined;
   }
 
   private recordResolvedImport(containingFile: string, specifier: string, resolved: string): void {
@@ -593,15 +596,9 @@ export class ModuleResolver {
    * caller then falls through to ordinary resolution.
    */
   private resolveSubpathImport(specifier: string, containingFile: string): string | null {
-    const scopeDir = this.nearestPackageScope(containingFile);
-    if (scopeDir === null) return null;
-    let manifest: unknown;
-    try {
-      manifest = JSON.parse(getFs()!.readFileSync(path.join(scopeDir, "package.json"), "utf-8"));
-    } catch {
-      return null;
-    }
-    const imports = (manifest as { imports?: unknown } | null)?.imports;
+    const scope = this.packageScope(containingFile);
+    if (scope === null) return null;
+    const imports = scope.manifest?.imports;
     if (typeof imports !== "object" || imports === null || Array.isArray(imports)) return null;
     const target = matchSubpathImports(imports as Record<string, unknown>, specifier);
     if (target === null) return null;
@@ -610,15 +607,28 @@ export class ModuleResolver {
     if (!target.startsWith("./") && !target.startsWith("../")) {
       return target.startsWith("#") ? null : this.resolve(target, containingFile);
     }
-    return this.probeImplementationPath(scopeDir, target.replace(/^\.\//, ""), ["", ".js", ".mjs", ".cjs", ".ts"]);
+    return this.probeImplementationPath(scope.directory, target.replace(/^\.\//, ""), [
+      "",
+      ".js",
+      ".mjs",
+      ".cjs",
+      ".ts",
+    ]);
   }
 
-  /** Directory of the nearest `package.json` at or above `containingFile`, if any. */
-  private nearestPackageScope(containingFile: string): string | null {
+  /** The nearest `package.json` at or above `containingFile`, if there is one that can be parsed. */
+  private packageScope(containingFile: string): PackageScope | null {
     let dir = path.dirname(containingFile);
     const root = path.parse(dir).root;
     for (;;) {
-      if (this.tryStatFile(path.join(dir, "package.json"))) return dir;
+      const file = path.join(dir, "package.json");
+      if (this.tryStatFile(file)) {
+        try {
+          return { directory: dir, manifest: JSON.parse(getFs()!.readFileSync(file, "utf-8")) };
+        } catch {
+          return null;
+        }
+      }
       const parent = path.dirname(dir);
       if (dir === root || parent === dir) return null;
       dir = parent;

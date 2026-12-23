@@ -17,12 +17,14 @@ import {
   evaluatedCommonJs,
   jsonAsCommonJs,
   loadedCommonJs,
-  requireCalls,
+  requiredSpecifiers,
 } from "../cjs-module-loader.js";
+import { wrapperNames } from "../cjs-wrapper-names.js";
 import { getDefaultEnvironment } from "../env.js";
 import type { ModuleResolver } from "../resolve.js";
 import { ts } from "../ts-api.js";
-import { leadingRequires, type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
+import { leadingCode } from "./cjs-leading-code.js";
+import { type LoadedModule, modulesLoadedInOrder } from "./cjs-load-order.js";
 import { type KeyedProjectGraph, keyedProjectGraph } from "./keyed-project-graph.js";
 import { directExportNames, importSpecifier, parseModule } from "./module-specifiers.js";
 
@@ -33,6 +35,7 @@ const CYCLE = "cjs:cycle";
 
 interface LoadedFile extends LoadedModule {
   readonly loads: { target: string; leading: boolean }[];
+  isTimeless: boolean;
   /** Specifier to module, as `projectResolutions` holds it. */
   readonly imports: Map<string, string>;
   /** What the file requires and the graph has. */
@@ -59,11 +62,13 @@ class CjsLoaderGraph {
     const module = this.importTarget(entry);
     if (module === undefined) return undefined;
     const inOrder = modulesLoadedInOrder(entry, this.visited);
+    const entryIsEsModule = !this.visited.get(entry)!.isCommonJs;
     for (const [filePath, { source, isCommonJs, imports, linked }] of this.visited) {
       if (!isCommonJs) continue;
+      const links = { linked, entryIsEsModule };
       const text = inOrder.has(filePath)
-        ? evaluatedCommonJs(source, linked)
-        : loadedCommonJs(source, linked, imports.has(CYCLE) ? CYCLE : undefined);
+        ? evaluatedCommonJs(source, links)
+        : loadedCommonJs(source, links, imports.has(CYCLE) ? CYCLE : undefined);
       this.files.set(filePath, text);
     }
     return module;
@@ -130,16 +135,21 @@ class CjsLoaderGraph {
     }
   }
 
-  private linkRequires(filePath: string, { source, imports, linked, loads }: LoadedFile): void {
-    const leading = leadingRequires(source);
-    // The leading ones first: ES modules are evaluated in the order of their imports.
-    for (const specifier of new Set([...leading, ...requireCalls(source).map((call) => call.specifier)])) {
+  private linkRequires(filePath: string, file: LoadedFile): void {
+    const { source, imports, linked, loads } = file;
+    const targets = new Map<string, string>();
+    for (const specifier of requiredSpecifiers(wrapperNames(source))) {
       const target = this.resolver.resolveRequire(specifier, filePath);
-      const module = target === null ? undefined : this.requireTarget(target);
-      if (module === undefined) continue;
-      imports.set(specifier, module);
+      if (target !== null && this.load(target)) targets.set(specifier, target);
+    }
+    const leading = leadingCode(source, (specifier) => targets.has(specifier));
+    file.isTimeless = leading.isWholeFile;
+    // The leading ones first: ES modules are evaluated in the order of their imports.
+    for (const specifier of new Set([...leading.specifiers, ...targets.keys()])) {
+      const target = targets.get(specifier)!;
+      imports.set(specifier, this.requireTarget(target)!);
       linked.add(specifier);
-      loads.push({ target: target!, leading: leading.has(specifier) });
+      loads.push({ target, leading: leading.specifiers.has(specifier) });
     }
   }
 
@@ -147,7 +157,10 @@ class CjsLoaderGraph {
     if (!this.loaded.has(filePath)) {
       const source = this.read(filePath);
       const isCommonJs = source !== undefined && this.isCommonJs(filePath, source);
-      this.loaded.set(filePath, source && { source, isCommonJs, loads: [], imports: new Map(), linked: new Set() });
+      this.loaded.set(
+        filePath,
+        source && { source, isCommonJs, loads: [], isTimeless: false, imports: new Map(), linked: new Set() },
+      );
     }
     return this.loaded.get(filePath);
   }

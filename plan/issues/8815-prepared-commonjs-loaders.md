@@ -46,7 +46,9 @@ by `try`. The Prepared path then refuses the program or gives a wrong answer.
 | `src/cjs-module-loader.ts` | text of one module: the loader, the facade for ES importers, JSON |
 | `src/cjs-export-names.ts` | the names an ES importer sees: the grammar of `cjs-module-lexer`, over the TypeScript AST |
 | `src/resolve/cjs-loader-graph.ts` | `resolveCjsLoaderGraph`: files, edges, made modules |
+| `src/cjs-wrapper-names.ts` | what a file does with the names of Node's module wrapper (`require`, `module`, `exports`, …), scope-correct; the one source for all passes |
 | `src/resolve/cjs-load-order.ts` | which files ES evaluation order already runs when Node does |
+| `src/resolve/cjs-leading-code.ts` | the code a file starts with that no other module can tell from code that runs earlier or later |
 | `src/resolve/module-specifiers.ts` | import and require specifiers of a file, shared with `resolveAllImports` and the barrel resolver, which each had their own copy |
 | `src/resolve/keyed-project-graph.ts` | `keyedProjectGraph`, moved out of `src/resolve.ts` so that the loader graph does not import it back |
 
@@ -59,17 +61,26 @@ and `forEachOwnScopeUse` for scopes. No runtime dependency is added.
 - **On demand.** The file is the body of a function of `module` and `exports`;
   `__cjs_load()` runs it once and returns `module.exports`. If the body throws,
   the next call runs it again, as in Node.
-- **In order.** A file that ES modules evaluate exactly when Node loads it (every
-  `require` on the way to it is the first thing its file does) keeps its
-  declarations at the top level. This is needed, not only shorter: on demand,
+- **In order.** A file that ES modules evaluate exactly when Node loads it (before
+  every `require` on the way to it, its file only makes values: functions,
+  literals, exports) keeps its declarations at the top level. So does a file that
+  does nothing else at all and requires only such files: it has no order. That
+  leaves 87 of the 337 CommonJS files of the packages in a function; with only
+  `var x = require(…)` as leading code it was 230. This is needed, not only shorter: on demand,
   color-convert, base64-js and kind-of lose cases that main has, because the
   Prepared path lowers fewer declarations inside a function.
 - **Cycles.** A `require` that closes a cycle goes through a module that holds
   the loader, so that the ES graph has no cycle.
-- **`require` with no linked module** (built-in, computed, external, missing)
-  throws `Cannot find module 'x'` with code `MODULE_NOT_FOUND` when it runs.
+- **`require` with no linked module** (built-in, external, missing) throws
+  `Cannot find module 'x'` with code `MODULE_NOT_FOUND` when it runs.
+- **`require` as a value** (an alias, TypeScript's UMD wrapper, `.map(require)`)
+  is a function that knows every name the file calls anything named or aliased
+  with. For any other name it must not throw, since a `catch` would hide a module
+  that is there: it ends the program in a function whose name says why
+  (`__cjs_unsupported_require_of_a_computed_name`). `require.resolve`,
+  `module.parent` and its like, `__dirname` and the module's `arguments` do too.
 - **ES importers** get a facade: default is `module.exports`, named exports are
-  those the lexer finds.
+  those the lexer finds; one that is no own property is undefined, as in Node.
 - **Opt-in.** Only callers of the Prepared path build this graph:
   `scripts/lib/npm-compat-driver-program.mjs`. The other pipeline keeps its
   rewrite and its output.
@@ -116,11 +127,35 @@ All within the spread of two runs of one version (up to about 10%).
 
 ## Known limits
 
-- The body of a CommonJS file becomes strict code, as with the old rewrite.
+- The body of a CommonJS file becomes strict code, as with the old rewrite. This
+  can change an answer without an error: `this` of a plain call is `undefined`
+  and not the global object, `arguments[0] = x` does not write the parameter, a
+  function declared in a block is not visible after it. A store to a frozen
+  property or to an undeclared name throws, or the program is refused.
+- `module.parent`, `id`, `filename`, `loaded`, `children`, `path`, `paths`,
+  `require.resolve`, `require.cache`, `__filename`, `__dirname` and the module's
+  own `arguments` end the program when they are used. Through an alias of
+  `module` (`var m = module; m.parent`) the member is `undefined`.
+- The compiler builds and runs a program with such a function; a CI benchmark
+  (`compilePreparedBenchmark`) takes no function without a body, so there it is a
+  refusal even if the function is never called. Of the 114 packages that touches
+  lodash, lodash.isequal, lodash.merge and moment, which fail earlier today.
+- A literal name in a list (`["./a"].map(require)`) is not linked: the call ends
+  the program.
+- Built-in modules fail as missing ones do, and `process` does not exist, so code
+  that asks for either may choose another branch than in Node. A store into
+  `process.env` throws; reads in the same file then throw too, those in another
+  file still give the value of the compile.
 - `require` of an ES module: the graph is right in Node, but the Prepared path
   refuses a namespace used as a value (#8162). The ES module is evaluated with
   the program, not at the `require`.
-- `__filename`, `__dirname`, `require.main` and `require.cache` are not provided.
+- A file loaded on demand (one on a `require` cycle, or required after other
+  effects) is a function body, where the Prepared path refuses some programs it
+  takes at the top level: a counter that an inner function writes, a block that
+  declares a parameter's name again. main compiles some of those by moving the
+  `require` ahead of the effects.
+- Another module's change to a built-in prototype before a file is loaded is not
+  seen as an order between the two if the file only makes values.
 - The error of a missing module has no "Require stack" text.
 - `scripts/node-tests/graph.mts` keeps `resolveAllImports`: it compiles entries
   without `require` or `exports` as sloppy scripts, which a loader would make
