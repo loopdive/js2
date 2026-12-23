@@ -69,6 +69,20 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     ],
   ])("%s", async (_, program) => agreesWithNode(program), SLOW);
 
+  // (#8565, #8386) A key of ES2026 that the realm leaves out is no known miss.
+  it.each([
+    ["%IteratorPrototype%", "dispose", "function* g() { yield 1; }"],
+    ["%AsyncIteratorPrototype%", "asyncDispose", "async function* g() { yield 1; }"],
+  ])(
+    "ends at a named abort where a generator's object is asked for the disposer of %s",
+    async (id, key, generator) => {
+      const options = { ...runnerOptions(), deferTopLevelInit: true };
+      const reason = `the realm does not hold ${id}[Symbol.${key}]`;
+      await abortsAtRunTime(`${generator} var out = typeof g()[Symbol.${key}];`, options, reason);
+    },
+    SLOW,
+  );
+
   it.each([["Date.prototype", "toPrimitive"]])(
     "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
     async (owner, symbol) =>

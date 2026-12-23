@@ -20,9 +20,12 @@ const SIEVE = `const N = 500; const p = []; for (let i = 0; i < N; i = i + 1) { 
   for (let i = 2; i * i < N; i = i + 1) if (p[i] === 1) for (let j = i * i; j < N; j = j + i) p[j] = 0;
   let n = 0; for (let i = 0; i < N; i = i + 1) if (p[i] === 1) n = n + 1; return n;`;
 
-/** How many of 600 calls of a function throw, which keep no memory for what they did not push. */
+/**
+ * How many of 1500 calls of a function throw. Room for what they do not push would be more than a linear memory can
+ * hold: the call stores an object that outlives it, so none of its memory is given back.
+ */
 const failing = (body: string): string =>
-  `const f = (o) => { const c = 5; ${body} }; let n = 0; for (let k = 0; k < 600; k++) { try { f({}); } catch (e) { n++; } } return n;`;
+  `let kept; const K = 1; const f = (o) => { kept = o; const c = 5; ${body} }; let n = 0; for (let k = 0; k < 1500; k++) { try { f({ k }); } catch (e) { n++; } } return n + kept.k;`;
 
 /** One loop right behind the vector does nothing but push: its stores need no test. */
 const FITS: Record<string, string> = {
@@ -66,6 +69,15 @@ const LEAVE_EARLY: Record<string, string> = {
   ),
   "a callback that throws in front of a push, as often": failing(
     `const b = []; b.push(1); b.push(2); const a = []; b.sort((x, y) => ("p" in c ? x - y : y - x)).push(3); for (let i = 0; i < 1000000; i++) a.push(i); return a.length;`,
+  ),
+  "a store into a const in front of the loop, as often": failing(
+    `const a = []; K = 2; for (let i = 0; i < 1000000; i++) a.push(i); return a.length;`,
+  ),
+  "a counter that is a const, as often": failing(
+    `const a = []; let s = 0; for (const i = 0; i < 1000000; i = i + 1) { a.push(i); s = s + 1; } return a.length + s;`,
+  ),
+  "a counter that is a const, right behind the vector, as often": failing(
+    `const a = []; for (const i = 0; i < 1000000; i++) a.push(i); return a.length;`,
   ),
   "a return out of the loop": `const f = (m) => { const a = []; for (let i = 0; i < 100; i++) { if (i === m) return a.length * 10; a.push(i); } return a.length; }; return f(7) * 1000 + f(200);`,
   "a return in front of the loop": `const f = (m) => { const a = []; if (m > 1) return a.length; for (let i = 0; i < 100; i++) a.push(i); return a.length; }; return f(0) * 10 + f(2);`,
@@ -132,19 +144,28 @@ function literalsOfA(root: ts.Node): readonly ts.ArrayLiteralExpression[] {
   return literals;
 }
 
-/** For how many elements the vector `a` of `source` gets room, if it is one. */
-function roomIn(source: string): number | undefined {
+/** For how many elements each vector `a` of `source` gets room, if it is one, and how often a name was looked up. */
+function roomsIn(source: string) {
   const { file, checker } = checked(source);
+  const oracle = checkerOracleOf(checker);
+  const lookUp = oracle.valueDeclarationOf.bind(oracle);
+  let lookups = 0;
+  oracle.valueDeclarationOf = (name) => {
+    lookups++;
+    return lookUp(name);
+  };
   const { roomOf } = sourceNumberVectors({
     sourceFiles: [file],
-    oracle: checkerOracleOf(checker),
+    oracle,
     solved: leastFixpointOfQuestions(),
     carries: () => false,
     otherWrites: (variable) => preparedOtherWrites(checker, variable),
     isHoisted: (declaration) => isHoistedVar(declaration, checker),
   });
-  return roomOf(literalsOfA(file)[0]!);
+  return { rooms: literalsOfA(file).map(roomOf), lookups };
 }
+
+const roomIn = (source: string): number | undefined => roomsIn(source).rooms[0];
 
 /** What stands behind `const a = []`, and how many of its pushes surely happen. */
 const COUNTED: Readonly<Record<string, number>> = {
@@ -170,6 +191,7 @@ const COMPLETE_NORMALLY: readonly string[] = [
   "b[0] = n; b.length;",
   "b[0] += 1;",
   "n = b[n] > b.length ? 1 : 2;",
+  "var v = 1; v = 2; (v) = 3; M = 4; o = 5;",
   "if (n < 2) n = 1; else { const x = b[0]; }",
   "const f = () => { return o.p.q; }; function g() { return z; } ;",
   "const c = [1, n, 'x', true]; c === o; o !== z; o ?? z; o, z;",
@@ -234,6 +256,16 @@ const MAY_NOT_COMPLETE: readonly string[] = [
   "ELSEWHERE;",
   "CALLS;",
   "LATER;",
+  "N = 1;",
+  "N++;",
+  "--N;",
+  "N += 1;",
+  "(N as any) = 1;",
+  "const q = 1; q = 2;",
+  "for (const j = 0; j < 3; j = j + 1) ;",
+  "for (const j = 0; j < 3; j++) ;",
+  "run = n;",
+  "(function me() { me = 1; })();",
 ];
 
 describe("#8666 room", () => {
@@ -270,6 +302,19 @@ describe("#8666 room", () => {
 
   it.each(MAY_NOT_COMPLETE)("does not count on behind %s", (code) => {
     expect(roomBehind(`a.push(1); { ${code} } a.push(2);`)).toBe(1);
+  });
+});
+
+describe("#8666 the work of the proof", () => {
+  /** `size` constants of the module, each made of the one before it, and blocks that each fill a vector with them. */
+  const constants = (size: number) =>
+    roomsIn(`const K0 = 1; ${Array.from({ length: size }, (_, i) => `const K${i + 1} = K${i} + 1;`).join(" ")}
+      function run() { ${Array.from({ length: size / 5 }, (_, i) => `{ const a = []; a.push(K${size - i}); let t = K${size - i} + 1; a.push(t); }`).join(" ")} }`);
+
+  it("grows with the program, not with its square", () => {
+    const [small, large] = [constants(50), constants(200)];
+    expect(new Set([...small.rooms, ...large.rooms])).toEqual(new Set([2]));
+    expect(large.lookups / small.lookups).toBeLessThan(6);
   });
 });
 
