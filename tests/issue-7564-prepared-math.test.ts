@@ -133,11 +133,22 @@ add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
     );
   });
 
-  it("holds Math.sin and traps when its unavailable algorithm is called", { timeout: SLOW }, async () => {
-    expect(await abortsAtRunTime("var keep = Math.sin; var out = keep(1);", runnerOptions())).toBe(
-      "__js_value_unsupported_at",
-    );
-  });
+  it.each([
+    ["sin", "1"],
+    ["cosh", "0"],
+  ])(
+    "holds Math.%s and traps when its unavailable algorithm is called",
+    { timeout: SLOW },
+    async (method, argument) => {
+      expect(await abortsAtRunTime(`var keep = Math.${method}; var out = keep(${argument});`, runnerOptions())).toBe(
+        "__js_value_unsupported_at",
+      );
+    },
+  );
+
+  it("(#8511) calls a held Math.exp, whose algorithm is written", { timeout: SLOW }, () =>
+    agreesWithNode("var keep = Math.exp; var out = keep(0) + ' ' + keep(1);", true, runnerOptions()),
+  );
 });
 
 describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {

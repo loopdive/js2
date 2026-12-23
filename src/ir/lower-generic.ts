@@ -572,11 +572,11 @@ export function lowerIrFunctionBody<S, Slot>(
           for (let k = i + 1; k < e && k < n; k++) {
             const ek = emissionIdx[k];
             if (ek === NEVER || ek > e) continue; // executes after our tree (or never) — def order preserved
-            if (ek === e && treeConsumes(k, r)) continue; // same tree, operands emit before consumers
-            if (effectsConflict(fx, effectsOf(instrs[k], fxCache))) {
-              anchored = true;
-              break;
-            }
+            if (!effectsConflict(fx, effectsOf(instrs[k], fxCache))) continue;
+            // Same tree: operands emit before consumers. Asked last, since the answer walks the tree.
+            if (ek === e && treeConsumes(k, r)) continue;
+            anchored = true;
+            break;
           }
         }
         if (anchored) {
@@ -989,6 +989,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
     funcName: func.name,
+    properTail: func.properTail,
     resultType: () => lowerIrTypeToValType(func.resultTypes[0]!, resolver, func.name),
     allocScratchLocal,
     emitBufferAsStatements,
@@ -1440,7 +1441,7 @@ export function lowerIrFunctionBody<S, Slot>(
     switch (t.kind) {
       case "return":
         for (const v of t.values) emitValue(v, out);
-        emitter.emitReturn(out);
+        emitter.emitReturn(out, func.properTail);
         return;
       case "br_if": {
         if (t.ifTrue.args.length !== 0 || t.ifFalse.args.length !== 0) {
