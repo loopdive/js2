@@ -174,7 +174,6 @@ export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
  * whose value the caller converted by the TypedArray's.
  */
 export const BIGINT_ARRAY_CONTRACTS = Object.freeze(["js.object.typed-array-set-converted"] as const);
-export type BigIntArrayContract = (typeof BIGINT_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([
   ...BUFFER_CONTRACTS,
   ...TYPED_ARRAY_CONTRACTS,

@@ -139,7 +139,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
   "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),
   "js.object.detach-array-buffer": declaration("js.object.detach-array-buffer", [EXTERNAL], []),
-  // (#7978) A TypedArray of a checked length and element type (its position in `TYPED_ARRAY_ELEMENTS`), or a view on
+  // (#7978) A TypedArray of a checked length and element type (its position in `realmArrayElements`), or a view on
   // a buffer from a checked offset whose window `typed-array-length` sets (NaN: to the buffer's end); `typed-array-set`
   // writes a converted Number at an index, nothing where it is out of range.
   "js.object.create-typed-array": declaration("js.object.create-typed-array", [FLAGS, I32], [EXTERNAL]),

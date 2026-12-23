@@ -37,7 +37,7 @@ const BUFFER_SLOT = Object.freeze({
   buffer: 1,
   byteOffset: 2,
   byteLength: 3,
-  /** (#7978) A TypedArray's element type, its position in `TYPED_ARRAY_ELEMENTS`; 0 for the other two. */
+  /** (#7978) A TypedArray's element type, its position in `realmArrayElements`; 0 for the other two. */
   element: 4,
 } as const);
 
