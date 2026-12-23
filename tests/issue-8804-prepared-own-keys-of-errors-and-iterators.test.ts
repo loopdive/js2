@@ -40,9 +40,7 @@ function show() {
   return rows.sort().join();
 }
 `;
-const ERRORS = [
-  ...["Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"],
-];
+const ERRORS = "Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError".split(" ");
 
 it(
   "Deno's loop over the intrinsic constructors copies the Error family",
@@ -129,6 +127,42 @@ var out = parts.join("|");`),
   SLOW,
 );
 
+const READS = `var count = Reflect.ownKeys(Error).length, capture = "capture" + "StackTrace", limit = "stackTrace" + "Limit";
+function get(object, key) { return object[key]; }`;
+it.each([
+  [
+    "a copy loop",
+    `var isError = Error.isError, o = {};
+for (const k of Reflect.ownKeys(Error)) o[k] = Error[k];
+var out = [o.name, o.length, o.prototype === Error.prototype, typeof o["capture" + "StackTrace"]].join();`,
+  ],
+  [
+    "a copy loop through a parameter, and a spread",
+    `function copy(from) { var o = {}; for (const k of Reflect.ownKeys(from)) o[k] = from[k]; return o; }
+var out = [copy(Error).name, copy(TypeError).name, Object.keys({ ...Error })].join();`,
+  ],
+  [
+    "a computed read: inherited by a subclass, absent elsewhere",
+    `${READS}
+var out = [Error, TypeError, new Error(), {}, [], function () {}]
+  .map((o) => typeof get(o, capture) + get(o, limit)).join();`,
+  ],
+  [
+    "a write, an inherited write and a delete",
+    `${READS}
+Error[limit] = 3; TypeError[limit] = 4;
+var parts = [Error[limit], TypeError[limit], RangeError[limit], Object.hasOwn(TypeError, limit)];
+delete Error[limit];
+var out = parts.concat(limit in Error, get(Error, limit), limit in TypeError).join();`,
+  ],
+  [
+    "`instanceof` beside the list",
+    `${READS}
+class Failure extends Error {}
+var out = [new Failure() instanceof Failure, new Failure() instanceof Error, new Error() instanceof TypeError].join();`,
+  ],
+])("the listed keys of Error answer %s", async (_name, source) => agrees(source), SLOW);
+
 const CALL_LISTED = (object: string, key: string, call: string) => `var f;
 for (const key of Reflect.ownKeys(${object})) if (key === "${key}") f = Reflect.getOwnPropertyDescriptor(${object}, key).value;
 ${call} var out = "called";`;
@@ -144,8 +178,8 @@ it.each([
     "call through a value of a built-in the realm cannot call",
   ],
   [
-    "a read of a listed V8 key by a computed name",
-    `var kinds = []; for (const key of Reflect.ownKeys(Error)) kinds.push(typeof Error[key]); var out = kinds.join();`,
+    "a computed read of the key that Node's start-up adds",
+    `${READS} var out = typeof get(Error, "prepareStack" + "Trace");`,
     "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
   ],
 ])(

@@ -10,6 +10,7 @@ import {
   accessor,
   accessorFunction,
   callable,
+  data,
   legacyProperty,
   realmMethodId,
   reference,
