@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { compile } from "../src/index.js";
 import { yieldToRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 async function build(source: string) {
   await yieldToRpc();
@@ -153,6 +154,8 @@ const REALM_ARRAYS: Record<string, string> = {
   "a push in an optional chain": `const a = []; a?.push(5); return a[0] + a.length;`,
   "an optional push": `const a = []; a.push?.(5); return a[0] + 1;`,
   "an element that starts an optional chain": `const a = []; a.push(5); return a[0]?.toFixed(1) === "5.0" ? 1 : 2;`,
+  "an element that a pattern stores into, with a default": `const a = []; a.push(1); [a[0] = 5] = [7]; return a[0] * 2;`,
+  "an element that a for-of head stores into, with a default": `const a = []; a.push(1); let s = 0; for ({ x: a[0] = 5 } of [{ x: 2 }, {}]) s += a[0]; return s;`,
   "a string stored late": `const a = []; a.push(1); a.push("2"); return a[0] + a[1] === "12" ? 1 : 2;`,
   "a value whose type depends on itself": `const a = []; a.push(1); a.push(1); for (let i = 2; i < 30; i++) { const next = a[i - 1] + a[i - 2]; a.push(next); } return a[29] + 0;`,
   "two vectors, one of which holds a string": `const a = []; const b = []; a.push(1); b.push(2); b.push("3"); return a[0] + b[1] === "13" ? a[0] * b[0] : 0;`,
@@ -229,6 +232,17 @@ describe("#8369 number vectors", () => {
     expect(result.success).toBe(true);
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
     expect((exports.run as () => number)()).toBe(5);
+  });
+
+  it("keeps the arrays of a generator out of its frame's way", async () => {
+    const script = `
+      function* over() { var a = []; a.push(4); yield a[0] * 2; }
+      function* counted() { const a = []; a.push(4); yield 1; return a.length; }
+      class C { *m() { const a = []; for (let i = 0; i < 3; i++) a.push(i); yield a.length; yield a[2] * 5; } }
+      const steps = counted(), method = new C().m();
+      steps.next(); method.next();
+      if (over().next().value !== 8 || steps.next().value !== 1 || method.next().value !== 10) throw 1;`;
+    expect(await runPreparedScript(script, "test.js", TEST262_SCRIPT)).toBe("returned");
   });
 
   it.each(Object.entries(VECTORS))("lays out %s as a vector", async (_, body) => {
