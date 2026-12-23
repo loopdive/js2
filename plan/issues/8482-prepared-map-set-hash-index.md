@@ -42,8 +42,8 @@ usual LRU cache, visits all entries ever removed for each step.
    array with a power of two of slots, open addressing, a slot holding the key's hash and its entry's index. The five
    contracts and the IR above them do not change.
 2. **Small collections have no index.** Up to eight entries the scan stays, and no key is hashed.
-3. **Removal** keeps the slot; its entry has the tombstone key, which equals nothing, so a probe goes on past it.
-   `clear` drops the index. Growing makes a new index from the live entries only.
+3. **Removal** keeps the slot; its entry has the tombstone key, which equals nothing, so a probe goes on past it. A new
+   entry with the same hash takes that slot, so a key removed and set again in turn stays at one. `clear` drops the index. Growing makes a new index from the live entries only.
 4. **`first`**: the collection keeps how many of its leading entries are removed, and `collection-next` starts there.
    That makes the LRU case constant per step. The vectors still only grow; giving memory back is #8506.
 5. **The hash of a key** (new module beside the storage), equal for keys that are SameValue; `sameValue` is asked only
@@ -103,7 +103,7 @@ is looked up at each step was copied whole each time, a quadratic program that w
    260 of 2,000, 306 of 4,096.
 2. Over 4,096 code units only the length counts, so no long rope is flattened. The scan too compared lengths first.
 3. Keys that differ only where none is read share a hash and are compared, which is what the scan did. To stop that from
-   growing with the collection, a collection that meets more than 16 slots with the hash of a new key hashes its strings
+   growing with the collection, a collection that meets more than 16 live entries with the hash of a new key hashes its strings
    of up to 4,096 code units whole from then on.
 4. A look-up hands the hash of a key it did not find on to the insertion, as its negative answer.
 
@@ -157,6 +157,28 @@ bf5a6e1fe2, the first version 208e7e2390, and this one.
 Small Maps: 20,000 of 8 entries 8.5 before and 8.3 now, of 9 10.1 and 11.4, of 20 33.4 and 20.5; 100,000 of 3 entries
 16.2 and 18.0. The first table has 64 slots now, not 32. The first table
 of this section was measured on the first version and not repeated.
+
+**After the merge with main** (2026-12-23, user CPU ms, minimum of five alternating runs in one process, a loaded machine;
+main 14e99a97b8 with PR 8791 against this change, which now reuses the slot of a removed key):
+
+| Program | Main | Now |
+| --- | --- | --- |
+| one number of 1,000 removed and set again, 20,000 rounds | 857.0 | 1.6 |
+| one string of 1,000 removed and added again, 20,000 rounds | 724.0 | 1.6 |
+| 16,000 numbers, insert and look up | 939.4 | 1.2 |
+| LRU cache of 1,000, 16,000 steps | 312.1 | 3.7 |
+| 40 keys of 4,000 that differ where the sample does not read, 40,000 look-ups | 637.9 | 77.0 |
+| the same keys as slices, 4,000 look-ups with a fresh slice each | 72.1 | 15.7 |
+| 100,000 Maps of three entries | 9.5 | 9.1 |
+| 20,000 Maps of nine entries | 7.3 | 6.9 |
+
+Before the reuse, each round left one more slot with the hash of that key, and every later look-up of it went over all of
+them until the table was made anew.
+
+The two rows of 4,000 characters are the cost of hashing keys whole: about 2 to 4 µs for a look-up.
+
+These programs grow by 1,454 to 2,249 bytes, one with a `WeakRef` or a `FinalizationRegistry`, which use the same storage,
+by 1,180 and 2,392. The 805 programs of `prepared-byte-identity.mts` are identical to main 460f3d642b.
 
 **Tests against the scan.** A counter of key comparisons in the emitted module: 1,000 numbers and 1,000 strings, inserted
 and looked up, take fewer than 2,500; without an index they take 4,000,000. The same counter pins the change to whole
