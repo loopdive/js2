@@ -60,6 +60,7 @@ them; no second predicate for the dispatcher; programs with top-level code keep 
 
 The one that stays refused has an unrelated gap (`class A extends B` in a script without top-level code; beside it, a
 spread in `super(…)`, #8167). The throw was `{toString: String}` converted with `+` beside an `instanceof`.
+That throw had the number #8747 reserved; it is fixed here, so #8747 has no file of its own.
 
 `scripts/prepared-byte-identity.mts`: of 805 programs one differs from that branch, and it is main's own newer output (a
 RegExp literal, #8640), which that branch does not hold yet. 23 programs around `prototype` of a constructor: 6 threw out
