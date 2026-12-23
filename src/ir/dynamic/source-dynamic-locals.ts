@@ -20,7 +20,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
-import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -72,7 +72,7 @@ export function sourceDynamicLocals(
   let solving: Solution | undefined;
   const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
     const stores =
-      ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
+      ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
         ? preparedOtherWrites(checker, declaration.name)
         : [];
     const { initializer } = declaration;

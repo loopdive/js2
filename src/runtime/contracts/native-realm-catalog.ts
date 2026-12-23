@@ -22,6 +22,7 @@ import {
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
+import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
@@ -633,10 +634,10 @@ const MATH: PlainObject = {
 const CONSOLE: PlainObject = {
   name: "console",
   methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-  // A host's console has more members (`table`, `createTask`, …), which the realm does not model: a read of any other
-  // key is the run-time abort, never an `undefined` the host would not answer.
+  // A host's console has more members (`table`, …): a read of one is the run-time abort, never a wrong `undefined`.
   identityOnly: CONSOLE_METHODS,
   enumerable: true,
+  tagged: true,
 };
 /**
  * (#7771) §25.5: the JSON object with every method as a function value. The realm answers `parse`
@@ -1849,6 +1850,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
+    ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
     ...disposableStackRows(),
   ]);
@@ -1951,6 +1953,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
+  ...plainObjectIds(ATOMICS),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
   // (#8154) Appended, so no earlier selector moves.

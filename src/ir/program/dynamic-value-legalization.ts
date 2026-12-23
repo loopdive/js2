@@ -2,6 +2,7 @@
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -94,6 +95,12 @@ import {
   IR_DYN_ITERATOR_VALUE,
   IR_DYN_LENGTH_OF_ARRAY_LIKE,
 } from "../../shared/contracts/dynamic-for-of-helper.js";
+import {
+  IR_DYN_RESOURCES_DISPOSE,
+  IR_DYN_RESOURCES_DISPOSE_THROW,
+  IR_DYN_RESOURCE_ADD,
+} from "../../shared/contracts/dynamic-disposal-helper.js";
+import { dynamicResourceAdd, dynamicResourcesDispose, dynamicResourcesDisposeThrow } from "./dynamic-dispose.js";
 import {
   dynamicIteratorClose,
   dynamicIteratorCloseThrow,
@@ -240,6 +247,9 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [IR_DYN_ITERATOR_CLOSE, dynamicIteratorClose],
   [IR_DYN_ITERATOR_CLOSE_THROW, dynamicIteratorCloseThrow],
   [IR_DYN_ITERATOR_DELEGATE, dynamicIteratorDelegate],
+  [IR_DYN_RESOURCE_ADD, dynamicResourceAdd],
+  [IR_DYN_RESOURCES_DISPOSE, dynamicResourcesDispose],
+  [IR_DYN_RESOURCES_DISPOSE_THROW, dynamicResourcesDisposeThrow],
   [IR_DYN_STRING_CALL, dynamicStringCall],
   [REALM_BUILTIN_CALL_HELPER, dynamicBuiltinCall],
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
@@ -397,7 +407,7 @@ export function legalizeDynamicValues(
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),
     }),
-    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
+    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).

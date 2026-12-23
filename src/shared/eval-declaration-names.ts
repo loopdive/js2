@@ -46,7 +46,7 @@ export function foldedEvalDeclarationNames(sourceFile: ts.SourceFile): FoldedEva
     }
     if (ts.isVariableDeclaration(node)) {
       const list = node.parent;
-      if (ts.isVariableDeclarationList(list) && (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+      if (ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) === 0) {
         addFoldedEvalBindingNames(node.name, varNames);
       }
     }

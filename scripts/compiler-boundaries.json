@@ -2373,6 +2373,14 @@
       "nextBoundary": "Frontend emit helper for the iteration a dynamic for-of and array pattern run (GetIterator, steps, IteratorClose in a try); separate the realm contract binding from the pure IR calls when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/dynamic/dynamic-disposal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8591",
+      "nextBoundary": "Frontend emit helper for the scope of using declarations (resources added, disposed in a try); separate the TypeScript questions about declaration lists from the pure IR calls when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/ir/bindings/destructuring-pattern-shape.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20399,6 +20407,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-disposal-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-species.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20548,6 +20561,11 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy-invocation.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-tag.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20718,6 +20736,16 @@
       "path": "src/wasm/physical/numeric-signatures.ts",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/shared/contracts/atomics-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }

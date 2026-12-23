@@ -30,9 +30,11 @@ async function preparedLines(body: string): Promise<string[]> {
   return lines;
 }
 
-/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
-export async function printsAsNode(body: string): Promise<void> {
-  const expected = await nodeLines(body);
+/** `body` prints `expected` on the Prepared path: node's lines, or (#8605) those of a program node may not parse. */
+export async function prints(body: string, expected: readonly string[]): Promise<void> {
   expect(expected.length).toBeGreaterThan(1);
   expect(await preparedLines(body)).toEqual(expected);
 }
+
+/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
+export const printsAsNode = async (body: string): Promise<void> => prints(body, await nodeLines(body));

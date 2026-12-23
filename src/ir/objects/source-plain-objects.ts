@@ -17,6 +17,7 @@
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
+import { isUsingDeclarationList } from "../../shared/var-declaration-lists.js";
 import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
@@ -352,6 +353,14 @@ const mayReadReflect = (
   reaches: (member: string) => boolean,
 ): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
 
+/** The families whose objects an operation of another family reads or makes; a row may imply a later one. */
+const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: RealmFamily[]])[] = [
+  ["atomics", "typedArray"], // every function validates one
+  ["sharedBuffer", "buffer"],
+  ["typedArray", "buffer", "array"],
+  ["proxy", "array"], // [[Call]] and [[Construct]] trap argument lists
+];
+
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
@@ -366,6 +375,9 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
     copiesDataProperties(node);
   return makesArray ? "array" : undefined;
 }
+
+/** (#8591) Whether `node` declares resources, whose disposal calls the method it reads by `Symbol.dispose`. */
+const disposes = (node: ts.Node): boolean => ts.isVariableDeclarationList(node) && isUsingDeclarationList(node);
 
 /** Whether evaluating `node` makes a function value. */
 const makesFunction = (node: ts.Node): boolean =>
@@ -472,6 +484,7 @@ export function programObjects(
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
+    if (disposes(node)) realmFamilies.add("symbol");
     iteratesString ||= iteratesStringAt(node, stringTyped);
     const presenceKeys = valueOfPresenceTest(node);
     if (presenceKeys !== undefined) {
@@ -530,7 +543,7 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
-    functions ||= makesFunction(node);
+    functions ||= disposes(node) || makesFunction(node);
     iteratorKey ||=
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "iterator" &&
@@ -574,8 +587,10 @@ export function programObjects(
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
-  if (realmFamilies.has("typedArray") || realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
-  if (realmFamilies.has("typedArray") || realmFamilies.has("proxy")) realmFamilies.add("array"); // proxy trap arguments
+  for (const { family, modelled } of realmObjects)
+    if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
+  for (const [family, ...implied] of IMPLIED_FAMILIES)
+    if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -588,8 +603,6 @@ export function programObjects(
     realmFamilies.add("collectionIterator");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
-  for (const { family, modelled } of realmObjects)
-    if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three
   // arguments through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
@@ -643,7 +656,7 @@ export function programObjects(
     ...(builtinHeritages.size > 0 ? { builtinHeritages } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
-    namesSymbol,
+    namesSymbol: namesSymbol || realmFamilies.has("symbol"),
     prototypeMethodNames,
     methodValues,
     globalObject,

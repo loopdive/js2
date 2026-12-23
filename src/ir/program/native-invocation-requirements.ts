@@ -381,6 +381,9 @@ function calculate(
     });
   }
   const builtinCaller = uses.some((use) => use.kind === "install-builtin-caller");
+  // (#8737) A list's loop asks the realm's caller for each element, which only module-init installs.
+  const listUse = builtinCaller ? undefined : uses.find((use) => use.kind === "argument-list");
+  if (listUse) gaps.push({ unitId: listUse.ownerUnitId, detail: "an argument list needs the realm's built-in caller" });
   const dispatch = dispatchPartition(source);
   if (uses.some((use) => use.dynamicCallee)) gaps.push(...dispatch.gaps);
   const getters = objectAccess

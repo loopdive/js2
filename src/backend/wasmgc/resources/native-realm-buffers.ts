@@ -214,19 +214,19 @@ export interface NativeRealmBuffers {
 }
 
 /**
- * `held`: the catalog ids of the rows the realm holds and `features`: the contracts the program calls, which decide
- * what the realm reserves beyond the buffers' base.
+ * `holds`: whether the realm holds one of these catalog ids, and `features`: the contracts the program calls, which
+ * decide what the realm reserves beyond the buffers' base.
  */
 export function reserveNativeRealmBuffers(
   tx: PhysicalModuleReservations,
   key: string,
   object: TypeReservation,
-  held: ReadonlySet<string>,
+  holds: (...ids: readonly string[]) => boolean,
   features: readonly string[],
 ): NativeRealmBuffers {
   const varies = features.includes(RESIZABLE_BUFFER_CONTRACT);
-  const holdsTypedArrays = held.has(TYPED_ARRAY_PROTOTYPE_ID);
-  const uint8ArrayText = UINT8_ARRAY_FUNCTION_IDS.some((id) => held.has(id));
+  const holdsTypedArrays = holds(TYPED_ARRAY_PROTOTYPE_ID);
+  const uint8ArrayText = holds(...UINT8_ARRAY_FUNCTION_IDS);
   const bytes = tx.reserveType(key + ":buffers:bytes", {
     kind: "array",
     name: "$RealmBytes",
@@ -251,8 +251,8 @@ export function reserveNativeRealmBuffers(
   const contracts = [
     ...BUFFER_CONTRACTS,
     ...(holdsTypedArrays ? TYPED_ARRAY_CONTRACTS.filter(reached) : []),
-    ...(held.has(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
-    ...(BUFFER_TRANSFER_IDS.some((id) => held.has(id)) ? BUFFER_TRANSFER_CONTRACTS : []),
+    ...(holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID) ? SHARED_BUFFER_CONTRACTS : []),
+    ...(holds(...BUFFER_TRANSFER_IDS) ? BUFFER_TRANSFER_CONTRACTS : []),
     ...BUFFER_RESIZE_CONTRACTS.filter((name) => features.includes(name)),
   ];
   const abort = (name: string) => reserve(name, [], []);
@@ -270,7 +270,7 @@ export function reserveNativeRealmBuffers(
     ),
     algorithms: Object.freeze(
       Object.fromEntries(
-        GETTERS.filter(({ id }) => held.has(id)).map(({ id, name }) => [id, reserve(name, [EXT], [EXT])]),
+        GETTERS.filter(({ id }) => holds(id)).map(({ id, name }) => [id, reserve(name, [EXT], [EXT])]),
       ),
     ),
     ...(varies && {
