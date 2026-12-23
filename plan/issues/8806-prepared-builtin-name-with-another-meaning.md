@@ -50,30 +50,34 @@ captured `var`, function expression, inner function, inner class, catch variable
 used at top level and in a function. 0 of 198 programs run. Of 10 programs with a shorthand property, 2 run.
 
 1. `bindingFacts` also records `rebound`: the names whose declaration may be the global binding (`mayIntroduceGlobal`,
-   and not in a module, whose top level is its own scope), and the names a write may store into globally: not bound
-   below the script (`resolvesBelowScript`), or a member of a global-object alias. `pristine` and the two other answers
-   that asked "does any source bind the name" (`unchangedGlobalMember`, a key inherited from `Object.prototype`) ask
-   `rebound`.
+   and not in a module, whose top level is its own scope), and the names a write may store into globally
+   (`mayWriteGlobal`): bound neither below the script nor by their module's top level (`resolvesBelowGlobal`), or a
+   member of a global-object alias. `pristine` and the two other answers that asked "does any source bind the name"
+   (`unchangedGlobalMember`, a key inherited from `Object.prototype`) ask `rebound`. `stores`, the writes that may
+   create a global, asks the same rule: it is `rebound` without the writes that need the global to exist.
 2. One thing the checker does not see: a block function in a sloppy function also makes a `var` of that function (Annex
    B.3.2). `pristine` therefore says no where `resolvesToSourceBinding` finds a binding around the identifier.
 3. Direct eval needs no rule: a literal eval's text becomes a source of the program only in global code outside scopes
    with bindings of their own (`runsInGlobalCode`), so it reads no local; any other eval stops the program by name.
 4. `makeIrAmbientBindingPredicate` uses `identifierValueSymbol`.
-5. Refactoring of the touched file, in its own commit: what a declaration binds its name to, and whether that can be a
-   global binding, moves to `src/ir/realm/declared-name-binding.ts`. `builtin-global-binding.ts` gets 82 lines shorter,
-   and `valueless-global-vars.ts` no longer imports from the module of the answers. In `module-bindings.ts` two copies of
-   the loop that skips parentheses and type assertions become `skipOuterExpressions` (16 lines less).
+5. Refactoring of the touched file: what a declaration binds its name to moves to
+   `src/ir/realm/declared-name-binding.ts`, which names a node writes and whether a write reaches the global to
+   `src/ir/realm/name-writes.ts`. `builtin-global-binding.ts` gets 141 lines shorter and its walk (`bindingFacts`) only
+   collects. `valueless-global-vars.ts` and two users of `GLOBAL_ALIASES` no longer import from the module of the
+   answers. In `module-bindings.ts` two copies of the loop that skips parentheses and type assertions become
+   `skipOuterExpressions` (16 lines less).
 
 Not here: storage for a replaced built-in (`Map = 1`), which stays refused; a read of a function's own `let` before its
 declaration (PR 8532).
 
 **Correctness:** the programs above agree with node; a name the program rebinds never reads the built-in; a program
 without a second meaning of a built-in's name and without such a shorthand keeps its bytes.
-**Quality:** one rule for "may replace the global", no new checker query, no new walk of the sources.
+**Quality:** one rule for "may replace the global", no new checker query, no new walk of the sources;
+compile time stays linear in the number of writes.
 
 ## Result
 
-Measured 2026-12-23 against main at the same commit:
+Measured 2026-12-23 against main at the same commit (the first five rows before the review):
 
 - 180 of the 198 programs run and agree with node; the 18 others stop at `typeof` of a named function expression
   inside itself, which is refused for any name. No program that ran before is lost, and none answers wrongly.
@@ -82,6 +86,28 @@ Measured 2026-12-23 against main at the same commit:
   closures, class names): no wrong answer; 10 more run than on main.
 - 35 programs compiled on main and here: the 27 without such a shorthand have identical bytes on the Prepared path, and all
   35 on the ordinary standalone pipeline.
-- `scripts/prepared-byte-identity.mts` on main and here: same output for every row of the byte fixture.
+- `scripts/prepared-byte-identity.mts` on main and here: same output for all 805 rows (repeated after the review, main
+  d2e797edd0).
 - Deno's `00_primordials.js` and Node's `primordials.js`, with the gaps other PRs own cut out, compile whole with the
   cuts' table of built-ins in front, which they did not before.
+
+## Review
+
+An adversarial review, 2026-12-23, found:
+
+- **Three tests asserted the old rule** (`issue-7363-eval-a4`, two rows, and `issue-7354-str2-to-string`): a function's
+  own `eval` or `String` refused the program. They are answering rows now; a write of the global beside another function's
+  own name takes their place as the refusing row.
+- **Compile time grew with writes times names**: `resolvesBelowScript` built one set of all enclosing names per write. It
+  walks the scopes and stops at the first that binds the name. The walk over 3,000 `let`s and 20,000 writes in one
+  function: 251 ms on main, 3,655 ms before, 276 ms now.
+- **A module's own written top-level binding still blocked the built-in elsewhere.** `resolvesBelowGlobal` adds the names
+  a module's top level binds, exactly: neither a `declare` nor a class static block's `var` counts. 15 kinds of such a
+  binding: the 10 that this path lowers agree with node (none ran on main); 13 programs that write the real global are
+  refused.
+- **Two rules decided whether a write reaches the global.** `stores` and `rebound` share `mayWriteGlobal`. So
+  `{ let q = 1; q = 2; } typeof q` reads an absent global instead of stopping.
+- **`bindingFacts` grew**: the writes a node makes are `nameWrites` in a module of their own.
+
+`issue-7363-eval-a4` also had two rows that fail on main: they need a text that refuses the whole program, and
+`new DisposableStack(…)` no longer does. They use a class static block now.

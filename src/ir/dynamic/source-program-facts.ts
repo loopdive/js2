@@ -32,12 +32,8 @@ import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { usesLiteralHome } from "../objects/literal-super.js";
 import { programObjects, type ProgramLane } from "../objects/source-plain-objects.js";
 import { callsBuiltinsThroughValues, type ProgramObjects } from "../program/dynamic-value-kinds.js";
-import {
-  foldsBuiltinMember,
-  GLOBAL_ALIASES,
-  mayWriteGlobalKey,
-  pristineBuiltinGlobal,
-} from "../realm/builtin-global-binding.js";
+import { foldsBuiltinMember, mayWriteGlobalKey, pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import { GLOBAL_ALIASES } from "../realm/name-writes.js";
 import type { RealmGlobals } from "../realm/realm-static-call.js";
 
 interface ProgramFacts {

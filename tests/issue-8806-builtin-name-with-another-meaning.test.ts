@@ -2,6 +2,9 @@
 //
 // #8806 — a built-in stays readable by its name where the program gives that name to a local too, and as `{ Map }`.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolvesBelowGlobal, resolvesBelowScript } from "../src/ir/analysis/ast-scope.js";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
+import { ts } from "../src/ts-api.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import {
   abortsAtRunTime,
@@ -82,12 +85,16 @@ describe("#8806: a shorthand property names the built-in it reads", () => {
 
 describe("#8806: a name the program rebinds is not the built-in", () => {
   row(
-    "a script's own var and let",
+    "a script's own var",
+    `var Map = 1; function local(Map) { return Map; } var out = local(2) + typeof Map + typeof Set;`,
+  );
+
+  row(
+    "a script's own let",
     `
-      var Set = function () { return 5; };
       let WeakMap = function () { return 6; };
-      function read() { return Set() + WeakMap(); }
-      var out = "" + read() + typeof Map + typeof Set;
+      function read() { return WeakMap(); }
+      var out = "" + read() + typeof Map + typeof WeakMap;
     `,
   );
 
@@ -118,3 +125,79 @@ it("#8806: a module's own binding leaves the built-in to its other uses", async 
   const result = await compileAfterRpc(source, preparedOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
 }, 180000);
+
+describe("#8806: a module's top-level binding that is written leaves the built-in to the other files", () => {
+  const entry = `import { x } from "./b.js"; export function run() { return new Map([[1, 2]]).size + x; }`;
+  const compiled = (files: Record<string, string>) =>
+    compileMulti({ "entry.js": entry, ...files }, "entry.js", {
+      ...preparedOptions(),
+      fileName: "entry.js",
+    } as never);
+
+  it.each([
+    ["a let", `let Map = 4; Map = 6; export const x = Map;`, 7],
+    ["an exported let", `export let Map = 4; Map += 2; export const x = Map;`, 7],
+    ["a var of a block", `{ var Map = 1; } Map = 3; export const x = Map;`, 4],
+    [
+      "a pattern, written in a function",
+      `let { Map } = { Map: 2 }; (() => { [Map] = [8]; })(); export const x = Map;`,
+      9,
+    ],
+  ])("%s", async (_how, module, expected) => {
+    const result = await compiled({ "b.js": module });
+    expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(result.binary as BufferSource), {});
+    (exports.__module_init as (() => void) | undefined)?.();
+    expect((exports.run as () => number)()).toBe(expected);
+  });
+
+  it("refuses beside another module's write of the global", async () => {
+    const result = await compiled({
+      "b.js": `import "./c.js"; let Map = 1; Map = 2; export const x = Map;`,
+      "c.js": `Map = function () { this.size = 50; }; export {};`,
+    });
+    expect(result.errors.map((error) => error.message).join()).toContain('undeclared identifier "Map"');
+  });
+});
+
+describe("#8806: which writes reach the global of their name", () => {
+  /** Of the last identifier `X` in `text`: whether a scope below the script, and below the global one, binds it. */
+  const resolves = (text: string) => {
+    const file = ts.createSourceFile("t.ts", text, ts.ScriptTarget.ESNext, true);
+    let last: ts.Identifier | undefined;
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && node.text === "X") last = node;
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    return [resolvesBelowScript(last!), resolvesBelowGlobal(last!)];
+  };
+
+  it.each([
+    ["a module's let", "let X = 1; export {}; X = 2;", [false, true]],
+    ["a module's import", "import { X } from './b'; X = 2;", [false, true]],
+    ["a script's let", "let X = 1; X = 2;", [false, false]],
+    ["a declared name of a module", "declare let X: any; export {}; X = 2;", [false, false]],
+    ["a var of a module class's static block", "class C { static { var X = 1; } } export {}; X = 2;", [false, false]],
+    ["a block function of a module", "{ function X() {} } export {}; X = 2;", [false, false]],
+    ["a function's let", "function f() { let X; X = 2; }", [true, true]],
+    ["a block that ended", "function f() { { let X; } X = 2; }", [false, false]],
+    ["a block function of a sloppy function", "function f() { { function X() {} } X = 2; }", [true, true]],
+    ["the function of an if clause, inside it", "if (1) function X() { X = 2; }", [true, true]],
+    ["a class's static block's var, inside it", "class C { static { var X; X = 2; } }", [true, true]],
+    ["a function expression's own name", "(function X() { X = 2; });", [false, false]],
+  ])("%s", (_how, text, expected) => {
+    expect(resolves(text)).toEqual(expected);
+  });
+});
+
+it(
+  "#8806: a write of a function's own variable does not make a global of its name",
+  () =>
+    agrees(`
+    { let q = 1; q = 2; }
+    (function () { let q; [q] = [1]; for (q of [1]); })();
+    var out = typeof q;
+    try { q; } catch (e) { out += e instanceof ReferenceError; }`),
+  180000,
+);

@@ -45,7 +45,8 @@ import {
   outermostParenthesized,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { isSimpleParameterList } from "../../shared/is-strict-function.js";
+import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
+import { isModuleSourceFile, isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
@@ -454,21 +455,18 @@ export function bindsBelow(identifier: ts.Identifier, boundary: ts.Node): boolea
 
 /** Names that could bind a reference between this call site and the shared script environment. */
 export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
-  return namesBelowScript(site, true);
-}
-
-/**
- * The names the scopes between `node` and its script bind, the implicit block of an `if` clause's function (B.3.4)
- * included. Without `functionScopes` a function's own scope is left out: {@link scopeNames} over-approximates it.
- */
-function namesBelowScript(node: ts.Node, functionScopes: boolean): ReadonlySet<string> {
   const names = new Set<string>();
-  for (let scope = node.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
-    if (ts.isFunctionDeclaration(scope) && scope.name && annexBDeclaringRange(scope) === scope)
-      names.add(scope.name.text);
-    if (functionScopes || !isFunctionScopeBoundary(scope)) for (const name of scopeNames(scope, false)) names.add(name);
+  for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent) {
+    const clauseFunction = ifClauseFunctionName(scope);
+    if (clauseFunction !== undefined) names.add(clauseFunction);
+    for (const name of scopeNames(scope, false)) names.add(name);
   }
   return names;
+}
+
+/** The name the implicit block of an `if` clause's function binds (B.3.4). */
+function ifClauseFunctionName(scope: ts.Node): string | undefined {
+  return ts.isFunctionDeclaration(scope) && annexBDeclaringRange(scope) === scope ? scope.name?.text : undefined;
 }
 
 /**
@@ -499,7 +497,41 @@ export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string):
  * rejects may reach the script's binding or the global object.
  */
 export function resolvesBelowScript(identifier: ts.Identifier): boolean {
-  return namesBelowScript(identifier, false).has(identifier.text) || resolvesInFunctionVarEnvironment(identifier);
+  const { text } = identifier;
+  for (let child: ts.Node = identifier, scope = child.parent; scope; child = scope, scope = child.parent) {
+    if (ts.isSourceFile(scope)) return false;
+    if (functionBodyBinds(scope, child, text) || ifClauseFunctionName(scope) === text) return true;
+    // A function's own `scopeNames` over-approximate it.
+    if (!isFunctionScopeBoundary(scope) && scopeNames(scope, false).has(text)) return true;
+  }
+  return false;
+}
+
+/**
+ * (#8806) Whether `identifier` names a binding below the global environment: {@link resolvesBelowScript}, or a binding
+ * of its module's top level. Never over-approximates either.
+ */
+export function resolvesBelowGlobal(identifier: ts.Identifier): boolean {
+  if (resolvesBelowScript(identifier)) return true;
+  const file = identifier.getSourceFile();
+  return isModuleSourceFile(file) && moduleEnvironment(file).has(identifier.text);
+}
+
+const moduleEnvironments = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
+
+/** The names a module's top level binds. A `declare` binds none: the name it types is the global's. */
+function moduleEnvironment(module: ts.SourceFile): ReadonlySet<string> {
+  let names = moduleEnvironments.get(module);
+  if (!names) {
+    const own = new Set<string>();
+    for (const statement of module.statements) {
+      if (isAmbientDeclaration(statement)) continue;
+      collectVarAndTopLevelDecls(statement, own, true, opensVarScope);
+      addLexicalNames(statement, own);
+    }
+    moduleEnvironments.set(module, (names = own));
+  }
+  return names;
 }
 
 const functionVarEnvironments = new WeakMap<ts.FunctionLikeDeclaration, ReadonlySet<string>>();
