@@ -145,11 +145,13 @@ export class ObjectLowering {
         this.#fixedSequence(instr.type, instr.length, stack);
         break;
       case "sequence.get":
+        this.#readElement(instr.type, stack, instr.inBounds);
+        break;
       case "sequence.get_unsigned":
         this.#readElement(instr.type, stack);
         break;
       case "sequence.set":
-        this.#writeElement(instr.type, stack);
+        this.#writeElement(instr.type, stack, instr.inBounds);
         break;
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
@@ -364,20 +366,17 @@ export class ObjectLowering {
   }
 
   /**
-   * `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence. Null needs no test:
-   * its length is zero or lies outside of memory. The address of the sequence stays in the local `sequence`.
+   * `[address, index] -> [address the element's offset counts from]`, trapping outside the sequence unless the index is
+   * known to be `inBounds`. Null needs no test: its length is zero or lies outside of memory. The address of the sequence
+   * stays in the local `sequence`.
    */
-  #elementBase(type: number, sequence = this.#locals.scratch("i32")): Instr[] {
+  #elementBase(type: number, inBounds: boolean, sequence = this.#locals.scratch("i32")): Instr[] {
     const { length, elementSize } = this.#module.layouts.sequence(type);
     const index = this.#locals.scratch("i32", 1);
+    const test = [tee(sequence), ...load(length), get(index), op("i32.le_u"), trapIf(), get(sequence)];
     return [
       set(index),
-      tee(sequence),
-      ...load(length),
-      get(index),
-      op("i32.le_u"),
-      trapIf(),
-      get(sequence),
+      ...(inBounds ? [tee(sequence)] : test),
       get(index),
       i32(elementSize),
       op("i32.mul"),
@@ -385,14 +384,14 @@ export class ObjectLowering {
     ];
   }
 
-  #readElement(type: number, stack: OperandStack): void {
+  #readElement(type: number, stack: OperandStack, inBounds = false): void {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
-    const read = [...this.#elementBase(type), ...load(this.#module.layouts.sequence(type).elements)];
+    const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
   }
 
-  #writeElement(type: number, stack: OperandStack): void {
+  #writeElement(type: number, stack: OperandStack, inBounds = false): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);
@@ -400,6 +399,12 @@ export class ObjectLowering {
     const value = this.#locals.scratch(this.#kind(element), 2);
     const { elements } = this.#module.layouts.sequence(type);
     const written = this.#module.calls.written(sequence, value, element);
-    stack.emit([set(value), ...this.#elementBase(type, sequence), ...written, get(value), ...store(elements)]);
+    stack.emit([
+      set(value),
+      ...this.#elementBase(type, inBounds, sequence),
+      ...written,
+      get(value),
+      ...store(elements),
+    ]);
   }
 }

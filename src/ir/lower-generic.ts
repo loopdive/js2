@@ -2506,7 +2506,7 @@ export function lowerIrFunctionBody<S, Slot>(
         emitValue(instr.vec, out);
         emitter.emitVecDataPtr(vec, out);
         emitValue(instr.index, out);
-        emitter.emitElemGet(vec, out);
+        emitter.emitElemGet(vec, out, instr.inBounds);
         return;
       }
       case "vec.set": {
@@ -2516,7 +2516,7 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.emitVecDataPtr(vec, out);
         emitValue(instr.index, out);
         emitValue(instr.newValue, out);
-        emitter.emitElemSet(vec, ensureVecElementScratch(vec.elementValType), out);
+        emitter.emitElemSet(vec, ensureVecElementScratch(vec.elementValType), out, instr.inBounds);
         return;
       }
       case "vec.set_length": {
@@ -2755,7 +2755,7 @@ export function lowerIrFunctionBody<S, Slot>(
         });
         // `loopBody` is an Instr[] sub-buffer; the arm has asserted S = Instr[]
         // (via requireInstrSink) so the cast to S is sound (#1584 §2a).
-        emitter.emitElemGet(vec, loopBody as unknown as S);
+        emitter.emitElemGet(vec, loopBody as unknown as S, true); // The counter is below the length read with `data`.
         loopBody.push({
           op: "local.set",
           index: slotWasmIdx(instr.elementSlot),

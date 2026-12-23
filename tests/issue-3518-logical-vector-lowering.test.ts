@@ -254,7 +254,7 @@ describe("source-bound logical vectors without physical resolution", () => {
     );
     f.bind("values");
     const rows = instructions(f.lower());
-    expect(rows.filter((row) => row.kind === "vec.get")).toHaveLength(1);
+    expect(rows.filter((row) => row.kind === "vec.get")).toMatchObject([{ inBounds: true }]);
     expect(rows.filter((row) => row.kind === "binary" && row.op === "i32.lt_u")).toHaveLength(0);
     expect(f.physical).not.toHaveBeenCalled();
   });

@@ -37,7 +37,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { emitF64IsUndefined } from "../numeric/f64-undefined-marker.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
-import { asVal, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { asVal, IN_BOUNDS, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { emitRelativeIndex } from "./relative-index.js";
 import { IR_NUMBER_TO_STRING_FN } from "../string-runtime.js";
@@ -127,7 +127,7 @@ function stringElementNullable(receiver: IrVecSearchJoinReceiver): boolean {
 
 /** Read element `index` (in `[0, length)` by construction) as its logical type. */
 function readElement(receiver: IrVecSearchJoinReceiver, kind: ElementKind, index: IrValueId, b: IrFunctionBuilder) {
-  return b.emitVecGet(receiver.recv, index, kind === "string" ? STRING : irVal(receiver.elementValType));
+  return b.emitVecGet(receiver.recv, index, kind === "string" ? STRING : irVal(receiver.elementValType), IN_BOUNDS);
 }
 
 /** Lower the search value to the element family's carrier (f64 or string). */

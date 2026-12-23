@@ -99,6 +99,7 @@ export type {
   IrInstrVecSet,
   IrInstrVecSetLength,
   IrInstrVecNewFixed,
+  IrVecAccess,
   IrInstrForOfVec,
   IrInstrCoerceToExternref,
   IrInstrThrow,
@@ -167,6 +168,7 @@ export type {
   IrInstrForOfString,
 } from "./core/nodes.js";
 export {
+  IN_BOUNDS,
   asValueId,
   asLabelId,
   asAllocSiteId,

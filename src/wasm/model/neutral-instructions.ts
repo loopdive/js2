@@ -79,13 +79,14 @@ export type ObjectOperation =
   | { op: "record.new"; type: TypeHandle; sourceClosure?: { target: FuncHandle; method?: string } }
   | { op: "record.get"; type: TypeHandle; field: number }
   | { op: "record.set"; type: TypeHandle; field: number }
-  // A sequence has a fixed length and elements of one type. Every access outside it traps.
+  // A sequence has a fixed length and elements of one type. Every access outside it traps. `inBounds`: the program has
+  // made sure that the index names an element, so a backend that would have to test it does not.
   | { op: "sequence.new"; type: TypeHandle }
   | { op: "sequence.new_default"; type: TypeHandle }
   | { op: "sequence.new_fixed"; type: TypeHandle; length: number }
-  | { op: "sequence.get"; type: TypeHandle }
+  | { op: "sequence.get"; type: TypeHandle; inBounds?: true }
   | { op: "sequence.get_unsigned"; type: TypeHandle }
-  | { op: "sequence.set"; type: TypeHandle }
+  | { op: "sequence.set"; type: TypeHandle; inBounds?: true }
   | { op: "sequence.length" }
   | { op: "sequence.copy"; to: TypeHandle; from: TypeHandle }
   | { op: "sequence.fill"; type: TypeHandle }

@@ -4,7 +4,7 @@
  * with the same comparisons in the same order, on two f64 vectors.
  */
 import type { IrFunctionBuilder } from "../builder.js";
-import { irVal, irVec, type IrType, type IrValueId } from "../nodes.js";
+import { IN_BOUNDS, irVal, irVec, type IrType, type IrValueId } from "../nodes.js";
 import { declarePlace, I32, i32, placeLoop, whileLoop } from "./place-loops.js";
 
 const F64: IrType = irVal({ kind: "f64" });
@@ -90,10 +90,10 @@ function merge(
       ),
     () => {
       const [i, j] = [b.emitSlotRead(left), b.emitSlotRead(right)];
-      const [x, y] = [b.emitVecGet(from, i, F64), b.emitVecGet(from, j, F64)];
+      const [x, y] = [b.emitVecGet(from, i, F64, IN_BOUNDS), b.emitVecGet(from, j, F64, IN_BOUNDS)];
       const place = b.emitBinary("i32.add", i, taken(j, middle), I32);
       const rightFirst = after(x, y);
-      b.emitVecSet(into, place, b.emitSelect(rightFirst, y, x, F64));
+      b.emitVecSet(into, place, b.emitSelect(rightFirst, y, x, F64), IN_BOUNDS);
       b.emitSlotWrite(right, b.emitBinary("i32.add", j, rightFirst, I32));
       b.emitSlotWrite(left, b.emitBinary("i32.add", i, b.emitUnary("i32.eqz", rightFirst, I32), I32));
     },
@@ -111,5 +111,7 @@ function move(
   [start, end]: Pair,
   target: (place: IrValueId) => IrValueId,
 ): void {
-  placeLoop(b, start, end, (place) => b.emitVecSet(into, target(place), b.emitVecGet(from, place, F64)));
+  placeLoop(b, start, end, (place) =>
+    b.emitVecSet(into, target(place), b.emitVecGet(from, place, F64, IN_BOUNDS), IN_BOUNDS),
+  );
 }
