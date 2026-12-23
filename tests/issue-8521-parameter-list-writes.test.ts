@@ -24,6 +24,14 @@ print((function (p, a = ({ x: p } = { x: 9 })) { return p + ":" + a.x; })(1));`,
 );
 
 agrees(
+  "the operators that main has added since, and a rest parameter",
+  `print((function (p, a = (p **= 2)) { return p + a; })(3));
+print((function (p, a = (p ??= 5)) { return p + a; })(undefined));
+print((function (p, a = (p &&= 5), b = (p ||= 7)) { return p + ":" + a + ":" + b; })(0));
+print((function (p, a = (p = 5), ...r) { return p + a + r.length; })(1, undefined, 3));`,
+);
+
+agrees(
   "a supplied argument skips the write, and a later parameter reads it",
   `function f(a = 1, b = (a = 2), c = (b = a + 1)) { return a + ":" + b + ":" + c; }
 print(f() + "|" + f(9) + "|" + f(9, 9) + "|" + f(9, 9, 9));
