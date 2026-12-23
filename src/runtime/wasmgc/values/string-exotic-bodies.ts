@@ -2,7 +2,6 @@
 
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 
 /** Coordinates only; a backend owner must authenticate their actual providers. */
@@ -18,6 +17,8 @@ interface StringIndexValueBindings extends StringExoticIndexBindings {
 export interface StringVirtualDescriptorBindings extends StringIndexValueBindings {
   readonly objectTypeIdx: number;
   readonly stringObjectTypeIdx: number;
+  /** (#8480) The index of the String carrier's first private slot, [[StringData]]. */
+  readonly firstSlot: number;
   readonly propEntryTypeIdx: number;
 }
 export interface StringOwnDescriptorBindings {
@@ -205,7 +206,14 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
   locals: LocalDef[];
   body: NeutralInstr[];
 } {
-  const d = capture(input, [...stringKeys, "objectTypeIdx", "stringObjectTypeIdx", "propEntryTypeIdx", "indexIdx"]);
+  const d = capture(input, [
+    ...stringKeys,
+    "objectTypeIdx",
+    "stringObjectTypeIdx",
+    "firstSlot",
+    "propEntryTypeIdx",
+    "indexIdx",
+  ]);
   const absent = (): NeutralInstr[] => [{ op: "object.null", type: d.propEntryTypeIdx }, { op: "return" }];
   return {
     locals: stringIndexLocals(d),
@@ -216,7 +224,7 @@ export function buildStringVirtualOwnDescriptorDefinition(input: StringVirtualDe
       { op: "if", blockType: { kind: "empty" }, then: absent() },
       get(0),
       { op: "object.as", type: d.stringObjectTypeIdx },
-      { op: "record.get", type: d.stringObjectTypeIdx, field: PRIMITIVE_WRAPPER_DATA_FIELD },
+      { op: "record.get", type: d.stringObjectTypeIdx, field: d.firstSlot },
       set(2),
       ...prepareIndexView(d, absent),
       get(1),

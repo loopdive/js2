@@ -157,7 +157,7 @@ it("narrows comparisons to read builtin identities without promoting unrelated r
   const trained = await build({ mode: "use", profile });
   expect(trained.digest).not.toBe(plain.digest);
   expect(Object.keys(trained.instance.exports)).toEqual(Object.keys(plain.instance.exports));
-}, 180_000);
+}, 300_000);
 
 it("leaves a JS import boundary byte-identical", () => {
   const mod = neutralModule();

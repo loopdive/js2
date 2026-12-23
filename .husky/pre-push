@@ -10,8 +10,8 @@
 #      lane would otherwise reject a full cycle later.
 #
 #   3. (#7558) what the pull request no longer runs: the size budgets, the
-#      issue-id gates against main and open PRs, and the root test files the
-#      push adds or modifies, each alone. The merge queue is the only CI gate.
+#      issue-id gates against main and open PRs, the compiler boundary
+#      inventory, and the root test files the push adds or modifies, each alone. The merge queue is the only CI gate.
 #
 #   4. (#7559, advisory, never blocks) the open PRs that change the same files.
 #
@@ -385,23 +385,25 @@ if ! pnpm run -s check:loc-budget || ! pnpm run -s check:func-budget; then
   exit 1
 fi
 
+# The gates below compare with main. No main ref fails closed: without it
+# nothing here can be judged.
+main_ref=""
+for ref in upstream/main origin/main; do
+  if git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
+    main_ref="$ref"
+    break
+  fi
+done
+if [ -z "$main_ref" ]; then
+  echo "PRE-PUSH BLOCKED: neither upstream/main nor origin/main resolves, so the"
+  echo "issue-id gates cannot run. Fetch main (git fetch origin main) and push again."
+  exit 1
+fi
+
 # (6b) issue ids against main and against other open PRs. These were
 # PR-only steps of `quality` (#2531, #2530, #3598). The open-PR scan needs the
 # network and fails open; the queue's duplicate-id gate stays the backstop.
-# No main ref fails closed: without it nothing here can be judged.
 if [ -d plan/issues ]; then
-  main_ref=""
-  for ref in upstream/main origin/main; do
-    if git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
-      main_ref="$ref"
-      break
-    fi
-  done
-  if [ -z "$main_ref" ]; then
-    echo "PRE-PUSH BLOCKED: neither upstream/main nor origin/main resolves, so the"
-    echo "issue-id gates cannot run. Fetch main (git fetch origin main) and push again."
-    exit 1
-  fi
   echo "Pre-push: issue ids vs $main_ref and open PRs ..."
   if ! GATE_BASE="$main_ref" pnpm run -s check:issue-ids:against-main ||
     ! node scripts/check-merged-issue-integrity.mjs "$main_ref" HEAD ||
@@ -413,7 +415,20 @@ if [ -d plan/issues ]; then
   fi
 fi
 
-# (6c) the root test files this branch adds or modifies, each alone, via the
+# (6c) every module has its row in scripts/compiler-boundaries.json (#8675). In
+# the queue a missing row costs the group its run and parks the PR. stdout is
+# the full JSON report; the reason is on stderr, one line per finding.
+echo "Pre-push: compiler boundary inventory ..."
+if ! boundary_out=$(pnpm run -s check:compiler-boundaries:inventory \
+  --base "$(git merge-base "$main_ref" HEAD)" 2>&1 >/dev/null); then
+  printf '%s\n' "$boundary_out" | head -12
+  echo ""
+  echo "PRE-PUSH BLOCKED: scripts/compiler-boundaries.json does not match src/. For an"
+  echo "unclassified-module, give the new file a row like the ones of its siblings."
+  exit 1
+fi
+
+# (6d) the root test files this branch adds or modifies, each alone, via the
 # same selector the merge queue's `quality` job uses. The selector owns the
 # time bound (it knows how many files run) and refuses to run unbounded;
 # running out of time FAILS the push, it is never a skip.
@@ -425,7 +440,7 @@ if ! pnpm run -s test:changed-root; then
 fi
 echo "Pre-push: changed root test files OK."
 
-# (6d) ADVISORY (#7559): the open PRs that change the same files as this
+# (6e) ADVISORY (#7559): the open PRs that change the same files as this
 # branch — whichever lands second gets the conflict. Settle it with that lane on
 # the coordination PR #7526. Never fails the push: the file lists are cached by
 # PR head, so a warm run fetches only the PR list and the PRs whose head moved,

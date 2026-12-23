@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import type { IrFunction, IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrInstrCall, IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../core/string-callables.js";
@@ -10,9 +10,9 @@ import {
   NATIVE_ASYNC_CALLABLE_DECLARATIONS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
   nativeAsyncCallMismatch,
-  nativeAsyncCallableValueTypes,
   nativeAsyncCallablePolicyMismatch,
 } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import {
   NATIVE_STDOUT_APPEND_FEATURE,
@@ -356,20 +356,12 @@ function calculate(
     fail("emptyIdentity must be explicitly resolved");
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
-  const types = new Map<IrFunction, ReadonlyMap<IrValueId, IrType>>();
   const index = indexNativeStringValueOwners(demands);
   for (const [position, occurrence] of demands.occurrences.entries()) {
     const buffer = demands.buffers[occurrence.bufferIndex]!;
     const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
-    const selected = selectUse(demands, position, () => {
-      let found = types.get(fn);
-      if (!found) {
-        found = nativeAsyncCallableValueTypes(fn);
-        types.set(fn, found);
-      }
-      return found;
-    });
+    const selected = selectUse(demands, position, () => preparedValueTypes(fn));
     if (selected?.kind === "unsupported" || selected?.kind === "invariant") return selected;
     if (selected) selections.set(position, selected);
   }

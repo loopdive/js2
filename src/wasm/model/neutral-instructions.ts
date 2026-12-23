@@ -112,7 +112,9 @@ export type ObjectOperation =
   /** A function as a value. `type` is its declared signature. */
   | { op: "function.null" }
   | { op: "function.value"; function: FuncHandle }
-  | { op: "function.call"; type: TypeHandle };
+  | { op: "function.call"; type: TypeHandle }
+  /** (#8731) `function.call` that gives up its caller's frame, as `return_call` does. */
+  | { op: "function.tail_call"; type: TypeHandle };
 
 export type NeutralInstr = PlainInstr | NestedInstr | ObjectOperation;
 /** What the IR lowering writes: neutral operations, and backend instructions where no neutral operation exists yet. */

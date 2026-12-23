@@ -37,13 +37,7 @@ import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
-import {
-  irStringConcatDemand,
-  irStringConstDemand,
-  irStringEqDemand,
-  irStringLenDemand,
-  irStdoutAppendDemand,
-} from "../ir/program/runtime-demands.js";
+import { irNativeStringDemands } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
@@ -295,29 +289,23 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
- * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
- * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; these rows copy its string rows, written with the family constants.)
+ * The string and (#7709) stdout features the executable projection demands, by the manifest's own demand readers. (The
+ * scan-to-feature table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518
+ * validator relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
-  const constant = irStringConstDemand(functions);
-  const concat = irStringConcatDemand(functions);
+  const { constant, eq, len, concat, stdoutAppend } = irNativeStringDemands(functions);
   const demanded: [boolean, RuntimeFeature][] = [
     [constant.literal, STRING_CONST_RUNTIME_FEATURES[0]],
     [constant.utf16, STRING_CONST_RUNTIME_FEATURES[1]],
-    [irStringEqDemand(functions), STRING_EQ_RUNTIME_FEATURES[0]],
-    [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
+    [eq, STRING_EQ_RUNTIME_FEATURES[0]],
+    [len, STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [stdoutAppend, NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
-/**
- * (#7709) The output the executable projection demands: the stdout sink, which the manifest selects by the callable
- * declaration of a call of it, the call `irStdoutAppendDemand` scans for.
- */
-const demandedOutputFeatures = (functions: readonly IrFunction[]): RuntimeFeature[] =>
-  irStdoutAppendDemand(functions) ? [NATIVE_STDOUT_APPEND_FEATURE] : [];
 /** The setup function that implements a string provider the IR reaches through its own instruction, by role. */
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
@@ -423,10 +411,7 @@ function stringProvidersJoin(
   providers: readonly RuntimeProviderDefinition[],
   utf8Storage: boolean,
 ): boolean {
-  const demanded = [
-    ...demandedStringFeatures(projection.prepared.functions),
-    ...demandedOutputFeatures(projection.prepared.functions),
-  ];
+  const demanded = demandedStringFeatures(projection.prepared.functions);
   if (
     !samePopulation(
       providers.map((row) => row.feature),

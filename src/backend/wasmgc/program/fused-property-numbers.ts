@@ -106,9 +106,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage<NeutralIns
   const projected = {
     ...mod,
     functions: mod.functions.map((fn) => {
-      const paths = receiverPaths(fn.body, (op) => getters.includes(index(op)));
-      if (!paths) return fn;
-      const { fromProperty, exposedReads } = paths;
+      const { fromProperty, exposedReads } = receiverPaths(fn.body, (op) => getters.includes(index(op)));
       const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
       const rewrite = (ops: NeutralInstr[]): NeutralInstr[] => {
         const hit = cache.get(ops);
@@ -122,7 +120,7 @@ export function fusePropertyConsumers<M extends PhysicalModuleStorage<NeutralIns
           const right = ops[i - 1];
           if (identity && op.op === "call" && index(op) === identity.strictEq) {
             const type = mod.functions[identity.strictEq]!.typeIdx;
-            if (right?.op === "call" && identity.getters.has(index(right)) && fromProperty(ops, i - 2)) {
+            if (right?.op === "call" && identity.getters.has(index(right))) {
               builtin ??= append(readIdentityComparison(type, { kind: "proven" }));
               out.push({ ...op, funcIdx: builtin });
               continue;

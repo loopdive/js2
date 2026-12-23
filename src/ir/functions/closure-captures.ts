@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { LITERAL_HOME, usesLiteralHome } from "../objects/literal-super.js";
 import { isBindingObjectName, pastBinding, type ObjectEnvironment } from "../lowering/object-environment.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import {
-  identifierValueSymbol,
-  isLexicalBindingWrite,
-  isNonReferenceName,
-  varDeclaratorWrittenNames,
-} from "../../shared/binding-writes.js";
+import { identifierValueSymbol, isNonReferenceName, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
 import { collectPatternBindingNames } from "../analysis/ast-scope.js";
+import { storesBinding } from "../bindings/const-binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { onPreparedDynamicLane } from "./function-object-lowering.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
@@ -105,7 +102,8 @@ type CapturingFunction =
   | ts.FunctionExpression
   | ts.MethodDeclaration
   | ts.GetAccessorDeclaration
-  | ts.SetAccessorDeclaration;
+  | ts.SetAccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 /** Conservatively collect writes in the function-like enclosing a lifted closure. */
 function collectOuterWrites(fn: CapturingFunction): Set<string> {
@@ -135,7 +133,7 @@ function collectOuterWrites(fn: CapturingFunction): Set<string> {
   }
   const visit = (node: ts.Node): void => {
     if (node === fn) return;
-    if (ts.isIdentifier(node) && isLexicalBindingWrite(node)) writes.add(node.text);
+    if (ts.isIdentifier(node) && storesBinding(node)) writes.add(node.text);
     for (const id of varDeclaratorWrittenNames(node)) if (declared.has(id.text)) writes.add(id.text);
     if (ts.isVariableDeclaration(node)) for (const n of collectPatternBindingNames(node.name)) declared.add(n);
     forEachChild(node, visit);
@@ -200,7 +198,7 @@ export function collectFreeBindings(
       if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
       if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
       referenced.add(node.text);
-      if (isLexicalBindingWrite(node)) written.add(node.text);
+      if (storesBinding(node)) written.add(node.text);
     }
     const descendant =
       nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
@@ -280,6 +278,10 @@ export function analyseClosureCaptures(
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
   if (ts.isArrowFunction(fn)) for (const name of arrowInheritedBindings(fn)) referenced.add(name);
+  if (host.scope.has(LITERAL_HOME) && usesLiteralHome(fn)) {
+    referenced.add(LITERAL_HOME);
+    if (ts.isArrowFunction(fn)) referenced.add("this");
+  }
   // (#8135) A closure in a `with` body carries the records' binding objects, and reads a name they answer past them.
   for (const name of host.scope.keys()) if (isBindingObjectName(name)) referenced.add(name);
 

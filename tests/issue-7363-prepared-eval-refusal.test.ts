@@ -36,6 +36,7 @@ const ordinaryCall = (owner: string) => `ir/from-ast: direct call to "eval" has 
 // (#7354 F2) A call through the catch binding: no function value in the program, so always the TypeError.
 const DYNAMIC_CALL =
   "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic";
+const EARLY_READ = "script var 'eval' binds the global's existing eval, which this path does not read through it";
 /** The call lowers as a call of the binding: the program compiles with no literal eval source. */
 const COMPILES = Symbol("compiles");
 
@@ -85,10 +86,13 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
   // Each `eval` here resolves to a source binding, so it is an ordinary callee and the compile stops at its own first
   // gap. Where that gap is the declaration itself, the call is never lowered: the walk test below pins those forms.
   it.each([
-    ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', COMPILES],
-    ["a top-level var without a value", 'var eval;\neval("1");', DYNAMIC_CALL],
+    ["a top-level var", 'var eval = function (v) { return v; };\neval("1");', COMPILES],
+    // (#8718) The call finds the built-in there: a `var` leaves it in place until a value is stored.
+    ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', EARLY_READ],
+    // (#7672) Such a `var` binds nothing, but the call is still taken for one of it.
+    ["a top-level var without a value", 'var eval;\neval("1");', ordinaryCall("<module-init>")],
     ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', ordinaryCall("<module-init>")],
-    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', DYNAMIC_CALL],
+    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
     ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', ordinaryCall("<module-init>")],
     ["an array pattern var", 'eval("1");\nvar [eval] = [1];', ordinaryCall("<module-init>")],
     ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],
@@ -106,10 +110,14 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a default-valued parameter", 'function f(eval = 1) { eval("1"); }\nf();', COMPILES],
     ["a catch binding", 'try { throw 1; } catch (eval) { eval("1"); }', DYNAMIC_CALL],
     ["a destructured catch binding", 'try { throw 1; } catch ({ eval }) { eval("1"); }', DYNAMIC_CALL],
-    ["a block let", '{ let eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
-    ["a block const", '{ const eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
-    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', ordinaryCall("f")],
-    ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', ordinaryCall("f")],
+    ["a block let", '{ let eval = 1; eval("1"); }', DYNAMIC_CALL],
+    ["a block const", '{ const eval = 1; eval("1"); }', DYNAMIC_CALL],
+    ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', DYNAMIC_CALL],
+    [
+      "a switch let",
+      'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',
+      `ir/from-ast: a switch clause reads "eval", an earlier clause's lexical binding, in f`,
+    ],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
     const result = await compile(source, options, undefined, "refuse");

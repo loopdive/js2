@@ -64,7 +64,7 @@ function derivedFormatterSetup(
   if (typeof numberFormat?.integerBeforeScratch !== "boolean" || !stringKey) return undefined;
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory).id;
   const declared = numberFormatRadixSupportDeclarations(anchor);
-  const input = nativeNumberFormatResourceInput(anchor, stringKey, numberFormat.integerBeforeScratch);
+  const input = nativeNumberFormatResourceInput(stringKey, numberFormat.integerBeforeScratch);
   const recipe = declareNativeNumberFormatResources(input);
   const planOf = (id: string) => program.abi.entries.find((row) => row.plan.id === id)?.plan;
   const keyOf = (role: readonly string[]) => recipe.declarations.find((row) => same(row.role, role))?.key;

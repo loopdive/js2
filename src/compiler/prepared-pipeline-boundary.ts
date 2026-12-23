@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isLibrarySource } from "../ir/realm-library/program-parts.js";
 import { ts } from "../ts-api.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import type { PipelineInput } from "../compiler.js";
@@ -25,6 +26,8 @@ export interface PreparedFrontendRejectionObservation {
  * comment in index.ts for why the negation is unsafe. (#6988) `false` also marks a synthetic-`export` Script.
  */
 export function sourceEarlyErrors(sf: ts.SourceFile, options: CompileOptions): CompileError[] {
+  // (#8373) A realm library is a Module, whatever the program's goal.
+  if (isLibrarySource(sf)) return detectEarlyErrors(sf, { moduleGoal: true });
   return detectEarlyErrors(sf, {
     moduleGoal: options.inferModuleStrictArguments === true,
     scriptGoal: options.scriptGoal === true,

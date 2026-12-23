@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { orderedOwnKeys } from "./ordered-own-keys.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
@@ -18,10 +19,12 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { orProxyTest } from "./proxy-realm-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import type { DenseArrayTypes } from "./dense-array-bodies.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
@@ -34,12 +37,12 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   /**
    * The prototype and initial string shape of these ordinary, partially materialized realm objects are known; (#8138)
    * `whole`: a row that lists every own key (`NativeRealmIntrinsic.listsEveryOwnKey`) with none hidden, whose stored
-   * keys are its own keys.
+   * keys are its own keys. (#8718) The global object's keys are its table's and its `keyState`'s, not `hiddenKeys`.
    */
   readonly partialObjectShapes: readonly {
     readonly singleton: number;
-    /** A well-known key proven absent initially. Live descriptors take precedence. */
-    readonly absentSymbolId?: number;
+    /** The well-known keys proven absent initially. Live descriptors take precedence. */
+    readonly absentSymbolIds: readonly number[];
     readonly hiddenKeys: readonly NeutralInstr[][];
     readonly whole?: true;
   }[];
@@ -159,14 +162,18 @@ export function abortIfUnmodelled(
     known.length ? [{ op: "block", blockType: empty, body: [...known, ...abort] }] : abort,
   );
 }
-/** (#8138) The branch out of the block around it where the object in `local` is a partial shape seeded whole. */
-const branchIfWholeShape = (
-  d: Pick<BuiltinFunctionPropertyOperands, "partialObjectShapes" | "sameValue">,
+/** The branch out of the block around it where the object in `local` is one of `shapes`. */
+export const branchIfShape = (
+  { sameValue }: Pick<BuiltinFunctionPropertyOperands, "sameValue">,
   local: number,
+  shapes: BuiltinFunctionPropertyOperands["partialObjectShapes"],
 ): NeutralInstr[] =>
-  d.partialObjectShapes.flatMap(({ singleton, whole }): NeutralInstr[] =>
-    whole ? [get(local), { op: "global.get", index: singleton }, call(d.sameValue), { op: "br_if", depth: 0 }] : [],
-  );
+  shapes.flatMap(({ singleton }): NeutralInstr[] => [
+    get(local),
+    { op: "global.get", index: singleton },
+    call(sameValue),
+    { op: "br_if", depth: 0 },
+  ]);
 export type StorageLookupOperands = Pick<
   BuiltinFunctionPropertyOperands,
   "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
@@ -174,10 +181,11 @@ export type StorageLookupOperands = Pick<
 
 /**
  * The caller already resolved this bag. Only a marked bag or an actual String wrapper
- * needs the kernel to authenticate missing keys or provide virtual index descriptors.
+ * needs the kernel to authenticate missing keys or provide virtual index descriptors. (#8350) `owner` is the value whose
+ * storage it is: the kernel knows a function's missing Symbols by the function, not by its bag.
  */
-export function findInStorage(d: StorageLookupOperands, storage: number, key: number): NeutralInstr[] {
-  const validated = [get(storage), get(key), call(d.findOwn)];
+export function findInStorage(d: StorageLookupOperands, storage: number, key: number, owner = storage): NeutralInstr[] {
+  const validated = [get(owner), get(key), call(d.findOwn)];
   const object = (): NeutralInstr[] => [
     get(storage),
     { op: "value.to_object" },
@@ -214,7 +222,7 @@ export function findInStorage(d: StorageLookupOperands, storage: number, key: nu
  * (#7739) The abort of what the realm does not model of the identity-only or fixed storage (an `$Object`) `storage`
  * leaves: the kernel's dispatch to the named abort of the row it is (`buildUnmodelledDispatch`).
  */
-function abortUnmodelledRow(
+export function abortUnmodelledRow(
   d: Pick<BuiltinFunctionPropertyOperands, "unmodelled">,
   storage: readonly NeutralInstr[],
 ): NeutralInstr[] {
@@ -277,70 +285,8 @@ export const testEachKey = (
     call(sameValue),
     ...structuredClone(matched),
   ]);
-/**
- * (#8045) The global object a for-in can walk (`globalEnumeration`), where the realm holds it: its storage global, its
- * declared keys, and the hidden keys it does not store (storage answers a stored one, which a script can delete).
- */
-export function enumeratedGlobal(d: Pick<BuiltinFunctionPropertyOperands, "objects">) {
-  const object = d.objects.find(({ globalEnumeration }) => globalEnumeration);
-  if (!object) return undefined;
-  const { declared, hidden } = object.globalEnumeration!;
-  const stored = new Set(object.properties.map(({ key }) => key));
-  return { global: object.global, declared, hidden: hidden.filter((name) => !stored.has(name)) };
-}
-/**
- * (#7372 slice 3) Branch out of the `depth`-th enclosing block where the object in local `storage` is the global
- * object and the key in local `key` is one only a write of an undeclared name creates: no realm property of that name
- * exists on the object or its chain.
- */
-export function createdKeyMiss(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "sameValue" | "text">,
-  storage: number,
-  key: number,
-  depth: number,
-): NeutralInstr[] {
-  return d.objects.flatMap(({ global: object, createdProperties }): NeutralInstr[] =>
-    createdProperties
-      ? [
-          get(storage),
-          { op: "global.get", index: object },
-          call(d.sameValue),
-          {
-            op: "if",
-            blockType: empty,
-            then: createdProperties.flatMap((name): NeutralInstr[] => [
-              get(key),
-              ...d.text(name),
-              call(d.sameValue),
-              { op: "br_if", depth: depth + 1 },
-            ]),
-          },
-        ]
-      : [],
-  );
-}
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a created key. */
+/** Skip the trap only for a proven (constructor singleton, own-missing key) pair or a known shape's miss. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly NeutralInstr[]): NeutralInstr[] {
-  const created = createdKeyMiss(d, 0, 1, 0);
-  // A configurable, explicitly seeded Symbol is known absent after deletion.
-  // Match both the singleton and key. Other well-known Symbols may be omitted.
-  const deletedSymbols = [...d.objects, ...d.entries].flatMap((owner): NeutralInstr[] => {
-    if (!owner.identityOnly || d.boxFamilySymbol === undefined) return [];
-    const keys = owner.properties.flatMap(({ key, configurable }): NeutralInstr[] =>
-      typeof key === "number" && configurable
-        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
-        : [],
-    );
-    if (!keys.length) return [];
-    // Function singletons are internal refs. Compare the exposed function, not its storage bag.
-    const receiver: NeutralInstr[] =
-      "singleton" in owner
-        ? [{ op: "global.get", index: owner.singleton }, { op: "value.from_object" }]
-        : [{ op: "global.get", index: owner.global }];
-    return [get(0), ...receiver, call(d.sameValue), { op: "if", blockType: empty, then: keys }];
-  });
-  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length && !created.length && !deletedSymbols.length)
-    return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): NeutralInstr[] => [
     get(0),
     { op: "global.get", index: singleton },
@@ -366,6 +312,19 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ],
     },
   ]);
+  // A configurable, explicitly seeded Symbol is known absent after deletion. Match both the singleton and key. Other
+  // well-known Symbols may be omitted. A function's storage is complete for every Symbol (`symbolStorageIsComplete`).
+  const deletedSymbols = d.objects.flatMap(({ identityOnly, global, properties }): NeutralInstr[] => {
+    if (!identityOnly || d.boxFamilySymbol === undefined) return [];
+    const keys = properties.flatMap(({ key, configurable }): NeutralInstr[] =>
+      typeof key === "number" && configurable
+        ? [get(1), n(key), call(d.boxFamilySymbol!), call(d.sameValue), { op: "br_if", depth: 1 }]
+        : [],
+    );
+    return keys.length
+      ? [get(0), { op: "global.get", index: global }, call(d.sameValue), { op: "if", blockType: empty, then: keys }]
+      : [];
+  });
   const stringMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): NeutralInstr[] => [
     get(0),
     { op: "global.get", index: singleton },
@@ -379,7 +338,14 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         { op: "object.is", type: d.propertyStringType },
         { op: "i32.eqz" },
         { op: "br_if", depth: 0 },
-        ...hiddenKeys.flatMap((key): NeutralInstr[] => [get(1), ...key, call(d.sameValue), { op: "br_if", depth: 0 }]),
+        ...(singleton === d.globalObject?.object
+          ? [...mayHaveUnstoredKey(d.globalObject, 1), { op: "br_if", depth: 0 } satisfies NeutralInstr]
+          : hiddenKeys.flatMap((key): NeutralInstr[] => [
+              get(1),
+              ...key,
+              call(d.sameValue),
+              { op: "br_if", depth: 0 },
+            ])),
         { op: "br", depth: 1 },
       ],
     },
@@ -393,7 +359,6 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
         ...symbolStorageIsComplete(d, 0, 1),
         { op: "br_if", depth: 0 },
         ...proven,
-        ...created,
         ...shapeMiss,
         ...abortUnmodelledRow(d, storage),
       ],
@@ -469,15 +434,15 @@ export function buildBuiltinFunctionGetOwn(d: BuiltinFunctionPropertyOperands): 
 }
 /**
  * (#7354 O2) Call(`callee`, `receiver`, the locals `args`) of an accessor half, which ToPropertyDescriptor's IsCallable
- * left a built-in or a source closure, leaving the result: a built-in through the kernel's own call
- * (`buildBuiltinVectorCall`); a source closure through the program's dispatcher of that arity, or, without
+ * left a built-in, a source closure or (#8602) a proxy, leaving the result: a built-in through the kernel's own call
+ * (`buildBuiltinVectorCall`); any other through the program's dispatcher of that arity, or, without
  * `accessorCalls` (no source closure can be stored as a half: `realmAccessors`), the trap. `args`: the arguments and a
  * free externref local for their vector. The callee is program code: a caller must not use anything it computed about an
  * object before the call.
  */
 export type AccessorCallOperands = Pick<
   BuiltinFunctionPropertyOperands,
-  "match" | "entries" | "accessorCalls" | "newVector" | "push" | "vectorTypeIdx" | "callVector"
+  "match" | "entries" | "accessorCalls" | "proxyTypeIdx" | "newVector" | "push" | "vectorTypeIdx" | "callVector"
 >;
 export function buildAccessorCall(
   d: AccessorCallOperands,
@@ -490,6 +455,7 @@ export function buildAccessorCall(
   return [
     get(callee),
     ...hasSourceClosureLayout(d),
+    ...orProxyTest(callee, d.proxyTypeIdx),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -738,11 +704,7 @@ export function buildBuiltinFunctionOwnKeys(
   virtual?: VirtualIndices,
   keys: "own" | "stored" = "own",
 ): BuiltinFunctionDefinition {
-  const order = (left: number, right: number): NeutralInstr[] => [
-    ...nonnull(left),
-    ...nonnull(right),
-    call(d.keyBefore),
-  ];
+  const stored = orderedOwnKeys(d, virtual ? 8 : 7);
   const virtualPrefix: NeutralInstr[] = virtual
     ? [
         ...virtual.receivers.flatMap(({ typeIdx, count }): NeutralInstr[] => [
@@ -761,6 +723,7 @@ export function buildBuiltinFunctionOwnKeys(
         }),
       ]
     : [];
+  const wholeShapes = d.partialObjectShapes.filter(({ whole }) => whole);
   return {
     locals: [
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
@@ -770,108 +733,17 @@ export function buildBuiltinFunctionOwnKeys(
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
       ...(virtual ? [{ name: "virtualIndices", type: { kind: "i32" } } as const] : []),
+      ...stored.locals,
     ],
     body: [
-      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfWholeShape(d, 0)) : []),
+      ...(keys === "own" ? abortIfUnmodelled(d, bag(d), branchIfShape(d, 0, wholeShapes)) : []),
       ...bag(d),
       { op: "record.get", type: d.objectTypeIdx, field: 1 },
       set(1),
       call(d.newVector),
       set(6),
       ...virtualPrefix,
-      {
-        op: "block",
-        blockType: empty,
-        body: [
-          {
-            op: "loop",
-            blockType: empty,
-            body: [
-              { op: "object.null", type: d.entryTypeIdx },
-              set(4),
-              n(0),
-              set(5),
-              {
-                op: "block",
-                blockType: empty,
-                body: [
-                  {
-                    op: "loop",
-                    blockType: empty,
-                    body: [
-                      get(5),
-                      ...nonnull(1),
-                      { op: "sequence.length" },
-                      { op: "i32.ge_u" },
-                      { op: "br_if", depth: 1 },
-                      ...nonnull(1),
-                      get(5),
-                      { op: "sequence.get", type: d.mapTypeIdx },
-                      { op: "local.tee", index: 3 },
-                      { op: "object.is_null" },
-                      { op: "i32.eqz" },
-                      {
-                        op: "if",
-                        blockType: empty,
-                        then: [
-                          ...entryField(d, 3, 2),
-                          n(flags.tombstone),
-                          { op: "i32.and" },
-                          { op: "i32.eqz" },
-                          {
-                            op: "if",
-                            blockType: empty,
-                            then: [
-                              get(2),
-                              { op: "object.is_null" },
-                              {
-                                op: "if",
-                                blockType: { kind: "val", type: { kind: "i32" } },
-                                then: [n(1)],
-                                else: order(2, 3),
-                              },
-                              {
-                                op: "if",
-                                blockType: empty,
-                                then: [
-                                  get(4),
-                                  { op: "object.is_null" },
-                                  {
-                                    op: "if",
-                                    blockType: { kind: "val", type: { kind: "i32" } },
-                                    then: [n(1)],
-                                    else: order(3, 4),
-                                  },
-                                  { op: "if", blockType: empty, then: [get(3), set(4)] },
-                                ],
-                              },
-                            ],
-                          },
-                        ],
-                      },
-                      get(5),
-                      n(1),
-                      { op: "i32.add" },
-                      set(5),
-                      { op: "br", depth: 0 },
-                    ],
-                  },
-                ],
-              },
-              get(4),
-              { op: "object.is_null" },
-              { op: "br_if", depth: 1 },
-              get(6),
-              ...entryField(d, 4, 0),
-              { op: "value.from_object" },
-              call(d.push),
-              get(4),
-              set(2),
-              { op: "br", depth: 0 },
-            ],
-          },
-        ],
-      },
+      ...stored.body,
       get(6),
     ],
   };

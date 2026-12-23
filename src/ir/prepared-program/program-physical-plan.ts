@@ -81,6 +81,7 @@ import {
   freezePreparedIrValue,
   locatedFailure,
   PreparedIrProgramInvariantError,
+  type IntrinsicGap,
   type PreparedIrAbiEntry,
   type PreparedIrBackendOptions,
   type PreparedIrProgram,
@@ -251,15 +252,7 @@ export function planNativeVectorResources(
       "native vector resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native vector resources: missing entry-source anchor",
-    );
-  }
   return deriveNativeVectorResourcePlan({
-    anchor: entry.id,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -1354,6 +1347,8 @@ export function planPhysicalSetup(
   }
   appendAsyncPhysicalResources(asyncFrames, importedFunctions, exports);
   const exportNames = new Set<string>(nativePublishedExportNames(nativeStrings));
+  if (options.exceptionKindExport)
+    for (const name of ["__exn_tag", "__exn_render_kind", "__exn_render_char"]) exportNames.add(name);
   for (const { externalName: name } of exports)
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
@@ -1371,6 +1366,7 @@ export function planPhysicalSetup(
     ...[...importedGlobals, ...definedGlobals].map((global) => global.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "global").map((row) => nativeReferenceKey(row.reference)),
   ]);
+  const intrinsicGaps: IntrinsicGap[] = [];
   let exceptionRequired = vectors.exceptionRequired || holdsFrames(asyncFrames) || Boolean(errorOwner);
   for (const fn of [...physical, ...(formatter ? formatter.support.functions : [])]) {
     const diagnosticUnit =
@@ -1398,10 +1394,9 @@ export function planPhysicalSetup(
         const provider = instruction.provider!;
         const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (!leaf && missingIntrinsicMaterialization(instruction, provider, reserved, projection, nativeStrings)) {
-          gaps.add(
-            `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`,
-            diagnosticUnit,
-          );
+          const detail = `body ${fn.name} intrinsic ${instruction.id} needs ${provider.kind} provider materialization`;
+          gaps.add(detail, diagnosticUnit);
+          intrinsicGaps.push({ unitId: fn.unitId, intrinsic: instruction.id, detail });
         }
       } else if (instruction.kind === "throw" || instruction.kind === "try") {
         exceptionRequired = true;
@@ -1442,7 +1437,7 @@ export function planPhysicalSetup(
         gaps.rows.length === 1 ? "" : "s"
       }): ${gaps.rows.map((row) => row.detail).join("; ")}`,
     };
-    return locatedFailure(program, unitId, failure);
+    return Object.freeze({ ...locatedFailure(program, unitId, failure), intrinsicGaps });
   }
 
   const plan: PhysicalSetupPlan = {

@@ -119,3 +119,11 @@ export function phase1PropertyName(name: ts.PropertyName): string | null {
 export function objectLiteralDataPropertyName(name: ts.PropertyName): string | null {
   return ts.isComputedPropertyName(name) ? foldComputedPropertyKey(name) : phase1PropertyName(name);
 }
+
+/**
+ * (#8462) `__proto__: value` in an object literal, which sets the literal's [[Prototype]] and defines no property
+ * (§13.2.5.5): neither a computed `["__proto__"]`, a shorthand nor a method does.
+ */
+export function setsLiteralPrototype(node: ts.Node): node is ts.PropertyAssignment {
+  return ts.isPropertyAssignment(node) && phase1PropertyName(node.name) === "__proto__";
+}

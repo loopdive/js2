@@ -68,7 +68,7 @@ describe("native Boolean issued resource owner", () => {
     });
     for (const [name, token] of Object.entries({ box, ...s.pack })) s.tx.defineExport("export:" + name, name, token);
     expect(requireCompletedNativeBooleans(s.tx, s.pack, s.values, s.plan, s.dependencies)).toBe(s.pack);
-    expect(s.tx.seal().completedFunctions).toBe(6);
+    expect(s.tx.seal().completedFunctions).toBe(7);
     const compiled = new WebAssembly.Module(emitBinary(s.module) as BufferSource);
     expect(WebAssembly.Module.imports(compiled)).toEqual([]);
     const x = new WebAssembly.Instance(compiled).exports as unknown as {

@@ -23,7 +23,7 @@ function example(partial = false) {
     { name: "argc", type: i32, mutable: true, init: [{ op: "i32.const", value: -1 }] },
     { name: "extras", type: { kind: "ref_null", typeIdx: 2 }, mutable: true, init: [{ op: "object.null", type: 2 }] },
   );
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2] };
   m.types.push({ kind: "func", params: [], results: [] });
   m.tags.push({ name: "private", typeIdx: 3 });
   const fields = partial ? [0] : [0, 1, 2];
@@ -142,16 +142,136 @@ it("keeps an unscoped publication visible to the next sibling call", () => {
   expect(execute(changed)).toEqual(execute(base));
   expect(changed.functions[4]!.body).toEqual(base.functions[4]!.body);
 });
-it("preserves a ref.test whose target would collide with the extended closure signature", () => {
+it("keeps a ref.test false whose target the extended closure signature would equal", () => {
   const base = example();
   base.types.push({ kind: "func", params: [i32, any], results: [i32] });
-  base.functions[1]!.body.unshift({ op: "function.value", function: 0 }, { op: "object.is", type: 4 }, { op: "drop" });
+  // Adds 100 to the argument where the closure of one parameter passes for one of two.
+  base.functions[1]!.body.splice(
+    1,
+    0,
+    { op: "function.value", function: 0 },
+    { op: "object.is", type: 4 },
+    { op: "i32.const", value: 100 },
+    { op: "i32.mul" },
+    { op: "i32.add" },
+  );
+  const changed = liftInvocationContext(base);
+  expect(changed).not.toBe(base);
+  expect(changed.types[4]).toMatchObject({ params: [i32, any, any] });
+  expect(execute(base)).toEqual([4, 27, 4, 4]);
+  expect(execute(changed)).toEqual(execute(base));
+});
+it("passes a default to a closure that got the receiver only to keep its signature distinct", () => {
+  const base = example();
+  base.types.push({ kind: "func", params: [i32, any], results: [i32] });
+  base.functions.push(
+    {
+      name: "wide",
+      typeIdx: 4,
+      exported: false,
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, { op: "local.get", index: 1 }, { op: "object.is_null" }, { op: "i32.add" }],
+    },
+    {
+      name: "callWide",
+      typeIdx: 0,
+      exported: true,
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        { op: "function.value", function: 4 },
+        { op: "function.call", type: 4 },
+      ],
+    },
+  );
+  base.declaredFuncRefs.push(4);
+  base.exports.push({ name: "wide", desc: { kind: "func", index: 5 } });
+  const changed = liftInvocationContext(base);
+  const wide = (m: NeutralModule) =>
+    (new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports.wide as (x: number) => number)(6);
+  expect(changed.types[changed.functions[4]!.typeIdx]).toMatchObject({ params: [i32, any, any] });
+  // Its caller does not need the receiver itself.
+  expect(changed.types[changed.functions[5]!.typeIdx]).toMatchObject({ params: [i32] });
+  expect([wide(base), wide(changed)]).toEqual([7, 7]);
+  expect(execute(changed)).toEqual(execute(base));
+});
+it("leaves the module alone where the signature to keep distinct is an exception tag's", () => {
+  const base = example();
+  base.types.push({ kind: "func", params: [i32, any], results: [] });
+  base.types[0] = { kind: "func", params: [i32], results: [] };
+  base.types[1] = { kind: "func", params: [], results: [] };
+  base.functions = [
+    {
+      name: "read",
+      typeIdx: 0,
+      exported: false,
+      locals: [],
+      body: [{ op: "global.get", index: 0 }, { op: "drop" }],
+    },
+  ];
+  base.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [] };
+  base.exports = [];
+  base.tags[0]!.typeIdx = 4;
   expect(liftInvocationContext(base)).toBe(base);
+});
+
+/** (#8782) `dispatch` records a constructor in the globals 3 and 4 and throws; `scope` clears them on its way out. */
+function constructScope(constructRecord: readonly number[]) {
+  const m = example();
+  const eq: ValType = { kind: "eqref" };
+  for (const name of ["target", "callee"])
+    m.globals.push({ name, type: eq, mutable: true, init: [{ op: "object.null", type: COMPARABLE_OBJECT }] });
+  const read = m.functions[1]!.body;
+  m.functions[1]!.body = [
+    ...[3, 4].flatMap((index): NeutralInstr[] => [
+      { op: "i32.const", value: 1 },
+      { op: "integer.box" },
+      { op: "global.set", index },
+    ]),
+    ...read.slice(0, -1).map((op): NeutralInstr => (op.op === "function.value" ? { op: "call", funcIdx: 0 } : op)),
+    { op: "drop" },
+    { op: "throw", tagIdx: 0 },
+  ];
+  const guard = m.functions[2]!.body.find((op) => op.op === "block")!;
+  if (guard.op !== "block") throw new Error("the adapter's boundary is a block");
+  guard.body.splice(
+    -2,
+    0,
+    ...[3, 4].flatMap((index): NeutralInstr[] => [
+      { op: "object.null", type: COMPARABLE_OBJECT },
+      { op: "global.set", index },
+    ]),
+  );
+  m.functions[3]!.body = [3, 4].flatMap((index, i): NeutralInstr[] => [
+    { op: "global.get", index },
+    { op: "object.is_null" },
+    ...(i ? [{ op: "i32.add" } as const] : []),
+  ]);
+  m.invocationContext = { ...m.invocationContext!, constructRecord };
+  return m;
+}
+it("lifts an adapter that clears the construct record on a throw, and keeps that clearing", () => {
+  const cleared = (m: NeutralModule) => {
+    const { scope, read } = new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports as Record<
+      string,
+      (x: number) => number
+    >;
+    expect(() => scope!(20)).toThrow(WebAssembly.Exception);
+    return read!(0);
+  };
+  const base = constructScope([3, 4]);
+  const changed = liftInvocationContext(base);
+  expect(changed.types[changed.functions[0]!.typeIdx]).toMatchObject({ params: [i32, any] });
+  expect([cleared(base), cleared(changed)]).toEqual([2, 2]);
+});
+it("leaves an adapter alone whose throw clears globals that the runtime did not state", () => {
+  for (const base of [constructScope([]), constructScope([4, 3])]) expect(liftInvocationContext(base)).toBe(base);
 });
 
 function argumentScope(observe: boolean) {
   const m = example();
-  m.invocationContext = { globals: [0, 1, 2], adapters: [2], argumentHelpers: [4] };
+  m.invocationContext = { globals: [0, 1, 2], constructRecord: [], adapters: [2], argumentHelpers: [4] };
   m.functions[4] = {
     name: "consume",
     typeIdx: 1,

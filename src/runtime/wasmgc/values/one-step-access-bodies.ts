@@ -141,6 +141,41 @@ export function buildPop(d: DenseArrayTypes): Definition {
   };
 }
 
+/**
+ * (#8512) `(array) -> element`: Array.prototype.shift. The other elements move down by one, and none of them is a hole.
+ * A null element is a miss, as for {@link buildPop}.
+ */
+export function buildShift(d: DenseArrayTypes): Definition {
+  const { at, locals } = denseLocals(d, 1);
+  const [length, element] = [at.elements + 1, at.elements + 2];
+  return {
+    locals: [...locals, { name: "length", type: { kind: "i32" } }, { name: "element", type: { kind: "externref" } }],
+    body: orNull([
+      ...fullArray(d, receiver, at, length),
+      get(length),
+      { op: "i32.eqz" },
+      miss,
+      get(at.elements),
+      i32Const(0),
+      { op: "sequence.get", type: d.elementsTypeIdx },
+      tee(element),
+      { op: "object.is_null" },
+      miss,
+      ...lastIndex(length),
+      set(length),
+      get(at.elements),
+      i32Const(0),
+      get(at.elements),
+      i32Const(1),
+      get(length),
+      { op: "sequence.copy", to: d.elementsTypeIdx, from: d.elementsTypeIdx },
+      ...dropLastElement(d, at, length),
+      ...writeDenseLength(d, at.array, [get(length)]),
+      get(element),
+    ]),
+  };
+}
+
 /** `(array, value) -> length`: Array.prototype.push of one value, whose Set meets no inherited property. */
 export function buildPush(d: DenseArrayOperations): Definition {
   const { at, locals } = denseLocals(d, 2);

@@ -5,6 +5,7 @@ import { buildJsonReviverBodies, type ReviverBodies } from "../../../runtime/was
 import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeRealmOwnKeyListDefinition } from "./native-realm-arrays.js";
+import { proxyOperand } from "./native-realm-proxies.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
 
 const ext: ValType = { kind: "externref" },
@@ -49,6 +50,7 @@ export function fillJsonReviver(
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
   const b: ReviverBodies = {
     k,
+    ...proxyOperand(tx, deps),
     record: r,
     create,
     read: kernel.functions.get.handle,

@@ -8,6 +8,7 @@ import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { type IdentifierWrite, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { yieldsOperandOrSum, yieldsRight } from "../analysis/carrier-expression.js";
+import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 
 /** A function's own variable that no read sees before its initializer is stored. */
 export type InitializedLocal = ts.VariableDeclaration & {
@@ -25,14 +26,14 @@ export interface NumberSources {
    */
   readonly otherWrites: (name: ts.Identifier) => readonly IdentifierWrite[] | undefined;
   readonly isInitializedLocal: (declaration: ts.VariableDeclaration) => declaration is InitializedLocal;
-  /** `vector` is one whose elements are numbers, or the open proof assumes it. */
+  /** `vector` is one whose elements are numbers. */
   readonly holdsNumbers: (vector: ts.Expression) => boolean;
   /** (#8537) `call` is a method of such a vector, and what it answers is a number for its user. */
   readonly isNumberCall: (call: ts.CallExpression) => boolean;
   /** (#8537) `name` is a parameter such a method hands a number. */
   readonly isNumberParameter: (name: ts.Identifier) => boolean;
-  /** The locals the open proof assumes to hold numbers, because it has begun to check their stores. */
-  readonly assumedLocals: () => Set<ts.VariableDeclaration>;
+  /** The fixpoint `carries` and `holdsNumbers` are answered by. */
+  readonly solved: FixpointQuestions;
 }
 
 export interface ProvenNumbers {
@@ -49,10 +50,12 @@ export const isNumberFact = (fact: TypeFact): boolean =>
   (fact.kind === "union" && !fact.nullable && !fact.undefinable && fact.parts.every(isNumberFact));
 
 export function provenNumbers(sources: NumberSources): ProvenNumbers {
-  const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, assumedLocals } = sources;
+  const { oracle, carries, otherWrites, isInitializedLocal, holdsNumbers, solved } = sources;
   const isTypedNumber = (value: ts.Expression): boolean => isNumberFact(oracle.typeFactOf(value)) && !carries(value);
-  const isNumber = (value: ts.Expression): boolean => {
-    const node = skipOuterExpressions(value);
+  // Settled per node: a value in a long sum is asked about once for every operand around it.
+  const isNoNumber = solved((node: ts.Expression): boolean => !computesNumber(node));
+  const isNumber = (value: ts.Expression): boolean => !isNoNumber(skipOuterExpressions(value));
+  const computesNumber = (node: ts.Expression): boolean => {
     if (!isNumberFact(oracle.typeFactOf(node))) return false;
     if (isMemberRead(node)) return holdsNumbers(node.expression);
     if (ts.isCallExpression(node) && sources.isNumberCall(node)) return true;
@@ -65,12 +68,14 @@ export function provenNumbers(sources: NumberSources): ProvenNumbers {
   };
   const storesNumber = (store: IdentifierWrite): boolean =>
     store.kind === "numeric" || (store.kind === "value" && isNumber(store.expr));
-  const onlyHoldsNumbers = (local: InitializedLocal): boolean => {
-    const assumed = assumedLocals();
-    if (assumed.has(local)) return true;
-    assumed.add(local);
-    return isNumber(local.initializer) && otherWrites(local.name)?.every(storesNumber) === true;
-  };
+  // The local's own type counts too: from-ast gives one the checker types `any` the dynamic value, whatever it holds.
+  const holdsOther = solved(
+    (local: InitializedLocal): boolean =>
+      !isNumberFact(oracle.typeFactOf(local.name)) ||
+      !isNumber(local.initializer) ||
+      otherWrites(local.name)?.every(storesNumber) !== true,
+  );
+  const onlyHoldsNumbers = (local: InitializedLocal): boolean => !holdsOther(local);
   return { isTypedNumber, isNumber, onlyHoldsNumbers };
 }
 

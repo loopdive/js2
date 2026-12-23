@@ -191,3 +191,40 @@ blobless fetch pair took 30 s against 126 s with blobs, and selected the same
 Only a live `merge_group` run proves: the wall time, the runner start latency
 next to the 102 test262 runners, and that `git fetch --filter=blob:none` on
 the depth-2 checkout behaves on the runner as it does here.
+
+## 2026-12-22 queue follow-up
+
+In GitHub run 50983169284 the 102 current-edition jobs used 306.1 runner
+minutes, including 74.4 outside the Run shard step. Median time from job
+creation to start was 564 seconds. Trial 40 balanced chunks for the same
+edition. Keep the 102-way daily corpus and all completeness checks. Compare
+queue time, total runner minutes and time to the last required check after
+landing. Restore the edition chunk count if completion latency regresses.
+
+Fail fast within the queue quality matrix. Start the long issue suite only
+after those lanes succeed and the edition matrix only after the cheap gate.
+Recheck dead or replaced queue refs on new CI requests as well as main pushes.
+
+For agent sessions, run the focused regression and a known passing control
+first. For compiler work, check the dialect, compiler inventory against the
+change base, import cycles and affected Test262 paths. Run changed root tests,
+typecheck and lint before pushing. Full queue checks remain authoritative.
+
+HEADGREEN permits the combined tip to merge. Never report an untested prefix
+green. A future tip-only scheduler must preserve pending prefix checks, verify
+the whole stack against main and resume prefix tests when the tip disappears
+or fails. See #6762 for prior regressions from classifying only the top diff.
+
+## 2026-12-23 — Remove three full-history checkouts from the queue
+
+In five consecutive successful queue CI runs (51214475133, 51217671122,
+51217673228, 51219116493, 51219766508), the checkout before the equivalence
+matrix took 47–120 seconds (median 66). The depth-two IR checkout in the same
+runs took 13–16 seconds (median 14). The pinned and changed test jobs each
+fetched the full history again (medians 79 and 66 seconds). These jobs
+overlap, so the times cannot be added to predict wall-clock savings.
+
+The changes job reads HEAD and its parent. The pinned list only reads HEAD.
+The issue selector retains its exact three-dot diff, with a depth-two queue
+checkout and a full-history fallback for wider groups. Missing evidence fails
+selection. Push and dispatch retain full history for merge-base discovery.
