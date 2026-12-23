@@ -2129,6 +2129,12 @@ export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonl
   return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
+/** {@link mapArray} for a `map` that may answer several values. */
+export function flatMapArray<T>(values: readonly T[], map: (value: T) => T | readonly T[]): readonly T[] {
+  const mapped = values.flatMap(map);
+  return mapped.length === values.length && mapped.every((value, index) => value === values[index]) ? values : mapped;
+}
+
 /**
  * Rebuild `instr` with each nested buffer replaced by `mapBuffer(buffer)` — the
  * write-side companion to `forEachNestedBuffer`, used by the hygiene passes

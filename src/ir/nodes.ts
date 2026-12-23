@@ -176,6 +176,7 @@ export {
   asBlockId,
   forEachNestedBuffer,
   forEachInstrDeep,
+  flatMapArray,
   mapArray,
   mapNestedBuffers,
   directUses,
