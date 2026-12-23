@@ -19,11 +19,13 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
-import { replace } from "./dynamic-string-replace.js";
+import { replace, replaceAll } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatchOrSearch, unlessIsRegExp } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch } from "./dynamic-regexp-test.js";
+import { stringMatchAll } from "./regexp-match-all.js";
+import { unlessIsRegExp } from "./is-regexp.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -127,6 +129,10 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   endsWith: { rejectsRegExp: true, args: ["string", "bound"], native: "js.object.string-ends-with", answer: "boolean" },
   // §22.1.3.18 (`dynamic-string-repeat.ts`).
   repeat: { algorithm: repeat },
+  // (#8411) §22.1.3.14 (`regexp-match-all.ts`).
+  matchAll: { algorithm: stringMatchAll },
+  // (#8429) §22.1.3.20 (`dynamic-string-replace.ts`).
+  replaceAll: { algorithm: replaceAll },
   // (#8588) §B.2.2.2–§B.2.2.14: CreateHTML of each method's tag (`dynamic-string-html.ts`).
   ...(Object.fromEntries(
     STRING_HTML_METHOD_NAMES.map((name): [StringHtmlMethod, AlgorithmStringMethod] => [

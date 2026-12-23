@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7014) Writes to an immutable binding: a `const`, a class's name inside its
- * body, a named function expression's own name, or (#8660) a constant property
- * of the global object (`NaN`, `Infinity`, `undefined`).
+ * (#7014) Writes to an immutable binding: a `const`, an import (§9.1.1.5.5
+ * CreateImportBinding), a class's name inside its body, a named function
+ * expression's own name, or (#8660) a constant property of the global object
+ * (`NaN`, `Infinity`, `undefined`).
  *
  * Such a write is a TypeScript error that still emits code. The selector refuses
  * a subject that holds one (`firstConstBindingWrite`), and (#7106) a
@@ -14,8 +15,8 @@
 import { ts, forEachChild } from "../../ts-api.js";
 import { GLOBAL_CONSTANTS, isUndeclaredInFile } from "../../shared/ambient-intrinsics.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { collectPatternBindingNames, functionBodyBinds } from "../analysis/ast-scope.js";
+import { isConstantDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { collectPatternBindingNames, functionBodyBinds, importedNames } from "../analysis/ast-scope.js";
 import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 
 /**
@@ -39,6 +40,10 @@ export function storesBinding(id: ts.Identifier): boolean {
   return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;
 }
 
+type ImmutableBinding = "const" | "import" | "function name" | "global constant";
+/** What declares a name in a block-level scope. */
+type BlockBinding = "mutable" | "const" | "import";
+
 /**
  * (#7014) The kind of immutable binding the write target `id` resolves to, or
  * `undefined` for a mutable binding or none. Syntactic:
@@ -52,19 +57,19 @@ export function storesBinding(id: ts.Identifier): boolean {
  * `GLOBAL_CONSTANTS` that reaches the script's scope is the global object's: a
  * Script's `var` of that name declares nothing new (§9.1.1.4.17).
  */
-export function immutableBindingOf(id: ts.Identifier): "const" | "function name" | "global constant" | undefined {
+export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | undefined {
   const binds = (name: ts.BindingName): boolean => [...collectPatternBindingNames(name)].includes(id.text);
   const declares = (list: ts.VariableDeclarationList): boolean => list.declarations.some((d) => binds(d.name));
   for (let child: ts.Node = id, n = child.parent; n; child = n, n = child.parent) {
     if (ts.isSourceFile(n) && isGlobalConstantIn(n, id)) return "global constant";
     if (ts.isBlock(n) || ts.isSourceFile(n) || ts.isModuleBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
-      const declaredConst = blockDeclarations(n).get(id.text);
-      if (declaredConst !== undefined) return declaredConst ? "const" : undefined;
+      const declared = blockDeclarations(n).get(id.text);
+      if (declared !== undefined) return declared === "mutable" ? undefined : declared;
     }
     if ((ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isForStatement(n)) && n.initializer) {
       const init = n.initializer;
       if (ts.isVariableDeclarationList(init) && !isVarDeclarationList(init) && declares(init)) {
-        return init.flags & ts.NodeFlags.Const ? "const" : undefined;
+        return isConstantDeclarationList(init) ? "const" : undefined;
       }
     }
     if (ts.isCatchClause(n) && n.variableDeclaration && binds(n.variableDeclaration.name)) return undefined;
@@ -96,9 +101,22 @@ export function declarationBindingWritten(declaration: ts.VariableDeclaration): 
   );
 }
 
+/**
+ * Is the top-level `let` or `const` `declaration` written in a function declaration beside it? Such a function is a unit
+ * of its own: the module's initialization, which holds the variable, does not show the write. By name, as above.
+ */
+export function writtenInTopLevelFunction(declaration: ts.VariableDeclaration): boolean {
+  const { parent: file } = declaration.parent.parent;
+  if (!ts.isIdentifier(declaration.name) || !file || !ts.isSourceFile(file)) return false;
+  const { text } = declaration.name;
+  return file.statements.some(
+    (statement) => ts.isFunctionDeclaration(statement) && scopeWrites(statement).targets.has(text),
+  );
+}
+
 function bindingScopeOf(declaration: ts.VariableDeclaration): ts.Node {
   const list = declaration.parent;
-  if (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) {
+  if (list.flags & ts.NodeFlags.BlockScoped) {
     return ts.isVariableStatement(list.parent) ? blockScopeOf(list.parent.parent) : list.parent;
   }
   let scope: ts.Node = list;
@@ -119,7 +137,7 @@ function blockScopeOf(statements: ts.Node): ts.Node {
  * holds own-locals.
  */
 interface ScopeTables {
-  declared?: ReadonlyMap<string, boolean>;
+  declared?: ReadonlyMap<string, BlockBinding>;
   writes?: ScopeWrites;
 }
 
@@ -138,34 +156,36 @@ function tablesOf(scope: ts.Node): ScopeTables {
 }
 
 /**
- * Each name the block-level scope of `statements` declares, mapped to whether
- * its first declaration there is `const`: a `let`/`const` (pattern leaves
- * included), or a function or class, which is mutable. A `var` is its
- * function's or script's.
+ * Each name the block-level scope of `statements` declares, mapped to what its
+ * first declaration there is: a `let`/`const` (pattern leaves included), a
+ * function or class, which is mutable, or an import. A `var` is its function's
+ * or script's.
  */
 function blockDeclarations(
   statements: ts.Block | ts.SourceFile | ts.ModuleBlock | ts.CaseOrDefaultClause,
-): ReadonlyMap<string, boolean> {
+): ReadonlyMap<string, BlockBinding> {
   const scope = blockScopeOf(statements);
   return (tablesOf(scope).declared ??= collectBlockDeclarations(
     ts.isCaseBlock(scope) ? scope.clauses.flatMap((clause) => clause.statements) : statements.statements,
   ));
 }
 
-function collectBlockDeclarations(statements: readonly ts.Statement[]): ReadonlyMap<string, boolean> {
-  const table = new Map<string, boolean>();
-  const declare = (name: string, isConst: boolean): void => {
-    if (!table.has(name)) table.set(name, isConst);
+function collectBlockDeclarations(statements: readonly ts.Statement[]): ReadonlyMap<string, BlockBinding> {
+  const table = new Map<string, BlockBinding>();
+  const declare = (name: string, binding: BlockBinding): void => {
+    if (!table.has(name)) table.set(name, binding);
   };
   for (const st of statements) {
     if (ts.isVariableStatement(st)) {
       if (isVarDeclarationList(st.declarationList)) continue;
-      const isConst = (st.declarationList.flags & ts.NodeFlags.Const) !== 0;
+      const binding = isConstantDeclarationList(st.declarationList) ? "const" : "mutable";
       for (const d of st.declarationList.declarations) {
-        for (const name of collectPatternBindingNames(d.name)) declare(name, isConst);
+        for (const name of collectPatternBindingNames(d.name)) declare(name, binding);
       }
     } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) {
-      declare(st.name.text, false);
+      declare(st.name.text, "mutable");
+    } else if (ts.isImportDeclaration(st)) {
+      for (const name of importedNames(st)) declare(name, "import");
     }
   }
   return table;

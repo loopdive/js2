@@ -133,6 +133,15 @@ export function run() {
       { "a.mjs": POINT },
     ],
     [
+      "a namespace object's keys and computed members, and a write of the import",
+      `import * as ns from "./a.mjs"; import { Point } from "./a.mjs";
+export function run() {
+  const key = ["Po", "int"].join("");
+  return [Object.keys(ns), new ns[key](4).x, ns[key] === Point, attempt(() => { Point = 1; }), typeof Point].join();
+}`,
+      { "a.mjs": POINT },
+    ],
+    [
       "every export form, with the name each gives the class",
       `import A from "./a.mjs"; import B from "./b.mjs"; import C, { Z } from "./c.mjs"; import D from "./d.mjs";
 import { E, default as F } from "./e.mjs"; import G from "./f.mjs";
@@ -340,12 +349,6 @@ export class A {
       `import { A, w } from "./a.mjs"; export function run() { w(); return typeof A; }`,
       { "a.mjs": `export class A {}\nexport function w() { A = 1; }` },
       "class A has a binding the program writes (#7842)",
-    ],
-    [
-      "a write of the import",
-      `import { A } from "./a.mjs"; export function run() { A = 1; return 1; }`,
-      { "a.mjs": `export class A {}` },
-      "A writes an import binding",
     ],
     [
       "a member the class value does not define",

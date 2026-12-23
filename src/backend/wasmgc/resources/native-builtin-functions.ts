@@ -47,7 +47,9 @@ import {
   buildBuiltinFunctionWriteOwn,
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
+  type VirtualIndices,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
+import { denseArrayField } from "../../../runtime/wasmgc/values/dense-array-bodies.js";
 import {
   buildStringExoticIndexDefinition,
   buildStringVirtualOwnDescriptorDefinition,
@@ -94,8 +96,8 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   initialObjectStringKeys,
   listsEveryOwnKey,
-  provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { lacksOwnKey } from "../../../runtime/contracts/realm-own-misses.js";
 import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant, wrapperThisValue } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -138,6 +140,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly promise?: TypeReservation;
   /** (#8602) Where the realm holds proxies: their carrier, which an accessor half can be. */
   readonly proxies?: TypeReservation;
+  /** (#8565) Where the realm holds DisposableStacks: their carrier. */
+  readonly disposable?: TypeReservation;
   /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
   readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
@@ -263,6 +267,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "derivedConstructor",
           "iterator",
           "promise",
+          "disposable",
           "algorithms",
           "indexKey",
         ].includes(key),
@@ -285,7 +290,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   assertBuiltinFunctionDataRecord(dd.sameValueDependencies.valueDependencies);
   nativeClosureReservationInventory(tx, d.closures, d.closurePlan);
   const inventory = nativeObjectDescriptorReservationInventory(tx, d.descriptors, dd);
-  const objects = dd.storageDependencies.lookupDependencies.layouts.object;
+  const { layouts, arrays } = dd.storageDependencies.lookupDependencies;
+  const objects = layouts.object;
   const ordinary = objects.object;
   const slot = firstSlot(objects);
   // ref.test includes subtypes. Plain storage lookup cannot stand in for an
@@ -333,6 +339,8 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     ["derived constructor bag", d.derivedConstructor],
     ["iterator", d.iterator],
     ["promise", d.promise],
+    ["array", arrays?.type],
+    ["disposable stack", d.disposable],
   ] as const) {
     const shape = carrier?.object;
     if (shape && (shape.kind !== "struct" || shape.superTypeIdx !== objects.typeIndex || shape.final !== true))
@@ -348,7 +356,9 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.sourceBag !== undefined ||
     d.derivedConstructor !== undefined ||
     d.iterator !== undefined ||
-    d.promise !== undefined;
+    d.promise !== undefined ||
+    d.disposable !== undefined ||
+    arrays !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -449,6 +459,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.derivedConstructor) tx.assertTypeReservation(d.derivedConstructor);
   if (d.iterator) tx.assertTypeReservation(d.iterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
+  if (d.disposable) tx.assertTypeReservation(d.disposable);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
@@ -796,7 +807,7 @@ function operands(
       if (!row.identityOnly) return [];
       // The bag lookup has already missed. A seeded key can be absent after
       // deletion even if other properties on this singleton are unmodelled.
-      const keys = new Set(["length", "name"]);
+      const keys = new Set(["length", "name", ...(row.ownMisses ?? [])]);
       for (const { key, configurable } of row.properties ?? []) {
         if (configurable && typeof key === "string") keys.add(key);
       }
@@ -804,7 +815,7 @@ function operands(
         if (
           (member.behavior === "object-prototype-method" ||
             member.id === realmMethodId("Function.prototype", member.initialName)) &&
-          provesConstructorOwnMiss(row.id, member.initialName)
+          lacksOwnKey(row.id, member.initialName)
         )
           keys.add(member.initialName);
       }
@@ -818,6 +829,7 @@ function operands(
     firstSlot: firstSlot(lookup.layouts.object),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
+    ...(lookup.arrays && { arrays: { ...lookup.arrays.types, expose: lookup.arrays.expose.handle } }),
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
     stringWrapperType:
       owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
@@ -848,6 +860,7 @@ function operands(
     }),
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
     ...(owner.dependencies.proxies && { proxyTypeIdx: tx.physicalIndex(owner.dependencies.proxies) }),
+    ...(dd.access.uses.some((use) => use.feature === "js.object.bind-export") && { moduleBindings: true }),
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
     }),
@@ -1018,16 +1031,23 @@ export function fillNativeBuiltinFunctionResources(
       arrayIndex: pack.functions.arrayIndex.handle,
     }),
   );
-  const stringKeys =
-    pack.stringVirtualOwn && pack.indexKey
-      ? {
-          wrapperTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
-          anyStrTypeIdx: stringLayout.anyStrTypeIdx,
-          indexKey: pack.indexKey.handle,
-        }
-      : undefined;
-  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
-  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, stringKeys, "stored"));
+  const receivers: VirtualIndices["receivers"] = [
+    ...(pack.stringVirtualOwn && d.stringWrapperType !== undefined
+      ? [
+          {
+            typeIdx: d.stringWrapperType,
+            count: [
+              { op: "record.get", type: d.stringWrapperType, field: d.firstSlot } as const,
+              { op: "record.get", type: stringLayout.anyStrTypeIdx, field: 0 } as const,
+            ],
+          },
+        ]
+      : []),
+    ...(d.arrays ? [{ typeIdx: d.arrays.arrayTypeIdx, count: [denseArrayField(d.arrays, "size")] }] : []),
+  ];
+  const virtual = pack.indexKey && receivers.length ? { indexKey: pack.indexKey.handle, receivers } : undefined;
+  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, virtual));
+  if (pack.storedOwnKeys) tx.fillFunction(pack.storedOwnKeys, buildBuiltinFunctionOwnKeys(d, virtual, "stored"));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));

@@ -123,10 +123,10 @@ var out = String(new B(1).v);`;
 );
 
 it("keeps the site's own refusal in a program that reads a `Symbol` of its own", async () => {
-  // As a shared function the construction would refuse as the conversion inside it.
+  // The conversion of the pattern refuses, at the `super(…)` that asks for it.
   const source = `function own(Symbol) { return Symbol; }
 class D extends RegExp { constructor(v) { super(v); } }
 var out = String(new D("a").test("a"));
 own(1);`;
-  expect(await refusal(source)).toContain("RegExp construction with a possible Symbol.match override");
+  expect(await refusal(source)).toContain("ToPrimitive of an object in a program that names 'Symbol'");
 });
