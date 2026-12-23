@@ -56,6 +56,7 @@ Census of 2026-12-22 (`prepared-census.mts --harness real`):
 | Files | Before | After |
 | --- | --- | --- |
 | the 36 files, on main `fa8a250c62` with #8468 before, on this branch after | 0 pass | 36 pass |
+| 9 more files at the same abort: the update operators' `*_A6_T1`, `_T2` and `computed-reference-null-or-undefined.js`, 2026-12-23, PR 8537 `be4d3758ad` against its merge with this | 0 pass | 9 pass |
 | 330 files over member writes, `Reflect`, `Proxy` and `Object.prototype` | 232 pass, 98 negative tests skipped | the same, 0 lost |
 | 110 more passing files | 110 pass | 110 pass |
 
