@@ -2,7 +2,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isUncoercible, type BuiltinCall, type InPlaceCall, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, localeStringRungs, tagAnswer } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, identityTest, localeStringRungs, receiverTagAnswer } from "./dynamic-builtin-methods.js";
 import {
   STRING_ELEMENTS,
   typedArrayElements,
@@ -217,6 +217,6 @@ function joinOrTag(
     ...read.instrs,
     read.get,
     b.intrinsic(instr, "js.value.is_function", [join], callable),
-    b.branch(callable, called, tagAnswer(b, b.program, instr, object, objects), result, CARRIER),
+    b.branch(callable, called, receiverTagAnswer(b, b.program, instr, object, objects), result, CARRIER),
   ];
 }
