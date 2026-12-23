@@ -465,6 +465,7 @@
         "src/runtime/wasmgc/values/string-number-grammar.ts",
         "src/runtime/wasmgc/values/decimal-scale-bodies.ts",
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
+        "src/runtime/wasmgc/values/escape-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
         "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
@@ -478,6 +479,7 @@
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-repeat-body.ts",
+        "src/runtime/wasmgc/values/string-html-escape-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/scan-proven-trivia.ts",
@@ -2856,6 +2858,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/parse-number-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/escape-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -16651,6 +16658,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/sum-precise-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-equality-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -16726,6 +16738,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-html-escape-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-affix-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -16767,6 +16784,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-realm-symbols.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-sum-precise.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -19463,6 +19485,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-string-functions.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/descriptor-word.ts",
       "state": "clean",
       "layer": "foundation"
@@ -19574,6 +19601,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-repeat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-html.ts",
       "state": "clean",
       "layer": "ir-program"
     },
