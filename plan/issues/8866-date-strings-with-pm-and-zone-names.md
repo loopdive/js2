@@ -48,7 +48,8 @@ for the years with five and six digits.
 
 ## Result
 
-- The four programs answer as Node does.
+- The four programs answer as Node does. Tests: `tests/issue-8297-prepared-date-strings.test.ts` and
+  `tests/issue-2164-date-parse-rfc2822.test.ts`.
 - A date string that names a time no Date has is NaN (§21.4.1.31 TimeClip); before, `Date.parse("Jan 1 999999")` was a
   number. Tabs and line ends count as spaces. Digits that run on are no date instead of a split by guess.
 - 82 strings against Node 25: 64 agree. 16 are an Invalid Date here although Node reads them. Two are read here although
