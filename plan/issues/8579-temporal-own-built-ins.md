@@ -94,10 +94,18 @@ On the library of bb465abf06, 2026-12-23:
   `toTemporalInstant` is not run that way, because it uses `Function.prototype.call` itself.
 - **Compiled on the Prepared path:** the program of every type answers as its literal says and no function body aborts, with
   the built-ins as they are. One program that uses all types does so with the 45 built-ins replaced.
+- **Every public function and getter compiled**, 2026-12-23 01:49, library of 448008891d on bb465abf06: a trial program calls all
+  225 from a table, once before and once after the 45 built-ins are replaced. All 2 × 227 answers equal Node's. A second trial
+  shows that each of the 45 replacements takes effect when compiled.
 - No test262 file was compiled for this issue.
 
 `tests/helpers/temporal-replaced-built-ins.ts` names the 45 built-ins: methods of WeakMap, Array, String, Date, Function, Math,
 Reflect and Object, and the iterators of Array and String.
+
+### Limit
+
+A program that replaces the global `RangeError` or `TypeError` gets its own class from the library. `intrinsics.ts` names the two
+when it creates an error, because the Prepared path refuses `const kept = TypeError; new kept()` (compiler of 7dea763bf9).
 
 ### Cost
 
@@ -157,6 +165,61 @@ and clock seconds of the test for vitest:
 
 A larger heap for vitest changes nothing (2,048 and 4,096 MB: 333 and 325 s). `vitest.config.ts` turns the self-checks on, and
 the test262 workers turn them off.
+
+## Proposal: one compiled program for the library
+
+2026-12-23, for issue 8594 (the test files) and step 4 of issue 8374 (the image). Not decided and not built. The trial was a
+throwaway program.
+
+**Which modules.** All 47 of `TEMPORAL_MODULES`, in that order, as one script text without types, imports and exports
+(`linkedTemporalLibrary()`). No split by type: the types create each other, and the whole library takes 37 s of compile CPU
+where one type takes 19 to 32 s.
+
+**Which exports.** One name, `Temporal`, from `index.ts`. The other top-level names belong to the library only. `index.ts` also
+makes the only write to a built-in: it adds `Date.prototype.toTemporalInstant`. For the image this means:
+
+- The list of exported names is `["Temporal"]`. The method on `Date` needs no name.
+- The library must start before the program. `intrinsics.ts` takes the built-ins then.
+- The text is isolated in the sense of issue 8374, and the scan of this issue proves it: after the start the library reads no
+  built-in that a program can replace. The exceptions are `RangeError` and `TypeError`, see "Limit".
+- Not checked: whether the compiler's question "may this text write a built-in" also sees a write through the kept
+  `defineProperty`.
+
+**How the test files reach it.**
+
+| Test | Reaches the library by | Checks | Cost |
+| --- | --- | --- | --- |
+| program of each type, in Node (as today) | the linked text | 635 answers against literals; those of the nine types also with 45 built-ins replaced | 1 to 3 s per type |
+| test262 files, in Node (as today) | the linked text, `temporal-test262.ts` | 4,611 files | 3 to 6 s per type |
+| **one compiled program (new)** | the linked text, later the image | no function body aborts; each of the 225 public functions and getters once before and once after the replacement | 91 s CPU and 1.4 GB as a bundle, 376 s and 1.6 GB with the self-checks |
+
+**How it is compiled.** With the compiler as a bundle in a process of its own, like the test262 workers, not with the modules
+that vitest loads. The eleven files of today need 2.7 to 3.8 GB each in vitest, and one of them was killed for it in the first
+push of this issue (`tests/issue-8579-temporal-own-built-ins.test.ts`, 3.8 GB). The self-checks stay on only if they get faster
+(issue 8657); they check the compiler, and this test checks the library.
+
+The compiled program is a table of names and arguments, not calls written out: `["add", ["P1M"], "round", ["hour"]]`. That keeps
+its text at 6,163 characters. It makes 227 answers per run. A check in Node counts the public functions and getters that the
+table does not reach, so that a new one cannot be forgotten; in the trial it was none.
+
+**What goes away:** the compiled case in the ten files of the types and parts, and the common program of this issue. They cost
+2,438 CPU seconds together today.
+
+**What the table does not cover:** errors for wrong arguments (it has eleven errors: the TypeError of `valueOf` for eight types
+and three RangeErrors), the order of observable property reads, subclassing, and the text of `toLocaleString`, which it only
+compares with Node. test262 covers these in Node; compiled, that is the task of the test262 runs with the image.
+
+**`Temporal.Now`.** `Date.now()` is 0 on the standalone Prepared path on purpose (#8154), so the table compares the clock with
+`Date.now()` and expects no time. 26 of the 4,603 files read the clock: 25 in `Temporal/Now` and
+`PlainDateTime/prototype/with/calendar-temporal-object-throws.js`. One of them, `Now/instant/return-value-value.js`, calls
+`Date.now` itself. With `Date.now` replaced by `() => 0` before the library starts, all 4,603 files pass in Node (2026-12-23).
+So the clock at 0 is no gap for test262.
+
+**What is lost:** the 635 answers of the type programs are then checked in Node only. A wrong answer of the compiler for a rare
+option can go unnoticed until the test262 files run compiled. When the image exists, a type program is a small consumer of it
+and can be compiled again.
+
+**Tried and dropped:** all type programs joined into one program. The compile ran out of memory at 12.8 GB.
 
 ## Built-ins that the Prepared path lacks
 
