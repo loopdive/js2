@@ -15,7 +15,7 @@ related: [8039, 8071, 8253]
 assignee: "ttraenkler/session-f"
 depends_on: [8602]
 loc-budget-allow:
-  # 2026-12-23 (#8254): +1 line, the catalog row of the revocation functions' algorithm. The catalog is the one table
+  # 2026-12-23 (#8254): +2 lines, the catalog row of the revocation functions' algorithm and the mark of `revocable` as native. The catalog is the one table
   # of the realm's rows.
   - src/runtime/contracts/native-realm-catalog.ts
 ---

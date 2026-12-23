@@ -20,8 +20,10 @@ import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.j
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
 
-/** §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's,
- * (#8254) none of the way revoked. */
+/**
+ * §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's;
+ * (#8254) a revoked proxy on the way there throws.
+ */
 export function isArrayValue(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId): IrInstr[] {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     if (kind !== "proxy") return arrayBrandOfKind(b, value, kind)(r);

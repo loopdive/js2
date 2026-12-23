@@ -45,7 +45,7 @@ it("isolates detached revokers and preserves callable identity through forwardin
   );
 }, 180000);
 
-it("throws from every operation on a revoked proxy, and makes each revoker a plain anonymous function", async () => {
+it("throws from the operations on a revoked proxy, and makes each revoker a plain anonymous function", async () => {
   await agreesWithNode(
     `
     var log = [];
@@ -68,8 +68,14 @@ it("throws from every operation on a revoked proxy, and makes each revoker a pla
     note("prevent", function () { return Object.preventExtensions(revoked({})); });
     note("call", function () { return revoked(function () { return 1; })(); });
     note("construct", function () { return new (revoked(function () {}))(); });
+    note("newTargetRealm", function () { var r = Proxy.revocable(function () {}, { get: function () { r.revoke(); } }); return typeof new r.proxy(); });
+    note("newTargetRead", function () { var r = Proxy.revocable(function () { this.a = 1; }, { get: function (t, k) { r.revoke(); return t[k]; } }); return new r.proxy().a; });
     note("isArray", function () { return Array.isArray(Proxy.revocable([], {}).proxy) + "" + Array.isArray(new Proxy(revoked([]), {})); });
     note("concat", function () { return [].concat(revoked([1])).length; });
+    note("concatRevokes", function () { var r = Proxy.revocable({}, { get: function () { r.revoke(); } }); return [].concat(r.proxy).length; });
+    note("concatReads", function () { var n = 0; var i = Proxy.revocable([1], {}); var o = new Proxy(i.proxy, { get get() { n++; return undefined; } }); i.revoke(); try { [].concat(o); } catch (e) { return n + e.name; } });
+    note("concatThrows", function () { var i = Proxy.revocable([1], {}); var o = new Proxy(i.proxy, { get: function () { throw new RangeError(); } }); i.revoke(); return [].concat(o); });
+    note("concatReceiver", function () { return [].concat.call(new Proxy([1, 2], {}), [3], 4).join(); });
     note("argument", function () { var r = Proxy.revocable(function (a) { return a; }, {}); return r.proxy((r.revoke(), 3)); });
     var out = log.join("\\n");
   `,

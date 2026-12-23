@@ -93,7 +93,10 @@ export const buildProxyCallableDefinition = (proxyTypeIdx: number, isFunction: r
   ],
 });
 
-/** (#8254) `(externref, externref) -> ()`: an absent handler marks revocation. The private target still supplies the immutable call/construct capabilities. */
+/**
+ * (#8254) `(externref, externref) -> ()`: stores param 1, the absent handler that marks the proxy param 0 revoked. The
+ * target stays, which decides whether the proxy has [[Call]] and [[Construct]].
+ */
 export const buildProxyRevokeDefinition = (proxyTypeIdx: number): Definition => ({
   locals: [],
   body: [

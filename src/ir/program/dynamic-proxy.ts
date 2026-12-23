@@ -10,7 +10,8 @@
  * share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]], [[Set]] and [[Delete]] are one
  * function each in the program (dynamic-object-operations.ts), which the built-ins call too. Unsupported operations
  * abort, including handlers that are proxies, invariant checks against a proxy target, and [[Set]] without a trap
- * (OrdinarySet would define the property on the proxy as its Receiver).
+ * (OrdinarySet would define the property on the proxy as its Receiver). (#8254) Every operation on a revoked proxy throws
+ * before its trap's lookup ({@link unlessRevoked}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -154,7 +155,7 @@ interface InternalMethod {
   readonly forward: (target: IrValueId) => Arm;
 }
 
-/** A {@link forwardingWalk}: its instructions, the object it reached and the slot of the trap it found. */
+/** A {@link forwardingWalk}: its instructions, the object it reached and the slots of the trap it found and of its handler. */
 interface ForwardingWalk {
   readonly instrs: IrInstr[];
   readonly reached: IrValueId;

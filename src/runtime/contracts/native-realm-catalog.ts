@@ -30,7 +30,7 @@ import {
   intlServicePath,
   type IntlServiceName,
 } from "../../shared/contracts/intl-services.js";
-import { PROXY_ID, REVOKER_ID, PROXY_LENGTH, PROXY_STATICS } from "../../shared/contracts/proxy.js";
+import { PROXY_ID, PROXY_LENGTH, PROXY_STATICS, REVOKER_ID } from "../../shared/contracts/proxy.js";
 import {
   SPECIES_CONSTRUCTORS,
   speciesGetterId,
@@ -605,6 +605,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   StringIteratorPrototype: ITERATOR_OBJECT_METHODS,
   Promise: NATIVE_PROMISE_STATICS,
   "Promise.prototype": NATIVE_PROMISE_METHODS,
+  Proxy: PROXY_STATICS.map(([name]) => name),
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [

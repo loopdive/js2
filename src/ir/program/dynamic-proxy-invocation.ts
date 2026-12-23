@@ -88,11 +88,25 @@ function forwardedConstruct(
   // The existing invocation record can publish only the actual callee.
   if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
   const f = b.functionOperations;
+  // §10.1.14 GetPrototypeFromConstructor. The realm of the default prototype is the last target's (GetFunctionRealm).
   const throughGet =
     (proxy: IrValueId): Arm =>
     (r) => {
-      const name = namedKey(b, "prototype");
-      return [...name.instrs, objectOperation(b, "get", [proxy, name.key, proxy], r)];
+      const [name, prototype] = [namedKey(b, "prototype"), b.fresh()];
+      const primitive: Arm = (s) => [...liveProxyBase(b, instr, proxy, "construct").instrs, carried(prototype, s)];
+      return [
+        ...name.instrs,
+        objectOperation(b, "get", [proxy, name.key, proxy], prototype),
+        ...b.answeringProxies.splitKinds(
+          instr,
+          prototype,
+          (kind) => IS_OBJECT[kind],
+          (s) => [carried(prototype, s)],
+          () => primitive,
+          r,
+          CARRIER,
+        ),
+      ];
     };
   const readPrototype = byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(f, fn, r), CARRIER);
   const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
