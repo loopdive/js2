@@ -7,7 +7,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import type { StringBackendEmitter } from "../src/ir/backend/string-contract.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { wasmValueTypeConverter } from "../src/ir/backend/wasm-lowering.js";
 import type { AllocSiteId, IrFuncRef, IrGlobalRef, IrValueId, IrFunction } from "../src/ir/core/nodes.js";
 import type { IrBindingId } from "../src/shared/contracts/ir-identity.js";
@@ -216,7 +216,7 @@ describe("IR source maps: string operation extraction", () => {
       const lowered = lowerIrFunctionBody(
         fn,
         resolver,
-        new WasmGcEmitter(resolver),
+        new NeutralEmitter(resolver),
         wasmValueTypeConverter("wasmgc", resolver, fn.name),
       );
       expect(spy).toHaveBeenCalledTimes(1);
@@ -229,7 +229,7 @@ describe("IR source maps: string operation extraction", () => {
   });
 
   it("preserves the real emitter refusal when the runtime contract is absent", () => {
-    const emitter = new WasmGcEmitter();
+    const emitter = new NeutralEmitter();
     const out: Instr[] = [];
     const emitted: IrValueId[] = [];
     expect(() =>
@@ -289,7 +289,7 @@ describe("IR source maps: string operation extraction", () => {
       generic.emitStringOperation({kind:'string.concat', lhs:0, rhs:1, alloc:37},
         {emitter, emitValue(v,out) {out.push(v)}}, trace);
       assert.deepEqual(trace, [0,1,'terminal']);
-      await assert.rejects(import('./src/ir/backend/wasmgc-emitter.ts'), /forbidden dependency:/);
+      await assert.rejects(import('./src/ir/backend/neutral-emitter.ts'), /forbidden dependency:/);
       console.log(JSON.stringify([...visited]));
     `;
     const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {

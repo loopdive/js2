@@ -9,11 +9,12 @@
  * primitive, so it is skipped too: the realm's Get answers `undefined` for it, which is skipped the same way) and its
  * `toString` "[object Object]", (#7671) but in a program that can leave an object without the `toString` that constant
  * stands for (`ToPrimitiveBuilders.rootToString`); (F1b) a function's absent `toString` is Function.prototype.toString,
- * the source text the closure does not carry, which the hint answers (`ToPrimitiveBuilders.sourceText`). (#7574) Where the
+ * whose text the hint answers (`ToPrimitiveBuilders.sourceText`): (#8327) the one a source closure keeps, else (#8631)
+ * a built-in's own, else the run-time abort. (#7574) Where the
  * realm's root holds its own conversion methods, the chain's Get is an object's whole answer (a method its chain lacks
- * is absent: a null-prototype chain, a deleted method), and a function's `toString` is the one it owns, else (#7557)
- * the one the program wrote on Function.prototype (`ToPrimitiveBuilders.functionPrototype`), else
- * Function.prototype's own, never the root's behind it (`ToPrimitiveBuilders.hasOwn`). In a program that creates no
+ * is absent: a null-prototype chain, a deleted method), and a function's `toString` is the one its chain holds up to
+ * (#7557) the one the program wrote on Function.prototype, else Function.prototype's own, never the root's behind it
+ * (`ToPrimitiveBuilders.functionMethod`). In a program that creates no
  * function value no method can be callable, so only `toString` is consulted. `@@toPrimitive` (§7.1.1 step 2) is reachable only
  * by naming `Symbol`, and such a program refuses by name. (#7354 G1) An error's `toString` is the realm's
  * Error.prototype.toString, which the dispatcher cannot call: recognised by identity and answered here; (#7561) so are
@@ -26,6 +27,7 @@ import { irClosureMethodReference } from "../core/closure-invocation-callables.j
 import { realmCall, typeError, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { carried } from "./dynamic-value-types.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
 
 /** The builders OrdinaryToPrimitive is written with. */
@@ -41,7 +43,7 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly isCallable: ((value: IrValueId, result: IrValueId) => IrInstr) | undefined;
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
-  /** (F1b) The hint's answer of Function.prototype's source text, which the closure does not carry, into `result`. */
+  /** (F1b) The hint's answer of a function's source text, into `result`. */
   readonly sourceText: (result: IrValueId) => IrInstr[];
   /** The run-time abort of a receiver whose conversion the realm lacks (a Date), as the answer it never produces. */
   readonly unsupported: (result: IrValueId) => IrInstr[];
@@ -56,15 +58,11 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    */
   readonly builtinOnly?: (result: IrValueId) => IrInstr[];
   /**
-   * (#7574) Where the realm's root holds its conversion methods (the program holds the Object family): whether `object`
-   * owns `key` (HasOwnProperty), into the i32 `result`.
+   * (#7574, #8631) Where the realm's root holds its conversion methods (the program holds the Object family), which a
+   * function's chain reaches behind Function.prototype's, which the realm lacks: `held` where the chain of `callee`
+   * answers `key` before that, else `absent`.
    */
-  readonly hasOwn?: (object: IrValueId, key: IrValueId, result: IrValueId) => IrInstr[];
-  /**
-   * (#7557) Where the program holds the Function family, and so can write Function.prototype: the realm's
-   * Function.prototype, into `result`.
-   */
-  readonly functionPrototype?: (result: IrValueId) => IrInstr[];
+  readonly functionMethod?: (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm) => Arm;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
    * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`): Object.prototype.toString of
@@ -105,21 +103,11 @@ export function ordinaryToPrimitive(
     const named = text(name, key);
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
     // one. A root that holds its `toString` leaves an object's chain none to lack.
-    if (name !== "toString" || (b.hasOwn && kind === "object")) return [...named, ...method(r)];
+    if (name !== "toString" || (b.functionMethod && kind === "object")) return [...named, ...method(r)];
+    if (b.functionMethod) return [...named, ...b.functionMethod(object, key, method, b.sourceText)(r)];
+    const held = b.fresh();
     const absent = kind === "object" ? rootToString : b.sourceText;
-    const where = (holds: (held: IrValueId) => IrInstr[], otherwise: (s: IrValueId) => IrInstr[]) => {
-      const held = b.fresh();
-      return (s: IrValueId): IrInstr[] => [...holds(held), b.branch(held, method, otherwise, s, b.carrier)];
-    };
-    const { hasOwn, functionPrototype } = b;
-    if (!hasOwn) return [...named, ...where((held) => [realmCall("js.object.has", [object, key], held)], absent)(r)];
-    // The realm lacks Function.prototype's `toString`, so a chain read would find the root's behind it: a function's is
-    // the one it owns, else the one the program wrote on Function.prototype.
-    const prototype = b.fresh();
-    const written = functionPrototype
-      ? (s: IrValueId) => [...functionPrototype(prototype), ...where((held) => hasOwn(prototype, key, held), absent)(s)]
-      : absent;
-    return [...named, ...where((held) => hasOwn(object, key, held), written)(r)];
+    return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, b.carrier)];
   };
   // A Date's default hint differs from the numeric one, and Date.prototype's conversions are not held yet: a Date
   // aborts before any read.

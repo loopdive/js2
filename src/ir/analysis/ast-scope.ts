@@ -38,7 +38,13 @@ import {
   isScriptVarFunction,
 } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
-import { occurrenceIsWriteTarget, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  identifierWritesOf,
+  occurrenceIsWriteTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../../shared/binding-writes.js";
 import { isSimpleParameterList } from "../../shared/is-strict-function.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
@@ -260,6 +266,182 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+const lexicalDeclarators = new WeakMap<ts.Node, ReadonlyMap<string, ts.VariableDeclaration>>();
+
+/** The `let` or `const` declaration `identifier` names, when a declarator binds that name by itself. */
+export function lexicalVariableDeclarationOf(identifier: ts.Identifier): ts.VariableDeclaration | undefined {
+  const scope = bindingScope(identifier, false);
+  if (!scope) return undefined;
+  let declarators = lexicalDeclarators.get(scope);
+  if (!declarators) lexicalDeclarators.set(scope, (declarators = lexicalDeclaratorsIn(scope)));
+  return declarators.get(identifier.text);
+}
+
+function lexicalDeclaratorsIn(scope: ts.Node): ReadonlyMap<string, ts.VariableDeclaration> {
+  const declarators = new Map<string, ts.VariableDeclaration>();
+  for (const declaration of lexicalDeclarations(scope)) {
+    const list = ts.isVariableStatement(declaration) ? declaration.declarationList : declaration;
+    if (!ts.isVariableDeclarationList(list) || isVarList(list)) continue;
+    for (const declarator of list.declarations) {
+      const { name } = declarator;
+      if (ts.isIdentifier(name) && !declarators.has(name.text)) declarators.set(name.text, declarator);
+    }
+  }
+  return declarators;
+}
+
+/** A binding, the scope that has it, and what may store into it besides its declaration: `undefined` for anything. */
+interface StoredBinding {
+  readonly scope: ts.Node;
+  readonly binding: ts.Node;
+  readonly stores: readonly ts.Node[] | undefined;
+}
+
+const storedBindings = new WeakMap<ts.Node, Map<string, StoredBinding | undefined>>();
+
+function storedBindingOf(identifier: ts.Identifier): StoredBinding | undefined {
+  const scope = bindingScope(identifier, false);
+  if (!scope) return undefined;
+  const { text } = identifier;
+  const answers = storedBindings.get(scope) ?? new Map<string, StoredBinding | undefined>();
+  storedBindings.set(scope, answers);
+  if (!answers.has(text)) {
+    const binding = lexicalVariableDeclarationOf(identifier) ?? variableOfFunction(scope, text);
+    answers.set(text, binding && { scope, binding, stores: storesInto(scope, text, binding) });
+  }
+  return answers.get(text);
+}
+
+/** The `let`, `const`, parameter or function `var` `identifier` names. */
+export function bindingOf(identifier: ts.Identifier): ts.Node | undefined {
+  return storedBindingOf(identifier)?.binding;
+}
+
+/**
+ * The `let`, `const`, parameter or function `var` `identifier` names, when nothing stores into it but its declaration.
+ * A `var` may be read before that.
+ */
+export function unwrittenBindingOf(identifier: ts.Identifier): ts.Node | undefined {
+  const found = storedBindingOf(identifier);
+  return found?.stores?.length === 0 ? found.binding : undefined;
+}
+
+/**
+ * The same, when nothing stores into it while `region` runs. `region` does not suspend. A store before or after it counts
+ * only in the function that has both the binding and `region`: another function, or a call of the same one that shares
+ * the binding, could run in between.
+ */
+export function bindingHeldIn(identifier: ts.Identifier, region: ts.Node): ts.Node | undefined {
+  const found = storedBindingOf(identifier);
+  if (!found?.stores) return undefined;
+  const { scope, binding, stores } = found;
+  const isInScopeItself = (node: ts.Node): boolean => {
+    let at = node;
+    while (at && at !== scope && at !== region && !isFunctionScopeBoundary(at) && !ts.isClassLike(at)) at = at.parent;
+    return at === scope;
+  };
+  // A generator that `region` resumes may run the declaration of its `var` once more.
+  const declaresOnce = !(scope as Partial<ts.FunctionLikeDeclaration>).asteriskToken || !isVarDeclarator(binding);
+  if (stores.length === 0 && declaresOnce) return binding;
+  return isInScopeItself(region.parent) && stores.every(isInScopeItself) ? binding : undefined;
+}
+
+const identifiersByName = new WeakMap<ts.Node, ReadonlyMap<string, readonly ts.Identifier[]>>();
+
+/**
+ * Every identifier with the name of `identifier` in the block or function that binds it: all that can mean the same
+ * binding, and maybe others. `undefined` for a binding of a script, a module or a namespace, which other files may name.
+ */
+export function namesakesOf(identifier: ts.Identifier): readonly ts.Identifier[] | undefined {
+  const scope = storedBindingOf(identifier)?.scope;
+  if (!scope || ts.isSourceFile(scope) || ts.isModuleBlock(scope)) return undefined;
+  let byName = identifiersByName.get(scope);
+  if (!byName) {
+    const found = new Map<string, ts.Identifier[]>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node)) {
+        const alike = found.get(node.text);
+        if (alike) alike.push(node);
+        else found.set(node.text, [node]);
+      }
+      forEachChild(node, visit);
+    };
+    visit(scope);
+    identifiersByName.set(scope, (byName = found));
+  }
+  return byName.get(identifier.text);
+}
+
+function isVarDeclarator({ parent }: ts.Node): boolean {
+  return ts.isVariableDeclarationList(parent) && isVarList(parent);
+}
+
+/** Whether `binding` (see {@link bindingOf}) has its value whenever `node` runs, so that a read cannot throw. */
+export function isInitializedAt(binding: ts.Node, node: ts.Node): boolean {
+  if (!ts.isVariableDeclaration(binding) || isVarDeclarator(binding)) return true;
+  if (binding.end > node.pos) return false;
+  // Below the scope they share, the source is in the order it runs in, but for hoisted functions and `switch` clauses.
+  let at = node.parent;
+  for (; at.pos > binding.pos || at.end < binding.end; at = at.parent) if (ts.isFunctionDeclaration(at)) return false;
+  return !ts.isCaseBlock(at);
+}
+
+/** The parameter `name` of the function `scope`, or else its first `var` declarator of that name with a value. */
+function variableOfFunction(scope: ts.Node, name: string): ts.Node | undefined {
+  if (!isFunctionScopeBoundary(scope)) return undefined;
+  const isNamed = (binding: ts.BindingName): boolean => ts.isIdentifier(binding) && binding.text === name;
+  const { parameters } = scope as ts.SignatureDeclaration;
+  return (
+    parameters.find((parameter) => !parameter.dotDotDotToken && isNamed(parameter.name)) ??
+    storesOf(scope).variables.get(name)
+  );
+}
+
+/** By name: every store in a scope, with the name it writes to, and the first `var` declarator with a value. */
+interface ScopeStores {
+  readonly stores: ReadonlyMap<string, readonly { readonly node: ts.Node; readonly target?: ts.Identifier }[]>;
+  readonly variables: ReadonlyMap<string, ts.VariableDeclaration>;
+}
+
+const scopeStores = new WeakMap<ts.Node, ScopeStores>();
+
+/** Walks `scope` once for all of its names. */
+function storesOf(scope: ts.Node): ScopeStores {
+  const known = scopeStores.get(scope);
+  if (known) return known;
+  const stores = new Map<string, { node: ts.Node; target?: ts.Identifier }[]>();
+  const variables = new Map<string, ts.VariableDeclaration>();
+  const add = (name: string, node: ts.Node, target?: ts.Identifier): void => {
+    const found = stores.get(name);
+    if (found) found.push({ node, target });
+    else stores.set(name, [{ node, target }]);
+  };
+  const visit = (node: ts.Node, nested: boolean): void => {
+    if (ts.isFunctionDeclaration(node) && node !== scope && node.name) add(node.name.text, node);
+    for (const { target } of identifierWritesOf(node)) add(target.text, node, target);
+    if (!nested && ts.isVariableDeclaration(node) && node.initializer && isVarDeclarator(node)) {
+      if (ts.isIdentifier(node.name) && !variables.has(node.name.text)) variables.set(node.name.text, node);
+    }
+    const isNested = nested || (node !== scope && isFunctionScopeBoundary(node));
+    forEachChild(node, (child) => visit(child, isNested));
+  };
+  visit(scope, false);
+  const all = { stores, variables };
+  scopeStores.set(scope, all);
+  return all;
+}
+
+/** What in `scope` but `declaration` stores into its `name`; `undefined` where `eval`, `with` or `arguments[0]` may. */
+function storesInto(scope: ts.Node, name: string, declaration: ts.Node): readonly ts.Node[] | undefined {
+  if (hasDynamicScope(scope)) return undefined;
+  if (isFunctionScopeBoundary(scope) && ownArgumentsObjectUse(scope as ts.SignatureDeclaration) !== "none")
+    return undefined;
+  const found = storesOf(scope).stores.get(name) ?? [];
+  return found
+    .filter(({ node, target }) => !target || (node !== declaration && !bindsBelow(target, scope)))
+    .map(({ node }) => node);
+}
+
 /**
  * Whether a scope strictly inside `boundary` binds `identifier`: a `let`, `const`, class or catch parameter of a block
  * between the two. A `with` body's reference consults the statement's object Environment Record only past those.
@@ -368,6 +550,16 @@ function ownsArgumentsObject(scope: ts.Node): boolean {
  * arguments object leaves out its `var`s and its own name: neither keeps the object from being created.
  */
 function scopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<string> {
+  const cache = argumentsObject ? argumentsObjectScopeNames : ownScopeNames;
+  let names = cache.get(scope);
+  if (!names) cache.set(scope, (names = collectScopeNames(scope, argumentsObject)));
+  return names;
+}
+
+const ownScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
+const argumentsObjectScopeNames = new WeakMap<ts.Node, ReadonlySet<string>>();
+
+function collectScopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<string> {
   const names = new Set<string>();
   if (argumentsObject && ownsArgumentsObject(scope)) {
     for (const parameter of (scope as ts.SignatureDeclaration).parameters) addBindingNames(parameter.name, names);
@@ -443,19 +635,37 @@ const argumentObjectShapes = new WeakMap<ArgumentsFrameOwner, false | ReadonlySe
 
 /**
  * (#8464) A function whose Prepared entry can take its invocation's arguments: a declaration, an expression, and an
- * object literal's method or accessor, whose closure is lowered as an expression's.
+ * object literal's method or accessor, a synchronous generator method (#8314), or (#8229) a class constructor or
+ * ordinary method.
  */
 export type ArgumentsFrameOwner =
   | ts.FunctionDeclaration
   | ts.FunctionExpression
   | ts.MethodDeclaration
-  | ts.AccessorDeclaration;
+  | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 export function hasArgumentsFrame(fn: ts.Node): fn is ArgumentsFrameOwner {
   return (
     ts.isFunctionDeclaration(fn) ||
     ts.isFunctionExpression(fn) ||
+    (ts.isMethodDeclaration(fn) && generatorArgumentsMethod(fn)) ||
+    hasClassArgumentsFrame(fn) ||
     ((ts.isMethodDeclaration(fn) || ts.isAccessor(fn)) && ts.isObjectLiteralExpression(fn.parent))
+  );
+}
+
+/**
+ * (#8229) A class constructor or ordinary method, whose entry takes its arguments as a function expression's does.
+ * Class code is strict: no index aliases a parameter.
+ */
+export function hasClassArgumentsFrame(fn: ts.Node): boolean {
+  if (ts.isConstructorDeclaration(fn)) return true;
+  return (
+    ts.isMethodDeclaration(fn) &&
+    ts.isClassLike(fn.parent) &&
+    !fn.asteriskToken &&
+    !(ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async)
   );
 }
 
@@ -472,10 +682,14 @@ function isNestedDeclaration(fn: ts.SignatureDeclaration): boolean {
   return ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
 }
 
-/** The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage. */
+/**
+ * The formals a materialized arguments object must alias in sloppy code. An empty set needs only ordinary storage.
+ * (#8229) A constructor's object maps none; an ordinary class method's entry builds no object.
+ */
 export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
   if (
     !hasArgumentsFrame(fn) ||
+    (ts.isMethodDeclaration(fn) && hasClassArgumentsFrame(fn)) ||
     !fn.body ||
     fn.asteriskToken ||
     fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
@@ -533,8 +747,9 @@ export function mappedArgumentNames(fn: ts.Node): ReadonlySet<string> | false {
     return forEachChild(node, (child) => visit(child, nested));
   };
   const names = [...fn.parameters, fn.body].some((part) => visit(part, false)) ? false : observed;
-  argumentObjectShapes.set(fn, names);
-  return names;
+  const mapped = names && ts.isConstructorDeclaration(fn) ? new Set<string>() : names;
+  argumentObjectShapes.set(fn, mapped);
+  return mapped;
 }
 
 /** (#8269) The entry builds `fn`'s arguments object as the binding its body's `var arguments` or `=` rebinds. */
@@ -610,17 +825,31 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   };
   forEachChild(fn, visit);
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
-  // parameter. A nested declaration is lifted as a closure that builds no arguments frame, so no indexed read in it
-  // is served. Its literal reads stay "indexed" as before #7717 (a caller's over-arity call is planned, the read
-  // aborts its body); a computed read keeps the "other" it had before, the caller-side refusal and abort reason.
-  // Either symmetric rule would change existing Prepared output for a shape this issue does not serve.
+  // parameter; (#8229) a class member's frame maps none and keeps the written position to itself. A nested declaration
+  // is lifted as a closure that builds no arguments frame, so no indexed read in it is served. Its literal reads stay
+  // "indexed" as before #7717 (a caller's over-arity call is planned, the read aborts its body); a computed read keeps
+  // the "other" it had before, the caller-side refusal and abort reason. Either symmetric rule would change existing
+  // Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
-  if ((computedReads && (mutates || isNestedDeclaration(fn))) || (!ts.isFunctionDeclaration(fn) && mutates))
+  if (
+    (computedReads && (mutates || isNestedDeclaration(fn))) ||
+    (!(ts.isFunctionDeclaration(fn) || hasClassArgumentsFrame(fn)) && mutates)
+  )
     use = "other";
+  if (generatorArgumentsMethod(fn) && (computedReads || mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
   const plan = { use, writes, deletes, extras, computedReads, rebinds };
   argumentsObjectUses.set(fn, plan);
   return plan;
+}
+
+/** Sync generator methods can carry their entry values into a suspended body. */
+export function generatorArgumentsMethod(fn: ts.SignatureDeclaration): boolean {
+  return (
+    ts.isMethodDeclaration(fn) &&
+    !!fn.asteriskToken &&
+    !fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  );
 }
 
 /**

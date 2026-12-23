@@ -69,6 +69,7 @@ on:
       - "scripts/test262-edition-ratchet.ts"
       - "scripts/test262-edition-ratchet-baseline.json"
       - "scripts/test262-edition-verdict.sh"
+      - "scripts/build-test262-bundles.sh"
       - "scripts/test262-post-merge-alarm.mjs"
       - "scripts/lib/test262-timeout-watch.mjs"
       - ".github/actions/test262-runner-setup/action.yml"
@@ -1417,14 +1418,15 @@ jobs:
 
   test262-ir-measurement-shard:
     name: test262 IR standalone measurement shard ${{ matrix.chunk }}
-    needs: [compiler-path-measurement-plan, gate]
+    # Not `gate` (#8796): it is a required check itself, so waiting for it only
+    # delays the shards.
+    needs: compiler-path-measurement-plan
     # (#7551) `!cancelled()` + explicit results: `changes` (an ancestor of the
     # plan) does not run on schedule, and GitHub propagates a skipped ancestor
     # through the plan's always() into any dependant without a status function
     # (the #3611 hazard) — the daily full run would be skipped silently.
     if: |
       !cancelled() &&
-      (github.event_name != 'merge_group' || needs.gate.result == 'success') &&
       needs.compiler-path-measurement-plan.outputs.deferred == '' &&
       needs.compiler-path-measurement-plan.result == 'success' &&
       needs.compiler-path-measurement-plan.outputs.run == 'true'
@@ -1563,13 +1565,21 @@ jobs:
           submodules: recursive
           # The edition baseline is searched on the first-parent lineage.
           fetch-depth: ${{ needs.compiler-path-measurement-plan.outputs.scope == 'edition' && 30 || 1 }}
+          # (#8818) The queue waits for this job. An edition report reads only
+          # these files; a re-check fetches the rest itself.
+          sparse-checkout: |
+            /*
+            ${{ needs.compiler-path-measurement-plan.outputs.scope == 'edition' && '!/*/' || '' }}
+            /.github/actions/
+            /scripts/
+            /test262/
+            /tests/test262-*.ts
+          sparse-checkout-cone-mode: false
           # (#7537) This job runs the measured code; keep no token in .git.
           persist-credentials: false
       - uses: ./.github/actions/setup-node-pnpm
-      # (#7537) The bundles are for the re-check; the IR lane links no provider.
-      - uses: ./.github/actions/test262-runner-setup
-        with:
-          providers: "false"
+      - name: Set up node dependencies
+        run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v7
         with:
           pattern: test262-measurement-ir-standalone-shard-*

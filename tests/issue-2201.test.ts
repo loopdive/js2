@@ -62,7 +62,7 @@ describe("#2201 — logical-assignment NamedEvaluation", () => {
   it("a named function RHS keeps its own name (NOT renamed to the LHS)", async () => {
     expect(
       await nameMatches(`
-        let a: any = 1;
+        let a: any = 0;
         a ||= function g() {};
         export function test(): number { return a.name === "g" ? 1 : 0; }
       `),

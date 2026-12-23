@@ -102,7 +102,8 @@ type CapturingFunction =
   | ts.FunctionExpression
   | ts.MethodDeclaration
   | ts.GetAccessorDeclaration
-  | ts.SetAccessorDeclaration;
+  | ts.SetAccessorDeclaration
+  | ts.ConstructorDeclaration;
 
 /** Conservatively collect writes in the function-like enclosing a lifted closure. */
 function collectOuterWrites(fn: CapturingFunction): Set<string> {

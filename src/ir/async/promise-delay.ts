@@ -28,7 +28,8 @@ export interface IrPromiseDelayResolver {
   resolveOwner(owner: ts.FunctionDeclaration): IrPromiseDelayCertification | undefined;
 }
 
-function hasAsyncModifier(node: ts.Node & { readonly modifiers?: ts.NodeArray<ts.ModifierLike> }): boolean {
+/** Whether `node` carries the `async` modifier. */
+export function hasAsyncModifier(node: ts.Node & { readonly modifiers?: ts.NodeArray<ts.ModifierLike> }): boolean {
   return node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) === true;
 }
 

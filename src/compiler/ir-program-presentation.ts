@@ -337,6 +337,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
+    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+      (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
     (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
@@ -577,7 +579,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
@@ -684,9 +689,9 @@ const asyncDemand = (fn: Pick<PreparedIrFunction, "asyncPlan" | "asyncRuntime">)
   fn.asyncPlan?.kind !== "generator" && Boolean(fn.asyncPlan || fn.asyncRuntime);
 /**
  * The numeric presentation contract. (#7354 R) An authenticated native setup (standalone) owns reference values:
- * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens a data copy and
- * authenticates the post-state while the Prepared self-checks are on, so the emission the receipts check stays the
- * completed one. Answers whether it is needed.
+ * it asks for the detached finalization (`beginPreparedPresentationFinalization`), which widens the module and,
+ * while the Prepared self-checks are on, authenticates the post-state against a copy, so the emission the receipts check
+ * stays the completed one. Answers whether it is needed.
  */
 function checkResourceDemand(
   program: PreparedIrProgram,
@@ -896,6 +901,14 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
+  for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
+    if (
+      joinedExports.has(entry.name) ||
+      !mod.exports.some((row) => row.name === entry.name && row.desc.kind === "func" && row.desc.index === entry.index)
+    )
+      gap("exports", "unjoined-physical-export", "exception reader export mismatch");
+    else joinedExports.add(entry.name);
+  }
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {
     if (row.desc.kind !== "func" && row.desc.kind !== "global") continue;
@@ -1126,7 +1139,9 @@ export function beginPreparedPresentationFinalization(
   const { plan, original } = record;
   for (const row of original) verifyDataObservation(row);
   if (emittedPhysicalSetupPlan(presentation.emission) !== plan) finalizationFailure("invalid-presentation");
-  const outputModule = copyModuleData(releaseOwnedFunctions(presentation.emission.module));
+  const released = releaseOwnedFunctions(presentation.emission.module);
+  // (#8794) The copy keeps the original comparable; without observations of it the finalizers rewrite the module itself.
+  const outputModule = original.length > 0 ? copyModuleData(released) : released;
   const token = Object.freeze({ outputModule });
   finalizations.set(token, {
     presentation,

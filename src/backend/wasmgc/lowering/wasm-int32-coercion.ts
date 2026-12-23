@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr } from "../../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Three reusable i64 locals required by the exact Wasm 32-bit coercion. */
 export interface WasmInt32CoercionScratch {
@@ -18,7 +19,7 @@ export interface WasmInt32CoercionScratch {
  * that conversion would saturate, the bits of the IEEE-754 significand are shifted
  * into place; NaN and the infinities have the greatest exponent and give 0.
  */
-export function emitWasmInt32Coercion(out: Instr[], scratch: WasmInt32CoercionScratch): void {
+export function emitWasmInt32Coercion(out: LoweredInstr[], scratch: WasmInt32CoercionScratch): void {
   if (replaceInt32Producer(out)) return;
   const { bits, exponent, sign } = scratch;
   const truncated: Instr[] = [
@@ -77,7 +78,7 @@ export function emitWasmInt32Coercion(out: Instr[], scratch: WasmInt32CoercionSc
 }
 
 /** Where `out` has just widened an i32 or pushed a constant, leaves the i32 instead: whether it did. */
-function replaceInt32Producer(out: Instr[]): boolean {
+function replaceInt32Producer(out: LoweredInstr[]): boolean {
   const last = out.at(-1);
   if (last?.op === "f64.const") out[out.length - 1] = { op: "i32.const", value: last.value | 0 };
   else if (last?.op === "f64.convert_i32_s" || last?.op === "f64.convert_i32_u") out.pop();
@@ -86,13 +87,13 @@ function replaceInt32Producer(out: Instr[]): boolean {
 }
 
 /** Consume one f64 and leave the exact Number result of `Math.clz32`. */
-export function emitWasmMathClz32(out: Instr[], scratch: WasmInt32CoercionScratch): void {
+export function emitWasmMathClz32(out: LoweredInstr[], scratch: WasmInt32CoercionScratch): void {
   emitWasmInt32Coercion(out, scratch);
   out.push({ op: "i32.clz" }, { op: "f64.convert_i32_s" });
 }
 
 /** Consume two f64s and leave the exact Number result of `Math.imul`. */
-export function emitWasmMathImul(out: Instr[], scratch: WasmInt32CoercionScratch, rhsLocal: number): void {
+export function emitWasmMathImul(out: LoweredInstr[], scratch: WasmInt32CoercionScratch, rhsLocal: number): void {
   emitWasmInt32Coercion(out, scratch);
   out.push({ op: "local.set", index: rhsLocal });
   emitWasmInt32Coercion(out, scratch);
