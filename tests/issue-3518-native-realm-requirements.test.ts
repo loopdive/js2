@@ -69,6 +69,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object%",
       "%Function%",
       // (#7354 O1) the Object statics whose call form the Prepared path lowers
+      "%Object.assign%",
       "%Object.create%",
       "%Object.defineProperties%",
       "%Object.defineProperty%",
@@ -86,6 +87,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.keys%",
       "%Object.preventExtensions%",
       "%Object.seal%",
+      "%Object.setPrototypeOf%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -101,6 +103,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
+      "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
@@ -122,6 +126,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.fromCodePoint%",
       "%String.raw%",
       "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
@@ -187,13 +192,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8512) Array.prototype.at, shift and unshift
       "%Array.prototype.at%",
       "%Array.prototype.concat%",
+      "%Array.prototype.copyWithin%",
       // (#8114) entries, keys and values create an array iterator
       "%Array.prototype.entries%",
       "%Array.prototype.every%",
+      "%Array.prototype.fill%",
       "%Array.prototype.filter%",
       // (#8100) Array.prototype.find, findIndex, lastIndexOf, map, reduce, reduceRight and some
       "%Array.prototype.find%",
       "%Array.prototype.findIndex%",
+      "%Array.prototype.findLast%",
+      "%Array.prototype.findLastIndex%",
+      "%Array.prototype.flat%",
+      "%Array.prototype.flatMap%",
       "%Array.prototype.forEach%",
       // (#8122) Array.prototype.includes
       "%Array.prototype.includes%",
@@ -215,8 +226,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.sort%",
       "%Array.prototype.splice%",
       "%Array.prototype.toLocaleString%",
+      "%Array.prototype.toReversed%",
+      "%Array.prototype.toSorted%",
+      "%Array.prototype.toSpliced%",
       "%Array.prototype.unshift%",
       "%Array.prototype.values%",
+      "%Array.prototype.with%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
@@ -241,6 +256,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.toISOString%",
+      // (#8297) ToDateString's method, which ToPrimitive of a Date calls
+      "%Date.prototype.toString%",
       // (#8621) the component setters
       "%Date.prototype.setDate%",
       "%Date.prototype.setMilliseconds%",
@@ -274,6 +291,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.atan%",
       "%Math.round%",
       "%Math.sign%",
+      "%Math.sin%",
+      "%Math.cos%",
+      "%Math.tan%",
       "%Math.exp%",
       "%Math.log%",
       "%Math.pow%",
@@ -299,8 +319,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Reflect.ownKeys%",
       "%Reflect.preventExtensions%",
       "%Reflect.set%",
+      "%Reflect.setPrototypeOf%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
+      // (#8502) its two statics
+      "%BigInt.asUintN%",
+      "%BigInt.asIntN%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",
       "%Symbol%",
@@ -318,6 +342,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Promise.race%",
       "%Promise.reject%",
       "%Promise.resolve%",
+      // (#8420) Promise.try
+      "%Promise.try%",
       // (#8071) then, catch and the resolving functions' built-ins
       "%Promise.prototype.catch%",
       "%Promise.prototype.finally%",
@@ -486,6 +512,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Uint8ClampedArray%",
       "%AwaitFulfilledFunctions%",
       "%AwaitRejectedFunctions%",
+      // (#8572) the URI functions
+      "%decodeURI%",
+      "%decodeURIComponent%",
+      "%encodeURI%",
+      "%encodeURIComponent%",
+      // (#8612) Annex B's string functions
+      "%escape%",
+      "%unescape%",
       // (#8108) the constructors' `get [Symbol.species]`
       "%get Array[@@species]%",
       "%get ArrayBuffer[@@species]%",
@@ -581,7 +615,24 @@ describe("semantic native realm catalog and real selected demands", () => {
       enumerable: false,
       configurable: false,
     });
-    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable?.initialName).toBe("[Symbol.hasInstance]");
+    expect(intrinsic("%Function.prototype[@@hasInstance]%").callable).toMatchObject({
+      initialName: "[Symbol.hasInstance]",
+      length: 1,
+    });
+    // (#8589) §23.1.3.41: a read-only, configurable reference to a null-prototype object of `true` properties.
+    expect(property("%Array.prototype%", "Symbol.unscopables")).toMatchObject({
+      value: { kind: "intrinsic", id: "%Array.prototype[@@unscopables]%" },
+      writable: false,
+      enumerable: false,
+      configurable: true,
+    });
+    expect(intrinsic("%Array.prototype[@@unscopables]%")).toMatchObject({ prototype: null, extensible: true });
+    expect(property("%Array.prototype[@@unscopables]%", "flat")).toMatchObject({
+      value: { kind: "boolean", value: true },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of ["__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"])
       expect(property("%Object.prototype%", name)).toMatchObject({ normativeOptional: true, legacy: true });
     expect(intrinsic("%Function.prototype%").aliases).toContain("Function.prototype");

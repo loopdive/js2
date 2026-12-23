@@ -251,13 +251,7 @@ describe("#4103 IR async runtime provider schema", () => {
     value.requestFeature("math.sin");
     const manifest = value.freeze();
 
-    expect(manifest.features).toEqual([
-      "math.reduce-trig",
-      "math.sin",
-      "promise.react",
-      "scheduler.drain",
-      "scheduler.enqueue",
-    ]);
+    expect(manifest.features).toEqual(["math.sin", "promise.react", "scheduler.drain", "scheduler.enqueue"]);
     expect(manifest.hostCapabilities).toEqual(["async.callback.wrap", "async.promise.react"]);
     expect(value.resolveProvider("math.sin").implementation).toEqual({ kind: "self-hosted", symbol: "Math_sin" });
 
