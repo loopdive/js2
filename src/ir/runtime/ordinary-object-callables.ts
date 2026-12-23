@@ -129,6 +129,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
   "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
   "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
+  "js.object.data-view-get-bigint": declaration(
+    "js.object.data-view-get-bigint",
+    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL],
+  ),
+  "js.object.data-view-set-bigint": declaration(
+    "js.object.data-view-set-bigint",
+    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [],
+  ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
   "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
   "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),

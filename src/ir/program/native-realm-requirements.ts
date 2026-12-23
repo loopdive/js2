@@ -14,6 +14,7 @@ import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-gl
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CONSTRUCTORS,
+  BUFFER_BIGINT_CONTRACTS,
   BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
   BUFFER_GETTER_IDS,
@@ -548,7 +549,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // accessors as pinned. ToIndex and a view past its buffer throw the realm's RangeError.
   {
     members: [...familyIntrinsics(BUFFER_CONSTRUCTORS), ...BUFFER_GETTER_IDS],
-    contracts: new Set(BUFFER_CONTRACTS),
+    contracts: new Set([...BUFFER_CONTRACTS, ...BUFFER_BIGINT_CONTRACTS]),
     base: BUFFER_BASE,
     pinned: pinnedMembers([
       { name: "ArrayBuffer", creates: (use) => use.feature === "js.object.create-array-buffer", always: [] },
@@ -582,6 +583,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.bigint-compare",
       "js.object.bigint-compare-number",
       "js.object.is-bigint",
+      ...BUFFER_BIGINT_CONTRACTS,
     ]),
     base: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
     pinned: (uses) => pinDataMethods(uses)(BIGINT_ID, "static"),

@@ -39,6 +39,7 @@ import {
   STRING_ITERATOR_ID,
   BIGINT_ID,
   BIGINT_STATICS,
+  DATA_VIEW_ACCESSES,
   SYMBOL_ID,
   SYMBOL_STATICS,
   ERROR_IS_ERROR_ID,
@@ -292,11 +293,18 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             name: BUILTIN_RUNG_NAMES.arrayBufferIsView,
             thisless: true,
           }),
-          ...BUILTIN_RUNG_NAMES.dataView.map((name) =>
-            identityRung(realmMethodId("DataView.prototype", name), (b, call, r) => dataViewMethod(b, call, name, r), {
-              name,
-            }),
-          ),
+          // A BigInt element's accessor is a rung where the program holds BigInts, which its name brings.
+          ...BUILTIN_RUNG_NAMES.dataView
+            .filter((name) => !DATA_VIEW_ACCESSES[name].bigint || holdsFamily(program, "bigint"))
+            .map((name) =>
+              identityRung(
+                realmMethodId("DataView.prototype", name),
+                (b, call, r) => dataViewMethod(b, call, name, r),
+                {
+                  name,
+                },
+              ),
+            ),
         ]
       : []),
     ...(holdsFamily(program, "typedArray")

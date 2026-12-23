@@ -10,6 +10,7 @@ import {
   ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
+  BUFFER_BIGINT_CONTRACTS,
   DATE_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -588,6 +589,7 @@ function reserveKernelResources(
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
         typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
         uint8ArrayText: heldRows.some(({ id }) => UINT8_ARRAY_FUNCTION_IDS.includes(id)),
+        bigints: BUFFER_BIGINT_CONTRACTS.some((name) => features.includes(name)),
       })
     : undefined;
   const regexpUses = {
@@ -1021,6 +1023,7 @@ export function fillNativeRealmResources(
     if (k.indexKeys) fillNativeIndexKeys(tx, k.indexKeys, k.kernel);
     if (k.buffers)
       fillNativeRealmBuffers(tx, k.buffers, k.kernel, {
+        bigints: k.bigints,
         flatten: pack.strings.number!.flatten,
         values: pack.strings.number!.values,
       });

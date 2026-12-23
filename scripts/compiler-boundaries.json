@@ -20512,6 +20512,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/bigint-element-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-bigint-operator-rows.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
