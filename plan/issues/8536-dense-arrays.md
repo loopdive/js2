@@ -42,6 +42,9 @@ An array is a subtype of the object (`$RealmArray`) with three more fields:
 - `size`: how many elements there are.
 - `lengthEntry`: the entry of `length` in the table, so that nothing has to search it.
 
+The sequence of a new array has room for its elements, but for 16 at most, and doubles when it is full: many a
+`new Array(1000)` never holds that many.
+
 While `elements` is there, the array is **dense**: its own index properties are exactly 0 to `size - 1`, each an ordinary data
 property (writable, enumerable, configurable) that lies in the sequence and not in the table. The array is extensible, and its
 `length` is writable, a small integer and at least `size`. So `new Array(8)` is dense with no element, and a push after it
@@ -51,8 +54,14 @@ is not. `length` stays an entry of the table and is written with every change, a
 called by
 
 - the search for an own entry (`findOwn`), when it found nothing, the object is an array and the key is the index of an
-  element. So code that knows only the table never misses an element. A hit and every other object pay nothing;
+  element. So code that knows only the table never misses an element. A hit pays nothing, a miss one type test;
 - whatever changes more than a value: defining with other attributes, `preventExtensions`, `seal`, `freeze`, a hole.
+
+"For good" has a price: one read by text, such as `a.hasOwnProperty(0)`, `for (k in a) a[k]` or
+`Object.getOwnPropertyDescriptor(a, 0)`, makes every later read as slow as it was before. 200,000 reads of 2,000 elements take
+13.8 ms instead of 1.4 ms on WasmGC and 13.3 ms instead of 1.2 ms on linear memory (2026-12-23, machine under load). No
+array benchmark does that. A search that reads an element without moving any is
+possible, but every caller of the search expects an entry of the table.
 
 ### Operations
 
@@ -76,7 +85,8 @@ kept as long as neither `Array.prototype` nor `Object.prototype` got a new key.
 | `runtime/wasmgc/values/dense-array-bodies.ts` (new) | the invariant, `expose`, append and the search, in neutral operations: one runtime for both backends |
 | `backend/wasmgc/resources/native-dense-arrays.ts` (new) | the type and the functions as resources of the realm |
 | `index-operation-bodies.ts` | the table above |
-| `array-tail-read-body.ts` | `push`, `pop` and the reads at the end use the sequence; their own search for the last entry goes |
+| `one-step-access-bodies.ts` (was `array-tail-read-body.ts`) | `push`, `pop` and the reads at the end use the sequence; their own search for the last entry goes, and so does the older `try-array-index-read`: `get-index` reads every element |
+| `realm-string-split.ts`, `realm-regexp-result.ts`, the key lists, `JSON.parse` | they append to the array they make |
 | `realm-array-bodies.ts` | ArrayCreate makes the subtype, ArrayDefineOwnProperty stores a full data property |
 | `object-key-bodies.ts`, `builtin-function-property-bodies.ts` | the search asks an array on a miss, own keys list the indices of a dense array |
 
@@ -154,9 +164,11 @@ Acorn parses itself, two series of 40 rounds: WasmGC 46.6 to 41.7 ms and 45.2 to
   - No program can give an array another [[Prototype]] yet (`Object.setPrototypeOf`, `Reflect.setPrototypeOf` and
     `Reflect.construct` of an array are refused or a run-time abort). The test stays: without it the first of them to arrive
     would skip a setter.
-  - The define of an element with other attributes, and the remembered read of a key that names an element: every caller today
-    looks the property up by its key first, which moves the elements into the table. Both functions take any descriptor and any
-    key, so both tests stay.
+  - The define of an element that is there: its callers look the property up by its key first, which moves the elements into
+    the table. That branch is gone; the define then goes the ordinary way.
+  - The remembered read of a key that names an element (`hinted-data-get.ts`). Its callers ask `js.object.has` first, which
+    moves the elements too. The test stays, with that reason: #8624 wants to do without the question, and without the test
+    the read would then answer a prototype's property.
 - Acorn 23/23 files and 2/2 API cases on both backends.
 - 805 programs of the backend comparison (`scripts/prepared-backend-parity.mts`): 764 the same on both backends, 41 refused by
   both, none different.
