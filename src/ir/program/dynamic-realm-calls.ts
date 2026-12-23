@@ -16,6 +16,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
+import type { SharedFunction } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -277,6 +278,11 @@ export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
 /**
+ * The front end's helper symbol for a computed key an object pattern evaluates (`dynamic-binding-pattern.ts`): the
+ * observable half of ToPropertyKey, an object's conversion, with a primitive left as it is (`dynamicEvaluatedKey`).
+ */
+export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
+/**
  * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and
  * its `prototype`'s link (`class-values.ts`), the parent's [[Construct]] of `super(…)` and the check of a derived
  * constructor's completion value (`derived-constructors.ts`).
@@ -289,6 +295,14 @@ export const DERIVED_RESULT_HELPER = "__ir_derived_result";
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
  */
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
+
+/**
+ * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): the object it reads for a source, or `undefined` where the source has nothing to copy
+ * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ */
+export const COPY_SOURCE_HELPER = "__ir_copy_source";
+export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
@@ -321,9 +335,27 @@ export function unlessUndefined(
 /**
  * (#7557) The front end's helper symbol for the realm's built-in caller's body (`realm-builtin-caller.ts`): its
  * operands are the built-in, the call's `this` and the argument vector; the legalization writes the built-ins'
- * algorithms (`dynamic-builtin-call.ts`).
+ * identity ladder (`dynamic-builtin-call.ts`).
  */
 export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
+export const BUILTIN_CALL_PARAMETERS = ["callee", "receiver", "args"] as const;
+
+/**
+ * (#8455) The helper symbol of the shared function that answers a call of a held built-in with the caller's operands
+ * (`src/ir/objects/shared-functions.ts`), so the caller's body holds the identity tests and no algorithm. `key` names
+ * the algorithm alone, never what else the program holds: a program image is linked by it (#8374).
+ */
+const BUILTIN_FUNCTION_HELPER = "__ir_realm_builtin:";
+export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_HELPER + key;
+export const builtinOfHelper = (symbol: string): string | undefined =>
+  symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
+
+export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
+  const key = builtinOfHelper(symbol);
+  return key === undefined
+    ? undefined
+    : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS, resultType: CARRIER };
+};
 
 /**
  * (#8071) The front end's helper symbol the initializer of a program holding promises ends with: the legalization

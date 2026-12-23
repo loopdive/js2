@@ -9,9 +9,10 @@
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-export interface DescriptorRecordOperands {
+export interface DescriptorRecordOperands extends ProxyOperand {
   readonly objectTypeIdx: TypeHandle;
   readonly errorTypeIdx: TypeHandle;
   readonly anyValueTypeIdx: TypeHandle;
@@ -132,6 +133,7 @@ export function buildToPropertyDescriptorDefinition(
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.errorTypeIdx },
         when([{ op: "unreachable" }]),
+        ...abortOnProxy(d, 0),
         ...d.typeError(DESCRIPTOR_RECORD_MESSAGES.notObject),
       ]),
       ...FIELDS.flatMap(readField),

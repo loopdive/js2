@@ -577,7 +577,6 @@ function entries(
     )
       fail("selected callable lacks its actual native argument/result conversion");
     return {
-      allocationTypeIdx: row.shape.type.typeIndex,
       selfTypeIdx: row.signature.liftedSelfTypeIndex,
       funcTypeIdx: row.slot.object.typeIdx,
       closureArity: info.paramTypes.length,
@@ -599,18 +598,10 @@ function entries(
           },
     };
   });
-  // (#7354 F2) An arm is a function of its types alone (it calls through the closure's own funcref): its allocation,
-  // self and lifted function types, which fix its parameters, and whether its result is boxed as a Boolean. Closures
-  // with the same key share one arm, so a dispatcher over every source closure (a call through a dynamic value) grows
-  // with the program's signatures, not with its closures.
-  const seen = new Set<string>();
-  return arms.filter((arm) => {
-    const boolean = arm.result.kind === "value" && arm.result.boxBoolean !== undefined;
-    const key = `${arm.allocationTypeIdx}:${arm.selfTypeIdx}:${arm.funcTypeIdx}:${boolean}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  // (#7354 F2, #8646) An arm calls through the closure's own funcref, so the lifted function type decides all of it: the
+  // parameters, and the result (an i32 is a Boolean). Closures of one type share one arm, whatever they capture, so a
+  // dispatcher over every source closure (a call through a dynamic value) grows with the program's signatures only.
+  return [...new Map(arms.map((arm) => [arm.funcTypeIdx, arm])).values()];
 }
 
 /**

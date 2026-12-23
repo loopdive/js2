@@ -428,10 +428,10 @@ describe("#4574 standalone native async-family ownership", () => {
       /local\.tee 2\s+struct\.get \d+ 0\s+local\.tee 3\s+struct\.get \d+ 1\s+local\.get 2\s+struct\.get \d+ 1\s+local\.get 1\s+array\.set/,
     );
     expect(parallelContinuation.match(/\barray\.get\b/g)).toHaveLength(1);
-    expect(parallelContinuation.match(/\bf64\.add\b/g)).toHaveLength(1);
-    // This is the exact existing #4110 host-IR shape: both i32 operands are
-    // widened for the numeric length comparison, without a narrowing roundtrip.
-    expect(parallelContinuation.match(/\bf64\.convert_i32_s\b/g)).toHaveLength(2);
+    // (#3760) The sum and the counter: `results.length` proves no bound, so the counter is a Number.
+    expect(parallelContinuation.match(/\bf64\.add\b/g)).toHaveLength(2);
+    // Only the length is widened for the comparison, without a narrowing roundtrip.
+    expect(parallelContinuation.match(/\bf64\.convert_i32_s\b/g)).toHaveLength(1);
     expect(parallelContinuation).not.toMatch(/i32\.trunc_f64/);
 
     const mainFamily = familyBody(result.wat, "main");

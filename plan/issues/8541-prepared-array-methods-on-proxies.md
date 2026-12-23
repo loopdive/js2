@@ -38,7 +38,7 @@ One concept: an *object operation* ([[Get]], [[HasProperty]], [[Set]], [[Delete]
 - **`src/ir/program/dynamic-object-operations.ts` (new)** holds the operations' operands, answer types and helper
   symbols, and `objectOperation`, which a site calls. An object known to be no proxy keeps the realm call it has
   today, so a program without proxies compiles to the same bytes (`Array.isArray` alone gets shorter, see Result). Otherwise the site calls the operation's function.
-- **The functions are lifted by the mechanism of #7777** (`src/ir/objects/to-primitive-helpers.ts`), one per operation
+- **The functions are lifted by the mechanism of #7777** (`src/ir/objects/shared-functions.ts`), one per operation
   the program calls. Its table takes parameter names and an answer type instead of the fixed conversion signature.
 - **`dynamic-proxy.ts` supplies their bodies**: the proxy's internal method, which existed, else the realm's body. The
   member access, `in` and `Reflect` call the same functions, so the in-place copies go away.
@@ -101,3 +101,7 @@ siblings are still written at every site.
 
 PR 8386 (revocable proxies) has to make `isArrayValue` throw for a revoked proxy: `concatSpreadable` runs it before the
 Get, which is not observable only while no proxy can be revoked.
+
+With #8441 merged (2026-12-22) ArraySpeciesCreate constructs the species, so a proxy as `constructor` answers where its
+`@@species` is a function. A proxy as the species itself is the named run-time abort at every reader of it
+(`readSpecies`), where the constructions' IsConstructor test would have taken it for no constructor.

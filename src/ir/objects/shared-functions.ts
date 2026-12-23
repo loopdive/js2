@@ -1,22 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7777) A program's shared OrdinaryToPrimitive: one derived function of the entry's initializer per variant a
- * conversion site calls (`program/to-primitive-variants.ts`), `(value) -> primitive`, whose body the dynamic-value
- * legalization writes as the algorithm. The helpers are lifted once every unit is lowered, from the calls the units
- * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the
+ * (#7777, #8455) A program's shared functions: one derived function of the entry's initializer per helper symbol a
+ * site calls (a conversion of `program/to-primitive-variants.ts`, an object operation of
+ * `program/dynamic-object-operations.ts`, a built-in of `program/dynamic-builtin-call.ts`), whose body the dynamic-value
+ * legalization writes as the algorithm. The functions are lifted once every unit is lowered, from the calls the units
+ * hold: a symbol no site calls has no function, so it asks nothing of the program (its algorithm may call through the
  * dispatcher, which a program with a closure that is not dispatchable cannot hold).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "../nodes.js";
+import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
 import { sharedFunction } from "../program/to-primitive-variants.js";
 
 /**
- * `functions` with each call of a variant's helper symbol retargeted to that variant's function, followed by those
- * functions: lifted into `host` on a variant's first call and legalized by `legalize`. A helper's own algorithm may
- * convert too, which lifts the helper it calls.
+ * `functions` with each call of a shared function's helper symbol retargeted to that function, followed by those
+ * functions: lifted into `host` on a symbol's first call and legalized by `legalize`. A shared function's own algorithm
+ * may call another, which lifts that one.
  */
-export function liftToPrimitiveHelpers(
+export function liftSharedFunctions(
   functions: readonly IrFunction[],
   host: LiftedFunctionHost,
   legalize: (helper: IrFunction) => IrFunction,
@@ -24,7 +26,7 @@ export function liftToPrimitiveHelpers(
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const shared = sharedFunction(binding.symbol);
+    const shared = sharedFunction(binding.symbol) ?? sharedBuiltinFunction(binding.symbol);
     if (shared === undefined) return undefined;
     const { name, parameters, resultType } = shared;
     let lifted = helpers.get(name);
