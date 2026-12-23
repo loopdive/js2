@@ -1,6 +1,6 @@
 ---
 id: 8823
-title: "Tracking: 14 wrong answers in plain JavaScript found with GitHub issue 7077 (one row per bug)"
+title: "Tracking: 16 wrong answers in plain JavaScript found with GitHub issue 7077 (one row per bug)"
 status: ready
 created: 2026-12-23
 updated: 2026-12-23
@@ -50,6 +50,13 @@ Each body is `let y = 1; y = "one"; return y;`, and node prints `one`.
 | 12 | an async function: `f().then((v) => console.log(v))` |
 | 13 | a private method (`this.#m()`) and a method called by a string (`o["m"]()`) |
 | 14 | `toString` and `[Symbol.toPrimitive]` of a class, as in `` `${a}` ``. A string conversion casts a dynamic result to a string (`tryStructToString`), so main also traps for `toString() { return this.v; }` when `v` is a number |
+
+## Two more
+
+| # | bug |
+|---|---|
+| 15 | The WASI printer writes `[object]` for every dynamic value (last branch of the printer in `src/codegen/expressions/builtins.ts`). So #8524 widens no result there: when this is fixed, remove the `ctx.wasi` line in `strict-eq-stale-type.ts` and its allowance |
+| 16 | A user function named `__typeof` takes the place of the compiler's helper: `function __typeof(x) { return x; } function g(x) { return typeof x; } console.log(g(1), g("a"));` in a multi-file compile fails validation |
 
 Tracked elsewhere: a compound store to a computed key (`o[k] += 2`), #7414 row 2.
 
