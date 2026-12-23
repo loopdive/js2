@@ -9,7 +9,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyBase } from "./proxy-target-checks.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
