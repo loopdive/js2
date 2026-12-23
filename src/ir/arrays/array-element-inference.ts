@@ -122,10 +122,10 @@ export class EmptyArrayElementInference {
   constructor(
     private readonly aliases: AliasGraph,
     results: ReadonlyMap<string, EmptyArrayInferenceResult>,
-    emptyLiterals: readonly ts.ArrayLiteralExpression[],
+    candidates: readonly ts.ArrayLiteralExpression[],
   ) {
     for (const [root, result] of results) this.resultByRoot.set(root, result);
-    for (const literal of emptyLiterals) {
+    for (const literal of candidates) {
       const result = this.resultByRoot.get(aliases.root(aliases.keyForArray(literal)));
       if (result) this.resultByLiteral.set(literal, result);
     }
@@ -160,10 +160,31 @@ export class EmptyArrayElementInference {
   }
 }
 
-/** Analyze one function body without rewriting or annotating its source AST. */
+type ElementOracle = Pick<TypeOracle, "typeFactOf" | "elementFactOf" | "contextualFactOf">;
+
+/** Analyze the empty literals of one function body, whose element type nothing at the literal says. */
 export function inferEmptyArrayElementTypes(
   fn: FunctionWithBody,
-  oracle?: Pick<TypeOracle, "typeFactOf" | "elementFactOf" | "contextualFactOf">,
+  oracle?: ElementOracle,
+  isExactInt32?: ExactInt32Proof,
+): EmptyArrayElementInference {
+  return inferElementTypes(fn, ({ elements }) => elements.length === 0, oracle, isExactInt32);
+}
+
+/** Analyze every literal of one function body, and (#8537) the arrays its methods answer. */
+export function inferArrayElementTypes(
+  fn: FunctionWithBody,
+  oracle: ElementOracle,
+  uses: ProvenVectorUses,
+): EmptyArrayElementInference {
+  return inferElementTypes(fn, () => true, oracle, undefined, uses);
+}
+
+/** Analyze one function body without rewriting or annotating its source AST. */
+function inferElementTypes(
+  fn: FunctionWithBody,
+  isCandidate: (literal: ts.ArrayLiteralExpression) => boolean,
+  oracle?: ElementOracle,
   isExactInt32?: ExactInt32Proof,
   { methodOf, isInPlace }: ProvenVectorUses = NO_PROVEN_USES,
 ): EmptyArrayElementInference {
@@ -171,7 +192,7 @@ export function inferEmptyArrayElementTypes(
   // below need no non-null assertion.
   const proveInt32: ExactInt32Proof = isExactInt32 ?? (() => false);
   const aliases = new AliasGraph(methodOf);
-  const emptyLiterals: ts.ArrayLiteralExpression[] = [];
+  const candidates: ts.ArrayLiteralExpression[] = [];
   const allArrays: ts.ArrayLiteralExpression[] = [];
   const arrayCalls: ts.CallExpression[] = [];
   const localNames = new Set<string>();
@@ -187,7 +208,7 @@ export function inferEmptyArrayElementTypes(
     if (ts.isArrayLiteralExpression(node)) {
       aliases.keyForArray(node);
       allArrays.push(node);
-      if (node.elements.length === 0) emptyLiterals.push(node);
+      if (isCandidate(node)) candidates.push(node);
     }
     if (answersArray(node)) arrayCalls.push(node);
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
@@ -202,7 +223,7 @@ export function inferEmptyArrayElementTypes(
   collectAliases(fn.body!);
 
   const candidateRoots = new Set(
-    [...emptyLiterals, ...arrayCalls].flatMap((array) =>
+    [...candidates, ...arrayCalls].flatMap((array) =>
       expressionAliasKeys(array, aliases).map((key) => aliases.root(key)),
     ),
   );
@@ -372,7 +393,7 @@ export function inferEmptyArrayElementTypes(
     results.set(root, result);
   }
 
-  return new EmptyArrayElementInference(aliases, results, emptyLiterals);
+  return new EmptyArrayElementInference(aliases, results, candidates);
 }
 
 export function emptyArrayInferenceDiagnostic(result: EmptyArrayInferenceResult, funcName: string): string {

@@ -106,6 +106,7 @@ import { emitGeneratorInstr } from "./lowering/generator-instructions.js";
 import { emitIntrinsicInstr } from "./lowering/intrinsic-instructions.js";
 import { emitObjectInstr } from "./lowering/object-instructions.js";
 import { lowerIrTypeToValType } from "./lowering/value-types.js";
+import { emitBufferInstr } from "./lowering/buffer-instructions.js";
 import { emitVecInstr } from "./lowering/vec-instructions.js";
 
 /**
@@ -1245,6 +1246,10 @@ export function lowerIrFunctionBody<S, Slot>(
       case "vec.set_length":
       case "vec.new_fixed":
         emitVecInstr(instr, bodyContext, out);
+        return;
+      case "buffer.get":
+      case "buffer.set":
+        emitBufferInstr(instr, bodyContext, out);
         return;
       case "gen.push":
       case "gen.epilogue":

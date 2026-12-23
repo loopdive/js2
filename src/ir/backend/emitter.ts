@@ -124,6 +124,13 @@ export interface BackendEmitter<S = LoweredInstr[]> extends StringBackendEmitter
    * address calculation must temporarily move the topmost value.
    */
   emitElemSet(layout: VecLayout, valueScratchLocal: number, out: S): void;
+  /**
+   * (#8886) The array of a number buffer + i32 index on stack -> element, zero-extended from a packed one. A backend
+   * without number buffers has neither method.
+   */
+  emitBufferGet?(array: number, packed: boolean, out: S): void;
+  /** The array of a number buffer + i32 index + element value on stack -> in-place store. */
+  emitBufferSet?(array: number, out: S): void;
   /** vec ref + i32 logical length on stack -> update the vec length field. */
   emitVecSetLength(layout: VecLayout, out: S): void;
   /**
