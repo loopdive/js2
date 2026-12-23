@@ -351,7 +351,9 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 /** (#8332) The contracts that walk every own key of an object, a non-enumerable method's too. */
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
 /** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
-const SPELLED_VALUES: ReadonlySet<string> = new Set([...SPELLED_SYMBOL_KEYED_VALUES.values()].flat());
+const SPELLED_VALUES: ReadonlySet<string> = new Set(
+  [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
+);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));

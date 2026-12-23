@@ -9,8 +9,8 @@
  */
 import {
   WELL_KNOWN_SYMBOL_IDS,
-  wellKnownSymbolId,
   wellKnownSymbolName,
+  wellKnownSymbolNamed,
   type WellKnownSymbolName,
 } from "../../runtime/contracts/well-known-symbols.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
@@ -99,25 +99,47 @@ export function getMethod(
   ];
 }
 
+/** (#8589) Whether a realm of `program` holds the owner of a {@link SPELLED_SYMBOL_KEYED_VALUES} value, by owner. */
+const SPELLED_KEY_OWNER_HELD: ReadonlyMap<
+  string,
+  (program: LegalizationProgram, admitted: readonly CarrierKind[]) => boolean
+> = new Map([
+  // Function.prototype is on every function's chain, so it counts wherever a value may be a function.
+  [FUNCTION_PROTOTYPE_ID, (_program, admitted) => admitted.includes("function")],
+  ["%Array.prototype%", (program) => holdsFamily(program, "array")],
+]);
+
 /**
- * (#8589) The reads that name each value a walk for the key `name` (any well-known symbol where `undefined`) may find
- * because the source reads its key (`SPELLED_SYMBOL_KEYED_VALUES`): the realm holds such a value only where a use
- * names it, and the source's own read may be in a function the selector refuses.
+ * (#8589) The values only the source's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`) whose owner a
+ * realm of `program` holds, by symbol, each with its owner: a walk for the key can reach no other.
+ */
+export const heldSpelledValues = (
+  program: LegalizationProgram,
+  admitted: readonly CarrierKind[],
+): ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> =>
+  new Map(
+    [...SPELLED_SYMBOL_KEYED_VALUES].map(([key, values]) => [
+      key,
+      new Map([...values].filter(([owner]) => SPELLED_KEY_OWNER_HELD.get(owner)!(program, admitted))),
+    ]),
+  );
+
+/**
+ * (#8589) The reads that name each of the `held` values (`heldSpelledValues`) a walk for the key `name` (any
+ * well-known symbol where `undefined`) may find because the source reads its key: the realm holds such a value only
+ * where a use names it, and the source's own read may be in a function the selector refuses.
  */
 export const readSpelledValues = (
   b: Pick<ChainBuilders, "realmIntrinsic" | "fresh">,
+  held: ReturnType<typeof heldSpelledValues>,
   objects: ProgramObjects,
   name?: WellKnownSymbolName,
 ): IrInstr[] =>
-  [...SPELLED_SYMBOL_KEYED_VALUES].flatMap(([key, values]) =>
+  [...held].flatMap(([key, values]) =>
     (name ?? key) === key && readsSymbolKey(objects, key)
-      ? values.flatMap((id) => b.realmIntrinsic(id, b.fresh()))
+      ? [...values.values()].flatMap((id) => b.realmIntrinsic(id, b.fresh()))
       : [],
   );
-
-/** The well-known symbol the member `name` of the realm's `Symbol` is, if it is one. */
-export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
-  wellKnownSymbolId(name) === undefined ? undefined : (name as WellKnownSymbolName);
 
 /**
  * The well-known symbol `value` is defined as, if its definition says: the realm's interned one by its constant id
@@ -149,8 +171,8 @@ export function wellKnownSymbolOf(
  * leaves out, by symbol: a walk for the key that reaches one unanswered has no exact answer. (#8119) A default
  * iterator (`DEFAULT_ITERATORS`: Array.prototype's, %TypedArray%.prototype's, %IteratorPrototype%'s) is held wherever
  * the program reads @@iterator, so no walk for that key finds its owner unanswered; (#8589) Function.prototype's
- * @@hasInstance and Array.prototype's @@unscopables only where the source reads the key by name (`readsSymbolKey`).
- * Function.prototype is on every function's chain, so it counts wherever a value may be a function.
+ * @@hasInstance and Array.prototype's @@unscopables only where the source reads the key by name (`readsSymbolKey`) and
+ * the realm holds their owner (`heldSpelledValues`).
  */
 export function unheldSymbolKeyOwners(
   program: LegalizationProgram,
@@ -167,13 +189,13 @@ export function unheldSymbolKeyOwners(
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
       ? COLLECTION_ITERATOR_KINDS.map((name) => `%${name}.prototype%`)
       : [];
-  const unread = (name: WellKnownSymbolName, owners: readonly string[]) =>
-    readsSymbolKey(program.objects, name) ? [] : owners;
+  const unread = [...heldSpelledValues(program, admitted)].map(
+    ([name, values]) => [name, readsSymbolKey(program.objects, name) ? [] : [...values.keys()]] as const,
+  );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
     ["toStringTag", iteratorTag],
-    ["unscopables", unread("unscopables", holdsFamily(program, "array") ? ["%Array.prototype%"] : [])],
-    ["hasInstance", unread("hasInstance", admitted.includes("function") ? [FUNCTION_PROTOTYPE_ID] : [])],
+    ...unread,
     [
       "toPrimitive",
       [

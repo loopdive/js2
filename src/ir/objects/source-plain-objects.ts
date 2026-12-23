@@ -63,7 +63,7 @@ import {
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
-import { wellKnownSymbolId, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
+import { wellKnownSymbolNamed, type WellKnownSymbolName } from "../../runtime/contracts/well-known-symbols.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -204,15 +204,6 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
     ? node.expression
     : undefined;
 }
-
-/** The well-known symbol `node` spells as `Symbol.<name>`, if it does. */
-const spelledSymbolKey = (node: ts.Node): WellKnownSymbolName | undefined =>
-  ts.isPropertyAccessExpression(node) &&
-  ts.isIdentifier(node.expression) &&
-  node.expression.text === "Symbol" &&
-  wellKnownSymbolId(node.name.text) !== undefined
-    ? (node.name.text as WellKnownSymbolName)
-    : undefined;
 
 /** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
 function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => boolean): boolean {
@@ -438,8 +429,10 @@ export function programObjects(
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     namesIterableCollection ||= COLLECTION_ITERATOR_KINDS.some((name) => name === ctor?.name);
-    withEnvironment ||= ts.isWithStatement(node);
-    if (ts.isWithStatement(node)) symbolKeys.add("unscopables");
+    if (ts.isWithStatement(node)) {
+      withEnvironment = true;
+      symbolKeys.add("unscopables");
+    }
     iterates ||= iteratesValue(node);
     iteratesString ||= iteratesStringAt(node, stringTyped);
     const presenceKeys = valueOfPresenceTest(node);
@@ -497,7 +490,10 @@ export function programObjects(
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
       mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
-    const symbolKey = spelledSymbolKey(node);
+    const symbolKey =
+      ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Symbol"
+        ? wellKnownSymbolNamed(node.name.text)
+        : undefined;
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
     iteratorKey ||= symbolKey === "iterator";
     namesSymbol ||=

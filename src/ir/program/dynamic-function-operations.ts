@@ -478,12 +478,12 @@ function instanceofOperator(
   const byMethod: Arm = (r) => {
     const [method, absent] = [b.fresh(), b.fresh()];
     const absentNotCallable: Arm = (s) => [b.branch(absent, notCallable, notInstance, s, BOOLEAN)];
-    const realms = realmsOwn(b, instr, method, absent);
+    const ordinary = ordinaryHasInstanceTest(b, instr, method, absent);
     return [
       ...getMethod(b, instr, target, "hasInstance", method, absent),
-      ...realms.instrs,
+      ...ordinary.instrs,
       b.branch(
-        realms.ordinary,
+        ordinary.cond,
         hasInstanceSteps(b, instr, value, target, absentNotCallable, unwrapsBound),
         called(method),
         r,
@@ -511,21 +511,21 @@ function instanceofOperator(
  * its own where the source reads `Symbol.hasInstance`; elsewhere only a complete Function.prototype row (an own-key
  * list's) does, and a call of it is the run-time abort of a built-in the realm cannot call.
  */
-function realmsOwn(
+function ordinaryHasInstanceTest(
   b: Builders,
   instr: IrInstr,
   method: IrValueId,
   absent: IrValueId,
-): { readonly instrs: readonly IrInstr[]; readonly ordinary: IrValueId } {
-  if (!readsSymbolKey(b.program.objects, "hasInstance")) return { instrs: [], ordinary: absent };
+): { readonly instrs: readonly IrInstr[]; readonly cond: IrValueId } {
+  if (!readsSymbolKey(b.program.objects, "hasInstance")) return { instrs: [], cond: absent };
   const realms = identityTest(b, instr, HAS_INSTANCE_ID, method, notInstance);
-  const ordinary = b.fresh();
+  const cond = b.fresh();
   return {
     instrs: [
       ...realms.instrs,
-      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: ordinary, resultType: BOOLEAN },
+      { kind: "binary", op: "i32.or", lhs: absent, rhs: realms.cond, result: cond, resultType: BOOLEAN },
     ],
-    ordinary,
+    cond,
   };
 }
 

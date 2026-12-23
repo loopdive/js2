@@ -2,7 +2,7 @@
 import { proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
-import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
+import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -405,6 +405,7 @@ export function legalizeDynamicValues(
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
     unheldSymbolKeys: unheldSymbolKeyOwners(program, admitted),
+    spelledValues: heldSpelledValues(program, admitted),
     ...(holdsFamily(program, "typedArray") && {
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),

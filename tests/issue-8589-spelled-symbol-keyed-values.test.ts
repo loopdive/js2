@@ -31,6 +31,11 @@ describe("#8589 @@hasInstance and @@unscopables held only where the source reads
       "a property query by a computed key",
       `var s = Symbol("q"); function f(o, k) { return Object.getOwnPropertyDescriptor(o, k); } f([], s); f(f, "x");`,
     ],
+    // The key is read, but no owner is held: no array, no function value.
+    [
+      "a with statement where no array is held",
+      `var s = Symbol("q"); var o = { x: 1 }; var out = ""; with (o) { out += x; }`,
+    ],
   ])(
     "%s: neither value",
     async (_label, source) => expect(await holds(source, [HAS_INSTANCE, UNSCOPABLES])).toEqual([false, false]),

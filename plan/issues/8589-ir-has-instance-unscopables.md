@@ -173,19 +173,21 @@ One notion, "the source reads the key by name", decided once on the source surve
 realm learns it from the read itself, which names the values (the realm holds what is named).
 
 - **Survey** (`src/ir/objects/source-plain-objects.ts`): `ProgramObjects.symbolKeys`, the well-known symbols the
-  source spells as `Symbol.<name>` (one `spelledSymbolKey` helper, which `iteratorKey`'s inline test now uses too),
+  source spells as `Symbol.<name>` (one test, which `iteratorKey` reads too; `wellKnownSymbolNamed` in
+  `runtime/contracts/well-known-symbols.ts` names the symbol),
   and @@unscopables where a `with` statement's HasBinding reads it. Predicate `readsSymbolKey`
   (`dynamic-value-kinds.ts`).
 - **Catalog** (`native-realm-catalog.ts`): `SPELLED_SYMBOL_KEYED_VALUES`, by symbol the values only such a read
-  reaches (@@hasInstance's function, the @@unscopables object); `ARRAY_UNSCOPABLES_ID` gets an appended selector so a
+  reaches, each with its owner (@@hasInstance's function, the @@unscopables object); `ARRAY_UNSCOPABLES_ID` gets an appended selector so a
   read can name it. `UNSCOPABLES_OBJECTS` becomes module-private.
 - **Legalization**: `readSpelledValues` (`dynamic-symbol.ts`) names the values a symbol-keyed walk may find because
-  the source reads their key; the two walks that consult `unheldSymbolKeyOwners` call it, `accessSymbolKey`
+  the source reads their key and the realm holds their owner (`heldSpelledValues`, the one owner predicate
+  `unheldSymbolKeyOwners` also reads); the two walks that consult `unheldSymbolKeyOwners` call it, `accessSymbolKey`
   (`dynamic-member-access.ts`: get, set, delete, `with`'s HasBinding) and `unlessUnheldOwnKey` (`own-property-guards.ts`:
   define, descriptor, hasOwn). `unheldSymbolKeyOwners` gets back main's two rows (Function.prototype for @@hasInstance
   where a value may be a function, Array.prototype for @@unscopables where the program holds arrays), each only where
   the source does not read the key, and with them its `admitted` parameter. The rung and `instanceof`'s identity test
-  (`realmsOwn`) exist only where the source reads `Symbol.hasInstance`; elsewhere an absent method is the ordinary
+  (`ordinaryHasInstanceTest`) exist only where the source reads `Symbol.hasInstance`; elsewhere an absent method is the ordinary
   path.
 - **Requirements** (`native-realm-requirements.ts`): `SYMBOL_KEYED_VALUES` and `heldSymbolKeyedValues` are main's
   again (no #8589 rows, no bootstrap clause); `pinDataMethods` never pins a spelled value.

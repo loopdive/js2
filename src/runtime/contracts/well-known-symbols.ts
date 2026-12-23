@@ -21,8 +21,13 @@ export const WELL_KNOWN_SYMBOL_IDS = Object.freeze({
 
 export type WellKnownSymbolName = keyof typeof WELL_KNOWN_SYMBOL_IDS;
 
+/** The well-known symbol `name` spells (as the member of `Symbol`: `iterator`), if it is one. */
+export const wellKnownSymbolNamed = (name: string): WellKnownSymbolName | undefined =>
+  Object.hasOwn(WELL_KNOWN_SYMBOL_IDS, name) ? (name as WellKnownSymbolName) : undefined;
+
 export function wellKnownSymbolId(name: string): number | undefined {
-  return Object.hasOwn(WELL_KNOWN_SYMBOL_IDS, name) ? WELL_KNOWN_SYMBOL_IDS[name as WellKnownSymbolName] : undefined;
+  const known = wellKnownSymbolNamed(name);
+  return known === undefined ? undefined : WELL_KNOWN_SYMBOL_IDS[known];
 }
 
 /**

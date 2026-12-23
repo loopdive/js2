@@ -16,7 +16,7 @@ import {
 import { realmCall, stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { stringOwnsKey } from "./string-own-properties.js";
 import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { readSpelledValues, unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
+import { heldSpelledValues, readSpelledValues, unheldSymbolKeyOwners, wellKnownSymbol } from "./dynamic-symbol.js";
 import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
@@ -95,7 +95,9 @@ export function unlessUnheldOwnKey(
     tests.length === 0 || keyValue === undefined || !program.objects.listsOwnKeys
       ? builtinMethodChain(b, tests, then, CARRIER)
       : unlessStored(b, object, keyValue, tests, then);
-  return symbolKey ? (r) => [...readSpelledValues(b, program.objects), ...guarded(r)] : guarded;
+  return symbolKey
+    ? (r) => [...readSpelledValues(b, heldSpelledValues(program, b.admitted), program.objects), ...guarded(r)]
+    : guarded;
 }
 
 /** (#8547) The chain of `tests` before `then`, each holding only where `object` does not store `key`. */

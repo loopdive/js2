@@ -657,11 +657,12 @@ export const DEFAULT_ITERATORS: ReadonlyMap<string, string> = new Map([
 const UNSCOPABLES_OBJECTS: ReadonlyMap<string, string> = new Map([["%Array.prototype%", ARRAY_UNSCOPABLES_ID]]);
 /**
  * (#8589) The values under a well-known symbol that the realm holds only where the source reads the key by name, by
- * symbol: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for the key.
+ * symbol, each with its owner: that read (`Symbol.hasInstance`) names them, and elsewhere their owners are unheld for
+ * the key.
  */
-export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, readonly string[]> = new Map([
-  ["hasInstance", [HAS_INSTANCE_ID]],
-  ["unscopables", [...UNSCOPABLES_OBJECTS.values()]],
+export const SPELLED_SYMBOL_KEYED_VALUES: ReadonlyMap<WellKnownSymbolName, ReadonlyMap<string, string>> = new Map([
+  ["hasInstance", new Map([[FUNCTION_PROTOTYPE_ID, HAS_INSTANCE_ID]])],
+  ["unscopables", UNSCOPABLES_OBJECTS],
 ]);
 /**
  * The rows, each with its own symbol-keyed properties last: (#8108) a species constructor's `@@species` accessor
