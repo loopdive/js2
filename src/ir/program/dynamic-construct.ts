@@ -10,7 +10,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
-import { constructHeldThroughValue, holdsConstructors } from "./dynamic-held-constructors.js";
+import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
@@ -47,7 +47,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
   const beyondSource = constructsBeyondSource(b, callee);
-  const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !holdsConstructors(b.program);
+  const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
@@ -79,7 +79,7 @@ const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], onlyTy
 
 /** Whether a callee of the general form may be constructed by anything but `constructValue`. */
 const constructsBeyondSource = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
-  mayBeProxy(b, callee) || mayBeTypedArray(b, callee) || holdsConstructors(b.program);
+  mayBeProxy(b, callee) || mayBeTypedArray(b, callee) || constructsByIdentity(b.program);
 
 /** Every callee `instr` may have, `ofSource` where none of the realm's own constructions applies. */
 function generalConstruct(b: ObjectStaticBuilders, instr: Construct, ofSource: Arm): IrInstr[] {
