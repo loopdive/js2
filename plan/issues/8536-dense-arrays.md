@@ -4,8 +4,8 @@ title: "Dense arrays: elements in a sequence, reached by their integer index"
 status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
-completed: 2026-12-22
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: m
 complexity: L
@@ -42,8 +42,8 @@ An array is a subtype of the object (`$RealmArray`) with three more fields:
 - `size`: how many elements there are.
 - `lengthEntry`: the entry of `length` in the table, so that nothing has to search it.
 
-The sequence of a new array has room for its elements, but for 16 at most, and doubles when it is full: many a
-`new Array(1000)` never holds that many.
+The sequence of a new array has room for its elements, but for 16 at most: many a `new Array(1000)` never holds that many. A
+full sequence doubles; in an array that is longer than its elements, and so is being filled, it grows eightfold up to the length.
 
 While `elements` is there, the array is **dense**: its own index properties are exactly 0 to `size - 1`, each an ordinary data
 property (writable, enumerable, configurable) that lies in the sequence and not in the table. The array is extensible, and its
@@ -156,8 +156,8 @@ Acorn parses itself, two series of 40 rounds: WasmGC 46.6 to 41.7 ms and 45.2 to
 
 **Correct**
 
-- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 356 of 356. `ARRAY_SEED=<n>` makes other
-  random programs: the seeds 1, 7 and 4711 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
+- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 358 of 358. `ARRAY_SEED=<n>` makes other
+  random programs: the seeds 1, 7, 4711 and 1591719 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
   without elements. It is fixed and has a test of its own.
 - 20 mistakes were put into the dense runtime, one at a time. The tests notice 16. The other four:
   - The [[Prototype]] of Object.prototype was tested. It is null for good, so that test is gone.
@@ -172,6 +172,23 @@ Acorn parses itself, two series of 40 rounds: WasmGC 46.6 to 41.7 ms and 45.2 to
 - Acorn 23/23 files and 2/2 API cases on both backends.
 - 805 programs of the backend comparison (`scripts/prepared-backend-parity.mts`): 764 the same on both backends, 41 refused by
   both, none different.
+
+**After the review (2026-12-23).** `new Array(n)` had room for up to 65,536 elements at once, and 10,000 times
+`new Array(100000)` with one element each ran linear memory out of space. ms per run (median of 7, wall clock, machine under
+load), before (#8552) and now:
+
+| Program | WasmGC before | now | Linear before | now |
+|---|---|---|---|---|
+| 10,000 × `new Array(100000)`, one element | 0.6 | 2.8 | 5.0 | 5.3 |
+| 200,000 × `new Array(600)`, one element | 71.0 | 27.8 | 147 | 118 |
+| 20,000 × `new Array(4096)`, two elements | 2.1 | 3.2 | 3.7 | 4.9 |
+| 200 × `new Array(4096)`, filled | 731 | 7.8 | 828 | 46 |
+
+The last program needs 7.5 ms of thread CPU time on WasmGC and 8.5 ms on linear memory.
+
+The arrays the runtime makes itself (`split`, key lists, RegExp results, `JSON.parse`) are appended to directly: `string/split`
+takes 0.68 of the time on WasmGC and 0.76 on linear memory, `mixed/csv-parse` 0.77 and 0.80. The other array and
+mixed benchmarks lie between 0.96 and 1.04 of the state before the review.
 
 **Not reached yet:** at most five times as long as V8. `matrix-multiply`, `sieve`, `push-pop`, `map-filter` and `sort-i32` are there
 or close; `find`, `indexOf`, `forEach`, `reduce`, `reverse` and `slice` take 5 to 32 times as long, because each element is
