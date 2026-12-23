@@ -11,7 +11,8 @@ import type {
 import type { CompilerSourceProducer } from "./source-origin.js";
 import type { IrPreparationFailure } from "./ir-preparation-failure.js";
 
-export type IrSourceKind = "entry" | "source" | "library" | "synthetic";
+/** `library`: a declaration file. `realm-library` (#8373): a built-in written in JavaScript, which startup runs first. */
+export type IrSourceKind = "entry" | "source" | "library" | "realm-library" | "synthetic";
 
 /** Compiler-created class roles live in a namespace separate from source classes. */
 export type IrSyntheticClassRole = `compiler-class:${CompilerSourceProducer}:${string}`;

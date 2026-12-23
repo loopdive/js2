@@ -4,6 +4,8 @@
 import { createContext, runInContext } from "node:vm";
 import { expect, it } from "vitest";
 import type { RealmLibrarySupply } from "../src/compiler/realm-library-supply.js";
+import { globalObjectOwner, type IrModuleInitPlan } from "../src/ir/program/startup.js";
+import type { IrSourceKind, IrSourceRecord } from "../src/shared/contracts/ir-unit-inventory.js";
 import { agreesWithNode, preparedOptions, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -234,3 +236,11 @@ if (before + typeof globalThis.Toolbox !== "${expected}") throw 1; export {};`,
   },
   TIMEOUT,
 );
+
+it("leaves the global object to the program's Script, which any other source that binds the realm does not", () => {
+  const script = { invocation: { kind: "wasm-start" } } as IrModuleInitPlan;
+  const beside = (kind: IrSourceKind) =>
+    globalObjectOwner([{ ...script }, script], [{ kind }, { kind: "entry" }] as IrSourceRecord[]);
+  expect(beside("realm-library")).toBe(script);
+  expect(beside("source")).toBeUndefined();
+});

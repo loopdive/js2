@@ -4,7 +4,7 @@ import { preparedValidationEnabled } from "../../shared/contracts/prepared-valid
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import {
-  describesGlobalObject,
+  globalObjectOwner,
   moduleInitPlanFields,
   namesRealmProperty,
   type IrModuleInitPlan,
@@ -421,8 +421,9 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  if (program.startup.filter(describesGlobalObject).length > 1)
-    invalid("more than one startup source describes the global object");
+  const globalOwner = globalObjectOwner(program.startup, program.inventory.sources);
+  const hasLibrary = program.inventory.sources.some(({ kind }) => kind === "realm-library");
+  const hasCalledEval = program.startup.some(({ invocation }) => invocation.kind === "called");
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
@@ -441,6 +442,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         const name = binding.names[0];
         if (
           !namesRealmProperty(binding, plan) ||
+          (binding.objectProperty === "created" && !hasLibrary) ||
           binding.declarationKind !== "var" ||
           !binding.mutable ||
           binding.initialization !== "undefined-at-instantiation" ||
@@ -450,7 +452,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           typeof name !== "string" ||
           name.length === 0 ||
           scriptProperties.has(name) ||
-          plan.invocation.target !== "standalone"
+          plan.invocation.target !== "standalone" ||
+          (plan.invocation.kind === "called" ? globalOwner === undefined : plan !== globalOwner)
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         if (binding.objectProperty !== "created") scriptProperties.add(name!);
@@ -468,8 +471,12 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         new Set(names).size !== names.length ||
         names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
         plan.invocation.target !== "standalone" ||
-        plan.invocation.kind === "called");
-    if (invalidRealmKeys(created, scriptProperties))
+        plan !== globalOwner);
+    // (#8373) Beside a called eval only a realm library's properties, made before the Script runs, are created ones.
+    if (
+      invalidRealmKeys(created, scriptProperties) ||
+      (created !== undefined && (source.kind !== "entry" || (hasCalledEval && !hasLibrary)))
+    )
       invalid(`startup source ${source.id} has an invalid created Script property`);
     if (
       invalidRealmKeys(declared, new Set()) ||

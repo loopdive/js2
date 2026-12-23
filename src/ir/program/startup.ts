@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrSourceRecord } from "../../shared/contracts/ir-unit-inventory.js";
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
 /** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */
@@ -127,11 +128,34 @@ export const namesRealmProperty = (
     ? objectProperty === "eval"
     : objectProperty === true || (objectProperty === "created" && createdProperties?.includes(names[0]!) === true);
 
-/** Whether the source describes properties of the realm's global object, which one Script alone does. */
-export const describesGlobalObject = (plan: IrModuleInitPlan): boolean =>
-  plan.createdProperties !== undefined ||
-  plan.declaredProperties !== undefined ||
-  plan.bindings.some(({ objectProperty }) => objectProperty === true);
+/** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
+function bindsRealm(plan: IrModuleInitPlan): boolean {
+  return (
+    plan.invocation.kind !== "none" ||
+    plan.executable ||
+    plan.bindings.length !== 0 ||
+    plan.liveSeeds.length !== 0 ||
+    plan.evaluations.length !== 0 ||
+    plan.exports.length !== 0 ||
+    plan.createdProperties !== undefined ||
+    plan.declaredProperties !== undefined
+  );
+}
+
+/**
+ * The Script whose names are the global object's: the only source of the program's own the realm starts with. A called
+ * eval binds its names at the call. An empty eval text (#8739) and a literal Function body's source, a declaration-only
+ * unit (#8143), bind nothing of the realm. A realm library (#8373) adds its properties by itself, before the Script runs.
+ */
+export function globalObjectOwner(
+  startup: readonly IrModuleInitPlan[],
+  sources: readonly IrSourceRecord[],
+): IrModuleInitPlan | undefined {
+  const scripts = startup.filter(
+    (plan, index) => plan.invocation.kind !== "called" && sources[index]!.kind !== "realm-library" && bindsRealm(plan),
+  );
+  return scripts.length === 1 ? scripts[0] : undefined;
+}
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {

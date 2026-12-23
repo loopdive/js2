@@ -203,6 +203,14 @@ refused by name, each with a test:
 - `Temporal.k = v` at the top level did not compile.
 - A literal `eval` stopped once the library was in the program.
 
+## Merge with #8739 (2026-12-23)
+
+#8739 gave main one count of the Scripts the realm starts with. This change had its own rule for the same question ("one
+source describes the global object"), which could not tell a library from a second Script and so was laxer than main for
+a program without one. Both are now `globalObjectOwner` (`src/ir/program/startup.ts`): the only source of the program's
+own that binds the realm. The inventory names a library's source `realm-library`, so the check of the prepared program
+exempts a library and nothing else.
+
 ## Found on the way
 
 - A function that returns a top-level string `const` stopped on main: #8769, which this change builds on.

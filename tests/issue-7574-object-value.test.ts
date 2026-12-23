@@ -2,8 +2,8 @@
 //
 // #7574 — `Object` as a realm value on the Prepared path: `Object` and `Object.prototype` (the realm's root) as values,
 // `Object(v)` / `new Object(v)`, `instanceof Object`, Object.prototype's `toString` / `valueOf` by identity, and a
-// program's write to the root or to a static seen by every reader. What the slice leaves out (an own-property query of the
-// root with a key it lacks, a static the realm does not hold) aborts.
+// program's write to the root or to a static seen by every reader. What the slice leaves out (a static the realm does not
+// hold) aborts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -187,21 +187,27 @@ describe("#7574 — a written static is the one a call finds", () => {
   ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
 });
 
-describe("#7574 — what the slice leaves out aborts", () => {
+// (#8547) The realm's root stores them wherever a program may ask for them.
+describe("#7574 — the root owns `__proto__` and the Annex B methods", () => {
   it.each([
-    ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
+    ["__proto__, queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
     [
-      "the root queried with a computed key",
+      "a method, queried with a computed key",
       'var k = "__define" + "Getter__";\nvar out = String(Object.prototype.hasOwnProperty(k));',
     ],
+    [
+      "the descriptor of __proto__, the root a folded static's argument",
+      'var out = typeof Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");',
+    ],
+  ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7574 — what the slice leaves out aborts", () => {
+  it.each([
     [
       "the object tag through a written toString",
       ID +
         'Object.prototype.toString = function () { return "z"; };\nvar out = Object.prototype.toString.call(id({}));',
-    ],
-    [
-      "the root's __proto__ descriptor, the root a folded static's argument",
-      'var out = typeof Object.getOwnPropertyDescriptor(Object.prototype, "__proto__");',
     ],
     [
       "the object tag through a toString a folded static defined",
