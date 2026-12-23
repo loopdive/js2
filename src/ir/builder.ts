@@ -1146,7 +1146,7 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
-    return this.frameHeld(result);
+    return result;
   }
 
   /**
@@ -1199,19 +1199,12 @@ export class IrFunctionBuilder {
       resultType,
       alloc,
     });
-    return this.frameHeld(result);
-  }
-
-  /** (#8348) A generator's native frame holds scalars only: its body keeps a cell or a closure in frame-held form. */
-  private frameHeld(value: IrValueId): IrValueId {
-    return this.funcKind === "generator"
-      ? this.emitFrameHeld(this.emitCoerceToExternref(value, true), this.typeOf(value))
-      : value;
+    return result;
   }
 
   /**
-   * (#8348) The cell or closure of `type` whose `externref` view is `view`, in a body whose native frame holds the
-   * view: the frame producer derives the reference again in every helper that reads it (`async-linear-prepare.ts`).
+   * (#8348) The value of `type` whose `externref` view is `view`, a parameter of a body whose native frame holds the
+   * view: the frame producer derives the value again in every helper that reads it (`async-linear-prepare.ts`).
    */
   emitFrameHeld(view: IrValueId, type: IrType): IrValueId {
     const result = this.freshValue(type);
@@ -1633,14 +1626,14 @@ export class IrFunctionBuilder {
   }
 
   /**
-   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. (#8139) With `delegation`, the
-   * yield of a `yield*`, which writes how it was resumed to the delegation's slots instead.
+   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends, or (#8139) with `delegation`,
+   * that of a `yield*`, is written to its slots.
    */
-  emitGenYield(operand: IrValueId, delegation?: IrInstrGenYield["delegation"]): IrValueId {
+  emitGenYield(operand: IrValueId, how: Pick<IrInstrGenYield, "delegation" | "mark"> = {}): IrValueId {
     return this.emitGenSuspend((result, resultType) => ({
       kind: "gen.yield",
       operand,
-      ...(delegation ? { delegation } : {}),
+      ...how,
       result,
       resultType,
     }));

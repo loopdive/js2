@@ -8,10 +8,13 @@ const i32 = { kind: "i32" } as const;
 export const RESUME_MODE = { next: 0, return: 1, throw: 2 } as const;
 
 /**
- * How a generator resume completed, its second result: it yielded a value, it completed the generator, or (#8139) a
- * `yield*` yielded its inner iterator's result object, which the generator's `next` answers as it is.
+ * How a generator resume completed, its second result: it yielded a value, it completed the generator, (#8139) a
+ * `yield*` yielded its inner iterator's result object, which the generator's `next` answers as it is, or (#8386) an
+ * `await` of an async generator waits for the value.
  */
-export const STEP_COMPLETION = { yielded: 0, completed: 1, delegated: 2 } as const;
+export const STEP_COMPLETION = { yielded: 0, completed: 1, delegated: 2, awaited: 3 } as const;
+/** What a suspension that is no plain `yield` is marked as, by the completion its step reports. */
+export type SuspensionMark = Exclude<keyof typeof STEP_COMPLETION, "yielded" | "completed">;
 
 /**
  * The support functions of a resumable frame, per plan kind, in declaration and reservation order, with their wasm

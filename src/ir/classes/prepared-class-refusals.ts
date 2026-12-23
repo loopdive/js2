@@ -7,10 +7,10 @@
  *   key; (#8159) a method's or an accessor's it evaluates) or (#7500) an exported class.
  * - (#7840) A class takes part in the value path when it has members with code, a read of its binding, or is an
  *   expression. Such a class is refused outside a program's only source (#7842), off the standalone native lane, or
- *   for a member the path does not make yet: a field, a static block, a private name, an async method, or a static
- *   method named `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its
- *   binding must follow the class statement, and one of its name must not be one its definition evaluates (their
- *   TDZ, #7842); nothing may write the binding.
+ *   for a member the path does not make yet: a field, a static block, a private name, or a static method named
+ *   `constructor`. (#8329) It may be anywhere: in a block, a function or another class. A read of its binding must
+ *   follow the class statement, and one of its name must not be one its definition evaluates (their TDZ, #7842);
+ *   nothing may write the binding.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -31,6 +31,7 @@ import type { IrClassId } from "../identity.js";
 import { isHeritageConstructor, realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { entryBindingRefusal } from "../functions/parameter-entry-bindings.js";
+import { asyncEntryCanThrow } from "../async/generator-selection.js";
 import { classHeritage, isDerivedConstructor } from "./derived-constructors.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -208,7 +209,7 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (member.parameters.some(isParameterProperty)) return "a parameter property";
   } else {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
-    if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
+    if (asyncEntryCanThrow(member)) return "an async method whose parameter binding can throw";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
     if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
       return "a computed key that makes a function";
