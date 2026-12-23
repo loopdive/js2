@@ -1,9 +1,10 @@
 ---
 id: 8703
 title: "The number of a built-in function comes from its record, not from a type index"
-status: in-progress
+status: done
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: s
 feasibility: easy
@@ -43,3 +44,15 @@ program reserved before, so one closure type more changes the number of every bu
 
 Acceptance: a test shows that the numbers do not depend on the types reserved before. Verdicts of a sample stay the same.
 Ordinary output keeps its bytes. Quality: no new function and no new branch; one place gives the number.
+
+## Result
+
+2026-12-23, dc5fa76363 compared with main bf2b652a00:
+
+- Prepared path, 57 test262 files (every 60th of nine directories): the same verdicts. 52 modules differ, together 1,818 bytes
+  smaller, because a small number needs fewer bytes than a type index.
+- Ordinary pipeline, standalone, 40 files (every 90th): the same bytes.
+- `tests/issue-3518-native-builtin-functions.test.ts` checks the numbers with and without other types before them. It fails
+  with the old code.
+
+Not covered: `fillNativePromiseResources` has no caller in `src` yet, and no test reads the number it stores.
