@@ -59,18 +59,33 @@ var out = log.join();`,
   );
 }, 600_000);
 
+// A conversion's result stays the dynamic value: these readers have no typed operand yet.
+it("the result of a conversion is read as before", async () => {
+  await agreesWithNode(
+    `
+var log = [];
+let number = Number("4"), flag = Boolean(1), text = String(12345), real = parseFloat("2.5"), none = isNaN(4);
+const escaped = escape("a b");
+function num(v) { return Number(v); }
+function str(v) { return String(v); }
+function read() { return text + escaped; }
+log.push(JSON.stringify(number), JSON.stringify(flag), JSON.stringify(num("3")), read(), text.length);
+log.push([5, 6][num("1")], str("abc")[1], real.hasOwnProperty("x"), number.missing);
+log.push(Object.prototype.toString.call(real));
+try { throw none; } catch (error) { log.push(typeof error); }
+var out = log.join();`,
+    true,
+    runnerOptions(),
+  );
+}, 600_000);
+
 it("a binding that only holds numbers keeps an f64 global", async () => {
   const storage = async (source: string) => {
     const { wat } = await compileAfterRpc(source, { ...runnerOptions(), emitWat: true });
     return wat?.match(/\(global \$n \(mut ([^)]+)/)?.[1];
   };
   const directEval = `function never() { eval("0"); }`;
-  for (const store of [
-    "let n = 0; n++;",
-    "let n = 0; n = Math.floor(n / 2);",
-    "let n = Number('3'); n += 1;",
-    `let n = 0; n++; ${directEval}`,
-  ])
+  for (const store of ["let n = 0; n++;", "let n = 0; n = Math.floor(n / 2);", `let n = 0; n++; ${directEval}`])
     expect(await storage(store)).toBe("f64");
   expect(await storage("let n = 'abc'.indexOf('c'); n++;")).toBe("anyref");
 }, 600_000);
@@ -80,4 +95,8 @@ it("an annotated binding is a contract and stays refused", async () => {
   expect(await refusal(source, { ...runnerOptions(), fileName: "test.ts" })).toContain(
     "local 'has' annotated as i32 but initializer is dynamic",
   );
+}, 60_000);
+
+it("a bitwise operator refuses a dynamic operand that may be a BigInt", async () => {
+  expect(await refusal("let x = [1n][0]; let s = 6; var out = s ^ x;", runnerOptions())).toMatch(/BigInt/);
 }, 60_000);

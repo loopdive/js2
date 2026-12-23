@@ -75,10 +75,10 @@ export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
 }
 
 /**
- * The provenance of the program `sourceFiles`, over its `startupSources` (see `irOwnedScriptVarHome`); the realm's
- * globals are asked over every source, and `convertsCall` whether a call is a built-in conversion, which answers a
- * primitive. Without a `dynamicCarrier` on the lane no `var` gets the dynamic home. `resultIsDynamic` is the
- * unannotated-result contract, which asks `carries` of each returned value; `parameterIsDynamic` the parameter contract.
+ * The provenance of the program `sourceFiles`, over its `startupSources` (see `irOwnedScriptVarHome`); the
+ * realm's globals are asked over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
+ * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
+ * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
   { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
@@ -89,7 +89,6 @@ export function sourceDynamicProvenance(
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
-  convertsCall: (call: ts.CallExpression) => boolean,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
@@ -189,7 +188,7 @@ export function sourceDynamicProvenance(
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
-    return callee === undefined ? !convertsCall(call) : mayCarry(callee);
+    return callee === undefined || mayCarry(callee);
   };
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any method call but a typed receiver's, which a built-in method answers through the

@@ -37,9 +37,9 @@ number, boolean or string and no store may carry the dynamic value.**
 1. `irOwnedScriptVarHome` (`module-binding-script-var-home.ts`) asks that. #8305's special case and `holdsUntypedValue` go.
 2. `storesCarry` (`source-dynamic-provenance.ts`) asks the initializer of a `let` or `const` too; `scriptVarWrites` lists only
    the later writes.
-3. `callCarries` answers no for a call that is lowered to a primitive: a `Math` intrinsic (`realmMathPlan`) or a conversion
-   (`preparedConversionCall`, the plans of `Number`, `String`, `Boolean`, `isNaN`, `isFinite`, `parseInt` and `parseFloat`, whose
-   list `lowerUnitOnce` spelled out before). Without it `let n = Math.floor(x)` would lose its `f64` global.
+3. The result of a conversion (`Number`, `String`, `parseInt`, …) may carry the dynamic value, as on main. It is a primitive, but
+   its readers have no typed operand: `let v = Number("4"); JSON.stringify(v)`, `v.missing`, `throw v` and the `.length` of a
+   `String(…)` were refused when the binding was typed. `Math.floor(x)` keeps `n`'s `f64` global by #8668's `answersNumber`.
 4. A direct `eval` or a `with` elsewhere in the program does not make a numeric `let` dynamic, as it does a `var`: both refuse
    at their own site, and the test262 harness has a direct `eval`.
 5. **Bindings that store each other's numbers stay typed.** `let min = 5, max = 2; const t = min; min = max; max = t;` is a cycle:
@@ -90,12 +90,15 @@ n = "text"`) and an exported binding of a method result have no storage yet. A w
 
 ## The union with #8633
 
-2026-12-23, merged with PR 8654 at 4a51ac65aa (main 89bbfe8c0e). #8633 brings the fixpoint and the names of its questions, so this
-change only adds questions to it: `least-fixpoint.ts` and `source-dynamic-locals.ts` are #8633's, unchanged. Two rules of the
-i32 fast path that #8416's follow-up made part of its proofs are gone here.
+2026-12-23, on main cdd5dba6ca with PR 8654 (4a51ac65aa) and #8769 merged in. #8633 brings the fixpoint and the names of its
+questions, so this change only adds questions to it: `least-fixpoint.ts` and `source-dynamic-locals.ts` are #8633's, unchanged.
 
-| What | PR 8654 | With this change |
+A review with fresh context found that a first version of the union typed the result of a conversion and so refused 47 of 952
+small programs that main runs. That exemption is gone (plan item 3). Measured after that:
+
+| What | Before | With this change |
 |---|---|---|
-| 805 programs of `prepared-byte-identity.mts` | | 803 equal; two have other bytes, both with a function that returns a conversion (`return parseInt(v)`) |
-| 260 random programs of top-level bindings, two seeds | 247 as in node, 13 refused | 259 as in node, 1 refused |
-| 26 test files on bindings, stores and compounds | one row of #7372 fails | the same row, no other |
+| 1,195 programs of the review, against main | | none lost, 29 more as in node |
+| 260 random programs of top-level bindings, two seeds, against main | 243 as in node, 17 refused | 259 as in node, 1 refused |
+| 300 test262 files that write top-level bindings (ES5, ES2015), against main | 239 pass | the same 239 |
+| 805 programs of `prepared-byte-identity.mts`, against main with PR 8654 | | the two rows that PR 8654 changes are equal to it |

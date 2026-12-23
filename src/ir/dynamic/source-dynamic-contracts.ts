@@ -723,7 +723,6 @@ export function programDynamicContracts(
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    conversions.preparedConversionCall,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature.
     (declaration, parameter) =>
