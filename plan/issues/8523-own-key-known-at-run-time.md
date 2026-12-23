@@ -169,6 +169,9 @@ before and answer as node now, 21 abort on both sides. No answer is wrong.
 
 Among the 57 are the root's `__proto__` and the Annex B methods (`__defineGetter__`). Since #8547 the realm stores them wherever
 a program names them or uses a computed key; main still aborts, because a fixed list says the root may lack them, and this change
-asks the realm. A call of the `__proto__` getter or setter still aborts. The row for `__proto__` in this issue's test file compares with node now. Three
-rows of `tests/issue-7574-object-value.test.ts` still pin these aborts; they are corrected with #8544, because PR 8608 changes
-the lines around them.
+asks the realm. A call of the `__proto__` getter or setter still aborts. The row for `__proto__` in this issue's
+test file and three rows of `tests/issue-7574-object-value.test.ts` pinned these aborts; they compare with node now.
+
+**A definition in a loop.** `for (const prop of props) Object.defineProperty(Object.prototype, prop, …)` ends in the same abort on
+main and answers as node here (2026-12-23, 5ee24f66ed against main 6fa09e99ad). The six test262 files
+`Temporal/**/string-shorthand-no-object-prototype-pollution.js` start with it.

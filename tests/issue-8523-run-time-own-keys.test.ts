@@ -98,6 +98,16 @@ define(Object.prototype, name, { value: 5, configurable: true });
 var out = String(({}).added) + calls;`,
     ],
     [
+      "an accessor defined on Object.prototype under the key of a loop, read through an object and deleted",
+      `const props = ["roundingIncrement", "roundingMode"];
+var out = "";
+for (const prop of props)
+  Object.defineProperty(Object.prototype, prop, { get() { out += "read " + prop + ";"; return 1; }, configurable: true });
+var read = { a: 1 }.roundingMode;
+for (const prop of props) delete Object.prototype[prop];
+out += read + typeof {}.roundingMode;`,
+    ],
+    [
       "a definition on a String object under a key that is no index of it",
       `var s = new String("abc");
 define(s, "foo", { value: 5 }); define(s, Symbol.iterator, { value: 6 }); define(s, "9", { value: 7 });
