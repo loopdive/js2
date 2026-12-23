@@ -19,8 +19,8 @@ const FUNCTIONS = [
   "var list = [3, 1].map(function (v) { return v * 2; }).join();",
 ];
 
-/** Every type, function and global a compile reserves, by key, with type indices replaced by the keys they stand for. A
- * global as reserved: what it is filled with is not compared, nor is a function's body. */
+/** Every type, function and global a compile reserves, by key, with the indices of types and globals replaced by the keys
+ * they stand for. A function's body is not compared. */
 async function ledger(fileName: string, source: string) {
   const types: TypeReservation[] = [];
   const functions: { key: string; signature: unknown }[] = [];
@@ -72,7 +72,9 @@ async function ledger(fileName: string, source: string) {
           ? `${part}n`
           : name === "typeIdx" || name === "superTypeIdx"
             ? (keyOf.get(part) ?? part)
-            : part,
+            : part?.op === "global.get"
+              ? { op: part.op, global: globals[part.index]!.key }
+              : part,
     );
   return new Map<string, string>([
     ...types.map((token): [string, string] => [
