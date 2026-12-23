@@ -145,6 +145,7 @@
         "src/ir/analysis/promise-plan-abi.ts",
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
+        "src/ir/analysis/least-fixpoint.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
@@ -12841,6 +12842,11 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/least-fixpoint.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/lattice.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -20390,6 +20396,11 @@
     },
     {
       "path": "src/shared/contracts/keyed-collections.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/realm-brands.ts",
       "state": "clean",
       "layer": "foundation"
     },
