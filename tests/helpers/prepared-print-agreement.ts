@@ -20,7 +20,7 @@ async function nodeLines(body: string): Promise<string[]> {
 }
 
 /** The lines the Prepared program of `body` prints; its initializer drains the jobs. */
-async function preparedLines(body: string): Promise<string[]> {
+export async function preparedLines(body: string): Promise<string[]> {
   const result = await compileAfterRpc(PRINT + body, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
