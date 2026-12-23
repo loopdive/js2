@@ -18,12 +18,14 @@
  *
  * Refused by name here: a function the dynamic closure route does not take (typed, defaulted or rest parameters), a
  * built-in global's name (the global object already has the property, whose value a read before the block sees), a
- * name whose existing script binding has no dynamic home, two declarations of a name in one scope, a generator or
+ * name whose existing script binding has no dynamic home, duplicate declarations in strict code, a generator or
  * async function, a re-entered block whose binding is observable across entries, and a checker-bound read the var
  * binding does not cover.
  */
 import { ts } from "../../ts-api.js";
+import { isStrictContext } from "../../shared/is-strict-function.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { irModuleGlobalBindingId } from "../abi-bindings.js";
 import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -66,7 +68,7 @@ export function blockVarProperties(
       ts.isFunctionDeclaration(node) &&
       functions.some((entry) => entry.declaration === node && names.has(node.name!.text)),
     resolves: (node: ts.Identifier) =>
-      names.has(node.text) && blockFunctionReference(functions, node, checker.getSymbolAtLocation(node)) === "var",
+      names.has(node.text) && blockFunctionReference(functions, node, identifierValueSymbol(checker, node)) === "var",
   };
 }
 
@@ -114,7 +116,10 @@ function refuseUnmodelled(
       refuse(name, "is in a loop body");
     if (REALM_GLOBAL_NAMES.has(name) || libGlobals.has(name) || name === "undefined")
       refuse(name, "shadows a built-in global");
-    if (functions.some((other) => other !== entry && other.scope === scope && other.declaration.name.text === name))
+    if (
+      isStrictContext(declaration.parent) &&
+      functions.some((other) => other !== entry && other.scope === scope && other.declaration.name.text === name)
+    )
       refuse(name, "is declared twice in one scope");
     if (!dynamicClosure(declaration)) refuse(name, "is outside the dynamic closure subset");
   }
@@ -213,6 +218,15 @@ export function blockFunctionHomes(
       home(firstOrdinal + index, blockHomeName(entry.declaration.name.text, index)),
     ]),
   );
+  // The inventory retains one ordinal per declaration. BlockDeclarationInstantiation
+  // initializes one binding per name in source order. Every evaluation, including
+  // an earlier case clause, copies the current value of that same binding.
+  const blockOf = (entry: AnnexBBlockFunction) => {
+    const first = functions.find(
+      (other) => other.scope === entry.scope && other.declaration.name.text === entry.declaration.name.text,
+    );
+    return blocks.get(first ?? entry)!;
+  };
   const fresh = varNames(functions);
   const properties = new Set(fresh.filter((name) => ownsVar(firstDeclaration(functions, name))));
   const vars = new Map(
@@ -229,12 +243,12 @@ export function blockFunctionHomes(
       if (!entry) return undefined;
       const name = entry.declaration.name.text;
       const written = !entry.writesVar ? undefined : properties.has(name) ? "property" : varHome(name)?.binding;
-      return { block: blocks.get(entry)!.binding, var: written };
+      return { block: blockOf(entry).binding, var: written };
     },
     resolve: (node, symbol) => {
       const reference = blockFunctionReference(functions, node, symbol);
       if (reference === undefined) return undefined;
-      if (reference !== "var") return blocks.get(reference);
+      if (reference !== "var") return blockOf(reference);
       if (properties.has(node.text)) return undefined;
       return varHome(node.text) ?? (symbol ? refuse(node.text, "is read where no binding of it exists") : undefined);
     },
