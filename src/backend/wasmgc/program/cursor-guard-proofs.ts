@@ -8,7 +8,6 @@ import {
 } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -192,7 +191,7 @@ export function specializeCursorGuards<M extends PhysicalModuleStorage<NeutralIn
             target === cursor.sameValue &&
             source?.op === "record.get" &&
             source.type === cursor.methodBag &&
-            source.field === ASCII_METHOD_IDENTITY_FIELD &&
+            source.field === cursor.firstSlot &&
             ops[i - 1]?.op === "local.get"
           ) {
             actual ??= local("cursorIdentity", anyref);

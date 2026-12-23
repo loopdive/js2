@@ -531,7 +531,8 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
         jsDocIsComment: standalone,
-        ...(options.platform ? { platform: options.platform } : {}),
+        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
+        platform: options.platform ?? (standalone ? "none" : undefined),
       },
       options.projectResolutions,
     );
