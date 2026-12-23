@@ -45,11 +45,9 @@ Stacked on #8651 (PR 8617).
   or the strings whose [[GetOwnProperty]] on the proxy, trap included, answers an enumerable property.
 - `getOwnPropertyDescriptors`: `forEachKey` over the keys with the proxy's [[GetOwnProperty]]; an `undefined` answer is
   left out.
-- `source-dynamic-contracts.ts`: a function `return [symbol]` as the trap was replaced by an abort body, because the
-  checker gives the literal's element the type `string | symbol` of the trap's declaration. An element or property of a
-  returned literal is held as the literal is, also in parentheses or a conditional's branch. The walk from a value to
-  its outermost literal was written twice; one helper (`enclosingValue`) serves both and the new rule. A destructuring
-  default such as `{ k } = { k }` thereby counts its shorthand property, which it did not before.
+- `source-dynamic-contracts.ts` stays as main has it. A trap `return [symbol]` needs its element held as the literal is,
+  although the checker types it `string | symbol` from the trap's declaration; `passedOn` answers that for every literal
+  since #8622. This issue's own rule for returned literals, written before #8622 landed, went away in the merge.
 - Not here: `for-in`, `Object.assign`, spread and rest, `freeze`, `seal` and `defineProperties` over a Proxy. They keep
   their stop.
 
