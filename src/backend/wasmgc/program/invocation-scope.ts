@@ -3,23 +3,25 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 import { walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 
 /** Recover the native owner's protected expression, including its original operands.
+ * `cleared` are the globals its exceptional exit sets to null after the restoration.
  * A branch targeting an enclosing handler would have a different depth after
  * unwrapping. Keep the scope intact unless all branches are internal.
- * (#8731) A partly lifted owner saves a parameter in place of a global. A tail form passes `constructRecord`: it may
- * lose a handler that also clears these globals, [[Construct]]'s record. */
+ * (#8731) A partly lifted owner saves a parameter in place of a global. */
 export function invocationExpression(
   body: Instr[],
   globals: readonly number[],
-  constructRecord?: readonly number[],
+  cleared: readonly number[],
 ): Instr[] | undefined {
   // Match the native owner's save/restore protocol. An unrelated local write
   // before the try can supply an operand inside it, even in a scalar-only module.
   const saved = new Map<string, number>();
   let cursor = 0;
-  for (; ; cursor += 2) {
-    const read = body[cursor],
-      write = body[cursor + 1];
+  for (;;) {
+    const read = body[cursor];
     if (read?.op !== "global.get" && read?.op !== "local.get") break;
+    // A lifted argument vector is an eqref parameter: its save casts it back.
+    cursor += read.op === "local.get" && body[cursor + 1]?.op === "ref.cast_null" ? 2 : 1;
+    const write = body[cursor++];
     if ((read.op === "global.get" && !globals.includes(read.index)) || write?.op !== "local.set") return;
     const field = `${read.op === "global.get" ? "global.set" : "local.set"} ${read.index}`;
     if (saved.has(field) || [...saved.values()].includes(write.index)) return;
@@ -40,7 +42,12 @@ export function invocationExpression(
     }
     return true;
   }
-  const clearsRecord = (op: Instr) => op.op === "global.set" && constructRecord?.includes(op.index);
+  const clears = (ops: Instr[]): boolean =>
+    ops.length === 2 * cleared.length &&
+    cleared.every((index, i) => {
+      const write = ops[2 * i + 1]!;
+      return ops[2 * i]!.op === "ref.null.eq" && write.op === "global.set" && write.index === index;
+    });
   const returned = body.at(-1);
   if (returned?.op !== "local.get" || !restores(body.slice(cursor, -1))) return;
   if (boundary?.op !== "block") return;
@@ -48,16 +55,15 @@ export function invocationExpression(
   const inner = boundary.body[0],
     join = boundary.body.at(-1),
     rethrow = boundary.body.at(-2),
-    unwinding = boundary.body.slice(1, -2),
-    restoring = constructRecord ? 2 * saved.size : unwinding.length;
+    unwinding = boundary.body.slice(1, -2);
   if (
     inner?.op !== "block" ||
     inner.body.length !== 2 ||
     rethrow?.op !== "throw" ||
     join?.op !== "br" ||
     join.depth !== 0 ||
-    !restores(unwinding.slice(0, restoring)) ||
-    unwinding.slice(restoring).some((op) => op.op !== "ref.null.eq" && !clearsRecord(op))
+    !restores(unwinding.slice(0, 2 * saved.size)) ||
+    !clears(unwinding.slice(2 * saved.size))
   )
     return;
   const [guard, skip] = inner.body;

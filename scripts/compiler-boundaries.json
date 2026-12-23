@@ -19806,8 +19806,8 @@
       "destination": "compiler",
       "owner": "8369",
       "nextBoundary": "The native vectors' part of the Prepared provider census (#8369): joins each selected element store to its reserved helper and the vector types to the accepted physical plan; moves with prepared-provider-census.ts at compiler-layer activation."
-      },
-      {
+    },
+    {
       "path": "src/ir/dynamic/source-program-facts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
