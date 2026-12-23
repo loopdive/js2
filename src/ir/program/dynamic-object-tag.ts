@@ -12,6 +12,7 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CONSTRUCTORS,
@@ -34,7 +35,7 @@ import {
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { hasBrand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
   IS_OBJECT,
@@ -304,7 +305,7 @@ function builtinTag(
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");
-  const tagged: [brand: number, tag: Arm][] = brands.map((brand) => [
+  const tagged: [brand: RealmBrand, tag: Arm][] = brands.map((brand) => [
     REALM_BRAND[brand],
     (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
   ]);
@@ -324,10 +325,7 @@ function builtinTag(
     (otherwise: Arm, [brand, tag]) =>
       (r: IrValueId): IrInstr[] => {
         const branded = b.fresh();
-        return [
-          ...b.selectorCall("js.object.has-brand", [value], brand, branded),
-          b.branch(branded, tag, otherwise, r),
-        ];
+        return [...hasBrand(b, value, brand, branded), b.branch(branded, tag, otherwise, r)];
       },
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],
   );

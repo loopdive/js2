@@ -111,28 +111,27 @@ export function prepareOrdinaryObjectAccessResolver(
   sourceFiles: readonly ts.SourceFile[],
   { carries, returnsDynamic, needsDynamicCarrier, realmOwnsLiterals }: OrdinaryObjectAccessLane,
 ): OrdinaryObjectAccess {
-  // (#7354 O1) Every reference to a symbol in the program's sources, gathered once.
-  let references: Map<ts.Symbol, ts.Identifier[]> | undefined;
-  const referencesOf = (symbol: ts.Symbol): readonly ts.Identifier[] => {
-    if (!references) {
-      const found = new Map<ts.Symbol, ts.Identifier[]>();
+  // (#7354 O1) The symbols the program's sources use as more than their declaration's name and the receiver of a plain
+  // member read, gathered once.
+  let usedOtherwise: Set<ts.Symbol> | undefined;
+  const onlyMembersRead = (symbol: ts.Symbol): boolean => {
+    if (!usedOtherwise) {
+      const found = new Set<ts.Symbol>();
       const collect = (node: ts.Node): void => {
-        if (ts.isIdentifier(node)) {
+        if (ts.isIdentifier(node) && !isPlainMemberRead(node)) {
           // `{ o }` names the property it defines; the binding it reads is the shorthand's value symbol.
           const target =
             ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
               ? checker.getShorthandAssignmentValueSymbol(node.parent)
               : checker.getSymbolAtLocation(node);
-          const known = target && found.get(target);
-          if (known) known.push(node);
-          else if (target) found.set(target, [node]);
+          if (target && ts.getNameOfDeclaration(target.valueDeclaration) !== node) found.add(target);
         }
         ts.forEachChild(node, collect);
       };
       sourceFiles.forEach(collect);
-      references = found;
+      usedOtherwise = found;
     }
-    return references.get(symbol) ?? [];
+    return !usedOtherwise.has(symbol);
   };
   /**
    * The literal behind a receiver whose property values the checker types exactly: an accessor literal bound to a
@@ -156,8 +155,7 @@ export function prepareOrdinaryObjectAccessResolver(
     )
       return undefined;
     const literal = declaration.initializer;
-    if (!referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference)))
-      return undefined;
+    if (!onlyMembersRead(symbol!)) return undefined;
     if (literal.properties.some(isAccessor))
       return declaration.parent.flags & ts.NodeFlags.Const && membersOnlyRead(literal) ? literal : undefined;
     // (#7354 O2) A binding outside any function is a module binding: a script `var` holds its object in the dynamic
