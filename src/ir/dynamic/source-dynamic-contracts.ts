@@ -49,6 +49,7 @@ import {
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { programObjects } from "../objects/source-plain-objects.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
@@ -297,9 +298,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined ||
-      !ts.isFunctionDeclaration(expression) ||
-      isFunctionLocalDeclaration(expression)) &&
-    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+      ((!ts.isFunctionDeclaration(expression) || isFunctionLocalDeclaration(expression)) &&
+        !hasModifier(expression, ts.SyntaxKind.AsyncKeyword))) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
 }
@@ -310,9 +310,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
- * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a top-level generator
- * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) generator method
- * and (#8491) nested generator declaration have it (`generator-closures.ts`).
+ * parameter has a slot of its own and ends `length` too (`takeEntry`). An async generator and a top-level generator
+ * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) a generator
+ * method, (#8491) a nested generator declaration and (#8333) an async function have it (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -1252,22 +1252,4 @@ function refuseUnframedGenerator(fn: IrFunction, owners: RefusalOwners): void {
       new IrUnsupportedError("body-shape-rejected", "build", `${fn.name}: ${unframed}`),
       owners.declarationOf(fn.unitId),
     );
-}
-
-/**
- * `node` holds a `catch` clause whose binding reads the payload: a destructuring pattern, or the bound name anywhere
- * in the clause's block but as the operand of a rethrow (`throw e;` passes the payload on unread).
- */
-function readsCatchPayload(node: ts.Node): boolean {
-  if (ts.isCatchClause(node) && node.variableDeclaration && readsBinding(node.variableDeclaration.name, node.block))
-    return true;
-  return ts.forEachChild(node, readsCatchPayload) === true;
-}
-
-function readsBinding(name: ts.BindingName, block: ts.Block): boolean {
-  if (!ts.isIdentifier(name)) return true;
-  const named = (node: ts.Node): boolean => ts.isIdentifier(node) && node.text === name.text;
-  const reads = (node: ts.Node): boolean =>
-    !(ts.isThrowStatement(node) && named(node.expression)) && (named(node) || ts.forEachChild(node, reads) === true);
-  return reads(block);
 }
