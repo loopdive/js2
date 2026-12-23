@@ -19,15 +19,8 @@ import { constructOr } from "./dynamic-function-operations.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { createResolvingFunctions, promiseFunction } from "./dynamic-promise-jobs.js";
-import {
-  TO_OBJECT,
-  argumentOf,
-  callbackCall,
-  getNamed,
-  realmCall,
-  typeErrorAnswer,
-  vectorOf,
-} from "./dynamic-realm-calls.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
+import { TO_OBJECT, argumentOf, callbackCall, realmCall, typeErrorAnswer, vectorOf } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
 import { wellKnownSymbol } from "./dynamic-symbol.js";
@@ -164,7 +157,7 @@ export function invokeThen(
   result: IrValueId,
 ): IrInstr[] {
   const then = b.fresh();
-  const read = getNamed(b, receiver, "then", then);
+  const read = getNamedOf(b, receiver, "then", then);
   const object = holdsObject(b, instr, receiver);
   const nullish = b.holds(instr, receiver, ["undefined", "null"]);
   const invoke: Arm = (r) => [...read.instrs, read.get, ...callbackCall(b, instr, method, then, receiver, args, r)];
@@ -208,7 +201,7 @@ export function speciesConstructor(
   defaultId: string = PROMISE_ID,
 ): IrInstr[] {
   const [ctor, key, species] = Array.from({ length: 3 }, b.fresh);
-  const read = getNamed(b, receiver, "constructor", ctor);
+  const read = getNamedOf(b, receiver, "constructor", ctor);
   const intrinsic: Arm = (r) => b.realmIntrinsic(defaultId, r);
   const unset = (value: IrValueId, kinds: readonly CarrierKind[], otherwise: Arm): Arm => {
     const test = b.holds(instr, value, kinds);
@@ -216,7 +209,7 @@ export function speciesConstructor(
   };
   const fromSpecies: Arm = (r) => [
     ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
+    objectOperation(b, "get", [ctor, key, ctor], species),
     ...unset(species, ["undefined", "null"], (s) => [carried(species, s)])(r),
   ];
   const object = holdsObject(b, instr, ctor);
