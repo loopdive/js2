@@ -25,12 +25,10 @@ import {
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
 
-export const DENSE_ARRAY_FIELD = Object.freeze({
-  elements: OBJECT_FIELD.nextSeq + 1,
-  size: OBJECT_FIELD.nextSeq + 2,
-  lengthEntry: OBJECT_FIELD.nextSeq + 3,
-} as const);
+/** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
+const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2 } as const);
 
 /** The length is a small integer, one more than the last index. */
 export const LARGEST_DENSE_LENGTH = 2 ** 30 - 1;
@@ -40,6 +38,8 @@ export interface DenseArrayTypes {
   /** The sequence of the elements, each an externref. */
   readonly elementsTypeIdx: TypeHandle;
   readonly entryTypeIdx: TypeHandle;
+  /** How many fields the program's ordinary object has: one more where the program has private elements. */
+  readonly firstSlot: number;
 }
 export interface DenseArrayOperations extends DenseArrayTypes {
   /** {@link buildDenseArrayAppend} and {@link buildIndexFreeChain}. */
@@ -54,22 +54,25 @@ const call = (funcIdx: FuncHandle): NeutralInstr => ({ op: "call", funcIdx });
 const leave: NeutralInstr = { op: "br_if", depth: 0 };
 
 /** The array's own fields, behind those of the ordinary object. */
-export const denseArraySlots = ({ elementsTypeIdx, entryTypeIdx }: Omit<DenseArrayTypes, "arrayTypeIdx">) => [
+export const denseArraySlots = ({
+  elementsTypeIdx,
+  entryTypeIdx,
+}: Pick<DenseArrayTypes, "elementsTypeIdx" | "entryTypeIdx">) => [
   { name: "[[Elements]]", type: nullable(elementsTypeIdx), mutable: true },
   { name: "[[Size]]", type: I32, mutable: true },
   { name: "[[LengthEntry]]", type: { kind: "ref" as const, typeIdx: entryTypeIdx }, mutable: false },
 ];
 
 /** `[array] -> [field]`: one of the array's own fields. */
-export const denseArrayField = (d: DenseArrayTypes, field: keyof typeof DENSE_ARRAY_FIELD): NeutralInstr => ({
+export const denseArrayField = (d: DenseArrayTypes, field: keyof typeof DENSE_ARRAY_SLOT): NeutralInstr => ({
   op: "record.get",
   type: d.arrayTypeIdx,
-  field: DENSE_ARRAY_FIELD[field],
+  field: d.firstSlot + DENSE_ARRAY_SLOT[field],
 });
 const write = (d: DenseArrayTypes, field: "elements" | "size"): NeutralInstr => ({
   op: "record.set",
   type: d.arrayTypeIdx,
-  field: DENSE_ARRAY_FIELD[field],
+  field: d.firstSlot + DENSE_ARRAY_SLOT[field],
 });
 
 /** `[array] -> [i32]`: the length of a dense array. */
@@ -481,6 +484,7 @@ export function newArray(
     i32Const(0), // tombstones
     i32Const(flags.arrayExotic),
     i32Const(1), // nextSeq
+    ...emptyOptionalFields(d.firstSlot),
     get(length),
     f64Const(LARGEST_DENSE_LENGTH),
     { op: "f64.le" },

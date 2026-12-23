@@ -11,6 +11,12 @@ import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepar
 
 const SLOW = 90_000;
 
+/** The Symbol keys of ES2026, which node 22 lacks. */
+const ES2026: Readonly<Record<string, string>> = {
+  "%AsyncIteratorPrototype%": "asyncDispose",
+  "%IteratorPrototype%": "dispose",
+};
+
 describe("#8751 a Symbol key a built-in object lacks", () => {
   it.each([
     [
@@ -63,10 +69,21 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     ],
   ])("%s", async (_, program) => agreesWithNode(program), SLOW);
 
+  // (#8565, #8386) A key of ES2026 that the realm leaves out is no known miss.
   it.each([
-    ["Date.prototype", "toPrimitive"],
-    ["RegExp.prototype", "matchAll"],
+    ["%IteratorPrototype%", "dispose", "function* g() { yield 1; }"],
+    ["%AsyncIteratorPrototype%", "asyncDispose", "async function* g() { yield 1; }"],
   ])(
+    "ends at a named abort where a generator's object is asked for the disposer of %s",
+    async (id, key, generator) => {
+      const options = { ...runnerOptions(), deferTopLevelInit: true };
+      const reason = `the realm does not hold ${id}[Symbol.${key}]`;
+      await abortsAtRunTime(`${generator} var out = typeof g()[Symbol.${key}];`, options, reason);
+    },
+    SLOW,
+  );
+
+  it.each([["Date.prototype", "toPrimitive"]])(
     "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
     async (owner, symbol) =>
       abortsAtRunTime(
@@ -80,9 +97,13 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
   it("no Symbol counts as absent that node's object owns", () => {
     const iteratorPrototype = (iterable: Iterable<unknown>): object =>
       Object.getPrototypeOf(iterable[Symbol.iterator]());
+    const asyncGeneratorFunctionPrototype = Object.getPrototypeOf(async function* () {});
     const objects: Record<string, object> = {
       "%ArrayBuffer.prototype%": ArrayBuffer.prototype,
       "%ArrayIteratorPrototype%": iteratorPrototype([]),
+      "%AsyncGeneratorFunction.prototype%": asyncGeneratorFunctionPrototype,
+      "%AsyncGeneratorPrototype%": asyncGeneratorFunctionPrototype.prototype,
+      "%AsyncIteratorPrototype%": Object.getPrototypeOf(asyncGeneratorFunctionPrototype.prototype),
       "%Atomics%": Atomics,
       "%DataView.prototype%": DataView.prototype,
       "%Date.prototype%": Date.prototype,
@@ -92,10 +113,12 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%Intl%": Intl,
       "%Intl.DateTimeFormat.prototype%": Intl.DateTimeFormat.prototype,
       "%Intl.NumberFormat.prototype%": Intl.NumberFormat.prototype,
+      "%IteratorHelperPrototype%": Object.getPrototypeOf([].values().map(String)),
       "%IteratorPrototype%": Object.getPrototypeOf(iteratorPrototype([])),
       "%MapIteratorPrototype%": iteratorPrototype(new Map()),
       "%Math%": Math,
       "%RegExp.prototype%": RegExp.prototype,
+      "%RegExpStringIteratorPrototype%": iteratorPrototype("".matchAll(/x/g)),
       "%SetIteratorPrototype%": iteratorPrototype(new Set()),
       "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),
@@ -103,7 +126,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     };
     // The rows a realm can hold in part (`partialShape`): those with known string keys, and the global object.
     const owns = (id: string, name: string) =>
-      Object.hasOwn(objects[id]!, Symbol[name as "iterator"]) || (id === "%IteratorPrototype%" && name === "dispose"); // ES2026, which node 22 lacks
+      Object.hasOwn(objects[id]!, Symbol[name as "iterator"]) || ES2026[id] === name;
     const partial = NATIVE_REALM_CATALOG.intrinsics.filter(
       ({ id, callable }) => !callable && (initialObjectStringKeys(id) || id === "%GlobalObject%"),
     );

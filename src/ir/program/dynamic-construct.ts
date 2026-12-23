@@ -12,18 +12,18 @@ import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
 import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { proxyConstruct } from "./dynamic-proxy-invocation.js";
-import { realmConstructorOf, vectorOf } from "./dynamic-realm-calls.js";
+import { constructThroughProxies } from "./dynamic-proxy-invocation.js";
+import { mayBeProxy } from "./proxy-target-checks.js";
+import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
 import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedCall, type SharedFunction } from "./shared-function-family.js";
+import { CONSTRUCT_HELPER } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 
-/** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
-const CONSTRUCT_HELPER = "__ir_construct:";
 export const isConstructHelper = (symbol: string): boolean => taggedArity(symbol, CONSTRUCT_HELPER) !== undefined;
 
 /**
@@ -66,7 +66,6 @@ export function constructFunction(b: ObjectStaticBuilders, call: Call): IrInstr[
 
 const mayBeTypedArray = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
   holdsFamily(b.program, "typedArray") && b.kinds.kindsOf(callee).includes("function");
-const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.kinds.kindsOf(callee).includes("proxy");
 
 /**
  * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
@@ -91,28 +90,6 @@ function generalConstruct(b: ObjectStaticBuilders, instr: Construct, ofSource: A
       mayBeTypedArray(b, callee)
         ? (r) => constructTypedArrayThroughValue(b, { ...instr, result: r }, ofSource)
         : ofSource,
-    );
-  if (!mayBeProxy(b, callee)) return unproxied(instr.result!);
-  return b.answeringProxies.splitKinds(
-    instr,
-    callee,
-    (kind) => kind === "proxy",
-    proxyConstruct(b, instr, callee, vectorOfArguments(b, instr)),
-    () => (r) => unproxied(r).map(inCarrierForm),
-    instr.result!,
-    CARRIER,
-  );
+    ).map(inCarrierForm);
+  return constructThroughProxies(b, instr, callee, args, () => unproxied)(instr.result!);
 }
-
-/** The caller vector of `instr`'s arguments. The trap's array reads its length, so no arguments make one too. */
-const vectorOfArguments =
-  (b: ObjectStaticBuilders, instr: Construct) =>
-  (then: (list: IrValueId) => Arm): Arm =>
-  (r) => {
-    const [list, absent] = [b.fresh(), b.fresh()];
-    return [
-      b.intrinsic(instr, "js.value.undefined", [], absent),
-      ...vectorOf(b, [...instr.args, absent], list, instr.args.length),
-      ...then(list)(r),
-    ];
-  };

@@ -4,8 +4,9 @@
  *
  * A realm array is a hash table, because any code may define a getter on an index, freeze it or read it as an object.
  * A literal whose every use is visible in its function, never leaves it and only stores numbers can observe none of
- * that. `EmptyArrayElementInference` closes the aliases and the escapes; this module adds what the native dynamic lane
- * needs before a source node may be typed by it:
+ * that. (#8537) Neither can the array a method makes of such a vector (`arrays/vector-methods.ts`).
+ * `EmptyArrayElementInference` closes the aliases and the escapes; this module adds what the native dynamic lane needs
+ * before a source node may be typed by it:
  *
  * - every stored value is a number, for the checker (from-ast types by it) and here: it does not carry the dynamic
  *   value;
@@ -25,7 +26,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
-import { isCondition, isDiscardedValue } from "../analysis/i32-slots.js";
+import { isCondition } from "../analysis/i32-slots.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
 import { suspends } from "../analysis/loop-counter.js";
 import {
@@ -33,18 +34,34 @@ import {
   isNumberCompoundAssignOperator,
   isNumericReaderOperator,
 } from "../analysis/operand-admissibility.js";
-import { type EmptyArrayElementInference, inferEmptyArrayElementTypes } from "../arrays/array-element-inference.js";
+import {
+  type EmptyArrayElementInference,
+  inferEmptyArrayElementTypes,
+  type ProvenVectorUses,
+} from "../arrays/array-element-inference.js";
+import { vectorMethodCall } from "../arrays/vector-methods.js";
 import { isAssignmentOperatorKind } from "../bindings/assignment-statement-shape.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { enclosingFunction, enclosingFunctionBody } from "../functions/function-declaration-values.js";
+import { inPlaceCall } from "../functions/in-place-callback.js";
 import { arrayPrototypesArePristine } from "../realm/pristine-prototypes.js";
 import { type VectorGroup, vectorElements } from "./number-vector-elements.js";
-import { type InitializedLocal, isMemberRead, type NumberSources, provenNumbers } from "./proven-numbers.js";
+import {
+  type InitializedLocal,
+  isMemberRead,
+  isNumberFact,
+  type NumberSources,
+  provenNumbers,
+} from "./proven-numbers.js";
+import { parameterOwner, vectorMethodCalls } from "./vector-method-calls.js";
 
 export interface SourceNumberVectors {
-  /** `expression` is a number vector: the literal that allocates it, or a name every value of which is one. */
+  /** `expression` is a number vector: what allocates it, or a name every value of which is one. */
   readonly isVector: (expression: ts.Expression) => boolean;
-  /** `node` reads a number out of a number vector: an element, its `length`, or the length a `push` answers. */
+  /**
+   * `node` reads a number out of a number vector: an element, its `length`, what a method answers, or (#8537) a
+   * parameter of a callback put in place.
+   */
   readonly readsNumber: (node: ts.Expression) => boolean;
   /** The same out of an array that is a number vector if it is proven to be one. */
   readonly mayReadNumber: (node: ts.Expression) => boolean;
@@ -54,6 +71,10 @@ export interface SourceNumberVectors {
   readonly onlyHoldsNumbers: (local: ts.VariableDeclaration) => boolean;
   /** (#8382) `access` reads or stores an element the number vector surely has by then. */
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
+  /** (#8537) A method of a number vector answers a Boolean. */
+  readonly readsBoolean: (node: ts.Expression) => boolean;
+  /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
+  readonly isInPlace: (fn: ts.Node | undefined) => boolean;
 }
 
 export interface NumberVectorProgram extends Pick<NumberSources, "carries" | "otherWrites"> {
@@ -74,6 +95,8 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isNumber: () => false,
   onlyHoldsNumbers: () => false,
   hasElement: () => false,
+  readsBoolean: () => false,
+  isInPlace: () => false,
 };
 
 /** Without a `program` (a lane without the dynamic carrier) there is none. */
@@ -85,22 +108,32 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
 
   const inferenceOf = (fn: VectorFunction): EmptyArrayElementInference => {
     let inference = inferences.get(fn);
-    if (!inference) inferences.set(fn, (inference = inferEmptyArrayElementTypes(fn, oracle)));
+    if (!inference) inferences.set(fn, (inference = inferEmptyArrayElementTypes(fn, oracle, undefined, PROVEN_USES)));
     return inference;
+  };
+  /**
+   * (#8537) The function whose names `node` uses: a callback that could be put in place is read with the function around
+   * it. If it is not put in place after all, `holdsOther` finds that its code uses the group from outside.
+   */
+  const homeOf = (node: ts.Node): VectorFunction | undefined => {
+    const fn = enclosingFunction(node) as VectorFunction | undefined;
+    const place = fn && inPlaceCall(fn);
+    const group = place && groupOf(place.receiver);
+    return group ? owners.get(group) : fn;
   };
   const groupOf = (expression: ts.Expression): VectorGroup | undefined => {
     const node = skipOuterExpressions(expression);
-    if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node)) return undefined;
-    const fn = enclosingFunction(node) as VectorFunction | undefined;
-    // A frame that keeps its locals over a `yield` or an `await` has no slot for a vector.
-    if (!fn?.body || suspends(fn)) return undefined;
+    if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node) && !ts.isCallExpression(node)) return undefined;
+    const fn = homeOf(node);
+    // The inference reads a function. A frame that keeps its locals over a `yield` or an `await` has no vector slot.
+    if (!fn?.body || ts.isClassStaticBlockDeclaration(fn) || suspends(fn)) return undefined;
     const group = inferenceOf(fn).resultForExpression(node);
     if (group?.kind !== "resolved" || group.elementKind !== "number") return undefined;
     owners.set(group, fn);
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
-  const { namesElement, findsElement, hasElement } = vectorElements({ oracle, groupOf, bodyOf });
+  const { namesElement, findsElement, hasElement, isGapless } = vectorElements({ oracle, groupOf, bodyOf });
 
   /** A function's own variable that no read sees before its initializer is stored. */
   const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
@@ -112,44 +145,61 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const group = groupOf(expression);
     return group !== undefined && !holdsOther(group);
   };
+  const isInPlace = (fn: ts.Node | undefined): boolean => {
+    const place = fn && inPlaceCall(fn);
+    return place !== undefined && isVector(place.receiver);
+  };
   const { isTypedNumber, isNumber, onlyHoldsNumbers } = provenNumbers({
     oracle,
     carries,
     otherWrites,
     isInitializedLocal,
     holdsNumbers: isVector,
+    isNumberCall: (call) => isNumberCall(call),
+    isNumberParameter: (name) => isNumberParameter(name),
     solved,
   });
   const mayInheritElements = solved(
     (files: readonly ts.SourceFile[]) => !arrayPrototypesArePristine(files, isTypedNumber),
   );
   const holdsOther = solved((group: VectorGroup): boolean => {
+    const owner = owners.get(group)!;
+    // The inference takes every callback that could be put in place for code of the function around it. The use in one
+    // that is not is a capture.
+    const isOwnCode = (node: ts.Node): boolean => {
+      const fn = enclosingFunction(node);
+      return groupOf(node as ts.Expression) === group && (fn === owner || isInPlace(fn));
+    };
     const failsIn = (node: ts.Node): boolean =>
       (ts.isExpression(node) &&
-        groupOf(node) === group &&
-        !(isDeclaredName(node) ? isInitializedLocal(node.parent) : isProvenUse(node))) ||
+        inferenceOf(owner).resultForExpression(node) === group &&
+        !(isOwnCode(node) && (isDeclaredName(node) ? isInitializedLocal(node.parent) : isProvenUse(node)))) ||
       forEachChild(node, failsIn) === true;
     return mayInheritElements(sourceFiles) || failsIn(bodyOf(group));
   });
 
-  /** What `use`, a name of the vector or its literal, does with it. */
+  const { isProvenCall, argumentOf, isNumberCall, isNumberParameter, answeredTo, isDiscarded } = vectorMethodCalls({
+    oracle,
+    groupOf,
+    holdsNumbers: isVector,
+    isGapless,
+    isNumber,
+    isConsumedAsNumber: (call) => isConsumedAsNumber(call),
+  });
+
+  /** What `use`, a name of the vector or what allocates it, does with it. */
   const isProvenUse = (use: ts.Expression): boolean => {
     if (ts.isArrayLiteralExpression(use)) return use.elements.length === 0 && initializesName(use);
+    const made = vectorMethodCall(use);
+    if (made && !isVector(made.receiver)) return false;
     const member = use.parent;
     // `a?.[0]`, and `a.push?.(1)`: from-ast lowers a chain over dynamic values.
     if (ts.isOptionalChain(member) || ts.isOptionalChain(member.parent)) return false;
     if (ts.isElementAccessExpression(member) && member.expression === use) return isProvenElement(member);
-    if (!ts.isPropertyAccessExpression(member) || member.expression !== use) return initializesName(use);
+    if (!ts.isPropertyAccessExpression(member) || member.expression !== use)
+      return initializesName(use) || (made !== undefined && isDiscarded(use));
     if (member.name.text === "length") return !isStoreTarget(member) && !ts.isDeleteExpression(member.parent);
-    const call = member.parent;
-    return (
-      member.name.text === "push" &&
-      ts.isCallExpression(call) &&
-      call.expression === member &&
-      call.arguments.length === 1 &&
-      !ts.isSpreadElement(call.arguments[0]!) &&
-      isNumber(call.arguments[0]!)
-    );
+    return isProvenCall(member.parent, use);
   };
   /** The value goes to one name, which only ever holds this value (a slot has no vector type before emission). */
   const initializesName = (value: ts.Expression): boolean => {
@@ -178,29 +228,27 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     if (ts.isParenthesizedExpression(user)) return isCopied(user);
     if (ts.isConditionalExpression(user)) return isNumber(user) && isCopied(user);
     if (ts.isVariableDeclaration(user)) return isInitializedLocal(user) && onlyHoldsNumbers(user);
-    return ts.isReturnStatement(user);
+    return ts.isReturnStatement(user) || answeredTo(value) === "number" || argumentOf(value) !== undefined;
   };
-  /** ToNumber is all the user of the element read applies to it, or its truth: `undefined` and NaN agree. */
-  const isConsumedAsNumber = (element: ts.ElementAccessExpression): boolean => {
+  /** ToNumber is all the user of the possibly missing element applies to it, or its truth: `undefined` and NaN agree. */
+  const isConsumedAsNumber = (element: ts.ElementAccessExpression | ts.CallExpression): boolean => {
     let value: ts.Expression = element;
     while (ts.isParenthesizedExpression(value.parent)) value = value.parent;
     const user = value.parent;
-    if (oracle.typeFactOf(element).kind !== "number") return false;
+    if (ts.isElementAccessExpression(element) && !isNumberFact(oracle.typeFactOf(element))) return false;
     if (ts.isPrefixUnaryExpression(user)) return !isUpdate(user);
+    const answered = answeredTo(value);
+    if (answered !== undefined) return answered !== "number";
     if (isCondition(value)) return true;
     // A value stored into a vector: that vector reads it back as a number.
-    if (ts.isCallExpression(user))
-      return ts.isPropertyAccessExpression(user.expression) && isVector(user.expression.expression);
+    if (ts.isCallExpression(user)) return ["stored", "converted"].includes(argumentOf(value) as string);
     if (!ts.isBinaryExpression(user)) return false;
     const operator = user.operatorToken.kind;
     const other = user.left === value ? user.right : user.left;
     // The assignment's own value is still the element.
     if (operator === ts.SyntaxKind.EqualsToken)
       return (
-        user.right === value &&
-        isDiscardedValue(user) &&
-        ts.isElementAccessExpression(other) &&
-        isVector(other.expression)
+        user.right === value && isDiscarded(user) && ts.isElementAccessExpression(other) && isVector(other.expression)
       );
     if (isNumberCompoundAssignOperator(operator)) return user.right === value && isNumber(other);
     // Two missing elements are equal; two NaN are not.
@@ -211,24 +259,43 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     );
   };
 
-  /** `node` reads an element, the `length` or the length a `push` answers of an array `isArray` accepts. */
+  /** `node` reads a number out of an array `isArray` accepts: `answers` says it of the call of a method. */
   const reads =
-    (isArray: (receiver: ts.Expression) => boolean) =>
+    (isArray: (receiver: ts.Expression) => boolean, answers: (call: ts.CallExpression) => boolean) =>
     (expression: ts.Expression): boolean => {
       const node = skipOuterExpressions(expression);
-      if (ts.isCallExpression(node))
-        return ts.isPropertyAccessExpression(node.expression) && isArray(node.expression.expression);
+      if (ts.isCallExpression(node)) {
+        const called = vectorMethodCall(node);
+        return called !== undefined && isArray(called.receiver) && answers(node);
+      }
+      if (ts.isIdentifier(node)) {
+        const owner = parameterOwner(oracle, node);
+        const place = owner && inPlaceCall(owner);
+        return place !== undefined && isArray(place.receiver);
+      }
       return isMemberRead(node) && isArray(node.expression);
     };
+  const mayAnswerNumber = (call: ts.CallExpression): boolean =>
+    ["number", "element"].includes(vectorMethodCall(call)!.method.result);
   return {
     isVector,
-    readsNumber: reads(isVector),
-    mayReadNumber: reads((receiver) => groupOf(receiver) !== undefined),
+    readsNumber: reads(isVector, isNumberCall),
+    mayReadNumber: reads((receiver) => groupOf(receiver) !== undefined, mayAnswerNumber),
+    isInPlace,
+    readsBoolean: (node) => {
+      const called = vectorMethodCall(node);
+      return called !== undefined && called.method.result === "boolean" && isVector(called.receiver);
+    },
     isNumber,
     onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
   };
 }
+
+const PROVEN_USES: ProvenVectorUses = {
+  methodOf: vectorMethodCall,
+  isInPlace: (fn) => inPlaceCall(fn) !== undefined,
+};
 
 /** The name a declaration binds: it does not use the value. */
 function isDeclaredName(node: ts.Expression): node is ts.Expression & { readonly parent: ts.VariableDeclaration } {

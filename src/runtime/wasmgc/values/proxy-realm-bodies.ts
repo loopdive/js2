@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8039) The Prepared realm's proxy carrier (§10.5): a struct of its own, no ordinary object, holding
- * [[ProxyTarget]] and [[ProxyHandler]]. The IR dispatches the internal methods it answers before any realm operation
- * (`dynamic-proxy.ts`). A realm body that casts to an ordinary object traps on a proxy; one that first tests "is an
- * object" (an ordinary object or a closure) asks {@link abortOnProxy} before.
+ * [[ProxyTarget]] and [[ProxyHandler]]. (#8596) An ordinary object whose prototype is a proxy is one too: its own
+ * properties are the target's, its handler has no traps, and the link is its [[Prototype]]. The IR dispatches the
+ * internal methods it answers before any realm operation (`dynamic-proxy.ts`). A realm body that casts to an ordinary
+ * object traps on a proxy; one that first tests "is an object" (an ordinary object or a closure) asks
+ * {@link abortOnProxy} before.
  */
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
@@ -11,14 +13,20 @@ import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: NeutralInstr[] };
 
-const PROXY_FIELD = { target: 0, handler: 1 } as const;
+/**
+ * `link`: null for a proxy. `holder`, only where ordinary objects have optional fields: the object that has the proxy's
+ * (`object-holder-bodies.ts`).
+ */
+export const PROXY_FIELD = { target: 0, handler: 1, link: 2, holder: 3 } as const;
 
-export const createProxyCarrierType = (): StructTypeDef => ({
+export const createProxyCarrierType = (hasHolder: boolean): StructTypeDef => ({
   kind: "struct",
   name: "$Proxy",
   fields: [
     { name: "[[ProxyTarget]]", type: { kind: "externref" }, mutable: false },
-    { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: false },
+    { name: "[[ProxyHandler]]", type: { kind: "externref" }, mutable: true },
+    { name: "link", type: { kind: "externref" }, mutable: false },
+    ...(hasHolder ? [{ name: "holder", type: { kind: "externref" as const }, mutable: false }] : []),
   ],
 });
 
@@ -39,8 +47,8 @@ export interface ProxyOperand {
 }
 
 /**
- * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a closure alone
- * and would take it for no object. Nothing in a realm that holds no proxies.
+ * (#8064) The run-time abort where the local `value` is a proxy, before a test that knows an ordinary object and a
+ * closure alone and would take it for no object. Nothing in a realm that holds no proxies.
  */
 export const abortOnProxy = ({ proxyTypeIdx }: ProxyOperand, value: number): NeutralInstr[] =>
   proxyTypeIdx === undefined
@@ -67,19 +75,32 @@ export const orProxyTest = (local: number, proxyTypeIdx: number | undefined): Ne
         { op: "i32.or" },
       ];
 
-/** `(externref, externref) -> externref`: §10.5.14 ProxyCreate's new proxy of target param 0 and handler param 1. */
-export const buildProxyCreateDefinition = (proxyTypeIdx: number): Definition => ({
+/**
+ * `(target, handler) -> externref`: §10.5.14 ProxyCreate's new proxy. `linked`: `(target, handler, link)`, a new object
+ * with the own properties of `target` and the prototype `link`. Its holder, where the carrier
+ * has one, is the new object `holder` pushes.
+ */
+export const buildProxyCreateDefinition = (
+  proxyTypeIdx: number,
+  linked: boolean,
+  holder: readonly NeutralInstr[],
+): Definition => ({
   locals: [],
   body: [
     { op: "local.get", index: 0 },
     { op: "local.get", index: 1 },
+    linked ? { op: "local.get", index: 2 } : { op: "value.null" },
+    ...holder,
     { op: "record.new", type: proxyTypeIdx },
     { op: "value.from_object" },
   ],
 });
 
-/** `(externref) -> externref`: the proxy param 0's [[ProxyTarget]] or [[ProxyHandler]] (`field`). */
-export const buildProxySlotDefinition = (proxyTypeIdx: number, field: keyof typeof PROXY_FIELD): Definition => ({
+/**
+ * `(externref) -> externref`: the proxy param 0's [[ProxyTarget]], [[ProxyHandler]] or link (`field`), null for no
+ * link.
+ */
+export const buildProxySlotDefinition = (proxyTypeIdx: number, field: "target" | "handler" | "link"): Definition => ({
   locals: [],
   body: [...proxy(proxyTypeIdx), { op: "record.get", type: proxyTypeIdx, field: PROXY_FIELD[field] }],
 });
@@ -113,5 +134,18 @@ export const buildProxyCallableDefinition = (
     },
     { op: "local.get", index: 0 },
     ...isFunction,
+  ],
+});
+
+/**
+ * (#8254) `(externref, externref) -> ()`: stores param 1, the absent handler that marks the proxy param 0 revoked. The
+ * target stays, which decides whether the proxy has [[Call]] and [[Construct]].
+ */
+export const buildProxyRevokeDefinition = (proxyTypeIdx: number): Definition => ({
+  locals: [],
+  body: [
+    ...proxy(proxyTypeIdx),
+    { op: "local.get", index: 1 },
+    { op: "record.set", type: proxyTypeIdx, field: PROXY_FIELD.handler },
   ],
 });

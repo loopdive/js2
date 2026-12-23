@@ -57,6 +57,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-default": declaration("js.object.create-default", [], [EXTERNAL]),
   "js.object.create-arguments": declaration("js.object.create-arguments", [EXTERNAL, EXTERNAL, BOOLEAN], [EXTERNAL]),
   "js.object.bind-argument": declaration("js.object.bind-argument", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8162) One export of a module namespace object being made: its key and the getter that reads its binding.
+  "js.object.bind-export": declaration("js.object.bind-export", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.read-parameter": declaration("js.object.read-parameter", [EXTERNAL], [EXTERNAL]),
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
@@ -100,7 +102,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
-  "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
@@ -109,6 +110,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-range-error": declaration("js.object.create-range-error", [EXTERNAL], [EXTERNAL]),
   // (#7354 O3) OrdinarySet (§10.1.9.2): the original receiver beside the object whose chain it walks, as Get's.
   "js.object.set": declaration("js.object.set", [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8860) Its operands with a primitive receiver, whose chain starts at the object.
+  "js.object.set-primitive": declaration(
+    "js.object.set-primitive",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   [SHARED_RECORD_INITIALIZER]: freshRecordDeclaration(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordDeclaration(DISTINCT_RECORD_INITIALIZER),
   // (#7354 G1, #7352) Whether an object carries the realm brand `selector` (`REALM_BRAND`): [[ErrorData]]
@@ -141,6 +148,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
   "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
   "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  // (#8734) The same of a BigInt, whose element type is the position in `BIGINT_ELEMENTS`.
+  "js.object.data-view-get-bigint": declaration(
+    "js.object.data-view-get-bigint",
+    [EXTERNAL, FLAGS, I32, I32],
+    [EXTERNAL],
+  ),
+  "js.object.data-view-set-bigint": declaration(
+    "js.object.data-view-set-bigint",
+    [EXTERNAL, FLAGS, EXTERNAL, I32, I32],
+    [],
+  ),
   // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
   "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
   "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),
@@ -179,10 +197,28 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
   // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
   "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
+  // (#8571) ArrayBufferCopyAndDetach of an ArrayBuffer to a checked byte length (NaN: its own), (#8692) and whether a
+  // resizable one answers a resizable one.
+  "js.object.transfer-array-buffer": declaration(
+    "js.object.transfer-array-buffer",
+    [EXTERNAL, FLAGS, BOOLEAN],
+    [EXTERNAL],
+  ),
+  // (#8692) An ArrayBuffer of a checked byte length under a checked maximum (NaN: a fixed length); the TypeError where
+  // one has a fixed length; its new checked byte length; whether a TypedArray follows its buffer's length.
+  "js.object.create-resizable-array-buffer": declaration(
+    "js.object.create-resizable-array-buffer",
+    [FLAGS, FLAGS],
+    [EXTERNAL],
+  ),
+  "js.object.require-resizable-array-buffer": declaration("js.object.require-resizable-array-buffer", [EXTERNAL], []),
+  "js.object.resize-array-buffer": declaration("js.object.resize-array-buffer", [EXTERNAL, FLAGS], []),
+  "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
+  "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
-  // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
-  // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
-  // the removal of one entry or of all.
+  // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
+  // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
+  // search for the key answered a negative one), and the removal of one entry or of all.
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),
@@ -196,6 +232,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
   "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8386) Whether it stopped at an `await` of an async generator; and a new async generator over its record (the
+  // coroutine, the state and the request queue), then that record.
+  "js.object.generator-awaited": declaration("js.object.generator-awaited", [EXTERNAL], [BOOLEAN]),
+  "js.object.create-async-generator": declaration("js.object.create-async-generator", [EXTERNAL], [EXTERNAL]),
+  "js.object.async-generator-record": declaration("js.object.async-generator-record", [EXTERNAL], [EXTERNAL]),
   // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
   // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
   // kind; and the write of the first two.
@@ -204,17 +245,54 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
   // (#8129) A new String iterator over a string.
   "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8411) A new RegExp String iterator over the Array of its RegExp, string and flags.
+  "js.object.create-regexp-string-iterator": declaration(
+    "js.object.create-regexp-string-iterator",
+    [EXTERNAL, I32],
+    [EXTERNAL],
+  ),
+  // (#8361) A new iterator helper object over a state, of the kind `selector`.
+  "js.object.create-iterator-helper": declaration("js.object.create-iterator-helper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
   "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
   "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
   "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
+  // (#8565) A new pending DisposableStack over its resources (`null`: none), whether one is disposed, its resources,
+  // the write of them with a new one on top, and their removal, which leaves the stack disposed.
+  "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
+  "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
+  "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
+  "js.object.dispose-capability-resources": declaration(
+    "js.object.dispose-capability-resources",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.dispose-capability-push": declaration("js.object.dispose-capability-push", [EXTERNAL, EXTERNAL], []),
+  "js.object.disposable-stack-take": declaration("js.object.disposable-stack-take", [EXTERNAL], [EXTERNAL]),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]]; (#8602) IsCallable of a value that may be one.
   "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
   "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
   "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  "js.object.create-linked": declaration("js.object.create-linked", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-link": declaration("js.object.proxy-link", [EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-revoke": declaration("js.object.proxy-revoke", [EXTERNAL, EXTERNAL], []),
   "js.object.proxy-callable": declaration("js.object.proxy-callable", [EXTERNAL], [BOOLEAN]),
+  // (#8385) An object's private elements by the class evaluation, its record, that gave them: whether a value has them,
+  // and their addition, false where the object has them already.
+  "js.object.private-elements-find": declaration("js.object.private-elements-find", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.private-elements-add": declaration("js.object.private-elements-add", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  // (#8458) Its private field at an index of that class: the field, null without it; its addition with a value, given
+  // how many the class has, false where the object has it already; and a found field's read and write.
+  "js.object.private-field-find": declaration("js.object.private-field-find", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.private-field-add": declaration(
+    "js.object.private-field-add",
+    [EXTERNAL, EXTERNAL, I32, I32, EXTERNAL],
+    [BOOLEAN],
+  ),
+  "js.object.private-field-read": declaration("js.object.private-field-read", [EXTERNAL], [EXTERNAL]),
+  "js.object.private-field-write": declaration("js.object.private-field-write", [EXTERNAL, EXTERNAL], []),
   // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
   // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
   // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).
@@ -417,6 +495,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8423) The first RegExp takes the second's matcher, with its source and flags: RegExpInitialize of an object that
+  // exists. It answers the first.
+  "js.object.regexp-adopt-matcher": declaration("js.object.regexp-adopt-matcher", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
   // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
   "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),
@@ -478,6 +559,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
  */
 const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeature>([
   "js.object.define-accessor",
+  "js.object.bind-export",
   "js.object.descriptor-define",
   "js.object.reflect-array-length",
   "js.object.descriptors-define",

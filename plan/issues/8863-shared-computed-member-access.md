@@ -82,3 +82,9 @@ Open:
   they were.
 
 Tests: `tests/issue-8863-shared-computed-access.test.ts`.
+
+## Merge of main (2026-12-23)
+
+Main had added shared functions of its own (property errors, JSON's format, `super(…)` of a built-in, the numeric
+operators, a sloppy `this`). They all go through `sharedCall` of `shared-function-family.ts` now; the call that
+`to-primitive-variants.ts` kept is gone.

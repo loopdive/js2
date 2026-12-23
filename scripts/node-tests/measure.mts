@@ -7,8 +7,9 @@ import { errorText } from "../ir-census/pool.mts";
 import { refusalOf, trapOf } from "../ir-census/prepared-outcome.mts";
 import { type Entry, PREPARED_JS_OPTIONS, type Toolchain } from "../ir-census/prepared-toolchain.mts";
 import { readThrownValue } from "../lib/wasm-exn-render.mjs";
+import { NodeLibrary } from "../node-lib/lib-source.mts";
 import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
-import { loadTestGraph, type TestGraph } from "./graph.mts";
+import { loadTestGraph, type TestProgram } from "./graph.mts";
 import { rejectedSources } from "./unverified.mts";
 import { type Phase, verdictOf } from "./verdict.mts";
 
@@ -20,13 +21,13 @@ interface Refusal {
   readonly refusedIn?: string;
 }
 
-/** The compile of `test`: its result, or why there is none. */
-async function compileTest(tools: Toolchain, test: TestGraph): Promise<CompileResult | Refusal> {
+/** The compile of `program`: its result, or why there is none. */
+async function compileTest(tools: Toolchain, program: TestProgram): Promise<CompileResult | Refusal> {
   let result: CompileResult;
   try {
-    result = await tools.entry.compileMulti(test.graph.files, test.entryKey, {
+    result = await tools.entry.compileMulti(program.files, program.entryKey, {
       ...PREPARED_JS_OPTIONS,
-      projectResolutions: test.graph.projectResolutions,
+      projectResolutions: program.projectResolutions,
     });
   } catch (error) {
     return { refusal: `compiler crash: ${errorText(error)}` };
@@ -63,9 +64,9 @@ export async function measureFile(
   const path = join(checkout, "test", file);
   const flags = /\/\/ Flags:\s+(--.*)/.exec(readFileSync(path, "utf8"))?.[1]?.trim();
   const started = performance.now();
-  const test = loadTestGraph(path, checkout);
+  const test = loadTestGraph(path, checkout, new NodeLibrary(checkout));
   enter("compile");
-  const compiled = await compileTest(tools, test);
+  const compiled = await compileTest(tools, test.program);
   const compileMs = Math.round(performance.now() - started);
   const { missingModules, conditionalModules, sources } = test;
   const refused = "refusal" in compiled ? compiled : undefined;

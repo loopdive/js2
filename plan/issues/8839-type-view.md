@@ -51,9 +51,9 @@ possible (`number | string`); an `any` from the source is told apart from ours, 
 - **Tell the sources of a type apart by preparing the same text up to three times** (`scripts/lib/type-view/`): as
   written; with annotations erased (Node's `stripTypeScriptTypes` keeps positions); and with every type answer from
   the in-house analysis (`without-typescript.mts`).
-- **What the file shows** (`known-types.mts`; `source-index.mts` has the names of the file, `known.mts` the operators): a least fixpoint over all stores (`identifierWritesOf`), all calls of
-  functions whose callers are all in sight, and all returned values. It lives in the tool, not in the compiler: it is
-  the measure for the shared flow analysis of 8837, not that analysis.
+- **What the file shows:** at first a least fixpoint over all stores (`identifierWritesOf`), all calls of functions whose
+  callers are all in sight, and all returned values. The analysis of 8869 has replaced it. Both live in the tool, not in
+  the compiler: they are the measure for the shared flow analysis of 8837, not that analysis.
 - **Reuse:** `annotateSource` for the notes, `AbortBodies` for functions the compiler refuses. `annotate-ir.mts` and
   this tool share `scripts/lib/prepare-program.mts`.
 - **Quality criterion:** nothing in `src/ir/` but the two trace calls; a normal compile gives the same bytes.
@@ -92,7 +92,7 @@ global or imported name                                          0           31
 - A review with about 100 small attack programs found twelve more faults, among them names that are declared twice and a
   bare `return`. They are fixed, with their programs as tests, or are the compiler answers below.
 - Found on the way, not changed here, each a type the compiler itself takes for certain: `JSON.stringify(undefined)` as
-  `string`; a script function as unchanged after `this.f = other`; and `-t` or `t * t` counts as `number` for an untyped `t`, because the compiler
+  `string`, and `-t` or `t * t` counts as `number` for an untyped `t`, because the compiler
   converts with ToNumber. With a BigInt from a property the program then traps, where JavaScript gives a BigInt.
 
 Limits: the file counts as the whole program; a variable's type is one for its whole life, so `undefined` before the

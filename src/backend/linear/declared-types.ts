@@ -10,6 +10,7 @@
 
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wasm/model/module-records.js";
+import { NO_OBJECT } from "../../wasm/model/neutral-instructions.js";
 import type { RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
@@ -124,6 +125,7 @@ export class DeclaredTypes {
 
   /** The `JS_TAG_*` of a boxed reference to `type`, which its nearest ancestor with a role gives it. */
   tag(type: number): number {
+    if (type === NO_OBJECT) return JS_TAG.MODULE; // only ever null, which carries no tag
     for (let at: number | undefined = type; at !== undefined; at = this.parent(at)) {
       const role = this.role(at);
       if (role === "flat-string") return JS_TAG.STRING;
@@ -143,7 +145,8 @@ export class DeclaredTypes {
         return true;
       case "ref":
       case "ref_null":
-        return type.typeIdx < 0 || this.role(type.typeIdx) === "string" || this.primitive(type.typeIdx) !== undefined;
+        if (type.typeIdx < 0) return type.typeIdx !== NO_OBJECT;
+        return this.role(type.typeIdx) === "string" || this.primitive(type.typeIdx) !== undefined;
       default:
         return false;
     }

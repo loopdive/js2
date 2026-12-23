@@ -7,6 +7,7 @@ import {
   buildIsProxyDefinition,
   buildProxyCallableDefinition,
   buildProxyCreateDefinition,
+  buildProxyRevokeDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
   type ProxyOperand,
@@ -17,6 +18,8 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { hasOptionalFields, type NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -25,13 +28,21 @@ const I32 = { kind: "i32" } as const;
 export const usesProxies = (features: readonly string[]): boolean =>
   features.some((feature) => feature === "js.object.is-proxy" || feature.startsWith("js.object.proxy-"));
 
-export const reserveNativeRealmProxies = (tx: PhysicalModuleReservations, key: string): TypeReservation =>
-  tx.reserveType(key, createProxyCarrierType());
+export const reserveNativeRealmProxies = (
+  tx: PhysicalModuleReservations,
+  key: string,
+  layouts: NativeObjectLayoutReservations,
+): TypeReservation => tx.reserveType(key, createProxyCarrierType(hasOptionalFields(layouts)));
+
+/** Where the realm holds proxies: their carrier. */
+export interface ProxyCarrier {
+  readonly proxies?: TypeReservation;
+}
 
 /** What the proxy rows read of the source objects' dependencies. */
-export interface ProxyDependencies {
-  /** Where the realm holds proxies: their carrier. */
-  readonly proxies?: TypeReservation;
+export interface ProxyDependencies extends ProxyCarrier {
+  readonly layouts: NativeObjectLayoutReservations;
+  readonly storage: NativeObjectStorageReservations;
 }
 
 /** What tells a function value: the kernel's `match`. */
@@ -40,15 +51,23 @@ export interface FunctionTestDependencies {
 }
 
 /** The carrier's type index for the bodies that abort on a proxy, where the realm holds proxies. */
-export const proxyOperand = (tx: PhysicalModuleReservations, { proxies }: ProxyDependencies): ProxyOperand =>
+export const proxyOperand = (tx: PhysicalModuleReservations, { proxies }: ProxyCarrier): ProxyOperand =>
   proxies ? { proxyTypeIdx: tx.physicalIndex(proxies) } : {};
 
-function carrier({ proxies }: ProxyDependencies, tx: PhysicalModuleReservations): number {
+function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): number {
   if (!proxies) throw new Error("native realm proxies: missing proxy carrier");
   return tx.physicalIndex(proxies);
 }
 
-/** The rows of `js.object.is-proxy` and `js.object.proxy-*`. */
+/** The creation of a proxy, or (`linked`) of an object whose prototype is one: with its holder, where it has one. */
+const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+  buildProxyCreateDefinition(
+    carrier(d, tx),
+    linked,
+    hasOptionalFields(d.layouts) ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+  );
+
+/** The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`. */
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
@@ -56,7 +75,7 @@ export const PROXY_ROWS = {
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyCreateDefinition(carrier(d, tx)),
+    body: createBody(false),
   },
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },
@@ -65,6 +84,18 @@ export const PROXY_ROWS = {
   "js.object.proxy-handler": {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
+  },
+  "js.object.create-linked": {
+    signature: { params: [EXT, EXT, EXT], results: [EXT] },
+    body: createBody(true),
+  },
+  "js.object.proxy-link": {
+    signature: { params: [EXT], results: [EXT] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "link"),
+  },
+  "js.object.proxy-revoke": {
+    signature: { params: [EXT, EXT], results: [] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyRevokeDefinition(carrier(d, tx)),
   },
   "js.object.proxy-callable": {
     signature: { params: [EXT], results: [I32] },

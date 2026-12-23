@@ -37,6 +37,12 @@ function unlessTagSource(b: ObjectStaticBuilders, instr: IrInstr, target: IrValu
   return (r) => [...source.instrs, b.branch(source.cond, source.answer, change, r, BOOLEAN)];
 }
 
+/** The abort of a change the realm cannot store. */
+export const unsupportedChange =
+  (b: ObjectStaticBuilders, instr: IrInstr): Arm =>
+  (r) =>
+    b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
+
 /** §10.1.2.1. Only a proven ordinary link or null may reach the realm link writer.
  * The current link wins even on a non-extensible object. Every check precedes the single mutation. */
 export function ordinarySetPrototype(
@@ -49,8 +55,7 @@ export function ordinarySetPrototype(
     (value: boolean): Arm =>
     (r) => [booleanConst(value, r)];
   const denied = answer(false);
-  const unsupported: Arm = (r) =>
-    b.abortAs(instr, "a prototype change of or to an object that is no ordinary one", r, BOOLEAN);
+  const unsupported = unsupportedChange(b, instr);
   const guard =
     (
       condition:

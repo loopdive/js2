@@ -1,0 +1,48 @@
+=== row 1: an export called before __module_init
+imports: 0 exports: __module_init:function,count:function
+count() before init -> 1
+__module_init() -> undefined
+count() after init -> 11
+=== row 2: __module_init twice
+imports: 0 exports: __module_init:function,remember:function,stillSame:function
+remember() -> 1
+stillSame() after one init -> 1
+second __module_init() -> undefined
+stillSame() after a second init -> 0
+=== row 3a: start-up throws midway
+imports: 0 exports: __module_init:function,kindIsSeven:function
+__module_init() -> threw Exception [object WebAssembly.Exception]
+kindIsSeven() afterwards -> 0
+second __module_init() -> threw Exception [object WebAssembly.Exception]
+=== row 3b: start-up traps (stack overflow)
+imports: 0 exports: __module_init:function,kindIsSeven:function
+__module_init() -> threw RangeError Maximum call stack size exceeded
+kindIsSeven() afterwards -> 0
+=== row 4: the host writes an exported const binding (the Problem's program)
+imports: 0 exports: __module_init:function,table:global,other:global,sameTable:function
+sameTable() -> 0
+host: table.value = other.value -> accepted
+sameTable() after -> 1
+=== row 4b: the host writes an exported var
+imports: 0 exports: __module_init:function,limit:global,readLimit:function
+readLimit() -> 8
+host: limit.value = 1e9 -> accepted
+readLimit() after -> 1000000001
+=== R7: an exported function declaration the program reassigns (Node: f() -> 2)
+imports: 0 exports: __module_init:function,f:function
+typeof f -> function
+f() before init -> 1
+f() after init -> 1
+=== R7b: same with a primitive signature (Node: f() -> 2)
+imports: 0 exports: __module_init:function,f:function
+f() after init -> 1
+=== a function exported as its value (#7833)
+compile failed: ["function declaration 'wrap' read as a value is in a module that runs no top-level code"]
+=== two export names, one function
+imports: 0 exports: run:function,again:function
+exports: [{"name":"run","kind":"function"},{"name":"again","kind":"function"}]
+=== target wasi
+defer true refused: ["wasmgc:wasi physical setup cannot be materialized (1 gap): startup adapter wasi-start-export is not materializable (only wasm-start and deferred-export)"]
+defer false refused: ["wasmgc:wasi physical setup cannot be materialized (1 gap): startup adapter wasi-start-export is not materializable (only wasm-start and deferred-export)"]
+=== target wasi, no start-up code, exported binding
+refused: ["wasmgc:wasi physical setup cannot be materialized (1 gap): startup adapter wasi-start-export is not materializable (only wasm-start and deferred-export)"]

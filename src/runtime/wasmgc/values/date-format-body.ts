@@ -43,7 +43,7 @@ const L_BUF = 2, // ref $strData target i16 array
 const i64Op = (op: "i64.div_s" | "i64.rem_s", value: bigint): NeutralInstr[] => [{ op: "i64.const", value }, { op }];
 
 /** The fields every format reads: the buffer, the day and its time, the civil year and `month*100+day`, the weekday. */
-function decodeTime(dataTypeIdx: number, civilFromDays: FuncHandle): NeutralInstr[] {
+function decodeTime(dataTypeIdx: number, civilFromDays: readonly NeutralInstr[]): NeutralInstr[] {
   const body: NeutralInstr[] = [
     // Buffer sized for the longest format (toString ~ 64 code units). 72 is safe.
     { op: "i32.const", value: 72 },
@@ -77,7 +77,7 @@ function decodeTime(dataTypeIdx: number, civilFromDays: FuncHandle): NeutralInst
     { op: "local.set", index: L_MSDAY },
     // packed = civil_from_days(days); year = floor(packed / 10000)
     { op: "local.get", index: L_DAYS },
-    { op: "call", funcIdx: civilFromDays },
+    ...civilFromDays,
     { op: "local.set", index: L_PACKED },
     { op: "local.get", index: L_PACKED },
   ];
@@ -278,10 +278,10 @@ function formats(w: Writers): NeutralInstr[] {
   return chain(isMode(1), utcString(w), dateOrTime);
 }
 
-/** The formatter's locals and body. */
+/** The formatter's locals and body. `civilFromDays` turns the i64 day number on the stack into the packed civil date. */
 export function buildDateFormatString(
   layout: Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">,
-  civilFromDays: FuncHandle,
+  civilFromDays: readonly NeutralInstr[],
 ): { locals: LocalDef[]; body: NeutralInstr[] } {
   const dataTypeIdx = layout.nativeStrDataTypeIdx;
   return {

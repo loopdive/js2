@@ -52,6 +52,8 @@ export interface Test262CompileOptions extends CompileOptions {
   readonly projectResolutions?: ProjectModuleResolutions;
   /** (#8373) The realm libraries a single-source program that names one of their keys gets. */
   readonly realmLibraries?: readonly RealmLibrarySupply[];
+  /** (#8722) The sources have the Module goal by their metadata, even those that import and export nothing. */
+  readonly moduleGoal?: boolean;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -532,6 +534,7 @@ function present(
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
         jsDocIsComment: standalone,
         requireIsOrdinary: standalone,
+        moduleGoal: options.moduleGoal,
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (standalone ? "none" : undefined),
       },
@@ -644,8 +647,9 @@ function presentAnalyzed(
   );
   const suppliedText = (source: ts.SourceFile): string => supplied.get(normalizeMultiFileName(source.fileName))!;
   // The public single-source compiler always applies its parser-syntax gate,
-  // including allowJs. Multi-source calls retain their captured option policy.
-  const pipelineOptions = singleSource
+  // including allowJs. Multi-source calls retain their captured option policy, (#8722) except that a grammar error in
+  // a source that is a Module by its metadata is one.
+  const pipelineOptions = singleSource || options.moduleGoal === true
     ? (freezePreparedIrValue({ ...options, strictJsSyntax: true }) as Test262CompileOptions)
     : options;
   const errors: CompileError[] = [];

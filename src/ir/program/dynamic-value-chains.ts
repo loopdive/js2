@@ -30,16 +30,25 @@ import {
   typeErrorThen,
   whereInherits,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  STRING,
+  booleanConst,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
-import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
-import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
-import { whereSourceClosure } from "./dynamic-function-operations.js";
-import { keyPathReaches, unmodelledKeyPath } from "./dynamic-member-access.js";
+import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-builtin-methods.js";
+import { functionSourceText } from "./dynamic-function-operations.js";
+import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
+import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
@@ -78,6 +87,22 @@ export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   result,
   resultType: I32,
 });
+
+/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
+export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
+
+/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
+export function byCode<K>(
+  cases: readonly (readonly [K, number])[],
+  test: CodeTest,
+  arm: (key: K) => IrInstr[],
+): IrInstr[] {
+  const [last, ...rest] = [...cases].reverse();
+  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
+    const { instrs, is } = test(code);
+    return [...instrs, statementIf(is, arm(key), otherwise)];
+  }, arm(last![0]));
+}
 
 /**
  * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)
@@ -427,10 +452,12 @@ const SOURCE_TEXT = {
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const PARTIAL_FUNCTION = "ToPrimitive of a built-in function whose own properties the realm does not all know";
+const FUNCTION_WITHOUT_TO_STRING =
+  "ToPrimitive of a function whose chain lost Function.prototype's toString: Object.prototype's, which the realm lacks";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise"] as const;
+const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
@@ -457,7 +484,8 @@ export function conversionBuilders(
   /**
    * The absent `toString` of an object where the realm's root holds none (`ToPrimitiveBuilders.rootToString`), in a
    * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
-   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's.
+   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
+   * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
    * (#8211) Where `setPrototypeOf` may run, the object's links say at run time whether the root's `toString` is its own.
    */
   const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
@@ -471,6 +499,7 @@ export function conversionBuilders(
     const tagged =
       deletes ||
       argumentsObjects ||
+      admitted.includes("symbol") ||
       holdsRealmObject(program) ||
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
     return tagged ? (object, r) => tag(object)(r) : undefined;
@@ -478,6 +507,12 @@ export function conversionBuilders(
   /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
   const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
     const { hint } = variant;
+    const unknownText: Arm = (r) => builders.abort(instr, SOURCE_TEXT[hint === "number" ? "default" : hint], r);
+    // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
+    const sourceText: Arm = (r) =>
+      hint === "number"
+        ? boxedNaN(instr, r)
+        : functionSourceText({ fresh, branch, text, program }, value, unknownText)(r);
     const b = {
       carrier: CARRIER,
       fresh,
@@ -485,43 +520,30 @@ export function conversionBuilders(
       branch,
       isCallable: admitted.includes("function") ? (method: IrValueId) => builders.callable(instr, method) : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text itself: (#8327)
-      // the one a source function keeps, (#8631) a built-in's NativeFunction text, else the abort (a bound function, a
-      // class). Where the program may delete Function.prototype's `toString` (Reflect's too) the realm lacks it, so
-      // cannot tell.
-      sourceText: (r: IrValueId) => {
-        if (hint === "number") return boxedNaN(instr, r);
-        const unknown: Arm = (s) => builders.abort(instr, SOURCE_TEXT[hint], s);
-        if (program.objects.deletes || holdsFamily(program, "reflect")) return unknown(r);
-        const native: Arm = (s) => {
-          const string = fresh();
-          return [text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
-        };
-        const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
-        const hasText = fresh();
-        return [
-          realmCall("js.object.has-source-text", [value], hasText),
-          branch(hasText, kept, whereSourceClosure({ fresh, branch }, value, unknown, native), r, CARRIER),
-        ];
-      },
-      builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests(statics(), program, name, {
+      // ToNumber reads the root's "[object Function]" as NaN too.
+      functionWithoutToString: (r: IrValueId) =>
+        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, FUNCTION_WITHOUT_TO_STRING, r),
+      builtins: (name: string, method: IrValueId, object: IrValueId) => [
+        // (#8338) Function.prototype.toString, which the realm holds wherever a conversion reads the key.
+        ...(name === "toString" && variant.receiver === "function"
+          ? [() => functionMethodTest(statics(), instr, name, method, sourceText)]
+          : []),
+        ...conversionMethodTests(statics(), program, name, {
           instr,
           method,
           receiver: object,
           converting: variant.receiver,
         }),
+      ],
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
             functionMethod:
-              (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm): Arm =>
+              (callee: IrValueId, key: IrValueId, method: Arm): Arm =>
               (r) => {
                 const partial = unmodelledKeyPath(builders, instr, callee, key, false);
-                const walk = keyPathReaches(builders, callee, FUNCTION_PROTOTYPE_ID, key);
-                const known: Arm = (s) => [...walk.instrs, branch(walk.precedes, absent, held, s, CARRIER)];
                 const unknown: Arm = (s) => builders.abort(instr, PARTIAL_FUNCTION, s);
-                return [...partial.instrs, branch(partial.unmodelled, unknown, known, r, CARRIER)];
+                return [...partial.instrs, branch(partial.unmodelled, unknown, method, r, CARRIER)];
               },
           }
         : { rootToString: rootToString(instr) }),
@@ -644,10 +666,12 @@ export function conversionBuilders(
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
       const primitive = fresh();
-      if (TO_NUMBER_ARM[kind] === "abort")
-        return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
       if (TO_NUMBER_ARM[kind] === "type-error")
-        return typeErrorThen(errors, SYMBOL_CONVERSION.number, numberConst(NaN, r));
+        return typeErrorThen(
+          errors,
+          kind === "bigint" ? BIGINT_TO_NUMBER : SYMBOL_CONVERSION.number,
+          numberConst(NaN, r),
+        );
       return [
         ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
         ...toNumber(instr, primitive, r, answers),
@@ -668,8 +692,6 @@ export function conversionBuilders(
           !converted.every((kind, i) => kind === slowNumberKinds[i])
         )
           return convert(r);
-        // Keep the program-wide abort id and diagnostic owner at the first conversion site.
-        if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
         return [sharedCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];
