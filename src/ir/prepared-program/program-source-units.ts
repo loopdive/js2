@@ -59,8 +59,6 @@ import {
   type LiteralDynamicCodeReceipt,
 } from "../eval/literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
-import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
-import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
 import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
 import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
 import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
@@ -392,15 +390,7 @@ function lowerUnitOnce(
     refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance),
     (call) =>
       isLiteralFunctionSite(lowering.literalCode, call) ||
-      (ts.isCallExpression(call) &&
-        ([
-          resolver.preparedIsNaNCall,
-          resolver.preparedIsFiniteCall,
-          resolver.preparedNumberCall,
-          resolver.preparedBooleanCall,
-        ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedStringFunctionCall?.(call) !== undefined ||
-          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
+      (ts.isCallExpression(call) && dynamicContracts.conversions.preparedConversionCall(call)),
   );
   return { lowered, functions };
 }
@@ -496,12 +486,7 @@ function prepareSourceBuiltinResolvers(
   roots: ts.FunctionLikeDeclaration | readonly ts.Node[],
 ) {
   return {
-    ...prepareConversionResolvers(
-      input.checker,
-      input.sourceFiles,
-      roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
-    ),
+    ...provenance.conversions,
     preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
     preparedRealmLiteral: provenance.preparedRealmLiteral,
     ...(objectCreate
