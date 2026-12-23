@@ -13785,6 +13785,14 @@
       "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
+      "path": "src/ir/eval/local-eval-var.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8313",
+      "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
+    },
+    {
       "path": "src/ir/eval/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
