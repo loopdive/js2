@@ -373,9 +373,9 @@ export function planNativeStringValuePhysical(
             row.instruction.provider.target.binding.kind === "runtime" &&
             row.instruction.provider.target.binding.symbol === "__box_number")),
     );
-  const equality =
-    !!dynamicValues?.strictEqStrings ||
-    demands.occurrences.some((row, index) => executable(index) && row.instruction.kind === "string.eq");
+  const performs = (kind: "string.eq" | "string.len") =>
+    demands.occurrences.some((row, index) => executable(index) && row.instruction.kind === kind);
+  const equality = !!dynamicValues?.strictEqStrings || performs("string.eq");
   const literals: { value: string; encoding?: IrStringEncoding }[] = [];
   const uses: { demandIndex: number; cacheKey: string }[] = [];
   const literalIndex = new Map<IrUnitId, Map<string, number[]>>();
@@ -423,7 +423,9 @@ export function planNativeStringValuePhysical(
     matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
-  if (!numeric && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
+  // What `preparedNativeStringResolver` lowers onto the plan's resources, for a string the program computes too.
+  const operatesOnStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || performs("string.len");
+  if (!numeric && !realmLiterals && !operatesOnStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
