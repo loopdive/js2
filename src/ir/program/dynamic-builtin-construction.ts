@@ -228,6 +228,8 @@ function constructed(b: ObjectStaticBuilders, operands: Operands, ctor: Heritage
     case "collection":
     case "promise":
       return over(3, first);
+    case "weakHolder":
+      return last(over(1));
     // Their `new` throws the TypeError.
     case "symbol":
     case "bigint":

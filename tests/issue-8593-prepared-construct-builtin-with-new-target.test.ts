@@ -67,6 +67,12 @@ note("String", function () { var o = Reflect.construct(String, [arg(6)], logs); 
 note("Number", function () { return kin(Reflect.construct(Number, [], logs), Number); });
 note("Object", function () { var o = Reflect.construct(Object, [{ a: 1 }], N); return kin(o, Object) + o.a; });
 note("same", function () { return Reflect.construct(Object, [{ a: 1 }], Object).a; });
+note("WeakRef", function () { var t = {}, o = Reflect.construct(WeakRef, [t], logs); return kin(o, WeakRef) + (WeakRef.prototype.deref.call(o) === t); });
+note("WeakRef 1", function () { return Reflect.construct(WeakRef, [1], stops); });
+note("Registry", function () { return kin(Reflect.construct(FinalizationRegistry, [function () {}], logs), FinalizationRegistry); });
+note("Registry 1", function () { return Reflect.construct(FinalizationRegistry, [1], stops); });
+class Ref extends WeakRef { get held() { return this.deref(); } }
+note("super", function () { return new Ref(own).held === own; });
 note("Symbol", function () { return Reflect.construct(Symbol, [], stops); });`));
 
   it("targets that are values, prototypes that are no object, operands that are no constructor", () =>

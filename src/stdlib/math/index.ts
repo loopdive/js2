@@ -17,6 +17,7 @@
  *   - a function calls another library function by its `name`, and lists it
  *     in `callees`.
  */
+import { EXACT_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { WasmFunction } from "../../wasm/model/module-records.js";
 import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
@@ -92,15 +93,9 @@ export function mathLibraryClosure(members: Iterable<string>): readonly MathLibr
   return MATH_LIBRARY.filter((fn) => reached.has(fn));
 }
 
-const LEGACY_FUNCTIONS: ReadonlySet<MathLibraryFunction> = new Set([
-  ...LEGACY_CORE_FUNCTIONS,
-  ...LEGACY_DERIVED_FUNCTIONS,
-]);
-
 /**
- * The functions that agree with node on every input: written from the reference
- * algorithms, and calling nothing that is still on a legacy formula.
+ * The functions that agree with node on every input: the bodies of the members
+ * the contract marks `exact`, written from the reference algorithms, and their
+ * callees.
  */
-export const EXACT_MATH_LIBRARY: readonly MathLibraryFunction[] = MATH_LIBRARY.filter((fn) =>
-  [...withMathCallees([fn])].every((reached) => !LEGACY_FUNCTIONS.has(reached)),
-);
+export const EXACT_MATH_LIBRARY: readonly MathLibraryFunction[] = mathLibraryClosure(EXACT_MATH_METHODS);

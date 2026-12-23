@@ -39,6 +39,7 @@ import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from 
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyList } from "./own-property-guards.js";
 import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
@@ -139,36 +140,47 @@ function withOptional(
   ];
 }
 
-/** §28.1.2 Reflect.construct: newTarget is the target where the call passes none. */
+/** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
+function constructOverArrayLike(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  list: IrValueId,
+  newTarget: IrValueId | undefined,
+): Arm {
+  const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
+  const builtin = constructBuiltin(b, instr, realmConstructorOf(target, b.definitions));
+  return (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      target,
+      (kind) => kind === "proxy",
+      (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, builtin, s),
+      r,
+      CARRIER,
+    );
+}
+
+/** §28.1.2 Reflect.construct. */
 const construct: Algorithm = (b, call, result) => {
   const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.construct.length);
   const [target, list] = padded.values as [IrValueId, IrValueId];
-  const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const constructWith =
-    (newTarget: IrValueId | undefined): Arm =>
-    (r) =>
-      b.answeringProxies.splitKinds(
-        instr,
-        target,
-        (kind) => kind === "proxy",
-        (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
-        () => (s) =>
-          reflectConstruct(
-            b.functionOperations,
-            instr,
-            target,
-            newTarget,
-            withList,
-            constructBuiltin(b, instr, realmConstructorOf(target, b.definitions)),
-            s,
-          ),
-        r,
-        CARRIER,
-      );
   b.kinds.learn(result, b.functionOperations.objects);
-  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
+  const dispatch = (newTarget: IrValueId | undefined) => constructOverArrayLike(b, instr, target, list, newTarget);
+  return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
 };
+
+/**
+ * (#8337) `__ir_construct_spread(callee, arguments)`: `new` (§13.3.5.1.1) after its operands, where an argument is a
+ * spread. The Array is the site's own, so reading it as a list is not observable.
+ */
+export function constructSpread(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [callee, args] = instr.args as readonly [IrValueId, IrValueId];
+  b.kinds.learn(instr.result!, b.functionOperations.objects);
+  return constructOverArrayLike(b, instr, callee, args, undefined)(instr.result!);
+}
 
 /**
  * §28.1.3 Reflect.defineProperty: ToPropertyKey, ToPropertyDescriptor and [[DefineOwnProperty]], its Boolean
@@ -294,10 +306,17 @@ const has: Steps = (b, { instr }, target, [key], r) =>
 
 /**
  * §28.1.10 Reflect.ownKeys: [[OwnPropertyKeys]] as a realm array, Symbols included; the realm's list refuses a held
- * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s.
+ * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s; (#8676) a proxy's is its trap's.
  */
 const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
-  ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
+  withProxies(
+    b,
+    instr,
+    target,
+    (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"),
+    (object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
+    CARRIER,
+  )(r);
 
 /**
  * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a

@@ -88,20 +88,7 @@ describe("#8651 Object.getOwnPropertyDescriptors on the Prepared path", () => {
     SLOW,
   );
 
-  it.each(["new Proxy({}, {})", "new Uint8Array(2)"])("aborts at %s", async (object) => {
-    await abortsAtRunTime(`Object.getOwnPropertyDescriptors(${object});`, runnerOptions());
-  });
-
-  // Its traps are program code: a Proxy may not be answered as if it were its target.
-  it("aborts at a Proxy with traps", async () => {
-    await abortsAtRunTime(
-      `var handler = {
-        ownKeys: function () { return ["a"]; },
-        getOwnPropertyDescriptor: function (target, key) { return Object.getOwnPropertyDescriptor(target, key); },
-      };
-      Object.getOwnPropertyDescriptors(new Proxy({ a: 1 }, handler));`,
-      runnerOptions(),
-      "call of a Proxy",
-    );
+  it("aborts at a typed array", async () => {
+    await abortsAtRunTime(`Object.getOwnPropertyDescriptors(new Uint8Array(2));`, runnerOptions());
   });
 });
