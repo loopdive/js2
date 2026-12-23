@@ -36,6 +36,7 @@ import {
   prepareNativeProgramStringInput,
   reserveNativeProgramFoundation,
   reserveNativeRealmKernel,
+  reserveExceptionReader,
   nativeRealmReservationInventory,
   fillNativeRealmResources,
   requireCompletedNativeRuntimeSlots,
@@ -204,6 +205,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
   const base = {
     backend: options.backend,
     target: options.target,
+    ...(options.exceptionKindExport === true ? { exceptionKindExport: true } : {}),
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
     ...(options.backend === "wasmgc" && options.target === "standalone"
@@ -955,13 +957,22 @@ function bindPhysicalAbi(
 }
 
 /** No observation or reusable capability escapes the physical transaction. */
-function indexSupportFunctions(rows: readonly NativeNumberFormatResourceRow[]): Map<WasmFunction, FunctionReservation> {
+function indexSupportFunctions(
+  rows: readonly NativeNumberFormatResourceRow[],
+  nativeFunctions: Set<WasmFunction>,
+  additional: readonly FunctionReservation[],
+): Map<WasmFunction, FunctionReservation> {
   const functions = new Map<WasmFunction, FunctionReservation>();
   for (const row of rows) {
     if (row.space !== "function") continue;
     const previous = functions.get(row.reservation.object);
     if (previous && previous !== row.reservation) emissionFailed("support function has competing reservation owners");
     functions.set(row.reservation.object, row.reservation);
+  }
+  for (const token of additional) {
+    if (nativeFunctions.has(token.object)) emissionFailed("invocation function has competing native owners");
+    nativeFunctions.add(token.object);
+    functions.set(token.object, token);
   }
   return functions;
 }
@@ -1239,21 +1250,22 @@ function materializePhysicalProgram(
           vectors: vectorTypes,
           vectorPlan: plan.vectors,
           ...(realm ? { substrate: realm.substrate } : {}),
+          builtinMethods: (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
         })
       : undefined;
   if (Boolean(invocationPack) !== Boolean(plan.nativeInvocation))
     emissionFailed("native invocation prerequisites were not reserved");
   const invocationFunctions = invocationPack ? nativeInvocationFunctions(reservations, invocationPack) : [];
-  if (realm) reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
+  const kernel =
+    realm && reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
-  const realmFunctions = realmInventory?.functions ?? [];
-  for (const token of [...invocationFunctions, ...realmFunctions]) {
-    if (nativeFunctions.has(token.object)) emissionFailed("invocation function has competing native owners");
-    nativeFunctions.add(token.object);
-  }
+  const inspection = reserveExceptionReader(reservations, realm, kernel, accepted.options.exceptionKindExport);
+  const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows], nativeFunctions, [
+    ...invocationFunctions,
+    ...(realmInventory?.functions ?? []),
+    ...(inspection?.functions ?? []),
+  ]);
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
-  const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
-  for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
@@ -1299,7 +1311,6 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;
@@ -1356,12 +1367,16 @@ function materializePhysicalProgram(
   // 5. Startup adapter and ABI export aliases (by their planned index space).
   fillStartupAdapter(startAdapter, plan, slots, reservations);
   publishPhysicalExports(plan, abi, reconciliation);
+  inspection?.fill();
+  if (inspection && exceptionTag) reservations.defineExport("publication:exception", "__exn_tag", exceptionTag);
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
-  const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
+  const slotsWithoutInspection = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
+  const realmSlots =
+    inspection && slotsWithoutInspection ? inspection.complete(slotsWithoutInspection) : slotsWithoutInspection;
   if (nativePack) requireCompletedNativeStringValues(reservations, nativePack);
   else if (strings) requireCompletedNativeStringLiterals(reservations, strings);
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
