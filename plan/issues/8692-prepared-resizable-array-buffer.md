@@ -14,8 +14,8 @@ area: ir
 language_feature: resizable-arraybuffer
 es_edition: ES2024
 goal: ir-full-coverage
-depends_on: [8571]
-related: [7932, 7978, 8168, 8365, 8571]
+depends_on: [8571, 8511]
+related: [7932, 7978, 8168, 8365, 8402, 8571]
 assignee: "ttraenkler/array-buffer-resize"
 ---
 
@@ -29,6 +29,8 @@ still fail after #8571 need the option (2026-12-22, head f984711b69).
 
 test262's `harness/testTypedArray.js` tests for `ArrayBuffer.prototype.resize`. Once it exists, the harness runs every
 TypedArray file over resizable, grown and shrunk buffers too. So the TypedArrays have to be right in the same change.
+The harness also calls `Math.floor` for a grown buffer, in programs that write by unknown keys. There the call reads
+`Math.floor` as a value, which the realm can call since #8511 only. So this change lands after that one.
 
 ## Implementation Plan
 
