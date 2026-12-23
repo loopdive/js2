@@ -458,7 +458,8 @@ export function conversionBuilders(
   /**
    * The absent `toString` of an object where the realm's root holds none (`ToPrimitiveBuilders.rootToString`), in a
    * program whose objects may have another tag than "Object" or a chain that does not end at the root. (#7933, #7932,
-   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's.
+   * #8040) A keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator object's;
+   * (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
    * (#8211) Where `setPrototypeOf` may run, the object's links say at run time whether the root's `toString` is its own.
    */
   const rootToString = (instr: IrInstr): ToPrimitiveBuilders["rootToString"] => {
@@ -472,6 +473,7 @@ export function conversionBuilders(
     const tagged =
       deletes ||
       argumentsObjects ||
+      admitted.includes("symbol") ||
       holdsRealmObject(program) ||
       TAGGED_FAMILIES.some((family) => holdsFamily(program, family));
     return tagged ? (object, r) => tag(object)(r) : undefined;
