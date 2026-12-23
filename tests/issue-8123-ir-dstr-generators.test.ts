@@ -72,19 +72,15 @@ var out = [
   it.each([
     // (#8128) A yield inside an `if` or a loop is taken, (#8137) and one inside a `try`, (#8139) and a `yield*`,
     // (#8348) and a hoisted function declaration or an inner closure.
-    // (#8125) A string constant and a top-level `throw` are taken; a computed string held across a yield is not.
-    [
-      "a computed string frame local",
-      "var g = function* (x) { var s = typeof x; yield 1; yield s; };",
-      "its frame cannot hold value 3 of type string",
-    ],
+    // (#8125) A string constant and a top-level `throw` are taken, (#8595) and a computed string held across a yield.
+    ["a comparison's plain i32", 'var g = function* () { yield "a" === "b"; };'],
   ])(
     "an uncalled generator expression with %s aborts at its call",
-    async (_, generator, reason) => {
+    async (_, generator) => {
       const program = `function outer() { ${generator} return 0; }\nvar out = "ok";`;
       await agreesWithNode(program, true, runnerOptions());
       expect(await abortBodies(program, runnerOptions())).toEqual([
-        `outer__closure_0: ir/from-ast: outer__closure_0__generator: ${reason}`,
+        "outer__closure_0: ir/from-ast: outer__closure_0__generator: the generator producer cannot represent its body",
       ]);
     },
     SLOW,
