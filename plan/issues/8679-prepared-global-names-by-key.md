@@ -80,6 +80,8 @@ After a write or a delete by a spelled key: the bare name, `typeof` of it, a cal
   goes through the value, which the realm cannot do for these yet.
 - `"JSON" in this` after a delete: a miss of any catalogued key aborts, as before.
 - `globalThis.Map` as a member read, as before.
+- A script-level `var Map = …` beside a read or write of `"Map"` on the object: refused. The `var` and the object's
+  property are one binding in the language and two homes here (`scriptVarOfRealmGlobal`).
 
 ### Acceptance criteria
 
@@ -120,3 +122,15 @@ does not have the built-in, or for `Iterator` not as a value.
 - Compile time of the files that pass on both sides: 261 s before, 269 s after, one run each on a shared machine; no
   difference that this measurement could prove.
 - Tests of issues 7609, 7372, 8045, 8143, 8414 and 8551: the same 19 failures with and without this change.
+
+**Review (2026-12-23, fresh context, about 230 programs against node).** It found one class of wrong answers this change
+brought: `var Map = 5; typeof Object.getOwnPropertyDescriptor(this, "Map").value` answered the built-in's type, because
+the `var` has a home of its own. Before the change it aborted. The program is refused now, also for a var in a pattern,
+and also for `globalThis[k]` of #8551, which had the same wrong answer without this change. The review's programs show
+no wrong answer any more. Also changed: tests for a stored name no code writes, a check that the plan names only
+built-ins the realm can hold, no walk of a source that spells neither `this` nor `globalThis`.
+
+After the fix the 48 and 102 files were run again (same figures, none lost), and the 56 files Session C listed on
+PR 7526: the 28 whose built-in the realm has pass. Of the others, 17 wait for global functions and URI functions as
+properties (PRs 8298 and 8563), 10 for built-ins the realm does not have yet, and `built-ins/global/property-descriptor.js`
+for the property `globalThis` itself.
