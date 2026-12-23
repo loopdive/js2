@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { preparedValidationEnabled } from "../../../shared/contracts/prepared-validation.js";
 import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import type { NativeClosureDeclarationRequirements } from "./native-closures.js";
 import {
@@ -399,6 +400,15 @@ export function requireNativeBuiltinFunctionRequests(
 ): NativeBuiltinFunctionRequests {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied request issuer");
+  if (preparedValidationEnabled()) assertUnalteredRequestOwner(tx, pack, owner);
+  return pack;
+}
+/** Self-check (#7380): no compiler module altered what this owner was issued with. */
+function assertUnalteredRequestOwner(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionRequests,
+  owner: Owner,
+): void {
   validateRequirements(owner.original);
   assertBuiltinFunctionDataRecord(owner.dependencies);
   if (
@@ -424,7 +434,6 @@ export function requireNativeBuiltinFunctionRequests(
     })
   )
     fail("changed literal tokens");
-  return pack;
 }
 export function nativeBuiltinFunctionRequestDependencies(
   tx: PhysicalModuleReservations,
@@ -506,6 +515,11 @@ export function requireNativePublicBuiltinFunctionRequests(
   const owner = publicOwners.get(pack);
   if (!owner || owner.tx !== tx || (expectedRealm !== undefined && owner.realm !== expectedRealm))
     fail("foreign or copied public request issuer");
+  if (preparedValidationEnabled()) assertUnalteredPublicRequestOwner(tx, owner);
+  return pack;
+}
+/** Self-check (#7380), as for the bootstrap requests above. */
+function assertUnalteredPublicRequestOwner(tx: PhysicalModuleReservations, owner: PublicOwner): void {
   assertNativeRealmRequirementsIssued(owner.realm);
   authenticate(tx, owner.dependencies);
   for (const role of ["arguments", "argumentPlan", "strings"] as const)
@@ -513,7 +527,6 @@ export function requireNativePublicBuiltinFunctionRequests(
   const literals = publicLiterals(tx, owner);
   if (literals.length !== owner.literals.length || literals.some((binding, index) => binding !== owner.literals[index]))
     fail("changed public literal tokens");
-  return pack;
 }
 /** The two private issuers share transport, never their implementation or completion authority. */
 export function requireNativeBuiltinFunctionRequestIssuer(

@@ -387,6 +387,7 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "symbol",
   "promise",
   "buffer",
+  "sharedBuffer",
   "typedArray",
 ]);
 
