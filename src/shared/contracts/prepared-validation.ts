@@ -18,7 +18,7 @@ export function preparedValidationEnabled(): boolean {
   return enabled;
 }
 
-/** For tests that compare one compile with the checks on and off in the same process. */
+/** For a process that compiles with the checks on and off: a test comparing both, a Test262 worker with its sample (#8657). */
 export function setPreparedValidation(on: boolean): void {
   enabled = on;
 }

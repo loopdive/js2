@@ -6,7 +6,7 @@
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
  * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
- * primitive and later stored a value that is known to be, or on some path is, of another type (`var n = 0; n = "s"`,
+ * value of one type and later stored one that is known to be, or on some path is, of another (`var n = 0; n = "s"`,
  * `n = c ? "s" : 1`), and a local a later store of which may be the dynamic value as its function shows (provenance's
  * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
  * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
@@ -39,10 +39,16 @@ interface LocalFacts {
   readonly hoisted: boolean;
   /** Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown). */
   readonly slotlessRewritten: boolean;
-  /** Created with a primitive, and a store may be of another known type. */
+  /** Created with a value of one known type, and a store may be of another. */
   readonly retyped: boolean;
   /** The stores other than the declaration's own. A `const` has none that land (each throws). */
   readonly stores: readonly IdentifierWrite[];
+}
+
+/** Locals solved together, in joining order, and those of them still assumed typed. */
+interface Solution {
+  readonly members: LocalFacts[];
+  readonly assumedTyped: Set<ts.VariableDeclaration>;
 }
 
 export interface SourceDynamicLocals {
@@ -61,9 +67,9 @@ export function sourceDynamicLocals(
   storeRetypes: (initializer: ts.Expression, write: IdentifierWrite) => boolean,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
-  // The locals being solved, in joining order, and those of them still assumed typed.
-  let solving: LocalFacts[] | undefined;
-  const assumedTyped = new Set<ts.VariableDeclaration>();
+  // (#8668) A store may ask the plan of an object's member read, which asks `storage` of the object: that solution is
+  // one of its own.
+  let solving: Solution | undefined;
   const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
     const stores =
       ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
@@ -88,16 +94,18 @@ export function sourceDynamicLocals(
     const unbound = initializer === undefined && !isLoopHead(declaration);
     return { carrier, carries: carrier || unbound || (initializer !== undefined && initialCarries(initializer)) };
   };
-  const join = (declaration: ts.VariableDeclaration, members: LocalFacts[]): void => {
+  const join = (declaration: ts.VariableDeclaration, { members, assumedTyped }: Solution): void => {
     assumedTyped.add(declaration);
     members.push(facts(declaration));
   };
   // Each pass answers every member (one joining meanwhile too), so the last answers all under the final assumption.
   const solve = (first: ts.VariableDeclaration): void => {
-    const members: LocalFacts[] = [];
+    const outer = solving;
     const solved = new Map<ts.VariableDeclaration, LocalStorage>();
-    solving = members;
-    join(first, members);
+    const solution: Solution = { members: [], assumedTyped: new Set() };
+    const { members, assumedTyped } = solution;
+    solving = solution;
+    join(first, solution);
     try {
       for (let changed = true; changed; ) {
         changed = false;
@@ -108,8 +116,7 @@ export function sourceDynamicLocals(
         }
       }
     } finally {
-      solving = undefined;
-      assumedTyped.clear();
+      solving = outer;
     }
     solved.forEach((storage, declaration) => answers.set(declaration, storage));
   };
@@ -120,9 +127,9 @@ export function sourceDynamicLocals(
   };
   const carries = (declaration: ts.VariableDeclaration): boolean => {
     if (solving === undefined || answers.has(declaration)) return storage(declaration).carries;
-    if (syntacticAnnotation(declaration) !== undefined || assumedTyped.has(declaration)) return false;
+    if (syntacticAnnotation(declaration) !== undefined || solving.assumedTyped.has(declaration)) return false;
     // Not assumed typed and not answered: one of the locals being solved that left the assumption, or a new one.
-    if (solving.some((member) => member.declaration === declaration)) return true;
+    if (solving.members.some((member) => member.declaration === declaration)) return true;
     join(declaration, solving);
     return false;
   };
