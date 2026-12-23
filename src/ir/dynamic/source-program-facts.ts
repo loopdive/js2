@@ -4,6 +4,7 @@
  * (#8606) What the compiler assumes about the whole program because it has read every source. A library compiled on its
  * own (#8374) cannot read its consumer, so the two must agree on these facts. The group a fact stands in says how.
  */
+import type { LibraryRole } from "../program/prepared-contracts.js";
 import { ts } from "../../ts-api.js";
 import { NATIVE_WRAPPER_CONSTRUCTORS } from "../../runtime/contracts/native-realm-catalog.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -93,10 +94,12 @@ export function programAbsences(
   sourceFiles: readonly ts.SourceFile[],
   sourceGoal: SourceGoalPlan,
   functionObjects: boolean,
+  libraryRole: LibraryRole | undefined,
 ): ProgramAbsences {
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+    // (#8635) The library may have replaced a member, so a program on it reads each one when it runs.
+    foldsBuiltinMember: libraryRole === "on-library" ? () => false : foldsBuiltinMember(checker, sourceFiles),
   };
   let isolated: boolean | undefined;
   return {

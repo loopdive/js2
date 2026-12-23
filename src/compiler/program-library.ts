@@ -3,10 +3,11 @@
 // (#8635) A library that is compiled once and carried by each program on top of it. It is a WebAssembly module of its
 // own, and what the compiler has to know about it is in a custom section of that module.
 
-import { appendModule, customSection, withCustomSection } from "../emit/append-module.js";
+import { appendModule } from "../emit/append-module.js";
 import { emitBinary } from "../emit/binary.js";
+import { readCustomSections, withCustomSection } from "../emit/wasm-sections.js";
 import type { WasmModule } from "../ir/types.js";
-import { bytesDigest } from "../shared/contracts/text-digest.js";
+import { bytesDigest, fnv1a64 } from "../shared/contracts/text-digest.js";
 import type { PhysicalModulePrefix, PrefixResource } from "../wasm/physical/module-prefix.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import type { IrLibraryDriverResult } from "./ir-program-result.js";
@@ -19,7 +20,7 @@ export interface CompiledLibrary {
 }
 
 const SECTION_NAME = "js2.library";
-/** Changes with the meaning of the record. */
+/** Changes with the meaning of the section. */
 const FORMAT = 1;
 
 export function presentLibrary({
@@ -44,23 +45,27 @@ export function emitOnLibrary(program: WasmModule, { prefix, module }: CompiledL
   return appendModule(module, rest);
 }
 
-/** The custom section. `digest` is of the module, so that a damaged one does not reach a program. */
-interface LibraryRecord {
-  readonly format: typeof FORMAT;
-  readonly digest: string;
-  readonly prefix: PhysicalModulePrefix;
-}
+/** The custom section: a line with the format and the digest of all the rest, then the prefix. */
+const HEAD = /^(\d+) ([0-9a-f]+)\n/;
+
+const digestOf = (module: Uint8Array, prefix: string): string => bytesDigest(module) + fnv1a64(prefix);
 
 export function encodeLibrary({ prefix, module }: CompiledLibrary): Uint8Array {
-  const record: LibraryRecord = { format: FORMAT, digest: bytesDigest(module), prefix };
-  return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(JSON.stringify(record)));
+  const text = JSON.stringify(prefix);
+  const record = `${FORMAT} ${digestOf(module, text)}\n${text}`;
+  return withCustomSection(module, SECTION_NAME, new TextEncoder().encode(record));
 }
 
+/** A damaged file does not reach a program. */
 export function decodeLibrary(stored: Uint8Array): CompiledLibrary {
-  const section = customSection(stored, SECTION_NAME);
+  const section = readCustomSections(stored, "the compiled library").find(({ name }) => name === SECTION_NAME);
   if (!section) throw new Error("this module is not a compiled library");
-  const { format, digest, prefix } = JSON.parse(new TextDecoder().decode(section.content)) as LibraryRecord;
-  if (format !== FORMAT) throw new Error(`the compiled library has format ${format}, not ${FORMAT}`);
-  if (digest !== bytesDigest(section.rest)) throw new Error("the compiled library is damaged");
-  return { prefix, module: section.rest };
+  const record = new TextDecoder().decode(section.payload);
+  const [head, format, digest] = HEAD.exec(record) ?? [""];
+  if (format !== undefined && format !== String(FORMAT))
+    throw new Error(`the compiled library has format ${format}, not ${FORMAT}`);
+  const module = stored.slice(0, section.start);
+  const prefix = record.slice(head!.length);
+  if (digest !== digestOf(module, prefix)) throw new Error("the compiled library is damaged");
+  return { prefix: JSON.parse(prefix) as PhysicalModulePrefix, module };
 }

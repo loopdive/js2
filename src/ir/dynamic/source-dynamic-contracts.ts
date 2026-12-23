@@ -52,6 +52,7 @@ import { realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
+  refuseReplacedGlobal,
   unboundProgramGlobal,
   type UnboundGlobalName,
   scriptVarOfRealmGlobal,
@@ -568,7 +569,8 @@ export function programDynamicContracts(
     : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
-  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects);
+  const absent = programAbsences(checker, sourceFiles, sourceGoal, functionObjects, input.libraryRole);
+  if (input.libraryRole === "library") refuseReplacedGlobal(sourceFiles);
   const { globals, isolatedSymbolBinding } = absent;
   const topLevelThis = planTopLevelThis(sourceGoal);
   // Every verified global eval text executes against the entry's global object. Only the
@@ -702,6 +704,7 @@ export function programDynamicContracts(
             sourceFiles,
             literalDynamicCodeCallees(literalCode),
             literalCode.lexicalBlockEvalSources,
+            input.libraryRole === "on-library",
           ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>

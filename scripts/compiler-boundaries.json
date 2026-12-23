@@ -12520,6 +12520,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/wasm-sections.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/binary.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"

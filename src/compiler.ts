@@ -1225,6 +1225,8 @@ export function runPreparedIrPipelinePresentation(
   if (requested.kind !== "request") return requested;
   const { request, targetProfile } = requested;
   const { options } = request.output;
+  if (library && options.emitWat !== false)
+    throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a program on a library has no text form");
   const prepared = prepareIrProgramPresentation({ ...request, library: library?.prefix });
   if (prepared.kind !== "prepared-presentation") return prepared;
   const finalization: PreparedMixedFinalization | undefined = prepared.requiresDetachedFinalization

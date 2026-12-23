@@ -87,7 +87,27 @@ CPU time, one run each, branch before the merge of 917c2d0945, library with a cl
 | Same library compiled twice | same bytes |
 | Ordinary test262 files, before and after | 160 files, 0 differences (132 modules, 28 without a module and with the same text) |
 
-The test is `tests/issue-8635-program-on-compiled-library.test.ts`.
+The tests are `tests/issue-8635-program-on-compiled-library.test.ts` and `tests/issue-8635-append-module.test.ts`.
+
+### Review of 2026-12-23 by a fresh agent: not ready, 12 findings
+
+| Finding | Answer |
+|---|---|
+| `instanceof` aborts when linked | Open. The operation cannot call `Function.prototype[Symbol.hasInstance]`, and the complete runtime has it. PR 8588 brings that call. This pull request stays on hold until it is on main, and then gets the case. |
+| `Math.max` replaced by the library is ignored by the program | Fixed. A program on a library reads each member of a built-in when it runs, and an unbound name is never proven absent. A library that binds a global of the realm (`Array = f`) is refused by name. |
+| A file that is cut off makes the reader run forever | Fixed: one checked reader, `src/emit/wasm-sections.ts` |
+| The digest does not cover the prefix | Fixed |
+| `emitWat` prints a wrong module | Refused by name |
+| Sections that do not join | A library with any other section than the six it can have is refused |
+| Section and number readers three times | `provider-manifest.ts` and `bundle-manifest.ts` use the new reader and writer too. The readers in `canonical-recgroup.ts`, `optimize-try-table-shape.ts` and `linker.ts` walk instructions or relocations and stay. |
+| FNV-1a three more times | `program-codec.ts`, `async-plan.ts` and `instruction-digest.ts` call the shared one |
+| No user in `src` | True until step 6 of issue 8374, which adds the command. Until then the tests are the only user. |
+| New files listed as `mixed-needs-split` | Every file in `src/compiler/` has that row today |
+| Two predicates in `dynamic-value-legalization.ts` | One |
+| The wrong program proves little | One wrong expectation at the end now has to throw |
+| Points without a test | Added: a built-in the library replaced, a damaged prefix, a cut-off file, joining, digests. Not added: the library compiled twice gives the same bytes (80 s each time; measured by hand above). |
+
+160 ordinary test262 files after these changes: same bytes or same refusal as before them (280.7 and 278.6 s CPU).
 
 ## Implementation Plan
 
