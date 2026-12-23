@@ -156,8 +156,6 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
     ["C6: a strict __proto__ write", '"use strict"; function f(v){ v.__proto__ = 2; } f(1);'],
-    // (#7574) `Object` is a value whose identity row lacks the static: its call compiles and names the lack where it runs.
-    ["G45: an Object static that is not native", "var o = {}; Object.assign(o, {});"],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
 
   // The kinds that answer still answer beside an aborting one.

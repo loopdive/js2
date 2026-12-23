@@ -55,17 +55,9 @@ it.each([
     "a call through a constructor value",
     `function id(x) { return x; } var out = String(id(Number).call(undefined, 7));`,
   ],
+  ["the same for Array", `function id(x) { return x; } var out = String(id(Array).call(undefined, 3).length);`],
   ["Object.freeze of Object", `Object.freeze(Object); var out = Object.isFrozen(Object) + "," + typeof Object.keys;`],
 ])("%s answers as in node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
-
-it(
-  "a call through the constructor value Array aborts in the calling program",
-  async () =>
-    expect(await abortsAtRunTime("function id(x) { return x; } id(Array).call(undefined, 3);")).toBe(
-      "__js_value_unsupported_at",
-    ),
-  SLOW,
-);
 
 it("lists every initial string own name of RegExp.prototype, including the legacy compile", () => {
   expect([...initialObjectStringKeys(REGEXP_PROTOTYPE_ID)!].sort()).toEqual(
