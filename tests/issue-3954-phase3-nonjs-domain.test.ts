@@ -70,7 +70,7 @@ import {
 import type { IrDynamicLowering } from "../src/ir/backend/handles.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { type FuncEntry, type Program, runProgram } from "../src/experimental/bytecode/bytecode-vm.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import type { JsTag } from "../src/ir/js-tag.js";
 import { JS_TAG_IDS } from "../src/ir/js-tag-domain.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
@@ -612,7 +612,7 @@ describe("#3954 phase 3 — W2: box-to-dynamic crosses to JsTag inside the lower
     const fn = boxToAbacusNat();
     const resolver = abacusWasmGcResolver();
     expect(() =>
-      lowerIrFunctionBody(fn, resolver, new WasmGcEmitter(), wasmValueTypeConverter("wasmgc", resolver, fn.name)),
+      lowerIrFunctionBody(fn, resolver, new NeutralEmitter(), wasmValueTypeConverter("wasmgc", resolver, fn.name)),
     ).toThrow(/tag id 1003 is not an ECMAScript partition/);
   });
 
@@ -634,7 +634,7 @@ describe("#3954 phase 3 — W2: box-to-dynamic crosses to JsTag inside the lower
       lowerIrFunctionBody(
         unrefined,
         resolver,
-        new WasmGcEmitter(),
+        new NeutralEmitter(),
         wasmValueTypeConverter("wasmgc", resolver, unrefined.name),
       ),
     ).toThrow(/unreached: lower\.ts must fail at the TagId→JsTag crossing/);

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
+import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
@@ -16,7 +16,7 @@ import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { namedKey, callbackCall, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
 
 /** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */

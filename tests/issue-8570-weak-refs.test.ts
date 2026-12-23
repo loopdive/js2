@@ -84,3 +84,19 @@ var out = [function () {}, proxied(function () {}), {}, proxied({})].map(functio
     ),
   SLOW,
 );
+
+it(
+  "a subclass of either class: its own properties beside the inherited slots and methods",
+  async () =>
+    agrees(
+      `class R extends WeakRef { constructor(t) { super(t); this.tag = 1; } }
+class G extends FinalizationRegistry { constructor(f) { super(f); this.tag = 2; } }
+var o = {}, token = {}; var r = new R(o); var g = new G(function () {});
+var out = "" + (r.deref() === o) + r.tag + (r instanceof R) + (r instanceof WeakRef) + (Object.getPrototypeOf(r) === R.prototype);
+out += "|" + g.register(o, 1, token) + g.unregister(token) + g.unregister(token) + g.tag + (g instanceof G) + (g instanceof FinalizationRegistry);
+out += "|" + t(function () { return new R(1); }) + t(function () { return new G(1); }) + t(function () { return r.deref.call(g); }).slice(0, 9);`,
+      "true1truetruetrue|undefinedtruefalse2truetrue" +
+        "|TypeError:WeakRef: invalid targetTypeError:FinalizationRegistry: cleanup must be callableTypeError",
+    ),
+  SLOW,
+);

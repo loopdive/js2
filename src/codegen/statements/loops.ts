@@ -67,7 +67,6 @@ import { blockLoop, shiftLoopDepths } from "./shared.js";
 import {
   bodyHasMatchingCharRead,
   collectForInHeadClosureCaptures,
-  detectI32LoopVar,
   findAllNamesCapturedByClosuresInLoop,
   findBodyLocalLexicalNames,
   findForInOfHeadNames,
@@ -76,10 +75,12 @@ import {
   forOfDstrNeedsInboundsUndef,
   isIncreasingStep,
   isStaticNullishReceiver,
+  loopBodyKeepsElementRead,
   loopBodyMutatesIndexOrArray,
   loopBodyMutatesStringReadInvariants,
-  varCounterRedeclarationBlocksI32,
 } from "../../ir/analysis/loop-shape.js";
+import { detectI32LoopVar, isConfinedVarCounter } from "../../ir/analysis/loop-counter.js";
+import { compileCheckedCounterLoop } from "./checked-counter-loop.js";
 import {
   emitForAwaitElementUnwrap,
   emitForAwaitMarkHandled,
@@ -280,35 +281,16 @@ function tryStoreBoxedVarHead(
 
 /** Emit the unobserved step of an already-promoted i32 induction variable. */
 function emitPromotedI32Increment(fctx: FunctionContext, stmt: ts.ForStatement): boolean {
-  const loop = detectI32LoopVar(stmt);
-  const incrementor = stmt.incrementor;
-  if (!loop || !incrementor) return false;
+  const loop = detectI32LoopVar(stmt, fctx.checkedBounds);
+  if (!loop) return false;
   const localIdx = fctx.localMap.get(loop.name);
   if (localIdx === undefined || getLocalType(fctx, localIdx)?.kind !== "i32") return false;
-
-  let step: number | undefined;
-  if (ts.isPostfixUnaryExpression(incrementor) || ts.isPrefixUnaryExpression(incrementor)) {
-    step = incrementor.operator === ts.SyntaxKind.PlusPlusToken ? 1 : -1;
-  } else if (ts.isBinaryExpression(incrementor) && ts.isNumericLiteral(incrementor.right)) {
-    const magnitude = Number(incrementor.right.text.replace(/_/g, ""));
-    if (incrementor.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) step = magnitude;
-    if (incrementor.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken) step = -magnitude;
-  } else if (
-    ts.isBinaryExpression(incrementor) &&
-    incrementor.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isBinaryExpression(incrementor.right) &&
-    ts.isNumericLiteral(incrementor.right.right)
-  ) {
-    const magnitude = Number(incrementor.right.right.text.replace(/_/g, ""));
-    step = incrementor.right.operatorToken.kind === ts.SyntaxKind.PlusToken ? magnitude : -magnitude;
-  }
-  if (step === undefined || !Number.isInteger(step)) return false;
 
   // The incrementor's value is discarded by ForBodyEvaluation, so update the
   // proven i32 slot directly instead of round-tripping it through f64 JS-number
   // addition and truncation on every iteration.
   fctx.body.push({ op: "local.get", index: localIdx });
-  fctx.body.push({ op: "i32.const", value: step });
+  fctx.body.push({ op: "i32.const", value: loop.step });
   fctx.body.push({ op: "i32.add" });
   fctx.body.push({ op: "local.set", index: localIdx });
   return true;
@@ -556,7 +538,7 @@ function detectCanonicalCharReadLoop(
 
   // Induction var: reuse detectI32LoopVar (same shape the i32-promotion uses),
   // then add the strictly-increasing-from-non-negative constraints it lacks.
-  const i32Loop = detectI32LoopVar(stmt);
+  const i32Loop = detectI32LoopVar(stmt, fctx.checkedBounds);
   if (!i32Loop) return null;
   const indexName = i32Loop.name;
   if (i32Loop.initValue < 0) return null; // i must start >= 0
@@ -607,6 +589,7 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
   // (#1004) Counted-append string-loop aggregation: `for (let i=A;i<B;i++) s = s + FRAG`
   // → `s += FRAG.repeat(N)`. Provably-identical fast path; returns true when handled.
   if (tryCompileCountedStringAppend(ctx, fctx, stmt)) return;
+  if (compileCheckedCounterLoop(ctx, fctx, stmt, compileForStatement)) return;
   // Save localMap entries for let/const initializers that shadow outer variables.
   // `for (let x = ...; ...)` creates a block scope that ends after the loop.
   let savedForScope: Map<string, number> | null = null;
@@ -741,23 +724,14 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
         const varType = ctx.checker.getTypeAtLocation(decl);
         const resolvedType = resolveWasmType(ctx, varType);
 
-        // Integer loop inference: if this variable is detected as an integer loop
-        // counter (e.g. for (let i = 0; i < n; i++)), use i32 instead of f64.
-        // (#3419) `var` counters share ONE function-scoped local across every
-        // redeclaration — promotion is only sound when every other `var <name>`
-        // in the scope is the same promotable counter shape; otherwise one loop
-        // emits i32 ops and another f64 ops against the same local (invalid
-        // wasm — see varCounterRedeclarationBlocksI32).
-        const i32LoopInfo = detectI32LoopVar(stmt);
-        const i32Candidate =
-          i32LoopInfo !== null &&
-          i32LoopInfo.name === name &&
-          resolvedType.kind === "f64" &&
-          !(isVar && varCounterRedeclarationBlocksI32(stmt, name));
+        // Integer loop inference: a counter proven to stay in int32 (e.g. for
+        // (let i = 0; i < a.length; i++)) uses i32 instead of f64.
+        const i32LoopInfo = detectI32LoopVar(stmt, fctx.checkedBounds);
+        const i32Candidate = i32LoopInfo !== null && i32LoopInfo.name === name && resolvedType.kind === "f64";
         const { index: localIdx, type: wasmType } = forHeadLocal(
           fctx,
           name,
-          isVar,
+          isVar && !isConfinedVarCounter(stmt),
           i32Candidate ? { kind: "i32" } : resolvedType,
         );
         // A hoisted externref slot stays externref, so the counter is not promoted.
@@ -1035,9 +1009,8 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
     ) {
       const indexVar = indexExpr.text;
       const arrayVar = lengthExpr.expression.text;
-      // Walk the body to confirm `i` and `arr` are not mutated. Only mark the
-      // pair safe when both are stable across every iteration.
-      if (!loopBodyMutatesIndexOrArray(stmt.statement, indexVar, arrayVar)) {
+      // The pair is safe when both names mean the same, unchanged value in every iteration.
+      if (loopBodyKeepsElementRead(stmt.statement, indexVar, arrayVar)) {
         if (!fctx.safeIndexedArrays) {
           fctx.safeIndexedArrays = new Set();
         }

@@ -51,7 +51,8 @@ that branch and does the first row.
 - Reused: the collection carrier and its contracts (no new contract, type or body), `canBeHeldWeakly` as the one
   §9.14 test of all four classes, the entry lookup and the removal of `delete`, `familyRows` for the catalog.
 - The realm family `weakHolder` gates everything else (member rungs, tags, catalog keys), so a program without either
-  name keeps its bytes.
+  name keeps its size. Its bytes can differ, because the new selectors stand beside the collections and move the later
+  numbers.
 
 ### Why the references are strong
 
@@ -76,8 +77,8 @@ target or held value that is not the token too stays collectable. A WeakRef keep
 | `WeakMap` and `WeakSet` without the `getOrInsert` files that did not pass (20) | 0 pass | 16 pass (PR 8399's part) |
 | control set: files that pass on main, of WeakMap, WeakSet, Map, Set, Symbol, Object, Reflect and classes (55) | 55 pass | 55 pass |
 
-Seven programs that use Map, Set, WeakMap, WeakSet, Symbol, Promise, a `for`-`in` over the global object, or plain
-properties named `register` and `deref` compile to the same bytes as before.
+Programs without the two names: 32 control programs keep their size, and 13 of them differ by 1 to 16 bytes, since the
+selectors stand beside the collections.
 
 The 17 files that still do not pass need something outside this issue:
 

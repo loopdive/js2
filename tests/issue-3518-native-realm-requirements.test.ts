@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
-import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import {
   deriveNativeRealmRequirements,
   assertNativeRealmRequirementsIssued,
@@ -75,6 +75,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.freeze%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
       "%Object.hasOwn%",
       "%Object.is%",
@@ -153,6 +154,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8129) String.prototype[@@iterator], which creates a String iterator
       "%String.prototype[@@iterator]%",
       "%Number%",
+      "%Number.isFinite%",
+      "%Number.isInteger%",
+      "%Number.isNaN%",
+      "%Number.isSafeInteger%",
       // (#7007, #8588) the decimal formats precede thisNumberValue's two in §21.1.3 order
       "%Number.prototype.toExponential%",
       "%Number.prototype.toFixed%",
@@ -226,6 +231,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setYear%",
       "%Math.max%",
       "%Math.min%",
+      "%Math.trunc%",
       "%Math.pow%",
       "%Math.atan2%",
       // (#8359) Math.sumPrecise
@@ -447,6 +453,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%FinalizationRegistry%",
       "%FinalizationRegistry.prototype.register%",
       "%FinalizationRegistry.prototype.unregister%",
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      "%get SharedArrayBuffer[@@species]%",
+      "%SharedArrayBuffer%",
+      "%get SharedArrayBuffer.prototype.byteLength%",
+      "%SharedArrayBuffer.prototype.slice%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
@@ -521,22 +532,29 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.projection).toBe(projection);
     expect(r.source!.units).toHaveLength(1);
     expect(r.description.sourceUnits).toEqual(r.source!.units.map((row) => row.unitId));
-    expect(r.description.sourceAllocationOccurrences.length).toBeGreaterThan(0);
     // The source closure is a function object (F1a), so its creation is the one object use.
-    expect(r.description.objectUses.map((row) => row.feature)).toEqual(["js.object.init-function"]);
-    expect(r.access.uses).toEqual(r.description.objectUses);
+    expect(r.access.uses.map((row) => row.feature)).toEqual(["js.object.init-function"]);
+    expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
     expect(r.description.unavailable.length).toBeGreaterThan(40);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
+  });
+  it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {
+    const [math, object] = ["%Math%", "%Object%"].map((id) => NATIVE_INTRINSIC_SELECTORS.indexOf(id));
+    const { access, description } = realmInput(
+      prepareBackendRealmProgram([object!, "js.object.create-null", math!, object!, "js.object.create-null"]),
+    ).requirements;
+    expect(access.uses).toHaveLength(5);
+    expect(description.features).toEqual(["js.object.intrinsic", "js.object.create-null"]);
+    expect(description.intrinsicSelectors).toEqual([object, math]);
   });
   it("selects a constructed typed-IR no-source object demand through genuine preparation", () => {
     const program = prepareBackendRealmProgram();
     const { requirements: r, input } = realmInput(program);
     expect(r.source).toBeUndefined();
     expect(r.description.sourceUnits).toEqual([]);
-    expect(r.description.objectUses.map((row) => row.feature)).toEqual(["js.object.create-null"]);
-    expect(r.description.numberUses).toEqual([]);
+    expect(r.description.features).toEqual(["js.object.create-null"]);
     for (const functions of [program.ir.functions, r.projection.prepared.functions]) {
       const calls = functions
         .flatMap((fn) => fn.blocks.flatMap((block) => block.instrs))

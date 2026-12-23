@@ -35,7 +35,12 @@ import {
   ARRAY_BUFFER_IS_VIEW,
   ERROR_IS_ERROR,
   BUFFER_CONSTRUCTORS,
+  BUFFER_CREATION,
   BUFFER_GETTER_IDS,
+  SHARED_BUFFER_CONSTRUCTORS,
+  SHARED_BUFFER_CREATION,
+  SHARED_BUFFER_GETTER_IDS,
+  SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   TYPED_ARRAY_CONSTRUCTORS,
@@ -75,11 +80,13 @@ import {
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   ARRAY_STATICS,
+  NUMBER_PREDICATES,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
   intrinsicId,
   type BufferConstructor,
+  type SharedBufferConstructor,
   type TypedArrayConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
@@ -201,6 +208,7 @@ interface RealmFamilyNames {
   readonly bigint: "BigInt";
   readonly collection: KeyedCollectionName;
   readonly buffer: BufferConstructor;
+  readonly sharedBuffer: SharedBufferConstructor;
   readonly typedArray: TypedArrayConstructor;
   readonly symbol: "Symbol";
   readonly proxy: "Proxy";
@@ -257,6 +265,7 @@ export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "gene
 export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["collection", SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name))],
   ["buffer", BUFFER_GETTER_IDS],
+  ["sharedBuffer", SHARED_BUFFER_GETTER_IDS],
   ["typedArray", TYPED_ARRAY_GETTER_IDS],
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
@@ -305,6 +314,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
     KEYED_COLLECTIONS.map(({ name }) => name),
   ),
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
+  ...constructors("sharedBuffer", SHARED_BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
   ...constructors("proxy", ["Proxy"]),
@@ -435,8 +445,8 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
  * (#7574) the catalog id of the realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
-/** (#7932) The buffer family's constructors, and what each DataView accessor does. */
-export { BUFFER_CONSTRUCTORS };
+/** (#7932) The buffer family's constructors, (#8365) the shared ones, and the contracts that create their objects. */
+export { BUFFER_CONSTRUCTORS, BUFFER_CREATION, SHARED_BUFFER_CONSTRUCTORS, SHARED_BUFFER_CREATION };
 /** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
@@ -509,9 +519,9 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#8570) a weak holder's, (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%.
+ * (#8570) a weak holder's, (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the shared buffers' prototype.
  */
-type GatedFamily = "collection" | "weakHolder" | "reflect" | "proxy" | "typedArray" | "intl";
+type GatedFamily = "collection" | "weakHolder" | "reflect" | "proxy" | "typedArray" | "intl" | "sharedBuffer";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...WEAK_HOLDER_NAMES.map((name): [string, GatedFamily[]] => [`%${name}.prototype%`, ["weakHolder"]]),
@@ -519,6 +529,7 @@ const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+  [SHARED_ARRAY_BUFFER_PROTOTYPE_ID, ["sharedBuffer"]],
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
@@ -573,13 +584,17 @@ export const realmGlobalMayHold = (name: string): boolean =>
     Object.hasOwn(Object.prototype, name));
 
 /**
- * (#8136, #8570) The globals that were provided before the realm held them: each keeps its provided place among
- * {@link STANDALONE_GLOBAL_NAMES}, so the literals of a program that does not name it stay put.
+ * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
+ * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
+ * (#8365) the shared buffers and (#8570) the weak holders alike.
  */
-const KEEPS_PROVIDED_PLACE: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...WEAK_HOLDER_NAMES]);
-/** (#8045) The provided and realm globals a standalone realm's global object has. */
+const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
+  INTL_NAMESPACE,
+  ...SHARED_BUFFER_CONSTRUCTORS,
+  ...WEAK_HOLDER_NAMES,
+]);
 const STANDALONE_GLOBAL_NAMES = [
-  ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !KEEPS_PROVIDED_PLACE.has(name)), ...PROVIDED_GLOBAL_NAMES]),
+  ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
 
 /**
@@ -666,6 +681,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
+  numberPredicates: NUMBER_PREDICATES,
   arrayStatics: ARRAY_STATICS,
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
