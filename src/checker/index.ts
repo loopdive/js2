@@ -13,6 +13,8 @@ import { CONSOLE_METHODS } from "../shared/contracts/console-output.js";
 import { DTS_ENTRY_DECLS_NAME } from "./dts-entrypoint-seeds.js";
 import { JS_COLLECTION_INFERENCE_DTS_NAME, jsCollectionInferenceSourceFile } from "./js-collection-inference.js";
 import { buildModuleDecls } from "./node-capability-map.js";
+import { bindRequireResultsAsVariables } from "./ordinary-require.js";
+import { programTypeChecker } from "./program-type-checker.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { nodeBuiltinClassStub } from "../import-resolver.js";
 
@@ -337,6 +339,7 @@ function getLibSource(name: string): string | undefined {
  */
 export function getUserSemanticDiagnostics(program: ts.Program): ts.Diagnostic[] {
   const out: ts.Diagnostic[] = [];
+  programTypeChecker(program); // before the first check, which asks the same checker
   for (const sf of program.getSourceFiles()) {
     if (program.isSourceFileDefaultLibrary(sf) || isKnownLibName(sf.fileName)) continue;
     out.push(...program.getSemanticDiagnostics(sf));
@@ -471,6 +474,12 @@ export interface AnalyzeOptions {
    * Only consumed by `analyzeMultiSource`.
    */
   jsDocIsComment?: boolean;
+  /**
+   * (#8573) No CommonJS loader exists: a variable bound to `require("…")` is a variable, not an import alias.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  requireIsOrdinary?: boolean;
 }
 
 /**
@@ -1109,7 +1118,7 @@ export function analyzeSource(source: string, fileName = "input.ts", analyzeOpti
 
   return {
     sourceFile: program.getSourceFile(fileName)!,
-    checker: traceTs5Checker(program.getTypeChecker()),
+    checker: traceTs5Checker(programTypeChecker(program)),
     program,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1223,6 +1232,8 @@ export function analyzeMultiSource(
   const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
+  // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
+  if (analyzeOptions?.requireIsOrdinary) program.getSourceFiles().forEach(bindRequireResultsAsVariables);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(program);
@@ -1286,7 +1297,7 @@ export function analyzeMultiSource(
   return {
     sourceFiles: userSourceFiles,
     entryFile: entrySourceFile,
-    checker: traceTs5Checker(program.getTypeChecker()),
+    checker: traceTs5Checker(programTypeChecker(program)),
     program,
     diagnostics,
     syntacticDiagnostics: syntacticDiagnostics as readonly ts.Diagnostic[],
@@ -1429,7 +1440,7 @@ export function analyzeFiles(entryPath: string, analyzeOptions?: AnalyzeOptions)
   }
 
   const program = ts.createProgram([resolvedEntry], compilerOptions);
-  const checker = traceTs5Checker(program.getTypeChecker());
+  const checker = traceTs5Checker(programTypeChecker(program));
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics

@@ -19,7 +19,19 @@
  * different question "may this be evaluated in i32 GIVEN an enclosing ToInt32?"
  */
 import { forEachChild, ts } from "../../ts-api.js";
+import { isBindingSiteName } from "../../shared/binding-writes.js";
+import { isLetOrConstDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isI32LoopVarRead, type CheckedBounds } from "./loop-counter.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+
+/** A variable of a `let` or `const` statement: not of a loop head, a pattern or a catch clause. */
+function isLetOrConstStatementVariable(node: ts.Node): node is ts.VariableDeclaration {
+  return (
+    ts.isVariableDeclaration(node) &&
+    ts.isVariableStatement(node.parent.parent) &&
+    isLetOrConstDeclarationList(node.parent.parent.declarationList)
+  );
+}
 
 /**
  * #1120: Detect locals that should be allocated as `i32` instead of `f64`
@@ -50,10 +62,14 @@ import { skipTransparentExpressions } from "../../shared/transparent-expressions
  * The set is fixpoint-iterated because membership of one local can depend
  * on membership of another (e.g. `a = b; b = next;` requires all three
  * to reach the i32 set together).
+ *
+ * With `checked` it answers for the locals declared in that loop only: one outside may still hold what it got where
+ * the checks failed.
  */
-export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<string> {
+export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration, checked?: CheckedBounds): Set<string> {
   const i32Set = new Set<string>();
   if (!decl.body || !ts.isBlock(decl.body)) return i32Set;
+  const region = checked?.loop ?? decl.body;
 
   // Map of candidate name -> initializer + every later mutation
   type Mutation =
@@ -61,11 +77,6 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
     | { kind: "assign"; expr: ts.Expression }
     | { kind: "compound"; op: ts.SyntaxKind };
   const candidates = new Map<string, Mutation[]>();
-  // Names of for-loop counters that the existing detectI32LoopVar already
-  // promotes (see statements/loops.ts). We respect those by adding them
-  // to i32Set unconditionally so other locals can depend on them.
-  const forCounterCandidates = new Set<string>();
-
   function recordCandidate(name: string, m: Mutation): void {
     let list = candidates.get(name);
     if (!list) {
@@ -79,7 +90,9 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
   // (e.g. an outer `let y = 2` and a block-scoped `let y`) breaks our
   // by-name candidate model: the hoisting pre-pass and the per-scope
   // codegen would see different types for the same name. Drop these
-  // names entirely to keep correctness.
+  // names entirely to keep correctness. (#8639) So does any other
+  // declaration of the name: a parameter, a `var`, a loop head, a
+  // pattern, a catch clause, a function or a class.
   const shadowedNames = new Set<string>();
 
   // Pass 1: collect declarations
@@ -94,45 +107,27 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
         ts.isAccessor(node) ||
         ts.isConstructorDeclaration(node))
     ) {
+      if (ts.isFunctionDeclaration(node) && node.name) shadowedNames.add(node.name.text);
       return;
     }
-    if (ts.isVariableStatement(node)) {
-      const isLetConst = (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      if (isLetConst) {
-        for (const v of node.declarationList.declarations) {
-          if (ts.isIdentifier(v.name)) {
-            const nm = v.name.text;
-            if (candidates.has(nm)) {
-              shadowedNames.add(nm);
-            } else {
-              recordCandidate(nm, { kind: "init", expr: v.initializer });
-            }
-          }
-        }
-      }
-    } else if (ts.isForStatement(node) && node.initializer && ts.isVariableDeclarationList(node.initializer)) {
-      const isLetConst = (node.initializer.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
-      if (isLetConst) {
-        for (const v of node.initializer.declarations) {
-          if (ts.isIdentifier(v.name) && v.initializer && ts.isNumericLiteral(v.initializer)) {
-            // Loop counter pattern — mark the existing i32 promotion as known.
-            const init = Number(v.initializer.text.replace(/_/g, ""));
-            if (Number.isInteger(init) && init >= -2147483648 && init <= 2147483647) {
-              forCounterCandidates.add(v.name.text);
-            }
-          }
-        }
+    if (ts.isIdentifier(node) && isBindingSiteName(node)) {
+      const { text, parent } = node;
+      if (isLetOrConstStatementVariable(parent) && !candidates.has(text)) {
+        recordCandidate(text, { kind: "init", expr: parent.initializer });
+      } else {
+        shadowedNames.add(text);
       }
     }
     forEachChild(node, collectDecls);
   }
-  forEachChild(decl.body, collectDecls);
+  decl.parameters.forEach(collectDecls);
+  forEachChild(region, collectDecls);
 
   // Drop shadowed names — they are not safe to promote because the
   // hoist/codegen split would see two scopes with the same name.
   for (const nm of shadowedNames) candidates.delete(nm);
 
-  if (candidates.size === 0 && forCounterCandidates.size === 0) return i32Set;
+  if (candidates.size === 0) return i32Set;
 
   // Disqualifications: any candidate whose write we cannot prove i32-safe
   // — destructuring assignment, for-of/for-in iteration, etc.
@@ -212,7 +207,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
     }
     forEachChild(node, (child) => collectCaptures(child, insideNested));
   }
-  forEachChild(decl.body, (child) => collectCaptures(child, false));
+  forEachChild(region, (child) => collectCaptures(child, false));
 
   // Pass 2: collect every mutation of each candidate
   function collectMutations(node: ts.Node): void {
@@ -277,7 +272,7 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
     }
     forEachChild(node, collectMutations);
   }
-  forEachChild(decl.body, collectMutations);
+  forEachChild(region, collectMutations);
 
   // Drop disqualified candidates so they cannot be promoted.
   for (const name of disqualified) {
@@ -342,15 +337,15 @@ export function collectI32CoercedLocals(decl: ts.FunctionLikeDeclaration): Set<s
       }
       // (#7411) A candidate written by `++` / `--` is never i32-safe, so only a loop counter qualifies.
       if (o === ts.SyntaxKind.PlusPlusToken || o === ts.SyntaxKind.MinusMinusToken) {
-        return ts.isIdentifier(expr.operand) && forCounterCandidates.has(expr.operand.text);
+        return ts.isIdentifier(expr.operand) && isI32LoopVarRead(expr.operand, checked);
       }
       return false;
     }
     if (ts.isPostfixUnaryExpression(expr)) {
-      return ts.isIdentifier(expr.operand) && forCounterCandidates.has(expr.operand.text);
+      return ts.isIdentifier(expr.operand) && isI32LoopVarRead(expr.operand, checked);
     }
     if (ts.isIdentifier(expr)) {
-      return i32Set.has(expr.text) || forCounterCandidates.has(expr.text);
+      return i32Set.has(expr.text) || isI32LoopVarRead(expr, checked);
     }
     if (ts.isBinaryExpression(expr)) {
       const o = expr.operatorToken.kind;

@@ -84,6 +84,7 @@ export const localGet = (index: number): PlainInstr => ({ op: "local.get", index
 export const localSet = (index: number): PlainInstr => ({ op: "local.set", index });
 export const localTee = (index: number): PlainInstr => ({ op: "local.tee", index });
 export const i32Const = (value: number): PlainInstr => ({ op: "i32.const", value });
+export const i64Const = (value: bigint): PlainInstr => ({ op: "i64.const", value });
 export const f64Const = (value: number): PlainInstr => ({ op: "f64.const", value });
 
 /**
@@ -105,6 +106,11 @@ export function clampToLength(position: number, length: number): PlainInstr[] {
     { op: "i32.lt_s" },
     { op: "select" },
   ];
+}
+
+/** `lo <= value <= hi` (unsigned), as an i32; `value` is emitted twice, so it must be a pure read. */
+export function inRangeInstrs(value: readonly Instr[], lo: number, hi: number): Instr[] {
+  return [...value, i32Const(lo), { op: "i32.ge_u" }, ...value, i32Const(hi), { op: "i32.le_u" }, { op: "i32.and" }];
 }
 
 /** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */

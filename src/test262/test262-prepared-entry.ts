@@ -245,21 +245,13 @@ function observeResult(value: object): readonly DataRow[] {
       if (prototype !== byteArrayPrototype || typedArrayTag(item) !== "Uint8Array")
         invalidRequest("unsupported binary prototype or brand");
       const buffer = fixedBinaryBuffer(item);
-      const length = typedArrayLength(item);
-      // A genuine in-bounds typed array has a dense ordered prefix of own data indices with fixed flags.
-      const keys = Reflect.ownKeys(item);
-      if (keys.length < length) invalidRequest("binary index population incomplete");
-      const fields: (readonly [PropertyKey, PropertyDescriptor])[] = [];
-      for (let index = length; index < keys.length; index++) {
-        const key = keys[index]!;
-        if (typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) invalidRequest("binary index population differs");
-        fields.push([key, ownData(item, key)]);
-      }
+      // (#8793) Nothing can add a key to it from here on. Listing its keys, one per byte, took 3 s for a 6 MB module.
+      Object.preventExtensions(item);
       rows.push({
         object: item,
         prototype,
-        extensible: Object.isExtensible(item),
-        fields,
+        extensible: false,
+        fields: [],
         bytes: new Uint8Array(item as Uint8Array),
         buffer,
         byteOffset: typedArrayOffset(item),
@@ -275,25 +267,27 @@ function observeResult(value: object): readonly DataRow[] {
   visit(value);
   return rows;
 }
+function sameBytes(view: Uint8Array, bytes: Uint8Array): boolean {
+  const length = typedArrayLength(bytes);
+  if (typedArrayLength(view) !== length) return false;
+  for (let index = 0; index < length; index++) if (view[index] !== bytes[index]) return false;
+  return true;
+}
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {
     if (Object.getPrototypeOf(row.object) !== row.prototype || Object.isExtensible(row.object) !== row.extensible)
       return false;
-    const length = row.bytes ? typedArrayLength(row.bytes) : 0;
     if (row.bytes) {
       validateTypedArray(row.object);
-      if (
-        typedArrayBuffer(row.object) !== row.buffer ||
-        typedArrayOffset(row.object) !== row.byteOffset ||
-        typedArrayLength(row.object) !== length
-      )
-        return false;
+      if (typedArrayBuffer(row.object) !== row.buffer || typedArrayOffset(row.object) !== row.byteOffset) return false;
+      if (!sameBytes(row.object as Uint8Array, row.bytes)) return false;
+      continue;
     }
     const keys = Reflect.ownKeys(row.object);
-    if (keys.length !== length + row.fields.length) return false;
+    if (keys.length !== row.fields.length) return false;
     for (let index = 0; index < row.fields.length; index++) {
       const [key, previous] = row.fields[index]!;
-      if (keys[length + index] !== key) return false;
+      if (keys[index] !== key) return false;
       const current = Object.getOwnPropertyDescriptor(row.object, key);
       if (
         !current ||
@@ -304,10 +298,6 @@ function unchanged(rows: readonly DataRow[]): boolean {
         current.writable !== previous.writable
       )
         return false;
-    }
-    if (row.bytes) {
-      const view = row.object as Uint8Array;
-      for (let index = 0; index < length; index++) if (view[index] !== row.bytes[index]) return false;
     }
   }
   return true;
@@ -530,6 +520,7 @@ function present(
         skipSemanticDiagnostics: options.skipSemanticDiagnostics,
         // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
         jsDocIsComment: profile.target === "standalone",
+        requireIsOrdinary: profile.target === "standalone",
         // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
         platform: options.platform ?? (profile.target === "standalone" ? "none" : undefined),
       },

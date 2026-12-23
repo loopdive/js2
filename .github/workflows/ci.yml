@@ -53,7 +53,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # Only HEAD's tree and its first parent feed the artifact classifier.
+          # Equivalence and the issue suites all wait for this job.
+          fetch-depth: 2
       - name: Classify and validate an npm-compat artifact-only change
         id: npm_compat
         run: node scripts/check-npm-compat-promotion.mjs --base HEAD^ --github-output "$GITHUB_OUTPUT"
@@ -874,7 +876,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # --pinned reads a fixed list from the checked-out tree, without Git.
+          fetch-depth: 1
       - name: Setup Node and pnpm (cached)
         uses: ./.github/actions/setup-node-pnpm
       - run: pnpm install --frozen-lockfile
@@ -907,7 +910,22 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # On push and dispatch the selector may need origin/main history.
+          # A queue entry normally compares directly with its first parent.
+          fetch-depth: ${{ github.event_name == 'merge_group' && 2 || 0 }}
+      - name: Verify the queue base for issue selection
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          : "${MERGE_GROUP_BASE_SHA:?missing queue base}"
+          if [ "$(git rev-parse --verify HEAD^1)" != "$MERGE_GROUP_BASE_SHA" ]; then
+            # A wider group needs the original three-dot diff. Restore history
+            # rather than changing the comparison or accepting an empty list.
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA"
+            git merge-base "$MERGE_GROUP_BASE_SHA" HEAD >/dev/null
+          fi
       - name: Verify issue-test scheduling controls
         run: node --test scripts/select-changed-issue-tests.test.mjs
       - name: Verify Test262 compiler-path and website IR controls
@@ -916,6 +934,7 @@ jobs:
           scripts/test262-compiler-path.test.mjs
           scripts/website-ir-view-state.test.mjs
           scripts/test262-ir-pages-artifacts.test.mjs
+          scripts/queue-test262-batch.test.mjs
           scripts/test262-ir-site-refresh.test.mjs
           scripts/test262-prepared-frontend-report.test.mjs
           scripts/test262-prepared-trap-verdict.test.mjs

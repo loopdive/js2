@@ -3,7 +3,8 @@
 // #7700 — on the Prepared path `String.prototype.replace(<RegExp>, <string>)` is RegExp.prototype[@@replace] for the
 // realm's own `exec`: the shared RegExpBuiltinExec core in a search loop, GetSubstitution of the template, `lastIndex`
 // as the spec leaves it. A receiver of each kind the program has (a literal, a value through a function) takes the same
-// route. A function replacement, a program's own `exec` and a non-RegExp search value are the named run-time abort.
+// route. A program's own `exec` and a non-RegExp search value are the named run-time abort; (#8347) a function
+// replacement runs (tests/prepared-regexp-replace-function.test.ts).
 // Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -130,7 +131,7 @@ out += "|" + "aa".replace(constructed, "[$<x>]");`);
 );
 
 it(
-  "an own property on the RegExp, a function replacement and a string search's '$' template abort at run time",
+  "an own property on the RegExp and a string search's '$' template abort at run time",
   async () => {
     // Get(R, "flags") would see an own `global` (or `flags`, `unicode`, …), and an own `exec` replaces RegExpExec's.
     // (`global: true` on a non-global RegExp never terminates in node: its built-in exec keeps matching at 0.)
@@ -143,11 +144,6 @@ it(
         deferred(),
         "String.prototype.replace on a RegExp with an own property besides lastIndex",
       );
-    await abortsAtRunTime(
-      `"a".replace(/a/g, function () { return "b"; });`,
-      deferred(),
-      "String.prototype.replace with a function replacement",
-    );
     // (#7931) A string search runs (tests/prepared-string-replace-string-search.test.ts) unless its template needs
     // GetSubstitution.
     await abortsAtRunTime(
@@ -155,17 +151,15 @@ it(
       deferred(),
       "String.prototype.replace with a string search and a replacement template that holds '$'",
     );
-    // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. (#7826) %RegExp.prototype% is
-    // fixed, so the write itself aborts in the kernel's named abort of the row. Node runs this in a fresh realm, so
-    // this worker's RegExp.prototype stays intact.
-    expect(
-      await abortsAtRunTime(
-        `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
-        deferred(),
-        undefined,
-        freshRealmOut,
-      ),
-    ).toMatch(/:builtins:unmodelled:%RegExp\.prototype%$/);
+    // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. (#8150) The write marks
+    // %RegExp.prototype% changed, which the realm's global answer reports as shadowed. Node runs this in a fresh
+    // realm, so this worker's RegExp.prototype stays intact.
+    await abortsAtRunTime(
+      `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
+      deferred(),
+      "String.prototype.replace on a RegExp with an own property besides lastIndex",
+      freshRealmOut,
+    );
   },
   SLOW,
 );

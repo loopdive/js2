@@ -20,9 +20,9 @@ import {
   type FrozenIrBodyBatch,
   FrozenIrBodyBatchInvariantError,
 } from "../frozen-body-batch.js";
-import type { Instr } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 
-export interface FrozenIrBackendFunctionPlan<S = Instr[], Slot = unknown> {
+export interface FrozenIrBackendFunctionPlan<S = LoweredInstr[], Slot = unknown> {
   readonly resolver: IrLowerResolver;
   readonly emitter: BackendEmitter<S>;
   readonly typeConverter: TypeConverter<Slot>;
@@ -46,14 +46,14 @@ export interface FrozenIrBackendSession {
   readonly ownerIds: readonly IrUnitId[];
 }
 
-export interface FrozenIrBackendOutput<S = Instr[], Slot = unknown> {
+export interface FrozenIrBackendOutput<S = LoweredInstr[], Slot = unknown> {
   readonly ownerUnitId: IrUnitId;
   readonly func: IrFunction;
   readonly lowered: IrLoweredBody<S, Slot>;
   readonly emitter: BackendEmitter<S>;
 }
 
-export interface FrozenIrBackendPlanFactories<S = Instr[], Slot = unknown> {
+export interface FrozenIrBackendPlanFactories<S = LoweredInstr[], Slot = unknown> {
   readonly resolver: IrLowerResolver;
   readonly makeTypeConverter: (func: IrFunction) => TypeConverter<Slot>;
   readonly makeEmitter: (func: IrFunction) => BackendEmitter<S>;
@@ -227,7 +227,7 @@ function validatePlans<S, Slot>(
  * Validate and lower every function in the batch through one authenticated
  * backend plan. All legality checks run before the first body is lowered.
  */
-export function consumeFrozenIrBodyBatch<S = Instr[], Slot = unknown>(input: {
+export function consumeFrozenIrBodyBatch<S = LoweredInstr[], Slot = unknown>(input: {
   readonly batch: FrozenIrBodyBatch;
   readonly session: FrozenIrBackendSession;
   readonly backend: IrBackendKind;
@@ -260,7 +260,7 @@ export function consumeFrozenIrBodyBatch<S = Instr[], Slot = unknown>(input: {
 }
 
 /** Build one exact physical plan per owner, then consume that batch once. */
-export function consumeFrozenIrBodyBatchWithFactories<S = Instr[], Slot = unknown>(input: {
+export function consumeFrozenIrBodyBatchWithFactories<S = LoweredInstr[], Slot = unknown>(input: {
   readonly batch: FrozenIrBodyBatch;
   readonly backend: IrBackendKind;
   readonly factories: FrozenIrBackendPlanFactories<S, Slot>;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
+import { withArgumentList } from "./dynamic-function-methods.js";
 import { argumentArray } from "./dynamic-array-like.js";
 import { arrayOfValues } from "./dynamic-array-constructors.js";
 import {
@@ -16,8 +16,12 @@ import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
-import { namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { namedKey, callbackCall, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
+
+/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
+export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
+  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
 export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
@@ -39,6 +43,18 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
     resultType: null,
   };
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
+}
+
+/** IsCallable of the once-evaluated `proxy` (§7.2.3, §10.5.12): `then` where its ultimate target is, else `otherwise`. */
+export function whereCallableProxy(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  then: Arm,
+  otherwise: Arm,
+): Arm {
+  const { base, instrs } = proxyBase(b, instr, proxy);
+  return (r) => [...instrs, ...whereFunction(b.functionOperations, instr, base, then, otherwise)(r)];
 }
 
 /** §10.5.12–13. Check the target capabilities before collecting a Reflect list
@@ -72,7 +88,7 @@ export function proxyInvoke(
         newTarget,
         (p) => (r) => {
           const name = namedKey(b, "prototype");
-          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p, r)];
+          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p)(r)];
         },
         (fn) => (r) => getPrototype(b.functionOperations, fn, r),
         CARRIER,

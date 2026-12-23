@@ -94,6 +94,8 @@ export interface NativeInvocationDependencies {
   readonly vectorPlan: NativeVectorResourcePlan;
   readonly booleanBoxes?: NativeBooleanBoxReservations;
   readonly substrate?: NativeInvocationSubstrateReservations;
+  /** The realm holds built-in function objects, which a call may reach. */
+  readonly builtinMethods?: boolean;
 }
 export interface NativeInvocationReservations {
   readonly requirements: NativeInvocationRequirements;
@@ -125,6 +127,8 @@ export interface NativeInvocationReservations {
   readonly isUndefined: FunctionReservation;
   readonly methods: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly applyVector?: FunctionReservation;
+  /** (#8511) The named abort of a dispatched built-in the realm has no algorithm for (`ClosureInvocationFailure`). */
+  readonly builtinAbort?: FunctionReservation;
   /** (#7557) The realm's built-in caller: its global and its install. */
   readonly builtinCaller?: BuiltinCallerReservations;
   /** (#7557, #7560) The caller route's callables the program calls, and the bound function's type where it has one. */
@@ -139,6 +143,11 @@ export interface BuiltinCallerReservations {
 const BOUND_FUNCTION_CALLABLES: readonly BuiltinCallerCallable[] = ["bind", "bound"];
 const usesBoundFunctions = (requirements: NativeInvocationRequirements): boolean =>
   requirements.callerCallables.some((row) => BOUND_FUNCTION_CALLABLES.includes(row.kind));
+/** Whether some dispatcher over the source closures is written: a method, or one over an argument vector. */
+const holdsDispatcher = (requirements: NativeInvocationRequirements): boolean =>
+  requirements.methodArities.length > 0 ||
+  !!requirements.applyVector ||
+  requirements.callerCallables.some((row) => row.kind === "apply-arguments");
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly dependencies: NativeInvocationDependencies;
@@ -245,6 +254,8 @@ export function reserveNativeInvocationResources(
   authenticate(tx, requirements, dependencies);
   const layout = invocationLayout(dependencies.source);
   const key = (role: string) => `${requirements.key}:${role}`;
+  const abortsBuiltins =
+    (dependencies.builtinMethods || requirements.realmAccessors !== undefined) && holdsDispatcher(requirements);
   const borrowedSubstrate = substrateSelection(dependencies);
   const substrateRequirements = Object.freeze({ key: requirements.key });
   const substratePlan = declareNativeInvocationSubstrateResources(
@@ -269,6 +280,7 @@ export function reserveNativeInvocationResources(
     ...(requirements.takeNewTarget ? [key("take-new-target")] : []),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
     ...(requirements.applyVector ? [key("apply-vector")] : []),
+    ...(abortsBuiltins ? [key("builtin-abort")] : []),
     ...(requirements.builtinCaller ? ["builtin-caller", "install-builtin-caller"].map(key) : []),
     ...requirements.callerCallables.map((row) => key(row.kind)),
     ...(usesBoundFunctions(requirements) ? [key("bound-function")] : []),
@@ -365,6 +377,12 @@ export function reserveNativeInvocationResources(
         results: [{ kind: "externref" }],
       })
     : undefined;
+  const builtinAbort = abortsBuiltins
+    ? tx.reserveFunction(key("builtin-abort"), "__call_of_a_builtin_this_program_cannot_call_through_a_value", {
+        params: [],
+        results: [],
+      })
+    : undefined;
   const callerCallables = Object.freeze(
     requirements.callerCallables.map(({ kind, params, results }) =>
       Object.freeze({
@@ -403,6 +421,7 @@ export function reserveNativeInvocationResources(
     isUndefined,
     methods,
     ...(applyVector ? { applyVector } : {}),
+    ...(builtinAbort ? { builtinAbort } : {}),
     ...(builtinCaller ? { builtinCaller } : {}),
     callerCallables,
     ...(boundFunction ? { boundFunction } : {}),
@@ -432,6 +451,7 @@ export function reserveNativeInvocationResources(
       isUndefined,
       ...methods.map((row) => row.function),
       ...(applyVector ? [applyVector] : []),
+      ...(builtinAbort ? [builtinAbort] : []),
       ...(builtinCaller ? [builtinCaller.install] : []),
       ...callerCallables.map((row) => row.function),
     ]),
@@ -577,7 +597,6 @@ function entries(
     )
       fail("selected callable lacks its actual native argument/result conversion");
     return {
-      allocationTypeIdx: row.shape.type.typeIndex,
       selfTypeIdx: row.signature.liftedSelfTypeIndex,
       funcTypeIdx: row.slot.object.typeIdx,
       closureArity: info.paramTypes.length,
@@ -599,30 +618,20 @@ function entries(
           },
     };
   });
-  // (#7354 F2) An arm is a function of its types alone (it calls through the closure's own funcref): its allocation,
-  // self and lifted function types, which fix its parameters, and whether its result is boxed as a Boolean. Closures
-  // with the same key share one arm, so a dispatcher over every source closure (a call through a dynamic value) grows
-  // with the program's signatures, not with its closures.
-  const seen = new Set<string>();
-  return arms.filter((arm) => {
-    const boolean = arm.result.kind === "value" && arm.result.boxBoolean !== undefined;
-    const key = `${arm.allocationTypeIdx}:${arm.selfTypeIdx}:${arm.funcTypeIdx}:${boolean}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  // (#7354 F2, #8646) An arm calls through the closure's own funcref, so the lifted function type decides all of it: the
+  // parameters, and the result (an i32 is a Boolean). Closures of one type share one arm, whatever they capture, so a
+  // dispatcher over every source closure (a call through a dynamic value) grows with the program's signatures only.
+  return [...new Map(arms.map((arm) => [arm.funcTypeIdx, arm])).values()];
 }
 
 /**
- * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots. (#7354 P1)
- * `builtinMethods`: the realm holds built-in methods a program can call through a value (`ClosureInvocationFailure`).
+ * Bodies are shared canonical recipes; only the existing unit owner supplies lifted slots.
  */
 export function fillNativeInvocationResources(
   tx: PhysicalModuleReservations,
   pack: NativeInvocationReservations,
   callables: NativeSourceClosureCallables,
   exception: TagReservation | TagImportReservation,
-  builtinMethods = false,
 ): InvocationContextSlots {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate fill");
@@ -667,14 +676,18 @@ export function fillNativeInvocationResources(
       literal.kind === "global"
         ? { kind: "global" as const, index: tx.physicalIndex(literal.global) }
         : { kind: "callable" as const, handle: literal.function.handle },
-    ...(builtinMethods || pack.requirements.realmAccessors
-      ? { builtinRootTypeIdx: owner.layout.rootTypeIdx ?? fail("dispatch needs the source wrapper root") }
-      : {}),
+    ...(pack.builtinAbort && {
+      builtins: {
+        rootTypeIdx: owner.layout.rootTypeIdx ?? fail("dispatch needs the source wrapper root"),
+        abort: pack.builtinAbort.handle,
+      },
+    }),
     ...(pack.builtinCaller ? { builtinCaller: builtinCallerArm(tx, pack, pack.builtinCaller) } : {}),
   };
   if (owner.borrowedSubstrate.value === undefined) fillNativeInvocationSubstrateResources(tx, owner.substrate);
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));
   if (pack.builtinCaller) fillBuiltinCaller(tx, pack.builtinCaller);
+  if (pack.builtinAbort) tx.fillFunction(pack.builtinAbort, { locals: [], body: [{ op: "unreachable" }] });
   const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber: values.functions.boxNumber.handle };
   for (const row of pack.callerCallables) tx.fillFunction(row.function, callerCallableDefinition(row.kind, caller));
   tx.fillGlobal(pack.globals.currentThis, [{ op: "ref.null.extern" }]);
@@ -727,6 +740,7 @@ export function fillNativeInvocationResources(
   owner.filled = true;
   return {
     globals: [state.currentThis, state.argc, state.extrasArgv],
+    constructRecord: state.construct ? [state.construct.callee, state.construct.target] : [],
     sourceMethods: {
       undefinedGlobal: state.undefinedGlobal,
       dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),

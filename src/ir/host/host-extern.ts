@@ -11,6 +11,7 @@
 // circular-init TDZ.
 
 import { ts } from "../../ts-api.js";
+import { updatedIdentifier } from "../../shared/binding-writes.js";
 import { isExternalDeclaredClass } from "../../checker/type-mapper.js";
 
 /**
@@ -82,12 +83,9 @@ function symbolIsWrittenIn(
         return;
       }
     }
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isIdentifier(node.operand) &&
-      checker.getSymbolAtLocation(node.operand) === target
-    ) {
+    const updated =
+      ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? updatedIdentifier(node) : undefined;
+    if (updated && checker.getSymbolAtLocation(updated) === target) {
       written = true;
       return;
     }

@@ -344,6 +344,21 @@ export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
   return isTypedBinaryOperator(op) && !isStrictEqualityOperator(op);
 }
 
+/**
+ * (#8349, #8377) The operators the Prepared lane implements over a BigInt operand: every binary one
+ * {@link isBigIntUnsafeDynamicOperator} names and `**`, unary `-` and `~`, and `++` / `--`. Unary `+` is ToNumber,
+ * which a BigInt has none of (#7526).
+ */
+export function isBigIntCarryingOperator(op: ts.SyntaxKind): boolean {
+  return (
+    isTypedBinaryOperator(op) ||
+    op === ts.SyntaxKind.AsteriskAsteriskToken ||
+    op === ts.SyntaxKind.TildeToken ||
+    op === ts.SyntaxKind.PlusPlusToken ||
+    op === ts.SyntaxKind.MinusMinusToken
+  );
+}
+
 /** ToNumber(undefined) is the NaN sentinel and ToNumber(null) is +0: both read as an f64. */
 function numberIfNullOrUndefined(family: OperandFamily): OperandFamily {
   return family === "undefined" || family === "nullish" ? "number" : family;
@@ -626,7 +641,8 @@ export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily
  * number arithmetic on an f64 or dynamic slot. Dynamic operands use ToNumber;
  * a value `void x` already supplies its numeric NaN. `dynamicToNumber` is the
  * lane's `native-dynamic-to-number` capability, under which (#7375) a boolean
- * or string right-hand side of a numeric compound is read with ToNumber.
+ * or string right-hand side of a numeric compound is read with ToNumber, and
+ * (#8378) a dynamic one beside a number slot.
  */
 export function compoundWriteAdmissible(
   op: ts.SyntaxKind,
@@ -642,8 +658,10 @@ export function compoundWriteAdmissible(
   const toNumbered = dynamicToNumber && compoundRhsReadsToNumber(op, value);
   // Dynamic numeric compounds use the same ToNumber path as binary arithmetic.
   if (slot === "dynamic") return value === "dynamic" || value === "number" || value === "undefined" || toNumbered;
-  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
-  return slot === "number" && (value === "number" || value === "undefined" || toNumbered);
+  // ToNumber(undefined) is the NaN sentinel the number arithmetic reads. (#8378) A slot stays a Number beside a dynamic
+  // value: every operator but `+=` answers a Number there, or throws.
+  const dynamicNumber = dynamicToNumber && value === "dynamic" && op !== ts.SyntaxKind.PlusEqualsToken;
+  return slot === "number" && (value === "number" || value === "undefined" || toNumbered || dynamicNumber);
 }
 
 /**

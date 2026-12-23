@@ -13,7 +13,7 @@ import {
 import { callArguments } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried, numberConst, sum } from "./dynamic-value-types.js";
 
 /** Where a method puts its arguments: the index of the first, and what makes room for them before. */
 interface Place {
@@ -21,6 +21,19 @@ interface Place {
   readonly instrs: IrInstr[];
 }
 type PlaceOf = (b: ObjectStaticBuilders, object: IrValueId, length: IrValueId, count: IrValueId) => Place;
+
+/** Sets each argument `given` visits on `object`, in order, at `start` plus its position in the call. */
+export const setArguments = (
+  b: ObjectStaticBuilders,
+  method: string,
+  object: IrValueId,
+  start: IrValueId,
+  given: ReturnType<typeof callArguments>,
+): IrInstr[] =>
+  given.each((value, position) => {
+    const [index, key] = [b.fresh(), b.fresh()];
+    return [sum(start, position, index), ...indexKey(b, index, key), ...setOrThrow(b, method, object, key, value)];
+  });
 
 /**
  * Array.prototype.push (§23.1.3.23), and (#8512) unshift: `method` Sets its arguments at the indices from `placeOf` on,
@@ -38,32 +51,24 @@ export const insertArguments =
       (r: IrValueId): IrInstr[] => {
         const [length, count, end, max, fits] = Array.from({ length: 5 }, b.fresh);
         const read = lengthOfArrayLike(b, instr, object, length);
-        const setArguments = (): IrInstr[] => {
-          const place = placeOf(b, object, length, count);
-          const setAt = (value: IrValueId, position: IrValueId): IrInstr[] => {
-            const [index, key] = [b.fresh(), b.fresh()];
-            return [
-              { kind: "binary", op: "f64.add", lhs: place.start, rhs: position, result: index, resultType: F64 },
-              ...indexKey(b, index, key),
-              ...setOrThrow(b, method, object, key, value),
-            ];
-          };
-          return [...place.instrs, ...given.each(setAt)];
-        };
         const given = callArguments(b, `${method} index`, call, count);
         return [
           ...read.instrs,
           given.count,
-          { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
+          sum(length, count, end),
           numberConst(Number.MAX_SAFE_INTEGER, max),
           { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
           b.branch(
             fits,
-            (s) => [
-              ...setArguments(),
-              ...setLength(b, instr, method, object, read.key, end),
-              b.intrinsic(instr, "js.number.box", [end], s),
-            ],
+            (s) => {
+              const place = placeOf(b, object, length, count);
+              return [
+                ...place.instrs,
+                ...setArguments(b, method, object, place.start, given),
+                ...setLength(b, instr, method, object, read.key, end),
+                b.intrinsic(instr, "js.number.box", [end], s),
+              ];
+            },
             (s) => typeErrorAnswer(b, instr, `Array.prototype.${method} would make the length exceed 2^53 - 1`, s),
             r,
             CARRIER,
