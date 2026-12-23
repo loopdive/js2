@@ -1229,17 +1229,22 @@ function materializePhysicalProgram(
   const { slots, slotOwners } = reservePhysicalProgramSlots(plan, reconciliation, physicalSignature);
   const invocationPack =
     record.nativeInvocation && sourceClosures && nativePack?.number && record.nativeStrings?.valueRequirements
-      ? reserveNativeInvocationResources(reservations, record.nativeInvocation, {
-          source: sourceClosures.types,
-          values: nativePack.number.values,
-          valuePlan: record.nativeStrings.valueRequirements,
-          valueDependencies: nativePack.number.dependencies,
-          ...(nativePack.number.booleanBoxes ? { booleanBoxes: nativePack.number.booleanBoxes } : {}),
-          strings: nativePack.strings,
-          vectors: vectorTypes,
-          vectorPlan: plan.vectors,
-          ...(realm ? { substrate: realm.substrate } : {}),
-        })
+      ? reserveNativeInvocationResources(
+          reservations,
+          record.nativeInvocation,
+          {
+            source: sourceClosures.types,
+            values: nativePack.number.values,
+            valuePlan: record.nativeStrings.valueRequirements,
+            valueDependencies: nativePack.number.dependencies,
+            ...(nativePack.number.booleanBoxes ? { booleanBoxes: nativePack.number.booleanBoxes } : {}),
+            strings: nativePack.strings,
+            vectors: vectorTypes,
+            vectorPlan: plan.vectors,
+            ...(realm ? { substrate: realm.substrate } : {}),
+          },
+          (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
+        )
       : undefined;
   if (Boolean(invocationPack) !== Boolean(plan.nativeInvocation))
     emissionFailed("native invocation prerequisites were not reserved");
@@ -1299,7 +1304,6 @@ function materializePhysicalProgram(
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
       exceptionTag,
-      (record.nativeRealm?.description.intrinsics.length ?? 0) > 0,
     );
     const box = nativePack?.number?.booleanBoxes;
     const check = nativePack?.number?.dynamicValues?.toBoolean;

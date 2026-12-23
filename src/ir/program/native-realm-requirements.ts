@@ -45,7 +45,7 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  REALM_MATH_ALGORITHMS,
+  METHODS_HELD_WITH_MATH,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
@@ -561,7 +561,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       return {
         members,
         contracts: new Set(),
-        base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
+        base: [MATH_ID, ...METHODS_HELD_WITH_MATH.map((method) => realmMethodId(name, method))],
         pinned: (uses) =>
           usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
       };
