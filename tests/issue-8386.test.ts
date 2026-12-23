@@ -4,6 +4,7 @@
 // Each program prints through `print`; node runs the same source and prints once its microtasks have run. `ticks` numbers
 // the microtask each line falls in, so a missing or an extra await changes the output.
 import { afterEach, expect, it, vi } from "vitest";
+import { REALM_BRAND } from "../src/runtime/contracts/native-realm-catalog.js";
 import { refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { preparedLines, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
@@ -223,3 +224,8 @@ it.each([
   },
   SLOW,
 );
+
+it("no two brands of the realm's objects share a bit, so no object passes for another kind", () => {
+  const brands = Object.values(REALM_BRAND);
+  expect(brands.reduce((all, brand) => all | brand, 0)).toBe(brands.reduce((sum, brand) => sum + brand, 0));
+});
