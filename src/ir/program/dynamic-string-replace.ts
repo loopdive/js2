@@ -11,6 +11,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import {
   NO_EXEC_RESULT,
+  SUBCLASS_MADE,
   builtinExec,
   byGlobal,
   byProtocol,
@@ -19,6 +20,7 @@ import {
   requireRegExp,
   unlessRecompiling,
   unlessRegExpHeir,
+  unlessSubclassMade,
   type Unsupported,
 } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -49,7 +51,7 @@ export function replaceAll(b: ObjectStaticBuilders, call: BuiltinCall, result: I
  * Symbol.replace has the realm's @@replace alone: a realm RegExp's ({@link regexpReplace}); %RegExp.prototype% as the
  * search and an heir of it are the abort; any other search value is a string search. (#8395) One that can reads the
  * method off the search value ({@link bySymbolMethod}), but for a RegExp whose protocol is the realm's, which needs
- * no lookup.
+ * no lookup. A RegExp that a class made is the abort in the first and looks the method up in the second.
  */
 function bySearchValue(
   b: ObjectStaticBuilders,
@@ -91,8 +93,11 @@ function bySearchValue(
     return [...object.instrs, b.branch(object.cond, heir, byString, r, CARRIER)];
   };
   const regexp = regexpReplace(b, call, method, search, unsupported);
-  if (!replaceable) return requireRegExp(b, instr, search, regexp, inherited, result);
-  const guarded: Arm = (r) => byProtocol(b, search, symbolic, (_, s) => regexp(s), r);
+  /** `then` for a RegExp whose [[Prototype]] is the realm's, else `other`. */
+  const branded = (other: Arm, then: Arm): Arm => unlessSubclassMade(b, instr, search, other, then);
+  if (!replaceable)
+    return requireRegExp(b, instr, search, branded(unsupported(SUBCLASS_MADE), regexp), inherited, result);
+  const guarded = branded(symbolic, (r) => byProtocol(b, search, symbolic, (_, s) => regexp(s), r));
   return requireRegExp(b, instr, search, guarded, symbolic, result);
 }
 
