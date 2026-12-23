@@ -54,10 +54,10 @@ var out = parts.join("|");`,
 it(
   "what the realm cannot answer is the compile refusal by name",
   async () => {
-    // (#8091) `resolve`, `reject`, `all`, `allSettled` and `race` are answered, (#8096) `any` and `finally` too;
-    // `try` and `withResolvers` are not yet.
-    expect(await refusal(`var r = Promise.try(function () {});`, runnerOptions())).toContain(
-      gapText("Promise.try is not reachable on this path yet (#7350 B3bc)"),
+    // (#8091) `resolve`, `reject`, `all`, `allSettled` and `race` are answered, (#8096) `any` and `finally` too, (#8420) `try` as well;
+    // `withResolvers` is not yet.
+    expect(await refusal(`var r = Promise.withResolvers();`, runnerOptions())).toContain(
+      gapText("Promise.withResolvers is not reachable on this path yet (#7350 B3bc)"),
     );
   },
   SLOW,
