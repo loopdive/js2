@@ -15468,6 +15468,30 @@
       "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm-library/program-parts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8373",
+      "nextBoundary": "Which sources of a program are a realm library's (#8373); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm-library/demand.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8373",
+      "nextBoundary": "Source-and-checker answer which realm libraries a program names (#8373); moves with program-parts.ts under frontend/ts."
+    },
+    {
+      "path": "src/compiler/realm-library-supply.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "8373",
+      "nextBoundary": "Where a realm library's code comes from (#8373); holds the TypeScript graph until the frontend boundary supplies its sources."
+    },
+    {
       "path": "src/ir/realm/early-global-var-read.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
