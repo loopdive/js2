@@ -6,7 +6,7 @@ import type {
   TypeReservation,
   TagImportReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeResourceRecipe } from "../../../runtime/wasmgc/values/native-resource-declaration-types.js";
 import {
   readNativeStringDescriptorSelection,
@@ -255,13 +255,13 @@ export function fillNativeObjectDescriptorResources(
   requireCompletedDependencies(tx, d);
   const values = d.sameValueDependencies.values,
     lookup = d.storageDependencies.lookupDependencies;
-  const literal = (value: string): Instr[] => {
+  const literal = (value: string): NeutralInstr[] => {
     const ref = requireNativeStringLiteral(tx, lookup.strings, value);
     return [
       ref.kind === "global"
         ? { op: "global.get", index: tx.physicalIndex(ref.global) }
         : { op: "call", funcIdx: ref.function.handle },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
     ];
   };
   const errors = (messages: readonly string[]) => ({

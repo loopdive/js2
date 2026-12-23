@@ -11,6 +11,7 @@ import { ensureDateDaysFromCivilHelper } from "./expressions/builtins.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 import { buildDateParse } from "../runtime/wasmgc/values/date-parse-body.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /** Emit the native `__date_parse` helper (`buildDateParse`) if it is not already present. */
 export function emitNativeDateParse(ctx: CodegenContext): void {
@@ -25,5 +26,5 @@ export function emitNativeDateParse(ctx: CodegenContext): void {
   ctx.funcMap.set("__date_parse", funcIdx);
 
   const { locals, body } = buildDateParse(ctx, flattenIdx, daysFromCivilIdx);
-  pushDefinedFunc(ctx, funcIdx, { typeIdx, name: "__date_parse", locals, body, exported: false });
+  pushDefinedFunc(ctx, funcIdx, { typeIdx, name: "__date_parse", locals, body: neutralToGc(body), exported: false });
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
-import { throughProxies } from "./dynamic-proxy-invocation.js";
+import { throughProxies } from "./proxy-target-checks.js";
 import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, heldSpelledValues, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
@@ -86,6 +86,7 @@ import {
   JSON_SERIALIZE_HELPER,
   ARRAY_FROM_HELPER,
   TYPED_ARRAY_FROM_HELPER,
+  SUPER_BUILTIN_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -119,7 +120,12 @@ import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buff
 import { bigintLiteral } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
-import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic-class-heritage.js";
+import {
+  classHeritageAlgorithm,
+  derivedResult,
+  superBuiltinFunction,
+  superConstruct,
+} from "./dynamic-class-heritage.js";
 import { argumentArrayCall } from "./dynamic-array-like.js";
 import { constructSpread } from "./dynamic-reflect.js";
 import {
@@ -267,6 +273,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
   [SUPER_CONSTRUCT_HELPER, superConstruct],
+  [SUPER_BUILTIN_HELPER, superBuiltinFunction],
   [DERIVED_RESULT_HELPER, derivedResult],
   [CONSTRUCT_SPREAD_HELPER, constructSpread],
   [ARGUMENT_ARRAY_HELPER, argumentArrayCall],

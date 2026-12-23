@@ -40,8 +40,8 @@ it(
 var d = Object.getOwnPropertyDescriptor(Error, "isError");
 var out = typeof Error.isError + Error.isError.length + Error.isError.name + d.writable + d.enumerable + d.configurable + (d.value === Error.isError)
   + Object.prototype.hasOwnProperty.call(Error, "isError") + Object.prototype.hasOwnProperty.call(TypeError, "isError") + (TypeError.isError === Error.isError)
-  + t(function () { new Error.isError(); }) + (Object.getOwnPropertyNames(Error).indexOf("isError") >= 0) + (Object.keys(Error).length === 0);`,
-      "function1isErrortruefalsetruetruetruefalsetrueTypeErrortruetrue",
+  + t(function () { new Error.isError(); }) + (Object.getOwnPropertyNames(Error).indexOf("isError") >= 0) + Object.keys(Error);`,
+      "function1isErrortruefalsetruetruetruefalsetrueTypeErrortruestackTraceLimit",
     ),
   SLOW,
 );

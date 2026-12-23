@@ -27,7 +27,7 @@ import {
 } from "../../../shared/contracts/keyed-collections.js";
 import { REALM_BRAND } from "../../../shared/contracts/realm-brands.js";
 import { COLLECTION_CARRIED } from "../../../shared/contracts/weak-holders.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
@@ -123,7 +123,7 @@ export const COLLECTION_STORAGE_ROWS = {
         COLLECTION_CARRIED.flatMap((name, selector) => {
           const prototype = objects.find(({ id }) => id === `%${name}.prototype%`);
           if (!prototype) return [];
-          const held: Instr[] = [
+          const held: NeutralInstr[] = [
             { op: "call", funcIdx: initializer },
             { op: "global.get", index: prototype.global },
           ];

@@ -302,8 +302,7 @@ export function pairLiteralDynamicCodeSources(
 
 /** Issue the receipt under the real compilation target and entry goal. */
 export function programLiteralDynamicCode(input: IrProgramSourceInput): LiteralDynamicCodeReceipt {
-  const allowsIsolatedEval =
-    input.policy.backend === "wasmgc" && input.policy.target === "standalone" && input.entrySourceGoal === "script";
+  const allowsIsolatedEval = input.policy.target === "standalone" && input.entrySourceGoal === "script";
   return verifyLiteralDynamicCodeSources(
     input.literalDynamicCodeSources,
     input.sourceFiles,

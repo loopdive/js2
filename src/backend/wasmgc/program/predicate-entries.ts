@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { isLocalAccess, walkChildren, rewriteChildren } from "../../../wasm/model/instruction-walk.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -12,7 +13,12 @@ const bit: ValType = { kind: "i32" };
 /** A lifted method has self in slot zero, followed by its source parameters
  * and then its live invocation context. Only inspect the source parameters.
  * A branch to the implicit function label can bypass an explicit return. */
-export function predicateShape(mod: PhysicalModuleStorage, body: Instr[], arity: number, helpers: Helpers) {
+export function predicateShape(
+  mod: PhysicalModuleStorage<NeutralInstr>,
+  body: NeutralInstr[],
+  arity: number,
+  helpers: Helpers,
+) {
   const check = physicalFunctionIndex(mod, helpers.check);
   const box = physicalFunctionIndex(mod, helpers.box);
   const calls = directCallMatcher(mod);
@@ -22,8 +28,8 @@ export function predicateShape(mod: PhysicalModuleStorage, body: Instr[], arity:
   let returns = 0,
     tail = false;
   let boxed = body.at(-1)?.op === "return" || body.at(-1)?.op === "unreachable";
-  const depths = new WeakMap<Instr[], number>();
-  function visit(ops: Instr[], depth: number) {
+  const depths = new WeakMap<NeutralInstr[], number>();
+  function visit(ops: NeutralInstr[], depth: number) {
     // Shared arms can reach the function label at different depths.
     if ((depths.get(ops) ?? Infinity) <= depth) return;
     depths.set(ops, depth);
@@ -39,9 +45,8 @@ export function predicateShape(mod: PhysicalModuleStorage, body: Instr[], arity:
         returns++;
         if (!calls(ops[j - 1], box)) boxed = false;
       }
-      if (op.op === "return_call" || op.op === "return_call_ref") tail = true;
-      if (op.op === "try" || op.op === "try_table" || op.op === "br_table" || ("depth" in op && op.depth >= depth))
-        boxed = false;
+      if (op.op === "return_call") tail = true;
+      if (op.op === "try_table" || op.op === "br_table" || ("depth" in op && op.depth >= depth)) boxed = false;
       walkChildren(op, (child) => visit(child, depth + 1));
     }
   }
@@ -57,8 +62,8 @@ export function predicateShape(mod: PhysicalModuleStorage, body: Instr[], arity:
     result,
     check,
     box,
-    boxedInput: (arity: number, prev?: Instr) => parameters.has(arity) && calls(prev, box),
-    consumes: (op?: Instr) => result && calls(op, check),
+    boxedInput: (arity: number, prev?: NeutralInstr) => parameters.has(arity) && calls(prev, box),
+    consumes: (op?: NeutralInstr) => result && calls(op, check),
   };
 }
 
@@ -67,13 +72,13 @@ export type PredicateShape = NonNullable<ReturnType<typeof predicateShape>>;
 /** Keep the original table/closure ABI at its original index. Move the
  * already-rewritten body to a private entry. The interned box selects a
  * singleton from any nonzero input, so normalize the returned bit. */
-export function movePredicate(fn: WasmFunction, sig: FuncTypeDef, shape: PredicateShape, index: number) {
+export function movePredicate(fn: WasmFunction<NeutralInstr>, sig: FuncTypeDef, shape: PredicateShape, index: number) {
   const { parameters, result, check, box } = shape;
-  const cache = new WeakMap<Instr[], Instr[]>();
-  function project(ops: Instr[]): Instr[] {
+  const cache = new WeakMap<NeutralInstr[], NeutralInstr[]>();
+  function project(ops: NeutralInstr[]): NeutralInstr[] {
     const prior = cache.get(ops);
     if (prior) return prior;
-    const out: Instr[] = [];
+    const out: NeutralInstr[] = [];
     cache.set(ops, out);
     for (let j = 0; j < ops.length; j++) {
       const op = ops[j]!;
@@ -86,7 +91,7 @@ export function movePredicate(fn: WasmFunction, sig: FuncTypeDef, shape: Predica
     }
     return out;
   }
-  const adapter: Instr[] = [];
+  const adapter: NeutralInstr[] = [];
   for (const i of sig.params.keys()) {
     adapter.push({ op: "local.get", index: i });
     if (parameters.has(i)) adapter.push({ op: "call", funcIdx: check });

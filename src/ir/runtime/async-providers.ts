@@ -31,7 +31,11 @@ import {
   RUNTIME_HOST_CAPABILITY_RECORDS,
   type RuntimeHostCapabilityRecord,
 } from "./host-capabilities.js";
-import type { RuntimeProviderDefinition, RuntimeProviderImplementation } from "./contracts/manifest.js";
+import {
+  RUNTIME_BACKENDS,
+  type RuntimeProviderDefinition,
+  type RuntimeProviderImplementation,
+} from "./contracts/manifest.js";
 
 import type { AsyncRuntimeFeature } from "../core/async-intents.js";
 export {
@@ -170,7 +174,7 @@ function nativeProvider(id: AsyncRuntimeProviderId, feature: AsyncRuntimeFeature
     dependencies: NO_DEPENDENCIES,
     hostCapabilities: NO_HOST_CAPABILITIES,
     supportedTargets: STANDALONE_TARGET,
-    supportedBackends: WASMGC_BACKEND,
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: NATIVE_MANAGED_IMPLEMENTATION,
   });
 }

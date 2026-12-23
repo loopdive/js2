@@ -10,6 +10,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
@@ -256,6 +257,25 @@ export const whereSourceClosure =
     return [
       realmCall("js.object.has-source-closure-layout", [value], layout),
       b.branch(layout, then, otherwise, r, resultType),
+    ];
+  };
+
+/**
+ * §20.2.3.5: the text of the function `value`: (#8327) the one a source function keeps, (#8631) a built-in's NativeFunction
+ * text, else `unknown` (a bound function, a class, a method, an accessor).
+ */
+export const functionSourceText =
+  (b: Pick<Builders, "fresh" | "branch" | "text">, value: IrValueId, unknown: Arm): Arm =>
+  (r) => {
+    const hasText = b.fresh();
+    const kept: Arm = (s) => [realmCall("js.object.source-text", [value], s)];
+    const native: Arm = (s) => {
+      const string = b.fresh();
+      return [b.text(NATIVE_FUNCTION_SOURCE, string), carried(string, s)];
+    };
+    return [
+      realmCall("js.object.has-source-text", [value], hasText),
+      b.branch(hasText, kept, whereSourceClosure(b, value, unknown, native), r, CARRIER),
     ];
   };
 

@@ -27,6 +27,7 @@ import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * With the `BigInt(...)` operand (externref) on the stack: when `expectedType`
@@ -80,12 +81,16 @@ function ensureBigIntCtorCarrier(ctx: CodegenContext): number | undefined {
     get(ANY),
     { op: "ref.test", typeIdx: layout.anyStrTypeIdx },
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [...boxBigIntInstrs(carriers.narrow, LO), { op: "return" }] },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [...neutralToGc(boxBigIntInstrs(carriers.narrow, LO)), { op: "return" }],
+    },
     get(ANY),
     { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
     { op: "call", funcIdx: flatten },
     set(FLAT),
-    ...buildExactBigIntFromStringBody(layout, carriers, FLAT, LO, SCAN_BASE),
+    ...neutralToGc(buildExactBigIntFromStringBody(layout, carriers, FLAT, LO, SCAN_BASE)),
   ];
 
   const funcIdx = mintDefinedFunc(ctx);
