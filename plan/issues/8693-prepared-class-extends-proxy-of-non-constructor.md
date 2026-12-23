@@ -62,3 +62,16 @@ function only (`js.object.link-constructor-heritage`).
 - A proxy of a class and of a function: the named stop, no wrong answer.
 - A program without `Proxy` or without a derived class compiles to the same bytes.
 - Quality: no second walk to the innermost target and no second IsConstructor.
+
+## Result
+
+**Measured** 2026-12-23 on 0312aa5a1e (PR 8575, main 4d55a254a3) with and without this change, standalone,
+`TEST262_COMPILER_PATH=ir`:
+
+- test262: `superclass-arrow-function.js` and `superclass-generator-function.js` go from fail to pass. The other 12 files
+  that have a derived class and use `Proxy`, themselves or through a harness file, keep their verdict.
+- Bytes: the 33 programs with `extends` that could be taken from the tests of #8167, #8329, #8441 and #8470 as plain text
+  compile to the same module as before.
+
+The shared question from the plan ("is the innermost target a constructor") waits for #8602; until then the two calls stand
+side by side here.
