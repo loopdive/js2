@@ -10,7 +10,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
-import { CARRIER, F64 } from "./dynamic-value-types.js";
+import { F64 } from "./dynamic-value-types.js";
 
 /**
  * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
@@ -70,30 +70,26 @@ const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(v
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>
   VARIANT_OF_HELPER.get(symbol);
 
-/** A function the program holds once, whose body the legalization writes: its name, its operands and its answer. */
+/** A shared function (`src/ir/objects/shared-functions.ts`): its dynamic parameters, and its result unless dynamic. */
 export interface SharedFunction {
   readonly name: string;
   readonly parameters: readonly string[];
-  readonly resultType: IrType;
+  readonly result?: IrType;
 }
 
-const conversion = (name: string, resultType: IrType = CARRIER): SharedFunction => ({
-  name,
-  parameters: ["value"],
-  resultType,
-});
+const conversion = (name: string, result?: IrType): SharedFunction => ({ name, parameters: ["value"], result });
 
 const SHARED_FUNCTIONS: ReadonlyMap<string, SharedFunction> = new Map<string, SharedFunction>([
   [NUMBER_FALLBACK_HELPER, conversion("__to_number_slow", F64)],
   [ARRAY_TO_LOCALE_STRING_HELPER, conversion("__array_to_locale_string")],
   [ARRAY_TO_STRING_HELPER, conversion("__array_to_string")],
-  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"], resultType: CARRIER }],
+  [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
   ...VARIANTS.map((variant) => [toPrimitiveHelper(variant), conversion(toPrimitiveName(variant))] as const),
   ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 
-/** The shared function a helper symbol names, if it names one. */
-export const sharedFunction = (symbol: string): SharedFunction | undefined => SHARED_FUNCTIONS.get(symbol);
+/** The shared conversion or object operation a helper symbol names, if it names one. */
+export const sharedConversionFunction = (symbol: string): SharedFunction | undefined => SHARED_FUNCTIONS.get(symbol);
 
 /** A conversion site's call of the shared helper `symbol` on `args`, into `result` of `resultType`. */
 export function sharedConversionCall(

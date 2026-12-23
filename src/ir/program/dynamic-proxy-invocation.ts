@@ -14,11 +14,10 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { objectOperation } from "./dynamic-object-operations.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, callbackCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { internalMethod } from "./dynamic-proxy.js";
+import { internalMethod, proxyGet } from "./dynamic-proxy.js";
 
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
 export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
@@ -73,7 +72,7 @@ export function proxyInvoke(
         newTarget,
         (p) => (r) => {
           const name = namedKey(b, "prototype");
-          return [...name.instrs, objectOperation(b, "get", [p, name.key, p], r)];
+          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p)(r)];
         },
         (fn) => (r) => getPrototype(b.functionOperations, fn, r),
         CARRIER,

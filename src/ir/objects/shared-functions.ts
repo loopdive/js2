@@ -11,7 +11,7 @@ import { liftHelperFunction, type LiftedFunctionHost } from "../functions/lifted
 import type { IrFuncRef, IrFunction } from "../nodes.js";
 import { sharedBuiltinFunction } from "../program/dynamic-realm-calls.js";
 import { retargetCalls } from "../program/retarget-calls.js";
-import { sharedFunction } from "../program/to-primitive-variants.js";
+import { sharedConversionFunction } from "../program/to-primitive-variants.js";
 
 /**
  * `functions` with each call of a shared function's helper symbol retargeted to that function, followed by those
@@ -26,12 +26,12 @@ export function liftSharedFunctions(
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const shared = sharedFunction(binding.symbol) ?? sharedBuiltinFunction(binding.symbol);
+    const shared = sharedConversionFunction(binding.symbol) ?? sharedBuiltinFunction(binding.symbol);
     if (shared === undefined) return undefined;
-    const { name, parameters, resultType } = shared;
+    const { name, parameters, result } = shared;
     let lifted = helpers.get(name);
     if (lifted === undefined) {
-      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, resultType);
+      lifted = liftHelperFunction(host, name, binding.symbol, parameters, undefined, result);
       helpers.set(name, lifted);
     }
     return lifted;

@@ -531,7 +531,7 @@ const unlessFalsish =
   };
 
 /** §10.5.8 [[Get]](key, receiver) of `proxy`, a carrier. */
-const proxyGet = (
+export const proxyGet = (
   b: ObjectStaticBuilders,
   instr: IrInstr,
   proxy: IrValueId,
