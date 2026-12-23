@@ -489,6 +489,15 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnKeyListDefinition(tx, kernel, arrays, contract),
 });
+/** A row whose body reads the realm's kernel alone. */
+const kernelRow = (
+  params: Signature["params"],
+  result: ValType,
+  build: (kernel: ReturnType<typeof nativeBuiltinFunctionOperands>) => SourceObjectDefinition,
+): Row => ({
+  signature: { params, results: [result] },
+  body: ({ kernel }, tx) => build(nativeBuiltinFunctionOperands(tx, kernel)),
+});
 /** (#8056) startsWith's and endsWith's comparison at a clamped position, one body per anchor. */
 const stringAffixRow = (affix: StringAffix): Row => ({
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -1111,17 +1120,11 @@ const ROWS = {
       return buildLinkConstructorHeritageDefinition(operands, operands.derivedConstructorBag);
     },
   },
-  "js.object.has-source-closure-layout": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => ({
-      locals: [],
-      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
-    }),
-  },
-  "js.object.is-constructor": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
+  "js.object.has-source-closure-layout": kernelRow([EXTERNREF], I32, (kernel) => ({
+    locals: [],
+    body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(kernel)],
+  })),
+  "js.object.is-constructor": kernelRow([EXTERNREF], I32, buildSourceFunctionIsConstructorDefinition),
   "js.object.same-value": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => ({
@@ -1133,14 +1136,8 @@ const ROWS = {
       ],
     }),
   },
-  "js.object.inherits": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceObjectInheritsDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
-  "js.object.get-prototype-of": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
+  "js.object.inherits": kernelRow([EXTERNREF, EXTERNREF], I32, buildSourceObjectInheritsDefinition),
+  "js.object.get-prototype-of": kernelRow([EXTERNREF], EXTERNREF, buildSourceObjectGetPrototypeOfDefinition),
   "js.object.try-array-push-one": arrayOperation("push"),
   "js.object.try-array-pop": arrayOperation("pop"),
   "js.object.try-array-shift": arrayOperation("shift"),
@@ -1162,10 +1159,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "replace"),
   },
-  "js.object.key-path-unresolved": {
-    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
+  "js.object.key-path-unresolved": kernelRow([EXTERNREF, EXTERNREF, EXTERNREF, I32], I32, buildSourceKeyPathUnresolved),
   ...descriptorReaders(objectStaticOperands),
   "js.object.call-getter": { binds: ({ kernel }) => kernel.functions.method0 },
   "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
@@ -1286,10 +1280,7 @@ const ROWS = {
       });
     },
   },
-  "js.object.has-own": {
-    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceObjectHasOwnDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
-  },
+  "js.object.has-own": kernelRow([EXTERNREF, EXTERNREF, I32], I32, buildSourceObjectHasOwnDefinition),
   // (#7692) Each key a realm literal, each held object read once the realm is initialized.
   "js.object.unheld": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
