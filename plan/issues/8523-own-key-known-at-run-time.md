@@ -3,7 +3,7 @@ id: 8523
 title: "Prepared path: a call of a built-in with a constant key is written out at its site, and a key known at run time aborts"
 status: done
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: s
@@ -155,3 +155,14 @@ var out = String(has(Object.prototype, "stack")) + e.message; // node and #8455:
 - Left as they are: `whereUnheld` and `unheldSymbolKeyTests` both add a key test to an owner test, but the first asks a
   function only for the owner, and the second compares in line. One helper for both would change the code of every program
   with symbol keys.
+
+## Merge with main, 2026-12-23
+
+#8547 (PR 8610) changed the same guard: in a program that lists own keys, only a key the object does not store aborts. For a
+string key this change asks the realm that already (`js.object.unheld`), so the rule of #8547 stays only for the well-known
+symbols (`unlessStored`).
+
+Checked on main ad139a145c with #8455, with and without this change, against Node 22.23.5: 216 programs that ask Object.hasOwn,
+Object.getOwnPropertyDescriptor or a call through a value for an own key of the root, Function.prototype and the prototypes of
+Array, String, Date and Symbol, with and without `Reflect.ownKeys` in the program. 138 answer as node on both sides, 57 aborted
+before and answer as node now, 21 abort on both sides. No answer is wrong.
