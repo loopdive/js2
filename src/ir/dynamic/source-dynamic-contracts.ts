@@ -89,7 +89,6 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordi
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
-import { freshWithStoreSources } from "../eval/fresh-with-store.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
@@ -108,6 +107,7 @@ import { materializesStableArguments, readsOwnArgumentsEntry } from "../analysis
 import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
 import {
+  freshWithStoreSources,
   literalDynamicCodeCallees,
   literalEvalSites,
   NO_LITERAL_DYNAMIC_CODE,

@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
-import { bindsOrEvaluates } from "../../frontend/eval/script.js";
 import { excludedGlobalKey } from "../realm/script-var-properties.js";
 import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
 
@@ -91,7 +90,11 @@ function freshReceiver(call: ts.CallExpression, receiver: string): ts.ObjectLite
 /** #8214. The left reference is resolved before the RHS, on a fresh object
  * with an own data property and no unscopables. No caller binding can be stored.
  * A delete also needs its own property, so it cannot reach the outer scope. */
-export function freshWithStore(call: ts.CallExpression, text: ts.SourceFile): boolean {
+export function freshWithStore(
+  call: ts.CallExpression,
+  text: ts.SourceFile,
+  bindsOrEvaluates: (node: ts.Node) => boolean,
+): boolean {
   const [scope] = text.statements;
   if (
     text.statements.length !== 1 ||
@@ -128,12 +131,4 @@ export function freshWithStore(call: ts.CallExpression, text: ts.SourceFile): bo
       ? ts.isIdentifier(e.right.expression) && own(e.right.expression.text)
       : inert(e.right, new Set()))
   );
-}
-
-export function freshWithStoreSources(
-  calls: ReadonlyMap<ts.CallExpression, ts.SourceFile>,
-): ReadonlySet<ts.SourceFile> {
-  const sources = new Set<ts.SourceFile>();
-  for (const [call, text] of calls) if (freshWithStore(call, text)) sources.add(text);
-  return sources;
 }

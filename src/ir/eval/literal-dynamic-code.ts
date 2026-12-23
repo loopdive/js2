@@ -441,7 +441,7 @@ export function literalDynamicCodeSiteRefusal(
       const name = literalSiteCallee(site);
       const body = kind === "eval" && ts.isCallExpression(site) && code.evalCalls.get(site);
       const target = body && compoundTarget(body);
-      const fresh = body && ts.isCallExpression(site) && freshWithStore(site, body);
+      const fresh = body && ts.isCallExpression(site) && freshWithStore(site, body, bindsOrEvaluates);
       if (fresh && (sources.length !== 2 || soleStartupScript(code, sources) !== site.getSourceFile()))
         return siteRefusal(NOT_PRISTINE.eval);
       if (
@@ -1084,7 +1084,9 @@ function isSeparateScript(
 ): boolean {
   return (
     !hasScriptOnlyEarlyError(sourceFile) &&
-    !(own ? leavesOwnScope(own) : bindsOrEvaluates(sourceFile) && !(caller && freshWithStore(caller, sourceFile))) &&
+    !(own
+      ? leavesOwnScope(own)
+      : bindsOrEvaluates(sourceFile) && !(caller && freshWithStore(caller, sourceFile, bindsOrEvaluates))) &&
     !reservedPrefixIdentifier(sourceFile, own?.name)
   );
 }
@@ -1249,4 +1251,12 @@ function isIsolatedDeclaration(statement: ts.Statement): boolean {
       ts.isIdentifier(s.expression) &&
       statement.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === (s.expression as ts.Identifier).text),
   );
+}
+
+export function freshWithStoreSources(
+  calls: ReadonlyMap<ts.CallExpression, ts.SourceFile>,
+): ReadonlySet<ts.SourceFile> {
+  const sources = new Set<ts.SourceFile>();
+  for (const [call, text] of calls) if (freshWithStore(call, text, bindsOrEvaluates)) sources.add(text);
+  return sources;
 }
