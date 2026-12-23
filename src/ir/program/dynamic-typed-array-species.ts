@@ -17,6 +17,7 @@ import { getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm
 import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
 import { allocated, realmElementOf, fromBuffer, type Creation } from "./dynamic-typed-array-elements.js";
 import { type Arm } from "./dynamic-value-chains.js";
+import { objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /**
@@ -143,11 +144,11 @@ export function typedArraySpeciesCreate(
   return [
     ...read.instrs,
     read.get,
-    ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
+    ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
     b.branch(
       valid,
       (r) =>
-        b.splitKinds(
+        b.answeringProxies.splitKinds(
           instr,
           ctor,
           (kind) => kind === "undefined",

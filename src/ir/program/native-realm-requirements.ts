@@ -11,6 +11,9 @@ import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./bui
 import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
+import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
+import { URI_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
 import {
   BUFFER_BIGINT_CONTRACTS,
   BUFFER_CREATION,
@@ -52,7 +55,6 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  METHODS_HELD_WITH_MATH,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_METHOD_IDS,
@@ -61,6 +63,8 @@ import {
   iteratorNextId,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
+  HAS_INSTANCE_ID,
+  SPELLED_SYMBOL_KEYED_VALUES,
   STRING_ITERATOR_ID,
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
@@ -72,6 +76,7 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
   type UnheldKeys,
+  intrinsicId,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_STACK,
@@ -223,12 +228,13 @@ const intrinsicOf = (use: Use): string | undefined => {
 };
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
- * together, by name and catalog id: a prototype's all, or (#7560) each alone (`SINGLY_HELD_PROTOTYPE_METHODS`).
+ * together, by name and catalog id: (#7560) each of `SINGLY_HELD_PROTOTYPE_METHODS` alone, a prototype's others as one.
  */
 const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
-  (SINGLY_HELD_PROTOTYPE_METHODS.has(parent) ? names.map((name) => [name]) : [names]).map(
-    (group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) }),
-  ),
+  [
+    names.filter((name) => !SINGLY_HELD_PROTOTYPE_METHODS.has(name)),
+    ...names.filter((name) => SINGLY_HELD_PROTOTYPE_METHODS.has(name)).map((name) => [name]),
+  ].map((group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) })),
 );
 /**
  * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
@@ -363,6 +369,10 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 const WHOLE_KEY_QUERIES: ReadonlySet<string> = new Set([...WHOLE_KEY_LIST_CONTRACTS, "js.object.set-integrity"]);
 /** The keys whose values are the family's own objects, which `pinnedMembers` holds by its own rules, not methods. */
 const OBJECT_LINKS: readonly string[] = ["constructor", "prototype"];
+/** (#8589) The values only the program's read of their key by name holds (`SPELLED_SYMBOL_KEYED_VALUES`), no pin. */
+const SPELLED_VALUES: ReadonlySet<string> = new Set(
+  [...SPELLED_SYMBOL_KEYED_VALUES.values()].flatMap((values) => [...values.values()]),
+);
 /** Which callable properties (#8150 and accessor functions) a named read, computed descriptor or whole-key query can observe. */
 function pinDataMethods(uses: readonly Use[]) {
   const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
@@ -385,7 +395,7 @@ function pinDataMethods(uses: readonly Use[]) {
     const row = modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((entry) => entry.id === id)!);
     return row.properties.flatMap((p) =>
       !OBJECT_LINKS.includes(p.key.value) && (all || keys.has(p.key.value) || always.includes(p.key.value))
-        ? propertyFunctions(p)
+        ? propertyFunctions(p).filter((id) => !SPELLED_VALUES.has(id))
         : [],
     );
   };
@@ -610,14 +620,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters).
+  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
+  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
     const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
     if (name === "Math")
       return {
         members,
         contracts: new Set(),
-        base: [MATH_ID, ...METHODS_HELD_WITH_MATH.map((method) => realmMethodId(name, method))],
+        base: [MATH_ID, ...REALM_MATH_ALGORITHMS.map((method) => realmMethodId(name, method))],
         pinned: (uses) =>
           usesSelector(uses, MATH_OWN_PROPERTIES_SELECTOR) ? pinDataMethods(uses)(MATH_ID, "static") : [],
       };
@@ -698,7 +709,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {
-    members: [ITERATOR_PROTOTYPE_ITERATOR_ID, STRING_ITERATOR_ID, ...SPECIES_CONSTRUCTORS.map(speciesGetterId)],
+    members: [
+      ITERATOR_PROTOTYPE_ITERATOR_ID,
+      STRING_ITERATOR_ID,
+      HAS_INSTANCE_ID,
+      ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+    ],
     contracts: new Set<string>(),
     base: [],
   },
@@ -762,6 +778,15 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   FUNCTION_FAMILY,
   // (#8333) Await's closures, which only the start of an async function names.
   { members: Object.values(AWAIT_FUNCTIONS).map(({ id }) => id), contracts: new Set(), base: [] },
+  // (#8612) Annex B's global functions of a string, each alone; their contracts throw nothing.
+  { members: ANNEX_B_STRING_FUNCTION_NAMES.map(intrinsicId), contracts: new Set(), base: [] },
+  // (#8572) The URI functions, each alone; a malformed string throws the realm's URIError.
+  {
+    members: URI_FUNCTION_NAMES.map(intrinsicId),
+    contracts: URI_FUNCTION_CONTRACTS,
+    base: [],
+    throws: ["%URIError%"],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
@@ -796,7 +821,8 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
 }
 /**
  * The functions a well-known symbol key reaches on a held owner, by the symbol: (#8108) each constructor's
- * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`).
+ * `get [Symbol.species]`, (#8119) each default iterator (`DEFAULT_ITERATORS`). (#8589) A value only the
+ * program's read of its key reaches (`SPELLED_SYMBOL_KEYED_VALUES`) is held where that read names it.
  */
 const SYMBOL_KEYED_VALUES: readonly (readonly [symbol: number, owner: string, value: string])[] = [
   ...REGEXP_SYMBOL_METHODS.map(({ symbol, id }) => [symbol, REGEXP_PROTOTYPE_ID, id] as const),

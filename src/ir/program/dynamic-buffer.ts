@@ -27,7 +27,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { bigintOf } from "./dynamic-bigint.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { optionValue } from "./dynamic-proxy.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   realmCall,
   requiresNew,
@@ -136,9 +136,11 @@ function resizableBuffer(
   result: IrValueId,
 ): IrInstr[] {
   const [length, option, maximum] = [b.fresh(), b.fresh(), b.fresh()];
+  const read = getNamedOf(b, options, MAX_BYTE_LENGTH_KEY, option);
   return [
     ...toIndex(b, instr, byteLength, length),
-    ...optionValue(b, instr, options, MAX_BYTE_LENGTH_KEY)(option),
+    ...read.instrs,
+    read.get,
     ...optionalIndex(b, instr, option, maximum),
     realmCall(RESIZABLE_BUFFER_CONTRACT, [length, maximum], result),
   ];

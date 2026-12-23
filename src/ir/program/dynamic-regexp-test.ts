@@ -22,7 +22,7 @@ import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { unlessProxy } from "./dynamic-proxy.js";
+import { unlessProxy } from "./proxy-target-checks.js";
 import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";

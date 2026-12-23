@@ -4,7 +4,7 @@
 // GetValue(lRef)"; 3. where lVal decides the result, return it; then the right side (NamedEvaluation for an anonymous
 // function on an identifier), "Perform ? PutValue(lRef, rVal)", return rVal.
 import { afterEach, describe, it, vi } from "vitest";
-import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { prints, printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -23,16 +23,6 @@ describe("#8468 — a logical assignment", () => {
       "nests and reads as an operand",
       `function f(a, b) { a ??= b ??= 7; return a + b; } print(f()); print(f(1)); print(f(undefined, 2));
        var u; (u) ??= 3; print(u); if (u &&= 0) print("no"); else print("else" + u);`,
-    ],
-    [
-      "evaluates its reference once and reads once",
-      `var log = []; var o = { get x() { log.push("get"); return this.v; }, set x(v) { log.push("set"); this.v = v; } };
-       function r() { log.push("base"); return o; }
-       function k() { log.push("key"); return { toString() { log.push("toString"); return "x"; } }; }
-       function v(x) { log.push("rhs"); return x; }
-       print(r()[k()] ??= v(1)); print(log.join()); log = [];
-       print(r()[k()] ??= v(2)); print(log.join()); log = [];
-       print(r()[k()] &&= v(0)); print(r().x ||= v(4)); print(log.join());`,
     ],
     // §10.1.9.2 OrdinarySetWithOwnDescriptor, step 2.a: a write of a non-writable property fails, and strict code throws.
     [
@@ -102,4 +92,30 @@ describe("#8468 — a logical assignment", () => {
        var s = function own() { "use strict"; try { own &&= 4; } catch (e) { return e.name; } }; print(s());`,
     ],
   ])("%s", async (_shape, program) => printsAsNode(program), SLOW);
+
+  // §6.2.5.5 GetValue, step 3.c stores ToPropertyKey in the reference, whose PutValue reads it (#8577); node converts
+  // the key again for the write.
+  it(
+    "evaluates its reference once, converts the key once, and reads once",
+    () =>
+      prints(
+        `var log = []; var o = { get x() { log.push("get"); return this.v; }, set x(v) { log.push("set"); this.v = v; } };
+         function r() { log.push("base"); return o; }
+         function k() { log.push("key"); return { toString() { log.push("toString"); return "x"; } }; }
+         function v(x) { log.push("rhs"); return x; }
+         print(r()[k()] ??= v(1)); print(log.join()); log = [];
+         print(r()[k()] ??= v(2)); print(log.join()); log = [];
+         print(r()[k()] &&= v(0)); print(r().x ||= v(4)); print(log.join());`,
+        [
+          "1",
+          "base,key,toString,get,rhs,set",
+          "1",
+          "base,key,toString,get",
+          "0",
+          "4",
+          "base,key,toString,get,rhs,set,base,get,rhs,set",
+        ],
+      ),
+    SLOW,
+  );
 });

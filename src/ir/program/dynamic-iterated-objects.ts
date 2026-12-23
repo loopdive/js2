@@ -6,9 +6,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { createDataElement, createDataProperty, emptyArray, lengthOfArrayLike } from "./dynamic-array-like.js";
+import { requireCallable } from "./dynamic-builtin-methods.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, getNamed, realmCall, requireCallable, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { callbackCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsObject, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 
@@ -98,7 +99,7 @@ export function groupBy(
       carried(grouped, r),
     ];
   };
-  return requireCallable(b, instr, callback, `The callback of ${what} is not a function`, group);
+  return (r) => requireCallable(b, instr, callback, `The callback of ${what} is not a function`, group, r);
 }
 
 /** `Object.groupBy(items, callback)`: the groups are the properties of an object without a prototype. */

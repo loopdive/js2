@@ -34,7 +34,7 @@ import {
   typeErrorAnswer,
   typeErrorThen,
 } from "./dynamic-realm-calls.js";
-import { optionValue } from "./dynamic-proxy.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import { allocated } from "./dynamic-typed-array-elements.js";
 import { I32, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
@@ -134,8 +134,8 @@ function optionsObject(b: ObjectStaticBuilders, instr: IrInstr, options: IrValue
 /** Get(`options`, the option's name) of the Object `options`, then what its value selects. */
 function optionOf(b: ObjectStaticBuilders, instr: IrInstr, options: IrValueId, option: OptionValue): Arm {
   const value = b.fresh();
-  const read = optionValue(b, instr, options, option.name);
-  return (r) => [...read(value), ...option.of(b, instr, value, r)];
+  const read = getNamedOf(b, options, option.name, value);
+  return (r) => [...read.instrs, read.get, ...option.of(b, instr, value, r)];
 }
 
 /**
