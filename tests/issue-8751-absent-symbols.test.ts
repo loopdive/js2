@@ -102,6 +102,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%Intl%": Intl,
       "%Intl.DateTimeFormat.prototype%": Intl.DateTimeFormat.prototype,
       "%Intl.NumberFormat.prototype%": Intl.NumberFormat.prototype,
+      "%IteratorHelperPrototype%": Object.getPrototypeOf([].values().map(String)),
       "%IteratorPrototype%": Object.getPrototypeOf(iteratorPrototype([])),
       "%MapIteratorPrototype%": iteratorPrototype(new Map()),
       "%Math%": Math,
