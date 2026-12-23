@@ -89,12 +89,10 @@ const GLOBAL_OBJECT_NAMES: ReadonlySet<string> = new Set(["globalThis", "self", 
 /** Names that run source text as code. */
 export const DYNAMIC_CODE_NAMES: ReadonlySet<string> = new Set(["eval", "Function"]);
 
-/** Names whose calls hand out the value of a property that the source need not spell. */
-export const REFLECTIVE_READ_NAMES: ReadonlySet<string> = new Set([
-  "Reflect",
-  "getOwnPropertyDescriptor",
-  "getOwnPropertyDescriptors",
-]);
+/** (#8157) The read, on `Object` and `Reflect`, whose descriptor can hold an accessor's getter. */
+export const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+/** (#8651) That read for every own key, on `Object` alone. */
+export const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
 
 /**
  * Names that reach a prototype without spelling `X.prototype`:

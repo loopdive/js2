@@ -5,8 +5,9 @@
  */
 import { isBindingSiteName, isNonReferenceName, stripParens } from "../../shared/binding-writes.js";
 import {
+  DESCRIPTOR_READ,
+  DESCRIPTORS_READ,
   DYNAMIC_CODE_NAMES,
-  REFLECTIVE_READ_NAMES,
   isObservedConstructor,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
@@ -30,7 +31,13 @@ function isRegExpOperand(operand: ts.Expression | undefined, constInitializerOf:
  * Names under which a program reaches a method that no text of it spells: code from text, also through a function's
  * `constructor`, and reads by reflection.
  */
-const UNSPELLED_READS: ReadonlySet<string> = new Set([...DYNAMIC_CODE_NAMES, ...REFLECTIVE_READ_NAMES, "constructor"]);
+const UNSPELLED_READS: ReadonlySet<string> = new Set([
+  ...DYNAMIC_CODE_NAMES,
+  "Reflect",
+  DESCRIPTOR_READ,
+  DESCRIPTORS_READ,
+  "constructor",
+]);
 
 /** What the question asks of the program beside its text. */
 export interface ProgramReads {
