@@ -286,9 +286,13 @@ export function requireCompletedNativeStringCreate(
   if (!owner.filled) fail("missing canonical fill");
   completed(tx, owner.dependencies);
   tx.assertCompletedReservation(pack.create);
+  const { locals, body } = definition(tx, owner);
   if (
     owner.dependencies.layoutDependencies.realmState &&
-    preparedIrDataMismatch({ locals: pack.create.object.locals, body: pack.create.object.body }, definition(tx, owner))
+    preparedIrDataMismatch(
+      { locals: pack.create.object.locals, body: pack.create.object.body },
+      { locals, body: tx.storedBody(body) },
+    )
   )
     fail("noncanonical stateful StringCreate body");
   return pack;

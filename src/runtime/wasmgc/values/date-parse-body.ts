@@ -11,9 +11,9 @@
  *     optional `GMT` / `UTC` / `±HHMM` zone, any trailing text (a `(Coordinated Universal Time)` suffix).
  * Without a host there is no timezone database, so local time is UTC (offset 0).
  */
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DATE_MONTH_ABBR } from "../../../shared/contracts/date-components.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -56,20 +56,20 @@ const L_M0 = 20;
 const L_M1 = 21;
 const L_M2 = 22;
 
-const getI = (l: number): Instr => ({ op: "local.get", index: l });
-const setI = (l: number): Instr => ({ op: "local.set", index: l });
-const i32c = (v: number): Instr => ({ op: "i32.const", value: v });
-const i64c = (v: bigint): Instr => ({ op: "i64.const", value: v });
-const fail = (): Instr[] => [i32c(1), setI(L_FAIL)];
-const advance = (n: number): Instr[] => [getI(L_I), i32c(n), { op: "i32.add" }, setI(L_I)];
+const getI = (l: number): PlainInstr => ({ op: "local.get", index: l });
+const setI = (l: number): PlainInstr => ({ op: "local.set", index: l });
+const i32c = (v: number): PlainInstr => ({ op: "i32.const", value: v });
+const i64c = (v: bigint): PlainInstr => ({ op: "i64.const", value: v });
+const fail = (): NeutralInstr[] => [i32c(1), setI(L_FAIL)];
+const advance = (n: number): NeutralInstr[] => [getI(L_I), i32c(n), { op: "i32.add" }, setI(L_I)];
 // `if (!fail) { … }`: a failure short-circuits the remaining stages and leaves the accumulators well-defined.
-const guarded = (inner: Instr[]): Instr[] => [
+const guarded = (inner: NeutralInstr[]): NeutralInstr[] => [
   getI(L_FAIL),
   { op: "i32.eqz" },
   { op: "if", blockType: { kind: "empty" }, then: inner },
 ];
 // Whether `c` is in [lo, hi], an i32 bool.
-const cInRange = (lo: number, hi: number): Instr[] => [
+const cInRange = (lo: number, hi: number): NeutralInstr[] => [
   getI(L_C),
   i32c(lo),
   { op: "i32.ge_s" },
@@ -78,9 +78,9 @@ const cInRange = (lo: number, hi: number): Instr[] => [
   { op: "i32.le_s" },
   { op: "i32.and" },
 ];
-const cIsAlpha = (): Instr[] => [...cInRange(65, 90), ...cInRange(97, 122), { op: "i32.or" }];
+const cIsAlpha = (): NeutralInstr[] => [...cInRange(65, 90), ...cInRange(97, 122), { op: "i32.or" }];
 // acc-style `target = target*10 + (c - '0')`.
-const accumulate = (target: number): Instr[] => [
+const accumulate = (target: number): NeutralInstr[] => [
   getI(target),
   i64c(10n),
   { op: "i64.mul" },
@@ -95,18 +95,23 @@ const accumulate = (target: number): Instr[] => [
 /** The scanner's reads of the string's code units (`data`, an i16 array). */
 function scanner(dataTypeIdx: number) {
   // c = data[i]  (no bounds check; callers guard i<len first)
-  const loadC = (): Instr[] => [getI(L_DATA), getI(L_I), { op: "array.get_u", typeIdx: dataTypeIdx }, setI(L_C)];
+  const loadC = (): NeutralInstr[] => [
+    getI(L_DATA),
+    getI(L_I),
+    { op: "sequence.get_unsigned", type: dataTypeIdx },
+    setI(L_C),
+  ];
   // c = data[i+k]  (no advance; callers guard the bound)
-  const loadAt = (k: number): Instr[] => [
+  const loadAt = (k: number): NeutralInstr[] => [
     getI(L_DATA),
     getI(L_I),
     i32c(k),
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: dataTypeIdx },
+    { op: "sequence.get_unsigned", type: dataTypeIdx },
     setI(L_C),
   ];
   // `then` where another code unit follows (i<len), with it in `c`.
-  const ifMore = (then: Instr[], else_?: Instr[], type?: "i32"): Instr[] => [
+  const ifMore = (then: NeutralInstr[], else_?: NeutralInstr[], type?: "i32"): NeutralInstr[] => [
     getI(L_I),
     getI(L_LEN),
     { op: "i32.lt_s" },
@@ -118,30 +123,30 @@ function scanner(dataTypeIdx: number) {
     },
   ];
   // Leaves an i32 bool: (i<len) && data[i]==code.
-  const peekIs = (code: number): Instr[] => ifMore([getI(L_C), i32c(code), { op: "i32.eq" }], [i32c(0)], "i32");
+  const peekIs = (code: number): NeutralInstr[] => ifMore([getI(L_C), i32c(code), { op: "i32.eq" }], [i32c(0)], "i32");
   // Leaves an i32 bool: (i<len) && isAlpha(data[i]).
-  const peekLetter = (): Instr[] => ifMore(cIsAlpha(), [i32c(0)], "i32");
+  const peekLetter = (): NeutralInstr[] => ifMore(cIsAlpha(), [i32c(0)], "i32");
   // `then` where the next code unit is a digit (not consumed).
-  const ifDigitNext = (then: Instr[]): Instr[] =>
+  const ifDigitNext = (then: NeutralInstr[]): NeutralInstr[] =>
     ifMore([...cInRange(C_ZERO, C_NINE), { op: "if", blockType: { kind: "empty" }, then }]);
   // If the next code unit is `code`: consume it, then `then`.
-  const ifNext = (code: number, then: Instr[] = []): Instr[] => [
+  const ifNext = (code: number, then: NeutralInstr[] = []): NeutralInstr[] => [
     ...peekIs(code),
     { op: "if", blockType: { kind: "empty" }, then: [...advance(1), ...then] },
   ];
   // Leaves an i32 bool: (i<len) && data[i] is '+' or '-'.
-  const peekSign = (): Instr[] => [...peekIs(C_PLUS), ...peekIs(C_MINUS), { op: "i32.or" }];
+  const peekSign = (): NeutralInstr[] => [...peekIs(C_PLUS), ...peekIs(C_MINUS), { op: "i32.or" }];
   // Consume a run of the code units `peek` accepts: the back-edge (depth 1) leaves the `if` for the loop.
-  const skipWhile = (peek: () => Instr[]): Instr => ({
+  const skipWhile = (peek: () => NeutralInstr[]): NeutralInstr => ({
     op: "loop",
     blockType: { kind: "empty" },
     body: [...peek(), { op: "if", blockType: { kind: "empty" }, then: [...advance(1), { op: "br", depth: 1 }] }],
   });
   /** Exactly `n` decimal digits at `i` into `dest` (an i64), advancing `i`; fewer set `fail`. */
-  const readDigits = (n: number, dest: number): Instr[] => [
+  const readDigits = (n: number, dest: number): NeutralInstr[] => [
     i64c(0n),
     setI(L_ACC),
-    ...Array.from({ length: n }, (): Instr[] => [
+    ...Array.from({ length: n }, (): NeutralInstr[] => [
       getI(L_I),
       getI(L_LEN),
       { op: "i32.ge_s" },
@@ -167,7 +172,7 @@ function scanner(dataTypeIdx: number) {
     setI(dest),
   ];
   // if (i<len && data[i]==code) i++; else fail.
-  const expectChar = (code: number): Instr[] =>
+  const expectChar = (code: number): NeutralInstr[] =>
     ifMore(
       [
         getI(L_C),
@@ -182,10 +187,10 @@ function scanner(dataTypeIdx: number) {
 type Scanner = ReturnType<typeof scanner>;
 
 /** The flattened string's code units, the scan's bounds and the fields' defaults (month and day 1, UTC). */
-function prelude(layout: ParseLayout, flatten: FuncHandle): Instr[] {
-  const field = (index: number): Instr[] => [
+function prelude(layout: ParseLayout, flatten: FuncHandle): NeutralInstr[] {
+  const field = (index: number): NeutralInstr[] => [
     getI(L_FLAT),
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx: index },
+    { op: "record.get", type: layout.nativeStrTypeIdx, field: index },
   ];
   const defaults: [number, bigint][] = [
     [L_SIGN, 1n],
@@ -201,7 +206,7 @@ function prelude(layout: ParseLayout, flatten: FuncHandle): Instr[] {
     [L_TZM, 0n],
   ];
   return [
-    ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten)),
+    ...flattenStringParam(layout.anyStrTypeIdx, flatten),
     setI(L_FLAT),
     ...field(2),
     setI(L_DATA),
@@ -218,7 +223,7 @@ function prelude(layout: ParseLayout, flatten: FuncHandle): Instr[] {
 }
 
 /** `tzSign` from the sign at `i`, consumed, then the zone's hours. */
-const zoneHours = (s: Scanner): Instr[] => [
+const zoneHours = (s: Scanner): NeutralInstr[] => [
   ...s.peekIs(C_MINUS),
   { op: "if", blockType: { kind: "val", type: { kind: "i64" } }, then: [i64c(-1n)], else: [i64c(1n)] },
   setI(L_TZSIGN),
@@ -227,9 +232,9 @@ const zoneHours = (s: Scanner): Instr[] => [
 ];
 
 /** The Date Time String Format's fields (§21.4.1.32). */
-function isoFields(s: Scanner): Instr[] {
+function isoFields(s: Scanner): NeutralInstr[] {
   // An expanded year's six digits, times its sign.
-  const expandedYear = (): Instr[] => [
+  const expandedYear = (): NeutralInstr[] => [
     ...s.readDigits(6, L_YEAR),
     getI(L_YEAR),
     getI(L_SIGN),
@@ -298,9 +303,9 @@ function isoFields(s: Scanner): Instr[] {
   ];
 }
 /** The month named by the three letters at `i` (any case) into `month`, consumed; any other name sets `fail`. */
-function monthName(s: Scanner): Instr[] {
+function monthName(s: Scanner): NeutralInstr[] {
   // c lowercased into `reg`: select(c+32, c, isUpper), branch-free.
-  const lowercase = (reg: number): Instr[] => [
+  const lowercase = (reg: number): NeutralInstr[] => [
     getI(L_C),
     i32c(32),
     { op: "i32.add" },
@@ -309,12 +314,12 @@ function monthName(s: Scanner): Instr[] {
     { op: "select" },
     setI(reg),
   ];
-  const named = (name: string, month: number, otherwise: Instr[]): Instr[] => [
-    ...[L_M0, L_M1, L_M2].flatMap((reg, index): Instr[] => [
+  const named = (name: string, month: number, otherwise: NeutralInstr[]): NeutralInstr[] => [
+    ...[L_M0, L_M1, L_M2].flatMap((reg, index): NeutralInstr[] => [
       getI(reg),
       i32c(name.charCodeAt(index)),
       { op: "i32.eq" },
-      ...(index > 0 ? [{ op: "i32.and" } satisfies Instr] : []),
+      ...(index > 0 ? [{ op: "i32.and" } satisfies NeutralInstr] : []),
     ]),
     { op: "if", blockType: { kind: "empty" }, then: [i64c(BigInt(month)), setI(L_MONTH)], else: otherwise },
   ];
@@ -332,7 +337,7 @@ function monthName(s: Scanner): Instr[] {
       else: [
         ...[L_M0, L_M1, L_M2].flatMap((reg, k) => [...s.loadAt(k), ...lowercase(reg)]),
         ...DATE_MONTH_ABBR.reduceRight(
-          (otherwise: Instr[], name, index) => named(name.toLowerCase(), index + 1, otherwise),
+          (otherwise: NeutralInstr[], name, index) => named(name.toLowerCase(), index + 1, otherwise),
           fail(),
         ),
         ...guarded(advance(3)),
@@ -342,13 +347,13 @@ function monthName(s: Scanner): Instr[] {
 }
 
 /** The RFC 2822 / toString / toDateString forms' fields. */
-function rfcFields(s: Scanner): Instr[] {
+function rfcFields(s: Scanner): NeutralInstr[] {
   // A 1- or 2-digit day of the month.
-  const day = (): Instr[] => [
+  const day = (): NeutralInstr[] => [
     ...s.readDigits(1, L_DAY),
     ...guarded(s.ifDigitNext([...accumulate(L_DAY), ...advance(1)])),
   ];
-  const skipSpaces = (): Instr => s.skipWhile(() => s.peekIs(C_SPACE));
+  const skipSpaces = (): NeutralInstr => s.skipWhile(() => s.peekIs(C_SPACE));
   return [
     // An optional weekday: three letters followed by ',' (toUTCString) or by ' ' and a letter (toString); a leading
     // month is followed by ' ' and a digit. The test reads the code units at i+3 and i+4: a string that ends before
@@ -429,8 +434,8 @@ function rfcFields(s: Scanner): Instr[] {
 }
 
 /** The whole string consumed, and every field in range: else `fail`. */
-function validated(): Instr[] {
-  const outside = (l: number, lo: bigint, hi: bigint): Instr[] => [
+function validated(): NeutralInstr[] {
+  const outside = (l: number, lo: bigint, hi: bigint): NeutralInstr[] => [
     getI(l),
     i64c(lo),
     { op: "i64.lt_s" },
@@ -468,8 +473,8 @@ function validated(): Instr[] {
 }
 
 /** NaN on a failure, else days*86400000 + h*3600000 + m*60000 + s*1000 + ms - tzSign*(tzH*3600000 + tzM*60000). */
-function composed(daysFromCivil: FuncHandle): Instr[] {
-  const scaled = (local: number, unit: bigint): Instr[] => [getI(local), i64c(unit), { op: "i64.mul" }];
+function composed(daysFromCivil: FuncHandle): NeutralInstr[] {
+  const scaled = (local: number, unit: bigint): NeutralInstr[] => [getI(local), i64c(unit), { op: "i64.mul" }];
   return [
     getI(L_FAIL),
     {
@@ -531,7 +536,7 @@ export function buildDateParse(
   layout: ParseLayout,
   flatten: FuncHandle,
   daysFromCivil: FuncHandle,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const s = scanner(layout.nativeStrDataTypeIdx);
   return {
     locals: parseLocals(layout),

@@ -16,7 +16,7 @@ import {
   JS_STRING_WIDE,
 } from "../../shared/contracts/quickjs-layout.js";
 import type { DeclaredTypes } from "./declared-types.js";
-import { i32, op } from "./emit.js";
+import { get, i32, op, trapIf } from "./emit.js";
 
 /**
  * `string-length` is the length of a `JSString`, whose top bit says that the characters are 16 bits wide.
@@ -181,4 +181,36 @@ export function store({ storage, offset }: FieldLayout): Instr[] {
     case "string-start":
       return [i32(1), op("i32.shl"), { op: "i32.store", align: 2, offset }];
   }
+}
+
+/**
+ * Traps unless `[start, start + count)` lies in the sequence. Null needs no test of its own: its length is zero, which
+ * only an empty range at zero passes, or lies outside of memory.
+ */
+export function checkRange(sequence: number, start: number, count: number, layout: SequenceLayout): Instr[] {
+  const wide = op("i64.extend_i32_u");
+  return [
+    get(start),
+    wide,
+    get(count),
+    wide,
+    op("i64.add"),
+    get(sequence),
+    ...load(layout.length),
+    wide,
+    op("i64.gt_u"),
+    trapIf(),
+  ];
+}
+/** `[] -> [address]`. */
+export function elementAddress(sequence: number, index: number, { elements, elementSize }: SequenceLayout): Instr[] {
+  return [
+    get(sequence),
+    i32(elements.offset),
+    op("i32.add"),
+    get(index),
+    i32(elementSize),
+    op("i32.mul"),
+    op("i32.add"),
+  ];
 }

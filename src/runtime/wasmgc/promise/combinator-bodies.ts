@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { closureBagInitInstr } from "../values/closure-layouts.js";
+import type { FuncHandle, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { PROMISE_STATE_PENDING, PROMISE_STATE_FULFILLED, PROMISE_STATE_REJECTED } from "./settlement-bodies.js";
 import { buildPromiseReactionHandled } from "./rejection-event-bodies.js";
 
@@ -19,7 +21,6 @@ export interface CombinatorSubscriptionDispatchResources extends CombinatorCaptu
 
 export interface CombinatorSubscriptionResources extends CombinatorSubscriptionDispatchResources {
   readonly resolveValueFuncIdx: FuncHandle;
-  readonly bagInit: { readonly op: "ref.null.extern" };
 }
 
 export interface CombinatorAllFulfillResources extends CombinatorCaptureTypes {
@@ -49,7 +50,6 @@ export interface NativePromiseCombinatorVectorResources {
   readonly rejectReactionFuncIdx: FuncHandle;
   readonly fulfillFuncIdx: FuncHandle;
   readonly rejectFuncIdx: FuncHandle;
-  readonly bagInit: { readonly op: "ref.null.extern" };
   readonly emptyResult:
     | { readonly kind: "fulfill-vector" }
     | { readonly kind: "pending" }
@@ -69,7 +69,7 @@ export function buildSubscribeLocals(promiseTypeIdx: TypeHandle): LocalDef[] {
   ];
 }
 
-export function buildSubscribeBody(ids: CombinatorSubscriptionResources): Instr[] {
+export function buildSubscribeBody(ids: CombinatorSubscriptionResources): NeutralInstr[] {
   if (!Number.isInteger(ids.resolveValueFuncIdx) || ids.resolveValueFuncIdx < 0) {
     throw new Error("native combinator subscription requires a resolved resolve-value function handle");
   }
@@ -80,15 +80,15 @@ export function buildSubscribeBody(ids: CombinatorSubscriptionResources): Instr[
     // other value is wrapped in a synchronously-FULFILLED `$Promise` so the
     // dispatch below is uniform (mirrors spec PromiseResolve for a non-thenable).
     { op: "local.get", index: INPUT },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: ids.promiseTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: ids.promiseTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: INPUT },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: ids.promiseTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.as", type: ids.promiseTypeIdx },
         { op: "local.set", index: P },
       ],
       // (#5143 Step 1a) Spec PromiseResolve(C, x): allocate a fresh
@@ -102,24 +102,24 @@ export function buildSubscribeBody(ids: CombinatorSubscriptionResources): Instr[
         // wrap, one extra struct + call).
         [
           { op: "i32.const", value: PROMISE_STATE_PENDING },
-          { op: "ref.null.extern" },
-          { op: "ref.null.extern" },
-          { op: ids.bagInit.op },
+          { op: "value.null" },
+          { op: "value.null" },
+          closureBagInitInstr(),
           { op: "i32.const", value: 0 },
-          { op: "struct.new", typeIdx: ids.promiseTypeIdx },
+          { op: "record.new", type: ids.promiseTypeIdx },
           { op: "local.set", index: P },
           { op: "local.get", index: P },
           { op: "local.get", index: INPUT },
           { op: "call", funcIdx: ids.resolveValueFuncIdx },
           { op: "drop" },
-        ] satisfies Instr[],
+        ] satisfies NeutralInstr[],
     },
 
     ...buildSubscribeDispatchBody(ids),
   ];
 }
 
-export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchResources): Instr[] {
+export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchResources): NeutralInstr[] {
   const STATE = 1;
   const INDEX = 2;
   const FULFILL_FN = 3;
@@ -131,11 +131,11 @@ export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchRe
     ...buildPromiseReactionHandled(ids.rejectionDispatchFuncIdx, ids.promiseTypeIdx, P),
     // caps = $CombinatorElemCaps{ state, index } (boxed to externref).
     { op: "local.get", index: STATE },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: ids.stateTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: ids.stateTypeIdx },
     { op: "local.get", index: INDEX },
-    { op: "struct.new", typeIdx: ids.elemCapsTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: ids.elemCapsTypeIdx },
+    { op: "value.from_object" },
     { op: "local.set", index: CAPS },
 
     // (#2958) Subscribing to this input attaches a reaction — the combinator is
@@ -146,12 +146,12 @@ export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchRe
       ? ([
           { op: "local.get", index: P },
           { op: "call", funcIdx: ids.markRejectionHandledFuncIdx },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
 
     // Dispatch on the (possibly already-settled) promise state.
     { op: "local.get", index: P },
-    { op: "struct.get", typeIdx: ids.promiseTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: ids.promiseTypeIdx, field: 0 },
     { op: "i32.const", value: PROMISE_STATE_FULFILLED },
     { op: "i32.eq" },
     {
@@ -162,12 +162,12 @@ export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchRe
         { op: "local.get", index: FULFILL_FN },
         { op: "local.get", index: CAPS },
         { op: "local.get", index: P },
-        { op: "struct.get", typeIdx: ids.promiseTypeIdx, fieldIdx: 1 },
+        { op: "record.get", type: ids.promiseTypeIdx, field: 1 },
         { op: "call", funcIdx: ids.enqueueFuncIdx },
       ],
       else: [
         { op: "local.get", index: P },
-        { op: "struct.get", typeIdx: ids.promiseTypeIdx, fieldIdx: 0 },
+        { op: "record.get", type: ids.promiseTypeIdx, field: 0 },
         { op: "i32.const", value: PROMISE_STATE_REJECTED },
         { op: "i32.eq" },
         {
@@ -178,7 +178,7 @@ export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchRe
             { op: "local.get", index: REJECT_FN },
             { op: "local.get", index: CAPS },
             { op: "local.get", index: P },
-            { op: "struct.get", typeIdx: ids.promiseTypeIdx, fieldIdx: 1 },
+            { op: "record.get", type: ids.promiseTypeIdx, field: 1 },
             { op: "call", funcIdx: ids.enqueueFuncIdx },
           ],
           else: [
@@ -189,10 +189,10 @@ export function buildSubscribeDispatchBody(ids: CombinatorSubscriptionDispatchRe
             { op: "local.get", index: REJECT_FN },
             { op: "local.get", index: CAPS },
             { op: "local.get", index: P },
-            { op: "struct.get", typeIdx: ids.promiseTypeIdx, fieldIdx: 2 },
-            { op: "struct.new", typeIdx: cbTypeIdx },
-            { op: "extern.convert_any" },
-            { op: "struct.set", typeIdx: ids.promiseTypeIdx, fieldIdx: 2 },
+            { op: "record.get", type: ids.promiseTypeIdx, field: 2 },
+            { op: "record.new", type: cbTypeIdx },
+            { op: "value.from_object" },
+            { op: "record.set", type: ids.promiseTypeIdx, field: 2 },
           ],
         },
       ],
@@ -212,7 +212,7 @@ export function buildAllFulfillLocals(ids: CombinatorCaptureTypes): LocalDef[] {
   ];
 }
 
-export function buildAllFulfillBody(ids: CombinatorAllFulfillResources): Instr[] {
+export function buildAllFulfillBody(ids: CombinatorAllFulfillResources): NeutralInstr[] {
   const CAPS = 0;
   const VALUE = 1;
   const C = 2;
@@ -220,29 +220,29 @@ export function buildAllFulfillBody(ids: CombinatorAllFulfillResources): Instr[]
   const REM = 4;
   return [
     { op: "local.get", index: CAPS },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: ids.elemCapsTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: ids.elemCapsTypeIdx },
     { op: "local.set", index: C },
     { op: "local.get", index: C },
-    { op: "struct.get", typeIdx: ids.elemCapsTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: ids.elemCapsTypeIdx, field: 0 },
     { op: "local.set", index: ST },
 
     // results[index] = value
     { op: "local.get", index: ST },
-    { op: "struct.get", typeIdx: ids.stateTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: ids.stateTypeIdx, field: 1 },
     { op: "local.get", index: C },
-    { op: "struct.get", typeIdx: ids.elemCapsTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: ids.elemCapsTypeIdx, field: 1 },
     { op: "local.get", index: VALUE },
-    { op: "array.set", typeIdx: ids.arrTypeIdx },
+    { op: "sequence.set", type: ids.arrTypeIdx },
 
     // remaining -= 1
     { op: "local.get", index: ST },
     { op: "local.get", index: ST },
-    { op: "struct.get", typeIdx: ids.stateTypeIdx, fieldIdx: 3 },
+    { op: "record.get", type: ids.stateTypeIdx, field: 3 },
     { op: "i32.const", value: 1 },
     { op: "i32.sub" },
     { op: "local.tee", index: REM },
-    { op: "struct.set", typeIdx: ids.stateTypeIdx, fieldIdx: 3 },
+    { op: "record.set", type: ids.stateTypeIdx, field: 3 },
 
     // if remaining == 0: fulfill the result promise with the results vec.
     { op: "local.get", index: REM },
@@ -252,14 +252,14 @@ export function buildAllFulfillBody(ids: CombinatorAllFulfillResources): Instr[]
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: ST },
-        { op: "struct.get", typeIdx: ids.stateTypeIdx, fieldIdx: 0 },
+        { op: "record.get", type: ids.stateTypeIdx, field: 0 },
         // vec = struct.new $vec(length, resultsArr)
         { op: "local.get", index: ST },
-        { op: "struct.get", typeIdx: ids.stateTypeIdx, fieldIdx: 2 },
+        { op: "record.get", type: ids.stateTypeIdx, field: 2 },
         { op: "local.get", index: ST },
-        { op: "struct.get", typeIdx: ids.stateTypeIdx, fieldIdx: 1 },
-        { op: "struct.new", typeIdx: ids.vecTypeIdx },
-        { op: "extern.convert_any" },
+        { op: "record.get", type: ids.stateTypeIdx, field: 1 },
+        { op: "record.new", type: ids.vecTypeIdx },
+        { op: "value.from_object" },
         { op: "call", funcIdx: ids.fulfillFuncIdx },
         { op: "drop" },
       ],
@@ -279,7 +279,7 @@ export function buildSettleWrapperLocals(ids: CombinatorCaptureTypes): LocalDef[
   ];
 }
 
-export function buildSettleResultBody(ids: CombinatorCaptureTypes, settleFuncIdx: FuncHandle): Instr[] {
+export function buildSettleResultBody(ids: CombinatorCaptureTypes, settleFuncIdx: FuncHandle): NeutralInstr[] {
   const CAPS = 0;
   const VALUE = 1;
   const C = 2;
@@ -289,14 +289,14 @@ export function buildSettleResultBody(ids: CombinatorCaptureTypes, settleFuncIdx
   // exactly the "first wins" (race) / "first rejection wins" (all) semantics.
   return [
     { op: "local.get", index: CAPS },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: ids.elemCapsTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.as", type: ids.elemCapsTypeIdx },
     { op: "local.set", index: C },
     { op: "local.get", index: C },
-    { op: "struct.get", typeIdx: ids.elemCapsTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: ids.elemCapsTypeIdx, field: 0 },
     { op: "local.set", index: ST },
     { op: "local.get", index: ST },
-    { op: "struct.get", typeIdx: ids.stateTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: ids.stateTypeIdx, field: 0 },
     { op: "local.get", index: VALUE },
     { op: "call", funcIdx: settleFuncIdx },
     // __promise_fulfill/__promise_reject return the settled value — that is the
@@ -304,11 +304,11 @@ export function buildSettleResultBody(ids: CombinatorCaptureTypes, settleFuncIdx
   ];
 }
 
-export function buildRaceFulfillBody(ids: CombinatorCaptureTypes, fulfillFuncIdx: FuncHandle): Instr[] {
+export function buildRaceFulfillBody(ids: CombinatorCaptureTypes, fulfillFuncIdx: FuncHandle): NeutralInstr[] {
   return buildSettleResultBody(ids, fulfillFuncIdx);
 }
 
-export function buildRejectBody(ids: CombinatorCaptureTypes, rejectFuncIdx: FuncHandle): Instr[] {
+export function buildRejectBody(ids: CombinatorCaptureTypes, rejectFuncIdx: FuncHandle): NeutralInstr[] {
   return buildSettleResultBody(ids, rejectFuncIdx);
 }
 
@@ -316,30 +316,30 @@ export function buildRejectBody(ids: CombinatorCaptureTypes, rejectFuncIdx: Func
 export function buildNativePromiseCombinatorVectorBody(
   ids: NativePromiseCombinatorVectorResources,
   locals: NativePromiseCombinatorVectorLocals,
-  opts?: { readonly notIterLocal: number; readonly rejectReason: readonly Instr[] },
-): Instr[] {
+  opts?: { readonly notIterLocal: number; readonly rejectReason: readonly NeutralInstr[] },
+): NeutralInstr[] {
   const { argVecLocal, resultLocal, arrLocal, stateLocal, nLocal, iLocal } = locals;
   const { argVecTypeIdx, argArrTypeIdx } = ids;
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
   // n = argVec.length — the vec's LOGICAL length (field 0), not the backing
   // array's capacity (`array.len` over-reports after push growth).
   body.push({ op: "local.get", index: argVecLocal });
-  body.push({ op: "ref.as_non_null" });
-  body.push({ op: "struct.get", typeIdx: argVecTypeIdx, fieldIdx: 0 });
+  body.push({ op: "object.non_null" });
+  body.push({ op: "record.get", type: argVecTypeIdx, field: 0 });
   body.push({ op: "local.set", index: nLocal });
 
   // Pending result promise.
   body.push({ op: "i32.const", value: PROMISE_STATE_PENDING });
-  body.push({ op: "ref.null.extern" });
-  body.push({ op: "ref.null.extern" });
-  body.push({ op: ids.bagInit.op });
+  body.push({ op: "value.null" });
+  body.push({ op: "value.null" });
+  body.push(closureBagInitInstr());
   body.push({ op: "i32.const", value: 0 });
-  body.push({ op: "struct.new", typeIdx: ids.promiseTypeIdx });
+  body.push({ op: "record.new", type: ids.promiseTypeIdx });
   body.push({ op: "local.set", index: resultLocal });
 
   // Backing results array sized n (only meaningful for `all`; `race` ignores it).
   body.push({ op: "local.get", index: nLocal });
-  body.push({ op: "array.new_default", typeIdx: ids.arrTypeIdx });
+  body.push({ op: "sequence.new_default", type: ids.arrTypeIdx });
   body.push({ op: "local.set", index: arrLocal });
 
   // $CombinatorState{ resultPromise, resultsArr, length=n, remaining=n }.
@@ -347,7 +347,7 @@ export function buildNativePromiseCombinatorVectorBody(
   body.push({ op: "local.get", index: arrLocal });
   body.push({ op: "local.get", index: nLocal });
   body.push({ op: "local.get", index: nLocal });
-  body.push({ op: "struct.new", typeIdx: ids.stateTypeIdx });
+  body.push({ op: "record.new", type: ids.stateTypeIdx });
   body.push({ op: "local.set", index: stateLocal });
 
   // (#2922) Dynamic-argument mode: a not-iterable argument settles the result
@@ -384,8 +384,8 @@ export function buildNativePromiseCombinatorVectorBody(
         { op: "local.get", index: resultLocal },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: arrLocal },
-        { op: "struct.new", typeIdx: ids.vecTypeIdx },
-        { op: "extern.convert_any" },
+        { op: "record.new", type: ids.vecTypeIdx },
+        { op: "value.from_object" },
         { op: "call", funcIdx: ids.fulfillFuncIdx },
         { op: "drop" },
       ],
@@ -400,8 +400,8 @@ export function buildNativePromiseCombinatorVectorBody(
         { op: "local.get", index: resultLocal },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: arrLocal },
-        { op: "struct.new", typeIdx: ids.vecTypeIdx },
-        { op: "extern.convert_any" },
+        { op: "record.new", type: ids.vecTypeIdx },
+        { op: "value.from_object" },
         { op: "call", funcIdx: ids.emptyResult.aggregateErrorFuncIdx },
         { op: "call", funcIdx: ids.rejectFuncIdx },
         { op: "drop" },
@@ -431,15 +431,15 @@ export function buildNativePromiseCombinatorVectorBody(
 
           // element: argVec.data[i] — externref, subscribe's input directly.
           { op: "local.get", index: argVecLocal },
-          { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: argVecTypeIdx, fieldIdx: 1 },
+          { op: "object.non_null" },
+          { op: "record.get", type: argVecTypeIdx, field: 1 },
           { op: "local.get", index: iLocal },
-          { op: "array.get", typeIdx: argArrTypeIdx },
+          { op: "sequence.get", type: argArrTypeIdx },
           { op: "local.get", index: stateLocal },
-          { op: "extern.convert_any" },
+          { op: "value.from_object" },
           { op: "local.get", index: iLocal },
-          { op: "ref.func", funcIdx: ids.fulfillReactionFuncIdx },
-          { op: "ref.func", funcIdx: ids.rejectReactionFuncIdx },
+          { op: "function.value", function: ids.fulfillReactionFuncIdx },
+          { op: "function.value", function: ids.rejectReactionFuncIdx },
           { op: "call", funcIdx: ids.subscribeFuncIdx },
 
           // i++
@@ -455,6 +455,6 @@ export function buildNativePromiseCombinatorVectorBody(
   });
 
   body.push({ op: "local.get", index: resultLocal });
-  body.push({ op: "extern.convert_any" });
+  body.push({ op: "value.from_object" });
   return body;
 }

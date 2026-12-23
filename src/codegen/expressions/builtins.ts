@@ -36,6 +36,8 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
+import type { PlainInstr } from "../../wasm/model/neutral-instructions.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
 
@@ -178,7 +180,7 @@ export function ensureDateCivilHelper(ctx: CodegenContext): number {
     name: "__date_civil_from_days",
     typeIdx: funcTypeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, func);
@@ -208,7 +210,7 @@ export function ensureDateDaysFromCivilHelper(ctx: CodegenContext): number {
     name: "__date_days_from_civil",
     typeIdx: funcTypeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
 
@@ -307,7 +309,7 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
   );
 
   /** `(local / divisor) % modulo` as an i32. */
-  const field = (local: number, divisor: bigint, modulo = 100n): Instr[] => [
+  const field = (local: number, divisor: bigint, modulo = 100n): PlainInstr[] => [
     { op: "local.get", index: local },
     { op: "i64.const", value: divisor },
     { op: "i64.div_s" },
@@ -316,7 +318,7 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     { op: "i32.wrap_i64" },
   ];
   const fields = {
-    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies Instr[],
+    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies PlainInstr[],
     month: field(L_PACKED, 100n),
     date: field(L_PACKED, 1n),
     hours: field(L_MSDAY, 3600000n),
@@ -325,7 +327,7 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     milliseconds: field(L_MSDAY, 1n, 1000n),
   };
   const text = isoTextLocals(ctx, L_TMP + 1);
-  body.push(...isoDateText(ctx, text.at, (name) => fields[name]));
+  body.push(...neutralToGc(isoDateText(ctx, text.at, (name) => fields[name])));
 
   pushDefinedFunc(ctx, funcIdx, {
     name: "__date_iso_string",
@@ -366,7 +368,8 @@ export function ensureDateFormatStringHelper(ctx: CodegenContext): number {
   ctx.funcMap.set("__date_format_string", funcIdx);
 
   const { locals, body } = buildDateFormatString(ctx, civilIdx);
-  pushDefinedFunc(ctx, funcIdx, { name: "__date_format_string", typeIdx: funcTypeIdx, locals, body, exported: false });
+  const name = "__date_format_string";
+  pushDefinedFunc(ctx, funcIdx, { name, typeIdx: funcTypeIdx, locals, body: neutralToGc(body), exported: false });
 
   return funcIdx;
 }
@@ -891,7 +894,7 @@ function compileDateMethodCall(
       fctx.body.push({ op: "local.set", index: tempArg });
 
       const clipped = allocTempLocal(fctx, { kind: "i64" });
-      fctx.body.push(...storeDateTimeClip(dateTypeIdx, tempRef, tempArg, clipped));
+      fctx.body.push(...neutralToGc(storeDateTimeClip(dateTypeIdx, tempRef, tempArg, clipped)));
       releaseTempLocal(fctx, clipped);
       releaseTempLocal(fctx, tempArg);
     } else {

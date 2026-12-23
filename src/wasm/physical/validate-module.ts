@@ -4,9 +4,18 @@
 // Every index an instruction, type, import, export or start names must resolve, with the right resource kind. The
 // completion ledger (`module-reservations.ts`) runs the same checks incrementally at reserve, fill and seal time;
 // `assertPhysicalModule` runs them once over the finished module, so a defect introduced after a fill is still seen.
-// The functions are stateless and read only the storage they are given.
+// The functions are stateless and read only the storage they are given. Its bodies may hold neutral operations, GC
+// instructions or both.
 
-import type { FuncHandle, Instr, ValType } from "../model/instructions.js";
+import type { FuncHandle, ValType } from "../model/instructions.js";
+import {
+  ANY_OBJECT,
+  COMPARABLE_OBJECT,
+  type LoweredInstr,
+  type NeutralInstr,
+  NO_OBJECT,
+  SMALL_INTEGER,
+} from "../model/neutral-instructions.js";
 import type { TypeDef, FuncTypeDef, ImportDesc, WasmExport } from "../model/module-records.js";
 import type { PhysicalModuleStorage } from "./module-reservations.js";
 import { STABLE_FUNC_BASE } from "./function-handles.js";
@@ -18,32 +27,36 @@ type FlatType = Exclude<TypeDef, { kind: "rec" }>;
 /** Abstract heap immediates of the reference casts and `ref.null` are not module type indices. */
 const ABSTRACT_HEAP_OPS = new Set(["ref.cast", "ref.cast_null", "ref.test", "ref.null"]);
 const ABSTRACT_HEAP_TYPES = new Set([-15, -16, -17, -18, -19, -20, -21, -22, -23, -24, -25]);
+const UNDECLARED_OBJECTS: ReadonlySet<number> = new Set([ANY_OBJECT, COMPARABLE_OBJECT, SMALL_INTEGER, NO_OBJECT]);
 
 function fail(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
 }
 
-export function checkIndex(index: number, count: number, kind: string): void {
+function checkIndex(index: number, count: number, kind: string): void {
   if (!Number.isInteger(index) || index < 0 || index >= count) fail(`unresolved ${kind} index ${index}`);
 }
 
-function importCount(module: PhysicalModuleStorage, kind: ImportDesc["kind"]): number {
+function importCount(module: PhysicalModuleStorage<unknown>, kind: ImportDesc["kind"]): number {
   return module.imports.filter((record) => record.desc.kind === kind).length;
 }
 
-export function physicalType(module: PhysicalModuleStorage, index: number): Exclude<FlatType, { kind: "sub" }> {
+export function physicalType(
+  module: PhysicalModuleStorage<unknown>,
+  index: number,
+): Exclude<FlatType, { kind: "sub" }> {
   const type = physicalTypeDefinition(module.types, index);
   if (!type) fail(`unresolved type index ${index}`);
   return type.kind === "sub" ? type.type : type;
 }
 
-function physicalFunctionType(module: PhysicalModuleStorage, index: number): FuncTypeDef {
+function physicalFunctionType(module: PhysicalModuleStorage<unknown>, index: number): FuncTypeDef {
   const type = physicalType(module, index);
   if (type.kind !== "func") fail(`type ${index} is not a function signature`);
   return type;
 }
 
-export function assertPhysicalValue(module: PhysicalModuleStorage, value: ValType): void {
+export function assertPhysicalValue(module: PhysicalModuleStorage<unknown>, value: ValType): void {
   if (value.kind === "ref" || value.kind === "ref_null") physicalType(module, value.typeIdx);
 }
 
@@ -71,7 +84,7 @@ export function assertPhysicalFinalParents(types: readonly TypeDef[]): void {
   }
 }
 
-function assertType(module: PhysicalModuleStorage, type: TypeDef): void {
+function assertType(module: PhysicalModuleStorage<unknown>, type: TypeDef): void {
   switch (type.kind) {
     case "func":
       for (const value of [...type.params, ...type.results]) assertPhysicalValue(module, value);
@@ -98,7 +111,7 @@ function assertType(module: PhysicalModuleStorage, type: TypeDef): void {
   }
 }
 
-function assertCanonicalGroup(module: PhysicalModuleStorage): void {
+function assertCanonicalGroup(module: PhysicalModuleStorage<unknown>): void {
   const group = module.canonicalRuntimeRecGroup;
   if (group === undefined) return;
   const count = indexPhysicalTypes(module.types).entries.length;
@@ -110,7 +123,7 @@ function assertCanonicalGroup(module: PhysicalModuleStorage): void {
 }
 
 /** Every type, import, function, global, tag, table, memory and data declaration resolves. */
-export function assertPhysicalResources(module: PhysicalModuleStorage): void {
+export function assertPhysicalResources(module: PhysicalModuleStorage<unknown>): void {
   assertCanonicalGroup(module);
   assertPhysicalFinalParents(module.types);
   for (const type of module.types) assertType(module, type);
@@ -149,7 +162,7 @@ export function assertPhysicalResources(module: PhysicalModuleStorage): void {
   }
 }
 
-export function physicalFunctionIndex(module: PhysicalModuleStorage, handle: FuncHandle): number {
+export function physicalFunctionIndex(module: PhysicalModuleStorage<unknown>, handle: FuncHandle): number {
   if (handle >= STABLE_FUNC_BASE) {
     const position = module.funcOrdinalToPosition[handle - STABLE_FUNC_BASE];
     if (position === undefined) fail(`unresolved function handle ${handle}`);
@@ -161,18 +174,62 @@ export function physicalFunctionIndex(module: PhysicalModuleStorage, handle: Fun
 }
 
 /** Match direct calls against a resolved function index, including stable reservation handles. */
-export function directCallMatcher(module: PhysicalModuleStorage) {
-  return (op: Instr | undefined, target: number): op is Extract<Instr, { op: "call" }> =>
+export function directCallMatcher(module: PhysicalModuleStorage<unknown>) {
+  return (op: NeutralInstr | undefined, target: number): op is Extract<NeutralInstr, { op: "call" }> =>
     op?.op === "call" && physicalFunctionIndex(module, op.funcIdx) === target;
+}
+
+/** Every object operation names a declared type of its kind. */
+function assertObjectOperation(module: PhysicalModuleStorage<unknown>, instr: LoweredInstr): void {
+  const declared = (type: number, kind: FlatType["kind"]) => {
+    const found = physicalType(module, type);
+    if (found.kind !== kind) fail(`wrong resource kind for ${instr.op}`);
+    return found;
+  };
+  switch (instr.op) {
+    case "record.new":
+      declared(instr.type, "struct");
+      break;
+    case "record.get":
+    case "record.set": {
+      const record = declared(instr.type, "struct");
+      if (record.kind === "struct") checkIndex(instr.field, record.fields.length, "record field");
+      break;
+    }
+    case "sequence.new":
+    case "sequence.new_default":
+    case "sequence.new_fixed":
+    case "sequence.get":
+    case "sequence.get_unsigned":
+    case "sequence.set":
+    case "sequence.fill":
+    case "sequence.scan":
+      declared(instr.type, "array");
+      break;
+    case "sequence.copy":
+      declared(instr.to, "array");
+      declared(instr.from, "array");
+      break;
+    case "object.is":
+    case "object.as":
+    case "object.null":
+      if (instr.type !== undefined && !UNDECLARED_OBJECTS.has(instr.type)) physicalType(module, instr.type);
+      break;
+    case "function.call":
+    case "function.tail_call":
+      declared(instr.type, "func");
+  }
 }
 
 /** Every index an instruction names resolves to a resource of the kind the opcode needs. */
 export function assertPhysicalInstructions(
-  module: PhysicalModuleStorage,
-  body: readonly Instr[],
+  module: PhysicalModuleStorage<unknown>,
+  body: readonly LoweredInstr[],
   refTargets?: Set<number>,
 ): void {
   for (const instr of body) {
+    assertObjectOperation(module, instr);
+    if (instr.op === "function.value") refTargets?.add(physicalFunctionIndex(module, instr.function));
     if ("funcIdx" in instr) {
       const index = physicalFunctionIndex(module, instr.funcIdx);
       if (instr.op === "ref.func") refTargets?.add(index);
@@ -184,7 +241,12 @@ export function assertPhysicalInstructions(
         (instr.op.startsWith("array.") && type.kind !== "array")
       )
         fail(`wrong resource kind for ${instr.op}`);
-      if (instr.op === "call_indirect" || instr.op === "call_ref" || instr.op === "return_call_ref")
+      if (
+        instr.op === "call_indirect" ||
+        instr.op === "return_call_indirect" ||
+        instr.op === "call_ref" ||
+        instr.op === "return_call_ref"
+      )
         physicalFunctionType(module, instr.typeIdx);
       if ("fieldIdx" in instr && type.kind === "struct") checkIndex(instr.fieldIdx, type.fields.length, "struct field");
     }
@@ -224,8 +286,8 @@ export function assertPhysicalInstructions(
   }
 }
 
-/** Every `ref.func` in a function body names a function an element, global, export or declaration publishes. */
-export function assertDeclaredFunctionReferences(module: PhysicalModuleStorage): void {
+/** Every function value in a body names a function an element, global, export or declaration publishes. */
+export function assertDeclaredFunctionReferences(module: PhysicalModuleStorage<LoweredInstr>): void {
   const declared = new Set<number>();
   for (const handle of module.declaredFuncRefs) declared.add(physicalFunctionIndex(module, handle));
   for (const element of module.elements) {
@@ -244,7 +306,7 @@ export function assertDeclaredFunctionReferences(module: PhysicalModuleStorage):
   }
 }
 
-function assertExports(module: PhysicalModuleStorage): void {
+function assertExports(module: PhysicalModuleStorage<unknown>): void {
   const spaces: Record<WasmExport["desc"]["kind"], number> = {
     func: importCount(module, "func") + module.functions.length,
     global: importCount(module, "global") + module.globals.length,
@@ -266,12 +328,12 @@ export function claimExportName(names: Set<string>, name: string): void {
 }
 
 /** The start function takes and returns nothing. */
-export function assertStartSignature(module: PhysicalModuleStorage, typeIdx: number): void {
+export function assertStartSignature(module: PhysicalModuleStorage<unknown>, typeIdx: number): void {
   const signature = physicalFunctionType(module, typeIdx);
   if (signature.params.length || signature.results.length) fail("start function must have signature () -> ()");
 }
 
-function assertStart(module: PhysicalModuleStorage): void {
+function assertStart(module: PhysicalModuleStorage<unknown>): void {
   if (module.startFuncIdx === undefined) return;
   const index = physicalFunctionIndex(module, module.startFuncIdx);
   const imports = module.imports.filter((record) => record.desc.kind === "func");
@@ -284,7 +346,7 @@ function assertStart(module: PhysicalModuleStorage): void {
 }
 
 /** Stage 4 entry: the finished module's every index resolves; exports are unique; the start function is `() -> ()`. */
-export function assertPhysicalModule(module: PhysicalModuleStorage): void {
+export function assertPhysicalModule(module: PhysicalModuleStorage<LoweredInstr>): void {
   assertPhysicalResources(module);
   for (const fn of module.functions) {
     for (const local of fn.locals) assertPhysicalValue(module, local.type);

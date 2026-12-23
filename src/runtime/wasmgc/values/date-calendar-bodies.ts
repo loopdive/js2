@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { dateTimeClip, dateTimeValue } from "./date-time-clip.js";
 
 interface CalendarDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 // ─── Packed civil-date decode (negative-year safe) ──────────────────────────
@@ -23,12 +24,17 @@ interface CalendarDefinition {
 // on the stack (consumed) and write the requested field. They assume the value
 // is `__date_civil_from_days`'s output so `mmdd` is non-negative.
 
+/** A neutral or a GC body: both take plain instructions. */
+interface PlainSink {
+  push(...instrs: PlainInstr[]): unknown;
+}
+
 /**
  * Emit `floor(packed / 10000)` (the calendar year) from a packed civil value
  * on the stack. `tmpLocal` is a scratch i64 local. Leaves the year i64 on the
  * stack.
  */
-export function emitPackedYear(out: Instr[], tmpLocal: number): void {
+export function emitPackedYear(out: PlainSink, tmpLocal: number): void {
   // tmp = packed
   out.push({ op: "local.tee", index: tmpLocal });
   // q = packed / 10000  (trunc toward zero)
@@ -57,7 +63,7 @@ export function emitPackedYear(out: Instr[], tmpLocal: number): void {
  * holds the packed value; `yearTmp` is a scratch i64 local for the floored
  * year. Leaves the `mmdd` i64 on the stack.
  */
-export function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number): void {
+export function emitPackedMmdd(out: PlainSink, tmpLocal: number, yearTmp: number): void {
   emitPackedYear(out, tmpLocal); // floor year on stack; packed in tmpLocal
   out.push({ op: "local.set", index: yearTmp });
   // mmdd = packed - year*10000
@@ -72,7 +78,7 @@ export function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number):
 
 /** Howard Hinnant civil_from_days on days since the epoch: `year * 10000 + month * 100 + day` (month 1-12). */
 export function buildDateCivilFromDays(): CalendarDefinition {
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
 
   // z += 719468  (shift epoch from 1970-01-01 to 0000-03-01)
   body.push(
@@ -241,7 +247,7 @@ export function buildDateCivilFromDays(): CalendarDefinition {
 
 /** Howard Hinnant days_from_civil on integral year, 1-based month, and day. */
 export function buildDateDaysFromCivil(): CalendarDefinition {
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
 
   // y -= (m <= 2) ? 1 : 0
   body.push(
@@ -345,10 +351,10 @@ export function buildDateDaysFromCivil(): CalendarDefinition {
   };
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const f64 = (value: number): Instr => ({ op: "f64.const", value });
-const i64 = (value: bigint): Instr => ({ op: "i64.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const f64 = (value: number): PlainInstr => ({ op: "f64.const", value });
+const i64 = (value: bigint): PlainInstr => ({ op: "i64.const", value });
 
 /**
  * MakeDay, MakeTime, MakeDate and TimeClip over seven already coerced values (params 0 to 6). Param 7: whether the
@@ -362,11 +368,11 @@ export function buildDateUTC(daysFromCivil: FuncHandle): CalendarDefinition {
     normalizedYear = 11,
     combined = 12,
     clipped = 13;
-  const reject = (test: Instr[]): Instr[] => [
+  const reject = (test: NeutralInstr[]): NeutralInstr[] => [
     ...test,
     { op: "if", blockType: { kind: "empty" }, then: [f64(NaN), { op: "return" }] },
   ];
-  const part = (index: number, scale: number): Instr[] => [
+  const part = (index: number, scale: number): NeutralInstr[] => [
     get(index),
     { op: "f64.trunc" },
     f64(scale),
@@ -375,12 +381,12 @@ export function buildDateUTC(daysFromCivil: FuncHandle): CalendarDefinition {
   const time = [
     ...part(3, 3600000),
     ...part(4, 60000),
-    { op: "f64.add" } as Instr,
+    { op: "f64.add" } as NeutralInstr,
     ...part(5, 1000),
-    { op: "f64.add" } as Instr,
+    { op: "f64.add" } as NeutralInstr,
     get(6),
-    { op: "f64.trunc" } as Instr,
-    { op: "f64.add" } as Instr,
+    { op: "f64.trunc" } as NeutralInstr,
+    { op: "f64.add" } as NeutralInstr,
   ];
   return {
     locals: [

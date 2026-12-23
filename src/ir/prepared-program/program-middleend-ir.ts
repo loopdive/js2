@@ -82,7 +82,7 @@ export function optimizePreparedIrProgramIr(
     runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
-  const standalone = runtimePolicies.length === 1 && backend === "wasmgc" && target === "standalone";
+  const standalone = runtimePolicies.length === 1 && target === "standalone";
   const nativeNumbers = standalone && numberBoundary?.box === "native" && numberBoundary.unbox === "native";
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
