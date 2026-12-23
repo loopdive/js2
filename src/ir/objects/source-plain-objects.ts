@@ -19,7 +19,7 @@ import {
   PRIMITIVE_OBJECT_CONSTRUCTORS,
   type PrimitiveObjectConstructor,
 } from "../../runtime/contracts/primitive-object-constructors.js";
-import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
+import { hasArgumentsFrame, materializesStableArguments, resolvesBelowScript } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -557,6 +557,8 @@ export function programObjects(
   const realmFamilies = new Set<RealmFamily>();
   const methodNames = methodNameSurvey(realmFamilies);
   const wrappers = new Set<PrimitiveObjectConstructor>();
+  // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
+  const foldsSymbol = (node: ts.Identifier): boolean => isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node);
   // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
   // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
   // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
@@ -566,8 +568,7 @@ export function programObjects(
     const object = realmObjectOf(node.text);
     if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
       return undefined;
-    // (#7934) The proven `Symbol.iterator` key and `typeof Symbol` are folded: they reach no object.
-    if (isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node)) return undefined;
+    if (foldsSymbol(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
@@ -666,7 +667,8 @@ export function programObjects(
       ts.isIdentifier(node) &&
       node.text === "Symbol" &&
       !isNonReferenceName(node) &&
-      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
+      !resolvesBelowScript(node) &&
+      !foldsSymbol(node);
     globalObject ||=
       topLevelThis(node) === "script" ||
       readsGlobalThisObject(node, globals.isPristineGlobal) ||
