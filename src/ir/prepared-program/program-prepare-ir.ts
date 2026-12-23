@@ -4,7 +4,7 @@ import { compileRegExpLiteralTable } from "../../regexp-compiler/literal-table.j
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
-import { ownTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
+import { admitTypedIrProgramInput, ownTypedIrProgramOptions } from "../program/input.js";
 import type { TypedIrProgramInput, TypedIrProgramOptions } from "../program/input-contracts.js";
 import { createGvnCounters, type GvnCounters } from "../passes/gvn-core.js";
 import { optimizePreparedIrProgramIr } from "./program-middleend-ir.js";
@@ -54,18 +54,18 @@ function assertCounters(counters: GvnCounters): void {
 }
 
 /**
- * Own the typed transaction; no frontend, environment, legacy telemetry or
+ * Prepare `source` without writing to it; no frontend, environment, legacy telemetry or
  * observation. Uses the internal input contract on TypedIrProgramInput; this
  * does not relax compiler handling of invalid or adversarial JavaScript source.
  */
 export function prepareTypedIrProgram(
-  input: TypedIrProgramInput,
+  source: TypedIrProgramInput,
   options: TypedIrProgramOptions,
   counters: GvnCounters = createGvnCounters(),
 ): IrProgramPreparationResult {
   assertCounters(counters);
   const resolved = ownTypedIrProgramOptions(options);
-  const { input: source, allocations } = ownTypedIrProgramInput(input);
+  const allocations = admitTypedIrProgramInput(source);
   assertPreparedIrProgramPopulation(source);
   assertIrRuntimeSupport(source, source.runtimeSupport);
   if (
