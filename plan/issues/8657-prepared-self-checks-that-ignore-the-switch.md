@@ -1,10 +1,11 @@
 ---
 id: 8657
-title: "Prepared path: five self-checks ignore the switch and cost 19 to 31 % of the compile time"
-status: in-progress
+title: "Prepared path: five self-checks ignore the switch and cost 4 to 12 % of the compile time"
+status: done
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: s
 feasibility: medium
@@ -144,6 +145,9 @@ This is less than the 19 to 31 % of the experiment above. That one included C, w
 points), and it skipped the signature comparison of D completely. Changes on main may play a part too.
 
 All 805 proving programs give the same outcome before and after, with the switch off.
+300 Test262 files spread over the suite give the same outcome before and after with the switch off, and after with it on.
+So do all 154 sampled files, switch off against on (90 binaries, 64 refusals); 9 of them took over 60 s with it on, with
+four compiles in parallel.
 
 ## Acceptance criteria
 
