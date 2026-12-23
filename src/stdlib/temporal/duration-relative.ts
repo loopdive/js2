@@ -319,7 +319,6 @@ export function totalRelativeDuration(
   const direction = internalDurationSign(duration) < 0 ? -1 : 1;
   const window = findNudgeWindow(direction, duration.date, destination, origin, 1, unit);
   const { part, length } = progressInWindow(direction, window, destination);
-  if (compareTimeDuration(part, length) === 0) return window.lower + direction;
   return direction * nearestQuotient(abs(window.lower), part, length);
 }
 
