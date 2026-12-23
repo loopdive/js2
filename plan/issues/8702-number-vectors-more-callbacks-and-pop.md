@@ -25,8 +25,9 @@ origin: "Limits found while building #8537"
 
 ## Problem
 
-An array that provably holds only numbers is a plain sequence of f64 and its callbacks become loop bodies (#8537). Three common
-patterns still keep the ordinary array of the realm, which takes about ten times as long:
+An array that provably holds only numbers is a plain sequence of f64 and its callbacks become loop bodies (#8537). Two common
+patterns still keep the ordinary array of the realm (`array/reduce` takes seven times as long with it, measured 2026-12-23), and
+a third one costs a boxed value:
 
 ```js
 a.reduce((sum, x) => { sum += x; return sum; }, 0); // the callback writes its parameter
