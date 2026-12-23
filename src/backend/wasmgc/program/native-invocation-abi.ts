@@ -214,7 +214,7 @@ export function planNativeSourceObjectSetup(
   readonly setup: NativeSourceObjectPhysicalSetup | undefined;
   readonly gaps: readonly { readonly detail: string; readonly unitId: IrUnitId }[];
 } {
-  const uses = realm?.description.objectUses ?? [];
+  const uses = realm?.access.uses ?? [];
   if (!realm || uses.length === 0) return { setup: undefined, gaps: [] };
   const gaps: { detail: string; unitId: IrUnitId }[] = [];
   const served = uses.flatMap((use) => {
