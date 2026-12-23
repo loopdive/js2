@@ -2334,6 +2334,14 @@
       "nextBoundary": "Frontend identifier-read resolution order (scope, module binding, global constants, host and ambient globals), shared by from-ast's read and its typeof fold; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/bindings/call-assignment-target.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8346",
+      "nextBoundary": "Source-shape predicate and ReferenceError lowering for a call in assignment-target position (#8346); takes its expression lowering from the host, so it splits with from-ast's lowering seams."
+    },
+    {
       "path": "src/ir/functions/this-binding.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2414,6 +2422,14 @@
       "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
     },
     {
+      "path": "src/ir/bindings/for-of-lexical.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8322",
+      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
+    },
+    {
       "path": "src/ir/bindings/for-in-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2436,6 +2452,22 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "Frontend lowering of an element of a function's own arguments object (literal and run-time keys) over arguments-object.ts's entry frame; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/functions/prepared-lane.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The front end's questions about the Prepared lane, over the resolver's answer and an IR type; a leaf that is clean once the active ir-core layer lists it."
+    },
+    {
+      "path": "src/ir/functions/spread-arguments.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend evaluation of an argument list with a spread (AST in, IR builder out) over the iteration helpers of src/ir/dynamic/; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/functions/function-declaration-values.ts",
@@ -2950,6 +2982,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-json-parse.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-math-random.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -13761,6 +13798,14 @@
       "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
     },
     {
+      "path": "src/ir/eval/local-eval-var.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8313",
+      "nextBoundary": "Move the direct eval caller binding proof with literal eval admission into the frontend."
+    },
+    {
       "path": "src/ir/eval/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15279,6 +15324,14 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/valueless-global-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7672",
+      "nextBoundary": "Source predicate of the Script vars that repeat a realm global and bind nothing (#7672); moves with script-var-properties.ts under frontend/ts."
     },
     {
       "path": "src/ir/realm/script-property-reference.ts",
@@ -19345,6 +19398,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-string-raw.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-string-split.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19496,6 +19554,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-legacy-accessors.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19749,6 +19812,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/date-component-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/date-iso-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -20015,6 +20083,11 @@
       "path": "src/ir/runtime/number-remainder-callables.ts",
       "state": "clean",
       "layer": "ir-runtime"
+    },
+    {
+      "path": "src/wasm/physical/math-random.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
     },
     {
       "path": "src/wasm/physical/number-remainder.ts",
@@ -20411,6 +20484,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/weak-holders.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-brands.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20427,6 +20505,11 @@
     },
     {
       "path": "src/ir/program/dynamic-collections.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-weak-holders.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20560,6 +20643,21 @@
     },
     {
       "path": "src/ir/program/dynamic-proxy.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-proxy-own-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-key-lists.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-target-checks.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -97,7 +97,7 @@ export function planFrame<
   const runtime = authenticatedRuntime(input, mode, kind);
   const entry = primary(input, runtime, mode);
   const layout = recipe.layout(runtime);
-  const declarations = new FrameDeclarations(input);
+  const declarations = new FrameDeclarations(input, entry.entry);
   const resolved = recipe.resolve(runtime, declarations);
   const operations = new FrameOperations(input, runtime, layout.values, resolved.bridge, mode);
   operations.states();
