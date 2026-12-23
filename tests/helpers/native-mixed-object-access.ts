@@ -399,7 +399,7 @@ export function mixedRuntime(displaced = false) {
         kind: "native",
         typeIdx: nativeType.typeIndex,
         native: {
-          metadataId: metadata.ordinal,
+          metadataId: metadata.metadataOrdinal,
           liftedTypeIdx: metadata.signature.liftedFuncTypeIndex,
           singleton: ns,
           singletonExtern: true,
@@ -485,7 +485,7 @@ export function mixedRuntime(displaced = false) {
       ...prefix,
       { op: "struct.new", typeIdx: f.pack.types.objectPrototype.typeIndex },
       { op: "global.set", index: op },
-      ...native([n(metadata.ordinal)], [n(0)], [global(op), { op: "extern.convert_any" }]),
+      ...native([n(metadata.metadataOrdinal)], [n(0)], [global(op), { op: "extern.convert_any" }]),
       { op: "global.set", index: ns },
       global(ns),
       { op: "global.set", index: tx.physicalIndex(f.pack.anchors.functionPrototype) },
@@ -505,7 +505,7 @@ export function mixedRuntime(displaced = false) {
   tx.fillFunction(controls.wrongLift!, {
     locals: [],
     body: native(
-      [n(metadata.ordinal)],
+      [n(metadata.metadataOrdinal)],
       [n(0)],
       [global(op), { op: "extern.convert_any" }],
       controls.callCaptured!.handle,
@@ -744,5 +744,5 @@ export function mixedRuntime(displaced = false) {
   tx.seal();
   const wasm = new WebAssembly.Module(emitBinary(f.module) as BufferSource);
   const api = new WebAssembly.Instance(wasm).exports as Record<string, any>;
-  return { r, wasm, api, operands, metadataId: metadata.ordinal };
+  return { r, wasm, api, operands, metadataId: metadata.metadataOrdinal };
 }

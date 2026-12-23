@@ -311,7 +311,7 @@ export interface NativeClosureMetadataBinding {
   readonly info: NativeClosureInfo;
   readonly metadata: { readonly key: string; readonly name: string; readonly length: number };
   /** The number its function objects carry: its place in the reservation, which no other type of the program moves. */
-  readonly ordinal: number;
+  readonly metadataOrdinal: number;
 }
 export type NativeClosureRegistration =
   | { readonly kind: "counter"; readonly value: number }
@@ -654,7 +654,7 @@ function* reserveClosureEngine(
           signature,
           info,
           metadata: Object.freeze({ key: request.key, name: request.name, length: request.length }),
-          ordinal: metaCache.size,
+          metadataOrdinal: metaCache.size,
         };
         registrations.push({ kind: "metadata", binding });
         metaCache.set(request.key, binding);

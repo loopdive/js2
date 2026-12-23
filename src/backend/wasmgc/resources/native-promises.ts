@@ -757,7 +757,7 @@ export function fillNativePromiseResources(
   const queue = promiseQueueReservations(tx, pack);
   const cap = {
     capTypeIdx: t.settleCapture.typeIndex,
-    capMetaTypeIdx: owner.settleMetadata.type.typeIndex,
+    capMetadataId: owner.settleMetadata.metadataOrdinal,
     capPromiseFieldIdx: 5,
     guardTypeIdx: t.resolvingPair.typeIndex,
   };
