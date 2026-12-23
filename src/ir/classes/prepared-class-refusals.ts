@@ -24,7 +24,11 @@ import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../../shared/contracts/ir-unit-inventory.js";
-import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
+import {
+  classDefinitionExpressions,
+  directFunctionKey,
+  type ClassDefinitionExpression,
+} from "./class-definition-expressions.js";
 import { evaluatedKey, isClassMemberDeclaration, type ClassMemberDeclaration } from "./class-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import type { IrClassId } from "../identity.js";
@@ -146,6 +150,12 @@ function classRefusal(
   const topLevel = ts.isSourceFile(node.parent);
   if (topLevel && reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
     return unsupported("is read in a script that runs no top-level code, which makes no class value");
+  if (
+    topLevel &&
+    !program.identity.moduleInitPopulationBySourceFile.get(file)?.length &&
+    classDefinitionExpressions(node).some(({ expression }) => directFunctionKey(expression))
+  )
+    return unsupported("has a computed function key without an enclosing initializer");
   const member = node.members.map(memberRefusal).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
   const heritage = heritageRefusal(program.checker, file, node);
@@ -210,7 +220,11 @@ function memberRefusal(member: ts.ClassElement): string | undefined {
     if (ts.isPrivateIdentifier(member.name)) return "a private name";
     if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
     // (#8159) The inventory owns a function made in a computed key by the class, which is no unit to lift it in.
-    if (evaluatedKey(member.name) && holds(member.name, ts.isFunctionLike))
+    if (
+      evaluatedKey(member.name) &&
+      holds(member.name, ts.isFunctionLike) &&
+      !(ts.isComputedPropertyName(member.name) && directFunctionKey(member.name.expression))
+    )
       return "a computed key that makes a function";
   }
   return bodyRefusal(member);
