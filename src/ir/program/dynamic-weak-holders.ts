@@ -18,10 +18,9 @@ import { weakHolderSelector, type WeakHolderMethod, type WeakHolderName } from "
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
+import { requireCallable, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { canBeHeldWeakly, findEntry, removeEntry } from "./dynamic-collections.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { throughProxies } from "./proxy-target-checks.js";
 import { operand, realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
@@ -133,15 +132,8 @@ export function dynamicWeakHolderConstruction(
   const { value, instrs } = operand(b, instr, args[0]);
   const create: Arm = (r) => b.selectorCall("js.object.create-collection", [], weakHolderSelector(name), r);
   if (name === "FinalizationRegistry") {
-    const checked = throughProxies(b, instr, value);
-    const callable = b.holds(instr, checked.base, ["function"]);
-    const invalid: Arm = (r) => typeErrorAnswer(b, instr, "FinalizationRegistry: cleanup must be callable", r);
-    return [
-      ...instrs,
-      ...checked.instrs,
-      ...callable.instrs,
-      b.branch(callable.cond, create, invalid, result, CARRIER),
-    ];
+    const message = "FinalizationRegistry: cleanup must be callable";
+    return [...instrs, ...requireCallable(b, instr, value, message, create, result)];
   }
   const reference: Arm = (r) => {
     const [holder, none] = [b.fresh(), b.fresh()];
