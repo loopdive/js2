@@ -35,6 +35,8 @@ it("Object.fromEntries defines a property for each entry, the last one of a key 
   `);
 }, 600_000);
 
+// A throwing `next` has no `return` to log here: V8 calls it, against §7.4.8 (test262's
+// `fromEntries/iterator-not-closed-for-throwing-next.js` covers it).
 it("Object.fromEntries reads key, value, then converts the key, and closes the iterator where a step throws", async () => {
   await agrees(`
     var entry = { get 0() { log.push("0"); return { toString() { log.push("key"); return "k"; } }; }, get 1() { log.push("1"); return 8; } };
@@ -43,7 +45,7 @@ it("Object.fromEntries reads key, value, then converts the key, and closes the i
     failure(function () { Object.fromEntries(source([null])); });
     failure(function () { Object.fromEntries(source([{ get 0() { throw "zero"; } }])); });
     failure(function () { Object.fromEntries(source([{ 0: { toString() { throw "text"; } } }])); });
-    failure(function () { Object.fromEntries({ [Symbol.iterator]() { return { next() { throw "next"; }, return() { log.push("closed"); } }; } }); });
+    failure(function () { Object.fromEntries({ [Symbol.iterator]() { return { next() { throw "next"; } }; } }); });
     for (var bad of [undefined, null, 5, {}]) failure(function () { Object.fromEntries(bad); });
     failure(function () { Object.fromEntries(); });
   `);
