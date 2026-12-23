@@ -13,6 +13,8 @@ interface PrimitiveEqualityResources {
    * IsStrictlyEqual's Number::equal (`f64.eq`: `NaN !== NaN`, `+0 === -0`).
    */
   readonly numberEquality?: "number-equal";
+  /** Only the native AnyString provider checks lengths before it needs flat storage. */
+  readonly stringInputs?: "any";
   readonly anyStrTypeIdx: TypeHandle;
   readonly strFlattenIdx: FuncHandle | undefined;
   readonly strEqualsIdx: FuncHandle | undefined;
@@ -66,22 +68,29 @@ export function buildObjectSameValueBody(resources: ObjectSameValueResources): I
     { op: "i32.and" },
     choose(refEqual(), [constant(0)]),
   ];
-  // String SameValue = value equality (flatten both, __str_equals); else ref
-  // identity. `__str_flatten`/`__str_equals` are resolved at the top of this
-  // same `ensureObjectRuntime` pass (object-runtime helpers already call them,
-  // e.g. __obj_hash/__obj_find), so the call indices are regime-consistent.
-  const stringEqual: Instr[] | undefined =
+  // The native comparator accepts ropes and slices. Check their UTF-16 lengths
+  // before requesting the content comparison. Other providers need flat inputs.
+  const compareStrings: Instr[] | undefined =
     strFlattenIdx !== undefined && strEqualsIdx !== undefined && anyStrTypeIdx >= 0
       ? [
           get(2),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          { op: "call", funcIdx: strFlattenIdx },
+          ...(resources.stringInputs === "any" ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           get(3),
           { op: "ref.cast", typeIdx: anyStrTypeIdx },
-          { op: "call", funcIdx: strFlattenIdx },
+          ...(resources.stringInputs === "any" ? [] : [{ op: "call", funcIdx: strFlattenIdx } as const]),
           { op: "call", funcIdx: strEqualsIdx },
         ]
       : undefined;
+  const length = (index: number): Instr[] => [
+    get(index),
+    { op: "ref.cast", typeIdx: anyStrTypeIdx },
+    { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+  ];
+  const stringEqual: Instr[] | undefined =
+    resources.stringInputs === "any" && compareStrings
+      ? [...length(2), ...length(3), { op: "i32.eq" }, choose(compareStrings, [constant(0)])]
+      : compareStrings;
   const materialize: Instr[] = [
     { op: "local.get", index: 0 },
     { op: "any.convert_extern" },

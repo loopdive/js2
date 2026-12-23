@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 // #3063 — legacy global escape() / unescape() (§B.2.1 / §B.2.2) had no codegen
 // lowering and silently returned undefined. JS-host mode now registers an

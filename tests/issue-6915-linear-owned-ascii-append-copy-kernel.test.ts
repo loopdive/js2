@@ -10,10 +10,10 @@ import { walkInstructions } from "../src/codegen/walk-instructions.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { resolveLayout } from "../src/emit/resolve-layout.js";
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import { assertFrozenIrBodyBatch, type FrozenIrBodyBatch } from "../src/ir/frozen-body-batch.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { freezePreparedIrValue, preparedIrReadonlyMap } from "../src/ir/program.js";
+import { freezePreparedIrValue, preparedIrReadonlyMap } from "../src/ir/prepared-program/program.js";
 import {
   LinearMemoryPlan,
   LINEAR_STRING_ELEMENTS_OFFSET as DATA,
@@ -1402,7 +1402,7 @@ beforeAll(() => {
       productionHashes: {
         runtime: sha256(readFileSync("src/codegen-linear/runtime.ts")),
         consumer: sha256(readFileSync("src/ir/backend/frozen-body-consumer.ts")),
-        integration: sha256(readFileSync("src/ir/backend/linear-integration.ts")),
+        integration: sha256(readFileSync("src/legacy/ir-bridge/linear-integration.ts")),
       },
       options: OPTIONS,
       node: process.version,

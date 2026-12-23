@@ -3,7 +3,7 @@ id: 7914
 title: "Prepared path: the realm's built-in methods a dynamic call reaches (Array.prototype filter/map/…, String.prototype case/concat/search/match) as native callables"
 status: in-progress
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-16
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -18,6 +18,11 @@ related: [7557, 7350, 7739, 7661]
 ---
 
 # #7914 — built-in methods the realm's caller cannot call
+
+**2026-12-16: lane `ir-realm-builtin-calls` continues this issue** (the T-main-red lane has no open PR). Its first
+slice is #8041 (`plan/issues/8041-prepared-realm-builtin-calls.md`): `Object.is`; the bucket's largest callee on main
+`a68dffe5`, Array.prototype.concat in programs that name `Symbol`, landed as #8037. The rows of
+the slices below that main has not landed yet remain open here.
 
 ## Problem (measured)
 
@@ -144,7 +149,7 @@ conversion), what each needs:
 |---|---|---|
 | `toUpperCase`, `toLocaleUpperCase` | `NativeStringMethod`, `native: "js.object.string-to-upper"` | new feature, case body below |
 | `toLowerCase`, `toLocaleLowerCase` | `NativeStringMethod`, `native: "js.object.string-to-lower"` | new feature, case body below (with Final_Sigma) |
-| `trimStart` | `NativeStringMethod`, `native: "js.object.string-trim-start"` | new feature; `buildStringTrimDefinition` (`src/runtime/wasmgc/values/string-trim-body.ts`) gains a side parameter, so trim and trimStart share one builder |
+| `trimStart` | `NativeStringMethod`, `native: "js.object.string-trim-start"` | new feature; `buildStringTrimDefinition` (`src/runtime/wasmgc/values/string-trim-body.ts`) gains a side parameter, so trim and trimStart share one builder. Done, with `trimEnd`: #8697 |
 | `codePointAt` | `NativeStringMethod`, `native: "js.object.string-code-point-at"`, answer `code-point` (a Number, `undefined` past the end) | new feature and body (§22.1.3.4: CodePointAt over the UTF-16 array) |
 | `concat` | `AlgorithmStringMethod` arm | none new: ToString of each argument left to right, folded with the existing `js.string.concat` |
 | `localeCompare` | `AlgorithmStringMethod` arm | none new: ToString of `that`, then the existing `js.string.compare` (code-unit order; the realm has no Intl collation, which §22.1.3.12 permits) |

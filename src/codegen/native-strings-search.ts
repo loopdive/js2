@@ -22,7 +22,7 @@ import { buildStringIndexOfDefinition } from "../runtime/wasmgc/values/string-in
 import { buildStringLastIndexOfDefinition } from "../runtime/wasmgc/values/string-last-index-of-body.js";
 import type { Instr } from "../ir/types.js";
 import { addFuncType } from "./registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
+import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "./func-space.js";
 import type { NativeStrShared } from "./native-strings-shared.js";
 
 /** Reserved name of the shared fixed-offset code-unit compare kernel (#3899). */
@@ -205,8 +205,8 @@ function emitStrIndexOfHelper(shared: NativeStrShared): void {
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeStrHelpers.set("__str_indexOf", funcIdx);
   const layout = { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
-  const { locals, body } = buildStringIndexOfDefinition(layout, getFlattenIdx());
-  pushDefinedFunc(ctx, funcIdx, { name: "__str_indexOf", typeIdx, locals, body, exported: false });
+  const definition = buildStringIndexOfDefinition(layout, getFlattenIdx());
+  pushNeutralFunc(ctx, funcIdx, "__str_indexOf", typeIdx, definition);
 }
 
 /** `$__str_lastIndexOf(haystack: ref $AnyString, needle: ref $AnyString, fromIndex: i32) -> i32` */
@@ -216,8 +216,8 @@ function emitStrLastIndexOfHelper(shared: NativeStrShared): void {
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeStrHelpers.set("__str_lastIndexOf", funcIdx);
   const layout = { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
-  const { locals, body } = buildStringLastIndexOfDefinition(layout, getFlattenIdx());
-  pushDefinedFunc(ctx, funcIdx, { name: "__str_lastIndexOf", typeIdx, locals, body, exported: false });
+  const definition = buildStringLastIndexOfDefinition(layout, getFlattenIdx());
+  pushNeutralFunc(ctx, funcIdx, "__str_lastIndexOf", typeIdx, definition);
 }
 
 /**

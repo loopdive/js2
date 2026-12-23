@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Object.defineProperty TypeError (#724)", { timeout: 15000 }, () => {
   it("throws when redefining non-configurable with configurable: true", async () => {

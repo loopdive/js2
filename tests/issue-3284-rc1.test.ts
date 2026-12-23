@@ -25,7 +25,7 @@ import { instantiateWasm } from "../src/runtime-instantiate.js";
 
 async function runTopLevel(source: string): Promise<{ threw: string | null; logs: string[] }> {
   const logs: string[] = [];
-  const result = await compile(source, { fileName: "test.ts", target: "gc" });
+  const result = await compile(source, { fileName: "test.ts", target: "standalone" });
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => e.message).join("\n")}`);
   }

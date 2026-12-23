@@ -28,7 +28,8 @@ import ts from "typescript";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 import { buildTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilation, irClosureSignatureFromFunctionTypeNode } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../src/ir/functions/closure-signature-from-type-node.js";
 
 function selectorReasons(src: string): Map<string, string> {
   const sf = ts.createSourceFile("t.ts", src, ts.ScriptTarget.ES2022, true);

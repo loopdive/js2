@@ -18,6 +18,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -30,6 +31,14 @@ import { dirname, join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(__dirname, "..", "..");
 const SELECTOR = join(REPO_ROOT, "scripts", "hooks", "changed-root-tests.sh");
+const PINS_LIB = join(REPO_ROOT, "scripts", "lib", "prepared-agreement-pins.mjs");
+const FIXTURE_PINS = {
+  triggers: ["src/ir/", "src/checker/oracle.ts", "scripts/prepared-agreement-pins.json"],
+  files: [
+    { path: "tests/pin-a.test.ts", seconds: 1 },
+    { path: "tests/pin-b.test.ts", seconds: 1 },
+  ],
+};
 
 function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -102,8 +111,14 @@ exit "\${PNPM_RC:-0}"
 
     git(repo, "init", "-q", "-b", "main");
     copyFileSync(SELECTOR, join(repo, "scripts", "hooks", "changed-root-tests.sh"));
+    mkdirSync(join(repo, "scripts", "lib"));
+    copyFileSync(PINS_LIB, join(repo, "scripts", "lib", "prepared-agreement-pins.mjs"));
+    writeFileSync(join(repo, "scripts", "prepared-agreement-pins.json"), JSON.stringify(FIXTURE_PINS));
     git(repo, "add", "scripts");
+    commitFile(repo, "src/checker/oracle.ts", "a named seam");
     commitFile(repo, "tests/old.test.ts", "main");
+    commitFile(repo, "tests/pin-a.test.ts", "a pin");
+    commitFile(repo, "tests/pin-b.test.ts", "a pin that a branch also changes");
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
     // A merge group of two PRs: neither is on main yet.
     git(repo, "checkout", "-q", "-b", "queue");
@@ -184,6 +199,133 @@ exit "\${PNPM_RC:-0}"
       expect.stringMatching(/^exec vitest run tests\/issue-2\.test\.ts /),
     ]);
     expect(select(repo, ["--run-list", join(dir, "missing.txt")]).status).toBe(1);
+  });
+
+  // ── #7707: the Prepared-agreement pins ───────────────────────────────────
+  const onSrcBranch = (name: string, paths: string[], body: () => void) => {
+    git(repo, "checkout", "-q", "-b", name, "queue");
+    try {
+      for (const path of paths) commitFile(repo, path, path);
+      body();
+    } finally {
+      git(repo, "checkout", "-q", "queue");
+    }
+  };
+
+  it("(#7707) --list puts the pins before the changed files when src/ir changes, without repeating one", () => {
+    onSrcBranch("ir-change", ["src/ir/lower.ts", "tests/pin-b.test.ts"], () => {
+      expect(select(repo, ["--list"]).stdout.trim().split("\n")).toEqual([
+        "tests/pin-a.test.ts",
+        "tests/pin-b.test.ts",
+        "tests/issue-1.test.ts",
+        "tests/issue-2.test.ts",
+      ]);
+    });
+  });
+
+  it("(#7707) fails the selection of any change when a pinned file is missing", () => {
+    onSrcBranch("pin-deleted", [], () => {
+      git(repo, "rm", "-q", "tests/pin-a.test.ts");
+      git(repo, "commit", "-q", "-m", "delete a pin");
+      const r = select(repo, ["--list"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("pinned or trigger file(s) missing: tests/pin-a.test.ts");
+    });
+  });
+
+  it("(#7707) fails the selection of any change when a file trigger is missing", () => {
+    onSrcBranch("trigger-deleted", [], () => {
+      git(repo, "rm", "-q", "src/checker/oracle.ts");
+      git(repo, "commit", "-q", "-m", "delete a trigger");
+      const r = select(repo, ["--list"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("pinned or trigger file(s) missing: src/checker/oracle.ts");
+    });
+  });
+
+  it("(#7707) a file renamed out of a trigger directory fires the pins", () => {
+    onSrcBranch("rename-out", ["src/ir/moved.ts"], () => {
+      git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+      git(repo, "mv", "src/ir/moved.ts", "src/elsewhere.ts");
+      git(repo, "commit", "-q", "-m", "rename out of src/ir");
+      try {
+        expect(select(repo, ["--list"]).stdout.trim().split("\n")).toEqual([
+          "tests/pin-a.test.ts",
+          "tests/pin-b.test.ts",
+        ]);
+      } finally {
+        git(repo, "update-ref", "refs/remotes/origin/main", "main");
+      }
+    });
+  });
+
+  it("(#7707) the pin CLI runs through a symlinked path", () => {
+    const link = join(dir, "pins-link.mjs");
+    symlinkSync(join(repo, "scripts", "lib", "prepared-agreement-pins.mjs"), link);
+    const r = spawnSync(process.execPath, [link, "--all"], { cwd: repo, encoding: "utf8", env: childEnv() });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("tests/pin-a.test.ts\ntests/pin-b.test.ts\n");
+  });
+
+  it("(#7707) the per-shard cap counts changed files only: 60 changed files and the pins all run", () => {
+    const mass = Array.from({ length: 58 }, (_, i) => `tests/mass-${String(i).padStart(2, "0")}.test.ts`);
+    onSrcBranch("mass-ir", ["src/ir/x.ts", ...mass], () => {
+      const list = select(repo, ["--list"]).stdout.trim().split("\n");
+      const changedFiles = ["tests/issue-1.test.ts", "tests/issue-2.test.ts", ...mass];
+      expect(list).toEqual(["tests/pin-a.test.ts", "tests/pin-b.test.ts", ...changedFiles]);
+      // ci.yml deals the list round-robin over three shards: shards 1 and 2 each get a pin and 20 changed files
+      // (21 lines), which the cap used to cut to 20.
+      const ranAll: string[] = [];
+      for (const shard of [1, 2, 3]) {
+        const part = list.filter((_, i) => i % 3 === shard - 1);
+        const file = join(dir, `mass-shard-${shard}.txt`);
+        writeFileSync(file, `${part.join("\n")}\n`);
+        writeFileSync(calls, "");
+        const r = select(repo, ["--run-list", file], { PATH: `${bin}:${process.env.PATH}` });
+        expect(r.status).toBe(0);
+        expect(r.stdout).not.toContain("NOT RUN");
+        ranAll.push(...ran());
+      }
+      expect(ranAll.sort()).toEqual(list.map((p) => p.replace(/^tests\/(.*)\.test\.ts$/, "$1")).sort());
+    });
+  });
+
+  it("(#7707) past the cap the pins still run and only changed files beyond the first 20 are named NOT RUN", () => {
+    const changedFiles = Array.from({ length: 22 }, (_, i) => `tests/cap-${String(i).padStart(2, "0")}.test.ts`);
+    const file = join(dir, "capped.txt");
+    writeFileSync(file, `${["tests/pin-a.test.ts", ...changedFiles, "tests/pin-b.test.ts"].join("\n")}\n`);
+    writeFileSync(calls, "");
+    const r = select(repo, ["--run-list", file], { PATH: `${bin}:${process.env.PATH}` });
+    expect(r.status).toBe(0);
+    expect(ran()).toEqual(["pin-a", ...changedFiles.slice(0, 20).map((p) => p.slice(6, -8)), "pin-b"]);
+    expect(r.stdout).toMatch(
+      /NOT RUN \(2 file\(s\) beyond the first 20\):\n {2}tests\/cap-20\.test\.ts\n {2}tests\/cap-21\.test\.ts\n/,
+    );
+  });
+
+  it("(#7707) a named seam triggers the pins; other src paths and the pre-push run do not", () => {
+    onSrcBranch("seam-change", ["src/checker/oracle.ts"], () => {
+      expect(select(repo, ["--list"]).stdout).toContain("tests/pin-a.test.ts");
+      // The pre-push run (no flag) runs the changed root test files alone, never the pins.
+      writeFileSync(calls, "");
+      expect(select(repo, [], { PATH: `${bin}:${process.env.PATH}` }).status).toBe(0);
+      expect(ran()).toEqual(["issue-1", "issue-2"]);
+    });
+    onSrcBranch("other-change", ["src/codegen/other.ts", "src/irx/near-miss.ts"], () => {
+      expect(select(repo, ["--list"]).stdout).not.toContain("tests/pin-a.test.ts");
+    });
+  });
+
+  it("(#7707) fails closed when the pin manifest cannot be read", () => {
+    const manifest = join(repo, "scripts", "prepared-agreement-pins.json");
+    rmSync(manifest);
+    try {
+      const r = select(repo, ["--list"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("cannot read the pins in scripts/prepared-agreement-pins.json");
+    } finally {
+      git(repo, "checkout", "--", "scripts/prepared-agreement-pins.json");
+    }
   });
 
   it("prints nothing and exits 0 when no root test changed", () => {
@@ -348,5 +490,37 @@ exit "\${PNPM_RC:-0}"
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("CHANGED_ROOT_TESTS_JOBS must be a positive integer");
     expect(readFileSync(calls, "utf8")).toBe("");
+  });
+
+  it("(#7707) the real pin manifest names existing root test files within the per-shard budget", () => {
+    const manifest = JSON.parse(readFileSync(join(REPO_ROOT, "scripts", "prepared-agreement-pins.json"), "utf8"));
+    for (const seam of ["src/ir/", "src/codegen/registry/imports.ts", "src/checker/oracle.ts"])
+      expect(manifest.triggers).toContain(seam);
+    expect(manifest.triggers).toContain("scripts/prepared-agreement-pins.json");
+    const paths = manifest.files.map((pin: { path: string }) => pin.path);
+    expect(paths.length).toBeGreaterThan(0);
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const path of paths) {
+      expect(path).toMatch(/^tests\/[^/]+\.test\.ts$/);
+      expect(existsSync(join(REPO_ROOT, path)), path).toBe(true);
+    }
+    // (#7707) Every tests/ helper a pin imports, directly or through another helper, is a trigger.
+    const helpers = new Set<string>();
+    const queue = [...paths];
+    while (queue.length) {
+      const from = queue.pop()!;
+      for (const [, spec] of readFileSync(join(REPO_ROOT, from), "utf8").matchAll(/from "(\.[^"]+)"/g)) {
+        const target = join(dirname(from), spec).replace(/\.js$/, ".ts");
+        if (target.startsWith("tests/") && !helpers.has(target)) {
+          helpers.add(target);
+          queue.push(target);
+        }
+      }
+    }
+    expect(helpers.size).toBeGreaterThan(0);
+    for (const helper of helpers) expect(manifest.triggers, helper).toContain(helper);
+    // About 6 minutes per shard of the queue's three root-tests shards (owner decision, 2026-12-16).
+    const seconds = manifest.files.reduce((sum: number, pin: { seconds: number }) => sum + pin.seconds, 0);
+    expect(seconds).toBeLessThanOrEqual(3 * 6 * 60);
   });
 });

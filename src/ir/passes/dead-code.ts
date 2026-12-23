@@ -25,6 +25,7 @@
 
 import {
   asBlockId,
+  collectTerminatorUses,
   collectUses,
   forEachNestedBuffer,
   mapNestedBuffers,
@@ -197,7 +198,7 @@ function computeLiveValues(
   // Seed: terminator uses + operands of side-effecting instructions.
   for (const id of reachable) {
     const block = fn.blocks[id]!;
-    for (const v of collectTerminatorUses(block.terminator)) live.add(v);
+    for (const v of collectTerminatorUses(block)) live.add(v);
     for (const instr of block.instrs) {
       if (isSideEffecting(instr, effects)) {
         // Deep: a side-effecting control-flow instr (loop / try / for-of)
@@ -240,19 +241,6 @@ function shouldKeep(i: IrInstr, live: ReadonlySet<IrValueId>, effects: Map<IrIns
   if (isSideEffecting(i, effects)) return true;
   if (i.result === null) return true; // void-producing but not side-effecting — keep to be safe
   return live.has(i.result);
-}
-
-function collectTerminatorUses(t: IrTerminator): readonly IrValueId[] {
-  switch (t.kind) {
-    case "return":
-      return t.values;
-    case "br":
-      return t.branch.args;
-    case "br_if":
-      return [t.condition, ...t.ifTrue.args, ...t.ifFalse.args];
-    case "unreachable":
-      return [];
-  }
 }
 
 // ---------------------------------------------------------------------------

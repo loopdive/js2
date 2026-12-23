@@ -94,44 +94,7 @@ describe("#2736 — byte-neutrality of the host axis (ES-only program)", () => {
   });
 });
 
-describe("#2736 — CLI `--target {web,node,deno}` flag parsing (`--platform` alias removed, #3073)", () => {
-  const NODE_PROC = `process.exit(0);\nexport function test(): number { return 1; }\n`;
-
-  it("--target node compiles and suppresses the `process` TS2580 (emulation implied)", async () => {
-    await withTempTs(NODE_PROC, async (dir, path) => {
-      const { stdout, stderr } = await execFileAsync("npx", [
-        "tsx",
-        CLI,
-        path,
-        "-o",
-        dir,
-        "--no-wat",
-        "--no-dts",
-        "-q",
-      ]);
-      // smoke: a node-target compile of a `process` program succeeds, no error.
-      expect(stdout + stderr).not.toMatch(/error:/i);
-    });
-  });
-
-  it("--target deno is accepted and emits a binary", async () => {
-    await withTempTs(`export function test(): number { return 7; }\n`, async (dir, path) => {
-      const { stdout } = await execFileAsync("npx", [
-        "tsx",
-        CLI,
-        path,
-        "--target",
-        "deno",
-        "-o",
-        dir,
-        "--no-wat",
-        "--no-dts",
-        "-q",
-      ]);
-      expect(stdout).toMatch(/\.wasm {2}\(\d+ bytes\)/);
-    });
-  });
-
+describe("#2736 — CLI `--target` flag parsing (`--platform` alias removed, #3073; JS-host values rejected, #8110)", () => {
   // #3073 — the deprecated `--platform` alias (introduced in #2736) has been
   // removed; `--target {web,node,deno}` is the only host-axis spelling. The
   // alias is now rejected by the CLI's unknown-flag handler (non-zero exit).
@@ -150,7 +113,7 @@ describe("#2736 — CLI `--target {web,node,deno}` flag parsing (`--platform` al
       await expect(
         execFileAsync("npx", ["tsx", CLI, path, "--target", "bogus", "-o", dir, "-q"]),
       ).rejects.toMatchObject({
-        stderr: expect.stringMatching(/expected web, node, deno, wasi, gc, linear, or standalone/),
+        stderr: expect.stringMatching(/expected standalone, wasi or linear/),
       });
     });
   });

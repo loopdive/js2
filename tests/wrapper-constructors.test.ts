@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertEquivalent } from "./equivalence/helpers.js";
-import { compile } from "../src/index.js";
+import { assertEquivalent, compile } from "./equivalence/standalone-helpers.js";
 
 describe("Issue #1110: Wrapper constructors (new Number/String/Boolean)", () => {
   it("new Number(42) typeof returns object", async () => {

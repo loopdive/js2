@@ -22,7 +22,7 @@
  * regress.
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#1157 — String.prototype methods do not construct RegExp", () => {
   it("''.repeat(n) returns the empty string regardless of n", async () => {
@@ -31,19 +31,20 @@ describe("#1157 — String.prototype methods do not construct RegExp", () => {
         const a = "".repeat(1);
         const b = "".repeat(3);
         const c = "".repeat(2147483647);
-        return [a, b, c];
+        // Joined in Wasm: a string array cannot cross the standalone boundary.
+        return [a, b, c].join("|");
       }
     `);
-    expect(exports.test()).toEqual(["", "", ""]);
+    expect(exports.test()).toBe("||");
   });
 
   it("'abc'.repeat(0) returns empty; .repeat(N) returns abc concat N times", async () => {
     const exports = await compileToWasm(`
       export function test(): any {
-        return ["abc".repeat(0), "abc".repeat(1), "abc".repeat(3)];
+        return ["abc".repeat(0), "abc".repeat(1), "abc".repeat(3)].join("|");
       }
     `);
-    expect(exports.test()).toEqual(["", "abc", "abcabcabc"]);
+    expect(exports.test()).toBe("|abc|abcabcabc");
   });
 
   it("'x'.padStart(5, ' ') pads to length 5 with spaces", async () => {

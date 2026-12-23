@@ -10,18 +10,17 @@
 // `number[]` / `any[]`). Every row also aliases the result once more
 // (`const zs: any[] = xs`) and reads every alias. Rows are generated so a
 // missing shape shows up as a failing row. Each row is diffed against native
-// JS on the gc (native-first), standalone and wasi lanes.
+// JS on the standalone and wasi lanes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
 
 async function expectSameOnAllLanes(body: string, top: string): Promise<void> {
   const src = `${ENC}${top}\nfunction value(): string { ${body} }\nexport function test(): number { return enc(value()); }`;
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone", "wasi"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone", "wasi"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

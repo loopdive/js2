@@ -11,6 +11,7 @@
 import { varMayHoldNonClosure } from "./var-non-closure-writes.js";
 import { liveResultBridge, liveResultBridgeable } from "./dispatch-extern-result-bridge.js";
 import { ts } from "../../ts-api.js";
+import { JS_HOST_MODE_BRANCH } from "../../target-profile.js";
 import { widenJsDefaultGuessSlot } from "../js-default-param-type-guess.js";
 import {
   captureSourceSlot,
@@ -37,7 +38,6 @@ import type { CodegenContext, FunctionContext } from "../context/types.js";
 import {
   addImport,
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   getOrRegisterRefCellType,
   nativeStringType,
@@ -53,7 +53,7 @@ import { compileArrayConstructorCall, compileObjectLiteralAsExternref, compileSy
 import { fnShadowSlot, isShadowedTopLevelFn, withShadowReadSuppressed } from "../fn-global-shadow.js"; // (#4630)
 import { tryCompileNodeFsCall } from "../node-fs-api.js";
 import { emitSymbolOperandCoercionThrow } from "../tonumber-symbol-throw.js"; // (#3481)
-import { boundFunctionTargetIsDefinitelyCompiled, calleeIsBoundFunctionVar } from "../object-builtin-effects.js";
+import { calleeIsBoundFunctionVar } from "../object-builtin-effects.js";
 import { tracesToProxyValue } from "../proxy-value-provenance.js";
 import { ensureObjVecBuilders, reserveApplyClosure } from "../object-runtime.js";
 import { emitNullCheckThrow, typeErrorThrowInstrs } from "../property-access.js";
@@ -256,7 +256,7 @@ function tryEmitGenericIdentityResult(
  * the same operation now agree on their result type.
  */
 function emitStringBuiltinNumberResult(ctx: CodegenContext, fctx: FunctionContext): ValType {
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0 && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0 && ctx.anyStrTypeIdx >= 0) {
     fctx.body.push({ op: "any.convert_extern" });
     fctx.body.push({ op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
     return { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
@@ -699,12 +699,8 @@ function compileBoundIdentifierCall(
     fctx.body.push({ op: "call", funcIdx: applyIdx });
     return { kind: "externref" };
   }
-  // #1491 — non-WASI fs.readFileSync / writeFileSync as JS-host imports.
-  // Gated behind `--allow-fs` (CompileOptions.allowFs) to prevent accidental
-  // capability leakage. The corresponding host imports are bound at runtime via
-  // the `node_builtin_fn` ImportIntent. Initial scope: 2-arg shapes only —
-  // readFileSync(path, "utf-8") returns string, writeFileSync(path, data)
-  // returns void. Buffer-shaped reads are deferred to a follow-up.
+  // #1491 — a non-WASI fs.readFileSync / writeFileSync has no file system to
+  // call: the JS-host `node:fs` imports (`--allow-fs`) left main with #8057.
   if (
     !ctx.wasi &&
     ts.isIdentifier(expr.expression) &&
@@ -718,65 +714,19 @@ function compileBoundIdentifierCall(
       fctx.body.push(...buildThrowJsErrorInstrs(ctx, "Error", fsThrowMessage, { flush: fctx }));
       return fnName === "writeFileSync" ? VOID_RESULT : { kind: "externref" };
     }
-    if (!ctx.allowFs) {
-      const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
-      ctx.errors.push({
-        message:
-          `'node:fs' call to '${fnName}' requires the --allow-fs flag (or { allowFs: true } ` +
-          `in CompileOptions) for non-WASI targets (#1491). Refusing to emit the host import ` +
-          `to prevent accidental capability leakage.`,
-        line: line + 1,
-        column: character + 1,
-        severity: "error",
-      });
-      // Drop args, emit a safe placeholder so codegen can continue.
-      for (const arg of expr.arguments) {
-        const t = compileExpression(ctx, fctx, arg);
-        if (t) fctx.body.push({ op: "drop" });
-      }
-      if (fnName === "writeFileSync") return VOID_RESULT;
-      fctx.body.push({ op: "ref.null.extern" });
-      return { kind: "externref" };
-    }
-
-    // Lazily register the host import. Both fns are (externref, externref) -> externref|void.
-    // Use ensureLateImport so late additions correctly shift existing function
-    // indices (export tables, call instructions, etc.) — calling raw addImport
-    // here would otherwise misalign the exported function indices.
-    const importName = `__node_fs_${fnName}`;
-    const params: ValType[] = [{ kind: "externref" }, { kind: "externref" }];
-    const results: ValType[] = fnName === "writeFileSync" ? [] : [{ kind: "externref" }];
-    const funcIdx = ensureLateImport(ctx, importName, params, results);
-    if (funcIdx === undefined) {
-      // Should be unreachable — emit a defensive placeholder.
-      for (const arg of expr.arguments) {
-        const t = compileExpression(ctx, fctx, arg);
-        if (t) fctx.body.push({ op: "drop" });
-      }
-      if (fnName === "writeFileSync") return VOID_RESULT;
-      fctx.body.push({ op: "ref.null.extern" });
-      return { kind: "externref" };
-    }
-    flushLateImportShifts(ctx, fctx);
-
-    // Compile 2 args as externref (pad missing with ref.null.extern so the call
-    // typechecks even when the user under-supplied args).
-    const argCount = Math.min(2, expr.arguments.length);
-    for (let i = 0; i < argCount; i++) {
-      compileExpression(ctx, fctx, expr.arguments[i]!, { kind: "externref" });
-    }
-    for (let i = argCount; i < 2; i++) {
-      fctx.body.push({ op: "ref.null.extern" });
-    }
-    // Drop extra args (e.g. callback overload) without emitting them — Initial
-    // scope is sync 2-arg shapes only.
-    for (let i = 2; i < expr.arguments.length; i++) {
-      const t = compileExpression(ctx, fctx, expr.arguments[i]!);
-      if (t) fctx.body.push({ op: "drop" });
-    }
-
-    fctx.body.push({ op: "call", funcIdx });
+    const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+    ctx.errors.push({
+      message:
+        `'node:fs' call to '${fnName}' requires the --allow-fs flag of the JS host mode (branch ` +
+        `${JS_HOST_MODE_BRANCH}); --target wasi has its own node:fs lowering (#1491, #8057).`,
+      line: line + 1,
+      column: character + 1,
+      severity: "error",
+    });
+    // Drop args, emit a safe placeholder so codegen can continue.
+    for (const arg of expr.arguments) compileDiscardedArgument(ctx, fctx, arg);
     if (fnName === "writeFileSync") return VOID_RESULT;
+    fctx.body.push({ op: "ref.null.extern" });
     return { kind: "externref" };
   }
 
@@ -1096,7 +1046,7 @@ function compileBoundIdentifierCall(
         // concrete element type and lowers correctly (→ "" → 0).
         const elemType = arg0TsType.getNumberIndexType();
         const elemIsNever = elemType !== undefined && (elemType.flags & ts.TypeFlags.Never) !== 0;
-        if (ctx.nativeStrings && elemType !== undefined && !elemIsNever && resolveArrayInfo(ctx, arg0TsType)) {
+        if (elemType !== undefined && !elemIsNever && resolveArrayInfo(ctx, arg0TsType)) {
           const strRes = tryEmitArrayToStringNative(ctx, fctx, arg0, arg0TsType);
           // Only handle a genuine native-string ref result. (A null/undefined
           // strRes falls through to the generic path.)
@@ -1116,11 +1066,7 @@ function compileBoundIdentifierCall(
       // pure-Wasm __str_to_number BEFORE the engine's generic object-ref arm.
       if (argType?.kind === "ref" || argType?.kind === "ref_null") {
         const refTypeIdx = (argType as { typeIdx?: number }).typeIdx;
-        if (
-          ctx.nativeStrings &&
-          refTypeIdx !== undefined &&
-          (refTypeIdx === ctx.anyStrTypeIdx || refTypeIdx === ctx.nativeStrTypeIdx)
-        ) {
+        if (refTypeIdx !== undefined && (refTypeIdx === ctx.anyStrTypeIdx || refTypeIdx === ctx.nativeStrTypeIdx)) {
           // Emitted upfront during the parseNeeded finalize (declarations.ts)
           // when `Number` is referenced under native strings, so no mid-body
           // function registration (which would shift func indices) happens here.
@@ -1259,7 +1205,7 @@ function compileBoundIdentifierCall(
       // ("Symbol(" + (desc ?? "") + ")"). Implicit coercions (template literals,
       // `+`) still throw via tryThrowOnSymbolStringCoercion. In native-strings
       // mode build the descriptive string natively (zero host imports).
-      if (ctx.nativeStrings && ctx.oracle.staticJsTypeOf(strArg0) === "symbol") {
+      if (ctx.oracle.staticJsTypeOf(strArg0) === "symbol") {
         const recvType = compileExpression(ctx, fctx, strArg0, { kind: "i32" });
         if (recvType && recvType.kind !== "i32") {
           coerceType(ctx, fctx, recvType, { kind: "i32" });
@@ -1267,27 +1213,6 @@ function compileBoundIdentifierCall(
         emitSymbolToString(ctx, fctx);
         return nativeStringType(ctx);
       }
-      // (#3085) Host-mode counterpart: box the symbol id and route through the
-      // host SymbolDescriptiveString. Without this `String(sym)` falls through to
-      // the i32→number path and stringifies the raw symbol id (e.g. "101").
-      if (!ctx.nativeStrings && ctx.oracle.staticJsTypeOf(strArg0) === "symbol") {
-        const symToStrIdx = ensureLateImport(
-          ctx,
-          "__symbol_to_string",
-          [{ kind: "externref" }],
-          [{ kind: "externref" }],
-        );
-        if (symToStrIdx !== undefined) {
-          const recvType = compileExpression(ctx, fctx, strArg0, { kind: "externref" });
-          if (recvType && recvType.kind !== "externref") {
-            coerceType(ctx, fctx, recvType, { kind: "externref" });
-          }
-          flushLateImportShifts(ctx, fctx);
-          fctx.body.push({ op: "call", funcIdx: symToStrIdx });
-          return { kind: "externref" };
-        }
-      }
-
       // #2160 — String(arr) in standalone: route an array argument through its
       // native Array.prototype.toString (§23.1.3.36) instead of the generic
       // ref→string coercion, which null-derefs on WasmGC array structs in
@@ -1400,12 +1325,7 @@ function compileBoundIdentifierCall(
         // The coercion engine dispatches a statically-known toString/valueOf
         // method in Wasm and normalizes every primitive result, including a
         // void-returning method's legitimate `undefined`.
-        if (ctx.nativeStrings) {
-          return emitToString(ctx, fctx, argType, argTsType, "string");
-        }
-        // Object ref → coerce via @@toPrimitive("string") or toString(), else "[object Object]"
-        coerceType(ctx, fctx, argType, { kind: "externref" }, "string");
-        return { kind: "externref" };
+        return emitToString(ctx, fctx, argType, argTsType, "string");
       }
       // (#6656) i64: exact bigint formatter, else the number route.
       if (argType?.kind === "i64" && emitI64ToStringCall(ctx, fctx, argType))
@@ -1459,7 +1379,6 @@ function compileBoundIdentifierCall(
       // String: truthy if length > 0
       if (
         (argType?.kind === "ref" || argType?.kind === "ref_null") &&
-        ctx.nativeStrings &&
         ctx.anyStrTypeIdx >= 0 &&
         isStringType(ctx.checker.getTypeAtLocation(expr.arguments[0]!))
       ) {
@@ -1482,7 +1401,6 @@ function compileBoundIdentifierCall(
         const isPrimString =
           (argTsType.flags & ts.TypeFlags.String) !== 0 || (argTsType.flags & ts.TypeFlags.StringLiteral) !== 0;
         if (isPrimString) {
-          addStringImports(ctx);
           const lenIdx = ctx.jsStringImports.get("length");
           if (lenIdx !== undefined) {
             fctx.body.push({ op: "call", funcIdx: lenIdx });
@@ -1801,20 +1719,10 @@ function compileBoundIdentifierCall(
         const nonNull = ctx.checker.getNonNullableType(calleeTsType);
         callSigs = nonNull.getCallSignatures?.();
       }
-      // A bound result is always an externref carrier, but the carrier owner is
-      // provider-specific. Native-first/standalone dispatch `$__bound_fn`
-      // through the Wasm closure bridge; compatibility invokes the real JS
-      // bound-function exotic. If the native carrier targets a caller-owned JS
-      // function, the dynamic dispatch's miss uses the admitted callback
-      // boundary rather than a semantic host fallback.
+      // A bound result is always an externref carrier: dispatch `$__bound_fn`
+      // through the Wasm closure bridge.
       if (isKnownVariable && calleeIsBoundFunctionVar(ctx.oracle, expr.expression)) {
-        const nativeCall = tryEmitInlineDynamicCall(
-          ctx,
-          fctx,
-          expr,
-          true,
-          !boundFunctionTargetIsDefinitelyCompiled(ctx.oracle, expr.expression),
-        );
+        const nativeCall = tryEmitInlineDynamicCall(ctx, fctx, expr, true);
         if (nativeCall !== null) return nativeCall;
       }
       const storedCarrierCall = tryCompileStoredStandaloneCarrierCall(ctx, fctx, expr, isKnownVariable);
@@ -2846,7 +2754,7 @@ function compileBoundIdentifierCall(
               expectedReturn === null ? ({ kind: "empty" } as const) : ({ kind: "val", type: expectedReturn } as const);
 
             // Build dispatch chain bottom-up (innermost = a live closure no arm
-            // names goes through the host, see unmatched-closure-host-call.ts;
+            // names may go through `__apply_closure`, see unmatched-closure-host-call.ts;
             // otherwise throw TypeError)
             let funcDispatch: Instr[] =
               (unmatchedClosureHostCall &&

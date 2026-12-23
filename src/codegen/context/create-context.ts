@@ -72,17 +72,8 @@ export function createCodegenContext(
   // #1524 — strict-mode default policy. WASI builds enforce the dual-mode
   // architectural principle (`CLAUDE.md` → "JS host optional"); pass
   // `strictNoHostImports: false` to opt out (the CLI's
-  // `--allow-host-imports` does this). Strict mode also implies
-  // `nativeStrings` so the wasm:js-string namespace is not requested.
+  // `--allow-host-imports` does this).
   const strictNoHostImports = targetProfile.strictEnvImportGate;
-  // #1470 — standalone target forces nativeStrings:true so the module has
-  // no `wasm:js-string` and no env JS-host string helpers. Use logical OR
-  // for the implication chain so `wasi: false` doesn't short-circuit
-  // `standalone: true` (`?? ` returns the LHS on `false`).
-  // #1588 PR-B: `utf8Storage` implies nativeStrings on the WasmGC backend —
-  // host-string mode has no in-heap bytes to choose a width for.
-  const nativeStrings =
-    options?.nativeStrings ?? !!(options?.fast || targetProfile.nativeStringsRequiredByPolicy || options?.utf8Storage);
   // #2783 — the dynamic-linking set: external namespaces left as link-time
   // imports (satisfied by a preloaded provider) instead of inline-lowering.
   // Namespace authority is target-neutral: standalone and JS-hosted modules can
@@ -151,9 +142,7 @@ export function createCodegenContext(
     stringLiteralCounter: 0,
     funcSourceText: new Map(),
     stringGlobalMap: new Map(),
-    hostStringGlobalMap: new Map(),
     numImportGlobals: 0,
-    hasStringImports: false,
     enumValues: new Map(),
     enumStringValues: new Map(),
     arrayTypeMap: new Map(),
@@ -286,14 +275,13 @@ export function createCodegenContext(
     sourceMap: options?.sourceMap ?? false,
     tupleTypeMap: new Map(),
     fast: options?.fast ?? false,
-    nativeStrings,
-    // (#745 S4.5 default-flip) union→$AnyValue rep — default ON in
-    // native-string lanes now that the S3 (eq/truthiness/concat) and S4
-    // (params/returns/any-boundary) consumer sweeps landed. Host (JS-host)
-    // lane stays default-OFF until S5 (hard-gated on #2141). Explicit option
-    // wins; set JS2WASM_UNION_ANYREP=0 to force the legacy externref union
-    // regime for A/B control (mirrors JS2WASM_UNDEF_SINGLETON, #2106).
-    unionAnyRep: options?.unionAnyRep ?? (nativeStrings && readEnv("JS2WASM_UNION_ANYREP") !== "0"),
+    nativeStrings: true,
+    // (#745 S4.5 default-flip) union→$AnyValue rep — default ON now that the
+    // S3 (eq/truthiness/concat) and S4 (params/returns/any-boundary) consumer
+    // sweeps landed. Explicit option wins; set JS2WASM_UNION_ANYREP=0 to force
+    // the legacy externref union regime for A/B control (mirrors
+    // JS2WASM_UNDEF_SINGLETON, #2106).
+    unionAnyRep: options?.unionAnyRep ?? readEnv("JS2WASM_UNION_ANYREP") !== "0",
     // #1719 S1 — ITER_OVERRIDDEN brand; set later by the
     // sourceOverridesArrayIterator pre-scan in index.ts. Default OFF.
     arrayIteratorMaybeOverridden: false,
@@ -394,7 +382,7 @@ export function createCodegenContext(
     liveBodies: new Set(),
     anonStructHash: new Map(),
     shapeIdByStructName: new Map(),
-    shapeNameCsvById: [],
+    nextShapeId: 1,
     structInsertionOrder: new Map(),
     funcTypeCache: new Map(),
     pendingLateImportShift: null,
@@ -403,10 +391,8 @@ export function createCodegenContext(
     classDynamicMembers: new Map(),
     classDynamicKeyGlobals: new Map(),
     classStaticSidecarGlobals: new Map(),
-    classMethodsCsvGlobal: new Map(),
     classObjectGlobals: new Map(),
     classStaticMethodNames: new Map(),
-    classStaticMethodsCsvGlobal: new Map(),
     builtinObjectGlobals: new Map(),
     methodClosureGlobals: new Map(),
     nullThisTypeErrorReady: false, // (#2025)
@@ -428,7 +414,6 @@ export function createCodegenContext(
     ...(options?.standaloneMicrotaskNotifyImport
       ? { standaloneMicrotaskNotifyImport: options.standaloneMicrotaskNotifyImport }
       : {}),
-    directEvalMode: options?.directEval ?? "legacy",
     runtimeEvalProviderAbsent: targetProfile.target === "standalone" && options?.runtimeEvalProvider === false,
     // (#2141 S1) Honest generic any-boxing regime — default OFF (legacy tag-5
     // box-the-externref ABI, byte-identical modules). Flips in S4.
@@ -486,7 +471,6 @@ export function createCodegenContext(
     ...(options?.dtsEntrypointSeeds ? { dtsEntrypointSeeds: options.dtsEntrypointSeeds } : {}),
     wasiRawImports: options?.wasiRawImports ?? new Set(),
     wasiMemAccessors: options?.wasiMemAccessors ?? new Set(),
-    allowFs: options?.allowFs ?? false,
     // (#4238 slice 1) provider-build enablers — default off / undefined.
     externNativeTypes: options?.externNativeTypes ?? false,
     ...(options?.externImportModule ? { externImportModule: options.externImportModule } : {}),
@@ -544,35 +528,33 @@ export function createCodegenContext(
   getOrRegisterVecType(ctx, "f64", { kind: "f64" });
   ctx.suppressVecUsageFlag = false;
 
-  if (ctx.nativeStrings) {
-    registerNativeStringTypes(ctx);
+  registerNativeStringTypes(ctx);
 
-    // #2527 P2a — artifacts crossing the package/runtime core-Wasm boundary
-    // carry one complete, frozen runtime GC rec group. Keep this opt-in: older
-    // provider seams (notably QuickJS runtime-eval) already share their own
-    // established type layout, and regrouping those otherwise unrelated
-    // modules changes their runtime exception/value ABI.
-    const members = RUNTIME_RECGROUP_TYPE_NAMES.map((name) => {
-      const index = ctx.mod.types.findIndex((type) => type.kind !== "rec" && type.name === name);
-      if (index < 0) throw new Error(`canonical runtime rec-group member '${name}' was not registered`);
-      return index;
-    });
-    const start = members[0]!;
-    for (let i = 0; i < members.length; i++) {
-      if (members[i] !== start + i) {
-        throw new Error(
-          `canonical runtime rec-group is not contiguous: '${RUNTIME_RECGROUP_TYPE_NAMES[i]}' ` +
-            `is type ${members[i]}, expected ${start + i}`,
-        );
-      }
+  // #2527 P2a — artifacts crossing the package/runtime core-Wasm boundary
+  // carry one complete, frozen runtime GC rec group. Keep this opt-in: older
+  // provider seams (notably QuickJS runtime-eval) already share their own
+  // established type layout, and regrouping those otherwise unrelated
+  // modules changes their runtime exception/value ABI.
+  const members = RUNTIME_RECGROUP_TYPE_NAMES.map((name) => {
+    const index = ctx.mod.types.findIndex((type) => type.kind !== "rec" && type.name === name);
+    if (index < 0) throw new Error(`canonical runtime rec-group member '${name}' was not registered`);
+    return index;
+  });
+  const start = members[0]!;
+  for (let i = 0; i < members.length; i++) {
+    if (members[i] !== start + i) {
+      throw new Error(
+        `canonical runtime rec-group is not contiguous: '${RUNTIME_RECGROUP_TYPE_NAMES[i]}' ` +
+          `is type ${members[i]}, expected ${start + i}`,
+      );
     }
-    if (options?.canonicalRuntimeTypes === true || ctx.runtimeProvider || linkedNamespaces.has("js2wasm:runtime")) {
-      ctx.mod.canonicalRuntimeRecGroup = {
-        start,
-        end: start + members.length - 1,
-        abiVersion: RUNTIME_RECGROUP_ABI_VERSION,
-      };
-    }
+  }
+  if (options?.canonicalRuntimeTypes === true || ctx.runtimeProvider || linkedNamespaces.has("js2wasm:runtime")) {
+    ctx.mod.canonicalRuntimeRecGroup = {
+      start,
+      end: start + members.length - 1,
+      abiVersion: RUNTIME_RECGROUP_ABI_VERSION,
+    };
   }
 
   return assertNativeRegime(ctx, targetProfile);

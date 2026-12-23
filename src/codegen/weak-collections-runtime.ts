@@ -29,8 +29,7 @@
  *   - WeakMap `get`/`set`/`has`/`delete` → `__map_*`     (extern.ts)
  *   - WeakSet `add` → `__weakset_add` (wraps `__map_set`), `has`/`delete` → `__map_*`
  *
- * Everything is emitted lazily and only when `ctx.nativeStrings`. JS-host is
- * untouched.
+ * Everything is emitted lazily, on first use.
  */
 import { ts } from "../ts-api.js";
 import type { Instr, ValType } from "../ir/types.js";
@@ -159,7 +158,6 @@ export function tryCompileNativeWeakMethodCall(
   propAccess: ts.PropertyAccessExpression,
   callExpr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const methodName = propAccess.name.text;
 
   // WeakMap: get/set/has/delete. WeakSet: add/has/delete.

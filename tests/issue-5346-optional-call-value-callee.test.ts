@@ -141,7 +141,7 @@ async function instantiate(
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     platform: "node",
     deferTopLevelInit: true,
   });

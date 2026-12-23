@@ -20,8 +20,7 @@
 // existing coercion machinery. Ref/externref operands are left untouched so an
 // array is still printed through its normal path (no iterable-adapter rewrite).
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 async function compileOk(source: string, opts?: Record<string, unknown>) {
   const r = await compile(source, opts as never);
@@ -29,28 +28,15 @@ async function compileOk(source: string, opts?: Record<string, unknown>) {
   return r;
 }
 
-// Run a top-level program in host mode, capturing console.log arguments.
-async function runCapture(source: string, opts?: Record<string, unknown>): Promise<unknown[]> {
+// Run a top-level program on the standalone target, reading its printed lines.
+async function runCapture(source: string, opts?: Record<string, unknown>): Promise<string[]> {
   const r = await compileOk(source, opts);
   // The module is only well-formed if it passes validation — the whole point of
   // this issue. Assert it explicitly so a regression surfaces as this test, not
   // as an opaque instantiation error.
   expect(WebAssembly.validate(r.binary)).toBe(true);
-  const log: unknown[] = [];
-  const orig = console.log;
-  console.log = (...a: unknown[]) => {
-    log.push(...a);
-  };
-  try {
-    const imports = buildImports(r.imports, undefined, r.stringPool);
-    const { instance } = await WebAssembly.instantiate(r.binary, imports);
-    (imports as { setExports?: (e: Record<string, unknown>) => void }).setExports?.(
-      instance.exports as Record<string, unknown>,
-    );
-  } finally {
-    console.log = orig;
-  }
-  return log;
+  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  return readStandaloneStdout(instance);
 }
 
 const ARRAY_SRC = `const a = [1, 2, 3];

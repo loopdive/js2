@@ -5,13 +5,18 @@
  * ordinary object in the closure's `$bag`, which this body creates, so the kernel's [[Get]] / [[Set]] answer for a
  * source function as for a builtin one.
  */
-import { OBJECT_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING, markBrand } from "./ordinary-object-descriptor-common.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
+import { KIND_GENERATOR, KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
-import { buildFunctionLengthNameSeed, isConstructorBit, markNotConstructor } from "./builtin-function-bodies.js";
+import {
+  buildFunctionLengthNameSeed,
+  isConstructorBit,
+  markNotConstructor,
+  readBuiltinRealmGlobal,
+} from "./builtin-function-bodies.js";
+import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import {
   sourceObjectCreate,
@@ -19,9 +24,40 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
+/** (#8327) Whether a function has a source text (`check`), or the text. */
+export function sourceTextBody(
+  k: BuiltinFunctionPrototypeOperands,
+  bag: number,
+  check: boolean,
+): SourceObjectDefinition {
+  const object: Instr[] = [
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: k.rootTypeIdx },
+    { op: "struct.get", typeIdx: k.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "any.convert_extern" },
+  ];
+  if (check)
+    return {
+      locals: [],
+      body: [
+        get(0),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: k.rootTypeIdx },
+        {
+          op: "if",
+          blockType: { kind: "val", type: { kind: "i32" } },
+          then: [...object, { op: "ref.test", typeIdx: bag }],
+          else: [{ op: "i32.const", value: 0 }],
+        },
+      ],
+    };
+  return {
+    locals: [],
+    body: [...object, { op: "ref.cast", typeIdx: bag }, { op: "struct.get", typeIdx: bag, fieldIdx: k.firstSlot }],
+  };
+}
 const get = (index: number): Instr => ({ op: "local.get", index });
-/** Immutable internal identity for methods selected by the ASCII loop proof. */
-export const ASCII_METHOD_IDENTITY_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 /**
  * Descriptor words: `constructor` writable and configurable (0xbd); (#7489) `caller` none of the three (0xb8); (#7840)
@@ -39,6 +75,21 @@ const prototypeDescriptor = (kind: Instr): Instr[] => [
   { op: "i32.or" },
   { op: "f64.convert_i32_u" },
 ];
+/** Define the data property `key` of the object in local `target`. */
+const defineData = (
+  kernel: BuiltinFunctionPrototypeOperands,
+  target: number,
+  key: readonly Instr[],
+  value: readonly Instr[],
+  descriptor: Instr[],
+): Instr[] => [
+  get(target),
+  ...structuredClone(key),
+  ...value,
+  ...descriptor,
+  { op: "call", funcIdx: kernel.defineDataBody },
+  { op: "drop" },
+];
 /**
  * `js.object.init-function(closure, name, length, constructor, ownsCaller)`: the bag, an ordinary object with a null
  * [[Prototype]] (the closure's own [[Prototype]] is %Function.prototype%, which the kernel answers); then
@@ -55,6 +106,8 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly constructorKey: readonly Instr[];
   readonly callerKey: readonly Instr[];
   readonly methodBagType?: number;
+  /** (#8038) Where the realm holds generator functions: the global of %GeneratorPrototype%. */
+  readonly generatorPrototype?: number;
 }): SourceObjectDefinition {
   const { kernel, methodBagType } = d;
   const bag = methodBagType === undefined ? 5 : 6;
@@ -73,14 +126,6 @@ export function buildSourceFunctionInitDefinition(d: {
           { op: "struct.new", typeIdx: methodBagType },
           { op: "extern.convert_any" },
         ];
-  const define = (target: number, key: readonly Instr[], value: readonly Instr[], descriptor: Instr[]): Instr[] => [
-    get(target),
-    ...structuredClone(key),
-    ...value,
-    ...descriptor,
-    { op: "call", funcIdx: kernel.defineDataBody },
-    { op: "drop" },
-  ];
   return {
     locals: [
       { name: "bag", type: { kind: "externref" } },
@@ -98,20 +143,90 @@ export function buildSourceFunctionInitDefinition(d: {
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: define(bag, d.callerKey, [{ op: "ref.null.extern" }], word(CALLER_DESCRIPTOR)),
+        then: defineData(kernel, bag, d.callerKey, [{ op: "ref.null.extern" }], word(CALLER_DESCRIPTOR)),
       },
-      get(3),
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          ...sourceObjectCreate(d.create),
-          { op: "local.set", index: prototype },
-          ...define(prototype, d.constructorKey, [get(0)], word(CONSTRUCTOR_DESCRIPTOR)),
-          ...define(bag, d.prototypeKey, [get(prototype)], prototypeDescriptor(get(3))),
-        ],
-        else: markNotConstructor(kernel, [get(bag)]),
-      },
+      ...generatorOr(d, bag, prototype, [
+        get(3),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...sourceObjectCreate(d.create),
+            { op: "local.set", index: prototype },
+            ...defineData(kernel, prototype, d.constructorKey, [get(0)], word(CONSTRUCTOR_DESCRIPTOR)),
+            ...defineData(kernel, bag, d.prototypeKey, [get(prototype)], prototypeDescriptor(get(3))),
+          ],
+          else: markNotConstructor(kernel, [get(bag)]),
+        },
+      ]),
+    ],
+  };
+}
+
+/**
+ * (#8038) `otherwise`, unless the kind is a generator's (§15.5.4 InstantiateGeneratorFunctionObject): then its bag
+ * carries the generator-function brand (its [[Prototype]] is %GeneratorFunction.prototype%, the kernel's
+ * `sourceClosurePrototype`), and its writable `prototype` is a fresh object that
+ * inherits %GeneratorPrototype% and has no `constructor`.
+ */
+function generatorOr(
+  d: Parameters<typeof buildSourceFunctionInitDefinition>[0],
+  bag: number,
+  prototype: number,
+  otherwise: Instr[],
+): Instr[] {
+  if (d.generatorPrototype === undefined) return otherwise;
+  const { kernel } = d;
+  return [
+    get(3),
+    { op: "i32.const", value: KIND_GENERATOR },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        ...markBrand(kernel.objectTypeIdx, [get(bag)], REALM_BRAND.generatorFunction),
+        ...readBuiltinRealmGlobal(kernel, d.generatorPrototype),
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: kernel.objectTypeIdx },
+        { op: "call", funcIdx: d.create.createWithPrototype },
+        { op: "local.set", index: prototype },
+        ...defineData(kernel, bag, d.prototypeKey, [get(prototype)], prototypeDescriptor(get(3))),
+        ...markNotConstructor(kernel, [get(bag)]),
+      ],
+      else: otherwise,
+    },
+  ];
+}
+
+/**
+ * (#8167) `js.object.link-constructor-heritage(closure, heritage)`: ClassDefinitionEvaluation's link of a derived
+ * class's constructor to its heritage, a constructor (§15.7.14 steps 8.h and 13): the closure's bag becomes a
+ * `$DerivedConstructorBag` of the same own properties that holds the heritage as the closure's [[Prototype]].
+ */
+export function buildLinkConstructorHeritageDefinition(
+  kernel: BuiltinFunctionPrototypeOperands,
+  bagType: number,
+): SourceObjectDefinition {
+  const bag = 2;
+  const closure: Instr[] = [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: kernel.rootTypeIdx }];
+  return {
+    locals: [{ name: "bag", type: { kind: "ref_null", typeIdx: kernel.objectTypeIdx } }],
+    body: [
+      ...closure,
+      ...closure,
+      { op: "struct.get", typeIdx: kernel.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: kernel.objectTypeIdx },
+      { op: "local.set", index: bag },
+      ...Array.from({ length: kernel.firstSlot }).flatMap((_, fieldIdx): Instr[] => [
+        get(bag),
+        { op: "struct.get", typeIdx: kernel.objectTypeIdx, fieldIdx },
+      ]),
+      get(1),
+      { op: "struct.new", typeIdx: bagType },
+      { op: "extern.convert_any" },
+      { op: "struct.set", typeIdx: kernel.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
     ],
   };
 }

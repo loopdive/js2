@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports, compileToWasm } from "./equivalence/helpers.js";
+import { buildImports, compileToWasm, compile } from "./equivalence/standalone-helpers.js";
 
 describe("Issue #141: Tagged template literal runtime failures", () => {
   it("basic tagged template with two substitutions", async () => {

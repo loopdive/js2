@@ -10,9 +10,13 @@ import * as api from "../src/index.js";
 import { compileSourceSync } from "../src/compiler.js";
 import { buildIrUnitInventory, type IrUnitInventory } from "../src/ir/identity.js";
 import { nonExecutableOutcomeDefect } from "../src/ir/outcomes.js";
-import { subscribePreparedIrProgram, type PreparedIrProgramObservation } from "../src/ir/program-observation.js";
-import { digestEncodedPreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import type { PreparedIrProgram } from "../src/ir/program.js";
+import {
+  subscribePreparedIrProgram,
+  type PreparedIrProgramObservation,
+} from "../src/ir/prepared-program/program-observation.js";
+import { digestEncodedPreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
+import { preparedBackendTarget, requestedCompileTarget } from "../src/target-profile.js";
 import { ts } from "../src/ts-api.js";
 
 export const ROOT = resolve(import.meta.dirname, "..");
@@ -60,14 +64,14 @@ const PUBLIC_APIS = [
   "compileToObject",
   "compileToWat",
 ];
-const PROFILES = ["gc", "gc-fast", "standalone", "standalone-fast", "linear", "wasi"];
+const PROFILES = ["standalone", "standalone-fast", "linear", "wasi"];
 export function requiredTriples(): string[] {
   return [
     ...PUBLIC_APIS.flatMap((a) =>
-      PROFILES.filter((p) => a !== "compileToWat" || p === "gc").map((p) => `scalar/${a}/${p}`),
+      PROFILES.filter((p) => a !== "compileToWat" || p === "standalone").map((p) => `scalar/${a}/${p}`),
     ),
-    ...["namespace", "class-closure", "dynamic", "cjs", "graph", "async"].flatMap((f) =>
-      ["gc", "standalone"].map((p) => `${f}/${["graph", "async"].includes(f) ? "compileMulti" : "compile"}/${p}`),
+    ...["namespace", "class-closure", "dynamic", "cjs", "graph", "async"].flatMap(
+      (f) => `${f}/${["graph", "async"].includes(f) ? "compileMulti" : "compile"}/standalone`,
     ),
   ].sort();
 }
@@ -90,7 +94,7 @@ export function inventoryFor(fixture: Fixture, entry: Entry): IrUnitInventory {
 /** Independently pinned original-input census, never inferred from candidate outcomes. */
 export function manifestProblems(manifest: Manifest): string[] {
   const failures: string[] = [];
-  if (manifest.schema !== 1 || manifest.fixtures.length !== 7 || manifest.entries.length !== 49)
+  if (manifest.schema !== 1 || manifest.fixtures.length !== 7 || manifest.entries.length !== 31)
     failures.push("corpus-denominator");
   if (!unique(manifest.entries.map((e) => e.id)) || !unique(manifest.fixtures.map((f) => f.id)))
     failures.push("duplicate-entry");
@@ -98,8 +102,6 @@ export function manifestProblems(manifest: Manifest): string[] {
     failures.push("entry-triple-matrix");
   if (
     !same(manifest.profiles, [
-      { id: "gc", options: { target: "gc" } },
-      { id: "gc-fast", options: { target: "gc", fast: true } },
       { id: "standalone", options: { target: "standalone" } },
       { id: "standalone-fast", options: { target: "standalone", fast: true } },
       { id: "linear", options: { target: "linear" } },
@@ -144,7 +146,7 @@ export function manifestProblems(manifest: Manifest): string[] {
       id: "inventory",
       fixture: f.id,
       api: f.sources.length === 1 ? "compile" : "compileMulti",
-      profile: "gc",
+      profile: "standalone",
     });
     const units = inventory.allUnits.map((u) => ({
       source: f.sources.length === 1 ? f.entry : inventory.sources.find((s) => s.id === u.sourceId)!.sourceKey,
@@ -434,9 +436,7 @@ async function observeEntry(manifest: Manifest, entry: Entry): Promise<Evidence>
   evidence.phases = observed.map((e) => ({ phase: e.phase, programId: e.programId }));
   const prepared = observed.find((e) => e.phase === "prepared");
   if (prepared) {
-    const runtimeTarget =
-      options.target === "gc" || options.target === "linear" || options.target === undefined ? "host" : options.target;
-    evidence.replay = replaySnapshot(prepared.program, fixture, runtimeTarget);
+    evidence.replay = replaySnapshot(prepared.program, fixture, preparedBackendTarget(requestedCompileTarget(options)));
   }
   return evidence;
 }

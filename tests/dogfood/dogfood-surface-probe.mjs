@@ -40,8 +40,7 @@ const surface = dogfoodSurfaceModules(name);
 const compileOptions = {
   allowJs: true,
   skipSemanticDiagnostics: true,
-  target: "gc",
-  platform: "node",
+  target: "standalone",
 };
 
 for (const modulePath of modulesArgument.split(",").filter(Boolean)) {

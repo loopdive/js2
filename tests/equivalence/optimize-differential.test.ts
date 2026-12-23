@@ -18,15 +18,11 @@
 // original binary with a warning), so the equality assertions still hold by
 // construction and the test stays green.
 
-import { describe, it, expect, vi } from "vitest";
-import { compile } from "../../src/index.js";
-import { buildCompiledImports } from "../../src/runtime.js";
+import { describe, it, expect } from "vitest";
+import { compile, readStandaloneStdout } from "./standalone-helpers.js";
 
-/** Compile + instantiate, capturing console output, with or without optimize. */
+/** Compile + instantiate, reading the standalone console sink, with or without optimize. */
 async function runProgram(source: string, optimize: boolean): Promise<{ output: string[]; validated: boolean }> {
-  // (#6979) Compiled under the native regime (the only profile); console output
-  // is captured from the runtime's own console bindings, which marshal native
-  // strings to JS before they reach `console.log`.
   const result = await compile(source, optimize ? { optimize: true } : {});
   expect(result.success, `compile failed: ${result.errors.map((e) => e.message).join("; ")}`).toBe(true);
 
@@ -35,25 +31,12 @@ async function runProgram(source: string, optimize: boolean): Promise<{ output: 
   // bug and instantiate below will surface it.)
   const validated = WebAssembly.validate(result.binary);
 
-  const output: string[] = [];
-  // The real runtime import object (the equivalence helper stubs console out).
-  const imports = buildCompiledImports(result);
-  // Capture console output so we compare side effects.
-  const spy = vi
-    .spyOn(console, "log")
-    .mockImplementation((...args: unknown[]) => void output.push(args.map(String).join(" ")));
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-    // Invoke an exported `main` if present (top-level side effects already ran
-    // during instantiation via the start section).
-    const main = (instance.exports as Record<string, unknown>).main;
-    if (typeof main === "function") (main as () => void)();
-  } finally {
-    spy.mockRestore();
-  }
-
-  return { output, validated };
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
+  // Invoke an exported `main` if present (top-level side effects already ran
+  // during instantiation via the start section).
+  const main = (instance.exports as Record<string, unknown>).main;
+  if (typeof main === "function") (main as () => void)();
+  return { output: readStandaloneStdout(instance), validated };
 }
 
 /**

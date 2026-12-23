@@ -15,8 +15,7 @@
 // `__extern_set` fallback still covers genuine host externrefs, accessors, and
 // dynamic sidecar-only properties.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "probe.mjs" });
@@ -24,7 +23,7 @@ async function run(src: string): Promise<any> {
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#2659 — member write hits the struct slot the read uses", () => {

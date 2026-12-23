@@ -50,7 +50,7 @@
  * GeneratorFunction` is not routed here.
  */
 import type { Instr, ValType } from "../ir/types.js";
-import { isStaticGeneratorFunctionConstructorSyntax } from "../ir/runtime-eval-boundary-plan.js";
+import { isStaticGeneratorFunctionConstructorSyntax } from "../ir/eval/runtime-eval-boundary-plan.js";
 import { ts } from "../ts-api.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";

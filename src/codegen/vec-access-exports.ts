@@ -15,7 +15,6 @@ import { undefinedExternInstrs } from "./any-helpers.js"; // (#3315)
 import { ensureHoleType, holeSentinelInstrs } from "./array-holes.js";
 import type { CodegenContext } from "./context/types.js";
 import { exportFunc } from "./emit-helpers.js";
-import { ensureGetUndefined } from "./expressions/late-imports.js";
 import { definedFuncAt, definedFuncHandleOf, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { PROGRAM_ABI_CALLABLE_ROLE } from "./program-abi-planning.js";
 import { addUnionImports } from "./registry/imports.js";
@@ -591,19 +590,9 @@ function _emitVecAccessExportsInner(ctx: CodegenContext): void {
   // `NaN` — at an index the length change removed.
   if (ctx.vecTypeMap.has("f64")) ctx.f64HoleMarkerEmitted = true;
 
-  // (#2001 S1 regress) Pre-import `__get_undefined` BEFORE baking any funcIdx into
-  // `__vec_len`/`__vec_get`, so the externref `$Hole → undefined` host-boundary map
-  // below resolves it via funcMap and emits a real JS `undefined` (not the
-  // `ref.null.extern` null fallback — null does NOT satisfy `__extern_is_undefined`,
-  // so a marshaled hole would still suppress a destructuring default). Standalone /
-  // native-strings returns undefined here (no host) and the map falls back to
-  // `ref.null.extern`, which is the standalone undefined convention — and the host
-  // marshaling path that leaks holes does not exist there anyway. Gated on
-  // `usesArrayHoles` so hole-free modules add no import.
-  if (ctx.usesArrayHoles) {
-    ensureGetUndefined(ctx);
-    flushLateImportShifts(ctx, null);
-  }
+  // (#2001 S1 regress) Settle pending late imports BEFORE baking any funcIdx into
+  // `__vec_len`/`__vec_get`; the `$Hole → undefined` map below reads `ref.null.extern`.
+  if (ctx.usesArrayHoles) flushLateImportShifts(ctx, null);
   // __vec_len(externref) -> i32
   {
     // local 0 = externref param, local 1 = anyref converted
@@ -1544,7 +1533,7 @@ function _emitVecAccessExportsInner(ctx: CodegenContext): void {
     ctx.funcMap.has("__defineProperty_desc") ||
     ctx.funcMap.has("__defineProperty_accessor") ||
     ctx.funcMap.has("__defineProperties");
-  const wantsNativeBoundaryWriteback = ctx.emitHostBridge && ctx.targetProfile.hostValueInterop !== "off";
+  const wantsNativeBoundaryWriteback = ctx.emitHostBridge;
   if (wantsDefineWriteback || wantsNativeBoundaryWriteback) {
     emitVecDefineWritebackExports(ctx, mutEntries, unboxNumIdx);
   }

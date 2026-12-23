@@ -429,14 +429,11 @@ ${UPSTREAM_TEST_EXPORTS}`;
   it("forwards a package-selected Node platform to the isolated compiler worker", async () => {
     const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
     const generatedPath = join(root, "suite.ts");
-    const source = `
-export function upstreamTestCount() { return 1; }
-export function upstreamTestNames() { return ["Node global"] as any; }
-export function upstreamTestErrors() { return [""] as any; }
-export function runUpstreamTest(index: number) {
-  return index === 0 && typeof global === "object" && global === globalThis ? 1 : 0;
-}
-`;
+    const source = `${UPSTREAM_TEST_SHIM}
+test("Node global", () => {
+  expect(typeof global === "object" && global === globalThis).toBe(true);
+});
+${UPSTREAM_TEST_EXPORTS}`;
 
     try {
       const previousNodeOptions = process.env.NODE_OPTIONS;
@@ -448,82 +445,6 @@ export function runUpstreamTest(index: number) {
           source,
           timeoutMs: 60_000,
           workerEnv: { DOGFOOD_PLATFORM: "node" },
-        });
-      } finally {
-        // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
-        if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
-        else process.env.NODE_OPTIONS = previousNodeOptions;
-      }
-      expect(result.native.statuses).toEqual([true]);
-      expect(result.compile?.success).toBe(true);
-      expect(result.compile?.validates).toBe(true);
-      expect(result.wasm?.statuses).toEqual([true]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 90_000);
-
-  it("supplies real Node builtin namespaces when a web suite opts into host dependencies", async () => {
-    const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
-    const generatedPath = join(root, "suite.ts");
-    const source = `
-import { AsyncLocalStorage } from "node:async_hooks";
-const storage = new AsyncLocalStorage();
-export function upstreamTestCount() { return 1; }
-export function upstreamTestNames() { return ["Node host dependency"] as any; }
-export function upstreamTestErrors() { return [""] as any; }
-export function runUpstreamTest() { return storage ? 1 : 0; }
-`;
-
-    try {
-      const previousNodeOptions = process.env.NODE_OPTIONS;
-      process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
-      let result;
-      try {
-        result = await compileAndRunUpstreamModule({
-          generatedPath,
-          source,
-          timeoutMs: 60_000,
-          workerEnv: { DOGFOOD_NODE_HOST_DEPS: "1" },
-        });
-      } finally {
-        // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
-        if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
-        else process.env.NODE_OPTIONS = previousNodeOptions;
-      }
-      expect(result.native.statuses).toEqual([true]);
-      expect(result.compile?.success).toBe(true);
-      expect(result.compile?.validates).toBe(true);
-      expect(result.wasm?.statuses).toEqual([true]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 90_000);
-
-  it("supplies filesystem and secondary Node namespaces to opted-in suites", async () => {
-    const root = mkdtempSync(join(tmpdir(), "js2-upstream-runner-"));
-    const generatedPath = join(root, "suite.ts");
-    const source = `
-import { readFileSync } from "node:fs";
-import * as os from "node:os";
-export function upstreamTestCount() { return 1; }
-export function upstreamTestNames() { return ["fs call"] as any; }
-export function upstreamTestErrors() { return [""] as any; }
-export function runUpstreamTest() {
-  return readFileSync(${JSON.stringify(generatedPath)}, "utf8").length > 0 && os !== undefined ? 1 : 0;
-}
-`;
-
-    try {
-      const previousNodeOptions = process.env.NODE_OPTIONS;
-      process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
-      let result;
-      try {
-        result = await compileAndRunUpstreamModule({
-          generatedPath,
-          source,
-          timeoutMs: 60_000,
-          workerEnv: { DOGFOOD_NODE_HOST_DEPS: "1" },
         });
       } finally {
         // biome-ignore lint/performance/noDelete: `process.env.X = undefined` sets the string "undefined" instead of unsetting the var
@@ -745,7 +666,7 @@ describe("upstream suite runner — a file that produces nothing is recorded, no
     ]);
     // The headline denominator only covers the files that produced a result,
     // so it must never be read without this line beside it.
-    expect(report.summary.headline).toBe("1/2 admitted original tests pass in Wasm");
+    expect(report.summary.headline).toBe("1/2 admitted original tests pass in standalone Wasm");
     expect(unmeasuredFilesLine(report)).toBe(
       "[dogfood] 1 of 2 selected files produced NO result: b.test.ts (harness watchdog: no result after 600000ms)",
     );

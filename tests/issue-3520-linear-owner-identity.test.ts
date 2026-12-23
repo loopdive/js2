@@ -7,7 +7,7 @@ import {
   buildLinearIrLegacySlotAdapters,
   getLastLinearIrReport,
   indexLinearIrSourceOwners,
-} from "../src/ir/backend/linear-integration.js";
+} from "../src/legacy/ir-bridge/linear-integration.js";
 import {
   buildIrPlanningIdentityContext,
   IrPlanningIdentityInvariantError,

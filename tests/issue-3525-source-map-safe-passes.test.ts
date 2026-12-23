@@ -8,7 +8,7 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { sourceInput, typedOptions } from "./helpers/typed-program-fixtures.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { constantFold } from "../src/ir/passes/constant-fold.js";
 import { createGvnCounters, gvnCore } from "../src/ir/passes/gvn-core.js";
 import { deadCode } from "../src/ir/passes/dead-code.js";
@@ -17,11 +17,11 @@ import { runTaggedUnions } from "../src/ir/passes/tagged-unions.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/core/nodes.js";
 import { assertPreparedSourceMap } from "../src/ir/program/validation.js";
-import { PreparedIrProgramInvariantError, preparedIrDataMismatch } from "../src/ir/program.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/program-consumer.js";
-import type { PreparedIrBackendOptions } from "../src/ir/program.js";
+import { PreparedIrProgramInvariantError, preparedIrDataMismatch } from "../src/ir/prepared-program/program.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
+import type { PreparedIrBackendOptions } from "../src/ir/prepared-program/program.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { emitWat } from "../src/emit/wat.js";
 import { createJavaScriptAdapterManifest } from "../src/adapter-manifest.js";
@@ -221,7 +221,7 @@ async function artifact(
   if (typeof callable !== "function") throw new Error("real numeric export absent");
   const direct = args.map((value) => callable(value));
   const manifest = createJavaScriptAdapterManifest({
-    targetProfile: resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "gc" }),
+    targetProfile: resolveCompileTargetProfile({ target: backend === "linear" ? "linear" : "standalone" }),
     imports: [],
     stringPool: emitted.module.stringPool,
     exportSignatures: emitted.module.exportSignatures,

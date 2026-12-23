@@ -27,24 +27,24 @@ import {
   encodePreparedIrProgram,
   PREPARED_IR_PROGRAM_CODEC,
   PREPARED_IR_PROGRAM_SCHEMA,
-} from "../src/ir/program-codec.js";
-import * as consumer from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-codec.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import {
   acceptedPhysicalSetupPlan,
   acceptPreparedIrProgram,
   emitAcceptedIrProgram,
   emittedStartupAdapterIndex,
   isAuthenticAcceptedIrProgram,
-} from "../src/ir/program-consumer.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+} from "../src/ir/prepared-program/program-consumer.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import {
   freezePreparedIrValue,
   preparedIrDataMismatch,
   PreparedIrProgramInvariantError,
   type AcceptedPreparedIrProgram,
   type PreparedIrProgram,
-} from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program.js";
 import { buildCodecFixture, CODEC_FIXTURE_ORACLE } from "./helpers/ir-whole-program-codec-fixture.js";
 import {
   compareExports,

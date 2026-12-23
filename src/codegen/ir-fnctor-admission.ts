@@ -25,7 +25,7 @@ import {
   type IrFnctorArgumentProjection,
   type IrFnctorArgumentProjectionAuthority,
   type IrFnctorInputConstructorSyntaxProof,
-} from "../ir/fnctor-argument-projection.js";
+} from "../ir/classes/fnctor-argument-projection.js";
 import type { IrUnitTypeMap } from "../ir/propagate.js";
 import type { CodegenContext } from "./context/types.js";
 
@@ -46,7 +46,6 @@ export function irFnctorArgumentProjectionRouteIsActive(
     route.experimentalIR &&
     route.postLegacyPhysicalReservation &&
     route.irFirstEnvironment === "0" &&
-    ctx.nativeStrings === true &&
     ctx.wasi === false &&
     ctx.fast === false
   );

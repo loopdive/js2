@@ -14,14 +14,12 @@
 // the closed-struct own-property arms yet (it answers `false` for every field,
 // twin or not) until #7201 / PR #7020 widens their gate to `noJsHost(ctx)`.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
-const GC = { lane: "gc", options: {} } as const;
 const STANDALONE = { lane: "standalone", options: { target: "standalone" } } as const;
 const WASI = { lane: "wasi", options: { target: "wasi" } } as const;
-const ALL = [GC, STANDALONE, WASI] as const;
-const NO_WASI = [GC, STANDALONE] as const;
+const ALL = [STANDALONE, WASI] as const;
+const NO_WASI = [STANDALONE] as const;
 
 const READ = `export function test(i: number) { const s = run(); return i < 0 ? s.length : s.charCodeAt(i); }`;
 

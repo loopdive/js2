@@ -15,10 +15,9 @@ import {
   IR_NATIVE_PROMISE_DELAY_FN,
   validatePromiseDelayPlansByIdentity,
   type IrPromiseDelayLoweringPlans,
-} from "../ir/promise-delay-lowering.js";
+} from "../ir/async/promise-delay-lowering.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "../ir/runtime-host-capabilities.js";
-import { irPlatformExternClassPredicate } from "../ir/host-extern.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import {
@@ -273,18 +272,12 @@ export function prepareHostVoidCallbackLoweringByIdentity(
 
   const blocked = new Set<IrUnitId>();
   const hasStandaloneDomDispatcher =
-    ctx.requiresStandaloneDomInteractionCapability === true &&
-    !ctx.wasi &&
-    ctx.nativeStrings &&
-    ctx.targetProfile.environment === "none";
+    ctx.requiresStandaloneDomInteractionCapability === true && !ctx.wasi && ctx.targetProfile.environment === "none";
   const hasExactStandaloneDomDispatcher =
     hasStandaloneDomDispatcher &&
     reserveStandaloneDomCallbackDispatch(ctx, callbacks, retained) &&
     hasReservedStandaloneDomCallbackDispatch(ctx, callbacks, retained);
-  // (#7091) On the platform-extern lane the packed closure crosses as a
-  // carrier the runtime's platform-arg marshal bridges; no maker import.
-  const platformCarrierLane = irPlatformExternClassPredicate(ctx) !== undefined;
-  if (!hasExactStandaloneDomDispatcher && !platformCarrierLane && !hasExactHostVoidCallbackMakerImport(ctx)) {
+  if (!hasExactStandaloneDomDispatcher && !hasExactHostVoidCallbackMakerImport(ctx)) {
     for (const callback of activePlans) blocked.add(callback.ownerUnitId);
   }
   if (!ctx.programAbiSession) {
@@ -590,7 +583,7 @@ export function preparePromiseDelayLoweringByIdentity(
   let boxExact = false;
   let callExact = false;
   if (standaloneNative) {
-    if (!ctx.nativeStrings || ctx.wasi || !timerExact || !canEnsureIrNativePromiseDelayProvider(ctx)) {
+    if (ctx.wasi || !timerExact || !canEnsureIrNativePromiseDelayProvider(ctx)) {
       for (const delay of activePlans) blocked.add(delay.ownerUnitId);
     }
   } else {

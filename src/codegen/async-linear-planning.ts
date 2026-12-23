@@ -15,7 +15,7 @@ import type { TypeFact } from "../checker/oracle.js";
 import {
   makeIrIdentityImportedFunctionResolver,
   type IrIdentityImportedFunctionResolver,
-} from "../ir/imported-functions.js";
+} from "../ir/modules/imported-functions.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import type { IrSourceId, IrUnitId } from "../ir/identity.js";
 import { ts } from "../ts-api.js";

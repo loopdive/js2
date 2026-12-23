@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { firstConstBindingWrite } from "../src/ir/const-binding-writes.js";
+import { firstConstBindingWrite } from "../src/ir/bindings/const-binding-writes.js";
 import { ts } from "../src/ts-api.js";
 import { buildImports } from "../src/runtime.js";
 import { instantiateWasm } from "../src/runtime-instantiate.js";
@@ -85,7 +85,7 @@ const inFunction = (kind: string, write: string) =>
   `function work(): number {\n  ${localBody(kind, write, ": number")}\n}\nexport function probe(): number { return work(); }`;
 const nodeAnswer = (kind: string, write: string): number => new Function(localBody(kind, write))() as number;
 
-describe.each(["standalone", "gc"] as const)("IR refuses writes to a const (%s)", (lane) => {
+describe.each(["standalone"] as const)("IR refuses writes to a const (%s)", (lane) => {
   it.each(UPDATES)("a module const: `%s` throws out of the initializer, unclaimed", async (update) => {
     const outcome = await run(topLevel("const", update), lane);
     expect(outcome.init).toBe("threw");

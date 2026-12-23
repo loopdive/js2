@@ -1,22 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
-import { buildImports, wrapCompiledExports } from "../../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./standalone-helpers.js";
 
-/**
- * Compile TS source, instantiate with the full runtime imports (needed for
- * RegExp host imports like RegExp_new, RegExp_test, RegExp_exec, etc.),
- * and call the named export.
- */
+/** Compile TS source on the standalone target, instantiate it, and call the named export. */
 async function run(source: string, fn: string = "main"): Promise<unknown> {
   const result = await compile(source);
   if (!result.success) {
     throw new Error(`Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`);
   }
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
-  imports.setInstance?.(instance);
-  // (#6708) read results through the compiled JS value adapter, as an embedder does
-  return (wrapCompiledExports(result, instance) as any)[fn]();
+  return ((await instantiateWithRuntime(result)).exports as Record<string, () => unknown>)[fn]!();
 }
 
 describe("RegExp methods equivalence", () => {

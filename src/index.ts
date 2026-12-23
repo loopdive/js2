@@ -278,7 +278,7 @@ export type {
 } from "./ir/outcomes.js";
 // (#5285) The `<module-init>` row's diagnostic refusal list. Public because the
 // census and the `check:ir-only` lane read it off `CompileResult.irOutcomes`.
-export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/module-bindings.js";
+export type { IrModuleBindingRefusal, IrModuleBindingRefusalArm } from "./ir/modules/module-bindings.js";
 // Outcome rows expose these opaque IDs; inventory/ABI construction remains an
 // internal IR seam until later R1 commits wire it into compiler ownership.
 export type { IrSourceId, IrUnitId } from "./ir/identity.js";
@@ -533,11 +533,11 @@ export interface CompileOptions {
   preserveDebugNames?: boolean;
   /** Source map URL to embed in the wasm binary (default: "module.wasm.map") */
   sourceMapUrl?: string;
-  /** Compilation target: "gc" (WasmGC, default), "linear" (linear memory),
-   *  "wasi" (WASI-compatible GC), or "standalone" (pure WasmGC, no JS host
-   *  and no WASI runtime — #1470). `target: "standalone"` implies
-   *  `nativeStrings: true` and refuses to emit any `wasm:js-string` or
-   *  `env` JS-host string imports. */
+  /** Compilation target: "standalone" (default since #8089; pure WasmGC, no JS
+   *  host and no WASI runtime — #1470), "wasi" (WASI-compatible GC) or "linear"
+   *  (linear memory). Standalone implies `nativeStrings: true` and refuses any
+   *  JS-host string imports. "gc" (the JS host mode) left main with #8057 and is
+   *  a compile error naming branch `js-host-mode` (#8110). */
   target?: "gc" | "linear" | "wasi" | "standalone";
   /**
    * Import the canonical realm-global object for a linked standalone runtime.
@@ -589,18 +589,9 @@ export interface CompileOptions {
    */
   standaloneMicrotaskNotifyImport?: { module: string; name: string };
   /**
-   * Dynamic direct-eval lowering for the WasmGC JavaScript-host target.
-   *
-   * `"legacy"` (default) preserves the historical `(source, isDirect)` host
-   * import, which cannot observe Wasm locals. `"reified-host"` promotes the
-   * caller-visible bindings into the same canonical mutable cells used by the
-   * standalone runtime-eval provider and passes those cells to the host through
-   * `env::__extern_direct_eval`. The AOT module remains in its original host;
-   * an isolated evaluator receives only opaque binding/value handles.
-   *
-   * This option is invalid for linear/WASI/standalone targets. The no-JS-host
-   * lanes own their runtime-eval routing, while the linear backend does not use
-   * the WasmGC cell carrier.
+   * Dynamic direct-eval lowering. `"legacy"` is the default and the only lowering
+   * on main; `"reified-host"` (caller locals promoted to cells handed to a JS-host
+   * evaluator) is a compile error since the JS host mode left main (#8057).
    */
   directEval?: "legacy" | "reified-host";
   /** Standalone only (#6676). `false`: no `js2wasm:runtime-eval` provider will be linked, so a
@@ -655,11 +646,10 @@ export interface CompileOptions {
    * JavaScript instantiates the module; JS boundary wrappers remain enabled
    * according to `hostBridge`, and explicit platform APIs remain available.
    * The removed `"host-assisted"` / `"auto"` spellings, and `nativeStrings:
-   * false` on the JS target, are compile errors; host semantics for a single
-   * family are the named `hostAccelerators`.
+   * false` on every WasmGC target, are compile errors.
    */
   semanticProviders?: import("./target-profile.js").SemanticProviderSelection;
-  /** (#6978) Families that use the JS host's provider instead of the native one (JS target only). */
+  /** (#6978) Families that used the JS host's provider; a compile error since the JS host mode left main (#8110). */
   hostAccelerators?: readonly import("./target-profile.js").HostAcceleratorFamily[];
   /**
    * (#86) NOT a real option — declared `never` so `compile(src, { standalone:
@@ -743,9 +733,9 @@ export interface CompileOptions {
    * `compileHarnessLinkedBody`.
    */
   entryScriptGoal?: boolean;
-  /** Use WasmGC-native strings (array i16) instead of wasm:js-string imports.
-   *  Enabled automatically when fast: true or target: "wasi".
-   *  Required for non-browser runtimes (wasmtime, wasmer, etc.) */
+  /** WasmGC-native strings (array i16), the only string representation on the
+   *  WasmGC backend: `false` is a compile error there (#6979, #8057) and a no-op
+   *  on the linear backend. */
   nativeStrings?: boolean;
   /**
    * (#2141 S1) Honest generic `any` boxing — Stage-B regime flag of the tag-5
@@ -761,14 +751,11 @@ export interface CompileOptions {
    * (#745) Known-union `$AnyValue` representation — heterogeneous primitive
    * unions (`number | string`, …) resolve to the universal `$AnyValue` tagged
    * carrier instead of externref, so narrowed reads become tag-checked
-   * `struct.get`s with no box/unbox helper round-trip. **Default derived from
-   * the lane** (#745 S4.5): ON for native-string lanes (standalone / wasi /
-   * fast / strictNoHostImports / explicit `nativeStrings`) now that the S3
-   * (strict-eq / truthiness / string-concat) and S4 (params / returns /
-   * any-boundary) consumer sweeps landed; the JS-host lane stays default-OFF
-   * until S5 (hard-gated on #2141). Setting this option explicitly overrides
-   * the lane default; the env kill-switch `JS2WASM_UNION_ANYREP=0` forces the
-   * legacy externref regime for A/B control.
+   * `struct.get`s with no box/unbox helper round-trip. **Default ON** on every
+   * WasmGC target, all of which run native strings since #8057 (the #745 S4.5
+   * lane default was ON for every native-string lane). Setting this option
+   * explicitly overrides the default; the env kill-switch
+   * `JS2WASM_UNION_ANYREP=0` forces the legacy externref regime for A/B control.
    */
   unionAnyRep?: boolean;
   /**
@@ -953,10 +940,9 @@ export interface CompileOptions {
    *  Values must be valid JS expression literals (strings need inner quotes).
    *  Also supports shorthand: `"production"` mode sets process.env.NODE_ENV and typeof guards. */
   define?: Record<string, string>;
-  /** Allow synchronous file-system access via `node:fs` (`readFileSync`, `writeFileSync`)
-   *  as JS host imports in non-WASI targets (#1491). Gated behind an explicit flag
-   *  to prevent accidental capability leakage when compiling third-party code.
-   *  Default: false (calls to fs.readFileSync / fs.writeFileSync raise a compile error). */
+  /** (#1491) Allowed `node:fs` (`readFileSync`, `writeFileSync`) as JS host imports. `true`
+   *  is a compile error since the JS host mode left main (#8110); WASI builds reach the
+   *  file system through `--target wasi`. */
   allowFs?: boolean;
   /**
    * (#4238 slice 1) INTERNAL provider-build option. When true, a `declare
@@ -1216,7 +1202,7 @@ import * as path from "path";
 import { IncrementalLanguageService, IncrementalProjectLanguageService } from "./checker/index.js";
 import { compileFilesSource, compileMultiSource, compileSource, compileToObjectSource } from "./compiler.js";
 import { withIrCompileRoute } from "./compiler/ir-cutover-invocation.js";
-import { ModuleResolver, resolveAllImports } from "./resolve.js";
+import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 import { buildCompiledImports as buildCompiledImportsRuntime } from "./runtime.js";
 import { buildStringConstants, buildStringConstants16 } from "./runtime/string-constants.js";
 import { compileLinkedProject } from "./package-linker.js";
@@ -1435,36 +1421,8 @@ export async function compileProject(entryFile: string, options?: CompileOptions
     });
   }
 
-  // Convert to the Record<string, string> format expected by compileMulti
-  const files: Record<string, string> = {};
-  const fileKeys = new Map<string, string>();
-  for (const [filePath, content] of allFiles) {
-    // Use relative paths from root dir as keys
-    const relPath = path.relative(rootDir, filePath);
-    // Ensure paths start with ./ for the multi-file compiler
-    const key = relPath.startsWith(".") ? relPath : `./${relPath}`;
-    files[key] = content;
-    fileKeys.set(resolver.canonicalize(filePath), key);
-  }
-
+  const { files, fileKeys, projectResolutions } = keyedProjectGraph(allFiles, rootDir, resolver);
   const entryKey = fileKeys.get(resolvedEntry) ?? `./${path.relative(rootDir, resolvedEntry)}`;
-
-  // Preserve the exact importer→specifier→target edges discovered against the
-  // physical filesystem. The virtual checker cannot reconstruct pnpm's private
-  // dependency tree from flattened in-memory file names (#3654).
-  const projectResolutions: Record<string, Record<string, string>> = {};
-  for (const filePath of allFiles.keys()) {
-    const importerKey = fileKeys.get(resolver.canonicalize(filePath));
-    if (!importerKey) continue;
-    const resolutions: Record<string, string> = {};
-    for (const [specifier, targetPath] of resolver.getResolvedImports(filePath)) {
-      const targetKey = fileKeys.get(resolver.canonicalize(targetPath));
-      if (targetKey) resolutions[specifier] = targetKey;
-    }
-    if (Object.keys(resolutions).length > 0) {
-      projectResolutions[importerKey] = resolutions;
-    }
-  }
 
   const linkedAttempt = await compileLinkedProject({
     allFiles,
@@ -1575,7 +1533,7 @@ export function createIncrementalCompiler(defaultOptions?: CompileOptions): {
 }
 
 export { entryHasRelativeImports } from "./compiler.js";
-export { getBarePackageName, ModuleResolver, resolveAllImports } from "./resolve.js";
+export { getBarePackageName, keyedProjectGraph, ModuleResolver, resolveAllImports } from "./resolve.js";
 export { preloadLibFiles } from "./checker/index.js";
 export { getEntryExportNames, treeshake } from "./treeshake.js";
 export { generateWit } from "./wit-generator.js";

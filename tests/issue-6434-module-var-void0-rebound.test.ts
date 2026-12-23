@@ -8,7 +8,7 @@
 // `void 0` initializer, so the binding falls through to `resolveWasmType` and
 // lands on i32 by the "void produces no result" convention. The widening that
 // should have rescued it — `collectHeterogeneouslyAssignedModuleVarNames`
-// (`src/ir/heterogeneous-module-bindings.ts`), read by BOTH direct codegen and
+// (`src/ir/modules/heterogeneous-module-bindings.ts`), read by BOTH direct codegen and
 // the IR module-binding resolver so the two cannot disagree on a slot — missed
 // on two independent counts:
 //
@@ -39,9 +39,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
 import { validateEmittedBinary } from "../src/optimize.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -81,7 +80,6 @@ async function compileFixture(mainSrc: string) {
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "node",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

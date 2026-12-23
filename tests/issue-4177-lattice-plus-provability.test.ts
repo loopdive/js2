@@ -17,23 +17,17 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
 
 async function compileRun(
   source: string,
-  opts: { standalone?: boolean } = {},
 ): Promise<{ exports: Record<string, Function>; errors: { message: string }[] }> {
   const result = await compile(source, {
     fileName: "test.ts",
-    ...(opts.standalone === false ? {} : { target: "standalone" as const }),
+    target: "standalone",
   });
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  if (opts.standalone === false) {
-    const instance = await instantiateWithRuntime(result);
-    return { exports: instance.exports as Record<string, Function>, errors: result.errors };
-  }
   const imports = result.importObject ?? buildImports(result.imports, {}, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports);
   (imports as { __setExports?: (e: object) => void }).__setExports?.(instance.exports as object);
@@ -57,17 +51,6 @@ describe("#4177 — from-ast `+` provability consumes the fixpoint's lattice fac
       export function top(): number { return shout("hi").length; }
     `);
     expect(exports.top()).toBe(3);
-  });
-
-  it("string-lattice param concat, host mode (observable string value)", async () => {
-    const { exports } = await compileRun(
-      `
-      function shout(s) { return s + "!"; }
-      export function top(): string { return shout("hi"); }
-    `,
-      { standalone: false },
-    );
-    expect(exports.top()).toBe("hi!");
   });
 
   it("conflicting-sites param stays unprovable and keeps the clean legacy fallback (no hard-fail)", async () => {

@@ -2,14 +2,14 @@
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
 // (exp, log, pow, round, sign; atan, atan2, asin, acos since #7895) compiles and agrees with node: its arguments are
-// evaluated, then converted (ToNumber), as in #7564's call arm. A member still on a legacy formula and a
-// program-replaced member are refused; a missing argument reads undefined and an extra one is evaluated and dropped
+// evaluated, then converted (ToNumber), as in #7564's call arm. A member still on a legacy formula is refused. Replaced members use
+// the live method; a missing argument reads undefined and an extra one is evaluated and dropped
 // (#7883).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -36,6 +36,35 @@ const PAIRS =
   "2,0.5|10,-2|1.5,2.5|-2,3|-2,0.5|0,0|0/0,0|2,1024|2,-1075|0.1,3|1/0,-1|-1/0,2|-0,-1|1,0/0|-1,1/0|3,40|0.5,1074|7,-0";
 
 const PROGRAMS: readonly (readonly [string, string])[] = [
+  [
+    "saved atan2 converts y then x, ignores extra operands and preserves signed zero",
+    `${ADD}
+var angle = Math.atan2;
+var trace = "";
+var y = {valueOf: function () { trace += "y"; return -0; }};
+var x = {valueOf: function () { trace += "x"; return 1; }};
+add(angle(y, x, (trace += "arg", y)));
+add(angle(1));
+add(angle(-0, -1));
+out += trace;`,
+  ],
+  [
+    "exact trigonometric inputs retain signed zeros and evaluate extras once",
+    `${ADD}
+var n = 0;
+add(Math.sin(-0, n++)); add(Math.sin(+0)); add(Math.cos(-0)); add(Math.cos(0));
+add(Math.tan(-0)); add(Math.tan(0)); add(Math.sin(NaN)); add(Math.cos(-Infinity));
+add(Math.tan(Infinity)); add(Math.sin()); add(Math.cos()); add(Math.tan()); add(n);`,
+  ],
+  [
+    "unary boundaries preserve signs, domains and trailing argument evaluation",
+    `${ADD}
+var n = 0;
+add(Math.asinh(-0, n++)); add(Math.sinh(-Infinity)); add(Math.cosh(-0)); add(Math.cosh(Number.NEGATIVE_INFINITY));
+add(Math.cbrt(-0)); add(Math.tanh(-Infinity)); add(Math.tanh(-0)); add(Math.expm1(-Infinity));
+add(Math.acosh(1)); add(Math.acosh(0.9)); add(Math.atanh(-1)); add(Math.atanh(+1)); add(Math.atanh(1.1));
+add(Math.log1p(-1)); add(Math.log1p(-0)); add(Math.log1p(Number.POSITIVE_INFINITY)); add(Math.sinh()); add(n);`,
+  ],
   ...INPUTS.map(
     (inputs, index) => [`the members on inputs, part ${index + 1}`, `${ADD}\nvar x;\n${calls(inputs)}`] as const,
   ),
@@ -135,9 +164,28 @@ it("reads the current Math.pow and shares exponentiation with the detached built
 describe("#7666 — what the library does not answer exactly is refused", () => {
   it.each([
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
+    ["a shadowed infinity", "function f(Infinity) { return Math.sin(Infinity); } var r = f(1);"],
+    ["interior sinh", "var r = Math.sinh(1);"],
+    [
+      "shadowed Number",
+      "function f(Number) { return Math.sinh(Number.POSITIVE_INFINITY); } var r = f({ POSITIVE_INFINITY: 1 });",
+    ],
     ["Math.cos", "var r = Math.cos(1);"],
     ["Math.tan", "var r = Math.tan(1);"],
     ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.cos(1);"],
+  ])("%s", { timeout: SLOW }, async (_name, source) => {
+    await refusal(source, runnerOptions());
+  });
+});
+
+describe("#7666 — replaced Math members use the current callable", () => {
+  it.each([
+    [
+      "a detached logarithm converts one operand after evaluating extras",
+      'var log = Math.log; var r = ""; var x = {valueOf: function () { r += "v"; return 1; }}; function extra() { r += "e"; } var y = log(x, extra()); r += y + ":" + log();',
+    ],
+    ["a replaced hyperbolic method", "Math.cosh = function () { return 7; }; var r = Math.cosh(0);"],
+    ["a replaced sine at zero", "Math.sin = function () { return 7; }; var r = Math.sin(0);"],
     ["a replaced member", "Math.exp = function () { return 7; }; var r = Math.exp(1);"],
     ["a member replaced through an alias", "var M = Math; M.exp = function () { return 7; }; var r = Math.exp(1);"],
     [
@@ -153,6 +201,6 @@ describe("#7666 — what the library does not answer exactly is refused", () => 
       "function later() { Math.log = function () { return 7; }; } var r = Math.log(10); later(); r = r + Math.log(10);",
     ],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
-    await refusal(source, runnerOptions());
+    await agreesWithNode(source + ' var out = "" + r;', true, runnerOptions(), freshRealmOut);
   });
 });

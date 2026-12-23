@@ -148,7 +148,7 @@ describe("#7106 Stage 4 — calls through a dynamic value", () => {
         DYNAMIC_CALL,
         {
           ...OPTIONS,
-          target: "gc",
+          target: "standalone",
           semanticProviders: "host-assisted",
         },
       ]),

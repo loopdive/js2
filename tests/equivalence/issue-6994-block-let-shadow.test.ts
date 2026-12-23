@@ -11,11 +11,10 @@
 //   (b) a call inside the block resolved to the nested declaration
 //       (`nestedBindingVisible`) instead of the block's own closure binding.
 //
-// Every case runs on BOTH lanes: the default JS-host (gc) lane and
-// `target: "standalone"`, each compared with native JS.
+// Every case runs on `target: "standalone"`, compared with native JS (#8057
+// removed the JS-host lane).
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { assertEquivalent, evaluateAsJs } from "./helpers.js";
+import { compile, evaluateAsJs } from "./standalone-helpers.js";
 
 async function assertStandaloneEquivalent(source: string): Promise<void> {
   const result = await compile(source, { fileName: "issue-6994.ts", target: "standalone" });
@@ -114,9 +113,6 @@ const cases: [string, string][] = [
 
 describe("#6994 block-scoped shadow of a module / nested function binding", () => {
   for (const [name, src] of cases) {
-    it(`gc: ${name}`, async () => {
-      await assertEquivalent(src, [{ fn: "test", args: [] }]);
-    }, 60_000);
     it(`standalone: ${name}`, async () => {
       await assertStandaloneEquivalent(src);
     }, 60_000);

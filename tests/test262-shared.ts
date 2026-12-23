@@ -37,6 +37,7 @@ import { negativeCompileErrorMatches, negativeCompileSucceededVerdict } from "..
 import { runtimeNegativeThrowAccepted } from "../scripts/test262-runtime-verdict.mjs";
 import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
 import { drainAndCaptureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
+import { runsPreparedSelfChecks, runWithPreparedSelfCheckSample } from "../scripts/test262-prepared-self-checks.mjs";
 import { resolveTest262PoolSize } from "../scripts/test262-concurrency.mjs";
 import { getTest262ShardCompletionPath } from "../scripts/validate-test262-completeness.mjs";
 import { discoverFixtureGraph, hasSelfModuleImport } from "../scripts/test262-fixture-graph.mjs";
@@ -360,7 +361,7 @@ type RecordMetadata = {
   irDualUnits?: number;
   irFallbackCodes?: readonly { code: string; count: number }[];
   reachedTest?: boolean;
-  // (#7354 U) Prepared lane: the functions whose body is the run-time abort (`src/ir/abort-bodies.ts`).
+  // (#7354 U) Prepared lane: the functions whose body is the run-time abort (`src/ir/control-flow/abort-bodies.ts`).
   abortBodies?: readonly { readonly name: string; readonly line: number; readonly detail: string }[];
   // (#2939/#2940) True when the `fail` is a vacuity correction (harness-wrapper
   // callback never executed). Surfaced in the JSONL so the report tallies the
@@ -371,6 +372,8 @@ type RecordMetadata = {
   // assembly for this row. Per-row, never per-run: a lane that silently
   // degraded on some rows would report an unearned parity number.
   linkedFallback?: boolean;
+  // (#8657) A sampled file only: whether the Prepared self-checks ran on it.
+  preparedSelfChecks?: boolean;
   // (#6486) Why this row fell back, carried into the JSONL so the non-authoritative
   // parity report can histogram the misses. Linked lane only; absent everywhere else.
   linkedFallbackReason?: string;
@@ -507,6 +510,8 @@ function recordResult(
     ir_dual_units: metadata?.irDualUnits,
     ir_fallback_codes: metadata?.irFallbackCodes,
     reached_test: metadata?.reachedTest ?? false,
+    // (#8657) A sampled file only: whether the Prepared self-checks ran on it.
+    prepared_self_checks: metadata?.preparedSelfChecks,
     // (#7354 U) The functions whose body is the run-time abort, with their refusal (Prepared lane only).
     abort_bodies: metadata?.abortBodies?.map((row) => `${row.name} (L${row.line}): ${row.detail}`),
     // (#2939/#2940) vacuity correction marker (only on `fail` rows it applies to).
@@ -810,9 +815,21 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
             const source = readFileSync(filePath, "utf-8");
             const meta = parseMeta(source);
             let compilerAttempts = 0;
-            const runWorkerTest = async (...args: Parameters<CompilerPool["runTest"]>) => {
-              const result = await pool!.runTest(...args);
+            // Of a sampled file only: false once one of its compiles was too slow for the checks.
+            let preparedSelfChecks: boolean | undefined;
+            const runWorkerTest = async (
+              jobSource: string,
+              opts: Parameters<CompilerPool["runTest"]>[1],
+              timeoutMs: number,
+            ): Promise<TestResult> => {
+              const run = (selfChecks: boolean, limitMs: number) =>
+                pool!.runTest(jobSource, { ...opts, preparedSelfChecks: selfChecks }, limitMs);
+              const result = REQUIRED_PREPARED
+                ? await runWithPreparedSelfCheckSample(relPath, timeoutMs, run)
+                : await run(false, timeoutMs);
               compilerAttempts += Number(test262CompilerResultMetadata(result).compilerAttempts ?? 0);
+              if (result.preparedSelfChecks !== undefined)
+                preparedSelfChecks = result.preparedSelfChecks && preparedSelfChecks !== false;
               return result;
             };
             // Retain the primary variant through strict poison/timeout retries.
@@ -823,6 +840,7 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
               return {
                 ...current,
                 compilerAttempts,
+                preparedSelfChecks,
                 ...(primaryVariantIdentity
                   ? {
                       compilerPathVerified:
@@ -1663,7 +1681,8 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
               metadataFromWorkerResult(r, false),
             );
           }),
-          IT_TIMEOUT_MS,
+          // A sampled file may compile twice, once with the slow checks, and its strict rerun again (#8657).
+          REQUIRED_PREPARED && runsPreparedSelfChecks(relPath) ? 3 * IT_TIMEOUT_MS : IT_TIMEOUT_MS,
         );
       }
     });

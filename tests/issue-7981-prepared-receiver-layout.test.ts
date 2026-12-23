@@ -236,7 +236,16 @@ function directReads(
   }
   expect(different).toBe(1);
   if (mode === "bare") {
-    // Keep indices stable but make any remaining dependency on these helpers observable.
+    // Since #8090 a constant-key store asks the guard too. The calls that are left ask a copy.
+    const kept = mod.functions.push({ ...mod.functions[guard]!, name: "keptGuard" }) - 1;
+    const seen = new WeakSet<Instr>();
+    for (const fn of mod.functions)
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op !== "call" || seen.has(op) || absoluteFuncIndex(mod, op.funcIdx) !== guard) return;
+        seen.add(op);
+        op.funcIdx = kept;
+      });
+    // Keep indices stable but make any dependency of a fused read on these helpers observable.
     for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
   }
   propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
@@ -343,6 +352,9 @@ it("profiles remaining reads against the module with live receiver slots", async
     `
     C.prototype.scale = function() { return this.x * 2; };
     function readOther(o) { return o.left; }
+    function readFlag(o) { if (o.flag) return 1; return 0; }
+    function numeric(o) { return +o.amount; }
+    note(readFlag({flag:true})); note(numeric({amount:2}));
     var receiver = new C(7), input = {left:4}, total = 0;
     for (var j = 0; j < 512; j++) total += receiver.scale() + readOther(input);
     note(total);
@@ -356,8 +368,161 @@ it("profiles remaining reads against the module with live receiver slots", async
   expect(profile.sites.some(([calls, hits]) => calls >= 512 && hits === 512)).toBe(true);
   const optimized = await run(source, { mode: "use", profile });
   expect(optimized.digest).not.toBe(plain.digest);
+  for (const { captured } of [plain, training, optimized]) {
+    expect(captured.functions.some((fn) => fn.name === "__test_literal_field")).toBe(true);
+    expect(captured.functions.some((fn) => fn.name === "__read_literal_field")).toBe(true);
+  }
   expect(Object.keys(optimized.instance.exports)).toEqual(Object.keys(plain.instance.exports));
   const reads = observedReads(structuredClone(optimized.captured));
   expect(reads.own).toBeGreaterThan(0);
   expect(reads.inherited).toBeGreaterThan(0);
 }, 180_000);
+
+it(
+  "keeps argument views separate from this and observes writes, reassignment and reentry",
+  async () => {
+    const { captured: mod } = await run(
+      fixture(132) +
+        `
+        C.prototype.compare = function(first, second) {
+          var alias = first;
+          note(this.part.value); note(first.part.value); note(second.part.value);
+          alias.part = {value: alias.x};
+          note(this.part.value); note(first.part.value); note(second.part.value);
+        };
+        function swap(first, second) { note(first.part.value); if (first !== second) first = second; note(first.part.value); }
+        var host = new C(1), left = new C(2), right = new C(3);
+        host.part = {value:10}; left.part = {value:20}; right.part = {value:30};
+        host.compare(left, right);
+        Object.defineProperty(right, "part", {configurable: true, get: function() {
+          note(this === right);
+          delete this.part; this.part = {value:71};
+          host.compare(this, left);
+          return {value:41};
+        }});
+        host.compare(left, right);
+        host.compare(host, right);
+        swap(left, right);
+        host.compare({part:{value:83},x:31},right);
+      `,
+    );
+
+    // Only compare reads "part". Count actual fast returns separately for each base.
+    const bind = mod.functions.findIndex((fn) => fn.name === "__bind_layout");
+    const hits = new Map<number, Instr[]>();
+    for (const fn of mod.functions) {
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op !== "if" || !op.else) return;
+        const [base, key, , , call] = op.then;
+        if (base?.op !== "local.get" || key?.op !== "global.get" || !literal(mod, key.index, "part")) return;
+        if (call?.op !== "call" || absoluteFuncIndex(mod, call.funcIdx) !== bind) return;
+        const tick = hits.get(base.index) ?? counter(mod, "hit" + base.index);
+        hits.set(base.index, tick);
+        op.else.unshift(...tick);
+      });
+    }
+    expect(hits.size).toBe(3);
+    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
+    const exports = new WebAssembly.Instance(wasm).exports;
+    (exports.__module_init as () => void)();
+    for (const index of hits.keys()) expect((exports["hit" + index] as WebAssembly.Global).value).toBeGreaterThan(0);
+  },
+  layoutCompileTimeout,
+);
+
+it(
+  "tests the current own payload and resumes Get once on a miss",
+  async () => {
+    const { captured } = await run(
+      fixture(132) +
+        `
+    function check(input) { if (input.flag) return "yes"; return "no"; }
+    var subject = { flag: true };
+    function change(next) { subject.flag = next; note(check(subject)); }
+    note(check(subject));
+    change(false); change(null); change(undefined); change(0); change(NaN);
+    change(""); change("false"); change(1); change({}); change(true);
+    for (var k = 0; k < 60; k++) subject["k" + k] = k;
+    note(check(subject));
+    delete subject.flag;
+    note(check(subject));
+    Object.defineProperty(subject, "flag", { configurable: true, get: function() {
+      calls++; note(this === subject); delete this.flag; this.flag = false;
+      note(check(this)); return "ok";
+    }});
+    note(check(subject)); note(calls);
+    Object.defineProperty(subject, "flag", { get: function() { calls++; throw 919; }});
+    try { check(subject); } catch (e) { note(e); }
+    note(calls);
+    try { check(null); } catch (e) { note(e instanceof TypeError); }
+    try { check(undefined); } catch (e) { note(e instanceof TypeError); }
+
+    function saved(input) {
+      var value = input.payload;
+      if (value) note("yes"); else note("no");
+      note(1 / value); note(value === coercible);
+    }
+    function numeric(input) { return +input.amount; }
+    var box = {payload: 1, amount: 1};
+    var coercible = {valueOf: function() {
+      calls++; note(this === coercible); box.payload = 5; box.amount = 7; return 4;
+    }};
+    function probe(v) {
+      box.payload = v; saved(box);
+      box.amount = v; note(1 / numeric(box));
+    }
+    probe(2); probe(-0); probe(NaN); probe(null); probe(coercible); note(calls);
+    saved(box); note(1 / numeric(box));
+    delete box.payload; saved(box);
+    Object.defineProperty(box, "payload", { configurable: true, get: function() {
+      calls++; note(this === box); delete this.payload; this.payload = 8; saved(this); return 2;
+    }});
+    saved(box); note(calls);
+    Object.defineProperty(box, "amount", { get: function() { calls++; throw 818; }});
+    try { numeric(box); } catch (e) { note(e); }
+    note(calls);
+  `,
+    );
+    const mod = structuredClone(captured);
+    const reader = mod.functions.find((fn) => fn.name === "__test_literal_field")!;
+    const fast = reader.body[0];
+    if (fast?.op !== "block") throw new Error("Missing guarded field reader");
+    const hits = counter(mod, "directBooleans");
+    const misses = counter(mod, "fullGets");
+    walkInstructionDag(fast.body, (op) => {
+      if (op.op === "if" && op.then.some((step) => step.op === "struct.get")) op.then.unshift(...hits);
+    });
+    reader.body.splice(1, 0, ...misses);
+    const values = mod.functions.find((fn) => fn.name === "__read_literal_field");
+    const direct = values?.body[0];
+    if (!values || direct?.op !== "block" || direct.body.at(-1)?.op !== "return")
+      throw new Error("Missing guarded value return");
+    // Distinguish the saved truth test from the number conversion. Either alone
+    // could account for both branches of a single shared reader.
+    const keys = ["payload", "amount"];
+    for (const key of keys) {
+      const index = mod.globals.findIndex((g, i) => g.init.at(-1)?.op === "struct.new" && literal(mod, i, key));
+      const make = mod.globals[index]?.init.at(-1);
+      if (make?.op !== "struct.new") throw new Error("Missing literal " + key);
+      const tick = (path: string): Instr[] => [
+        localGet(1),
+        { op: "global.get", index },
+        { op: "ref.cast", typeIdx: make.typeIdx },
+        { op: "ref.eq" },
+        ifEmpty(counter(mod, path + key)),
+      ];
+      direct.body.splice(-1, 0, ...tick("hit"));
+      values.body.splice(1, 0, ...tick("miss"));
+    }
+    const wasm = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(mod)));
+    const exports = new WebAssembly.Instance(wasm).exports;
+    (exports.__module_init as () => void)();
+    expect((exports.directBooleans as WebAssembly.Global).value).toBeGreaterThan(0);
+    expect((exports.fullGets as WebAssembly.Global).value).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect((exports["hit" + key] as WebAssembly.Global).value, key).toBeGreaterThan(0);
+      expect((exports["miss" + key] as WebAssembly.Global).value, key).toBeGreaterThan(0);
+    }
+  },
+  layoutCompileTimeout,
+);

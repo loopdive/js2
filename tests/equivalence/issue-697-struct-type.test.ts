@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
-import { buildImports } from "./helpers.js";
+import { compile, buildImports } from "./standalone-helpers.js";
 
 /**
  * Compile TS source to Wasm in fast mode, instantiate it, and return exports.

@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compile, type CompileOptions, type CompileResult } from "../src/index.js";
-import { collectUpdateRetypedModuleBindings } from "../src/ir/update-retyped-bindings.js";
+import { collectUpdateRetypedModuleBindings } from "../src/ir/modules/update-retyped-bindings.js";
 import { ts } from "../src/ts-api.js";
 
 type Lane = readonly [string, CompileOptions];

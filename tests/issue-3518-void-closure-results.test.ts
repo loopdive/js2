@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptedPhysicalSetupPlan } from "../src/ir/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptedPhysicalSetupPlan } from "../src/ir/prepared-program/program-consumer.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
 

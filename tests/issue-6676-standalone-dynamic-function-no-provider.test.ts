@@ -89,10 +89,10 @@ describe("#6676 — standalone dynamic Function without a runtime-eval provider"
   });
 
   it("runtimeEvalProvider: false is refused off the standalone target", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "issue-6676-gc-"));
+    const dir = mkdtempSync(join(tmpdir(), "issue-6676-wasi-"));
     writeFileSync(join(dir, "main.js"), "export function f() { return 1; }\n");
     await expect(
-      compileProject(join(dir, "main.js"), { allowJs: true, target: "gc", runtimeEvalProvider: false }),
+      compileProject(join(dir, "main.js"), { allowJs: true, target: "wasi", runtimeEvalProvider: false }),
     ).rejects.toThrow(/runtimeEvalProvider: false requires target: "standalone"/);
   });
 });

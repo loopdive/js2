@@ -27,7 +27,6 @@ import { ts } from "../ts-api.js";
 import { STABLE_FUNC_BASE } from "../emit/resolve-layout.js";
 import type { FuncTypeDef, Instr, ValType, WasmExport, WasmFunction } from "../ir/types.js";
 import type { ClosureInfo, CodegenContext } from "./context/types.js";
-import { jsValueBoundary } from "./context/types.js";
 import { addFuncType, getArrTypeIdxFromVec } from "./registry/types.js";
 import { addUnionImports } from "./registry/imports.js";
 import { restoreThisOnUnwind } from "./named-this-call.js";
@@ -539,30 +538,10 @@ function externToClosureParamRef(ctx: CodegenContext, paramType: ValType): Instr
   return buildClosureReferenceArgument(paramType);
 }
 
-/**
- * (#6710) The parameter type a dispatcher arm converts a host argument to.
- * `widenNonDefaultableTypes` (src/compiler/output.ts) rewrites every func-type
- * `ref $T` param to `ref null $T` after codegen, so a `(ref $AnyString)` formal
- * emitted here is `(ref null $AnyString)` in the binary — structurally the same
- * type as a sibling closure's nullable formal, so its `ref.test` arm also
- * catches that sibling's funcref. Under the JS value bridge a JS `undefined`
- * (explicit, or padded by a widened under-applied call such as `$DONE()`
- * dispatched through `__runtime_eval_call_aot`) then met a non-null
- * `ref.cast` and trapped. Convert to the type the callee actually declares, so
- * the omitted/undefined argument takes the `ref.null` arm below. Scoped to the
- * native regime in a JS environment: the host-assisted default and host-free
- * standalone projections stay byte-identical (#5385 slice rule).
- */
-function closureDispatchParamType(ctx: CodegenContext, paramType: ValType | undefined): ValType | undefined {
-  return paramType?.kind === "ref" && jsValueBoundary(ctx)
-    ? { kind: "ref_null", typeIdx: paramType.typeIdx }
-    : paramType;
-}
-
 /** Does any user formal of this closure func type convert as a nullable ref? */
 function hasNullableRefFormal(ctx: CodegenContext, funcTypeIdx: number): boolean {
   const def = ctx.mod.types[funcTypeIdx];
-  return def?.kind === "func" && def.params.slice(1).some((p) => closureDispatchParamType(ctx, p)?.kind === "ref_null");
+  return def?.kind === "func" && def.params.slice(1).some((p) => p.kind === "ref_null");
 }
 
 /** Preserve explicit host `undefined` for numeric default-parameter checks. */
@@ -752,36 +731,17 @@ function emitClosureCallExportN(ctx: CodegenContext, arity: number): void {
   baseWrapperIdx = resolveClosureBaseWrapperTypeIdx(ctx, arity, baseWrapperIdx);
   if (baseWrapperIdx === undefined) return;
 
-  // A callback may receive a compiled GC value through a host-side facade.
-  // Keep the generic closure bridge on the open externref carrier until the
-  // last responsible moment: recovering the original Wasm value before a
-  // concrete reference cast preserves identity across dynamic callback
-  // results (for example a reducer state read back from a combined object).
-  // Host-free targets have no facade and must not acquire a host import.
-  const needsHostFacadeUnwrap =
-    jsValueBoundary(ctx) && // (#6686) a facade exists iff the JS value bridge does
-    entries.some((entry) => {
-      const funcTypeDef = mod.types[entry.funcTypeIdx];
-      return (
-        funcTypeDef?.kind === "func" &&
-        funcTypeDef.params.slice(1).some((param) => param.kind === "ref" || param.kind === "ref_null")
-      );
-    });
   const needsExplicitUndefinedRefNormalization = entries.some((entry) => hasNullableRefFormal(ctx, entry.funcTypeIdx));
-  if (needsHostFacadeUnwrap) {
-    ensureLateImport(ctx, "__unwrap_for_wasm", [{ kind: "externref" }], [{ kind: "externref" }]);
-  }
   if (needsExplicitUndefinedRefNormalization) {
     ensureLateImport(ctx, "__extern_is_undefined", [{ kind: "externref" }], [{ kind: "i32" }]);
   }
-  if (needsHostFacadeUnwrap || needsExplicitUndefinedRefNormalization) {
+  if (needsExplicitUndefinedRefNormalization) {
     flushLateImportShifts(ctx, null);
   }
 
   addUnionImports(ctx);
   const boxNumberIdx = ctx.funcMap.get("__box_number");
   const isUndefinedIdx = ctx.funcMap.get("__extern_is_undefined");
-  const unwrapForWasmIdx = needsHostFacadeUnwrap ? ctx.funcMap.get("__unwrap_for_wasm") : undefined;
 
   // #820l — globals for argc + extras-argv plumbing into the callee's
   // `arguments` object. Both globals are mode-agnostic; ensureExtrasArgvGlobal
@@ -859,15 +819,10 @@ function emitClosureCallExportN(ctx: CodegenContext, arity: number): void {
                 op: "if",
                 blockType: { kind: "val", type: paramType },
                 then: [{ op: "ref.null", typeIdx: paramType.typeIdx }],
-                else: [
-                  { op: "local.get", index: argLocalIdx },
-                  ...(unwrapForWasmIdx === undefined ? [] : [{ op: "call", funcIdx: unwrapForWasmIdx } as Instr]),
-                  ...externToClosureParamRef(ctx, paramType),
-                ],
+                else: [{ op: "local.get", index: argLocalIdx }, ...externToClosureParamRef(ctx, paramType)],
               },
             ];
           }
-          if (unwrapForWasmIdx !== undefined) ops.push({ op: "call", funcIdx: unwrapForWasmIdx });
           ops.push(...externToClosureParamRef(ctx, paramType));
         }
         // externref param: no conversion
@@ -881,7 +836,7 @@ function emitClosureCallExportN(ctx: CodegenContext, arity: number): void {
     for (let i = 0; i < entry.closureArity; i++) {
       const paramType =
         funcTypeDef?.kind === "func" && funcTypeDef.params.length >= i + 2 ? funcTypeDef.params[i + 1] : undefined;
-      argInstrs.push(...buildArgConversion(i + 1, closureDispatchParamType(ctx, paramType)));
+      argInstrs.push(...buildArgConversion(i + 1, paramType));
     }
     if (entry.rest) {
       argInstrs.push(
@@ -1330,37 +1285,17 @@ export function emitClosureMethodCallExportN(ctx: CodegenContext, arity: number,
   baseWrapperIdx = resolveClosureBaseWrapperTypeIdx(ctx, arity, baseWrapperIdx);
   if (baseWrapperIdx === undefined) return;
 
-  // Method calls can re-enter Wasm through a host-side facade just like free
-  // callback calls do. Recover the facade's original GC value before narrowing
-  // a concrete reference parameter. In particular, a NodeArray carries
-  // identity-bound `pos`/`end` properties; feeding its facade directly to a
-  // vec materializer creates a fresh vector and drops those properties before
-  // TypeScript's `isNodeArray` predicate can observe them. Keep this in exact
-  // parity with emitClosureCallExportN's argument bridge above.
-  const needsHostFacadeUnwrap =
-    jsValueBoundary(ctx) && // (#6686) a facade exists iff the JS value bridge does
-    entries.some((entry) => {
-      const funcTypeDef = mod.types[entry.funcTypeIdx];
-      return (
-        funcTypeDef?.kind === "func" &&
-        funcTypeDef.params.slice(1).some((param) => param.kind === "ref" || param.kind === "ref_null")
-      );
-    });
   const needsExplicitUndefinedRefNormalization = entries.some((entry) => hasNullableRefFormal(ctx, entry.funcTypeIdx));
-  if (needsHostFacadeUnwrap) {
-    ensureLateImport(ctx, "__unwrap_for_wasm", [{ kind: "externref" }], [{ kind: "externref" }]);
-  }
   if (needsExplicitUndefinedRefNormalization) {
     ensureLateImport(ctx, "__extern_is_undefined", [{ kind: "externref" }], [{ kind: "i32" }]);
   }
-  if (needsHostFacadeUnwrap || needsExplicitUndefinedRefNormalization) {
+  if (needsExplicitUndefinedRefNormalization) {
     flushLateImportShifts(ctx, null);
   }
 
   addUnionImports(ctx);
   const boxNumberIdx = ctx.funcMap.get("__box_number");
   const isUndefinedIdx = ctx.funcMap.get("__extern_is_undefined");
-  const unwrapForWasmIdx = needsHostFacadeUnwrap ? ctx.funcMap.get("__unwrap_for_wasm") : undefined;
   const currentThisGlobalIdx = ensureCurrentThisGlobal(ctx);
   // (#2745) Same #820l argc/extras plumbing as `emitClosureCallExportN`, so a
   // method-dispatched closure's `arguments` object observes over-arity args
@@ -1439,7 +1374,6 @@ export function emitClosureMethodCallExportN(ctx: CodegenContext, arity: number,
         toBigInt,
         materializer,
         isUndefined: isUndefinedIdx,
-        unwrapForWasm: unwrapForWasmIdx,
       });
     };
 
@@ -1449,7 +1383,7 @@ export function emitClosureMethodCallExportN(ctx: CodegenContext, arity: number,
     for (let i = 0; i < entry.closureArity; i++) {
       const paramType =
         funcTypeDef?.kind === "func" && funcTypeDef.params.length >= i + 2 ? funcTypeDef.params[i + 1] : undefined;
-      argInstrs.push(...buildArgConversion(i + 2, i, closureDispatchParamType(ctx, paramType)));
+      argInstrs.push(...buildArgConversion(i + 2, i, paramType));
     }
     if (entry.rest) {
       const restInstrs = materializeClosureDispatchRest(
@@ -1530,7 +1464,6 @@ export function emitClosureMethodCallExportN(ctx: CodegenContext, arity: number,
       if (buildVecFromExternMaterializer(ctx, padParamType.typeIdx) !== undefined) continue;
       methodValueAdmits.push(
         { op: "local.get", index: i + 2 },
-        ...(unwrapForWasmIdx === undefined ? [] : [{ op: "call", funcIdx: unwrapForWasmIdx } as Instr]),
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: padParamType.typeIdx },
         { op: "i32.and" },

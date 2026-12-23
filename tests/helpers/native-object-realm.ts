@@ -20,7 +20,7 @@ import {
   instantiateNativeClosureRequirements,
   reserveNativeClosureResources,
 } from "../../src/backend/wasmgc/resources/native-closures.js";
-import { beginNativeSourceClosureEmission } from "../../src/ir/program-native-invocation.js";
+import { beginNativeSourceClosureEmission } from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { PhysicalFunctionSignature, FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
@@ -72,7 +72,6 @@ export function publicRealmFoundation(displaced = false, decoded = false, noSour
   const pack = reserveNativeRealmObjectLayouts(tx, "realm-layout", dependencies, plan);
   const f = { module, tx, prefix, requirements, objects, objectPlan, dependencies, plan, pack };
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: deriveNativeValueResourcePlan(program, projection, "native-string").anchor,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -149,7 +148,6 @@ export function publicRealmClosures(f: ReturnType<typeof publicRealmFoundation>,
     return { source, carriers, closures: source.types.closures, closurePlan: source.types.closurePlan };
   }
   const closurePlan = declareNativeClosureResources({
-    key: f.realm.description.key + ":public-closures",
     startingClosureCounter: 0,
     requests: f.requests.requests,
     referenceTypeKeys: f.requests.referenceTypes.map((row) => row.key),

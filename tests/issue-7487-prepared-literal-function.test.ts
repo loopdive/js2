@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7487 — a call or `new` of the global `Function` whose arguments are all string literals becomes a `function` row
-// of the literal dynamic-code relation (`src/ir/literal-dynamic-code.ts`): the script `<function:N>.js` holding one
+// of the literal dynamic-code relation (`src/ir/eval/literal-dynamic-code.ts`): the script `<function:N>.js` holding one
 // declaration `__js2wasm_dynamic_function_<N>`, built by `functionSourceText`. The site evaluates to a fresh function
 // object of that declaration named "anonymous" (`literal-dynamic-code-lowering.ts`), while the global `Function` is
 // pristine (#7363 A4's proof); otherwise it refuses at select by name. A site after `break` is never lowered, so its
@@ -13,7 +13,7 @@ import {
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   verifyLiteralDynamicCodeSources,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { functionSourceText } from "../src/shared/contracts/function-source-text.js";
 import {
   compile,
@@ -123,10 +123,11 @@ describe("#7487 — the function site predicate", () => {
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
   // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
+  // (#8141) A Function piece without a quote, backtick, slash or backslash has its comments rewritten instead.
   it.each([
-    ["`<!--` in a Function body", 'Function("", "x <!-- y")', NO_DYNAMIC_FUNCTION],
-    ["`<!--` in a Function parameter piece", 'Function("<!-- x", "")', NO_DYNAMIC_FUNCTION],
-    ["a line-leading `-->` in a Function body", 'Function("", "\\n--> x")', NO_DYNAMIC_FUNCTION],
+    ["`<!--` in a Function body", 'Function("", "\'x\' <!-- y")', NO_DYNAMIC_FUNCTION],
+    ["`<!--` in a Function parameter piece", 'Function("<!-- /x", "")', NO_DYNAMIC_FUNCTION],
+    ["a line-leading `-->` in a Function body", 'Function("", "`\\n--> x`")', NO_DYNAMIC_FUNCTION],
     ["`<!--` in an eval text", 'eval("1 <!-- x");', NO_EVAL_PROVIDER],
     ["a line-leading `-->` in an eval text", 'eval("\\n--> x");', NO_EVAL_PROVIDER],
   ])("no source for an HTML-like comment: %s", async (_label, source, label) => {
@@ -136,7 +137,7 @@ describe("#7487 — the function site predicate", () => {
 
   it.each([
     ["a store into a global", 'Function("x = 1")'],
-    ["a `var` (RV7432 B2 fix (b) refuses it for both kinds)", 'Function("var x = 1; return x")'],
+    ["a store into a global after a local `var` (#8141 admits the `var`)", 'Function("var x = 1; y = x")'],
     ["the name eval", 'Function("return eval")'],
     ["the reserved prefix", 'Function("return __js2wasm_dynamic_function_1")'],
   ])("no source for a body the eval rules refuse: %s", (_label, source) => {

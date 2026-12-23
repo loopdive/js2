@@ -58,7 +58,7 @@ jobs:
           # (#7551) the full-corpus IR measurement's. A transient failure in
           # either must not block the auto-retry of both.
           while IFS= read -r job_name; do
-            if [[ ! "$job_name" =~ ^test262\ ((js-host|standalone)|IR\ standalone\ measurement)\ shard\ [0-9]+$ ]]; then
+            if [[ ! "$job_name" =~ ^(legacy\ test262\ /\ )?test262\ (standalone|IR\ standalone\ measurement)\ shard\ [0-9]+$ ]]; then
               echo "Non-shard failure is not auto-retryable: ${job_name}"
               retryable=false
             fi

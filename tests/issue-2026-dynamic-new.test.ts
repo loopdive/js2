@@ -17,8 +17,7 @@
  * `new C()` path is untouched.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runTest(src: string, exportName = "test"): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts" });

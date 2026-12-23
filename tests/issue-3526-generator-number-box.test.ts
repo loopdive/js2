@@ -34,7 +34,7 @@ import {
   collectAttachedGeneratorProviders,
   irGeneratorNumberBoxDemand,
   irGeneratorSetReturnNeedsBoxing,
-} from "../src/ir/generator-support.js";
+} from "../src/legacy/ir-bridge/generator-support.js";
 import { prepareIrRuntimeManifest, preparedGeneratorNumberBoxProvider } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
 import {

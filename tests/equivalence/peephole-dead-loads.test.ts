@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 
 /**
  * Verify that peephole dead-load elimination (#947) doesn't change semantics.

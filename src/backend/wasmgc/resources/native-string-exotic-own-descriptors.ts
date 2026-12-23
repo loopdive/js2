@@ -26,6 +26,7 @@ import {
   preflightNativeResourceRecipe,
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
+import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeStringOwnDescriptorDependencies {
   readonly layouts: NativePrimitiveWrapperLayoutReservations;
@@ -213,6 +214,7 @@ export function fillNativeStringOwnDescriptorResources(
       ...strings,
       objectTypeIdx: p.objects.object.typeIndex,
       stringObjectTypeIdx: d.layouts.types.String.typeIndex,
+      firstSlot: firstSlot(p.objects.object),
       propEntryTypeIdx: p.objects.propEntry.typeIndex,
       indexIdx: pack.arrayIndex.handle,
     }),

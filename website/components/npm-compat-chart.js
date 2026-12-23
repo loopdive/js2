@@ -250,10 +250,13 @@ class NpmCompatChart extends HTMLElement {
 
   _historyPoints(pkg, history) {
     const runs = Array.isArray(history) ? history : (history?.runs ?? []);
+    // (#8054) A run names the compile path its lanes measured; runs before the Prepared switch name none.
+    const compilerPathOf = (run) => run?.compilerPath ?? "ordinary";
     const points = runs
       .map((run) => ({
         generatedAt: run.generatedAt,
         time: new Date(run.generatedAt).getTime(),
+        path: compilerPathOf(run),
         snapshot: run.packages?.[pkg.name],
       }))
       .filter((point) => Number.isFinite(point.time) && point.snapshot);
@@ -261,9 +264,25 @@ class NpmCompatChart extends HTMLElement {
     const current = this._currentSpeedSnapshot(pkg);
     const currentTime = new Date(this._data?.generatedAt).getTime();
     if (current && Number.isFinite(currentTime) && !points.some((point) => point.time === currentTime)) {
-      points.push({ generatedAt: this._data.generatedAt, time: currentTime, snapshot: current });
+      points.push({
+        generatedAt: this._data.generatedAt,
+        time: currentTime,
+        path: compilerPathOf(this._data.performanceMethodology),
+        snapshot: current,
+      });
     }
     return points.sort((left, right) => left.time - right.time);
+  }
+
+  /** Splits a series into runs of consecutive points on one compile path, as the performance page does (#8054). */
+  _pathSegments(points) {
+    const segments = [];
+    for (const point of points) {
+      const last = segments.at(-1);
+      if (last && last.at(-1).path === point.path) last.push(point);
+      else segments.push([point]);
+    }
+    return segments;
   }
 
   _ratioTick(value) {
@@ -361,14 +380,24 @@ class NpmCompatChart extends HTMLElement {
       })
       .join("");
 
+    // A change of compile path starts a new segment, so neither line nor fill bridges the switch, and one marker
+    // per switch time says which compiler the later points measure.
+    const switches = new Map();
+    const segmentLine = (segment) =>
+      segment.map((point, index) => `${index === 0 ? "M" : "L"} ${x(point.time)} ${y(point.ratio)}`).join(" ");
     const paths = measuredSeries
       .map((item) => {
-        const path = item.points
-          .map((point, index) => `${index === 0 ? "M" : "L"} ${x(point.time)} ${y(point.ratio)}`)
-          .join(" ");
+        const segments = this._pathSegments(item.points);
+        for (const segment of segments.slice(1)) switches.set(segment[0].time, segment[0].path);
+        const path = segments.map(segmentLine).join(" ");
         const primary = item.key === "dynamic";
         const fillPath = primary
-          ? `${path} L ${x(item.points.at(-1).time)} ${pad.top + plotH} L ${x(item.points[0].time)} ${pad.top + plotH} Z`
+          ? segments
+              .map(
+                (segment) =>
+                  `${segmentLine(segment)} L ${x(segment.at(-1).time)} ${pad.top + plotH} L ${x(segment[0].time)} ${pad.top + plotH} Z`,
+              )
+              .join(" ")
           : "";
         const dots = item.points
           .map(
@@ -383,6 +412,16 @@ class NpmCompatChart extends HTMLElement {
           <path d="${path}" fill="none" stroke="${item.color}" stroke-width="${primary ? 2.5 : 1}"
             opacity="${primary ? 1 : 0.68}" stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
       })
+      .join("");
+
+    const switchMarkers = [...switches]
+      .map(
+        ([time, path]) => `
+          <line x1="${x(time)}" y1="${pad.top}" x2="${x(time)}" y2="${pad.top + plotH}"
+            stroke="rgba(255,255,255,0.45)" stroke-width="0.8" stroke-dasharray="2 3">
+            <title>${this._esc(`Compile path switched to ${path}`)}</title>
+          </line>`,
+      )
       .join("");
 
     const firstDate = this._shortDate(minTime);
@@ -418,6 +457,7 @@ class NpmCompatChart extends HTMLElement {
           ${grid}
           <text x="${W - pad.right - 4}" y="${baselineY - 6}" text-anchor="end"
             fill="rgba(255,255,255,0.62)" font-size="9" font-family="monospace">Node 1×</text>
+          ${switchMarkers}
           ${paths}
           <g fill="rgba(255,255,255,0.35)" font-size="9" font-family="monospace">${xLabels}</g>
         </svg>
@@ -724,6 +764,8 @@ class NpmCompatChart extends HTMLElement {
     ];
     const compiling = pkgs.filter((p) => p.compile?.success).length;
     const validating = pkgs.filter((p) => p.validation?.validates).length;
+    // (#8054) A report with no JS-host lane comes from after that lane ended: its view shows history only.
+    const jsHostEnded = !pkgs.some((p) => (p.perf?.lanes ?? (p.perf ? { jsHost: p.perf } : {})).jsHost);
     const metric = (v, l) => `<div class="metric"><span class="value">${v}</span><span class="label">${l}</span></div>`;
     const packageGroup = (group) => {
       const count = group.packages.length;
@@ -767,7 +809,9 @@ class NpmCompatChart extends HTMLElement {
           <div class="toolbar-controls">
             <span class="baseline-key"><span></span>Node baseline</span>
             <div class="toggle-group global-target-toggle" aria-label="Wasm runtime for all package charts">
-              <button type="button" data-target-value="host" aria-pressed="false">JS host</button>
+              <button type="button" data-target-value="host" aria-pressed="false"${
+                jsHostEnded ? ' title="The JS-host lane is no longer measured: history only"' : ""
+              }>JS host${jsHostEnded ? " (ended)" : ""}</button>
               <button type="button" data-target-value="standalone" aria-pressed="true">Standalone</button>
             </div>
             <div class="toolbar-option">

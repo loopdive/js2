@@ -2,65 +2,17 @@
 
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
-import { planAsciiTokenRegion } from "../src/ir/analysis/ascii-prefix-loop.js";
-import {
-  compileMulti,
-  requiredPreparedAbortBodies,
-  requiredPreparedEmission,
-} from "../src/test262/test262-prepared-entry.js";
+import { compileFixture, regionPlans, scanner } from "./helpers/prepared-ascii-scanner.js";
+import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { ts } from "../src/ts-api.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { prepareOrdinaryObjectAccessResolver } from "../src/frontend/builtins/prepare-ordinary-object-access.js";
 import * as runtime from "../src/runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { ASCII_TOKEN_REGION_PUNCTUATION } from "../src/shared/contracts/ascii-token-region.js";
 
-const source = String.raw`
-function identifierStart(code, astral) {
-  if (code < 128) return code >= 97 && code <= 122;
-  return astral && code === 128512;
-}
-var Scanner = function() { this.input = "ac"; this.pos = 0; this.trace = 0; this.options = {version: 6, locations: false}; this.start = -1; this.context = {override: null}; this.result = 0; };
-var methods = Scanner.prototype;
-methods.unit = function(i) {
-  var code = this.input.charCodeAt(i);
-  if (code <= 0xd7ff || code >= 0xdc00) return code;
-  var next = this.input.charCodeAt(i + 1);
-  return next <= 0xdbff || next >= 0xe000 ? code : (code << 10) + next - 0x35fdc00;
-};
-methods.current = function() { return this.unit(this.pos); };
-methods.word = function() { this.trace = this.trace * 10 + 3; this.result = 100 + this.start; };
-/** @type {any} */ var kinds = { end: 0, paren: 41, semi: 61, comma: 47 };
-methods.other = function(code) {
-  switch (code) {
-    case 33: ++this.pos; return this.finish(kinds.length);
-    case 40: ++this.pos; return this.finish(kinds.paren);
-    case 44: ++this.pos; return this.finish(kinds.comma);
-    case 59: ++this.pos; return this.finish(kinds.semi);
-  }
-  this.trace = this.trace * 10 + 4;
-  this.result = (code !== code ? -1 : code) + this.start;
-};
-methods.dispatch = function(code) {
-  if (identifierStart(code, this.options.version >= 6) || code === 92) return this.word();
-  return this.other(code);
-};
-
-methods.skip = function() {};
-methods.finish = function(kind) {
-  if (kind === 0) { this.result = 101; return 113; }
-  this.result = kind + this.pos;
-};
-
-methods.next = function() {
-  var context = this.context;
-  this.skip();
-  this.start = this.pos;
-  if (this.options.locations) { this.trace = this.trace * 10 + 7; }
-  if (this.pos >= this.input.length) return this.finish(kinds.end);
-  if (context.override) return context.override(this);
-  else this.dispatch(this.current());
-};
-function reboundPrimitiveFinish() {
+const source =
+  scanner +
+  String.raw`function reboundPrimitiveFinish() {
   this.trace = this.trace * 10 + 3;
   kinds = "wxyz";
   return methods.finish;
@@ -193,19 +145,6 @@ function witness(row) {
 }
 `;
 
-function regionPlans(file: ts.SourceFile) {
-  const regions: NonNullable<ReturnType<typeof planAsciiTokenRegion>>[] = [];
-  function visit(node: ts.Node) {
-    if (ts.isBlock(node) && ts.isFunctionExpression(node.parent)) {
-      const plan = planAsciiTokenRegion(node);
-      if (plan) regions.push(plan);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(file);
-  return regions;
-}
-
 function plans(subject: string, punctuation = false): number {
   const file = ts.createSourceFile(
     "scanner.mjs",
@@ -248,8 +187,7 @@ it("proves the exact shared punctuation terminal and its source binding", () => 
   expect(plans(source.replace("this.skip();\n  this.start", "var kinds = this.skip();\n  this.start"), true)).toBe(0);
 });
 
-const typedTokens = source
-  .slice(0, source.indexOf("function reboundPrimitiveFinish()"))
+const typedTokens = scanner
   .replace(
     "/** @type {any} */ var kinds = { end: 0, paren: 41, semi: 61, comma: 47 };",
     "const kinds = { end: 0, get stack() { return 41; }, semi: 61, comma: 47, length: 3 };",
@@ -262,13 +200,12 @@ it("keeps the original getter property access and its exact Prepared intent", ()
   const [region] = regionPlans(ast.entryFile);
   const stack = region?.punctuation?.keys.find(({ code }) => code === 40)?.token;
   expect(stack).toBeDefined();
-  const ordinary = prepareOrdinaryObjectAccessResolver(
-    ast.checker,
-    ast.sourceFiles,
-    ast.entryFile.statements,
-    () => false,
-    () => false,
-  );
+  const ordinary = prepareOrdinaryObjectAccessResolver(ast.checker, ast.sourceFiles, {
+    carries: () => false,
+    returnsDynamic: () => false,
+    needsDynamicCarrier: () => false,
+    realmOwnsLiterals: true,
+  });
   expect(ordinary.preparedOrdinaryPropertyRead(stack!)).toEqual({
     key: "stack",
     resultType: { kind: "val", val: { kind: "f64" } },
@@ -309,23 +246,9 @@ it("retains observable property and method effects in the token suffix", async (
   }
 }, 60_000);
 
-function compileFixture(subject: string, driver: string) {
-  return compileMulti({ "scanner.mjs": subject, "driver.ts": driver }, "driver.ts", {
-    backend: "wasmgc",
-    target: "standalone",
-    deferTopLevelInit: true,
-    optimize: false,
-    emitWat: true,
-    allowJs: true,
-    sourceMap: false,
-    skipSemanticDiagnostics: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
-}
-
 it("takes the guarded punctuation exit and misses a replaced dispatcher", async () => {
   const subject =
-    source.slice(0, source.indexOf("function reboundPrimitiveFinish()")) +
+    scanner +
     String.raw`
 export function hit() {
   var scan = new Scanner();

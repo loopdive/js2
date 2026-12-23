@@ -10,30 +10,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm } from "../src/runtime.js";
-
-const ENV_STUB = {
-  console_log_number: () => {},
-  console_log_string: () => {},
-  console_log_bool: () => {},
-};
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 async function compileAndCapture(source: string): Promise<string[]> {
   const r = await compile(source, { fileName: "test.ts" });
   if (!r.success) throw new Error(`compile: ${r.errors[0]?.message ?? "unknown"}`);
-  const lines: string[] = [];
-  const origLog = console.log;
-  console.log = (...args: unknown[]) =>
-    lines.push(args.map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a))).join(" "));
-  try {
-    const built = buildImports(r.imports, ENV_STUB, r.stringPool);
-    const { instance } = await instantiateWasm(r.binary, built.env, built.string_constants);
-    built.setExports?.(instance.exports as Record<string, Function>);
-  } finally {
-    console.log = origLog;
-  }
-  return lines;
+  const { instance } = await WebAssembly.instantiate(r.binary, {});
+  return readStandaloneStdout(instance);
 }
 
 describe("#1215 — numeric-array .join() / .toString() registers number_toString", () => {

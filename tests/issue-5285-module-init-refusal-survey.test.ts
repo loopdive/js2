@@ -5,9 +5,9 @@
 //
 // Why this test exists, stated as the defect it would have caught: every
 // instrument that reported this census was fail-fast. `buildModuleBindingsMap`
-// (`src/ir/integration.ts`) throws on the first top-level declaration with no
+// (`src/legacy/ir-bridge/integration.ts`) throws on the first top-level declaration with no
 // supported storage, and the `JS2WASM_IR_SHAPE_DIAG` reject-arm recorder in
-// `src/ir/select.ts` is first-wins by construction. Read as a survey, either one
+// `src/legacy/ir-bridge/selection/select.ts` is first-wins by construction. Read as a survey, either one
 // answers "exactly one category" for every file regardless of what the file
 // contains — which is how a 13-file dogfood census concluded "no file mixes
 // categories" and a best-set-of-size-N slice ranking got built on it.
@@ -36,7 +36,7 @@ import { compile, type IrModuleBindingRefusal, type IrObservedOutcome } from "..
 
 type Lane = "gc" | "standalone";
 
-const LANES: readonly Lane[] = ["gc", "standalone"];
+const LANES: readonly Lane[] = ["standalone"];
 
 const DIAG = "JS2WASM_IR_SHAPE_DIAG";
 

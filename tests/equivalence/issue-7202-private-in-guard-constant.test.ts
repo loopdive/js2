@@ -11,8 +11,7 @@
 // the same layout (#7158 twin). Each row is diffed against native JS on the gc
 // (native-first), standalone and wasi lanes, for 1, 3 and 10 subclasses.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 /** `D0..D{n-1}`: even ones extend `C`, odd ones (from 3) extend the previous one. */
 function hierarchy(n: number): string {
@@ -60,13 +59,13 @@ function rows(n: number): [string, string][] {
   ];
 }
 
-const LANES = [undefined, "standalone", "wasi"] as const;
+const LANES = ["standalone", "wasi"] as const;
 
 async function expectSameOnAllLanes(n: number, body: string): Promise<void> {
   const src = `${hierarchy(n)}function value(): boolean { ${body} }\nexport function test(): number { return value() ? 1 : 0; }`;
   const expected = evaluateAsJs(src).test!();
   for (const target of LANES) {
-    const lane = target ?? "gc";
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);
@@ -91,10 +90,10 @@ describe("#7202 the guard is one shared helper, not a per-site chain", () => {
     src += `export function test(): number { const o: any = new C(); return (C.a(o) ? 1 : 0) + (C.b(D0) ? 2 : 0); }`;
     for (const target of LANES) {
       const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
-      expect(result.success, target ?? "gc").toBe(true);
-      expect(result.wat.match(/\(func \$__private_in_own_brand_C_/g)?.length, target ?? "gc").toBe(1);
+      expect(result.success, target).toBe(true);
+      expect(result.wat.match(/\(func \$__private_in_own_brand_C_/g)?.length, target).toBe(1);
       const instance = await instantiateWithRuntime(result);
-      expect((instance.exports.test as () => unknown)(), target ?? "gc").toBe(1);
+      expect((instance.exports.test as () => unknown)(), target).toBe(1);
     }
   });
 

@@ -11,7 +11,8 @@ function partial(names: string[], sourceRevision = "source", downloadBase = 0) {
       note: "test",
       popularity: { metric: "weekly npm downloads" },
       performanceMethodology: {
-        optimizationLevels: { "js-host": 4, standalone: 4 },
+        compilerPath: "prepared-ir",
+        optimizationLevels: { standalone: 4 },
       },
     },
     packages: names.map((name, index) => ({
@@ -93,7 +94,7 @@ describe("npm-compat partial aggregation", () => {
           ...partial(["react"], "old").packages[0],
           perf: {
             lanes: {
-              jsHost: { status: "measured", ratio: 0.5 },
+              standaloneDynamic: { status: "measured", ratio: 0.5 },
             },
           },
         },
@@ -102,7 +103,7 @@ describe("npm-compat partial aggregation", () => {
     const fresh = partial(["acorn"]);
     (fresh.packages[0] as any).perf = {
       lanes: {
-        jsHost: { status: "measured", ratio: 2 },
+        standaloneDynamic: { status: "measured", ratio: 2 },
       },
     };
     const result = mergeNpmCompatPartials([fresh], {
@@ -129,13 +130,13 @@ describe("npm-compat partial aggregation", () => {
     // The perf ARTIFACT keeps the carried-forward row: react's card still shows
     // its last measurement, so the chart beside it must too.
     expect(result.perfRows.map((entry) => entry.name)).toEqual([
-      "acorn · JS host · runtime dynamic",
-      "react · JS host · runtime dynamic",
+      "acorn · standalone · runtime dynamic",
+      "react · standalone · runtime dynamic",
     ]);
     // The HISTORY point does not — a stale measurement must not be recorded as
     // having happened in this run.
     expect(result.perfHistory.runs.at(-1)?.packages).toEqual({
-      acorn: { jsHost: { dynamic: 2 }, standalone: {} },
+      acorn: { jsHost: {}, standalone: { dynamic: 2 } },
     });
   });
 
@@ -150,13 +151,12 @@ describe("npm-compat partial aggregation", () => {
     const previous = partial(["acorn", "react"], "old");
     previous.packages = previous.packages.map((entry) => ({
       ...entry,
-      perf: { lanes: { jsHost: { status: "measured", ratio: 1.5, wasmUs: 10, nodeUs: 15 } } },
+      perf: { lanes: { standaloneDynamic: { status: "measured", ratio: 1.5, wasmUs: 10, nodeUs: 15 } } },
     })) as typeof previous.packages;
 
     const fresh = partial(["react-dom"]);
     (fresh.packages[0] as any).perf = {
       lanes: {
-        jsHost: { status: "compile-error" },
         standalone: { status: "compile-error" },
         standaloneDynamic: { status: "compile-error" },
       },
@@ -176,8 +176,8 @@ describe("npm-compat partial aggregation", () => {
     // Both carried-forward rows survive into the perf artifact — the exact
     // thing that was `[]` before. Order follows the report's popularity sort.
     expect(result.perfRows.map((entry) => entry.name)).toEqual([
-      "react · JS host · runtime dynamic",
-      "acorn · JS host · runtime dynamic",
+      "react · standalone · runtime dynamic",
+      "acorn · standalone · runtime dynamic",
     ]);
     // The history point carries no packages: the one package measured this run
     // produced no timing. Stale rows are not backdated into it.

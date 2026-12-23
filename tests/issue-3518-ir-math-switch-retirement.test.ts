@@ -14,7 +14,7 @@ import {
   type IrInstr,
   type IrInstrIntrinsic,
 } from "../src/ir/nodes.js";
-import { IR_MATH_METHOD_TABLE, type IrMathMethodPlan } from "../src/ir/math-method-table.js";
+import { IR_MATH_METHOD_TABLE, type IrMathMethodPlan } from "../src/ir/realm/math-method-table.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";

@@ -9,9 +9,14 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { demoteOnLegacyCallerPolicy, jsHostExternsEnabled } from "../src/ir/legacy-caller-policy.js";
+import {
+  demoteOnLegacyCallerPolicy,
+  jsHostExternsEnabled,
+} from "../src/legacy/ir-bridge/selection/legacy-caller-policy.js";
 
-const IR_DIR = join(__dirname, "..", "src", "ir");
+// The selector lives under src/legacy/ir-bridge/selection since #8179; src/ir must not hold the comparison either.
+const SRC_DIR = join(__dirname, "..", "src");
+const SELECTION_DIR = join(SRC_DIR, "legacy", "ir-bridge", "selection");
 
 function walkTsFiles(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir)) {
@@ -31,16 +36,19 @@ describe("#4521 caller-direction demotion policy", () => {
     expect(jsHostExternsEnabled(undefined)).toBe(false);
   });
 
-  it("is the single home of the mode comparison under src/ir/", () => {
+  it("is the single home of the mode comparison under src/ir/ and src/legacy/", () => {
     const files: string[] = [];
-    walkTsFiles(IR_DIR, files);
+    walkTsFiles(join(SRC_DIR, "ir"), files);
+    walkTsFiles(join(SRC_DIR, "legacy"), files);
     const hits = files.filter((f) => readFileSync(f, "utf-8").includes("jsHostExterns !== true"));
-    expect(hits.map((f) => f.slice(IR_DIR.length + 1))).toEqual(["legacy-caller-policy.ts"]);
+    expect(hits.map((f) => f.slice(SRC_DIR.length + 1))).toEqual([
+      "legacy/ir-bridge/selection/legacy-caller-policy.ts",
+    ]);
   });
 
   it("both selector paths consult the shared policy", () => {
     for (const file of ["select.ts", "select-identity.ts"]) {
-      const src = readFileSync(join(IR_DIR, file), "utf-8");
+      const src = readFileSync(join(SELECTION_DIR, file), "utf-8");
       expect(src, `${file} must consult demoteOnLegacyCallerPolicy`).toContain(
         "demoteOnLegacyCaller = demoteOnLegacyCallerPolicy(options)",
       );

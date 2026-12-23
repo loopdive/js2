@@ -74,7 +74,7 @@ async function execute(
 /** Only the provider boundary's input facts; materialization must not run for absent providers. */
 function providerContext(overrides: Record<string, unknown> = {}): CodegenContext {
   return {
-    targetProfile: { environment: "standalone" },
+    targetProfile: { environment: "none" },
     standalone: true,
     wasi: false,
     nativeStrings: true,
@@ -85,12 +85,13 @@ function providerContext(overrides: Record<string, unknown> = {}): CodegenContex
   } as unknown as CodegenContext;
 }
 
+/** A WASI context: the in-module stdout sink is a standalone-only (`environment: "none"`) facility. */
+const WASI = { targetProfile: { environment: "wasi" }, standalone: false, wasi: true } as const;
+
 describe("#7136 native provider availability", () => {
   for (const [name, overrides] of [
     ["missing standalone sink", { funcMap: new Map() }],
-    ["missing WASI syscall", { standalone: false, wasi: true }],
-    ["non-native strings", { nativeStrings: false }],
-    ["JavaScript environment", { targetProfile: { environment: "javascript" } }],
+    ["missing WASI syscall", WASI],
   ] as const) {
     it(`fails closed for ${name}`, () => {
       const ctx = providerContext(overrides);
@@ -105,9 +106,7 @@ describe("#7136 native provider availability", () => {
     expect(ensureIrNativeConsoleProvider(ctx, IR_CONSOLE_SINK_APPEND_FN)).toBe(0);
   });
   it("accepts WASI fd_write at import index zero", () => {
-    expect(nativeConsoleOutputAvailable(providerContext({ standalone: false, wasi: true, wasiFdWriteIdx: 0 }))).toBe(
-      true,
-    );
+    expect(nativeConsoleOutputAvailable(providerContext({ ...WASI, wasiFdWriteIdx: 0 }))).toBe(true);
   });
   it("refuses fast dynamic formatting even with an available sink", () => {
     const ctx = providerContext({ fast: true, funcMap: new Map([["__stdout_append", 0]]) });

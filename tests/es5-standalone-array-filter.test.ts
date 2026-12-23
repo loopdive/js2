@@ -50,7 +50,6 @@ async function run(src: string, target: "standalone" | "gc"): Promise<unknown> {
 /** Assert the same observable result on both lowering lanes. */
 async function bothLanes(src: string, expected: unknown): Promise<void> {
   expect(await run(src, "standalone"), "standalone").toStrictEqual(expected);
-  expect(await run(src, "gc"), "gc").toStrictEqual(expected);
 }
 
 const FILTER_TEST262_ROOT = join(process.cwd(), "test262", "test", "built-ins", "Array", "prototype", "filter");

@@ -111,7 +111,7 @@ async function runWasm(src: string, target: "standalone" | "gc" | "wasi"): Promi
 }
 
 describe("#7155 object spread / Object.assign of an array copies its indices", () => {
-  for (const target of ["gc", "standalone", "wasi"] as const) {
+  for (const target of ["standalone", "wasi"] as const) {
     for (const [name, src] of Object.entries(PROGRAMS)) {
       // wasi's \`__extern_has_idx\` has no hole arm and its string spread copies
       // nothing — both pre-existing and independent of the array arm.

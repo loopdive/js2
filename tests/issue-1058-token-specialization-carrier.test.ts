@@ -245,7 +245,7 @@ export function run(): number {
 } as const;
 
 describe("#1058 generic token specialization carrier", () => {
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "uses the Token<K> allocation carrier for empty token views in the %s lane",
     async (target) => {
       const result = await compileMulti(SOURCES, "./entry.ts", {
@@ -293,7 +293,7 @@ describe("#1058 generic token specialization carrier", () => {
     expect(exports.run()).toBe(42);
   });
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "keeps descendants of an erased merged TypeNode on its Node carrier in the %s lane",
     async (target) => {
       const result = await compileMulti(MERGED_TYPE_NODE_DESCENDANT_SOURCES, "./src/compiler/entry.ts", {

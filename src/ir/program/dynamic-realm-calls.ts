@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
- * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
+ * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), a fresh object
+ * of data properties ({@link dataObject}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
- * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
+ * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}, and the
+ * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
+ * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -12,9 +17,11 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
+import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
+  irClosureVectorReference,
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
   IR_CLOSURE_ARGUMENT_COUNT,
@@ -29,11 +36,13 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
@@ -67,10 +76,29 @@ export const closureCall = (
   resultType,
 });
 
+/** Call(`fn`, `thisArg`, the dispatcher's argument `list`) into `result`. */
+export const callWithList =
+  (fn: IrValueId, thisArg: IrValueId) =>
+  (list: IrValueId): Arm =>
+  (r) => [closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [fn, thisArg, list], r)];
+
 /**
- * (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result`. A program without function
- * values has no closure dispatcher, so the callback can only be a built-in: `method`'s abort.
+ * A built-in method's callback `call`, in a program with function values. One without has no closure dispatcher, so
+ * the callback can only be a built-in: `method`'s abort.
  */
+function dispatchedCallback(
+  b: Pick<ObjectStaticBuilders, "program" | "abort">,
+  instr: IrInstr,
+  method: string,
+  result: IrValueId,
+  call: Arm,
+): IrInstr[] {
+  return b.program.objects.functions
+    ? call(result)
+    : b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
+}
+
+/** (#7931) Call(`callee`, `self`, `args`) of a built-in method's callback into `result` ({@link dispatchedCallback}). */
 export function callbackCall(
   b: Pick<ObjectStaticBuilders, "program" | "abort">,
   instr: IrInstr,
@@ -80,15 +108,88 @@ export function callbackCall(
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {
-  if (!b.program.objects.functions)
-    return b.abort(instr, `${method} callback requires the realm's function dispatcher`, result);
   const target = irClosureMethodReference(args.length);
-  return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
+  return dispatchedCallback(b, instr, method, result, (r) => [
+    { kind: "call", target, args: [self, callee, ...args], result: r, resultType: CARRIER },
+  ]);
+}
+
+/**
+ * (#8347) {@link callbackCall} over the dispatcher's argument list `listOf` builds: a callback taking a run-time
+ * number of arguments. The list is the dispatcher's, so it is built only where the dispatcher runs.
+ */
+export function callbackCallWithList(
+  b: Pick<ObjectStaticBuilders, "program" | "abort" | "fresh">,
+  instr: IrInstr,
+  method: string,
+  callee: IrValueId,
+  self: IrValueId,
+  listOf: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  return dispatchedCallback(b, instr, method, result, (r) => {
+    const list = b.fresh();
+    return [...listOf(list), ...callWithList(callee, self)(list)(r)];
+  });
+}
+
+/** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
+export function operand(b: Pick<ChainBuilders, "fresh" | "intrinsic">, instr: IrInstr, value: IrValueId | undefined) {
+  if (value !== undefined) return { value, instrs: [] };
+  const absent = b.fresh();
+  return { value: absent, instrs: [b.intrinsic(instr, "js.value.undefined", [], absent)] };
+}
+
+/** A new argument vector of the first `length` of `values` (all of them by default; at least one), into `result`. */
+export function vectorOf(
+  b: { readonly fresh: () => IrValueId },
+  values: readonly IrValueId[],
+  result: IrValueId,
+  length = values.length,
+): IrInstr[] {
+  const count = b.fresh();
+  return [
+    numberConst(length, count),
+    {
+      kind: "call",
+      target: irClosureVectorReference(values.length),
+      args: [count, ...values],
+      result,
+      resultType: CARRIER,
+    },
+  ];
 }
 
 /** The number of arguments in a caller vector as an f64. */
 export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
   closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
+
+/** The number of arguments of a built-in's call into `result`: its own `args`', or its caller vector's. */
+export const argumentCountOf = (
+  { args, argumentVector }: Pick<BuiltinCall, "args" | "argumentVector">,
+  result: IrValueId,
+): IrInstr => (argumentVector === undefined ? numberConst(args.length, result) : argumentCount(argumentVector, result));
+
+/**
+ * (#8100) Whether the call passes an argument at `position`, by the count (an explicit `undefined` is passed), into the
+ * Boolean `passed`, and that argument as `value`, `undefined` where the call's own `args` lack it.
+ */
+export function passedArgument(
+  b: Pick<ObjectStaticBuilders, "fresh" | "intrinsic">,
+  call: BuiltinCall,
+  position: number,
+  passed: IrValueId,
+) {
+  const [count, bound] = [b.fresh(), b.fresh()];
+  const value = call.args[position] ?? b.fresh();
+  const instrs: IrInstr[] = [
+    argumentCountOf(call, count),
+    ...(call.args[position] === undefined ? [b.intrinsic(call.instr, "js.value.undefined", [], value)] : []),
+    numberConst(position, bound),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: bound, result: passed, resultType: BOOLEAN },
+  ];
+  return { instrs, value };
+}
 
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */
 export function argumentOf(b: { readonly fresh: () => IrValueId }, vector: IrValueId, index: number) {
@@ -113,7 +214,7 @@ export function callSpliced(
   return [
     numberConst(from, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
-    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+    ...callWithList(callee, thisArg)(list)(result),
   ];
 }
 
@@ -124,6 +225,42 @@ export interface NamedGet {
   readonly get: IrInstr;
 }
 
+/** The property key `name`, and the instructions that write it. */
+export function namedKey(b: Pick<ChainBuilders, "fresh" | "text">, name: string): Omit<NamedGet, "get"> {
+  const [text, key] = [b.fresh(), b.fresh()];
+  return { key, instrs: [b.text(name, text), carried(text, key)] };
+}
+
+/**
+ * OrdinaryObjectCreate(%Object.prototype%) into `result`, then CreateDataProperty of each of `properties` in order:
+ * an iterator result, an allSettled element, (#8332) a decoding's `{ read, written }`. (#8686) With `create-null`, an
+ * object whose properties nothing inherited joins: a property descriptor.
+ */
+export function dataObject(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+  result: IrValueId,
+  create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
+): IrInstr[] {
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
+}
+
+/** CreateDataProperty(`object`, name, value) for each of `properties` in order. */
+export function createDataProperties(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+): IrInstr[] {
+  const word = b.fresh();
+  return [
+    numberConst(FULL_DATA_DESCRIPTOR, word),
+    ...properties.flatMap(([name, value]) => {
+      const { key, instrs } = namedKey(b, name);
+      return [...instrs, realmCall("js.object.define-data", [object, key, value, word])];
+    }),
+  ];
+}
+
 /** Get(`object`, `name`) into `result`, and the key it reads. */
 export function getNamed(
   b: Pick<ChainBuilders, "fresh" | "text">,
@@ -131,12 +268,21 @@ export function getNamed(
   name: string,
   result: IrValueId,
 ): NamedGet {
-  const [text, key] = [b.fresh(), b.fresh()];
-  return {
-    key,
-    instrs: [b.text(name, text), carried(text, key)],
-    get: realmCall("js.object.get", [object, key, object], result),
-  };
+  const { key, instrs } = namedKey(b, name);
+  return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
+}
+
+/** The Boolean ToBoolean(Get(`descriptor`, `field`)) of a descriptor object into `result`. */
+export function flag(
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  field: string,
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  const read = getNamed(b, descriptor, field, value);
+  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
 }
 
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
@@ -185,11 +331,63 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
   instr.target.binding.kind === "runtime" &&
   instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
 
+/** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
+export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
+
+/**
+ * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
+ * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
+ */
+export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
+export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
+/** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
+export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
+/**
+ * The front end's helper symbol for a computed key an object pattern evaluates (`dynamic-binding-pattern.ts`): the
+ * observable half of ToPropertyKey, an object's conversion, with a primitive left as it is (`dynamicEvaluatedKey`).
+ */
+export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
+/**
+ * (#8167) The front end's helper symbols of a derived class (`dynamic-class-heritage.ts`): its heritage's checks and
+ * its `prototype`'s link (`class-values.ts`), the parent's [[Construct]] of `super(…)` and the check of a derived
+ * constructor's completion value (`derived-constructors.ts`).
+ */
+export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
+export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
+export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/**
+ * (#8337) The front end's helper symbol of `new F(…)` with a spread argument (`function-object-lowering.ts`): F's
+ * [[Construct]] over the Array of the collected arguments (`dynamic-reflect.ts`).
+ */
+export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
+/**
+ * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
+ * argument vector's arguments from an index on (`dynamic-array-like.ts`).
+ */
+export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
+
+/**
+ * The front end's helper symbol of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): `(target, source, ...excluded)` (`dynamicCopyDataProperties`).
+ */
+export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
+
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  /** ToPrimitive of each once-evaluated value in turn (`conversionBuilders`). */
+  readonly primitivesOf: (
+    instr: IrInstr,
+    values: readonly IrValueId[],
+    hint?: ToPrimitiveHint,
+  ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 
 /**
@@ -216,9 +414,31 @@ export function unlessUndefined(
 /**
  * (#7557) The front end's helper symbol for the realm's built-in caller's body (`realm-builtin-caller.ts`): its
  * operands are the built-in, the call's `this` and the argument vector; the legalization writes the built-ins'
- * algorithms (`dynamic-builtin-call.ts`).
+ * identity ladder (`dynamic-builtin-call.ts`).
  */
 export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
+export const BUILTIN_CALL_PARAMETERS = ["callee", "receiver", "args"] as const;
+
+/**
+ * (#8455) The helper symbol of the shared function that answers a call of a held built-in with the caller's operands
+ * (`src/ir/objects/shared-functions.ts`), so the caller's body holds the identity tests and no algorithm. `key` names
+ * the algorithm alone, never what else the program holds: a program image is linked by it (#8374).
+ */
+const BUILTIN_FUNCTION_HELPER = "__ir_realm_builtin:";
+export const builtinFunctionHelper = (key: string): string => BUILTIN_FUNCTION_HELPER + key;
+export const builtinOfHelper = (symbol: string): string | undefined =>
+  symbol.startsWith(BUILTIN_FUNCTION_HELPER) ? symbol.slice(BUILTIN_FUNCTION_HELPER.length) : undefined;
+
+export const sharedBuiltinFunction = (symbol: string): SharedFunction | undefined => {
+  const key = builtinOfHelper(symbol);
+  return key === undefined ? undefined : { name: `__realm_builtin:${key}`, parameters: BUILTIN_CALL_PARAMETERS };
+};
+
+/**
+ * (#8071) The front end's helper symbol the initializer of a program holding promises ends with: the legalization
+ * writes it as the drain of the realm's job queue (`dynamic-promise-jobs.ts`).
+ */
+export const REALM_DRAIN_JOBS_HELPER = "__ir_realm_drain_jobs";
 
 /** The builders a synthesized realm error (a TypeError or a RangeError) is written with. */
 export interface RealmErrorBuilders {
@@ -231,10 +451,18 @@ export interface RealmErrorBuilders {
  * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
  * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
  */
-type RealmErrorContract = RealmTypeErrorContract | "js.object.create-range-error" | RealmConstructor<"error">;
+type RealmErrorContract = RealmTypeErrorContract | typeof REALM_RANGE_ERROR | RealmConstructor<"error">;
 /** (#7844) The realm contract that builds a TypeError, which the front end also throws (`throw-type-error.ts`). */
 export type RealmTypeErrorContract = "js.object.create-type-error";
 export const REALM_TYPE_ERROR: RealmTypeErrorContract = "js.object.create-type-error";
+/** The realm contract that builds a RangeError. */
+const REALM_RANGE_ERROR = "js.object.create-range-error";
+
+/**
+ * A realm error's message: a constant, or (#7732) the instructions that write a message computed at run time into the
+ * string value they are given.
+ */
+type RealmErrorMessage = string | ((text: IrValueId) => IrInstr[]);
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
@@ -259,27 +487,24 @@ function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text:
   ];
 }
 
-/** {@link realmErrorOf} with the constant `message`. */
-function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
+/** {@link realmErrorOf} with `message`. */
+function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: RealmErrorMessage): IrInstr[] {
   const text = b.fresh();
-  return [b.text(message, text), ...realmErrorOf(b, contract, text)];
+  return [
+    ...(typeof message === "string" ? [b.text(message, text)] : message(text)),
+    ...realmErrorOf(b, contract, text),
+  ];
 }
 
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
   realmErrorOf(b, REALM_TYPE_ERROR, text);
 
-/** (#7732) A RangeError and a SyntaxError whose message is the string `text` ({@link realmErrorOf}). */
-export const rangeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, "js.object.create-range-error", text);
-export const syntaxErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
-  realmErrorOf(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, text);
-
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
-export function realmErrorThen(
+function realmErrorThen(
   b: RealmErrorBuilders,
   contract: RealmErrorContract,
-  message: string,
+  message: RealmErrorMessage,
   answer: IrInstr,
 ): IrInstr[] {
   return [...realmError(b, contract, message), answer];
@@ -296,14 +521,71 @@ export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: Ir
 /** ToObject's TypeError message for `undefined` or `null`. */
 export const TO_OBJECT = "Cannot convert undefined or null to object";
 
-/** {@link typeErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
-export const typeErrorAnswer = (
-  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+type ErrorAnswerBuilders = Pick<ChainBuilders, "fresh" | "text" | "intrinsic">;
+
+/** {@link realmErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
+const realmErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  contract: RealmErrorContract,
   instr: IrInstr,
-  message: string,
+  message: RealmErrorMessage,
   result: IrValueId,
 ): IrInstr[] =>
-  typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+  realmErrorThen({ ...b, carrier: CARRIER }, contract, message, b.intrinsic(instr, "js.value.undefined", [], result));
+
+/** {@link realmErrorAnswer} of a TypeError, a RangeError and (#7732) a SyntaxError. */
+export const typeErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] => realmErrorAnswer(b, REALM_TYPE_ERROR, instr, message, result);
+export const rangeErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] => realmErrorAnswer(b, REALM_RANGE_ERROR, instr, message, result);
+export const syntaxErrorAnswer = (
+  b: ErrorAnswerBuilders,
+  instr: IrInstr,
+  message: RealmErrorMessage,
+  result: IrValueId,
+): IrInstr[] =>
+  realmErrorAnswer(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, instr, message, result);
+
+/**
+ * (#8071) `body`, and `caught` of the value it throws in its place: the realm's errors and the source's throws share the
+ * program's one exception tag ({@link realmErrorOf}), and an abort is no throw, so none is caught.
+ */
+export function attempt(
+  b: Pick<ObjectStaticBuilders, "fresh" | "slot">,
+  name: string,
+  body: IrInstr[],
+  caught: (error: IrValueId) => IrInstr[],
+): IrInstr {
+  const payloadSlot = b.slot(name, { kind: "externref" });
+  const error = b.fresh();
+  return {
+    kind: "try",
+    body,
+    catchClause: {
+      payloadSlot,
+      body: [{ kind: "slot.read", slotIndex: payloadSlot, result: error, resultType: CARRIER }, ...caught(error)],
+    },
+    result: null,
+    resultType: null,
+  };
+}
+
+/** The TypeError of the realm constructor `name` when `instr` calls it without `new`; `undefined` for a `new`. */
+export const requiresNew = (
+  b: ErrorAnswerBuilders,
+  instr: RealmConstruction,
+  name: string,
+  result: IrValueId,
+): IrInstr[] | undefined =>
+  instr.kind === "dyn.construct" ? undefined : typeErrorAnswer(b, instr, `Constructor ${name} requires 'new'`, result);
 
 /**
  * A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. `resultType`: the
@@ -328,7 +610,50 @@ export function accessFunctionArguments(
   ];
 }
 
+/** (#8634) Whether (a boolean) the ordinary object `value` has the realm brand `brand`, into `result`. */
+export const hasBrand = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  value: IrValueId,
+  brand: RealmBrand,
+  result: IrValueId,
+): IrInstr[] => b.selectorCall("js.object.has-brand", [value], brand, result);
+
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
+
+/**
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
+ * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ */
+const readWrapperData = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  object: IrValueId,
+  absent: IrValueId,
+  data: IrValueId,
+): IrInstr[] => [
+  { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
+  ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+];
+
+/**
+ * (#7561) The object `object` by the kind of its wrapped primitive (thisXValue), `undefined` for an object that is no
+ * wrapper: `arm` of each kind the program admits, with the `data` read, into `result` of `type`. The caller decides
+ * what a program without wrappers answers.
+ */
+export function wrapperKindChain(
+  b: Pick<ChainBuilders, "fresh" | "selectorCall" | "admitted" | "kindChain">,
+  instr: IrInstr,
+  object: IrValueId,
+  arm: (kind: CarrierKind, data: IrValueId, result: IrValueId) => IrInstr[],
+  result: IrValueId,
+  type: IrType = STRING,
+): IrInstr[] {
+  const [absent, data] = [b.fresh(), b.fresh()];
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  return [
+    ...readWrapperData(b, object, absent, data),
+    ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),
+  ];
+}
 
 /** The test of a String object: its instructions, the Boolean `string`, and the wrapped `data` it reads. */
 export interface StringObjectTest {
@@ -343,11 +668,7 @@ export function isStringObject(b: StringObjectBuilders, instr: IrInstr, object: 
   return {
     data,
     string,
-    instrs: [
-      { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
-      b.intrinsic(instr, "js.value.is_string", [data], string),
-    ],
+    instrs: [...readWrapperData(b, object, absent, data), b.intrinsic(instr, "js.value.is_string", [data], string)],
   };
 }
 
@@ -366,3 +687,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";

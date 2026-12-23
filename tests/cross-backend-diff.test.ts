@@ -4,7 +4,7 @@
  *
  * The `tests/equivalence/` suite compiles-and-runs each program against a V8/TS
  * reference oracle — but only on ONE backend per test. We now have multiple
- * lowering paths (WasmGC `target:"gc"` and linear-memory `target:"linear"`),
+ * lowering paths (WasmGC `target: "standalone"` and linear-memory `target:"linear"`),
  * and nothing asserted they agree with EACH OTHER. A backend-specific lowering
  * bug that produces wrong-but-not-crashing output can pass the single-oracle
  * test on whichever backend it happened to run.

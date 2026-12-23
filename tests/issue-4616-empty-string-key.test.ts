@@ -8,8 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("#4616 empty-string object keys", () => {
   it("keeps the property observable in and out of module", async () => {
@@ -22,10 +21,8 @@ describe("#4616 empty-string object keys", () => {
       { testRuntime: true, fileName: "issue-4616-ek.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
-    const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};
-    const { instance } = await WebAssembly.instantiate(result.binary!, importObject);
-    (importObject as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exp = wrapExports(instance, { signatures: (result as { exportSignatures?: unknown }).exportSignatures }) as {
+    const instance = await instantiateWithRuntime(result);
+    const exp = instance.exports as Record<string, any> as {
       t: () => string;
     };
     expect(exp.t()).toBe('{"":"bar","x":1}|n=2|v=bar');

@@ -117,7 +117,7 @@ export function admitsAnyAdditionOperands(
   left: ts.Type,
   right: ts.Type,
 ): boolean {
-  if (ctx.anyValueTypeIdx < 0 || (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0)) {
+  if (ctx.anyValueTypeIdx < 0 || ctx.anyStrTypeIdx >= 0) {
     // The earlier AnyValue arm uses the whole-program numeric proof only for
     // nonnegative indices; keep that admission unchanged.
     const usesGroundedProof = ctx.anyValueTypeIdx >= 0;
@@ -415,7 +415,7 @@ export function emitAnyAdd(
   // does cannot desync the current function body. It registers only defined
   // funcs (no import shift) and is idempotent, so this is a no-op when the
   // object runtime is already present.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureObjectRuntime(ctx);
   }
 
@@ -460,7 +460,7 @@ export function emitAnyAddFromExternTemps(
 
   // ── Standalone / WASI: build §13.15.3 in-module ──
   // Requires native-string support for the concat arm; otherwise fall back.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureNativeStringHelpers(ctx);
     addUnionImports(ctx);
     const typeofStr = ctx.funcMap.get("__typeof_string");
@@ -716,7 +716,6 @@ export function compileStringBinaryOpWithNativeAddition(
 ): ValType | null {
   if (
     op !== ts.SyntaxKind.PlusToken ||
-    !ctx.nativeStrings ||
     ctx.anyStrTypeIdx < 0 ||
     collectConcatOperands(ctx, expr).every((operand) => isPrimitiveConcatProducer(operand, ctx, fctx))
   )

@@ -55,7 +55,7 @@ const THROWS: readonly (readonly [string, string])[] = [
   ["a nested `&&` / `||`", "a > 0 && (a < 0 || boom(b));"],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7359 — an unused value `if` keeps its effectful arm (%s)", (target) => {
+describe.each(["standalone"] as const)("#7359 — an unused value `if` keeps its effectful arm (%s)", (target) => {
   // `main` returns the count, so the exact value is node's answer; a throw program is also run where node returns.
   it.each(COUNTERS)("runs the right operand of %s", async (_, body, count) => {
     const program =

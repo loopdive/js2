@@ -1,17 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import {
-  DOM_INTERACTION_IMPORT_NAMES,
-  type DomCapabilityImportContract,
-  type DomInteractionImportContract,
-  isDomCapabilityImportDescriptor,
-  isDomInteractionImportDescriptor,
-} from "../dom-capability-contract.js";
+import { isDomCapabilityImportDescriptor, isDomInteractionImportDescriptor } from "../dom-capability-contract.js";
 import type { ImportDescriptor } from "../index.js";
+import type {
+  DomCapabilityId,
+  DomCapabilityImportName,
+  DomCapabilityStringSite,
+} from "../shared/contracts/dom-capability-ops.js";
 
 export { DOM_CAPABILITY_IMPORT_NAMES, DOM_INTERACTION_IMPORT_NAMES } from "../dom-capability-contract.js";
-
-export type DomCapabilityImportName = DomCapabilityImportContract["name"];
+export type { DomCapabilityStringSite };
 
 type ObjectLike = object | Function;
 
@@ -30,17 +28,7 @@ export interface DomCapabilityRoot {
   createElement(tagName: string, options?: unknown): unknown;
 }
 
-export type DomCapabilityStringSite =
-  | "Document.createElement tagName"
-  | "Element.innerHTML"
-  | "Element.textContent"
-  | "CSSStyleDeclaration.cssText"
-  | "CSSStyleDeclaration.background"
-  | "HTMLElement.addEventListener type";
-
 export { isDomInteractionImportDescriptor } from "../dom-capability-contract.js";
-
-export type DomInteractionImportName = DomInteractionImportContract["name"];
 
 export interface DomCapabilityInteractionOptions {
   /** Wrap one packed Wasm closure through this lifecycle's authenticated dispatcher. */
@@ -58,21 +46,33 @@ export interface DomCapabilityAdapterOptions {
   readonly interaction?: DomCapabilityInteractionOptions;
 }
 
-export interface DomCapabilityImports {
-  readonly global_document: () => unknown;
-  readonly Document_createElement: (self: unknown, tagName: unknown, options?: unknown) => unknown;
-  readonly Document_get_body: (self: unknown) => unknown;
-  readonly Element_set_innerHTML: (self: unknown, value: unknown) => void;
-  readonly Element_set_textContent: (self: unknown, value: unknown) => void;
-  readonly CSSStyleDeclaration_set_cssText: (self: unknown, value: unknown) => void;
-  readonly HTMLElement_get_style: (self: unknown) => unknown;
-  readonly Node_appendChild: (self: unknown, child: unknown) => unknown;
-}
+/** An import surface whose keys are exactly capability `C`'s table names: a missing or extra key is a type error. */
+type ImportSurface<
+  C extends DomCapabilityId,
+  T extends Record<DomCapabilityImportName<C>, Function> & Record<Exclude<keyof T, DomCapabilityImportName<C>>, never>,
+> = Readonly<T>;
 
-export interface DomInteractionImports {
-  readonly HTMLElement_addEventListener: (self: unknown, type: unknown, callback: unknown, options: unknown) => void;
-  readonly CSSStyleDeclaration_set_background: (self: unknown, value: unknown) => void;
-}
+export type DomCapabilityImports = ImportSurface<
+  "dom",
+  {
+    global_document: () => unknown;
+    Document_createElement: (self: unknown, tagName: unknown, options?: unknown) => unknown;
+    Document_get_body: (self: unknown) => unknown;
+    Element_set_innerHTML: (self: unknown, value: unknown) => void;
+    Element_set_textContent: (self: unknown, value: unknown) => void;
+    CSSStyleDeclaration_set_cssText: (self: unknown, value: unknown) => void;
+    HTMLElement_get_style: (self: unknown) => unknown;
+    Node_appendChild: (self: unknown, child: unknown) => unknown;
+  }
+>;
+
+export type DomInteractionImports = ImportSurface<
+  "dom-interaction",
+  {
+    HTMLElement_addEventListener: (self: unknown, type: unknown, callback: unknown, options: unknown) => void;
+    CSSStyleDeclaration_set_background: (self: unknown, value: unknown) => void;
+  }
+>;
 
 /** Closed adapter surface consumed by `buildImports`. */
 export interface DomCapabilityAdapter {
@@ -179,10 +179,7 @@ export function createDomCapabilityAdapter(options: DomCapabilityAdapterOptions)
     }
   };
 
-  const imports: DomCapabilityImports & {
-    HTMLElement_addEventListener?: DomInteractionImports["HTMLElement_addEventListener"];
-    CSSStyleDeclaration_set_background?: DomInteractionImports["CSSStyleDeclaration_set_background"];
-  } = {
+  const imports: DomCapabilityImports & { -readonly [K in keyof DomInteractionImports]?: DomInteractionImports[K] } = {
     global_document: () => documentAuthority,
 
     Document_createElement: (self, tagName, elementOptions) => {
@@ -290,9 +287,10 @@ export function createDomCapabilityAdapter(options: DomCapabilityAdapterOptions)
   return Object.freeze({
     imports,
     bind(descriptor: ImportDescriptor): Function | undefined {
-      if (isDomCapabilityImportDescriptor(descriptor)) return imports[descriptor.name as DomCapabilityImportName];
+      if (isDomCapabilityImportDescriptor(descriptor))
+        return imports[descriptor.name as DomCapabilityImportName<"dom">];
       return options.interaction && isDomInteractionImportDescriptor(descriptor)
-        ? imports[descriptor.name as DomInteractionImportName]
+        ? imports[descriptor.name as DomCapabilityImportName<"dom-interaction">]
         : undefined;
     },
   });

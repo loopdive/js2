@@ -22,7 +22,7 @@ import {
 } from "../src/ir/callable-bindings.js";
 import { lowerFunctionAstToIr, type IrExternClassMeta, type LoweredFunctionResult } from "../src/ir/from-ast.js";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import { makeIrIdentityImportedFunctionResolver } from "../src/ir/imported-functions.js";
+import { makeIrIdentityImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { irVal, type IrClosureSignature, type IrType } from "../src/ir/nodes.js";
 import { buildIrPlanningIdentityContext, requireIrPlanningOwnerUnitId } from "../src/ir/planning-identity.js";
 import { mergePreparedIrDirectCallLoweringPlans } from "../src/codegen/ir-prepared-free-functions.js";

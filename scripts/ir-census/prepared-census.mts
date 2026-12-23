@@ -17,7 +17,9 @@
  *   falls in (`harness:<file>`, `stand-in`, `test`). A thrown compile is
  *   `crash`.
  * - A compiled file is run: instantiate, then `__module_init`. Returning is
- *   `pass`, throwing `fail`. Async tests are compiled but not run (`compiled`).
+ *   `pass`, throwing `fail`. (#8071) An async file is then drained and read as
+ *   the worker reads it (`drainAndCaptureNativeStdout`, `asyncRowVerdict`): it
+ *   passes where its native stdout holds the completion marker.
  * - Every row of a compiled file lists the refusals of all its abort bodies (#7354 U, `requiredPreparedAbortBodies`:
  *   `aborts`), so a file's other blockers are visible before they trap.
  * - Negative tests are skipped: a compile failure is their expected outcome,
@@ -29,8 +31,11 @@ import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { abortSiteOf, isWasmTrap, wasmErrorSite } from "../lib/wasm-exn-render.mjs";
+import { discoverFixtureGraph, hasPinnedNamespaceSelfModuleImport } from "../test262-fixture-graph.mjs";
+import { drainAndCaptureNativeStdout } from "../test262-native-drain.mjs";
+import { asyncRowVerdict } from "../test262-runtime-verdict.mjs";
 import { childLoop, errorText, runPool } from "./pool.mts";
+import { refusalOf, trapOf } from "./prepared-outcome.mts";
 import {
   type Assembly,
   type Entry,
@@ -45,9 +50,6 @@ import { assembleStandIn } from "./stand-in-harness.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(SELF), "../..");
-const DETAIL_CAP = 600;
-/** (#7486) The site-naming run-time abort's helper: the innermost frame of every trap at a site. */
-const SITE_HELPER = "__js_value_unsupported_at";
 
 function standInAssembly(tools: Toolchain, source: string, meta: Meta): Assembly {
   const strict = meta.flags?.includes("onlyStrict") === true;
@@ -66,34 +68,26 @@ function origin(line: number | undefined, assembly: Assembly): string {
   return name === "directive" ? "test" : `harness:${name}`;
 }
 
-interface Gap {
-  readonly code?: string;
-  readonly stage?: string;
-  readonly detail?: string;
-  readonly location?: { readonly line?: number };
+/** The refusal's row and the part of the program it falls in. */
+function gapRow(tools: Toolchain, result: Awaited<ReturnType<Entry["compile"]>>, assembly: Assembly) {
+  const refusal = refusalOf(tools.entry, result);
+  return { ...refusal, origin: origin(refusal.line, assembly) };
 }
 
-function gapRow(tools: Toolchain, result: Awaited<ReturnType<Entry["compile"]>>, assembly: Assembly) {
-  const failure = tools.entry.requiredPreparedFailure(result);
-  if (failure?.kind === "unsupported") {
-    const gap = failure.failure as Gap;
-    return {
-      phase: failure.phase,
-      code: gap.code,
-      stage: gap.stage,
-      detail: gap.detail?.slice(0, DETAIL_CAP),
-      line: gap.location?.line,
-      origin: origin(gap.location?.line, assembly),
-    };
-  }
-  // Otherwise the first error-severity diagnostic is the gap; the failure kind says which layer refused.
-  const first = result.errors.find((error) => error.severity === "error");
-  return {
-    phase: failure?.kind ?? (tools.entry.requiredPreparedFrontendFailure(result) ? "frontend" : "errors"),
-    detail: (first?.message ?? JSON.stringify(failure) ?? "compile failed").slice(0, DETAIL_CAP),
-    line: first?.line,
-    origin: origin(first?.line, assembly),
-  };
+/** The compile the worker runs: a module with fixtures, or one that imports itself, as its whole static graph. */
+function compileAsWorker(tools: Toolchain, file: string, body: string, assembled: string, meta: Meta) {
+  const graph = discoverFixtureGraph(file, body, { test262Root: join(tools.tree, "test262") });
+  const ownGraph =
+    Object.keys(graph.fixtureFiles).length > 0 ||
+    graph.requiresEntrySelfImportGraph === true ||
+    hasPinnedNamespaceSelfModuleImport(graph.entryFile, body);
+  if (!ownGraph) return tools.entry.compile(assembled, options(meta));
+  const { fileName: _, ...graphOptions } = options(meta);
+  return tools.entry.compileMulti(
+    { ...graph.fixtureFiles, [graph.entryFile]: assembled },
+    graph.entryFile,
+    graphOptions,
+  );
 }
 
 async function measureFile(tools: Toolchain, file: string, standIn: boolean): Promise<object> {
@@ -105,7 +99,7 @@ async function measureFile(tools: Toolchain, file: string, standIn: boolean): Pr
   const flags = { ...(assembly.unmodelled ? { unmodelled: true } : {}) };
   let result: Awaited<ReturnType<Entry["compile"]>>;
   try {
-    result = await tools.entry.compile(assembly.source, options(meta));
+    result = await compileAsWorker(tools, file, source, assembly.source, meta);
   } catch (error) {
     return { file, status: "crash", ...flags, detail: errorText(error) };
   }
@@ -113,47 +107,32 @@ async function measureFile(tools: Toolchain, file: string, standIn: boolean): Pr
     return { file, status: "compile_error", ...flags, ...gapRow(tools, result, assembly) };
   }
   const details = (tools.entry.requiredPreparedAbortBodies?.(result) ?? []).map((row) => row.detail);
-  if (meta.flags?.includes("async")) return { file, status: "compiled", ...flags, aborts: details };
   let instance: WebAssembly.Instance | undefined;
   try {
     instance = tools.runtime.instantiatePreparedArtifact(result).instance;
     (instance.exports.__module_init as (() => void) | undefined)?.();
+    if (meta.flags?.includes("async")) return { file, ...asyncRow(instance), ...flags, aborts: details };
     return { file, status: "pass", ...flags, aborts: details };
   } catch (error) {
-    const trap = trapOf(tools, result, instance, error);
+    const trap = trapOf(tools.entry, result, instance, error);
     return { file, status: "fail", ...flags, detail: errorText(error), ...trap, aborts: details };
   }
 }
 
-/**
- * Where a run-time trap fired: the innermost Wasm frame's function name and the abort it was: (#7486) a run-time
- * abort site, with the function it was legalized in and the first frame past the abort's helper (`siteFrame`: that
- * function, or a copy the middle end made of it), or the abort body (#7354 U) of the innermost frame's function. Only
- * a Wasm trap counts; a host error (a stack-overflow `RangeError`) is not attributed to the frame it happened in.
- */
-function trapOf(
-  tools: Toolchain,
-  result: Awaited<ReturnType<Entry["compile"]>>,
-  instance: WebAssembly.Instance | undefined,
-  error: unknown,
-) {
-  if (!isWasmTrap(error)) return {};
-  const site = abortSiteOf(instance, tools.entry.requiredPreparedAbortSites?.(result));
-  const { frames, aborted } = wasmErrorSite(error, tools.entry.requiredPreparedAbortBodies?.(result) ?? [], site);
-  if (frames.length === 0) return {};
-  return {
-    trapFrame: frames[0],
-    ...(site ? { siteFrame: frames.find((frame) => frame !== SITE_HELPER) } : {}),
-    ...(aborted
-      ? {
-          abort: {
-            code: aborted.code,
-            name: aborted.name,
-            detail: aborted.detail.slice(0, DETAIL_CAP),
-          },
-        }
-      : {}),
-  };
+/** An async file's verdict once its module initializer returned: its drain and the markers on its native stdout. */
+function asyncRow(instance: WebAssembly.Instance) {
+  const output: string[] = [];
+  const drainError = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => output.push(line));
+  const marker = (prefix: string) => output.find((line) => line.includes(prefix));
+  const failure = marker("Test262:AsyncTestFailure");
+  const verdict = asyncRowVerdict({
+    failureMarker: failure,
+    completed: marker("Test262:AsyncTestComplete") !== undefined,
+    drainError,
+    prepared: true,
+  });
+  if (verdict === "pass") return { status: "pass" };
+  return { status: "fail", detail: failure ?? (drainError ? errorText(drainError) : `async: ${verdict}`) };
 }
 
 const argv = process.argv.slice(2);

@@ -8,16 +8,16 @@ import { mergeIrIntegrationReports } from "../src/codegen/ir-overlay-safety.js";
 import { planCountedStringAppend } from "../src/ir/analysis/counted-string-append.js";
 import type { IrCountedStringAppendLoweringPlan } from "../src/ir/ast-lowering-plans.js";
 import { irIntrinsicFuncRef } from "../src/ir/callable-bindings.js";
-import { createIrCountedStringAppendSiteId } from "../src/ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../src/ir/strings/counted-string-append-provenance.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { buildIrUnitInventory, createDerivedIrUnitId, type IrSourceId, type IrUnitId } from "../src/ir/identity.js";
-import { buildIrIntegrationReport } from "../src/ir/integration-report.js";
+import { buildIrIntegrationReport } from "../src/legacy/ir-bridge/integration-report.js";
 import {
   buildIrLegacyUnitProjection,
   buildIrPlanningIdentityContext,
   requireIrPlanningSourceId,
 } from "../src/ir/planning-identity.js";
-import { planIrCompilationByIdentity } from "../src/ir/select-identity.js";
+import { planIrCompilationByIdentity } from "../src/legacy/ir-bridge/selection/select-identity.js";
 import { IR_STRING_REPEAT_FN } from "../src/ir/string-runtime.js";
 import { ts } from "../src/ts-api.js";
 

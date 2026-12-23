@@ -556,7 +556,7 @@ function expectExactCapabilityContracts(result: CompileResult, lane: "IR" | "dir
     abiVersion: 1,
     permissions: ["clock:read"],
     selectedProviders: ["embedder"],
-    compatibleProviders: ["js-host", "wasi-preview1", "embedder"],
+    compatibleProviders: ["wasi-preview1", "embedder"],
   });
   expect(
     clock?.imports.map(({ module, name, kind, params, results }) => ({ module, name, kind, params, results })),

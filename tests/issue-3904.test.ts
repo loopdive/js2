@@ -28,26 +28,11 @@ import { type BenchmarkDef, type BenchmarkResult, isMeasured, runBenchmark } fro
 import { buildHistory, generateMarkdown } from "../benchmarks/report.js";
 import { domBenchmarks } from "../benchmarks/suites/dom.js";
 import { validateInternalSuite } from "../scripts/benchmark-lifecycle.mjs";
-import { buildImports, compile, instantiateWasm } from "../src/index.js";
 
-/** Compile a benchmark def the way the harness' `host-call` lane does. */
-async function runHostCallLane(def: BenchmarkDef): Promise<number> {
-  const result = await compile(def.source, {
-    fast: false,
-    emitWat: false,
-    optimize: 0,
-  });
-  if (!result.success) throw new Error(`compile failed: ${result.errors[0]?.message}`);
-  const imports = buildImports(result.imports, def.deps ?? {}, result.stringPool);
-  const { instance } = await instantiateWasm(result.binary, imports.env, imports.string_constants);
-  imports.setInstance?.(instance);
-  const run = (instance.exports as Record<string, () => number>).run;
-  expect(run, `${def.name} exports run`).toBeTypeOf("function");
-  return run();
-}
-
-describe("#3904 — dom/* benchmarks publish a real host-call lane", () => {
-  it("registers all four DOM benchmarks with host-call NOT skipped", () => {
+// (#8054) The DOM host-call lane this issue repaired ended with the JS-host sunset. The DOM series now waits for
+// the Prepared path's DOM capability (#8053) and says so in an explicit paused row instead of vanishing again.
+describe("#3904 x #8054 — dom/* benchmarks publish an explicit paused row", () => {
+  it("registers all four DOM benchmarks with gc-native paused until #8053", () => {
     expect(domBenchmarks.map((d) => d.name)).toEqual([
       "dom/create-elements",
       "dom/set-attributes",
@@ -55,39 +40,28 @@ describe("#3904 — dom/* benchmarks publish a real host-call lane", () => {
       "dom/modify-text",
     ]);
     for (const def of domBenchmarks) {
-      // gc-native / linear-memory are legitimately skipped (DOM is host interop).
-      expect(def.skip, `${def.name} skip list`).toEqual(["gc-native", "linear-memory"]);
-      expect(def.skip).not.toContain("host-call");
+      expect(def.skip, `${def.name} skip list`).toEqual(["linear-memory"]);
+      expect(def.pausedUntil, `${def.name} pausedUntil`).toBe("#8053");
     }
   });
 
-  it("supplies the `document` global itself, not just the Document class", () => {
-    for (const def of domBenchmarks) {
-      const deps = def.deps ?? {};
-      // The regression guard: `Document` alone is what shipped, and it is not
-      // enough — `env.global_document` resolves on the lowercase global name.
-      expect(deps, `${def.name} deps`).toHaveProperty("document");
-      expect(deps.document, `${def.name} deps.document`).toBeTruthy();
-      expect((deps.document as { createElement?: unknown }).createElement).toBeTypeOf("function");
-    }
-  });
-
-  it.each(domBenchmarks.map((d) => [d.name, d] as const))(
-    "%s runs its host-call lane without trapping",
-    async (_name, def) => {
-      await expect(runHostCallLane(def)).resolves.toBeTypeOf("number");
-    },
-    60_000,
-  );
-
-  it("read-attributes returns the expected count through the host boundary", async () => {
-    const def = domBenchmarks.find((d) => d.name === "dom/read-attributes")!;
-    expect(await runHostCallLane(def)).toBe(1000);
+  it("records the paused lane as a row, unmeasured and not failed", async () => {
+    const def = { ...domBenchmarks[0]!, iterations: 2, warmup: 1 };
+    const results = await runBenchmark(def);
+    expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native"]);
+    const paused = results.find((r) => r.strategy === "gc-native")!;
+    expect(paused).toMatchObject({
+      pausedUntil: "#8053",
+      compilerPath: "prepared-ir",
+      medianMs: 0,
+    });
+    expect(paused.status).toBeUndefined();
+    expect(isMeasured(paused)).toBe(false);
   }, 60_000);
 });
 
 describe("#3904 — a failed strategy is recorded, not silently dropped", () => {
-  /** A def whose host-call lane traps exactly the way the DOM lanes used to. */
+  /** A def the Prepared path refuses: it reads a DOM global it has no capability for (#8053). */
   const broken: BenchmarkDef = {
     name: "probe/broken",
     iterations: 2,
@@ -106,22 +80,22 @@ export function run(): number {
   parent.appendChild(document.createElement("span"));
   return 0;
 }`,
-    // Deliberately no `document` entry — reproduces the original failure.
-    deps: { Document: Object, Element: Object },
     js: () => {},
-    skip: ["gc-native", "linear-memory"],
+    skip: ["linear-memory"],
   };
 
   it("emits a status/error row for the failed lane and no row for a skipped one", async () => {
-    const results = await runBenchmark(broken, ["js", "host-call", "gc-native"]);
+    const results = await runBenchmark(broken, ["js", "gc-native", "linear-memory"]);
 
     // Skipped lane: absent entirely — "not applicable".
-    expect(results.map((r) => r.strategy)).toEqual(["js", "host-call"]);
+    expect(results.map((r) => r.strategy)).toEqual(["js", "gc-native"]);
 
-    const failed = results.find((r) => r.strategy === "host-call")!;
+    const failed = results.find((r) => r.strategy === "gc-native")!;
     expect(failed.status).toBe("failed");
-    expect(failed.failedPhase).toBe("warmup");
-    expect(failed.error).toContain("Cannot read properties of undefined");
+    expect(failed.failedPhase).toBe("setup");
+    // (#8054) The row carries the Prepared path's refusal, not a generic "compile failed".
+    expect(failed.error).toMatch(/^abort-body: .*"document" is not in scope/);
+    expect(failed.compilerPath).toBe("prepared-ir");
     expect(isMeasured(failed)).toBe(false);
     // Placeholder timings must be zero so no consumer mistakes them for data.
     expect(failed.medianMs).toBe(0);
@@ -144,7 +118,7 @@ export function run(): number {
       },
       {
         name: "b",
-        strategy: "host-call",
+        strategy: "gc-native",
         iterations: 0,
         batchSize: 0,
         totalMs: 0,
@@ -157,9 +131,9 @@ export function run(): number {
       },
     ];
     const md = generateMarkdown(rows);
-    expect(md).toContain("| b | 5.00ms | FAILED | — | — | js |");
+    expect(md).toContain("| b | 5.00ms | FAILED | — | js |");
     expect(md).toContain("## Failed strategies");
-    expect(md).toContain("| b | host-call | setup | boom |");
+    expect(md).toContain("| b | gc-native | setup | boom |");
     // The failed lane must not produce a speedup number.
     expect(md).not.toContain("x faster");
   });
@@ -173,7 +147,7 @@ export function run(): number {
           { name: "b", strategy: "js", medianMs: 5 },
           {
             name: "b",
-            strategy: "host-call",
+            strategy: "gc-native",
             medianMs: 0,
             status: "failed",
             error: "boom",
@@ -194,7 +168,8 @@ export function run(): number {
       { name: "b", strategy: "js", medianMs: 5 },
       {
         name: "b",
-        strategy: "host-call",
+        strategy: "gc-native",
+        compilerPath: "prepared-ir",
         medianMs: 0,
         status: "failed",
         error: "boom",
@@ -206,7 +181,13 @@ export function run(): number {
     expect(() =>
       validateInternalSuite([
         { name: "b", strategy: "js", medianMs: 5 },
-        { name: "b", strategy: "host-call", medianMs: 0, status: "failed" },
+        {
+          name: "b",
+          strategy: "gc-native",
+          compilerPath: "prepared-ir",
+          medianMs: 0,
+          status: "failed",
+        },
       ]),
     ).toThrow(/error must be a non-empty message/);
 

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { inspect } from "node:util";
 import { ts } from "../src/ts-api.js";
-import * as sourceApi from "../src/ir/program-source.js";
+import * as sourceApi from "../src/ir/prepared-program/program-source.js";
 import { buildIrUnitInventory, type IrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import type {
@@ -14,9 +14,9 @@ import type { IrSiteId } from "../src/ir/core/nodes.js";
 import { PositionMap } from "../src/position-map.js";
 import { applyDefineSubstitutionsWithMap } from "../src/compiler/define-substitution.js";
 import { sourceInput, sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/program-consumer.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
 
 type Request = {

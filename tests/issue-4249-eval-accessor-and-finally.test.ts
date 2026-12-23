@@ -70,7 +70,7 @@ describe("#4249 — eval-spliced object-literal accessors do not crash codegen",
   const gcRefusesCompile = new Set(["shorthand method"]);
 
   for (const [name, body] of Object.entries(shapes)) {
-    for (const target of ["standalone", "gc"] as const) {
+    for (const target of ["standalone"] as const) {
       it(`${name} compiles without an internal error (${target})`, async () => {
         await compileOnly(
           `export function probe() {\n${body}\nreturn 1;\n}`,

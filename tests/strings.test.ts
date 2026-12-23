@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("string support", () => {
   it("string parameter passes as externref", async () => {
@@ -65,20 +64,6 @@ describe("string support", () => {
     ).toBe(true);
 
     expect(result.wat).toContain("equals");
-  });
-
-  it("console.log with string uses console_log_string", async () => {
-    const result = await compile(`
-      export function test(): void {
-        console.log("hello");
-      }
-    `);
-    expect(
-      result.success,
-      `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`,
-    ).toBe(true);
-
-    expect(result.wat).toContain("console_log_string");
   });
 
   it("string literal runs end-to-end with polyfill", async () => {

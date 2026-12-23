@@ -33,11 +33,7 @@ export function prepareCompiledCapabilityAuthority(
   deps: Readonly<Record<string, unknown>> | undefined,
   domRootPresent: boolean,
 ): CompiledCapabilityAuthorityOptions {
-  const explicitDom = requiresExactDomCapabilityAdapter(
-    manifest.imports,
-    manifest.capabilities,
-    manifest.targetProfile,
-  );
+  const explicitDom = requiresExactDomCapabilityAdapter(manifest.imports, manifest.capabilities);
   if (explicitDom && !domRootPresent) {
     throw new Error("Explicit embedder capability 'dom' requires an authenticated domRoot");
   }

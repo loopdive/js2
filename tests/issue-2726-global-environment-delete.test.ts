@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 
 async function runScript(source: string, target?: "standalone"): Promise<Record<string, unknown>> {

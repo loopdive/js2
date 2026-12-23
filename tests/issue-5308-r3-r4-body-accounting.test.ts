@@ -35,7 +35,7 @@ import { reconcileIrOverlayOutcomes } from "../src/codegen/ir-overlay-outcomes.j
 import { IrBodyRouteAuditSession, type IrDirectFunctionBodyReceiptAudit } from "../src/codegen/legacy-body-audit.js";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import type { IrIntegrationReport, IrIntegrationTerminalEvidence } from "../src/ir/integration.js";
+import type { IrIntegrationReport, IrIntegrationTerminalEvidence } from "../src/legacy/ir-bridge/integration.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { ts } from "../src/ts-api.js";
@@ -325,7 +325,7 @@ export function free(value: number): number {
         directFunctionBodyReceiptAudit: audit,
         report,
         existingOutcomes: [],
-        target: "gc",
+        target: "standalone",
       });
       return { planned, result };
     }

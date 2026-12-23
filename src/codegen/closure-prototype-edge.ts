@@ -763,7 +763,7 @@ export function closurePrototypeEdgeGetArm(
   const hasOwnIdx = ctx.funcMap.get("__hasOwnProperty");
   const nativeStrTypeIdx = ctx.nativeStrTypeIdx;
   if (bagLookupIdx === undefined || hasOwnIdx === undefined) return [];
-  if (!ctx.nativeStrings || nativeStrTypeIdx < 0) return [];
+  if (nativeStrTypeIdx < 0) return [];
 
   const { recvSlot, keySlot, bagSlot, protoSlot } = slots;
   const hasEdges = hasClosurePrototypeEdges(ctx);
@@ -886,7 +886,7 @@ export function closurePrototypeEdgeHasOwnArm(
   const protoOfIdx = ctx.funcMap.get(CLOSURE_PROTO_OF);
   const nativeStrTypeIdx = ctx.nativeStrTypeIdx;
   if (protoOfIdx === undefined && constructibleDeleteTypes.length === 0) return [];
-  if (!ctx.nativeStrings || nativeStrTypeIdx < 0) return [];
+  if (nativeStrTypeIdx < 0) return [];
   return [
     { op: "local.get", index: keySlot },
     { op: "any.convert_extern" },

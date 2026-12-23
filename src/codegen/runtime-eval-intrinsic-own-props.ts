@@ -145,7 +145,7 @@ const WIDENED_NATIVES: ReadonlyArray<readonly [string, readonly string[], number
 export function fillRuntimeEvalIntrinsicFunctionOwnProps(ctx: CodegenContext): void {
   const markerTypeIdx = ctx.runtimeEvalInterpretedCallbackTypeIdx;
   if (markerTypeIdx === undefined) return;
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return;
+  if (ctx.anyStrTypeIdx < 0) return;
 
   ensureNativeStringHelpers(ctx);
   const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");

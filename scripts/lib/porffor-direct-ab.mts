@@ -11,7 +11,7 @@ import {
   type PorfforFunctionRecord,
   type PorfforNode,
   type PorfforRendererInput,
-} from "../../src/ir/backend/porffor/compat.js";
+} from "../../src/experimental/porffor/compat.js";
 
 export const PORFFOR_DIRECT_AB_SCHEMA_VERSION = 1;
 export const PORFFOR_DIRECT_AB_FUNCTION = "porfforSourceNativeCanary";

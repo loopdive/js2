@@ -16,7 +16,7 @@
 //     else `set(key, value-or-callback(key))` and return the new value.
 
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function runTest(src: string): Promise<unknown> {
   const exports = await compileToWasm(src);

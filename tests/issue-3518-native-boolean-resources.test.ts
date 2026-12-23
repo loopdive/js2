@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
 import {
@@ -68,7 +68,7 @@ describe("native Boolean issued resource owner", () => {
     });
     for (const [name, token] of Object.entries({ box, ...s.pack })) s.tx.defineExport("export:" + name, name, token);
     expect(requireCompletedNativeBooleans(s.tx, s.pack, s.values, s.plan, s.dependencies)).toBe(s.pack);
-    expect(s.tx.seal().completedFunctions).toBe(6);
+    expect(s.tx.seal().completedFunctions).toBe(7);
     const compiled = new WebAssembly.Module(emitBinary(s.module) as BufferSource);
     expect(WebAssembly.Module.imports(compiled)).toEqual([]);
     const x = new WebAssembly.Instance(compiled).exports as unknown as {

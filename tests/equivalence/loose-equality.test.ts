@@ -7,7 +7,7 @@ import {
   compile,
   readFileSync,
   resolve,
-} from "./helpers.js";
+} from "./standalone-helpers.js";
 
 describe("Loose equality (== / !=)", () => {
   it("number == boolean coercion", async () => {

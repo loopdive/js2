@@ -207,24 +207,6 @@ if (after === 'inside') __r |= 2;
     ).toBe(3);
   });
 
-  // The same shapes on the HOST lane. The change is un-gated, so this is the
-  // measurement that host did not move — and the declaration case GAINS here
-  // (it fails on host on the base tree, for the same reason).
-  it("the host lane agrees — expression and declaration", async () => {
-    expect(
-      await runTest262Shaped(
-        `
-var x = 'outside';
-var got;
-var it = (function*(_ = eval('var x = "inside";')) { got = x; yield 1; }());
-it.next();
-if (got === 'inside') __r |= 1;
-`,
-        "gc",
-      ),
-    ).toBe(1);
-  });
-
   // NEGATIVE CONTROL — a PLAIN function was already correct (the splice's local
   // IS the body's local there). Green on base too; fails if the new spill
   // registration perturbs the non-generator path.

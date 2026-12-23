@@ -1,9 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
-import type { IrIdentityImportedFunctionResolver, IrIdentityResolvedFunctionTarget } from "../ir/imported-functions.js";
+import type {
+  IrIdentityImportedFunctionResolver,
+  IrIdentityResolvedFunctionTarget,
+} from "../ir/modules/imported-functions.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import type { IrFunctionMemberClosurePlan, IrFunctionMemberClosures } from "../ir/function-member-closure-plan.js";
+import type {
+  IrFunctionMemberClosurePlan,
+  IrFunctionMemberClosures,
+} from "../ir/functions/function-member-closure-plan.js";
 import type { IrUnitId } from "../ir/identity.js";
 import type { IrClosureSignature, IrType, IrTypeRef } from "../ir/nodes.js";
 import type { TypeDef, ValType } from "../ir/types.js";
@@ -24,7 +30,7 @@ function physicalKey(types: readonly ValType[], result: ValType | null): string 
 function physicalResult(ctx: CodegenContext, type: IrType | null): ValType | null | undefined {
   if (type === null) return null;
   if (type.kind === "val") return type.val;
-  return type.kind === "string" && ctx.nativeStrings ? { kind: "ref", typeIdx: ctx.anyStrTypeIdx } : undefined;
+  return type.kind === "string" ? { kind: "ref", typeIdx: ctx.anyStrTypeIdx } : undefined;
 }
 
 /** The allocation's signature is the plan's, up to the string carrier preparation attaches. */
@@ -628,7 +634,7 @@ function planMemberClosure(
     (returnsVoid
       ? result !== null
       : returnsString
-        ? !ctx.nativeStrings || result?.kind !== "ref" || result.typeIdx !== ctx.anyStrTypeIdx
+        ? result?.kind !== "ref" || result.typeIdx !== ctx.anyStrTypeIdx
         : result?.kind !== "i32")
   )
     return;

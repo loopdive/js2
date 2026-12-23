@@ -107,7 +107,7 @@ interface Candidate {
  * SHORTHAND IS DELIBERATELY EXCLUDED. `{ eval }` (ShorthandPropertyAssignment)
  * IS a reference to the binding, and so is a computed key `{ [eval]: 1 }`;
  * both must keep counting. The mirror predicate in
- * `src/ir/runtime-eval-boundary-plan.ts` (`isMemberName`) makes the same
+ * `src/ir/eval/runtime-eval-boundary-plan.ts` (`isMemberName`) makes the same
  * distinction — keep the two in sync.
  */
 function isNonReferenceEvalMention(identifier: ts.Identifier): boolean {
@@ -344,10 +344,21 @@ const identityResult = (source: string): DeadBindingElisionResult => ({
   elided: [],
 });
 
-/** The source text a direct eval's argument holds, when the compile runs it as a literal eval site. */
-export type LiteralEvalText = (argument: ts.Expression) => string | undefined;
+/** The source texts a dynamic-code site runs, when the compile runs it as a literal site; undefined when unknown. */
+export interface LiteralDynamicTexts {
+  /** The text a direct eval's argument holds. */
+  readonly eval: (argument: ts.Expression) => string | undefined;
+  /** (#8141) The texts a `Function` site's arguments parse as. */
+  readonly function: (site: ts.CallExpression | ts.NewExpression) => readonly string[] | undefined;
+}
 
-const stringLiteralText: LiteralEvalText = (argument) => (ts.isStringLiteralLike(argument) ? argument.text : undefined);
+const stringLiteralTexts: LiteralDynamicTexts = {
+  eval: (argument) => (ts.isStringLiteralLike(argument) ? argument.text : undefined),
+  function: (site) => {
+    const texts = (site.arguments ?? []).flatMap((arg) => (ts.isStringLiteralLike(arg) ? [arg.text] : []));
+    return texts.length === (site.arguments ?? []).length ? texts : undefined;
+  },
+};
 
 /**
  * Elide provably-dead top-level pure bindings (see module doc). Same-length
@@ -361,7 +372,7 @@ export function elideDeadTopLevelBindings(
   scriptKind: ts.ScriptKind = ts.ScriptKind.TS,
   pinnedOffsets: readonly number[] = [],
   observeScriptVars = false,
-  literalEvalText: LiteralEvalText = stringLiteralText,
+  literalTexts: LiteralDynamicTexts = stringLiteralTexts,
 ): DeadBindingElisionResult {
   // Cheap pre-check before paying for a parse: no var/let/const, nothing to do.
   if (!/\b(?:var|let|const)\b/.test(source)) return identityResult(source);
@@ -551,16 +562,16 @@ export function elideDeadTopLevelBindings(
         const args = node.arguments ?? [];
         if (kind === "eval") {
           const sourceArg = args[0];
-          const value = sourceArg && literalEvalText(sourceArg);
+          const value = sourceArg && literalTexts.eval(sourceArg);
           if (value !== undefined) {
             recordLiteralDynamicSource(value, node.getStart(sf));
           } else if (sourceArg) {
             unknownDynamicCodePositions.push(node.getStart(sf));
           }
-        } else if (args.some((arg) => !ts.isStringLiteralLike(arg))) {
-          unknownDynamicCodePositions.push(node.getStart(sf));
         } else {
-          for (const arg of args) recordLiteralDynamicSource((arg as ts.StringLiteralLike).text, node.getStart(sf));
+          const texts = literalTexts.function(node);
+          if (texts === undefined) unknownDynamicCodePositions.push(node.getStart(sf));
+          else for (const text of texts) recordLiteralDynamicSource(text, node.getStart(sf));
         }
       }
     }

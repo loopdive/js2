@@ -30,11 +30,12 @@ function lookup(
   receiver: number,
   resolved: number,
   parent: boolean,
+  proven = false,
 ): WasmFunction {
   const { object, propEntry, propMap, hashedString } = slots;
   // (searched object, actual key, expected literal, private slot [, layout owner]).
   const owner = parent ? 4 : 0;
-  const { locals, at } = localSlotTable(parent ? 5 : 4, {
+  const { locals, at } = localSlotTable(parent ? 5 : proven ? 3 : 4, {
     layout: { name: "layout", type: nullable(propMap) },
     cell: { name: "cell", type: nullable(propEntry) },
   });
@@ -48,7 +49,7 @@ function lookup(
     miss,
   ];
   return {
-    name: parent ? "__lookup_layout_parent" : "__lookup_layout_own",
+    name: proven ? "__lookup_known_own" : parent ? "__lookup_layout_parent" : "__lookup_layout_own",
     exported: false,
     typeIdx,
     locals,
@@ -61,22 +62,26 @@ function lookup(
           { op: "ref.test", typeIdx: receiver },
           eqz,
           miss,
-          get(1),
-          { op: "ref.test", typeIdx: hashedString },
-          eqz,
-          miss,
-          get(1),
-          { op: "ref.cast", typeIdx: hashedString },
-          get(2),
-          { op: "ref.eq" },
-          eqz,
-          miss,
+          ...(proven
+            ? []
+            : ([
+                get(1),
+                { op: "ref.test", typeIdx: hashedString },
+                eqz,
+                miss,
+                get(1),
+                { op: "ref.cast", typeIdx: hashedString },
+                get(2),
+                { op: "ref.eq" },
+                eqz,
+                miss,
+              ] as Instr[])),
           ...(parent ? sameParent : []),
           get(owner),
           { op: "ref.cast", typeIdx: receiver },
           { op: "struct.get", typeIdx: receiver, fieldIdx: resolved },
           tee(at.layout),
-          get(3),
+          get(proven ? 2 : 3),
           { op: "array.get", typeIdx: propMap },
           set(at.cell),
           ...(!parent ? [get(at.cell), { op: "ref.is_null" } as const, ifEmpty([get(at.cell), ret])] : []),
@@ -90,7 +95,7 @@ function lookup(
           set(at.cell),
           ...(parent ? [get(at.cell), { op: "ref.is_null" } as const, ifEmpty([get(at.cell), ret])] : []),
           get(at.layout),
-          get(3),
+          get(proven ? 2 : 3),
           get(at.cell),
           { op: "array.set", typeIdx: propMap },
           get(at.cell),
@@ -111,31 +116,41 @@ export function helperLayout(start: number) {
   function reserve(key: number, parent: boolean) {
     const slots = parent ? parents : own;
     if (!slots.has(key)) slots.set(key, size++);
+    return slots.get(key)!;
   }
   function emit(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, receiver: number, field: number) {
     const object = nullable(slots.object);
     const literal = nullable(slots.hashedString);
     const params: ValType[] = [object, { kind: "anyref" }, literal, { kind: "i32" }];
     let nextType = indexPhysicalTypes(mod.types).entries.length;
-    const append = (parent: boolean) => {
+    const append = (parent: boolean, proven = false) => {
       const typeIdx = nextType++;
       mod.types.push({
         kind: "func",
-        params: parent ? [...params, object] : params,
+        params: proven ? [object, { kind: "anyref" }, { kind: "i32" }] : parent ? [...params, object] : params,
         results: [nullable(slots.propEntry)],
       });
-      return mod.functions.push(lookup(slots, typeIdx, receiver, field, parent)) - 1;
+      return mod.functions.push(lookup(slots, typeIdx, receiver, field, parent, proven)) - 1;
     };
 
     const direct = own.size ? append(false) : -1;
     const inherited = parents.size ? append(true) : -1;
-    return ({ key, owner }: { key: number; owner?: number }): Instr[] => [
-      { op: "global.get", index: key },
-      { op: "ref.cast", typeIdx: slots.hashedString },
-      n((owner === undefined ? own : parents).get(key)!),
-      ...(owner === undefined ? [] : [get(owner)]),
-      { op: "call", funcIdx: owner === undefined ? direct : inherited },
-    ];
+    type Probe = { key: number; owner?: number; proven?: boolean };
+    const known = own.size ? append(false, true) : -1;
+    const slotOf = ({ key, owner }: Probe) => (owner === undefined ? own : parents).get(key)!;
+    const resolve = ({ key, owner, proven }: Probe): Instr[] =>
+      proven && owner === undefined
+        ? [n(slotOf({ key })), { op: "call", funcIdx: known }]
+        : [
+            { op: "global.get", index: key },
+            { op: "ref.cast", typeIdx: slots.hashedString },
+            n(slotOf({ key, owner })),
+            ...(owner === undefined ? [] : [get(owner)]),
+            { op: "call", funcIdx: owner === undefined ? direct : inherited },
+          ];
+    return { resolve, direct, slotOf, receiver, resolved: field };
   }
   return { reserve, emit, size: () => size };
 }
+
+export type HelperLookup = ReturnType<ReturnType<typeof helperLayout>["emit"]>;

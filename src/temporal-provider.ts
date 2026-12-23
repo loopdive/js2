@@ -42,7 +42,7 @@ import type { CompileOptions, CompileResult, LinkedModuleArtifact } from "./inde
 import { compileMulti, compileProject } from "./index.js";
 import { standaloneIntlShimSource } from "./temporal-intl-shim.js";
 import { getDefaultEnvironment } from "./env.js";
-import { resolveCompileTargetProfile } from "./target-profile.js";
+import { requestedCompileTarget, resolveCompileTargetProfile } from "./target-profile.js";
 
 /** npm package name the polyfill bundle is presented to the linker under. */
 export const TEMPORAL_PACKAGE_NAME = "@js-temporal/polyfill";
@@ -166,7 +166,7 @@ export function temporalProviderCacheKey(options: {
  * re-key of #5385 S3-h, not this provider's job.
  */
 function providerSource(options: { polyfillSource: string; compileOptions?: CompileOptions }): string {
-  const target = options.compileOptions?.target ?? "gc";
+  const target = requestedCompileTarget(options.compileOptions);
   if (target !== "standalone" && target !== "wasi" && !nativeRegimeProvider(options.compileOptions)) {
     return options.polyfillSource;
   }
@@ -185,13 +185,12 @@ function nativeRegimeProvider(options: CompileOptions | undefined): boolean {
 
 function providerOptionFingerprint(options: CompileOptions | undefined): string {
   return JSON.stringify({
-    target: options?.target ?? "gc",
+    target: requestedCompileTarget(options),
     fast: options?.fast === true,
     nativeStrings: options?.nativeStrings === true,
     utf8Storage: options?.utf8Storage === true,
     hostBridge: options?.hostBridge ?? "auto",
     platform: options?.platform ?? "web",
-    ...(options?.hostAccelerators?.length ? { hostAccelerators: [...options.hostAccelerators].sort() } : {}),
   });
 }
 

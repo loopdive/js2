@@ -3,24 +3,25 @@
  * Host built-in compilation: console, Date, Math, and WASI output.
  */
 import { ts } from "../../ts-api.js";
-import { isBooleanType, isNumberType, isStringType } from "../../checker/type-mapper.js";
+import { isStringType } from "../../checker/type-mapper.js";
 import type { Instr, ValType, WasmFunction } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { resolveArrayInfo } from "../array-methods.js";
 import { definedFuncHandleOf, mintDefinedFunc, pushDefinedFunc } from "../func-space.js"; // (#1916 S3b) stable-regime minting
-import { buildDateDaysFromCivil } from "../../runtime/wasmgc/values/date-calendar-bodies.js";
+import {
+  buildDateCivilFromDays,
+  buildDateDaysFromCivil,
+  emitPackedMmdd,
+  emitPackedYear,
+} from "../../runtime/wasmgc/values/date-calendar-bodies.js";
+import { isoDateText, isoTextLocals } from "../../runtime/wasmgc/values/date-iso-body.js";
 import { INVALID_DATE_TIME, storeDateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
-import { type CodegenContext, type FunctionContext, hostFreeEnvironment } from "../context/types.js";
+import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "../expressions/late-imports.js";
 import { addFuncType, ensureWasiWriteAnyStringHelper } from "../index.js";
-import {
-  emitScalarToNativeString,
-  emitStandaloneStdoutAppendValue,
-  ensureNativeStringBoundaryBridge,
-  ensureNativeStringExternBridge,
-} from "../native-strings.js";
+import { emitScalarToNativeString, emitStandaloneStdoutAppendValue } from "../native-strings.js";
 import {
   planProgramAbiEntrySourceSupportCallable,
   PROGRAM_ABI_CALLABLE_ROLE,
@@ -34,7 +35,6 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
-import { expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
 
@@ -57,113 +57,37 @@ function compileConsoleCall(
   // trailing newline). The runner reads that back host-free via
   // `__stdout_prepare`/`__stdout_char`, so the test262 async completion marker
   // (`$DONE → print → console.log("Test262:AsyncTestComplete")`) is observable.
-  if (hostFreeEnvironment(ctx)) {
-    const appendName = "__stdout_append";
-    // Append a native-string literal (arg separator / trailing newline) to the
-    // sink. `__stdout_append` is re-read by name because the per-arg render
-    // (`emitStandaloneStdoutAppendValue`) can insert a late import that shifts
-    // every function index (#2642).
-    const appendLiteral = (s: string): void => {
-      compileStringLiteral(ctx, fctx, s);
-      const idx = ctx.funcMap.get(appendName);
-      if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
-    };
-    if (ctx.funcMap.get(appendName) === undefined) {
-      // The sink helper was not minted (native strings unavailable, or the
-      // pre-body flag was not set) — fall back to the original no-op drop.
-      for (const arg of expr.arguments) {
-        const res = compileExpression(ctx, fctx, arg);
-        if (res !== null) fctx.body.push({ op: "drop" });
-      }
-      return VOID_RESULT;
-    }
-    let first = true;
+  const appendName = "__stdout_append";
+  // Append a native-string literal (arg separator / trailing newline) to the
+  // sink. `__stdout_append` is re-read by name because the per-arg render
+  // (`emitStandaloneStdoutAppendValue`) can insert a late import that shifts
+  // every function index (#2642).
+  const appendLiteral = (s: string): void => {
+    compileStringLiteral(ctx, fctx, s);
+    const idx = ctx.funcMap.get(appendName);
+    if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
+  };
+  if (ctx.funcMap.get(appendName) === undefined) {
+    // The sink helper was not minted (native strings unavailable, or the
+    // pre-body flag was not set) — fall back to the original no-op drop.
     for (const arg of expr.arguments) {
-      if (!first) appendLiteral(" ");
-      first = false;
-      // The per-arg render (ValType dispatch + `__any_to_string`) lives in
-      // native-strings.ts, the coercion-engine-sanctioned owner of that helper,
-      // so this call site holds no hand-rolled coercion vocabulary (#2108 gate).
-      const argType = compileExpression(ctx, fctx, arg);
-      const isBoolean = argType !== null && argType.kind === "i32" && ctx.oracle.isBooleanProducing(arg);
-      emitStandaloneStdoutAppendValue(ctx, fctx, argType, isBoolean);
+      const res = compileExpression(ctx, fctx, arg);
+      if (res !== null) fctx.body.push({ op: "drop" });
     }
-    appendLiteral("\n");
     return VOID_RESULT;
   }
-
+  let first = true;
   for (const arg of expr.arguments) {
-    const argType = ctx.checker.getTypeAtLocation(arg);
-    // An alias write can invalidate the checker type; match the collector
-    // and preserve the runtime value through the externref console import.
-    const stale = expressionHasWidenedStaticType(ctx, arg);
-
-    if (!stale && isStringType(argType)) {
-      compileExpression(ctx, fctx, arg);
-      // Fast mode: flatten + marshal native string to externref before passing to host
-      if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
-        ensureNativeStringExternBridge(ctx);
-        flushLateImportShifts(ctx, fctx);
-        const strFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
-        if (strFlattenIdx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: strFlattenIdx });
-        }
-        const toExternIdx = ctx.nativeStrHelpers.get("__str_to_extern");
-        if (toExternIdx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: toExternIdx });
-        }
-      }
-      const funcIdx = ctx.funcMap.get(`console_${method}_string`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else if (!stale && isBooleanType(argType)) {
-      // (#2788) Coerce the argument to the console import's param ValType (i32).
-      // The static-type-selected variant fixes the import signature; passing the
-      // expected ValType makes compileExpression reconcile any mismatch (e.g. a
-      // boxed value) to i32 rather than leaving an invalid-typed operand.
-      compileExpression(ctx, fctx, arg, { kind: "i32" });
-      const funcIdx = ctx.funcMap.get(`console_${method}_bool`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else if (!stale && isNumberType(argType)) {
-      // (#2788) Coerce to f64 — fixes `console.log(a[i])` where the bounds-checked
-      // element read (#2760) widened a `number[]` element to an `externref`
-      // (OOB→undefined) but the `console_${method}_number` import expects f64.
-      compileExpression(ctx, fctx, arg, { kind: "f64" });
-      const funcIdx = ctx.funcMap.get(`console_${method}_number`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    } else {
-      // externref: DOM objects, class instances, anything else.
-      const res = compileExpression(ctx, fctx, arg);
-      // (#2788) When `f`'s TS return type is `any` this externref variant is
-      // selected, but the compiled function may return a primitive scalar
-      // (f64/i32/i64) — e.g. a recursive boolean/numeric kernel whose return TS
-      // can't resolve (mutual recursion → implicit any). A raw scalar operand to
-      // `console_${method}_externref` (externref param) is invalid wasm, so box
-      // it to externref here. (#7145) So is an abstract `anyref`/`eqref` (`Map.get`):
-      // the late call-arg repair cannot see past an inlined `block (result anyref)`.
-      // Ref results must NOT be re-coerced via an `expectedType` hint: that would
-      // route an array through `__make_iterable` and change the printed output.
-      if (res && typeof res === "object" && "kind" in res) {
-        const k = (res as ValType).kind;
-        if (k === "f64" || k === "i32" || k === "i64" || k === "anyref" || k === "eqref") {
-          coerceType(ctx, fctx, res as ValType, { kind: "externref" });
-        }
-      }
-      // (#6685) Native regime: a dynamic arg may be a Wasm-owned string; export
-      // the bridge so the console capability hands the host a JS string.
-      ensureNativeStringBoundaryBridge(ctx);
-      flushLateImportShifts(ctx, fctx);
-      const funcIdx = ctx.funcMap.get(`console_${method}_externref`);
-      if (funcIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx });
-      }
-    }
+    if (!first) appendLiteral(" ");
+    first = false;
+    // The per-arg render (ValType dispatch + `__any_to_string`) lives in
+    // native-strings.ts, the coercion-engine-sanctioned owner of that helper,
+    // so this call site holds no hand-rolled coercion vocabulary (#2108 gate).
+    const argType = compileExpression(ctx, fctx, arg);
+    const isBoolean = argType !== null && argType.kind === "i32" && ctx.oracle.isBooleanProducing(arg);
+    emitStandaloneStdoutAppendValue(ctx, fctx, argType, isBoolean);
   }
+  appendLiteral("\n");
   return VOID_RESULT;
 }
 
@@ -221,69 +145,6 @@ export function ensureDateStruct(ctx: CodegenContext): number {
   return typeIdx;
 }
 
-// ─── Packed civil-date decode (negative-year safe) ──────────────────────────
-//
-// `__date_civil_from_days` returns `packed = year*10000 + month*100 + day`
-// with month ∈ [1,12], day ∈ [1,31] (so the low four digits `month*100+day`
-// are always in [101, 1231], i.e. strictly positive). For years < 0 the whole
-// packed value is negative, and Wasm's `i64.div_s` / `i64.rem_s` truncate
-// toward zero — which corrupts the low digits (e.g. packed=-9899 for year -1
-// gives `-9899/10000 = 0` and `-9899%100 = -99`). Spec years run from about
-// -271821 to 275760 (§21.4.1.1), so negative years are reachable.
-//
-// The fix is floor semantics: `year = floor(packed/10000)` and
-// `mmdd = packed - year*10000` (guaranteed in [101, 1231]); `month = mmdd/100`,
-// `day = mmdd%100`. These emitters produce that decode given `packed` already
-// on the stack (consumed) and write the requested field. They assume the value
-// is `__date_civil_from_days`'s output so `mmdd` is non-negative.
-
-/**
- * Emit `floor(packed / 10000)` (the calendar year) from a packed civil value
- * on the stack. `tmpLocal` is a scratch i64 local. Leaves the year i64 on the
- * stack.
- */
-export function emitPackedYear(out: Instr[], tmpLocal: number): void {
-  // tmp = packed
-  out.push({ op: "local.tee", index: tmpLocal });
-  // q = packed / 10000  (trunc toward zero)
-  out.push({ op: "i64.const", value: 10000n }, { op: "i64.div_s" });
-  // if packed < 0 and packed % 10000 != 0, subtract 1 to floor.
-  // correction = (packed % 10000 != 0) && (packed < 0) ? 1 : 0
-  out.push(
-    // q is on the stack; compute the correction and subtract it.
-    { op: "local.get", index: tmpLocal }, // packed
-    { op: "i64.const", value: 10000n },
-    { op: "i64.rem_s" }, // packed % 10000
-    { op: "i64.const", value: 0n },
-    { op: "i64.ne" }, // hasRem (i32)
-    { op: "local.get", index: tmpLocal },
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" }, // isNeg (i32)
-    { op: "i32.and" }, // correction (i32: 0/1)
-    { op: "i64.extend_i32_s" },
-    { op: "i64.sub" }, // q - correction = floor(packed/10000)
-  );
-}
-
-/**
- * Emit `packed - floor(packed/10000)*10000` (the `month*100+day` low part,
- * always in [101, 1231]) from a packed civil value on the stack. `tmpLocal`
- * holds the packed value; `yearTmp` is a scratch i64 local for the floored
- * year. Leaves the `mmdd` i64 on the stack.
- */
-function emitPackedMmdd(out: Instr[], tmpLocal: number, yearTmp: number): void {
-  emitPackedYear(out, tmpLocal); // floor year on stack; packed in tmpLocal
-  out.push({ op: "local.set", index: yearTmp });
-  // mmdd = packed - year*10000
-  out.push(
-    { op: "local.get", index: tmpLocal },
-    { op: "local.get", index: yearTmp },
-    { op: "i64.const", value: 10000n },
-    { op: "i64.mul" },
-    { op: "i64.sub" },
-  );
-}
-
 /**
  * Ensure the __date_civil_from_days helper function exists.
  * Signature: (i64 days_since_epoch) -> (i64 packed)
@@ -310,171 +171,12 @@ export function ensureDateCivilHelper(ctx: CodegenContext): number {
     ctx.funcMap.set("__date_civil_from_days", funcIdx);
   }
 
-  const body: Instr[] = [];
-
-  // z += 719468  (shift epoch from 1970-01-01 to 0000-03-01)
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "i64.const", value: 719468n },
-    { op: "i64.add" },
-    { op: "local.set", index: 0 },
-  );
-
-  // era = (z >= 0 ? z : z - 146096) / 146097
-  // We use i64.div_s which floors toward zero, so we need the adjustment
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "i64.const", value: 0n },
-    { op: "i64.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i64" } },
-      then: [{ op: "local.get", index: 0 }],
-      else: [{ op: "local.get", index: 0 }, { op: "i64.const", value: 146096n }, { op: "i64.sub" }],
-    },
-    { op: "i64.const", value: 146097n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 1 }, // era
-  );
-
-  // doe = z - era * 146097  (day of era, [0, 146096])
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 1 },
-    { op: "i64.const", value: 146097n },
-    { op: "i64.mul" },
-    { op: "i64.sub" },
-    { op: "local.set", index: 2 }, // doe
-  );
-
-  // yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365
-  body.push(
-    { op: "local.get", index: 2 }, // doe
-    { op: "local.get", index: 2 },
-    { op: "i64.const", value: 1460n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "local.get", index: 2 },
-    { op: "i64.const", value: 36524n },
-    { op: "i64.div_s" },
-    { op: "i64.add" },
-    { op: "local.get", index: 2 },
-    { op: "i64.const", value: 146096n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "i64.const", value: 365n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 3 }, // yoe
-  );
-
-  // y = yoe + era * 400
-  body.push(
-    { op: "local.get", index: 3 },
-    { op: "local.get", index: 1 },
-    { op: "i64.const", value: 400n },
-    { op: "i64.mul" },
-    { op: "i64.add" },
-    { op: "local.set", index: 6 }, // y (still March-based)
-  );
-
-  // doy = doe - (365*yoe + yoe/4 - yoe/100)
-  body.push(
-    { op: "local.get", index: 2 }, // doe
-    { op: "i64.const", value: 365n },
-    { op: "local.get", index: 3 },
-    { op: "i64.mul" },
-    { op: "local.get", index: 3 },
-    { op: "i64.const", value: 4n },
-    { op: "i64.div_s" },
-    { op: "i64.add" },
-    { op: "local.get", index: 3 },
-    { op: "i64.const", value: 100n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "i64.sub" },
-    { op: "local.set", index: 4 }, // doy
-  );
-
-  // mp = (5*doy + 2) / 153
-  body.push(
-    { op: "i64.const", value: 5n },
-    { op: "local.get", index: 4 },
-    { op: "i64.mul" },
-    { op: "i64.const", value: 2n },
-    { op: "i64.add" },
-    { op: "i64.const", value: 153n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 5 }, // mp
-  );
-
-  // d = doy - (153*mp + 2)/5 + 1
-  body.push(
-    { op: "local.get", index: 4 },
-    { op: "i64.const", value: 153n },
-    { op: "local.get", index: 5 },
-    { op: "i64.mul" },
-    { op: "i64.const", value: 2n },
-    { op: "i64.add" },
-    { op: "i64.const", value: 5n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "i64.const", value: 1n },
-    { op: "i64.add" },
-    { op: "local.set", index: 8 }, // d
-  );
-
-  // m = mp < 10 ? mp + 3 : mp - 9
-  body.push(
-    { op: "local.get", index: 5 },
-    { op: "i64.const", value: 10n },
-    { op: "i64.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i64" } },
-      then: [{ op: "local.get", index: 5 }, { op: "i64.const", value: 3n }, { op: "i64.add" }],
-      else: [{ op: "local.get", index: 5 }, { op: "i64.const", value: 9n }, { op: "i64.sub" }],
-    },
-    { op: "local.set", index: 7 }, // m (1-12)
-  );
-
-  // y += (m <= 2) ? 1 : 0
-  body.push(
-    { op: "local.get", index: 6 },
-    { op: "local.get", index: 7 },
-    { op: "i64.const", value: 2n },
-    { op: "i64.le_s" },
-    { op: "i64.extend_i32_s" },
-    { op: "i64.add" },
-    { op: "local.set", index: 6 }, // y (adjusted)
-  );
-
-  // return y * 10000 + m * 100 + d
-  body.push(
-    { op: "local.get", index: 6 },
-    { op: "i64.const", value: 10000n },
-    { op: "i64.mul" },
-    { op: "local.get", index: 7 },
-    { op: "i64.const", value: 100n },
-    { op: "i64.mul" },
-    { op: "i64.add" },
-    { op: "local.get", index: 8 },
-    { op: "i64.add" },
-  );
+  const { body, locals } = buildDateCivilFromDays();
 
   const func: WasmFunction = {
     name: "__date_civil_from_days",
     typeIdx: funcTypeIdx,
-    locals: [
-      // 0: z (param), 1: era, 2: doe, 3: yoe, 4: doy, 5: mp, 6: y, 7: m, 8: d
-      { name: "$era", type: { kind: "i64" } },
-      { name: "$doe", type: { kind: "i64" } },
-      { name: "$yoe", type: { kind: "i64" } },
-      { name: "$doy", type: { kind: "i64" } },
-      { name: "$mp", type: { kind: "i64" } },
-      { name: "$y", type: { kind: "i64" } },
-      { name: "$m", type: { kind: "i64" } },
-      { name: "$d", type: { kind: "i64" } },
-    ],
+    locals,
     body,
     exported: false,
   };
@@ -523,10 +225,7 @@ export function ensureDateDaysFromCivilHelper(ctx: CodegenContext): number {
  * `toISOString()` / `toJSON()` result (#2164). The caller is responsible for
  * guarding an Invalid-Date receiver before invoking this helper.
  *
- * The buffer is a fixed 27-element i16 array; the helper writes into it with a
- * moving cursor and returns a `$NativeString(len, off=0, data)` whose `len` is
- * the actual number of code units written (24 for the common 4-digit year, 27
- * for the extended ±6-digit form). Trailing slots past `len` are never read.
+ * The helper decodes the fields; the shared `isoDateText` writes them.
  */
 export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
   const existing = ctx.funcMap.get("__date_iso_string");
@@ -534,40 +233,25 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
 
   const MS_PER_DAY = 86400000n;
   const civilIdx = ensureDateCivilHelper(ctx);
-  const strDataTypeIdx = ctx.nativeStrDataTypeIdx;
-  const strTypeIdx = ctx.nativeStrTypeIdx;
-  const dataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
 
   // func (param $ts i64) (result ref $NativeString)
-  const funcTypeIdx = addFuncType(ctx, [{ kind: "i64" }], [{ kind: "ref", typeIdx: strTypeIdx }]);
+  const funcTypeIdx = addFuncType(ctx, [{ kind: "i64" }], [{ kind: "ref", typeIdx: ctx.nativeStrTypeIdx }]);
   const funcIdx = mintDefinedFunc(ctx);
   ctx.funcMap.set("__date_iso_string", funcIdx);
 
   // Locals (param $ts = 0):
-  //  1 $buf  (ref $strData)   target i16 array
-  //  2 $pos  (i32)            write cursor
-  //  3 $packed (i64)          year*10000 + month*100 + day
-  //  4 $year (i64)
-  //  5 $msOfDay (i64)         [0, 86399999]
-  //  6 $days (i64)            floor(ts / MS_PER_DAY)
-  //  7 $tmp  (i64)            scratch for digit extraction
-  const L_BUF = 1,
-    L_POS = 2,
-    L_PACKED = 3,
-    L_YEAR = 4,
-    L_MSDAY = 5,
-    L_DAYS = 6,
-    L_TMP = 7;
+  //  1 $packed (i64)          year*10000 + month*100 + day
+  //  2 $year (i64)
+  //  3 $msOfDay (i64)         [0, 86399999]
+  //  4 $days (i64)            floor(ts / MS_PER_DAY)
+  //  5 $tmp  (i64)            scratch for the year
+  //  6 on: the text writer's
+  const L_PACKED = 1,
+    L_YEAR = 2,
+    L_MSDAY = 3,
+    L_DAYS = 4,
+    L_TMP = 5;
   const body: Instr[] = [];
-
-  // buf = array.new_default(27)
-  body.push(
-    { op: "i32.const", value: 27 },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
-    { op: "local.set", index: L_BUF },
-  );
-  // pos = 0
-  body.push({ op: "i32.const", value: 0 }, { op: "local.set", index: L_POS });
 
   // days = floor(ts / MS_PER_DAY)  (floor division, ts may be negative)
   body.push(
@@ -621,237 +305,37 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     { op: "local.set", index: L_PACKED },
   );
 
-  /**
-   * Emit `buf[pos] = ch; pos += 1` for a literal ASCII code unit.
-   */
-  const writeChar = (ch: number): void => {
-    body.push(
-      { op: "local.get", index: L_BUF },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: ch },
-      { op: "array.set", typeIdx: strDataTypeIdx },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.set", index: L_POS },
-    );
+  /** `(local / divisor) % modulo` as an i32. */
+  const field = (local: number, divisor: bigint, modulo = 100n): Instr[] => [
+    { op: "local.get", index: local },
+    { op: "i64.const", value: divisor },
+    { op: "i64.div_s" },
+    { op: "i64.const", value: modulo },
+    { op: "i64.rem_s" },
+    { op: "i32.wrap_i64" },
+  ];
+  const fields = {
+    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies Instr[],
+    month: field(L_PACKED, 100n),
+    date: field(L_PACKED, 1n),
+    hours: field(L_MSDAY, 3600000n),
+    minutes: field(L_MSDAY, 60000n, 60n),
+    seconds: field(L_MSDAY, 1000n, 60n),
+    milliseconds: field(L_MSDAY, 1n, 1000n),
   };
-
-  /**
-   * Write `width` decimal digits of the absolute value held in i64 local
-   * `srcLocal`, right-aligned with leading zeros, starting at `pos`. Uses
-   * `L_TMP` as scratch and advances `pos` by `width`. The value is assumed
-   * non-negative (callers pass abs()).
-   */
-  const writeDigits = (srcLocal: number, width: number): void => {
-    // For each digit position d from most- to least-significant, compute
-    // (value / 10^(width-1-d)) % 10 and store '0' + digit.
-    for (let d = 0; d < width; d++) {
-      const div = 10n ** BigInt(width - 1 - d);
-      body.push({ op: "local.get", index: L_BUF }, { op: "local.get", index: L_POS });
-      // digit = (src / div) % 10
-      body.push({ op: "local.get", index: srcLocal });
-      if (div !== 1n) {
-        body.push({ op: "i64.const", value: div }, { op: "i64.div_s" });
-      }
-      body.push(
-        { op: "i64.const", value: 10n },
-        { op: "i64.rem_s" },
-        { op: "i32.wrap_i64" },
-        { op: "i32.const", value: 0x30 }, // '0'
-        { op: "i32.add" },
-        { op: "array.set", typeIdx: strDataTypeIdx },
-      );
-      // pos += 1
-      body.push(
-        { op: "local.get", index: L_POS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: L_POS },
-      );
-    }
-  };
-
-  // --- Year field ---
-  // If 0 <= year <= 9999: 4 digits. Else: sign + 6 digits (extended form).
-  body.push(
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.const", value: 0n },
-    { op: "i64.ge_s" },
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.const", value: 9999n },
-    { op: "i64.le_s" },
-    { op: "i32.and" },
-  );
-  // The year width depends on a runtime branch, so the two digit-writing
-  // sequences are precomputed into separate arrays and emitted as the then/else
-  // arms of an `if`.
-  const buf4: Instr[] = [];
-  const buf4Push = (...is: Instr[]) => buf4.push(...is);
-  // 4-digit: writeDigits(year, 4) replicated inline into buf4.
-  for (let d = 0; d < 4; d++) {
-    const div = 10n ** BigInt(3 - d);
-    buf4Push({ op: "local.get", index: L_BUF }, { op: "local.get", index: L_POS }, { op: "local.get", index: L_YEAR });
-    if (div !== 1n) buf4Push({ op: "i64.const", value: div }, { op: "i64.div_s" });
-    buf4Push(
-      { op: "i64.const", value: 10n },
-      { op: "i64.rem_s" },
-      { op: "i32.wrap_i64" },
-      { op: "i32.const", value: 0x30 },
-      { op: "i32.add" },
-      { op: "array.set", typeIdx: strDataTypeIdx },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.set", index: L_POS },
-    );
-  }
-  // extended: sign char + abs(year) into L_TMP, 6 digits
-  const buf6: Instr[] = [];
-  // sign = year < 0 ? '-' : '+'
-  buf6.push(
-    { op: "local.get", index: L_BUF },
-    { op: "local.get", index: L_POS },
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: 0x2d }], // '-'
-      else: [{ op: "i32.const", value: 0x2b }], // '+'
-    },
-    { op: "array.set", typeIdx: strDataTypeIdx },
-    { op: "local.get", index: L_POS },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: L_POS },
-  );
-  // tmp = abs(year) = (year < 0) ? -year : year
-  // select(a, b, cond) returns `a` when cond != 0, else `b`. So a = -year
-  // (used when year < 0), b = year (used when year >= 0).
-  buf6.push(
-    { op: "i64.const", value: 0n }, // a: 0 - year ...
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.sub" }, //                  ... = -year
-    { op: "local.get", index: L_YEAR }, // b: year
-    { op: "local.get", index: L_YEAR }, // cond: year < 0
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: L_TMP },
-  );
-  for (let d = 0; d < 6; d++) {
-    const div = 10n ** BigInt(5 - d);
-    buf6.push({ op: "local.get", index: L_BUF }, { op: "local.get", index: L_POS }, { op: "local.get", index: L_TMP });
-    if (div !== 1n) buf6.push({ op: "i64.const", value: div }, { op: "i64.div_s" });
-    buf6.push(
-      { op: "i64.const", value: 10n },
-      { op: "i64.rem_s" },
-      { op: "i32.wrap_i64" },
-      { op: "i32.const", value: 0x30 },
-      { op: "i32.add" },
-      { op: "array.set", typeIdx: strDataTypeIdx },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.set", index: L_POS },
-    );
-  }
-  body.push({
-    op: "if",
-    blockType: { kind: "empty" },
-    then: buf4,
-    else: buf6,
-  });
-
-  // month (1-12): packed/100 % 100 -> tmp, 2 digits
-  body.push(
-    { op: "local.get", index: L_PACKED },
-    { op: "i64.const", value: 100n },
-    { op: "i64.div_s" },
-    { op: "i64.const", value: 100n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeChar(0x2d); // '-'
-  writeDigits(L_TMP, 2);
-
-  // day: packed % 100 -> tmp, 2 digits
-  body.push(
-    { op: "local.get", index: L_PACKED },
-    { op: "i64.const", value: 100n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeChar(0x2d); // '-'
-  writeDigits(L_TMP, 2);
-
-  writeChar(0x54); // 'T'
-
-  // hours = msOfDay / 3600000
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 3600000n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 2);
-  writeChar(0x3a); // ':'
-
-  // minutes = (msOfDay / 60000) % 60
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 60000n },
-    { op: "i64.div_s" },
-    { op: "i64.const", value: 60n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 2);
-  writeChar(0x3a); // ':'
-
-  // seconds = (msOfDay / 1000) % 60
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 1000n },
-    { op: "i64.div_s" },
-    { op: "i64.const", value: 60n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 2);
-  writeChar(0x2e); // '.'
-
-  // milliseconds = msOfDay % 1000
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 1000n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 3);
-  writeChar(0x5a); // 'Z'
-
-  // return struct.new $NativeString(len = pos, off = 0, data = buf)
-  body.push(
-    { op: "local.get", index: L_POS },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: L_BUF },
-    { op: "struct.new", typeIdx: strTypeIdx },
-  );
+  const text = isoTextLocals(ctx, L_TMP + 1);
+  body.push(...isoDateText(ctx, text.at, (name) => fields[name]));
 
   pushDefinedFunc(ctx, funcIdx, {
     name: "__date_iso_string",
     typeIdx: funcTypeIdx,
     locals: [
-      { name: "$buf", type: dataRef },
-      { name: "$pos", type: { kind: "i32" } },
       { name: "$packed", type: { kind: "i64" } },
       { name: "$year", type: { kind: "i64" } },
       { name: "$msOfDay", type: { kind: "i64" } },
       { name: "$days", type: { kind: "i64" } },
       { name: "$tmp", type: { kind: "i64" } },
+      ...text.locals,
     ],
     body,
     exported: false,
@@ -2597,123 +2081,89 @@ function compileDateMethodCall(
   if (DATE_FORMAT_MODE.has(methodName)) {
     const mode = DATE_FORMAT_MODE.get(methodName)!;
 
-    if (ctx.nativeStrings) {
-      // (#2164) Standalone / nativeStrings: build the ISO 8601 string in pure
-      // Wasm — there is no `__date_format` host import. The helper returns a
-      // `ref $NativeString`; convert to `ref $AnyString` (the type the rest of
-      // the string pipeline expects). `tsLocalShared` (i64) holds the timestamp,
-      // with `-9223372036854775808` (i64 MIN) as the Invalid-Date sentinel.
-      if (methodName === "toISOString" || methodName === "toJSON") {
-        const isoIdx = ensureDateIsoStringHelper(ctx);
-        const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
+    // (#2164) Standalone / nativeStrings: build the ISO 8601 string in pure
+    // Wasm — there is no `__date_format` host import. The helper returns a
+    // `ref $NativeString`; convert to `ref $AnyString` (the type the rest of
+    // the string pipeline expects). `tsLocalShared` (i64) holds the timestamp,
+    // with `-9223372036854775808` (i64 MIN) as the Invalid-Date sentinel.
+    if (methodName === "toISOString" || methodName === "toJSON") {
+      const isoIdx = ensureDateIsoStringHelper(ctx);
+      const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
 
-        // toISOString throws RangeError on Invalid Date (§21.4.4.36);
-        // toJSON returns null on Invalid Date (§21.4.4.45 — toISOString skipped).
-        fctx.body.push(
-          { op: "local.get", index: tsLocalShared },
-          { op: "i64.const", value: -9223372036854775808n },
-          { op: "i64.eq" },
-        );
-        if (methodName === "toJSON") {
-          // if invalid -> ref.null any (null); else build ISO string.
-          fctx.body.push({
-            op: "if",
-            blockType: { kind: "val", type: { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx } },
-            then: [{ op: "ref.null", typeIdx: ctx.anyStrTypeIdx }],
-            else: [
-              { op: "local.get", index: tsLocalShared },
-              { op: "call", funcIdx: isoIdx },
-            ],
-          });
-          releaseTempLocal(fctx, tsLocalShared);
-          return { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx };
-        }
-        // toISOString: throw RangeError when invalid, otherwise build the string.
-        const thenThrow: Instr[] = [];
-        {
-          const saved = fctx.body;
-          (fctx as { body: Instr[] }).body = thenThrow;
-          emitThrowRangeError(ctx, fctx, "Invalid time value");
-          (fctx as { body: Instr[] }).body = saved;
-        }
+      // toISOString throws RangeError on Invalid Date (§21.4.4.36);
+      // toJSON returns null on Invalid Date (§21.4.4.45 — toISOString skipped).
+      fctx.body.push(
+        { op: "local.get", index: tsLocalShared },
+        { op: "i64.const", value: -9223372036854775808n },
+        { op: "i64.eq" },
+      );
+      if (methodName === "toJSON") {
+        // if invalid -> ref.null any (null); else build ISO string.
         fctx.body.push({
           op: "if",
-          blockType: { kind: "empty" },
-          then: thenThrow,
-          else: [],
-        });
-        fctx.body.push({ op: "local.get", index: tsLocalShared }, { op: "call", funcIdx: isoIdx });
-        releaseTempLocal(fctx, tsLocalShared);
-        return anyStrType;
-      }
-      // (#2164 formatters slice) The remaining string formatters (toString,
-      // toUTCString/toGMTString, toDateString, toTimeString, toLocale*) build
-      // their spec format in pure Wasm via `__date_format_string(ts, mode)`.
-      // Standalone has no timezone DB, so all are rendered in UTC. An Invalid
-      // Date receiver (i64-MIN sentinel) yields the literal "Invalid Date"
-      // (§21.4.4.41.4 ToDateString → "Invalid Date") for every format.
-      {
-        const fmtStrIdx = ensureDateFormatStringHelper(ctx);
-        const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
-        // if ts == i64-MIN (Invalid Date) -> "Invalid Date", else build format.
-        fctx.body.push(
-          { op: "local.get", index: tsLocalShared },
-          { op: "i64.const", value: -9223372036854775808n },
-          { op: "i64.eq" },
-        );
-        const invalidArm: Instr[] = [];
-        {
-          const saved = fctx.body;
-          (fctx as { body: Instr[] }).body = invalidArm;
-          compileStringLiteral(ctx, fctx, "Invalid Date");
-          (fctx as { body: Instr[] }).body = saved;
-        }
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: anyStrType },
-          then: invalidArm,
+          blockType: { kind: "val", type: { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx } },
+          then: [{ op: "ref.null", typeIdx: ctx.anyStrTypeIdx }],
           else: [
             { op: "local.get", index: tsLocalShared },
-            { op: "i32.const", value: mode },
-            { op: "call", funcIdx: fmtStrIdx },
+            { op: "call", funcIdx: isoIdx },
           ],
         });
         releaseTempLocal(fctx, tsLocalShared);
-        return anyStrType;
+        return { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx };
       }
-    }
-
-    const fmtIdx = ensureLateImport(ctx, "__date_format", [{ kind: "i64" }, { kind: "i32" }], [{ kind: "externref" }])!;
-    flushLateImportShifts(ctx, fctx);
-
-    // toJSON returns `null` (not "Invalid Date", not a throw) for an Invalid
-    // Date receiver (§21.4.4.45 → toISOString is skipped when ToNumber is not
-    // finite). Branch on the sentinel and return ref.null externref.
-    if (methodName === "toJSON") {
-      fctx.body.push({ op: "local.get", index: tsLocalShared });
-      fctx.body.push({ op: "i64.const", value: -9223372036854775808n });
-      fctx.body.push({ op: "i64.eq" });
-      const thenInstrs: Instr[] = [{ op: "ref.null.extern" }];
-      const elseInstrs: Instr[] = [
-        { op: "local.get", index: tsLocalShared },
-        { op: "i32.const", value: mode },
-        { op: "call", funcIdx: fmtIdx },
-      ];
+      // toISOString: throw RangeError when invalid, otherwise build the string.
+      const thenThrow: Instr[] = [];
+      {
+        const saved = fctx.body;
+        (fctx as { body: Instr[] }).body = thenThrow;
+        emitThrowRangeError(ctx, fctx, "Invalid time value");
+        (fctx as { body: Instr[] }).body = saved;
+      }
       fctx.body.push({
         op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
-        then: thenInstrs,
-        else: elseInstrs,
+        blockType: { kind: "empty" },
+        then: thenThrow,
+        else: [],
+      });
+      fctx.body.push({ op: "local.get", index: tsLocalShared }, { op: "call", funcIdx: isoIdx });
+      releaseTempLocal(fctx, tsLocalShared);
+      return anyStrType;
+    }
+    // (#2164 formatters slice) The remaining string formatters (toString,
+    // toUTCString/toGMTString, toDateString, toTimeString, toLocale*) build
+    // their spec format in pure Wasm via `__date_format_string(ts, mode)`.
+    // Standalone has no timezone DB, so all are rendered in UTC. An Invalid
+    // Date receiver (i64-MIN sentinel) yields the literal "Invalid Date"
+    // (§21.4.4.41.4 ToDateString → "Invalid Date") for every format.
+    {
+      const fmtStrIdx = ensureDateFormatStringHelper(ctx);
+      const anyStrType: ValType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
+      // if ts == i64-MIN (Invalid Date) -> "Invalid Date", else build format.
+      fctx.body.push(
+        { op: "local.get", index: tsLocalShared },
+        { op: "i64.const", value: -9223372036854775808n },
+        { op: "i64.eq" },
+      );
+      const invalidArm: Instr[] = [];
+      {
+        const saved = fctx.body;
+        (fctx as { body: Instr[] }).body = invalidArm;
+        compileStringLiteral(ctx, fctx, "Invalid Date");
+        (fctx as { body: Instr[] }).body = saved;
+      }
+      fctx.body.push({
+        op: "if",
+        blockType: { kind: "val", type: anyStrType },
+        then: invalidArm,
+        else: [
+          { op: "local.get", index: tsLocalShared },
+          { op: "i32.const", value: mode },
+          { op: "call", funcIdx: fmtStrIdx },
+        ],
       });
       releaseTempLocal(fctx, tsLocalShared);
-      return { kind: "externref" };
+      return anyStrType;
     }
-
-    fctx.body.push({ op: "local.get", index: tsLocalShared });
-    fctx.body.push({ op: "i32.const", value: mode });
-    fctx.body.push({ op: "call", funcIdx: fmtIdx });
-    releaseTempLocal(fctx, tsLocalShared);
-    return { kind: "externref" };
   }
 
   // Shouldn't reach here. Timestamp was saved to a local; nothing to drop.
@@ -2723,7 +2173,7 @@ function compileDateMethodCall(
 }
 
 /**
- * (#1638) Mode selectors for `__date_format`. Kept in sync with the
+ * (#1638) Mode selectors for `__date_format_string`. Kept in sync with the
  * `_DATE_FMT_*` constants in src/runtime.ts.
  */
 const DATE_FORMAT_MODE = new Map<string, number>([

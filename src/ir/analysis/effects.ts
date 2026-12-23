@@ -129,6 +129,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     case "dyn.object_tag":
     case "dyn.string_carrier": // #7106 S1c — carrier recovery, no user code
     case "coerce.to_externref":
+    case "coerce.from_externref":
     case "string.concat":
     case "string.eq":
     case "string.len":
@@ -235,6 +236,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       fx.readsHeap = true;
       fx.writesHeap = true;
       fx.control = true;
+      for (const s of stateSlotsOf(instr)) fx.writeSlots.add(s);
       break;
     // Generator ops read/write the function-level buffer/pendingThrow slots
     // (slot indices live on IrFunction, not on the instr) plus the heap.
@@ -676,7 +678,8 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
 
 /**
  * The slots an instruction keeps its own state in and writes without a
- * `slot.write`: loop cursors, the caught value, a switch discriminant.
+ * `slot.write`: loop cursors, the caught value, a switch discriminant,
+ * (#8139) how a `yield*` was resumed.
  */
 export function stateSlotsOf(instr: IrInstr): readonly number[] {
   switch (instr.kind) {
@@ -690,6 +693,8 @@ export function stateSlotsOf(instr: IrInstr): readonly number[] {
       return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
     case "switch":
       return [instr.discSlot];
+    case "gen.yield":
+      return instr.delegation ? [instr.delegation.receivedSlot, instr.delegation.modeSlot] : [];
     default:
       return [];
   }

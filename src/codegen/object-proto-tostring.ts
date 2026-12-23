@@ -298,7 +298,7 @@ export function emitObjectProtoToStringClassifier(
   // copies that can drift.
   receiverIndex = 1,
 ): boolean {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return false;
+  if (ctx.nativeStrTypeIdx < 0) return false;
 
   // Late-import adders run FIRST and flush, so every funcIdx fetched BY NAME
   // below is post-shift-correct (the established `emitArrayProtoMemberBody`
@@ -735,7 +735,7 @@ export function emitObjectProtoOrRefusal(
   member: string,
 ): ValType | null {
   const refusalMessage = `${brandName}.prototype.${member} is not yet implemented in --target standalone`;
-  if (brandName === "Object" && member === "toString" && ctx.nativeStrings) {
+  if (brandName === "Object" && member === "toString") {
     emitObjectProtoToStringSymbolTagConsult(ctx, fctx, 1); // (#6674) §20.1.3.6 step 15 first
   }
   if (brandName !== "Object" || member !== "toString" || !emitObjectProtoToStringClassifier(ctx, fctx)) {

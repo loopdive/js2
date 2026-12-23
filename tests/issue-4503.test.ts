@@ -15,7 +15,7 @@
 // The brand is deliberately ERASABLE under `irTypeEquals` (see the first
 // describe block): that is what makes threading it through producers unable to
 // create a new join mismatch or demotion — the backward-compatibility property
-// this change rests on. It lives in `src/ir/boolean-brand.ts` together with the
+// this change rests on. It lives in `src/ir/numeric/boolean-brand.ts` together with the
 // §7.1.17 ToString(Boolean) lowering that reads it.
 //
 // READING STRINGS BACK: the native lanes carry a string as an opaque
@@ -25,7 +25,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { compile, type CompileResult } from "../src/index.js";
-import { irBool, irTypeIsBoolean } from "../src/ir/boolean-brand.js";
+import { irBool } from "../src/ir/numeric/boolean-brand.js";
+import { irTypeIsBoolean } from "../src/ir/core/types.js";
 import { irTypeEquals, irVal } from "../src/ir/nodes.js";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { buildImports } from "../src/runtime.js";

@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareIrProgramSources, type IrProgramSourcePreparation } from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareIrProgramSources, type IrProgramSourcePreparation } from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { forEachInstrDeep } from "../src/ir/nodes.js";
 
 function source(files: Record<string, string>, reverse = false) {

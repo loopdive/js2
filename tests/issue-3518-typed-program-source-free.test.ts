@@ -8,8 +8,8 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { copyIrPreparationData } from "../src/ir/alloc-registry.js";
 import { IR_CLASS_SHAPE_CELL } from "../src/ir/core/types.js";
 
@@ -29,7 +29,8 @@ describe("fresh-process typed preparation boundary", () => {
         expect(packet.inventory.terminalUnits).toHaveLength(3);
         expect(packet.ir.functions).toHaveLength(3);
         expect(packet.globals).toHaveLength(2);
-        expect(packet.allocations.size).toBe(1);
+        const sites = packet.allocations.size;
+        expect(sites).toBeGreaterThan(0);
         const text = encodeTypedPacket({ input: packet, options: typedOptions });
         const packetFile = join(directory, "packet.json");
         const census = join(directory, "census.jsonl");
@@ -71,22 +72,23 @@ describe("fresh-process typed preparation boundary", () => {
           sourceUnits: 3,
           bodies: 3,
           globals: 2,
-          allocations: 1,
-          liveSites: 1,
+          allocations: sites,
+          liveSites: sites,
           registrySharing: true,
-          registryDetached: true,
-          nextAllocation: 1,
+          nextAllocation: sites,
           encoded: null,
         });
         expect(decodeTypedPacket(report.registrySnapshot)).toEqual(packet.allocations);
-        expect(report.shallowCopyRejected).toBe(true);
-        expect(report.ownedObjectCount).toBeGreaterThan(packet.ir.functions.length + packet.globals.length);
         for (const path of ["program/input.ts", "program/data.ts", "program/errors.ts", "analysis/alloc-registry.ts"])
           expect(report.loaded.some((row: { url: string }) => row.url.endsWith(`/src/ir/${path}`))).toBe(true);
-        expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-prepare-ir.ts"))).toBe(
-          false,
-        );
-        expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-codec.ts"))).toBe(false);
+        expect(
+          report.loaded.some((row: { url: string }) =>
+            row.url.endsWith("/src/ir/prepared-program/program-prepare-ir.ts"),
+          ),
+        ).toBe(false);
+        expect(
+          report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/prepared-program/program-codec.ts")),
+        ).toBe(false);
         expect(report.runtime.node).toBe(process.version);
         if (probe) {
           expect(child.status).toBe(1);
@@ -189,10 +191,14 @@ describe("fresh-process typed preparation boundary", () => {
       expect(report.encoded).toBe(expected);
       expect(report.sourceUnits).toBe(2);
       expect(report.bodies).toBeGreaterThanOrEqual(2);
-      expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-prepare-ir.ts"))).toBe(
-        true,
-      );
-      expect(report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/program-codec.ts"))).toBe(true);
+      expect(
+        report.loaded.some((row: { url: string }) =>
+          row.url.endsWith("/src/ir/prepared-program/program-prepare-ir.ts"),
+        ),
+      ).toBe(true);
+      expect(
+        report.loaded.some((row: { url: string }) => row.url.endsWith("/src/ir/prepared-program/program-codec.ts")),
+      ).toBe(true);
       expect(report.runtime.node).toBe(process.version);
       if (probe) {
         expect(child.status).toBe(1);

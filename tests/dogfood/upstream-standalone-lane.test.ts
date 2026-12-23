@@ -11,7 +11,7 @@ import {
   UPSTREAM_TARGET_ENV,
   UPSTREAM_TEST_STANDALONE_EXPORTS,
   runStandaloneUpstreamTestsIsolated,
-  upstreamTarget,
+  assertStandaloneUpstreamLane,
   // @ts-expect-error — .mjs dogfood lane has no declaration file
 } from "./upstream-standalone-lane.mjs";
 
@@ -53,29 +53,25 @@ test("node:assert failure still fails", () => {
 ${UPSTREAM_TEST_EXPORTS}`;
 const EXPECTED = [...CORE_EXPECTED, true, false];
 
-const HOST_SUITE = `${UPSTREAM_TEST_SHIM}
-${CORE_TESTS}
-${UPSTREAM_TEST_EXPORTS}`;
-
 // A worker timeout or crash leaves compile/wasm partial; name it in the failure.
 function describeResult(result: unknown): string {
   return JSON.stringify(result).slice(0, 1500);
 }
 
-async function runLane(target: "standalone" | undefined, source: string) {
+async function runLane(source: string) {
   const root = mkdtempSync(join(tmpdir(), "js2-upstream-standalone-"));
   const generatedPath = join(root, "suite.ts");
   const previousNodeOptions = process.env.NODE_OPTIONS;
   const previousTarget = process.env[UPSTREAM_TARGET_ENV];
   process.env.NODE_OPTIONS = [previousNodeOptions, "--import=tsx"].filter(Boolean).join(" ");
-  if (target) process.env[UPSTREAM_TARGET_ENV] = target;
+  // No opt-in: standalone is the default lane.
   // biome-ignore lint/performance/noDelete: `process.env.X = undefined` stores the string "undefined"
-  else delete process.env[UPSTREAM_TARGET_ENV];
+  delete process.env[UPSTREAM_TARGET_ENV];
   try {
     const result = await compileAndRunUpstreamModule({ generatedPath, source, timeoutMs: 400_000 });
     return { result, written: readFileSync(generatedPath, "utf8") };
   } finally {
-    // biome-ignore lint/performance/noDelete: see above
+    // biome-ignore lint/performance/noDelete: `process.env.X = undefined` stores the string "undefined"
     if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
     else process.env.NODE_OPTIONS = previousNodeOptions;
     // biome-ignore lint/performance/noDelete: see above
@@ -86,14 +82,17 @@ async function runLane(target: "standalone" | undefined, source: string) {
 }
 
 describe("#7013 standalone upstream unit lane", () => {
-  it("selects the lane only from an explicit opt-in", () => {
-    expect(upstreamTarget({})).toBe("gc");
-    expect(upstreamTarget({ [UPSTREAM_TARGET_ENV]: "standalone" })).toBe("standalone");
-    expect(() => upstreamTarget({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
+  it("is the default lane and rejects the removed JS host lane", () => {
+    expect(() => assertStandaloneUpstreamLane({})).not.toThrow();
+    expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "standalone" })).not.toThrow();
+    for (const value of ["gc", "js-host"]) {
+      expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: value })).toThrow(/needs the JS host mode/);
+    }
+    expect(() => assertStandaloneUpstreamLane({ [UPSTREAM_TARGET_ENV]: "wasi" })).toThrow(/must be/);
   });
 
   it("runs the suite in a zero-import standalone binary with the harness compiled in", async () => {
-    const { result, written } = await runLane("standalone", SUITE);
+    const { result, written } = await runLane(SUITE);
     expect(written.endsWith(UPSTREAM_TEST_STANDALONE_EXPORTS)).toBe(true);
     expect(written).toContain("standalone-node-assert.js");
     expect(written).not.toContain('"node:assert"');
@@ -108,13 +107,6 @@ describe("#7013 standalone upstream unit lane", () => {
     expect(result.wasm?.errors[3]).toContain("standalone-async-boom");
     expect(result.wasm?.errors[6]).toContain("strictly equal");
     expect(result.wasm?.names).toEqual(result.native.names);
-  }, 600_000);
-
-  it("leaves the JS-host lane's generated module byte-identical", async () => {
-    const { result, written } = await runLane(undefined, HOST_SUITE);
-    expect(written).toBe(HOST_SUITE);
-    expect(result.compile?.target).toBeUndefined();
-    expect(result.wasm?.statuses, describeResult(result)).toEqual(CORE_EXPECTED);
   }, 600_000);
 
   it("isolates a test that never returns and continues with the next one", async () => {

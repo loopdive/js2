@@ -4,17 +4,17 @@
   "executionCompilerPath": "unknown",
   "configuredCompilerPath": "hybrid",
   "measurementState": "measured",
-  "attemptedCases": 57694,
+  "attemptedCases": 57697,
   "completedCases": 48735,
   "skippedCases": 114,
-  "compileErrorCases": 1355,
-  "compileTimeoutCases": 17,
+  "compileErrorCases": 1356,
+  "compileTimeoutCases": 19,
   "verifiedExecutionCases": 0,
   "verifiedFrontendCases": 0,
   "unverifiedExecutionCases": 48621,
-  "timestamp": "2026-12-15T15:51:43.428Z",
-  "baseline_generated_at": "2026-12-15T15:51:43.428Z",
-  "baseline_sha": "5c6807425b9deb7bf3c2605e023ec4dac514f2d1",
+  "timestamp": "2026-12-22T04:04:35.056Z",
+  "baseline_generated_at": "2026-12-22T04:04:35.056Z",
+  "baseline_sha": "adee3f6b5826d7791246bb0c3dfa09a8252dfb2a",
   "oracle_version": 18,
   "mode": {
     "target": "standalone",
@@ -24,29 +24,29 @@
   },
   "summary": {
     "total": 48232,
-    "pass": 42483,
-    "fail": 4514,
-    "compile_error": 1200,
-    "compile_timeout": 17,
+    "pass": 42487,
+    "fail": 4507,
+    "compile_error": 1201,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 46997,
-    "host_free_pass": 42483,
-    "ir_only_pass": 2529,
-    "ir_measured": 38985,
+    "compilable": 46994,
+    "host_free_pass": 42487,
+    "ir_only_pass": 2527,
+    "ir_measured": 38970,
     "ir_only_pass_pct": 5.2,
     "stale": 0,
     "by_category": {
       "standard": {
         "total": 47146,
-        "pass": 41440,
-        "fail": 4485,
-        "compile_error": 1186,
-        "compile_timeout": 17,
+        "pass": 41444,
+        "fail": 4478,
+        "compile_error": 1187,
+        "compile_timeout": 19,
         "skip": 18,
-        "compilable": 45925,
-        "host_free_pass": 41440,
-        "ir_only_pass": 2505,
-        "ir_measured": 37906,
+        "compilable": 45922,
+        "host_free_pass": 41444,
+        "ir_only_pass": 2503,
+        "ir_measured": 37891,
         "ir_only_pass_pct": 5.3,
         "stale": 0,
         "label": "ECMAScript current standard"
@@ -83,30 +83,30 @@
       },
       "official": {
         "total": 48232,
-        "pass": 42483,
-        "fail": 4514,
-        "compile_error": 1200,
-        "compile_timeout": 17,
+        "pass": 42487,
+        "fail": 4507,
+        "compile_error": 1201,
+        "compile_timeout": 19,
         "skip": 18,
-        "compilable": 46997,
-        "host_free_pass": 42483,
-        "ir_only_pass": 2529,
-        "ir_measured": 38985,
+        "compilable": 46994,
+        "host_free_pass": 42487,
+        "ir_only_pass": 2527,
+        "ir_measured": 38970,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b (default)"
       },
       "full": {
         "total": 48735,
-        "pass": 42719,
-        "fail": 4530,
-        "compile_error": 1355,
-        "compile_timeout": 17,
+        "pass": 42723,
+        "fail": 4523,
+        "compile_error": 1356,
+        "compile_timeout": 19,
         "skip": 114,
-        "compilable": 47249,
-        "host_free_pass": 42719,
-        "ir_only_pass": 2529,
-        "ir_measured": 38994,
+        "compilable": 47246,
+        "host_free_pass": 42723,
+        "ir_only_pass": 2527,
+        "ir_measured": 38979,
         "ir_only_pass_pct": 5.2,
         "stale": 0,
         "label": "standard + annex_b + proposals"
@@ -115,58 +115,58 @@
   },
   "official_summary": {
     "total": 48232,
-    "pass": 42483,
-    "fail": 4514,
-    "compile_error": 1200,
-    "compile_timeout": 17,
+    "pass": 42487,
+    "fail": 4507,
+    "compile_error": 1201,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 46997,
-    "host_free_pass": 42483,
-    "ir_only_pass": 2529,
-    "ir_measured": 38985,
+    "compilable": 46994,
+    "host_free_pass": 42487,
+    "ir_only_pass": 2527,
+    "ir_measured": 38970,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "full_summary": {
     "total": 48735,
-    "pass": 42719,
-    "fail": 4530,
-    "compile_error": 1355,
-    "compile_timeout": 17,
+    "pass": 42723,
+    "fail": 4523,
+    "compile_error": 1356,
+    "compile_timeout": 19,
     "skip": 114,
-    "compilable": 47249,
-    "host_free_pass": 42719,
-    "ir_only_pass": 2529,
-    "ir_measured": 38994,
+    "compilable": 47246,
+    "host_free_pass": 42723,
+    "ir_only_pass": 2527,
+    "ir_measured": 38979,
     "ir_only_pass_pct": 5.2,
     "stale": 0
   },
   "strict_summary": {
     "total": 45721,
-    "pass": 40111,
-    "fail": 4422,
-    "compile_error": 1153,
-    "compile_timeout": 17,
+    "pass": 40115,
+    "fail": 4415,
+    "compile_error": 1154,
+    "compile_timeout": 19,
     "skip": 18,
-    "compilable": 44533,
-    "host_free_pass": 40111,
-    "ir_only_pass": 2507,
-    "ir_measured": 36570,
+    "compilable": 44530,
+    "host_free_pass": 40115,
+    "ir_only_pass": 2505,
+    "ir_measured": 36555,
     "ir_only_pass_pct": 5.5,
     "stale": 0
   },
   "ir_fallback_codes": [
     {
       "code": "unsupported:select:body-shape-rejected",
-      "tests": 32039,
-      "units": 53485,
-      "passing_tests": 26930
+      "tests": 32024,
+      "units": 53440,
+      "passing_tests": 26916
     },
     {
       "code": "unsupported:select:param-type-not-resolvable",
-      "tests": 12411,
-      "units": 29951,
-      "passing_tests": 9433
+      "tests": 12482,
+      "units": 30037,
+      "passing_tests": 9504
     },
     {
       "code": "unsupported:select:logical-value-unsupported",
@@ -188,9 +188,9 @@
     },
     {
       "code": "unsupported:select:call-graph-closure",
-      "tests": 3331,
-      "units": 4155,
-      "passing_tests": 2957
+      "tests": 3333,
+      "units": 4157,
+      "passing_tests": 2959
     },
     {
       "code": "unsupported:select:array-method-unsupported",
@@ -200,21 +200,21 @@
     },
     {
       "code": "unsupported:select:return-type-not-resolvable",
-      "tests": 1885,
-      "units": 2368,
-      "passing_tests": 1313
-    },
-    {
-      "code": "unsupported:select:deferred-feature",
-      "tests": 1595,
-      "units": 3844,
-      "passing_tests": 1022
+      "tests": 1869,
+      "units": 2352,
+      "passing_tests": 1297
     },
     {
       "code": "unsupported:select:constructor-resolution-unsupported",
       "tests": 1590,
       "units": 2047,
       "passing_tests": 1419
+    },
+    {
+      "code": "unsupported:select:deferred-feature",
+      "tests": 1580,
+      "units": 3814,
+      "passing_tests": 1007
     },
     {
       "code": "unsupported:select:async-generator",
@@ -427,12 +427,6 @@
       "passing_tests": 4
     },
     {
-      "code": "unsupported:build:string-evidence-unsupported",
-      "tests": 2,
-      "units": 2,
-      "passing_tests": 2
-    },
-    {
       "code": "unsupported:select:anonymous-class",
       "tests": 2,
       "units": 2,
@@ -500,15 +494,15 @@
     },
     "standard": {
       "total": 47146,
-      "pass": 41440,
-      "fail": 4485,
-      "compile_error": 1186,
-      "compile_timeout": 17,
+      "pass": 41444,
+      "fail": 4478,
+      "compile_error": 1187,
+      "compile_timeout": 19,
       "skip": 18,
-      "compilable": 45925,
-      "host_free_pass": 41440,
-      "ir_only_pass": 2505,
-      "ir_measured": 37906,
+      "compilable": 45922,
+      "host_free_pass": 41444,
+      "ir_only_pass": 2503,
+      "ir_measured": 37891,
       "ir_only_pass_pct": 5.3,
       "stale": 0
     }
@@ -1258,13 +1252,13 @@
     {
       "name": "built-ins/Temporal",
       "path": "built-ins/Temporal",
-      "pass": 4490,
+      "pass": 4487,
       "fail": 101,
       "compile_error": 0,
-      "compile_timeout": 12,
+      "compile_timeout": 15,
       "skip": 0,
       "total": 4603,
-      "host_free_pass": 4490,
+      "host_free_pass": 4487,
       "ir_only_pass": 0,
       "ir_measured": 0
     },
@@ -1286,8 +1280,8 @@
       "path": "built-ins/TypedArray",
       "pass": 1089,
       "fail": 356,
-      "compile_error": 0,
-      "compile_timeout": 1,
+      "compile_error": 1,
+      "compile_timeout": 0,
       "skip": 0,
       "total": 1446,
       "host_free_pass": 1089,
@@ -1382,7 +1376,7 @@
       "skip": 0,
       "total": 116,
       "host_free_pass": 116,
-      "ir_only_pass": 7,
+      "ir_only_pass": 6,
       "ir_measured": 116
     },
     {
@@ -1409,7 +1403,7 @@
       "total": 102,
       "host_free_pass": 102,
       "ir_only_pass": 46,
-      "ir_measured": 70
+      "ir_measured": 67
     },
     {
       "name": "language/block-scope",
@@ -1435,7 +1429,7 @@
       "total": 52,
       "host_free_pass": 49,
       "ir_only_pass": 14,
-      "ir_measured": 28
+      "ir_measured": 27
     },
     {
       "name": "language/computed-property-names",
@@ -1505,15 +1499,15 @@
     {
       "name": "language/expressions",
       "path": "language/expressions",
-      "pass": 9600,
-      "fail": 1129,
+      "pass": 9602,
+      "fail": 1127,
       "compile_error": 355,
       "compile_timeout": 0,
       "skip": 18,
       "total": 11102,
-      "host_free_pass": 9600,
+      "host_free_pass": 9602,
       "ir_only_pass": 550,
-      "ir_measured": 8906
+      "ir_measured": 8898
     },
     {
       "name": "language/function-code",
@@ -1635,15 +1629,15 @@
     {
       "name": "language/module-code",
       "path": "language/module-code",
-      "pass": 434,
-      "fail": 95,
+      "pass": 439,
+      "fail": 90,
       "compile_error": 70,
       "compile_timeout": 0,
       "skip": 0,
       "total": 599,
-      "host_free_pass": 434,
+      "host_free_pass": 439,
       "ir_only_pass": 17,
-      "ir_measured": 254
+      "ir_measured": 251
     },
     {
       "name": "language/punctuators",
@@ -1733,7 +1727,7 @@
       "skip": 0,
       "total": 113,
       "host_free_pass": 111,
-      "ir_only_pass": 37,
+      "ir_only_pass": 36,
       "ir_measured": 102
     },
     {
@@ -1751,14 +1745,14 @@
     }
   ],
   "error_categories": {
-    "assertion_fail": 2657,
+    "assertion_fail": 2656,
     "host_import_leak": 330,
     "illegal_cast": 211,
     "missing_builtin": 50,
     "negative_test_fail": 15,
     "null_deref": 3,
     "oob": 7,
-    "other": 1452,
+    "other": 1447,
     "promise_error": 60,
     "range_error": 29,
     "runtime_error": 335,
@@ -1774,8 +1768,8 @@
   },
   "root_cause_map": {
     "target": "standalone",
-    "total_non_pass_non_skip": 5902,
-    "classified": 5902,
+    "total_non_pass_non_skip": 5898,
+    "classified": 5898,
     "unclassified_threshold": null,
     "has_edition_breakdown": true,
     "buckets": [
@@ -1827,14 +1821,14 @@
           "#661"
         ],
         "label": "Temporal proposal/polyfill gap",
-        "count": 113,
+        "count": 116,
         "statuses": {
           "pass": 0,
           "fail": 101,
           "compile_error": 0,
-          "compile_timeout": 12,
+          "compile_timeout": 15,
           "skip": 0,
-          "total": 113,
+          "total": 116,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
@@ -1847,7 +1841,7 @@
           "illegal_cast": 1
         },
         "by_edition": {
-          "ES2026": 113
+          "ES2026": 116
         },
         "sample_files": [
           "test/built-ins/Temporal/Duration/prototype/round/roundingincrement-days-large.js",
@@ -1902,8 +1896,8 @@
         "sample_signatures": [
           "host_import_leak:standalone target emitted host imports: env::AsyncDisposableStack_disposeAsync, env::AsyncDisposableStack_new, env::AsyncDisposableStack_use (##)",
           "assertion_fail:Test262Error: Symbol(Symbol.asyncDispose) should be an own property",
-          "assertion_fail:Test262Error: Expected SameValue(«null», «[object Object]») to be true",
           "assertion_fail:Test262Error: Expected SameValue(«undefined», «function () { [native code] }») to be true",
+          "assertion_fail:Test262Error: Expected SameValue(«null», «[object Object]») to be true",
           "assertion_fail:Test262Error: Expected stack2 to be an instance of AsyncDisposableStack"
         ]
       },
@@ -1914,26 +1908,26 @@
           "#1512"
         ],
         "label": "Dynamic import unsupported / early errors",
-        "count": 322,
+        "count": 321,
         "statuses": {
           "pass": 0,
-          "fail": 286,
+          "fail": 285,
           "compile_error": 36,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 322,
+          "total": 321,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
         },
         "error_categories": {
           "runtime_error": 209,
-          "other": 110,
+          "other": 109,
           "assertion_fail": 2,
           "negative_test_fail": 1
         },
         "by_edition": {
-          "ES2020": 296,
+          "ES2020": 295,
           "ES2025": 21,
           "ES2022": 5
         },
@@ -1941,15 +1935,15 @@
           "test/language/expressions/dynamic-import/namespace/promise-then-ns-has-property-str-found-init.js",
           "test/language/expressions/dynamic-import/import-attributes/2nd-param-yield-expr.js",
           "test/language/module-code/top-level-await/dynamic-import-resolution.js",
-          "test/language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined.js",
-          "test/language/expressions/dynamic-import/catch/nested-arrow-import-catch-specifier-tostring-abrupt-rejects.js"
+          "test/language/expressions/dynamic-import/catch/nested-arrow-import-catch-specifier-tostring-abrupt-rejects.js",
+          "test/language/expressions/dynamic-import/import-attributes/2nd-param-with-undefined.js"
         ],
         "sample_signatures": [
           "runtime_error:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: Cannot find module './module-code_FIXTURE.js' in the standalone module graph",
           "other:L#:## generator-no-host-free-lowering: this generator has no host-free lowering yet (##). Neither the native generator state machine (##) nor the nested-yield planner accepts its body shape, and the eager host buffer (__gen_*) is not availa",
           "runtime_error:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: Cannot find module './module-import-resolution_FIXTURE.js' in the standalone module graph",
-          "other:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: import options are not supported by the standalone module graph",
-          "runtime_error:Test262:AsyncTestFailure:Test262Error: Test262Error: Expected SameValue(«TypeError: import() failed: a non-literal specifier cannot be resolved in the standalone module graph», «\"custom error\"») to be true"
+          "runtime_error:Test262:AsyncTestFailure:Test262Error: Test262Error: Expected SameValue(«TypeError: import() failed: a non-literal specifier cannot be resolved in the standalone module graph», «\"custom error\"») to be true",
+          "other:Test262:AsyncTestFailure:Test262Error: TypeError: import() failed: import options are not supported by the standalone module graph"
         ]
       },
       {
@@ -2543,8 +2537,8 @@
         "statuses": {
           "pass": 0,
           "fail": 1101,
-          "compile_error": 70,
-          "compile_timeout": 5,
+          "compile_error": 71,
+          "compile_timeout": 4,
           "skip": 0,
           "total": 1176,
           "host_free_pass": 0,
@@ -2556,7 +2550,7 @@
           "illegal_cast": 171,
           "host_import_leak": 62,
           "type_error": 86,
-          "other": 13,
+          "other": 14,
           "oob": 5,
           "promise_error": 2,
           "range_error": 2,
@@ -3110,16 +3104,16 @@
         },
         "error_categories": {
           "promise_error": 10,
-          "assertion_fail": 155,
-          "other": 106,
+          "assertion_fail": 154,
+          "other": 107,
           "runtime_error": 4,
           "type_error": 1,
           "negative_test_fail": 1,
           "wasm_compile": 1
         },
         "by_edition": {
-          "ES2020": 52,
-          "Unclassified (untagged)": 41,
+          "ES2020": 53,
+          "Unclassified (untagged)": 40,
           "ES2018": 37,
           "ES2021": 25,
           "ES2015": 22,
@@ -3293,14 +3287,14 @@
           "#1694"
         ],
         "label": "Promise and async standalone semantics",
-        "count": 186,
+        "count": 180,
         "statuses": {
           "pass": 0,
-          "fail": 121,
+          "fail": 115,
           "compile_error": 65,
           "compile_timeout": 0,
           "skip": 0,
-          "total": 186,
+          "total": 180,
           "host_free_pass": 0,
           "ir_only_pass": 0,
           "ir_measured": 0
@@ -3308,7 +3302,7 @@
         "error_categories": {
           "assertion_fail": 11,
           "promise_error": 17,
-          "other": 35,
+          "other": 29,
           "host_import_leak": 57,
           "missing_builtin": 32,
           "type_error": 30,
@@ -3319,9 +3313,9 @@
           "ES2027": 68,
           "ES2024": 38,
           "ES2017": 5,
-          "ES2020": 29,
+          "ES2020": 28,
           "ES2021": 25,
-          "ES2022": 9,
+          "ES2022": 4,
           "ES2018": 8,
           "Unclassified (untagged)": 3,
           "ES2025": 1

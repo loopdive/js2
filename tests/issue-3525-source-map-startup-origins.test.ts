@@ -7,7 +7,7 @@ import {
   capturePreparedSourceMapInput,
   captureTypedIrProgramInput,
   prepareIrProgramSources,
-} from "../src/ir/program-source.js";
+} from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep } from "../src/ir/nodes.js";
 import { assertPreparedSourceMap } from "../src/ir/program/validation.js";
 

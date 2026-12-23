@@ -7,10 +7,13 @@ import {
   IrPlanningIdentityInvariantError,
   type IrPlanningIdentityContext,
 } from "../src/ir/planning-identity.js";
-import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../src/ir/select-identity.js";
+import {
+  planIrCompilationByIdentity,
+  projectIrSelectionToLegacy,
+} from "../src/legacy/ir-bridge/selection/select-identity.js";
 import type { IrUnitTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilation } from "../src/ir/select.js";
-import type { IrRecursiveTypeEvidence } from "../src/ir/type-evidence.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
+import type { IrRecursiveTypeEvidence } from "../src/legacy/ir-bridge/type-evidence.js";
 import type { IrClassShape } from "../src/ir/from-ast.js";
 import { ts } from "../src/ts-api.js";
 

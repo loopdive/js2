@@ -34,7 +34,6 @@ import {
   MATH_HOST_METHODS_2ARG,
   STRING_METHODS,
   addIteratorImports,
-  addStringImports,
   addUnionImports,
   hasAsyncModifier,
   hasDeclareModifier,
@@ -48,22 +47,19 @@ import { emitNativeBigIntFormat } from "../bigint-format-native.js";
 import { emitNativeParseNumber } from "../parse-number-native.js";
 import { resolveGlobalParseBuiltin } from "../global-builtin-resolution.js";
 import { emitWasiErrorConstructor, isWasiErrorName } from "../registry/error-types.js";
-import { addImport, addStringConstantGlobal } from "../registry/imports.js";
+import { addImport } from "../registry/imports.js";
 import { addFuncType, getOrRegisterTemplateVecType } from "../registry/types.js";
 import { emitNativeUriDecode, emitNativeUriEncode } from "../uri-encoding-native.js";
 import type { ValType } from "../../ir/types.js";
-import { type CodegenContext, hostFreeEnvironment, inModuleStdoutSink } from "../context/types.js";
+import { type CodegenContext, inModuleStdoutSink } from "../context/types.js";
 import { registerImportCollectorDelegates } from "../registry/import-collector-delegates.js";
-import { expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
 import { isConsoleValueIdentifier } from "../standalone-console-object.js";
 import { collectorReceiverType } from "../builtin-subclass-receiver.js"; // (#6651 C5) inherited builtin members
-import { hostDateParseLane } from "../helpers/host-date-parse.js";
-import { noteHostRegExpSource, registerHostRegExpImports } from "../helpers/host-regexp-search.js";
 
 /** Accumulated state for the single-pass collector */
 export interface UnifiedCollectorState {
   // -- collectConsoleImports --
-  consoleNeededByMethod: Map<string, Set<"number" | "bool" | "string" | "externref">>;
+  consoleCalled: boolean;
   consoleValueRead: boolean; // (#6671) the console object's methods need the sink too
   // -- collectPrimitiveMethodImports --
   primitiveNeeded: Set<string>;
@@ -81,10 +77,6 @@ export interface UnifiedCollectorState {
   mathNeedsToUint32: boolean;
   // -- collectParseImports --
   parseNeeded: Set<string>;
-  // (#2678) HOST-mode `Date.parse(...)` / `new Date(<string>)` → host import
-  // `__date_parse_host` (delegates to JS Date.parse). Registered up-front to
-  // avoid the #2043 late-import shift; standalone/WASI use the native parser.
-  dateParseHostNeeded: boolean;
   // #1164 — the exact `(0, eval)(string);` statement owned by the IR host
   // import slice. This is collected before body planning because an IR body
   // bypasses the legacy emitter that otherwise registers __extern_eval.
@@ -151,7 +143,7 @@ const HOST_PROMISE_SOURCE_METHOD_NAMES = new Set(["allKeyed", "allSettledKeyed",
 
 export function createUnifiedCollectorState(sourceFile: ts.SourceFile): UnifiedCollectorState {
   return {
-    consoleNeededByMethod: new Map(),
+    consoleCalled: false,
     consoleValueRead: false,
     primitiveNeeded: new Set(),
     stringLiterals: new Set(),
@@ -163,7 +155,6 @@ export function createUnifiedCollectorState(sourceFile: ts.SourceFile): UnifiedC
     mathNeeded: new Set(),
     mathNeedsToUint32: false,
     parseNeeded: new Set(),
-    dateParseHostNeeded: false,
     hostIndirectEvalNeeded: false,
     uriNeeded: new Set(),
     escapeNeeded: new Set(),
@@ -187,8 +178,6 @@ export function createUnifiedCollectorState(sourceFile: ts.SourceFile): UnifiedC
 
 /** Single-pass visitor called on every AST node */
 export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorState, node: ts.Node): void {
-  noteHostRegExpSource(ctx, node); // (#6978) regexp host accelerator: register its imports up front
-
   // (#5384) A source `throw` means this module can hand a payload of its own to
   // whoever catches `__exn_tag`, so the host-free `__exn_render_*` readout is
   // real surface and must survive the `hostBridge: "off"` export policy (see
@@ -255,23 +244,10 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
   ) {
     const method = node.expression.name.text;
     if (CONSOLE_METHODS_SET.has(method)) {
-      if (!state.consoleNeededByMethod.has(method)) state.consoleNeededByMethod.set(method, new Set());
-      const needed = state.consoleNeededByMethod.get(method)!;
+      state.consoleCalled = true;
+      // (#7157) The sink renders a bigint argument with the exact formatter.
       for (const arg of node.arguments) {
-        const argType = ctx.checker.getTypeAtLocation(arg);
-        if (expressionHasWidenedStaticType(ctx, arg)) {
-          needed.add("externref");
-        } else if (isStringType(argType)) {
-          needed.add("string");
-        } else if (isBooleanType(argType)) {
-          needed.add("bool");
-        } else if (isNumberType(argType)) {
-          needed.add("number");
-        } else {
-          needed.add("externref");
-        }
-        // (#7157) The host-free sink renders a bigint argument with the exact formatter.
-        if (hostFreeEnvironment(ctx)) registerBigIntToStringDemand(ctx, state.primitiveNeeded, isBigIntType(argType));
+        registerBigIntToStringDemand(ctx, state.primitiveNeeded, isBigIntType(ctx.checker.getTypeAtLocation(arg)));
       }
     }
   }
@@ -581,54 +557,6 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
     state.mathNeeded.add("pow");
   }
 
-  // ── collectDateParseHostImports (#2678) ──
-  // HOST mode only — standalone/WASI use the native `__date_parse` emitted at
-  // the call site. `Date.parse(...)` (member call) and `new Date(<string>)`
-  // both delegate to the host JS `Date.parse` via `__date_parse_host`.
-  // (#6978) The native regime joins only with the `date` host accelerator.
-  if (hostDateParseLane(ctx)) {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === "Date" &&
-      node.expression.name.text === "parse" &&
-      node.arguments.length >= 1
-    ) {
-      state.dateParseHostNeeded = true;
-    }
-    if (
-      ts.isNewExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "Date" &&
-      node.arguments &&
-      node.arguments.length === 1
-    ) {
-      try {
-        const argType = ctx.checker.getTypeAtLocation(node.arguments[0]!);
-        if (argType.flags & ts.TypeFlags.StringLike || isStringType(argType)) {
-          state.dateParseHostNeeded = true;
-        }
-      } catch {
-        // type resolution may fail — skip (a runtime ToString path still applies)
-      }
-      // (#4616) A DYNAMIC arg (any/unknown/union-with-string) takes the
-      // runtime string-vs-ToNumber dispatch in new-builtin-globals.ts, whose
-      // string arm calls __date_parse_host — register it up-front too.
-      if (!state.dateParseHostNeeded) {
-        const fact = ctx.oracle.typeFactOf(node.arguments[0]!);
-        if (
-          fact.kind === "any" ||
-          fact.kind === "unknown" ||
-          fact.kind === "unresolvable" ||
-          (fact.kind === "union" && fact.parts.some((p) => p.kind === "string"))
-        ) {
-          state.dateParseHostNeeded = true;
-        }
-      }
-    }
-  }
-
   // ── collectParseImports ──
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
     const globalParseBuiltin = resolveGlobalParseBuiltin(node.expression, ctx.oracle);
@@ -687,7 +615,7 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
       // WasmGC string ref, not an externref the host `__unbox_number` can read.
       // Emit the pure-Wasm §7.1.4.1 StringToNumber helper so the call site can
       // route the string ref through it instead of the no-op host path (#1688).
-      if (ctx.nativeStrings) state.parseNeeded.add(STR_TO_NUMBER_HELPER);
+      state.parseNeeded.add(STR_TO_NUMBER_HELPER);
     }
   }
   // #2160 — `Number.parseInt` / `Number.parseFloat` (§21.1.2.12-13) are the same
@@ -714,7 +642,7 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
   ) {
     const operandType = ctx.checker.getTypeAtLocation(node.operand);
     if (operandType.flags & ts.TypeFlags.StringLike) {
-      state.parseNeeded.add(ctx.nativeStrings ? STR_TO_NUMBER_HELPER : "parseFloat");
+      state.parseNeeded.add(STR_TO_NUMBER_HELPER);
     }
   }
   if (
@@ -755,7 +683,7 @@ export function unifiedVisitNode(ctx: CodegenContext, state: UnifiedCollectorSta
         const leftType = ctx.checker.getTypeAtLocation(node.left);
         const rightType = ctx.checker.getTypeAtLocation(node.right);
         if (isStringType(leftType) || isStringType(rightType)) {
-          state.parseNeeded.add(ctx.nativeStrings ? STR_TO_NUMBER_HELPER : "parseFloat");
+          state.parseNeeded.add(STR_TO_NUMBER_HELPER);
         }
       } catch {
         // Type resolution may fail
@@ -1213,32 +1141,9 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
   // mints the in-module GC string sink (`__stdout_acc` + `__stdout_append`) and
   // finalize emits the `__stdout_prepare`/`__stdout_char` readout exports. The
   // sink stays 100% host-free (WasmGC in-module), so the #2961 import-leak gate
-  // still rejects genuine host imports. (#6685, #6979) Environment-keyed (JS: `console_*`; WASI: fd_write).
-  if (inModuleStdoutSink(ctx) && (state.consoleNeededByMethod.size > 0 || state.consoleValueRead)) {
+  // still rejects genuine host imports. (#6685, #6979) Environment-keyed (WASI: fd_write).
+  if (inModuleStdoutSink(ctx) && (state.consoleCalled || state.consoleValueRead)) {
     ctx.usesStandaloneConsoleSink = true;
-  }
-
-  if (!hostFreeEnvironment(ctx)) {
-    for (const method of CONSOLE_METHODS_SET) {
-      const needed = state.consoleNeededByMethod.get(method);
-      if (!needed) continue;
-      if (needed.has("number")) {
-        const t = addFuncType(ctx, [{ kind: "f64" }], []);
-        addImport(ctx, "env", `console_${method}_number`, { kind: "func", typeIdx: t });
-      }
-      if (needed.has("bool")) {
-        const t = addFuncType(ctx, [{ kind: "i32" }], []);
-        addImport(ctx, "env", `console_${method}_bool`, { kind: "func", typeIdx: t });
-      }
-      if (needed.has("string")) {
-        const t = addFuncType(ctx, [{ kind: "externref" }], []);
-        addImport(ctx, "env", `console_${method}_string`, { kind: "func", typeIdx: t });
-      }
-      if (needed.has("externref")) {
-        const t = addFuncType(ctx, [{ kind: "externref" }], []);
-        addImport(ctx, "env", `console_${method}_externref`, { kind: "func", typeIdx: t });
-      }
-    }
   }
 
   // ── collectPrimitiveMethodImports finalize ──
@@ -1267,11 +1172,6 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     if (state.primitiveNeeded.has(name)) bigintNative.add(name);
   }
   if (bigintNative.size > 0) emitNativeBigIntFormat(ctx, bigintNative);
-  if (state.primitiveNeeded.has("string_compare") && !ctx.nativeStrings) {
-    // In native strings mode, __str_compare Wasm helper handles this — no host import needed
-    const t = addFuncType(ctx, [{ kind: "externref" }, { kind: "externref" }], [{ kind: "i32" }]);
-    addImport(ctx, "env", "string_compare", { kind: "func", typeIdx: t });
-  }
 
   // ── collectStringLiterals finalize ──
   // Register the empty string if any other strings are in the pool — it's used
@@ -1290,17 +1190,10 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     getOrRegisterTemplateVecType(ctx);
   }
   if (state.stringLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.stringLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) {
-          ctx.stringGlobalMap.set(value, -1);
-        }
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.stringLiterals) {
-        addStringConstantGlobal(ctx, value);
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.stringLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) {
+        ctx.stringGlobalMap.set(value, -1);
       }
     }
   }
@@ -1334,7 +1227,7 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
       "split",
     ]);
     for (const method of state.stringMethodNeeded) {
-      const nativeStringMethod = ctx.nativeStrings && NATIVE_STR_METHODS.has(method);
+      const nativeStringMethod = NATIVE_STR_METHODS.has(method);
       if (nativeStringMethod) {
         ensureNativeStringHelpers(ctx);
       }
@@ -1351,16 +1244,6 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
       const params: ValType[] = [{ kind: "externref" }, ...sig.params];
       const t = addFuncType(ctx, params, [sig.result]);
       addImport(ctx, "env", `string_${method}`, { kind: "func", typeIdx: t });
-    }
-    if ((state.stringMethodNeeded.has("split") || state.stringMethodNeeded.has("match")) && !ctx.nativeStrings) {
-      if (!ctx.funcMap.has("__extern_get")) {
-        const getType = addFuncType(ctx, [{ kind: "externref" }, { kind: "externref" }], [{ kind: "externref" }]);
-        addImport(ctx, "env", "__extern_get", { kind: "func", typeIdx: getType });
-      }
-      if (!ctx.funcMap.has("__extern_length")) {
-        const lenType = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "f64" }]);
-        addImport(ctx, "env", "__extern_length", { kind: "func", typeIdx: lenType });
-      }
     }
   }
 
@@ -1427,17 +1310,6 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     }
   }
 
-  registerHostRegExpImports(ctx); // (#6978)
-  // ── collectDateParseHostImports finalize (#2678) ──
-  // HOST mode: register `__date_parse_host(externref) -> f64` up-front so the
-  // call sites (Date.parse / new Date(<string>)) get a stable funcidx without a
-  // mid-body late-import shift (#2043). Standalone/WASI never reach here (the
-  // scan only sets the flag for host mode); they keep the native `__date_parse`.
-  if (state.dateParseHostNeeded && hostDateParseLane(ctx) && !ctx.funcMap.has("__date_parse_host")) {
-    const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "f64" }]);
-    addImport(ctx, "env", "__date_parse_host", { kind: "func", typeIdx });
-  }
-
   // ── collectURIImports finalize ──
   // #2500, #6979 — the four URI globals are the pure-Wasm `__uri_encode` /
   // `__uri_decode` helpers on every profile (registered as DEFINED funcs; the
@@ -1484,25 +1356,13 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
 
   // ── collectStringStaticImports finalize ──
   if (state.needsFromCharCode) {
-    if (ctx.nativeStrings) {
-      // #1598: pure-Wasm path — emit __str_fromCharCode helper, no host import.
-      // nativeStrings is forced on for --target wasi / standalone, so this also
-      // covers the no-JS-host case. The call site (calls.ts) routes to the
-      // helper and never registers env.String_fromCharCode in this mode.
-      ensureNativeStringHelpers(ctx);
-    } else {
-      const typeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
-      addImport(ctx, "env", "String_fromCharCode", { kind: "func", typeIdx });
-    }
+    // #1598: pure-Wasm path — emit __str_fromCharCode helper, no host import.
+    // The call site (calls.ts) routes to the helper.
+    ensureNativeStringHelpers(ctx);
   }
   if (state.needsFromCodePoint) {
-    if (ctx.nativeStrings) {
-      // Native strings mode: use pure-Wasm helper, no host import needed
-      ensureNativeStringHelpers(ctx);
-    } else {
-      const typeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
-      addImport(ctx, "env", "String_fromCodePoint", { kind: "func", typeIdx });
-    }
+    // Pure-Wasm helper, no host import.
+    ensureNativeStringHelpers(ctx);
   }
 
   // ── collectJsonImports finalize ──
@@ -1557,31 +1417,17 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
   // host imports unregistered is exactly what selects the native path there.
 
   if (state.forInLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.forInLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.forInLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.forInLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 
   // ── collectInExprStringLiterals finalize ──
   if (state.inExprLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.inExprLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.inExprLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.inExprLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 
@@ -1590,16 +1436,9 @@ export function finalizeUnifiedCollector(ctx: CodegenContext, state: UnifiedColl
     addUnionImports(ctx);
   }
   if (state.objectMethodLiterals.size > 0) {
-    if (ctx.nativeStrings) {
-      ensureNativeStringHelpers(ctx);
-      for (const value of state.objectMethodLiterals) {
-        if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
-      }
-    } else {
-      addStringImports(ctx);
-      for (const value of state.objectMethodLiterals) {
-        addStringConstantGlobal(ctx, value);
-      }
+    ensureNativeStringHelpers(ctx);
+    for (const value of state.objectMethodLiterals) {
+      if (!ctx.stringGlobalMap.has(value)) ctx.stringGlobalMap.set(value, -1);
     }
   }
 

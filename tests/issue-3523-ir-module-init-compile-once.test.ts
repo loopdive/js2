@@ -14,7 +14,7 @@ import {
   verifyIrModuleInitPlan,
   type IrModuleInitPlan,
   type IrModuleInitTarget,
-} from "../src/ir/module-init-plan.js";
+} from "../src/ir/modules/module-init-plan.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
@@ -503,8 +503,8 @@ export function read(): number { return total; }
     return `${shape.body}\nexport function read(): number { return ${shape.read}; }\n`;
   }
   const lanes = [
-    { name: "host-start", target: "gc" as const, deferTopLevelInit: false },
-    { name: "host-deferred", target: "gc" as const, deferTopLevelInit: true },
+    { name: "host-start", target: "standalone" as const, deferTopLevelInit: false },
+    { name: "host-deferred", target: "standalone" as const, deferTopLevelInit: true },
     { name: "standalone-start", target: "standalone" as const, deferTopLevelInit: false },
     { name: "standalone-deferred", target: "standalone" as const, deferTopLevelInit: true },
     // (#3523 R4 gap 3) WASI is the fifth admitted lane. Its startup adapter is
@@ -554,7 +554,7 @@ export function read(): number { return total; }
     return instance.exports as Record<string, unknown>;
   }
 
-  async function directPoisonEvidence(source: string, target: "gc" | "wasi" = "gc"): Promise<string> {
+  async function directPoisonEvidence(source: string, target: "standalone" | "wasi" = "standalone"): Promise<string> {
     try {
       const result = await compile(source, {
         fileName: `issue-3523-scalar-control-${target}.ts`,

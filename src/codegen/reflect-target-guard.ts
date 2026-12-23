@@ -5,11 +5,6 @@ import { emitThrowTypeError } from "./expressions/helpers.js";
 import { ensureObjectRuntime } from "./object-runtime.js";
 import { ensureNativeReflectTargetClassifier } from "./reflect-construct-native.js";
 
-export interface NativeReflectTargetGuardOptions {
-  /** Optional JavaScript-boundary admission predicate used by direct calls. */
-  boundaryAdmissionFuncIdx?: number;
-}
-
 export interface NativeReflectNonObjectGuardOptions {
   /**
    * (#6494 S3) The call site proved from the ARGUMENT EXPRESSION — not from a
@@ -24,17 +19,12 @@ export interface NativeReflectNonObjectGuardOptions {
  * Reject a Reflect target unless it is one of the compiler's ECMAScript
  * Object carriers. The object runtime reserves the closure and instance
  * classifiers before their source-order-independent finalize fills run.
- *
- * Extracted Reflect method closures deliberately omit boundary admission: only
- * a direct call site owns the target-profile decision that permits a caller-
- * supplied JavaScript object to cross that boundary.
  */
 export function emitNativeReflectTargetGuard(
   ctx: CodegenContext,
   fctx: FunctionContext,
   targetLocal: number,
   message: string,
-  options: NativeReflectTargetGuardOptions = {},
 ): void {
   const runtime = ensureObjectRuntime(ctx);
   const closureCarrierIdx = ctx.funcMap.get("__is_closure_prop_carrier");
@@ -114,7 +104,6 @@ export function emitNativeReflectTargetGuard(
   appendClassifier(closureCarrierIdx);
   appendClassifier(nativeTargetIdx);
   appendClassifier(instanceCarrierIdx);
-  appendClassifier(options.boundaryAdmissionFuncIdx);
   fctx.body.push({ op: "i32.eqz" }, { op: "if", blockType: { kind: "empty" }, then: throwInstrs });
 }
 

@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertEquivalent } from "./equivalence/helpers.js";
-import { compile } from "../src/index.js";
+import { assertEquivalent, compile } from "./equivalence/standalone-helpers.js";
 
 describe("Issue #666: await outside async should not block compilation", () => {
   it("compiles code with top-level await pattern", async () => {

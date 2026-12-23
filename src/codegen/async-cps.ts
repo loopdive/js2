@@ -3,7 +3,7 @@
 // Shared async/await CPS analysis and state-machine contracts (#1042/#1373b).
 
 import type { TypeOracle } from "../checker/oracle.js";
-import { awaitIsStaticallyResolved, staticPromiseResolveSettledExpr } from "../ir/async-static.js";
+import { awaitIsStaticallyResolved, staticPromiseResolveSettledExpr } from "../ir/async/async-static.js";
 import { isPromiseType } from "../checker/type-mapper.js";
 import {
   emitSpilledCallAwaitedOperand,
@@ -206,8 +206,8 @@ export function asyncBodyHasConditionalSuspension(fn: ts.FunctionLikeDeclaration
 // (#1373b C-1) `awaitIsStaticallyResolved` + `staticPromiseResolveSettledExpr`
 // moved to the leaf module `async-static.ts` so the IR front-end can import
 // them without an import cycle (this file imports codegen/index.ts, which
-// imports ir/select.ts). Re-exported here for existing callers.
-export { awaitIsStaticallyResolved, staticPromiseResolveSettledExpr } from "../ir/async-static.js";
+// imports the selector). Re-exported here for existing callers.
+export { awaitIsStaticallyResolved, staticPromiseResolveSettledExpr } from "../ir/async/async-static.js";
 
 /** Promise static combinators whose call result is already a real Promise. */
 const PROMISE_COMBINATOR_NAMES = new Set(["all", "race", "any", "allSettled"]);

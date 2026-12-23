@@ -77,7 +77,7 @@ export function emitIncludesSearchValue(
     emitUndefined(ctx, fctx);
   } else if (valType.kind === "f64") {
     fctx.body.push({ op: "f64.const", value: Number.NaN });
-  } else if (valType.kind === "ref_null" && ctx.nativeStrings && valType.typeIdx === ctx.anyStrTypeIdx) {
+  } else if (valType.kind === "ref_null" && valType.typeIdx === ctx.anyStrTypeIdx) {
     fctx.body.push({ op: "ref.null", typeIdx: valType.typeIdx });
   } else {
     return true;
@@ -127,7 +127,7 @@ export function emitIndexOfAbsentSearchValue(
     emitUndefined(ctx, fctx);
   } else if (valType.kind === "f64") {
     fctx.body.push({ op: "f64.const", value: Number.NaN });
-  } else if (valType.kind === "ref_null" && ctx.nativeStrings && valType.typeIdx === ctx.anyStrTypeIdx) {
+  } else if (valType.kind === "ref_null" && valType.typeIdx === ctx.anyStrTypeIdx) {
     fctx.body.push({ op: "ref.null", typeIdx: valType.typeIdx });
   } else {
     return true;

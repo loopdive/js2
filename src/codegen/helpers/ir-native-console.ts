@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { hostFreeEnvironment, type CodegenContext } from "../context/types.js";
+import type { CodegenContext } from "../context/types.js";
 import {
   ensureAnyToStringHelper,
   standaloneConsoleSinkAvailable,
@@ -21,9 +21,7 @@ import {
  * the registered provider, not the target flag, keeps this one lowering for both.
  */
 export function nativeConsoleOutputAvailable(ctx: CodegenContext): boolean {
-  return (
-    hostFreeEnvironment(ctx) && ctx.nativeStrings && (standaloneConsoleSinkAvailable(ctx) || ctx.wasiFdWriteIdx >= 0)
-  );
+  return standaloneConsoleSinkAvailable(ctx) || ctx.wasiFdWriteIdx >= 0;
 }
 
 /** Reuse the native console value renderer, without reinterpreting objects via ToPrimitive. */

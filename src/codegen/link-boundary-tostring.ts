@@ -119,7 +119,7 @@ export function fillLinkBoundaryToStringTagTerminal(ctx: CodegenContext): void {
   if (!emitObjectProtoToStringClassifier(ctx, fctx, 0)) return;
 
   // (#6674) the owner answers its own Date / RegExp / Map / Symbol / … first.
-  if (ctx.nativeStrings) fctx.body.push(...buildTaggedCarrierArms(ctx, 0));
+  fctx.body.push(...buildTaggedCarrierArms(ctx, 0));
   const anyLocal = allocLocal(fctx, `__link_tag_any_${fctx.locals.length}`, { kind: "anyref" });
   fctx.body.push({ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "local.set", index: anyLocal });
 

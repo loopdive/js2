@@ -47,12 +47,12 @@ async function load(path) {
   return import(url);
 }
 const checker = await load("src/checker/index.ts");
-const preparation = await load("src/ir/program-preparation.ts");
-const consumer = await load("src/ir/program-consumer.ts");
-const codec = await load("src/ir/program-codec.ts");
+const preparation = await load("src/ir/prepared-program/program-preparation.ts");
+const consumer = await load("src/ir/prepared-program/program-consumer.ts");
+const codec = await load("src/ir/prepared-program/program-codec.ts");
 const binary = await load("src/emit/binary.ts");
 const wat = await load("src/emit/wat.ts");
-const observation = await load("src/ir/program-observation.ts");
+const observation = await load("src/ir/prepared-program/program-observation.ts");
 const fixtures = [
   {
     name: "main",

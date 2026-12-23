@@ -73,7 +73,7 @@ describe("#1326 Phase 1B — JS-host mode (default) is unchanged", () => {
         return await Promise.resolve(42);
       }
     `,
-      { target: "gc" },
+      { target: "standalone" },
     );
     expect(r.success, JSON.stringify(r.errors)).toBe(true);
     expect(r.wat).not.toContain("Promise_resolve_import");

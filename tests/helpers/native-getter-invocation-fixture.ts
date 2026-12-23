@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect } from "vitest";
-import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.js";
 import { analyzeMultiSource } from "../../src/checker/index.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../../src/ir/program-codec.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../../src/ir/program/prepared-contracts.js";
 import { requireProgram } from "./typed-program-fixtures.js";
 import { planNativeSourceClosureRequirements } from "../../src/ir/program/native-source-closure-requirements.js";
@@ -42,11 +42,11 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import type { IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import type { IrLowerResolver } from "../../src/ir/backend/lower-contracts.js";
 import {
@@ -136,7 +136,6 @@ export function getterInvocationFixture(program: PreparedIrProgram) {
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: input.projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: input.projection.prepared.manifest.policy,
@@ -276,7 +275,7 @@ export function getterInvocationRuntime(f: GetterInvocationFixture) {
   fillGetterInvocationDependencies(f);
   fillNativeInvocationResources(f.tx, f.pack, callables, f.exception);
   fillActualGetterUnits(f);
-  const emitter = new WasmGcEmitter(getterResolver(f)),
+  const emitter = new NeutralEmitter(getterResolver(f)),
     body: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(getter.liftedUnitId)!.handle, body);
   emitter.emitClosureArityOperand(0, body);

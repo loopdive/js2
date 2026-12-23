@@ -20,7 +20,7 @@ import {
 } from "../property-access.js";
 import type { InnerResult } from "../shared.js";
 import { coerceType, compileExpression, ensureLateImport, flushLateImportShifts, valTypesMatch } from "../shared.js";
-import { evaluateConstantCondition } from "../statements/control-flow.js";
+import { evaluateConstantCondition } from "../../shared/constant-condition.js";
 import { nearestDeclaredStructCommonAncestor } from "../struct-hierarchy-layout.js";
 // (#5271 step 5, B3) A constant fold must not erase a TDZ throw.
 import { analyzeTdzAccess, topLevelConstInitializedBeforeAnyUserCode } from "./identifiers.js";

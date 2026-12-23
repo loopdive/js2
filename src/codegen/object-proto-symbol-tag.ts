@@ -80,7 +80,7 @@ const SYMBOL_TO_STRING_TAG_ID = 4;
 export function ensureObjectProtoSymbolTagFn(ctx: CodegenContext): number | undefined {
   const existing = ctx.funcMap.get(OBJECT_PROTO_SYMBOL_TAG_FN);
   if (existing !== undefined) return existing;
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return undefined;
+  if (ctx.anyStrTypeIdx < 0) return undefined;
 
   ensureObjectRuntime(ctx);
   ensureSymbolCarrier(ctx);
@@ -158,7 +158,7 @@ export function emitObjectProtoToStringWithSymbolTag(
   tag: string,
   proof: ObjectToStringTagProof,
 ): ValType | null | undefined {
-  if (!ctx.nativeStrings || receiverExpr === undefined) return undefined;
+  if (receiverExpr === undefined) return undefined;
   flushLateImportShifts(ctx, fctx);
   const symbolTagIdx = ensureObjectProtoSymbolTagFn(ctx);
   if (symbolTagIdx === undefined) return undefined;
@@ -233,7 +233,7 @@ export function tryEmitTaggedToStringInvoke(
   recvExpr: ts.Expression,
   node: ts.Node,
 ): ValType | null | undefined {
-  if (!ctx.nativeStrings || ctx.symbolTypeIdx < 0) return undefined;
+  if (ctx.symbolTypeIdx < 0) return undefined;
   if (!node.getSourceFile().text.includes("toStringTag")) return undefined;
   flushLateImportShifts(ctx, fctx);
   if (ensureObjectProtoToStringRuntimeHelper(ctx) === undefined) return undefined;

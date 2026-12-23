@@ -5,9 +5,14 @@
  */
 import { ts } from "../typescript.js";
 import { evalBodyHasUseStrictDirective } from "../../shared/use-strict-directive.js";
-import type { FoldedEvalDeclarationNames } from "./declaration-names.js";
+import type { FoldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { identifierWritesOf } from "../../shared/binding-writes.js";
-import { evalCallerCapabilities, SLOPPY_SCRIPT_GOAL, staticEarlyError } from "./early-errors.js";
+import {
+  evalCallerCapabilities,
+  SLOPPY_SCRIPT_GOAL,
+  staticEarlyError,
+  type StaticEarlyErrorGoal,
+} from "./early-errors.js";
 
 /**
  * Synthetic file name for the foreign `SourceFile` an eval source is parsed into. Nodes in this file are absent from
@@ -44,6 +49,19 @@ export function parseEvalSource(source: string, inheritedStrict: boolean, caller
   return { sourceFile, statements, bodyIsStrict, evalIsStrict: bodyIsStrict || callerStrict };
 }
 
+/**
+ * (#8042) Whether a Script of `statements` completes with undefined whatever runs: no expression statement lies
+ * outside a nested function, and every other statement's completion is empty or undefined (§14 UpdateEmpty).
+ */
+export function completesWithUndefined(statements: readonly ts.Statement[]): boolean {
+  return !statements.some(holdsExpressionStatement);
+}
+
+function holdsExpressionStatement(node: ts.Node): boolean {
+  if (ts.isExpressionStatement(node)) return true;
+  return !ts.isFunctionLike(node) && ts.forEachChild(node, holdsExpressionStatement) === true;
+}
+
 // A line that may begin, after white space and comments, with Annex B's `-->`. The optional prefix up to a comment's
 // end lets a comment opened on an earlier line count as well.
 const HTML_CLOSE_COMMENT_LINE = /^(?:.*\*\/)?(?:\s|\/\*.*?\*\/)*-->/;
@@ -57,6 +75,24 @@ export function hasHtmlLikeComment(text: string): boolean {
   return (
     text.includes("<!--") || text.split(/\r\n?|[\n\u2028\u2029]/).some((line) => HTML_CLOSE_COMMENT_LINE.test(line))
   );
+}
+
+/** A line's start, then white space and `-->`: an HTML close comment (B.1.1) where the line starts in code. */
+const HTML_CLOSE_COMMENT_START = /(^|[\n\r\u2028\u2029])([^\S\n\r\u2028\u2029]*)-->/g;
+
+/**
+ * (#8141) The text with its Annex B HTML-like comments spelled as `//` comments of the same length, which TypeScript
+ * parses as the spec parses the originals: `<!--` anywhere, and `-->` after only white space at the start of a line,
+ * the text's own start included when `startsLine`. Only a text that holds no quote, backtick, slash or backslash is
+ * rewritten: no string, template, regular expression or comment can then hold one of them or span a line. Undefined
+ * for another text with an HTML-like comment; the text itself when it has none.
+ */
+export function htmlCommentsAsLineComments(text: string, startsLine: boolean): string | undefined {
+  if (!hasHtmlLikeComment(text)) return text;
+  if (/['"`/\\]/.test(text)) return undefined;
+  const lines = startsLine ? text : text.replace(/^[^\n\r\u2028\u2029]*/, "");
+  const firstLine = text.slice(0, text.length - lines.length);
+  return (firstLine + lines.replace(HTML_CLOSE_COMMENT_START, "$1$2//>")).replace(/<!--/g, "//--");
 }
 
 /**
@@ -106,9 +142,97 @@ export function bindsOrEvaluates(node: ts.Node): boolean {
 
 /** Whether the parser reported a syntax error in a foreign Script. */
 function hasParseDiagnostics(sourceFile: ts.SourceFile): boolean {
+  return parseDiagnostics(sourceFile).length > 0;
+}
+
+function parseDiagnostics(sourceFile: ts.SourceFile): readonly ts.Diagnostic[] {
   // `parseDiagnostics` is an internal field on SourceFile.
-  const parseDiag = (sourceFile as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics;
-  return parseDiag !== undefined && parseDiag.length > 0;
+  return (sourceFile as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? [];
+}
+
+/**
+ * (#8134) The TypeScript parse diagnostics that are a SyntaxError of the JavaScript text whatever else it holds, by
+ * the text's strictness. TypeScript reports some valid JavaScript as a parse error (sloppy `010` or `'\8'`, `this?.#f`,
+ * `for ([a = 'x' in {}] of [])`), so a code joins only with a reason: 1109, Expression expected, no production
+ * continues at the token; (#8141) 1138, Parameter declaration expected, no FormalParameter starts at the token; 1121, an
+ * octal literal, a LegacyOctalIntegerLiteral in strict code (§12.9.3.1). 1127 counts by its character (`isSyntaxError`).
+ */
+const SYNTAX_ERROR_CODES = { sloppy: new Set([1109, 1138]), strict: new Set([1109, 1138, 1121]) };
+
+const INVALID_CHARACTER = 1127;
+
+/**
+ * (#8611) A character no token holds outside literals and comments: by the engine's own tables no identifier part, white
+ * space or line terminator, no joiner, and assigned, as a later Unicode version may make an unassigned one an identifier
+ * part. ASCII stays out: the parser also reports 1127 for a stray `#` and a `\` that starts no valid escape.
+ */
+const TOKENLESS_CHARACTER = /^[^\p{ASCII}\p{ID_Continue}\p{White_Space}\p{Cn}\p{Join_Control}\uFEFF]/u;
+
+/** Whether `diagnostic` is a SyntaxError of the JavaScript text for a caller of that strictness. */
+function isSyntaxError(sourceFile: ts.SourceFile, diagnostic: ts.Diagnostic, strict: boolean): boolean {
+  if (diagnostic.code !== INVALID_CHARACTER)
+    return SYNTAX_ERROR_CODES[strict ? "strict" : "sloppy"].has(diagnostic.code);
+  return TOKENLESS_CHARACTER.test(sourceFile.text.slice(diagnostic.start));
+}
+
+/**
+ * (#8134) Whether PerformEval certainly throws a SyntaxError for the text: a proof, where `foldedEvalStaticSyntaxError`
+ * is a refusal check that counts every parse diagnostic. The text's TypeScript parse must be its Script's
+ * (`parsesAsScript`), and every diagnostic be one (`isSyntaxError`). Without a diagnostic, the shared check's early
+ * error decides.
+ */
+export function evalTextCertainlyThrows(
+  call: ts.CallExpression,
+  directEval: boolean,
+  script: ParsedEvalScript,
+): boolean {
+  // (#8281) A return outside a function is invalid even in eval called from a function.
+  const file = script.sourceFile;
+  return (
+    certainlyThrows(file, evalEarlyErrorGoal(call, directEval, script)) ||
+    (parsesAsScript(file) && !hasParseDiagnostics(file) && hasScriptOnlyEarlyError(file))
+  );
+}
+
+/**
+ * Whether a sloppy global Script text, such as a dynamic function's assembled declaration, certainly has a static
+ * SyntaxError: the proof {@link evalTextCertainlyThrows} makes, where {@link sloppyScriptHasStaticSyntaxError} is the
+ * refusal check.
+ */
+export function sloppyScriptCertainlyThrows(sourceFile: ts.SourceFile): boolean {
+  return certainlyThrows(sourceFile, SLOPPY_SCRIPT_GOAL);
+}
+
+function certainlyThrows(sourceFile: ts.SourceFile, goal: StaticEarlyErrorGoal): boolean {
+  if (!parsesAsScript(sourceFile)) return false;
+  const diagnostics = parseDiagnostics(sourceFile);
+  if (diagnostics.length > 0)
+    return diagnostics.every((diagnostic) => isSyntaxError(sourceFile, diagnostic, goal.strict));
+  return staticEarlyError(sourceFile, goal) !== undefined;
+}
+
+/**
+ * Where TypeScript's parse of a Script text is known to differ from the spec's, it is not trusted: a text naming
+ * `await` (TypeScript parses a top-level `await` as an AwaitExpression, where a Script reads an identifier), one where
+ * `async` may be the left operand of `<` (#8611: TypeScript reads `async<a, b>(/x/)` as a generic arrow function), and an
+ * identifier that is escaped or not plain ASCII (TypeScript's identifier tables and its rules for escaped keywords are
+ * not the engine's).
+ */
+function parsesAsScript(sourceFile: ts.SourceFile): boolean {
+  return !/\bawait\b|\basync\s*[</]/.test(sourceFile.text) && !hasEscapedOrNonAsciiIdentifier(sourceFile);
+}
+
+function hasEscapedOrNonAsciiIdentifier(node: ts.Node): boolean {
+  if ((ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) && !/^#?[\w$]*$/.test(node.getText())) return true;
+  return ts.forEachChild(node, hasEscapedOrNonAsciiIdentifier) === true;
+}
+
+function evalEarlyErrorGoal(
+  call: ts.CallExpression,
+  directEval: boolean,
+  script: ParsedEvalScript,
+): StaticEarlyErrorGoal {
+  return { strict: script.evalIsStrict, caller: evalCallerCapabilities(call, directEval) };
 }
 
 /**
@@ -129,10 +253,7 @@ export function foldedEvalStaticSyntaxError(
   if (hasParseDiagnostics(script.sourceFile)) return "Invalid eval source";
   // (#5157) §15.1.1 NewTarget / SuperProperty / SuperCall admissibility is a
   // property of the CALL SITE, not of the eval source.
-  const earlyError = staticEarlyError(script.sourceFile, {
-    strict: script.evalIsStrict,
-    caller: evalCallerCapabilities(call, directEval),
-  });
+  const earlyError = staticEarlyError(script.sourceFile, evalEarlyErrorGoal(call, directEval, script));
   if (earlyError !== undefined || script.evalIsStrict || globalLexicals === undefined) return earlyError;
   for (const name of declarationNames.varNames) {
     if (globalLexicals.has(name)) return `Identifier '${name}' has already been declared`;

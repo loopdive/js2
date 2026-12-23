@@ -3,7 +3,7 @@
 // registered in one batch; each placeholder read must resolve to its own
 // message and module globals emitted before and after must keep their slots.
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#1058 deferred throw-message string constants", () => {
   it("each positioned throw keeps its own message and module globals stay intact", async () => {

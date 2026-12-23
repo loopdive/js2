@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, assertEquivalent } from "./helpers.js";
+import { compileToWasm, assertEquivalent } from "./standalone-helpers.js";
 
 describe("IIFE and call expression tagged templates", () => {
   it("IIFE tagged template — function expression", async () => {

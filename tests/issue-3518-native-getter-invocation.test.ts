@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { closureInvocationPlans, sourceInput } from "./helpers/typed-program-fixtures.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import {
@@ -15,10 +15,12 @@ import {
   requireNativeInvocationReservations,
   requireCompletedNativeInvocation,
   fillNativeInvocationResources,
-  reserveNativeInvocationResources,
 } from "../src/backend/wasmgc/resources/native-invocation.js";
 import { bindNativeSourceClosureCallables } from "../src/backend/wasmgc/resources/native-source-closure-callables.js";
-import { beginNativeSourceClosureEmission, bindNativeSourceClosureUnits } from "../src/ir/program-native-invocation.js";
+import {
+  beginNativeSourceClosureEmission,
+  bindNativeSourceClosureUnits,
+} from "../src/ir/prepared-program/program-native-invocation.js";
 import {
   GETTER_SOURCE,
   CALL_SOURCE,
@@ -235,7 +237,8 @@ describe("issued method-zero reservation and actual source-body dispatch", () =>
   });
   it("requires the exact C1 issuer identity even for a second genuine identical selection", () => {
     const f = getterInvocationFixture(original);
-    const other = deriveNativeObjectAccessRequirements(original, original.runtime[0]!);
+    const equal = decodePreparedIrProgram(encodePreparedIrProgram(original));
+    const other = deriveNativeObjectAccessRequirements(equal, equal.runtime[0]!);
     expect(other.getters).toEqual(f.access.getters);
     expect(() => nativeInvocationGetterDispatch(f.tx, f.pack, other)).toThrow("foreign expected object-access");
   });
@@ -263,24 +266,16 @@ describe("issued method-zero reservation and actual source-body dispatch", () =>
     );
     expect(f.module).toStrictEqual(before);
   });
-  it("refuses another real source closure root issued on the same ledger", () => {
+  it("refuses a second source closure population on the same ledger", () => {
     const f = getterInvocationFixture(original);
     const other = getterRequirements(prepareGetterProgram(GETTER_SOURCE, false, "./other.ts"));
-    const source = beginNativeSourceClosureEmission(f.tx, other.source, {
-      vectors: f.dependencies.vectors,
-      vectorPlan: f.dependencies.vectorPlan,
-    });
-    const dependencies = { ...f.dependencies, source: source.types };
-    const pack = reserveNativeInvocationResources(f.tx, other.invocation!, dependencies);
-    expect(requireNativeInvocationReservations(f.tx, pack, other.invocation!, dependencies)).toBe(pack);
-    expect(source.types.closures.root === f.dependencies.source.closures.root).toBe(false);
-    expect(source.types.closures.signatures[0]!.binding.info.paramTypes).toEqual(
-      f.dependencies.source.closures.signatures[0]!.binding.info.paramTypes,
-    );
     const before = structuredClone(f.module);
-    expect(() => requireNativeInvocationReservations(f.tx, f.pack, f.invocation, dependencies)).toThrow(
-      "substituted expected invocation dependencies",
-    );
+    expect(() =>
+      beginNativeSourceClosureEmission(f.tx, other.source, {
+        vectors: f.dependencies.vectors,
+        vectorPlan: f.dependencies.vectorPlan,
+      }),
+    ).toThrow("duplicate planned resource key");
     expect(f.module).toStrictEqual(before);
   });
   it("does not lend source-call method zero authority when there is no getter demand", () => {

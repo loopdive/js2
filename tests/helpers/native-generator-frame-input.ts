@@ -5,22 +5,24 @@
 import ts from "typescript";
 import { analyzeSource } from "../../src/checker/index.js";
 import { lowerFunctionAstToIr } from "../../src/ir/from-ast.js";
-import { generatorLoweringOption } from "../../src/ir/generator-selection.js";
-import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../../src/ir/async-linear-prepare.js";
+import { generatorLoweringOption } from "../../src/ir/async/generator-selection.js";
+import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../../src/ir/async/async-linear-prepare.js";
 import { legalizeDynamicValues } from "../../src/ir/program/dynamic-value-legalization.js";
 import { AllocSiteRegistry } from "../../src/ir/analysis/alloc-registry.js";
 import type { IrAsyncPlan } from "../../src/ir/core/async-plan.js";
+import type { IrFunction, IrInstr } from "../../src/ir/core/nodes.js";
 import { irVal } from "../../src/ir/core/types.js";
 import { asValueId } from "../../src/ir/nodes.js";
 import { preparedIrCallableSignature } from "../../src/ir/program/abi-signatures.js";
 import { callablePlanAbi } from "../../src/ir/program/callable-results.js";
-import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
-import type { PreparedIrProgram } from "../../src/ir/program.js";
+import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.js";
+import type { PreparedIrProgram } from "../../src/ir/prepared-program/program.js";
 import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
 import type { PreparedIrFunction } from "../../src/ir/runtime/contracts/prepared.js";
 import type { IrFuncRef } from "../../src/ir/core/value-references.js";
 import { requireProgram, sourceInput } from "./typed-program-fixtures.js";
 import { adapterRuntime } from "./prepared-frame-emission-fixtures.js";
+import { TEST_GENERATOR_HOME } from "./generator-home.js";
 
 const policy = {
   backend: "wasmgc",
@@ -107,22 +109,40 @@ export function generatorFrameInput(
 }
 
 /**
- * A source generator's plan, from `lowerFunctionAstToIr` with the generator lowering option, legalized by the lane's
- * `legalizeDynamicValues` unless `legalize` is false (every target but native standalone keeps `dynamic`).
+ * A source generator's plan, from the body unit `lowerFunctionAstToIr` lifts with the generator lowering option
+ * (#8125), legalized by the lane's `legalizeDynamicValues`. The body unit owns `run`'s plan under `run`'s identity.
  */
 export function sourceGeneratorPlan(
   abi: ReturnType<typeof generatorFrameAbi>,
   source: string,
-  legalize = true,
 ): { readonly main: PreparedIrFunction; readonly plan: IrAsyncPlan } | null {
   const decl = analyzeSource(source).sourceFile.statements.find(ts.isFunctionDeclaration)!;
-  const lowered = lowerFunctionAstToIr(decl, {
+  const body = lowerFunctionAstToIr(decl, {
     ownerUnitId: abi.run.unitId,
     paramTypeOverrides: [F64],
-    returnTypeOverride: F64,
     ...generatorLoweringOption(true),
-  }).main;
-  const main = legalize ? legalizeDynamicValues(lowered, new AllocSiteRegistry()) : lowered;
-  const prepared = prepareLinearSuspendingIrFunction(main, GENERATOR_SUSPENSION);
-  return prepared ? { main: prepared.main, plan: prepared.main.asyncPlan! } : null;
+    ownFunctionObject: TEST_GENERATOR_HOME,
+  }).lifted.find((unit) => unit.funcKind === "generator")!;
+  const owned = withoutFunctionObjectParameter({ ...body, unitId: abi.run.unitId, name: abi.run.name });
+  const prepared = prepareLinearSuspendingIrFunction(
+    legalizeDynamicValues(owned, new AllocSiteRegistry()),
+    GENERATOR_SUSPENSION,
+  );
+  return prepared && { main: prepared.main, plan: prepared.main.asyncPlan! };
+}
+
+/**
+ * (#8038) The start suspend hands out the generator's function object, the body unit's first parameter. A lone
+ * plan's `run(seed)` has no function object, so `undefined` stands in: the kernel's creation ignores it.
+ */
+function withoutFunctionObjectParameter(body: IrFunction): IrFunction {
+  const [functionObject, ...params] = body.params;
+  const [entry, ...blocks] = body.blocks;
+  const stand: IrInstr = {
+    kind: "const",
+    value: { kind: "undefined" },
+    result: functionObject!.value,
+    resultType: functionObject!.type,
+  };
+  return { ...body, params, blocks: [{ ...entry!, instrs: [stand, ...entry!.instrs] }, ...blocks] };
 }

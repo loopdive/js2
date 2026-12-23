@@ -12,8 +12,7 @@
 // sparse-array fix (matching the `new Array(n)` path), so holes render as ""
 // (§23.1.3.18 step 7.c/d) → ",,".
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runStr(src: string): Promise<unknown> {
   const result = await compile(src, { fileName: "test.ts" });

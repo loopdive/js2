@@ -72,7 +72,7 @@ export function tryCompileClassToPrimitiveOperand(
   fctx: FunctionContext,
   expr: ts.Expression,
 ): RawToPrimitiveOperand | undefined {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return undefined;
+  if (ctx.anyStrTypeIdx < 0) return undefined;
   const inner = unwrapTypeOnly(expr);
   const name = resolveStructNameForExpr(ctx, fctx, inner);
   if (name === undefined || ctx.funcMap.get(`${name}_@@toPrimitive`) === undefined) return undefined;

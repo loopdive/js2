@@ -1,8 +1,29 @@
 import { describe, it, expect } from "vitest";
 import { compileToObject } from "../src/index.js";
-import { type RelocEntry, type SymbolInfo } from "../src/emit/object.js";
 import { RELOC, SYM_FLAGS, SYMTAB, LINKING_SUBSECTION } from "../src/emit/opcodes.js";
 import { compile } from "../src/index.js";
+import { codeImmediates, type ImmediateKind } from "./helpers/wasm-code-immediates.js";
+
+interface RelocEntry {
+  type: number;
+  offset: number;
+  symbolIndex: number;
+}
+
+interface SymbolInfo {
+  kind: number;
+  name: string;
+  index: number;
+  flags: number;
+}
+
+/** The relocation type and symbol kind of each index-immediate kind. */
+const RELOCATION_OF: Record<ImmediateKind, { type: number; symbolKind?: number }> = {
+  func: { type: RELOC.R_WASM_FUNCTION_INDEX_LEB, symbolKind: SYMTAB.SYMTAB_FUNCTION },
+  global: { type: RELOC.R_WASM_GLOBAL_INDEX_LEB, symbolKind: SYMTAB.SYMTAB_GLOBAL },
+  tag: { type: RELOC.R_WASM_TAG_INDEX_LEB, symbolKind: SYMTAB.SYMTAB_EVENT },
+  type: { type: RELOC.R_WASM_TYPE_INDEX_LEB },
+};
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -33,6 +54,7 @@ function readName(bytes: Uint8Array, offset: number): [string, number] {
 interface ParsedSection {
   id: number;
   name?: string; // for custom sections
+  start: number; // byte offset of the section id
   offset: number; // byte offset of section payload in the binary
   size: number;
   payload: Uint8Array;
@@ -44,6 +66,7 @@ function parseSections(binary: Uint8Array): ParsedSection[] {
   let pos = 8; // skip magic + version
 
   while (pos < binary.length) {
+    const start = pos;
     const id = binary[pos]!;
     pos++;
     const [size, sizeLen] = readULEB128(binary, pos);
@@ -59,7 +82,7 @@ function parseSections(binary: Uint8Array): ParsedSection[] {
       name = n;
     }
 
-    sections.push({ id, name, offset: payloadStart, size, payload });
+    sections.push({ id, name, start, offset: payloadStart, size, payload });
   }
 
   return sections;
@@ -151,6 +174,8 @@ function parseLinkingSection(payload: Uint8Array): {
 
 // ── Tests ────────────────────────────────────────────────────────────
 
+// Standalone (the default target) objects come from the executable pipeline (#8082).
+
 // Use a shared compilation result to avoid repeated TS compilation overhead.
 // Each describe block compiles once and runs multiple assertions.
 
@@ -160,6 +185,8 @@ describe("Object file emission", () => {
   let callResult: ReturnType<typeof compileToObject>;
   let classResult: ReturnType<typeof compileToObject>;
   let importResult: ReturnType<typeof compileToObject>;
+  let throwResult: ReturnType<typeof compileToObject>;
+  let globalResult: ReturnType<typeof compileToObject>;
 
   // Compile all test programs up front
   it("compiles test programs", { timeout: 30000 }, () => {
@@ -170,12 +197,13 @@ describe("Object file emission", () => {
     `);
     expect(addResult.success).toBe(true);
 
+    // Recursive, so the optimiser keeps a real call to the local helper.
     callResult = compileToObject(`
       function helper(x: number): number {
-        return x + 1;
+        return x > 0 ? helper(x - 1) + 1 : 0;
       }
-      export function main(): number {
-        return helper(42);
+      export function main(n: number): number {
+        return helper(n);
       }
     `);
     expect(callResult.success).toBe(true);
@@ -196,13 +224,35 @@ describe("Object file emission", () => {
     `);
     expect(classResult.success).toBe(true);
 
-    // Use console.log which generates env imports in this compiler
+    // An ambient function declaration is an `env` import on standalone.
     importResult = compileToObject(`
+      declare function report(x: number): void;
       export function greet(x: number): void {
-        console.log(x);
+        report(x);
       }
     `);
     expect(importResult.success).toBe(true);
+
+    throwResult = compileToObject(`
+      export function guarded(n: number): number {
+        try {
+          if (n > 1) throw new Error("too big");
+          return 1;
+        } catch (e) {
+          return 2;
+        }
+      }
+    `);
+    expect(throwResult.success).toBe(true);
+
+    globalResult = compileToObject(`
+      let counter = 0;
+      export function inc(): number {
+        counter = counter + 1;
+        return counter;
+      }
+    `);
+    expect(globalResult.success).toBe(true);
   });
 
   it("starts with wasm magic bytes", () => {
@@ -248,7 +298,6 @@ describe("Object file emission", () => {
     const linking = findCustomSection(sections, "linking")!;
     const { symbols } = parseLinkingSection(linking.payload);
 
-    // console.log(number) creates an import like console_log_number
     const undefinedSyms = symbols.filter(
       (s) => s.kind === SYMTAB.SYMTAB_FUNCTION && (s.flags & SYM_FLAGS.WASM_SYM_UNDEFINED) !== 0,
     );
@@ -316,6 +365,90 @@ describe("Object file emission", () => {
     expect(sectionIndex).toBe(codeSectionOrdinal);
   });
 
+  it("each relocation names a 5-byte immediate holding its target's index", () => {
+    for (const result of [callResult, classResult, throwResult, globalResult]) {
+      const sections = parseSections(result.object);
+      const code = sections.find((s) => s.id === 10)!;
+      const { entries } = parseRelocSection(findCustomSection(sections, "reloc.CODE")!.payload);
+      const { symbols } = parseLinkingSection(findCustomSection(sections, "linking")!.payload);
+      const byOffset = new Map(codeImmediates(code.payload).map((imm) => [imm.offset, imm]));
+      for (const r of entries) {
+        const imm = byOffset.get(r.offset);
+        expect(imm, `relocation at ${r.offset} is not an index immediate`).toBeDefined();
+        const expected = RELOCATION_OF[imm!.kind];
+        expect(r.type).toBe(expected.type);
+        expect(imm!.width).toBe(5);
+        if (expected.symbolKind === undefined) {
+          expect(r.symbolIndex).toBe(imm!.value);
+        } else {
+          expect(symbols[r.symbolIndex]!.kind).toBe(expected.symbolKind);
+          expect(symbols[r.symbolIndex]!.index).toBe(imm!.value);
+        }
+      }
+    }
+  });
+
+  it("relocates every index immediate of the code section, with the executable's values", async () => {
+    const sources = {
+      class: `
+        class Point {
+          x: number;
+          y: number;
+          constructor(x: number, y: number) { this.x = x; this.y = y; }
+        }
+        export function makePoint(): number { const p = new Point(1, 2); return p.x + p.y; }`,
+      throw: `
+        export function guarded(n: number): number {
+          try { if (n > 1) throw new Error("too big"); return 1; } catch (e) { return 2; }
+        }`,
+    };
+    for (const [label, source] of Object.entries(sources)) {
+      const object = compileToObject(source);
+      const executable = await compile(source);
+      expect(object.success && executable.success, label).toBe(true);
+      const sections = parseSections(object.object);
+      const relocated = new Map(
+        parseRelocSection(findCustomSection(sections, "reloc.CODE")!.payload).entries.map((r) => [r.offset, r.type]),
+      );
+      const immediates = codeImmediates(sections.find((s) => s.id === 10)!.payload);
+      const reference = codeImmediates(parseSections(executable.binary).find((s) => s.id === 10)!.payload);
+      expect(immediates.map(({ kind, value }) => ({ kind, value }))).toEqual(
+        reference.map(({ kind, value }) => ({ kind, value })),
+      );
+      for (const imm of immediates) {
+        expect(imm.width, `${label}: ${imm.kind} ${imm.value} at ${imm.offset}`).toBe(5);
+        expect(relocated.get(imm.offset), `${label}: ${imm.kind} at ${imm.offset}`).toBe(RELOCATION_OF[imm.kind].type);
+      }
+      expect(relocated.size).toBe(immediates.length);
+      if (label === "throw") expect(immediates.some((imm) => imm.kind === "tag")).toBe(true);
+    }
+  });
+
+  it("relocates module-global accesses", () => {
+    const sections = parseSections(globalResult.object);
+    const { entries } = parseRelocSection(findCustomSection(sections, "reloc.CODE")!.payload);
+    expect(entries.some((r) => r.type === RELOC.R_WASM_GLOBAL_INDEX_LEB)).toBe(true);
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(globalResult.object));
+    const inc = instance.exports.inc as () => number;
+    expect([inc(), inc()]).toEqual([1, 2]);
+  });
+
+  it("relocates throw and catch tags", () => {
+    const sections = parseSections(throwResult.object);
+    const { entries } = parseRelocSection(findCustomSection(sections, "reloc.CODE")!.payload);
+    expect(entries.some((r) => r.type === RELOC.R_WASM_TAG_INDEX_LEB)).toBe(true);
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(throwResult.object));
+    const guarded = instance.exports.guarded as (n: number) => number;
+    expect([guarded(0), guarded(5)]).toEqual([1, 2]);
+  });
+
+  it("is a valid module that runs like the executable output", () => {
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(addResult.object));
+    expect((instance.exports.add as CallableFunction)(2, 3)).toBe(5);
+    const caller = new WebAssembly.Instance(new WebAssembly.Module(callResult.object));
+    expect((caller.exports.main as CallableFunction)(42)).toBe(42);
+  });
+
   it("existing emitBinary still works the same", { timeout: 15000 }, async () => {
     const result = await compile(`
       export function add(a: number, b: number): number {
@@ -328,5 +461,18 @@ describe("Object file emission", () => {
     expect(result.binary[1]).toBe(0x61);
     expect(result.binary[2]).toBe(0x73);
     expect(result.binary[3]).toBe(0x6d);
+  });
+
+  it("the source-map encoding writes emitBinary's bytes plus only the sourceMappingURL section", async () => {
+    const source = `
+      class Point { x: number; constructor(x: number) { this.x = x; } }
+      export function f(n: number): number { try { return new Point(n).x; } catch (e) { return -1; } }
+    `;
+    const plain = await compile(source);
+    const mapped = await compile(source, { sourceMap: true });
+    expect(plain.success && mapped.success).toBe(true);
+    const last = parseSections(mapped.binary).at(-1)!;
+    expect(last.name).toBe("sourceMappingURL");
+    expect(mapped.binary.slice(0, last.start)).toEqual(plain.binary);
   });
 });

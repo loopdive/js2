@@ -17,14 +17,14 @@ import { compile } from "../src/index.js";
  * (`destructureParamObject` / `destructureParamObjectExternref`) paths.
  */
 
-async function run(src: string, target: "gc" | "standalone"): Promise<number | undefined> {
+async function run(src: string, target: "standalone" | "standalone"): Promise<number | undefined> {
   const r = await compile(src, { fileName: "test.ts", target });
   expect(r.success, r.success ? "" : r.errors.map((e) => e.message).join("\n")).toBe(true);
   const { instance } = await WebAssembly.instantiate(r.binary, r.importObject ?? {});
   return (instance.exports as { test?: () => number }).test?.();
 }
 
-const targets: Array<"gc" | "standalone"> = ["gc", "standalone"];
+const targets: Array<"gc" | "standalone"> = ["standalone"];
 
 describe("#2569 — computed key in a destructuring pattern is evaluated", () => {
   for (const target of targets) {

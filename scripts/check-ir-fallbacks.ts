@@ -10,7 +10,7 @@
  * baseline. Decreases (or equal counts) succeed and (when run with `--update`)
  * refresh the committed baseline.
  *
- * Categories — see `IrFallbackReason` in `src/ir/select.ts`:
+ * Categories — see `IrFallbackReason` in `src/legacy/ir-bridge/selection/select.ts`:
  *
  *   unintended (must not increase, target = 0):
  *     - body-shape-rejected   — Phase-1 statement-shape gate
@@ -58,34 +58,28 @@ import { analyzeFiles } from "../src/checker/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildIrUnitTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../src/ir/select-identity.js";
-import type { IrFallback, IrFallbackReason, IrSelection } from "../src/ir/select.js";
+import {
+  planIrCompilationByIdentity,
+  projectIrSelectionToLegacy,
+} from "../src/legacy/ir-bridge/selection/select-identity.js";
+import type { IrFallback, IrFallbackReason, IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
-import { makeIrHostDateSnapshotResolver } from "../src/ir/host-date.js";
-import { makeIrHostGlobalResolver, makeIrHostVoidCallbackResolver } from "../src/ir/host-extern.js";
-import { makeIrPromiseDelayResolver } from "../src/ir/promise-delay.js";
-import { makeIrCheckerSelectionOptions, makeIrIdentityModuleBindingResolver } from "../src/ir/module-bindings.js";
+import { makeIrHostGlobalResolver } from "../src/ir/host/host-extern.js";
+import { makeIrPromiseDelayResolver } from "../src/ir/async/promise-delay.js";
+import {
+  makeIrCheckerSelectionOptions,
+  makeIrIdentityModuleBindingResolver,
+} from "../src/ir/modules/module-bindings.js";
 import {
   makeIrIdentityImportedFunctionResolver,
   projectIrIdentityImportedFunctionResolverToLegacy,
-} from "../src/ir/imported-functions.js";
+} from "../src/ir/modules/imported-functions.js";
 import { compile, compileFiles } from "../src/index.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
 const BASELINE_PATH = join(REPO_ROOT, "scripts/ir-fallback-baseline.json");
 const CORPUS_ROOTS = [join(REPO_ROOT, "website/playground/examples")];
-const IMPORTED_HOF_ENTRY_FILES = new Set(
-  [
-    "website/playground/examples/benchmarks.ts",
-    "website/playground/examples/benchmarks/array.ts",
-    "website/playground/examples/benchmarks/dom.ts",
-    "website/playground/examples/benchmarks/fib.ts",
-    "website/playground/examples/benchmarks/loop.ts",
-    "website/playground/examples/benchmarks/string.ts",
-    "website/playground/examples/benchmarks/style.ts",
-  ].map((file) => resolve(REPO_ROOT, file)),
-);
 
 /** Reasons that must NOT increase vs. baseline. */
 const UNINTENDED: ReadonlySet<IrFallbackReason> = new Set([
@@ -217,29 +211,26 @@ export function planIrFallbackGateEntry(graph: IrFallbackPlanningGraph): IrSelec
     return undefined;
   }
 
-  // (#2856) Thread the SAME host-extern options the real compiler passes
-  // (`planIrOverlay` in src/codegen/index.ts) so the gate's selector
-  // verdicts match production exactly: JS-host mode (the corpus is
-  // playground/browser code) + the shared checker-backed ambient-global
-  // resolver.
+  // (#2856, #8057) Thread the SAME options the real compiler passes
+  // (`planIrOverlay` in src/codegen/index.ts) on the STANDALONE target, the
+  // only WasmGC target: no JS host externs (`jsHostExterns` false), native
+  // strings (so `Map` bindings live in the native `$Map`), the standalone
+  // Promise-delay lane, and the shared checker-backed ambient-global resolver.
   const identitySelection = planIrCompilationByIdentity(
     sourceFile,
     identityContext,
     {
       experimentalIR: true,
       trackFallbacks: true,
-      jsHostExterns: true,
+      jsHostExterns: false,
       resolveHostGlobal: makeIrHostGlobalResolver(checker),
-      hostVoidCallbacks: makeIrHostVoidCallbackResolver(checker),
-      hostDateSnapshots: makeIrHostDateSnapshotResolver(checker),
       promiseDelays: makeIrPromiseDelayResolver(checker),
       importedFunctions,
       resolveModuleBinding: makeIrIdentityModuleBindingResolver(
         checker,
         {
           numberStorage: "f64",
-          allowHostExterns: true,
-          allowBuiltinMapExtern: true,
+          allowNativeMapStorage: true,
           scriptVarModel: "statement-and-for-heads",
         },
         identityContext,
@@ -328,48 +319,48 @@ async function aggregate(): Promise<{
     }
     let productionResult: Awaited<ReturnType<typeof compileFiles>> | undefined;
     try {
-      // The production receipt is the DEFAULT profile (native-first since
-      // #6708). #7091 lets the IR claim the JS environment's platform
-      // capabilities (DOM, declared APIs) under the native regime, so the
-      // `#3214 A+B1` invariant below holds on what users actually compile;
-      // the selector ledger above still names the browser/JS-host shapes.
+      // (#8057) The production receipt is the standalone target, the only
+      // WasmGC target once the JS host mode leaves main. The JS-host-only
+      // `#3214 A+B1` invariant (the DOM benchmark entries' `main` emitted
+      // through IR via host externs) left with the gc target.
       productionResult = await compileFiles(filePath, {
+        target: "standalone",
         experimentalIR: true,
         trackIrOutcomes: true,
       });
-      if (
-        IMPORTED_HOF_ENTRY_FILES.has(resolve(filePath)) &&
-        !(productionResult.irCompiledFuncs ?? []).includes("main")
-      ) {
-        throw new Error(`#3214 A+B1 gate invariant: ${relative(REPO_ROOT, filePath)}::main was not emitted through IR`);
-      }
       for (const e of productionResult.irPostClaimErrors ?? []) {
         const kind = (POST_CLAIM_KINDS as readonly string[]).includes(e.kind) ? (e.kind as PostClaimKind) : "lower";
         const cls = normalizeMessageClass(e.message);
         postClaim[kind][cls] = (postClaim[kind][cls] ?? 0) + 1;
       }
-    } catch (error) {
-      if (IMPORTED_HOF_ENTRY_FILES.has(resolve(filePath))) throw error;
-      // Other example-file compile failures are not the gate's concern. Their
+    } catch {
+      // Example-file compile failures are not the gate's concern. Their
       // preliminary selector fallbacks remain visible because no terminal
       // production outcome exists to reconcile them.
     }
+    // (#3519, #8057) An IR contract violation (an untyped throw after claim)
+    // is never an accepted fallback: fail the gate on any example file.
+    const invariant = productionResult?.irOutcomes?.find((outcome) => outcome.kind === "invariant");
+    if (invariant) {
+      throw new Error(
+        `IR gate invariant: ${relative(REPO_ROOT, filePath)}::${invariant.displayName} ${invariant.code ?? ""}`.trim(),
+      );
+    }
 
-    // Prepared async discovery uses the same host-source lane as the bounded
-    // readiness census. `compileFiles` intentionally has a smaller ambient
-    // library and therefore cannot observe these Promise/Date/console-backed
-    // prepared components; keep it above for the multi-file post-claim meter,
-    // but reconcile its preliminary `async-function` labels with the actual
-    // production host outcome.
+    // Prepared async discovery uses a single-source compile. `compileFiles`
+    // intentionally has a smaller ambient library and therefore cannot
+    // observe these Promise/Date/console-backed prepared components; keep it
+    // above for the multi-file post-claim meter, but reconcile its preliminary
+    // `async-function` labels with the single-source standalone outcome.
     let terminalOutcomes = productionResult?.irOutcomes ?? [];
     if ((selection.fallbacks ?? []).some((fallback) => fallback.reason === "async-function")) {
-      const hostResult = await compile(readFileSync(filePath, "utf8"), {
+      const singleSourceResult = await compile(readFileSync(filePath, "utf8"), {
         fileName: filePath,
-        target: "gc",
+        target: "standalone",
         experimentalIR: true,
         trackIrOutcomes: true,
       });
-      terminalOutcomes = hostResult.irOutcomes ?? [];
+      terminalOutcomes = singleSourceResult.irOutcomes ?? [];
     }
     const effective = reconcileFallbackGateFallbacks(selection.fallbacks ?? [], terminalOutcomes, filePath);
     const fileReasons: Partial<Record<IrFallbackReason, number>> = {};

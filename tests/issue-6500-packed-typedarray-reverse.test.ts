@@ -79,7 +79,7 @@ describe("#6500 — a packed TypedArray's reverse() must compile", () => {
     const src =
       "export function probe(): number { const ta = new Float64Array(8); ta.reverse(); return 1; }\n" +
       "export function other(): number { const a = [3, 1, 2]; a.reverse(); a.sort(); return a[0]; }";
-    for (const target of ["gc", "standalone"] as const) {
+    for (const target of ["standalone"] as const) {
       const res = await build(src, target);
       expect(res.success, target).toBe(true);
       expect(res.binary.byteLength, target).toBeGreaterThan(0);

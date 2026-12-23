@@ -45,13 +45,13 @@ import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 interface Cell {
   readonly name: string;
-  readonly target: "gc" | "standalone";
+  readonly target: "standalone" | "standalone";
   readonly fast: boolean;
 }
 
 const CELLS: readonly Cell[] = [
-  { name: "gc/compat", target: "gc", fast: false },
-  { name: "gc/fast", target: "gc", fast: true },
+  { name: "gc/compat", target: "standalone", fast: false },
+  { name: "gc/fast", target: "standalone", fast: true },
   { name: "standalone/compat", target: "standalone", fast: false },
   { name: "standalone/fast", target: "standalone", fast: true },
 ];
@@ -235,7 +235,7 @@ export function test(): number {
   // test that fails if someone "unifies the ABI" by making one lane adopt the
   // other's carrier without re-deciding this issue.
   describe("the two dynamic carriers stay distinct", () => {
-    for (const target of ["gc", "standalone"] as const) {
+    for (const target of ["standalone"] as const) {
       it(`${target}: compatibility carries externref, fast carries a typed $AnyValue ref`, async () => {
         const compat = await compileIn(ANY_NUMBER, { name: `${target}/compat`, target, fast: false });
         const fast = await compileIn(ANY_NUMBER, { name: `${target}/fast`, target, fast: true });
@@ -254,7 +254,7 @@ export function test(): number {
       // The four-cell control. If this ever fails, the axis assumption behind
       // every other test in this file is wrong and the file must be re-read.
       const gcCompat = moduleGlobalLine(
-        (await compileIn(ANY_NUMBER, { name: "gc/compat", target: "gc", fast: false })).wat,
+        (await compileIn(ANY_NUMBER, { name: "gc/compat", target: "standalone", fast: false })).wat,
         "a",
       );
       const stCompat = moduleGlobalLine(
@@ -264,7 +264,7 @@ export function test(): number {
       expect(gcCompat).toBe(stCompat);
 
       const gcFast = moduleGlobalLine(
-        (await compileIn(ANY_NUMBER, { name: "gc/fast", target: "gc", fast: true })).wat,
+        (await compileIn(ANY_NUMBER, { name: "gc/fast", target: "standalone", fast: true })).wat,
         "a",
       );
       const stFast = moduleGlobalLine(

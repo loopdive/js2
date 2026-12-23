@@ -1,0 +1,505 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
+// lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
+
+import { identifierValueSymbol, isNonReferenceName } from "../../shared/binding-writes.js";
+import {
+  supportsIrBackendTargetCapability,
+  type IrBackendTargetCapability,
+  type IrBackendTargetProfile,
+} from "../backend/legality.js";
+import { ts } from "../../ts-api.js";
+import { staticRegExpPairEngineCompiles } from "../../regexp-compiler/static-pair.js";
+import type { BlockFunctionHomes } from "../functions/annexb-block-function-values.js";
+import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../../frontend/boolean-return-boundary.js";
+import { completesWithUndefined } from "../../frontend/eval/script.js";
+import {
+  checkerScalar,
+  nativeDynamicLane,
+  type ProgramDynamicContracts,
+  type RefusalOwners,
+} from "../dynamic/source-dynamic-contracts.js";
+import { generatorLoweringOption } from "../async/generator-selection.js";
+import type { IrDerivedUnitProvenance } from "../identity.js";
+import { nearestKnownUnit } from "../../shared/contracts/identity-values.js";
+import type { LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
+import { liftSharedFunctions } from "../objects/shared-functions.js";
+import type { TypeOracle } from "../../checker/oracle.js";
+import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "../from-ast.js";
+import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
+import type { buildIrPlanningIdentityContext } from "../planning-identity.js";
+import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
+import { makeModuleInitSynthetic } from "../modules/module-init.js";
+import { isResolvedBinding, type ModuleExports } from "../modules/module-export-resolution.js";
+import {
+  bigIntOperandOption,
+  bindingDeclarationCandidates,
+  type IrModuleBindingIdentity,
+} from "../modules/module-bindings.js";
+import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
+import { irDynamic, irVal, type IrType } from "../core/types.js";
+import { demoteToLegacy } from "../outcomes.js";
+import { irUnitFuncRef } from "../core/callable-bindings.js";
+import type { AbortBodies } from "../control-flow/abort-bodies.js";
+import { PreparedIrProgramInvariantError } from "../program/errors.js";
+import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
+import { sourceCallableUnit, type FunctionValueGlobal } from "../functions/function-declaration-values.js";
+import { isClassMemberDeclaration } from "../classes/class-values.js";
+import {
+  isLiteralFunctionSite,
+  literalFunctionDeclaration,
+  type LiteralDynamicCodeReceipt,
+} from "../eval/literal-dynamic-code.js";
+import type { SourceClosureInvocationPlan } from "../functions/source-closure-invocation.js";
+import { prepareConversionResolvers } from "../../frontend/builtins/prepare-number-conversion.js";
+import { pristineBuiltinGlobal } from "../realm/builtin-global-binding.js";
+import type { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
+import { prepareNativeStringOutputResolver } from "../../frontend/builtins/prepare-string-output.js";
+import type { NativeAsyncSourceFamilies } from "./program-native-async-source.js";
+import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../async/promise-delay-lowering.js";
+
+type TerminalUnit = IrUnitInventory["terminalUnits"][number];
+
+/** What the producer prepared before any body. */
+export interface SourceUnitLowering {
+  readonly input: {
+    readonly entrySource: ts.SourceFile;
+    readonly entrySourceGoal?: "script" | "module";
+    readonly checker: ts.TypeChecker;
+    readonly oracle?: TypeOracle;
+    readonly policy: RuntimeManifestPolicy;
+    readonly sourceFiles: readonly ts.SourceFile[];
+  };
+  readonly identity: ReturnType<typeof buildIrPlanningIdentityContext>;
+  readonly allocations: AllocSiteRegistry;
+  readonly dynamicContracts: ProgramDynamicContracts;
+  /** (#8372) The program's one `Object.create(null)` source proof, on the native dynamic lane. */
+  readonly objectCreate: ReturnType<typeof prepareObjectCreateProof> | undefined;
+  readonly signatures: ReadonlyMap<
+    IrUnitId,
+    { readonly params: readonly IrType[]; readonly returnType: IrType | null }
+  >;
+  readonly bodyResults: ReadonlyMap<IrUnitId, IrType | null>;
+  readonly globals: readonly {
+    readonly binding: ModuleBindingGlobal;
+    readonly identity: IrModuleBindingIdentity | FunctionValueGlobal["identity"];
+  }[];
+  readonly globalByDeclaration: ReadonlyMap<ts.Declaration, SourceUnitLowering["globals"][number]>;
+  readonly postStartupUnits: ReadonlySet<IrUnitId>;
+  /** Each source's Prepared module-init statements (`preparedModuleInitPopulations`). */
+  readonly moduleInitStatements: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
+  /** The program's export resolution (`createModuleExports`). */
+  readonly moduleExports: ModuleExports;
+  readonly exportedUnits: ReadonlySet<IrUnitId>;
+  readonly closureInvocations: ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan>;
+  readonly closureCallableParameters: ReadonlySet<ts.Node | undefined>;
+  readonly functionValues: ReturnType<NonNullable<IrFromAstResolver["moduleInitFunctionValues"]>>;
+  readonly blockFunctionHomes: BlockFunctionHomes | undefined;
+  readonly directCalls: ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan>;
+  readonly nativeFamily: NativeAsyncSourceFamilies | undefined;
+  readonly nativeStringValues: boolean;
+  readonly nativeStringOutput: boolean;
+  /** The native Promise-delay plans by source, when that projection is selected. */
+  readonly promiseDelaysBySource: ReadonlyMap<ts.SourceFile, IrPromiseDelayLoweringPlans> | undefined;
+  readonly certifiedDelays: ReadonlyMap<IrUnitId, IrPromiseDelayLoweringPlan>;
+  /** The source-map context of a unit's body, when a source map is captured. */
+  readonly sourceMap: ((unit: TerminalUnit) => IrFunctionSourceMapContext) | undefined;
+  /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
+  readonly abortBodies: AbortBodies | undefined;
+  /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
+  readonly literalCode: Pick<
+    LiteralDynamicCodeReceipt,
+    | "typeErrorEvalSites"
+    | "evalCalls"
+    | "localEvalVars"
+    | "privateEvalSites"
+    | "syntaxErrorEvalSites"
+    | "syntaxErrorFunctionSites"
+    | "guardedCalls"
+    | "functionSites"
+    | "completionSources"
+    | "lexicalBlockEvalSources"
+    | "publishingEvalSources"
+    | "callerEvalFunctions"
+  >;
+}
+
+type LoweredSourceUnit = {
+  readonly lowered: ReturnType<typeof lowerFunctionAstToIr>;
+  readonly functions: readonly IrFunction[];
+};
+
+/** `unit`'s body lowered from its AST, and its functions legalized. */
+export function lowerSourceUnit(lowering: SourceUnitLowering, unit: TerminalUnit): LoweredSourceUnit {
+  const { identity, nativeFamily } = lowering;
+  const family = nativeFamily?.functions.get(unit.id);
+  if (family) nativeFamily!.assertCurrent(unit.id);
+  // A native async family's or a certified Promise-delay's frame is planned around the bodies it holds.
+  const abortBodies = family || lowering.certifiedDelays.has(unit.id) ? undefined : lowering.abortBodies;
+  if (!abortBodies) return lowerUnitOnce(lowering, unit, family, undefined);
+  // A script's module-init has no declaration: a refusal no function inside it owns stays the program's.
+  const declaration = identity.declarationByUnitId.get(unit.id);
+  const result = abortBodies.lower(lowering.allocations, declaration, () =>
+    lowerUnitOnce(lowering, unit, family, abortBodies),
+  );
+  abortBodies.report(result.functions, sourceFunctionOf(identity, result.lowered.liftedUnitProvenance));
+  return result;
+}
+
+function lowerUnitOnce(
+  lowering: SourceUnitLowering,
+  unit: TerminalUnit,
+  family: ReturnType<NativeAsyncSourceFamilies["functions"]["get"]>,
+  abortBodies: AbortBodies | undefined,
+): LoweredSourceUnit {
+  const { input, identity, dynamicContracts } = lowering;
+  const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
+  // A home as this unit reads it.
+  const unitBinding = (global: SourceUnitLowering["globals"][number]): ModuleBindingGlobal => ({
+    ...global.binding,
+    ownerUnitId: unit.id,
+    ...(lowering.postStartupUnits.has(unit.id) ? { omitTdzReadCheck: true as const } : {}),
+  });
+  const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
+    const shorthand = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    let symbol = identifierValueSymbol(input.checker, node);
+    const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
+    if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
+    // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
+    const declarations = imported
+      ? [symbol?.valueDeclaration]
+      : bindingDeclarationCandidates(node, input.checker, "with-for-in-of-heads");
+    // A lib declaration can hide a script lexical even when its own declaration has a source symbol.
+    const scriptLexical = () => {
+      if (
+        input.policy.target === "host" ||
+        !(source.flags & ts.NodeFlags.JavaScriptFile) ||
+        imported ||
+        ts.isExternalModule(source) ||
+        source !== node.getSourceFile() ||
+        !declarations.some(Boolean) ||
+        declarations.some((d) => d && !d.getSourceFile().isDeclarationFile) ||
+        isNonReferenceName(node)
+      )
+        return;
+      const matches = source.statements.flatMap((stmt) =>
+        ts.isVariableStatement(stmt) && stmt.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
+          ? stmt.declarationList.declarations.filter((d) => ts.isIdentifier(d.name) && d.name.text === node.text)
+          : [],
+      );
+      return matches.length === 1 ? lowering.globalByDeclaration.get(matches[0]!) : undefined;
+    };
+    const global =
+      lowering.blockFunctionHomes?.resolve(node, symbol) ??
+      (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
+      declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean) ??
+      scriptLexical();
+    if (!global) return undefined;
+    if (writeValue && !global.identity.mutable)
+      demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
+    return unitBinding(global);
+  };
+  const resolver: IrFromAstResolver = {
+    sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
+    sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
+    resolveModuleBinding: resolveBinding,
+    resolveNamespaceExport: (access) => {
+      const declaration = lowering.moduleExports.namespaceMember(access);
+      const global =
+        declaration && isResolvedBinding(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
+      return global && unitBinding(global);
+    },
+    defaultExportHome: (statement) => {
+      const global = lowering.globalByDeclaration.get(statement);
+      return global && unitBinding(global);
+    },
+    ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
+    readsScriptVarProperty: (node) =>
+      dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
+    readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
+    // A single eval can contain both private lexical declarations and Annex B
+    // copies. Only declarations in the publication plan own a global cell.
+    ownsEvalVar: (node) =>
+      (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+      !!node.name &&
+      ts.isIdentifier(node.name) &&
+      lowering.literalCode.publishingEvalSources.get(node.getSourceFile())?.has(node.name.text) === true,
+    scriptPropertyMayBeAbsent: dynamicContracts.scriptVarProperties?.mayBeAbsent,
+    scriptVarModel: () => "with-for-in-of-heads",
+    restrictedGlobal: () =>
+      source === input.entrySource && input.entrySourceGoal === "script"
+        ? restrictedGlobalLexicalName(source)?.text
+        : undefined,
+    // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
+    moduleInitFunctionValues: () =>
+      lowering.functionValues.filter((value) => value.declaration.getSourceFile() === source),
+    isLexicalEvalBlockFunction: (fn) =>
+      lowering.literalCode.lexicalBlockEvalSources.has(fn.getSourceFile()) ||
+      lowering.literalCode.publishingEvalSources.has(fn.getSourceFile()),
+    literalCallerEval: (call) => {
+      const evaluation = lowering.literalCode.callerEvalFunctions.get(call);
+      if (!evaluation) return undefined;
+      const declaration = literalFunctionDeclaration(evaluation.source);
+      const { unit, contract } = sourceCallableUnit(identity, lowering.signatures, declaration);
+      if (!unit)
+        throw new PreparedIrProgramInvariantError("invalid-prepared-data", "a caller eval source has no function unit");
+      return {
+        callee: irUnitFuncRef({ unitId: unit.id, name: unit.name }),
+        returnType: contract.returnType,
+        inputs: evaluation.inputs,
+      };
+    },
+    literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
+    literalEvalCalledInit: (call) => {
+      const outcome = lowering.literalCode.privateEvalSites.get(call);
+      if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
+      const called = lowering.literalCode.evalCalls.get(call);
+      if (!called) return undefined;
+      const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
+      const completion = lowering.literalCode.completionSources.has(called);
+      if (completion && !unitId && !completesWithUndefined(called.statements))
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          "an eval completion with a value has no called unit",
+        );
+      const varNames = lowering.literalCode.publishingEvalSources.get(called);
+      const declarations = new Map<string, ts.FunctionDeclaration>();
+      if (varNames) {
+        // EvalDeclarationInstantiation uses the last function of each name, in the
+        // source order of those winning declarations.
+        for (const fn of called.statements.filter(ts.isFunctionDeclaration)) {
+          const name = fn.name!.text;
+          declarations.delete(name);
+          declarations.set(name, fn);
+        }
+      }
+      return {
+        init: unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null,
+        completion,
+        varNames: varNames && [...varNames].filter((name) => !declarations.has(name)),
+        functions: [...declarations].map(([name, fn]) => ({
+          name,
+          value: sourceCallableUnit(identity, lowering.signatures, fn),
+        })),
+      };
+    },
+    literalEvalTypeError: (site) => lowering.literalCode.typeErrorEvalSites.has(site),
+    literalSyntaxError: (site) => {
+      const { syntaxErrorEvalSites, syntaxErrorFunctionSites } = lowering.literalCode;
+      if (ts.isCallExpression(site) && syntaxErrorEvalSites.has(site)) return "Invalid eval source";
+      return syntaxErrorFunctionSites.has(site) ? "Invalid function source" : undefined;
+    },
+    guardFunctionCall: (site) => lowering.literalCode.guardedCalls?.has(site) === true,
+    literalFunctionUnit: (site) => {
+      const source = lowering.literalCode.functionSites.get(site);
+      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+    },
+    sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
+    annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
+    preparedAsyncAwaitSite: (awaitExpression) => {
+      const resultType = checkerScalar(input.checker, awaitExpression);
+      const operand = awaitExpression.expression;
+      const operandType = dynamicContracts.lowersDynamic(operand)
+        ? irDynamic()
+        : (checkerScalar(input.checker, operand) ?? irVal({ kind: "externref" }));
+      return resultType ? { resultType, operandType } : null;
+    },
+    ...family?.resolver,
+    ...dynamicContracts.resolver,
+    ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
+  };
+  const moduleInit = unit.kind === "module-init";
+  // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
+  const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
+  const declaration = population
+    ? makeModuleInitSynthetic(lowering.moduleInitStatements.get(source)!)
+    : identity.declarationByUnitId.get(unit.id)!;
+  if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
+    demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
+  const sourceRoots = population ?? declaration;
+  const home = ts.isFunctionDeclaration(declaration) ? lowering.globalByDeclaration.get(declaration) : undefined;
+  Object.assign(resolver, prepareSourceBuiltinResolvers(lowering, sourceRoots));
+  const signature = lowering.signatures.get(unit.id);
+  const lowered = lowerFunctionAstToIr(declaration, {
+    booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
+    ownerUnitId: unit.id,
+    ...(lowering.sourceMap === undefined ? {} : { sourceMap: lowering.sourceMap(unit) }),
+    funcName: unit.displayName,
+    exported: lowering.exportedUnits.has(unit.id),
+    ...dynamicContracts.codeStrictness(moduleInit ? source : declaration),
+    identityContext: identity,
+    checker: input.checker,
+    oracle: input.oracle,
+    allocRegistry: lowering.allocations,
+    directCalls: lowering.directCalls,
+    resolver:
+      lowering.nativeStringOutput && !family
+        ? { ...resolver, ...prepareNativeStringOutputResolver(input.checker, declaration) }
+        : resolver,
+    ...(lowering.nativeStringValues ? { stringNumericCoercion: "number-boundary" as const } : {}),
+    numericThrow: "number-boundary",
+    unselected: true,
+    // (#7874) A generator that owns a refusal gets no frame: it is lowered as before, the abort its whole body.
+    ...generatorLoweringOption(nativeDynamicLane(input.policy) && !abortBodies?.has(declaration)),
+    // (#8038) A generator's call and (#8151) an arguments object read its own function object, held by an unwritten home.
+    ...(home && !home.identity.mutable ? { ownFunctionObject: unitBinding(home) } : {}),
+    ...(lowering.promiseDelaysBySource ? { promiseDelays: lowering.promiseDelaysBySource.get(source) } : {}),
+    ...(family ? { logicalVectorTypes: family.logicalVectorTypes } : {}),
+    ...(moduleInit
+      ? {
+          moduleInitUnit: true,
+          evalCompletion: lowering.literalCode.completionSources.has(source),
+          returnTypeOverride: lowering.literalCode.completionSources.has(source) ? irDynamic() : null,
+          moduleBindings: new Map(
+            lowering.globals
+              .filter((global) => global.identity.sourceId === unit.sourceId)
+              .map((global) => [global.binding.globalName, { ...global.binding, ownerUnitId: unit.id }]),
+          ),
+        }
+      : { paramTypeOverrides: signature!.params, returnTypeOverride: lowering.bodyResults.get(unit.id)! }),
+    numericLocalScalarForDecl: (declaration) =>
+      checkerScalar(input.checker, declaration)?.kind === "val" &&
+      (input.checker.getTypeAtLocation(declaration).flags & ts.TypeFlags.NumberLike) !== 0
+        ? "number"
+        : undefined,
+  });
+  assertSourceBooleanAnyReturns(input.checker, declaration, lowered.main);
+  if (
+    lowering.certifiedDelays.has(unit.id) &&
+    (lowered.lifted.length !== 0 || lowered.liftedUnitProvenance.length !== 0)
+  )
+    throw new PreparedIrProgramInvariantError(
+      "invalid-prepared-data",
+      `certified native Promise-delay ${unit.id} fabricated support bodies or provenance`,
+    );
+  const functions = dynamicContracts.legalize(
+    sourceRoots,
+    [lowered.main, ...lowered.lifted],
+    refusalOwners(lowering, abortBodies, lowered.liftedUnitProvenance),
+    (call) =>
+      isLiteralFunctionSite(lowering.literalCode, call) ||
+      (ts.isCallExpression(call) &&
+        ([
+          resolver.preparedIsNaNCall,
+          resolver.preparedIsFiniteCall,
+          resolver.preparedNumberCall,
+          resolver.preparedBooleanCall,
+        ].some((plan) => plan?.(call) === true) ||
+          resolver.preparedStringFunctionCall?.(call) !== undefined ||
+          (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
+  );
+  return { lowered, functions };
+}
+
+/**
+ * (#8402) The source function the body of a lowered unit is written in: the unit's own declaration or, for a body the
+ * lowering lifted out of another (`lifted`), the one its nearest parent has. None for top-level code.
+ */
+const sourceFunctionOf = (
+  identity: SourceUnitLowering["identity"],
+  lifted: readonly IrDerivedUnitProvenance[],
+): ((unit: IrUnitId) => ts.Node | undefined) => nearestKnownUnit(lifted, identity.declarationByUnitId);
+
+const refusalOwners = (
+  { identity }: SourceUnitLowering,
+  abortBodies: AbortBodies | undefined,
+  lifted: readonly IrDerivedUnitProvenance[],
+): RefusalOwners => ({
+  declarationOf: (id) => identity.declarationByUnitId.get(id),
+  sourceOf: sourceFunctionOf(identity, lifted),
+  aborted: (fn) => abortBodies?.has(fn) === true,
+  abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
+});
+
+/** Preserve exact original lifted provenance before admitting derived records. */
+export function appendLiftedSourceProvenance(
+  provenanceRecords: readonly IrDerivedUnitProvenance[],
+  inventory: IrUnitInventory,
+  unit: IrUnitInventory["terminalUnits"][number],
+  derivedUnits: ProgramAbiDerivedUnitRecord[],
+): void {
+  for (const provenance of provenanceRecords) {
+    if ("sourceUnit" in provenance) {
+      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
+      if (
+        !sourceUnit ||
+        sourceUnit.sourceId !== unit.sourceId ||
+        sourceUnit.lexicalOwnerId !== provenance.parentId ||
+        sourceUnit.ordinal !== provenance.ordinal
+      )
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          `lifted source ${provenance.id} contradicts the original inventory`,
+        );
+    } else derivedUnits.push({ ...provenance, sourceId: unit.sourceId, terminalOwnerId: unit.id });
+  }
+}
+
+/**
+ * (#7777) The lowered `functions` with the program's shared functions (`shared-functions.ts`), lifted
+ * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
+ * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
+ */
+export function liftSourceSharedFunctions(
+  lowering: SourceUnitLowering,
+  owner: IrUnitId,
+  functions: readonly IrFunction[],
+  derivedUnits: readonly ProgramAbiDerivedUnitRecord[],
+): { readonly functions: IrFunction[]; readonly provenance: readonly IrDerivedUnitProvenance[] } {
+  const ordinals = derivedUnits.filter((unit) => unit.parentId === owner).map((unit) => unit.ordinal);
+  const host: LiftedFunctionHost = {
+    builder: { id: { unitId: owner } },
+    liftedCounter: { value: Math.max(-1, ...ordinals) + 1 },
+    lifted: [],
+    liftedUnitProvenance: [],
+    allocRegistry: lowering.allocations,
+  };
+  // No source function holds a helper: it is the program's, not a unit's.
+  const owners = refusalOwners(lowering, lowering.abortBodies, []);
+  const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
+  return { functions: liftSharedFunctions(functions, host, legalize), provenance: host.liftedUnitProvenance };
+}
+
+const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({ backend: "wasmgc", target: "standalone" });
+const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new Set([
+  "number-to-string",
+  "native-dynamic-to-number",
+]);
+
+/** Combine source-owned call/read plans; no physical provider is selected here. */
+function prepareSourceBuiltinResolvers(
+  { input, dynamicContracts: provenance, objectCreate }: SourceUnitLowering,
+  roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+) {
+  return {
+    ...prepareConversionResolvers(
+      input.checker,
+      input.sourceFiles,
+      roots,
+      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
+    ),
+    preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
+    preparedRealmLiteral: provenance.preparedRealmLiteral,
+    ...(objectCreate
+      ? {
+          ...objectCreate.resolver(roots),
+          // The lane capabilities this path binds, through the backend legality rule; every other one stays
+          // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
+          // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
+          supportsBackendCapability: (capability: IrBackendTargetCapability) =>
+            (input.policy.stringConst?.storage === "native" &&
+              (capability === "native-regexp" || capability === "native-regexp-object")) ||
+            (PREPARED_LANE_CAPABILITIES.has(capability) &&
+              supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
+          nativeRegExpCompiles: staticRegExpPairEngineCompiles,
+          ...bigIntOperandOption(input.checker), // (#7525) refuse it by name
+        }
+      : {}),
+  };
+}

@@ -201,7 +201,7 @@ vibe. State-in-IR is what makes a multi-backend pipeline debuggable: you can
 dump the module right before each backend diverges and diff it.
 
 **Our state.** The `BackendEmitter` trait (`src/ir/backend/emitter.ts`) with
-`wasmgc-emitter`, `linear-emitter`, and a `bytecode-emitter` is precisely
+`neutral-emitter`, `linear-emitter`, and a `bytecode-emitter` is precisely
 this seam, and the "vec" group already proves it abstracts a real second/
 third backend (#1714). `type-coercion.ts` is, in effect, our type-legalizer
 (externref boxing, i32↔f64, null/undefined-in-f64-context).
@@ -521,7 +521,7 @@ earned its keep.
 
 | # | Action | Priority | Anchors in our tree |
 |---|--------|----------|---------------------|
-| R1 | Close `verify.ts` cross-block/dominance gap; add per-backend legality check; fail CI on verify error | **P1** | `src/ir/verify.ts`, `src/ir/integration.ts` |
+| R1 | Close `verify.ts` cross-block/dominance gap; add per-backend legality check; fail CI on verify error | **P1** | `src/ir/verify.ts`, `src/legacy/ir-bridge/integration.ts` |
 | R2 | Move invariants into the `IrType` union (distinct unresolved-ref variant); retire `as unknown as Instr` casts | **P1** | `src/ir/nodes.ts`, #1526 |
 | R3 | Keep driving unintended fallback buckets to zero; phase out the demote-to-warning hatch; promote zeroed buckets to hard errors | **P1** | `check:ir-fallbacks`, `src/codegen/index.ts:889–896`, #1530, `ir-adoption.md` |
 | R6 | Keep a separate hard-error ("malformed/compiler-error") stability bucket on the conformance dashboard | **P1** | test262 dashboard, baseline gate |

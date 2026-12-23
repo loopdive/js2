@@ -15,16 +15,15 @@ import { performance } from "node:perf_hooks";
 import * as ts from "typescript";
 
 import { compileProject } from "../../src/index.ts";
-import { wrapExports } from "../../src/runtime.ts";
 import { setupNpmCompatCatalogPackage } from "./npm-compat-catalog.mjs";
 import { setupUuidUpstreamSuite } from "./setup-uuid-upstream-suite.mjs";
 import { createHarnessLogger, withHostConsole } from "./upstream-suite-runner.mjs";
 import {
   STANDALONE_COMPILE_OVERRIDES,
   StandaloneHostImportError,
-  isStandaloneUpstreamLane,
   runStandaloneUpstreamTestsIsolated,
   standaloneHarnessExports,
+  assertStandaloneUpstreamLane,
 } from "./upstream-standalone-lane.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -274,7 +273,7 @@ function wasmModuleSource(source, filePath, packageRoot, generatedDirectory) {
 export function uuidCount(): number { return __uuidTests.length; }
 export function uuidErrors(): string[] { return __uuidErrors; }
 `,
-    ...(isStandaloneUpstreamLane() ? [UUID_STANDALONE_EXPORTS] : []),
+    UUID_STANDALONE_EXPORTS,
   ].join("\n");
 }
 
@@ -420,10 +419,9 @@ async function runWasmFile({ source, filePath, packageRoot, generatedDirectory, 
     result = await compileProject(generatedPath, {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      target: "gc",
       platform: "node",
       deferTopLevelInit: true,
-      ...(isStandaloneUpstreamLane() ? STANDALONE_COMPILE_OVERRIDES : {}),
+      ...STANDALONE_COMPILE_OVERRIDES,
     });
   } catch (error) {
     result = { success: false, errors: [{ message: recordNativeError(error) }] };
@@ -473,19 +471,7 @@ async function runWasmFile({ source, filePath, packageRoot, generatedDirectory, 
   let wasmResults;
   let wasmErrors;
   try {
-    if (isStandaloneUpstreamLane()) {
-      ({ statuses: wasmResults, errors: wasmErrors } = await runUuidStandalone(result));
-    } else {
-      const imports = result.importObject ?? {};
-      const { instance } = await WebAssembly.instantiate(result.binary, imports);
-      imports.setInstance?.(instance);
-      imports.__setInstance?.(instance);
-      instance.exports.__module_init?.();
-      const exports = wrapExports(instance, { signatures: result.exportSignatures });
-      const statuses = exports.uuidRun(makeMockContext());
-      wasmResults = Array.from(statuses, (value) => value === 1);
-      wasmErrors = Array.from(exports.uuidErrors(), String);
-    }
+    ({ statuses: wasmResults, errors: wasmErrors } = await runUuidStandalone(result));
   } catch (error) {
     const message = recordNativeError(error);
     return {
@@ -537,9 +523,9 @@ async function runUuidStandalone(result) {
 }
 
 function finalize(report, log) {
-  // (#7013) The standalone lane writes beside, never over, the JS-host report.
-  const reportPath = isStandaloneUpstreamLane() ? REPORT_PATH.replace(/\.json$/, ".standalone.json") : REPORT_PATH;
-  if (isStandaloneUpstreamLane()) report.target = "standalone";
+  // (#7013) The standalone report keeps its `.standalone.json` name beside the retired JS-host one.
+  const reportPath = REPORT_PATH.replace(/\.json$/, ".standalone.json");
+  report.target = "standalone";
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   // The headline used to exist only inside the JSON. A suite that prints
@@ -559,6 +545,7 @@ function finalize(report, log) {
 }
 
 export async function runHarness({ quiet = false } = {}) {
+  assertStandaloneUpstreamLane();
   const log = createHarnessLogger({ quiet });
   const { root: packageRoot, version, pin } = setupNpmCompatCatalogPackage("uuid");
   const { pin: suitePin, testPaths, helperPaths } = setupUuidUpstreamSuite();
@@ -646,7 +633,7 @@ export async function runHarness({ quiet = false } = {}) {
   }
 
   report.summary = {
-    headline: `${report.results.passed}/${report.results.scored} admitted upstream tests passed in ${isStandaloneUpstreamLane() ? "standalone " : ""}Wasm (${report.results.harnessIncompatible} native-incompatible; ${report.extraction.upstreamTestsSeen} total)`,
+    headline: `${report.results.passed}/${report.results.scored} admitted upstream tests passed in standalone Wasm (${report.results.harnessIncompatible} native-incompatible; ${report.extraction.upstreamTestsSeen} total)`,
     exactDenominator: report.results.scored,
     selectedFilesRun: testPaths.length,
     filesWithoutResult: filesWithoutResult.length,

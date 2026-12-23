@@ -109,7 +109,7 @@ async function runWasm(src: string, target: "standalone" | "gc" | "wasi"): Promi
 }
 
 describe("#7151 comparator-less sort over an externref-element vec", () => {
-  for (const target of ["gc", "standalone", "wasi"] as const) {
+  for (const target of ["standalone", "wasi"] as const) {
     for (const [name, src] of Object.entries(PROGRAMS)) {
       // wasi answers `i in g` wrongly for a holey array even without `sort`
       // (pre-existing), so the hole row is pinned on the other two lanes only.

@@ -9,10 +9,10 @@ import { ts } from "../src/ts-api.js";
 import { sourcePacket, sourceInput, typedOptions } from "./helpers/typed-program-fixtures.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { preparedIrDataMismatch, type PreparedIrBackendOptions } from "../src/ir/program.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/program-consumer.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { preparedIrDataMismatch, type PreparedIrBackendOptions } from "../src/ir/prepared-program/program.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
 
 // Manually supplied sites are builder DATA controls, not authentic frontend capture.

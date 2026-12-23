@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compile } from "./helpers.js";
+import { compile } from "./standalone-helpers.js";
 
 // #6995 — standalone async: a body the drive engine declines falls to the
 // synchronous pass-through, whose `await` read a REJECTED `$Promise`'s reason
@@ -23,27 +23,16 @@ interface Run {
   compileErrors: string[];
 }
 
-async function runWasm(src: string, target: "standalone" | "gc"): Promise<Run> {
+async function runWasm(src: string): Promise<Run> {
   const result = await compile(src, {
     fileName: "probe.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
     deferTopLevelInit: true,
-    hostBridge: "always",
-    ...(target === "standalone" ? { target: "standalone" as const } : {}),
   });
   if (!result.success) return { out: [], error: null, compileErrors: result.errors.map((e) => e.message) };
   const out: string[] = [];
-  let imports: WebAssembly.Imports = {};
-  if (target === "gc") {
-    imports = result.importObject as WebAssembly.Imports;
-    const env = ((imports as Record<string, unknown>).env ?? {}) as Record<string, unknown>;
-    for (const k of ["console_log_number", "console_log_string", "console_log_bool"]) {
-      env[k] = (v: unknown) => out.push(String(v));
-    }
-  }
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
+  const { instance } = await WebAssembly.instantiate(result.binary, {});
   const exp = instance.exports as Record<string, (...a: number[]) => number>;
   let error: string | null = null;
   try {
@@ -71,17 +60,17 @@ async function runNode(src: string): Promise<string[]> {
 /** Single-string logging so the standalone sink and node render identically. */
 const LOG = `function log(v) { console.log(String(v)); }\n`;
 
-async function expectSameAsNode(body: string, target: "standalone" | "gc" = "standalone"): Promise<string[]> {
+async function expectSameAsNode(body: string): Promise<string[]> {
   const src = LOG + body;
-  const [wasm, node] = await Promise.all([runWasm(src, target), runNode(src)]);
+  const [wasm, node] = await Promise.all([runWasm(src), runNode(src)]);
   expect(wasm.compileErrors).toEqual([]);
   expect(wasm.error).toBeNull();
   expect(wasm.out).toEqual(node);
   return node;
 }
 
-async function expectRefused(body: string, target: "standalone" | "gc" = "standalone"): Promise<void> {
-  const wasm = await runWasm(LOG + body, target);
+async function expectRefused(body: string): Promise<void> {
+  const wasm = await runWasm(LOG + body);
   expect(wasm.compileErrors.length).toBeGreaterThan(0);
   expect(wasm.compileErrors.join("\n")).toContain("#3587");
 }

@@ -1,86 +1,12 @@
 [
   {
-    "name": "uuid · JS host · runtime dynamic",
-    "path": "dist/index.js#jsHost",
-    "wasmUs": 0.9819326149288135,
-    "jsUs": 0.14521762631994184,
-    "wasmStdUs": 0.00220602476397842,
-    "jsStdUs": 0.0007550461697816025,
-    "ratioStd": 0.0006671510473138117,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "validate(uuid) + version(uuid)",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "uuid · standalone · compile-time static",
-    "path": "dist/index.js#standalone",
-    "wasmUs": 0.5610560130659302,
-    "jsUs": 0.14115946134179472,
-    "wasmStdUs": 0.004215982928375656,
-    "jsStdUs": 0.0032360754780634197,
-    "ratioStd": 0.006505784296163582,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "validate(uuid) + version(uuid)",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "uuid · standalone · runtime dynamic",
-    "path": "dist/index.js#standaloneDynamic",
-    "wasmUs": 0.5591364042620214,
-    "jsUs": 0.14155690336711882,
-    "wasmStdUs": 0.003909809505745307,
-    "jsStdUs": 0.0009778342538416182,
-    "ratioStd": 0.0024436638635338325,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "validate(uuid) + version(uuid)",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "acorn · JS host · runtime dynamic",
-    "path": "dist/acorn.mjs#jsHost",
-    "wasmUs": 168816.5069999959,
-    "jsUs": 10804.143500005011,
-    "wasmStdUs": 4537.476775003535,
-    "jsStdUs": 3069.3076167823465,
-    "ratioStd": 0.02032110922627976,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "parse(own 226KB dist bundle).body.length",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
     "name": "acorn · standalone · compile-time static",
     "path": "dist/acorn.mjs#standalone",
-    "wasmUs": 0.08135714285474803,
-    "jsUs": 9576.410857143595,
-    "wasmStdUs": 0.10080836442433103,
-    "jsStdUs": 226.7533813660356,
-    "ratioStd": 221593.47838626424,
+    "wasmUs": 0.016921052807255792,
+    "jsUs": 6483.905736842165,
+    "wasmStdUs": 0.03174656780132854,
+    "jsStdUs": 47.46195269303713,
+    "ratioStd": 575873.2380933261,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [],
@@ -88,16 +14,17 @@
     "measuredRounds": 9,
     "sampleOp": "parse(own 226KB dist bundle).body.length",
     "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
+    "inputMode": "compile-time-static",
+    "compilerPath": "prepared-ir"
   },
   {
     "name": "acorn · standalone · runtime dynamic",
     "path": "dist/acorn.mjs#standaloneDynamic",
-    "wasmUs": 151421.9119999907,
-    "jsUs": 10336.343500006478,
-    "wasmStdUs": 2217.0105606214706,
-    "jsStdUs": 1103.5148542712748,
-    "ratioStd": 0.007427886857145835,
+    "wasmUs": 110968.66066666553,
+    "jsUs": 7476.9756666695075,
+    "wasmStdUs": 1598.9924153379325,
+    "jsStdUs": 1228.2195569728071,
+    "ratioStd": 0.011172827165340639,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -107,50 +34,37 @@
     "measuredRounds": 9,
     "sampleOp": "parse(runtime-suffixed own 226KB dist bundle).body.length",
     "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "cookie · JS host · runtime dynamic",
-    "path": "dist/index.js#jsHost",
-    "wasmUs": 33.984748420221244,
-    "jsUs": 0.4408497893629001,
-    "wasmStdUs": 1.999347192587012,
-    "jsStdUs": 0.004066060602067592,
-    "ratioStd": 0.0007927281338733481,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "parseCookie(8-pair header); verify a/h",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
+    "inputMode": "runtime-dynamic",
+    "compilerPath": "prepared-ir"
   },
   {
     "name": "cookie · standalone · compile-time static",
     "path": "dist/index.js#standalone",
-    "wasmUs": 0.000518991482966491,
-    "jsUs": 0.44019432040704803,
-    "wasmStdUs": 0.000006175031482155073,
-    "jsStdUs": 0.003450173762111917,
-    "ratioStd": 12.526665975139801,
+    "wasmUs": 12.189833639600174,
+    "jsUs": 0.2945619616398379,
+    "wasmStdUs": 0.30614718262835205,
+    "jsStdUs": 0.05881726119524467,
+    "ratioStd": 0.004838759707608011,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [],
+    "wasmOmittedPasses": [
+      "flatten"
+    ],
     "warmupRounds": 2,
     "measuredRounds": 9,
     "sampleOp": "parseCookie(8-pair header); verify a/h",
     "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
+    "inputMode": "compile-time-static",
+    "compilerPath": "prepared-ir"
   },
   {
     "name": "cookie · standalone · runtime dynamic",
     "path": "dist/index.js#standaloneDynamic",
-    "wasmUs": 5.535232099951951,
-    "jsUs": 0.5616855478133689,
-    "wasmStdUs": 0.01377034159959679,
-    "jsStdUs": 0.014596174625314384,
-    "ratioStd": 0.0027732423954874305,
+    "wasmUs": 12.109961343172259,
+    "jsUs": 0.40619328413806577,
+    "wasmStdUs": 0.049602931362265325,
+    "jsStdUs": 0.010696240779479178,
+    "ratioStd": 0.0009232706833021121,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -160,202 +74,37 @@
     "measuredRounds": 9,
     "sampleOp": "parseCookie(8-pair runtime-generated header); verify a/h",
     "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "react · JS host · runtime dynamic",
-    "path": "index.js#jsHost",
-    "wasmUs": 0.5058159068384853,
-    "jsUs": 0.008096725217783141,
-    "wasmStdUs": 0.003823928396435404,
-    "jsStdUs": 0.00017555294878049153,
-    "ratioStd": 0.0003349554724489717,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "react package import + text.length",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "react · standalone · compile-time static",
-    "path": "index.js#standalone",
-    "wasmUs": 0.0017426097367801668,
-    "jsUs": 0.0005713603342177526,
-    "wasmStdUs": 0.0000015215738249997423,
-    "jsStdUs": 0.000007871089357965507,
-    "ratioStd": 0.004424121906224256,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "react package import + text.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "react · standalone · runtime dynamic",
-    "path": "index.js#standaloneDynamic",
-    "wasmUs": 0.047558783726478,
-    "jsUs": 0.0005720312212960351,
-    "wasmStdUs": 0.00023408366862009988,
-    "jsStdUs": 0.000002116832904203833,
-    "ratioStd": 0.000084149154690152,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "react package import + text.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "react-dom · standalone · compile-time static",
-    "path": "cjs/react-dom-client.production.js#standalone",
-    "wasmUs": 0.0008771162095314256,
-    "jsUs": 0.0004545622747321978,
-    "wasmStdUs": 0.0000019436891697098192,
-    "jsStdUs": 0.000002777643813063102,
-    "ratioStd": 0.0037421750823597084,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "react-dom package import + text.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "react-dom · standalone · runtime dynamic",
-    "path": "cjs/react-dom-client.production.js#standaloneDynamic",
-    "wasmUs": 0.03578640962771027,
-    "jsUs": 0.00046187225408403197,
-    "wasmStdUs": 0.00031837701776906053,
-    "jsStdUs": 0.000006386819337759543,
-    "ratioStd": 0.00022854712860978377,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "react-dom package import + text.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "prettier · JS host · runtime dynamic",
-    "path": "standalone.mjs#jsHost",
-    "wasmUs": 0.5880410259938631,
-    "jsUs": 0.011876508306225414,
-    "wasmStdUs": 0.17543751657781026,
-    "jsStdUs": 0.00017204377164367534,
-    "ratioStd": 0.003212946681734459,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "prettier.version.length + source.length",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "prettier · standalone · compile-time static",
-    "path": "standalone.mjs#standalone",
-    "wasmUs": 0.0037601523880585416,
-    "jsUs": 0.0037571527066830664,
-    "wasmStdUs": 0.000044959098055511343,
-    "jsStdUs": 0.00013006599034889177,
-    "ratioStd": 0.028250026165536374,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "prettier.version.length + source.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "prettier · standalone · runtime dynamic",
-    "path": "standalone.mjs#standaloneDynamic",
-    "wasmUs": 0.1840645123999822,
-    "jsUs": 0.006352358690280871,
-    "wasmStdUs": 0.0008866462589474855,
-    "jsStdUs": 0.0001651895271502009,
-    "ratioStd": 0.0009070716167102382,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "prettier.version.length + source.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "clsx · JS host · runtime dynamic",
-    "path": "dist/clsx.mjs#jsHost",
-    "wasmUs": 0.8652324707709761,
-    "jsUs": 0.01848562993874883,
-    "wasmStdUs": 0.009645917294341121,
-    "jsStdUs": 0.0005963237458158273,
-    "ratioStd": 0.0005470427507260813,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "op_two_strings.length (host-owned arguments)",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
+    "inputMode": "runtime-dynamic",
+    "compilerPath": "prepared-ir"
   },
   {
     "name": "clsx · standalone · compile-time static",
     "path": "dist/clsx.mjs#standalone",
-    "wasmUs": 0.0007009091785363652,
-    "jsUs": 0.008547750502405561,
-    "wasmStdUs": 0.000013310334375071552,
-    "jsStdUs": 0.00003925218535981334,
-    "ratioStd": 0.2421205270879357,
+    "wasmUs": 0.12155854177164037,
+    "jsUs": 0.0166513178117685,
+    "wasmStdUs": 0.0005204046058152489,
+    "jsStdUs": 0.00012893603832511333,
+    "ratioStd": 0.0014341029304327983,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [],
+    "wasmOmittedPasses": [
+      "flatten"
+    ],
     "warmupRounds": 2,
     "measuredRounds": 9,
     "sampleOp": "op_two_strings.length (driver compiled to Wasm)",
     "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
+    "inputMode": "compile-time-static",
+    "compilerPath": "prepared-ir"
   },
   {
     "name": "clsx · standalone · runtime dynamic",
     "path": "dist/clsx.mjs#standaloneDynamic",
-    "wasmUs": 0.1772612123419326,
-    "jsUs": 0.03175744699638398,
-    "wasmStdUs": 0.0019765387070006203,
-    "jsStdUs": 0.0006555647642998334,
-    "ratioStd": 0.004856296455286846,
+    "wasmUs": 0.3319745864565384,
+    "jsUs": 0.056882393853336946,
+    "wasmStdUs": 0.00617759213400032,
+    "jsStdUs": 0.0002365915793039789,
+    "ratioStd": 0.002989962521626029,
     "wasmOptimized": true,
     "wasmOptimizeLevel": 4,
     "wasmOmittedPasses": [
@@ -365,232 +114,7 @@
     "measuredRounds": 9,
     "sampleOp": "op_two_strings.length (runtime-generated arguments; driver compiled to Wasm)",
     "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "marked · JS host · runtime dynamic",
-    "path": "lib/marked.esm.js#jsHost",
-    "wasmUs": 651.4608199999202,
-    "jsUs": 4.848060000076657,
-    "wasmStdUs": 184.82535608843781,
-    "jsStdUs": 0.7550482857154861,
-    "ratioStd": 0.002450336102811413,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "marked(markdown).length",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "marked · standalone · compile-time static",
-    "path": "lib/marked.esm.js#standalone",
-    "wasmUs": 2018.440261613697,
-    "jsUs": 2.3707995109882294,
-    "wasmStdUs": 1174.691019573463,
-    "jsStdUs": 0.08999105428072136,
-    "ratioStd": 0.0013773597292758538,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "marked(markdown).length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "marked · standalone · runtime dynamic",
-    "path": "lib/marked.esm.js#standaloneDynamic",
-    "wasmUs": 5229.0133856749335,
-    "jsUs": 3.888209366402204,
-    "wasmStdUs": 2310.3569316826456,
-    "jsStdUs": 0.8108055703815766,
-    "ratioStd": 0.0008537654843016616,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "marked(markdown).length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "hono · JS host · runtime dynamic",
-    "path": "dist/index.js#jsHost",
-    "wasmUs": 7.662932670579897,
-    "jsUs": 1.076710573873654,
-    "wasmStdUs": 1.4129949336850507,
-    "jsStdUs": 0.5398282886267023,
-    "ratioStd": 0.0764888107624601,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "register route + path.length",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "hono · standalone · compile-time static",
-    "path": "dist/index.js#standalone",
-    "wasmUs": 6.394898433075458,
-    "jsUs": 0.9340388899461055,
-    "wasmStdUs": 0.6244028823729855,
-    "jsStdUs": 0.8390199985503367,
-    "ratioStd": 0.1371884545733539,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "register route + path.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "hono · standalone · runtime dynamic",
-    "path": "dist/index.js#standaloneDynamic",
-    "wasmUs": 8.889425318772549,
-    "jsUs": 0.9980528233036354,
-    "wasmStdUs": 2.837292321438144,
-    "jsStdUs": 5.795893407245297,
-    "ratioStd": 0.3722435942742273,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "register route + path.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "lodash-es · JS host · runtime dynamic",
-    "path": "lodash.js#jsHost",
-    "wasmUs": 43.54754441513282,
-    "jsUs": 1.1839832893610427,
-    "wasmStdUs": 1.5559830438781663,
-    "jsStdUs": 0.282541398892116,
-    "ratioStd": 0.0069833450407233355,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "words(text).length + kebabCase(text).length",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "lodash-es · standalone · compile-time static",
-    "path": "lodash.js#standalone",
-    "wasmUs": 8.195565416114652,
-    "jsUs": 0.6672426204625791,
-    "wasmStdUs": 0.4081885575783673,
-    "jsStdUs": 0.15334285722883284,
-    "ratioStd": 0.016129131548280273,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "words(text).length + kebabCase(text).length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "lodash-es · standalone · runtime dynamic",
-    "path": "lodash.js#standaloneDynamic",
-    "wasmUs": 26.18536180228251,
-    "jsUs": 1.256735709481907,
-    "wasmStdUs": 0.20813115089860026,
-    "jsStdUs": 0.07185005556526487,
-    "ratioStd": 0.002689042793086016,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "words(text).length + kebabCase(text).length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "styled-components · standalone · compile-time static",
-    "path": "dist/styled-components.esm.js#standalone",
-    "wasmUs": 0.0005183782507388009,
-    "jsUs": 0.0004531056728887526,
-    "wasmStdUs": 8.896693925844133e-7,
-    "jsStdUs": 0.0000010212638158137073,
-    "ratioStd": 0.001974258432338729,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "typeof css + text.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "compile-time-static"
-  },
-  {
-    "name": "styled-components · standalone · runtime dynamic",
-    "path": "dist/styled-components.esm.js#standaloneDynamic",
-    "wasmUs": 0.13596222236420727,
-    "jsUs": 0.0020866397056561316,
-    "wasmStdUs": 0.00091323838102214,
-    "jsStdUs": 0.00018077011612862762,
-    "ratioStd": 0.0013889407922621586,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [
-      "flatten"
-    ],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "typeof css + text.length",
-    "harnessPlacement": "standalone",
-    "inputMode": "runtime-dynamic"
-  },
-  {
-    "name": "lit · JS host · runtime dynamic",
-    "path": "index.js#jsHost",
-    "wasmUs": 9.005051273751143,
-    "jsUs": 0.005271873885813122,
-    "wasmStdUs": 0.03488467847166793,
-    "jsStdUs": 0.0014573030556749257,
-    "ratioStd": 0.00015911096548891542,
-    "wasmOptimized": true,
-    "wasmOptimizeLevel": 4,
-    "wasmOmittedPasses": [],
-    "warmupRounds": 2,
-    "measuredRounds": 9,
-    "sampleOp": "select one of two runtime-owned callbacks",
-    "harnessPlacement": "js-host",
-    "inputMode": "runtime-dynamic"
+    "inputMode": "runtime-dynamic",
+    "compilerPath": "prepared-ir"
   }
 ]

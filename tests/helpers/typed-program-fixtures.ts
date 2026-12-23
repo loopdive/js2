@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { analyzeMultiSource } from "../../src/checker/index.js";
-import { captureTypedIrProgramInput, prepareIrProgramSources } from "../../src/ir/program-source.js";
+import { captureTypedIrProgramInput, prepareIrProgramSources } from "../../src/ir/prepared-program/program-source.js";
 import type { TypedIrProgramOptions } from "../../src/ir/program-input.js";
-import type { IrProgramPreparationResult, PreparedIrProgram } from "../../src/ir/program.js";
+import type { IrProgramPreparationResult, PreparedIrProgram } from "../../src/ir/prepared-program/program.js";
 import { preparedCodeStrictness } from "../../src/compiler/prepared-code-strictness.js";
 import { buildIrUnitInventory } from "../../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../../src/ir/planning-identity.js";
-import { prepareSourceClosureInvocations } from "../../src/ir/source-closure-invocation.js";
+import { prepareSourceClosureInvocations } from "../../src/ir/functions/source-closure-invocation.js";
 
 export const typedOptions: TypedIrProgramOptions = Object.freeze({
   policy: Object.freeze({ target: "standalone", backend: "wasmgc" }),

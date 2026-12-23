@@ -68,7 +68,8 @@ export interface IrAsyncResumeValue {
   /** Successor-defined result of the preceding fulfillment/rejection edge. */
   readonly value: IrValueId;
   readonly type: IrType;
-  readonly source: "fulfilled" | "rejected";
+  /** (#8137) `returned`: a generator's `return(v)`, delivered at a handler's return entry. */
+  readonly source: "fulfilled" | "rejected" | "returned";
 }
 
 /**
@@ -89,13 +90,22 @@ export interface IrAsyncState {
   readonly resume?: IrAsyncResumeValue;
   readonly body: readonly IrInstr[];
   readonly updates?: readonly IrAsyncSpillUpdate[];
+  /** (#8137) The handler a throw from this state's body enters; absent: the throw completes the plan. */
+  readonly handler?: IrAsyncHandlerId;
   readonly terminator: IrAsyncTerminator;
 }
 
+/**
+ * A protected region's handler: a throw inside the region enters `entry`, which binds the thrown value. (#8137) In a
+ * generator plan, a `return(v)` delivered at a resume inside the region enters the `returnEntry` of the innermost
+ * handler that has one (a `finally`, which runs before the generator completes), binding `v`; with none, the generator
+ * completes with `v`.
+ */
 export interface IrAsyncHandler {
   readonly id: IrAsyncHandlerId;
   readonly kind: "catch";
   readonly entry: IrAsyncStateId;
+  readonly returnEntry?: IrAsyncStateId;
   readonly parent: IrAsyncHandlerId | null;
 }
 
@@ -118,31 +128,38 @@ export interface IrAwaitSuspend extends IrSuspendBase {
   readonly awaited: IrValueId;
 }
 
-/** A `yield`; generator plans only. `next(v)` follows `resume`, `throw(e)` follows `rejected`. */
+/**
+ * A `yield`; generator plans only. `next(v)` follows `resume`, `throw(e)` follows `rejected`, (#8137) whose handler is
+ * the resumed state's, and `return(v)` enters that handler's return entry ({@link IrAsyncHandler}).
+ */
 export interface IrYieldSuspend extends IrSuspendBase {
   readonly cause: "yield";
   readonly yielded: IrValueId;
+  /** (#8139) A `yield*`'s: `yielded` is the inner iterator's result object, which `next` answers as it is. */
+  readonly delegated?: true;
 }
 
 /**
  * GeneratorStart (*suspendedStart*): the entry state runs the parameter prologue and ends in exactly one start
- * suspend, whose target binds the ignored first `next` argument. Generator plans only.
+ * suspend, whose target binds the ignored first `next` argument. Generator plans only. (#8038) It hands out the
+ * generator's function object, whose `prototype` the factory links the new generator object to.
  */
 export interface IrStartSuspend extends IrSuspendBase {
   readonly cause: "start";
+  readonly functionObject: IrValueId;
 }
 
 export type IrAsyncSuspendTerminator = IrAwaitSuspend | IrYieldSuspend | IrStartSuspend;
 
-/** The value a suspend hands out: the awaited or the yielded value. A start suspend has none. */
-export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId | undefined {
+/** The value a suspend hands out: the awaited or the yielded value, or (#8038) a start's function object. */
+export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId {
   switch (terminator.cause) {
     case undefined:
       return terminator.awaited;
     case "yield":
       return terminator.yielded;
     case "start":
-      return undefined;
+      return terminator.functionObject;
   }
 }
 
@@ -159,16 +176,90 @@ export function awaitedOperand(
 
 /**
  * The outbound value of a frame's suspend, by plan kind: an async plan's awaited value, or a generator's yielded value
- * (undefined for its start suspend). The verifier admits no other cause; a frame consumer still refuses one through
+ * or (#8038) its start's function object. The verifier admits no other cause; a frame consumer still refuses one through
  * `refuse`, its own failure path.
  */
 export function planSuspendOperand(
   kind: IrAsyncPlan["kind"],
   terminator: IrAsyncSuspendTerminator,
   refuse: (cause: "await" | "yield" | "start") => never,
-): IrValueId | undefined {
+): IrValueId {
   if (kind === "async-function") return awaitedOperand(terminator, refuse);
   return terminator.cause === undefined ? refuse("await") : suspendOperand(terminator);
+}
+
+/**
+ * (#8137) The innermost handler of `handler`'s region or of a region around it (its parent chain) that `matches`. A
+ * parent cycle, which the verifier reports after it has asked for its states' edges, ends the walk.
+ */
+export function enclosingHandler<Id, H extends { readonly parent: Id | null }>(
+  lookup: (id: Id) => H | undefined,
+  handler: Id | null,
+  matches: (handler: H) => boolean,
+): H | undefined {
+  const visited = new Set<Id>();
+  for (let cursor = handler; cursor !== null && !visited.has(cursor); ) {
+    visited.add(cursor);
+    const current = lookup(cursor);
+    if (!current) return undefined;
+    if (matches(current)) return current;
+    cursor = current.parent;
+  }
+  return undefined;
+}
+
+/** (#8137) The return entry a generator's `return(v)` enters inside `handler`'s region: its own or an ancestor's. */
+export function handlerReturnEntry(
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+  handler: IrAsyncHandlerId | null | undefined,
+): IrAsyncStateId | undefined {
+  return enclosingHandler(
+    (id) => handlers.get(id),
+    handler ?? null,
+    (candidate) => candidate.returnEntry !== undefined,
+  )?.returnEntry;
+}
+
+/** (#8137) The states a native frame enters from a suspend, which restore what the suspend kept. */
+export interface FrameEntries {
+  /** Each state a resume or a `return(v)` enters, with the live values of the suspends that enter it. */
+  readonly restores: ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>>;
+  /** Each resumed state at which a `return(v)` enters a return entry, and that entry. */
+  readonly returnTo: ReadonlyMap<IrAsyncStateId, IrAsyncStateId>;
+  /** The suspends whose resumed state does not bind the resumed value from the fulfilled edge, as a frame resumes. */
+  readonly unsupported: readonly IrAsyncStateId[];
+}
+
+export function frameEntries(plan: IrAsyncPlan): FrameEntries {
+  const handlers = new Map(plan.handlers.map((handler) => [handler.id, handler] as const));
+  const states = new Map(plan.states.map((state) => [state.id, state] as const));
+  const restores = new Map<IrAsyncStateId, Set<IrValueId>>();
+  const returnTo = new Map<IrAsyncStateId, IrAsyncStateId>();
+  const unsupported: IrAsyncStateId[] = [];
+  const restoreAt = (state: IrAsyncStateId, live: readonly IrValueId[]): void => {
+    const restore = restores.get(state) ?? new Set<IrValueId>();
+    for (const value of live) restore.add(value);
+    restores.set(state, restore);
+  };
+  for (const { id, terminator } of plan.states) {
+    if (terminator.kind !== "suspend") continue;
+    const next = states.get(terminator.resume.state);
+    if (next?.resume?.source !== "fulfilled" || next.resume.value !== terminator.resume.value) unsupported.push(id);
+    restoreAt(terminator.resume.state, terminator.live);
+    const returned = handlerReturnEntry(handlers, next?.handler);
+    if (returned === undefined) continue;
+    returnTo.set(terminator.resume.state, returned);
+    restoreAt(returned, terminator.live);
+  }
+  return { restores, returnTo, unsupported };
+}
+
+/**
+ * (#8137) Whether a frame binds `state`'s resumed value: a suspend enters each resume state but a catch entry, which
+ * continues the activation that threw, whose values are still in its locals.
+ */
+export function frameBindsResume(state: IrAsyncState, entries: FrameEntries): boolean {
+  return !state.resume || (state.resume.source === "rejected") !== entries.restores.has(state.id);
 }
 
 export interface IrAsyncGotoTerminator {

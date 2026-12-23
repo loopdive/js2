@@ -11,7 +11,7 @@
  * sites and throw a TypeError instance instead of coercing.
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("issue #1566 — ToNumber(Symbol) throws TypeError", () => {
   it("+Symbol() throws a TypeError instance", async () => {

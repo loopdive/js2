@@ -1,7 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import type { IrModuleInitPlan, IrModuleInitBindingIntent } from "./startup.js";
+import {
+  bindsRealm,
+  moduleInitPlanFields,
+  startupScripts,
+  type IrModuleInitPlan,
+  type IrModuleInitBindingIntent,
+} from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -50,6 +58,23 @@ import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-dependencies.js";
 import { irRuntimeCallableHasNoSlot } from "../runtime/native-async-callables.js";
 import { assertPreparedIrRuntimeProjection, assertPreparedIrSemanticRuntimeSeparation } from "./runtime-validation.js";
+
+/** (#8718) The keys a source declares on the global object: distinct, of a realm's own Script, its stored ones `stored`. */
+function invalidGlobalKeys(plan: IrModuleInitPlan, stored: ReadonlySet<string>): boolean {
+  const { globalKeys: keys, readsUnstoredGlobalKey: reads, invocation } = plan;
+  if (reads !== undefined && reads !== true) return true;
+  if (keys === undefined) return stored.size > 0 && invocation.kind !== "called";
+  const storedKeys = keys.filter(({ state }) => state === "stored");
+  return (
+    keys.length === 0 ||
+    invocation.target !== "standalone" ||
+    invocation.kind === "called" ||
+    new Set(keys.map(({ name }) => name)).size !== keys.length ||
+    keys.some(({ name, state }) => !name || !["stored", "declared", "undetermined"].includes(state)) ||
+    storedKeys.length !== stored.size ||
+    storedKeys.some(({ name }) => !stored.has(name))
+  );
+}
 
 function invalid(detail: string): never {
   throw new PreparedIrProgramInvariantError("invalid-prepared-data", detail);
@@ -232,8 +257,24 @@ function assertIntrinsicProviders(projection: PreparedIrProgramRuntimeProjection
     });
 }
 
-/** Complete source-free validation precedes lookup reconstruction, backend acceptance and replay. */
+const checkedPrograms = settledChecks<PreparedIrProgram>();
+
+/** Only reuse a successful default check on an immutable typed transaction. Issuance alone does not imply
+ * validation: a compile runs this only as a self-check (#7380). Decoded data and audits always run in full. */
 export function assertPreparedIrProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
+  if (
+    options !== undefined ||
+    !isIssuedTypedIrProgram(program) ||
+    preparedValidationEnabled() ||
+    process.env.JS2WASM_IR_VERIFY_DOMINANCE_NAIVE === "1"
+  ) {
+    validateCompleteProgram(program, options);
+    return;
+  }
+  checkedPrograms.check(program, () => validateCompleteProgram(program));
+}
+
+function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
   if (program.schema !== "prepared-ir-program-v1" || program.reconciliation !== "complete" || program.sealed !== true)
     invalid("program is not a complete prepared program");
   assertPreparedIrProgramPopulation(program);
@@ -397,16 +438,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
-  // Literal Function bodies can contribute a declaration-only unit. They never instantiate a second realm.
-  const bindsRealm = (plan: (typeof program.startup)[number]) =>
-    plan.invocation.kind !== "none" ||
-    plan.executable ||
-    plan.bindings.length !== 0 ||
-    plan.liveSeeds.length !== 0 ||
-    plan.evaluations.length !== 0 ||
-    plan.exports.length !== 0 ||
-    plan.createdProperties !== undefined;
+  const scripts = startupScripts(program.startup);
   const realmPlans = program.startup.filter(bindsRealm);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
@@ -437,7 +469,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          (startupScripts.length !== 1 && !ownsOnlyRealm)
+          scripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -446,18 +478,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
-    const created = plan.createdProperties;
-    if (
-      created !== undefined &&
-      (!Array.isArray(created) ||
-        created.length === 0 ||
-        new Set(created).size !== created.length ||
-        created.some((name) => typeof name !== "string" || name.length === 0 || scriptProperties.has(name)) ||
-        plan.invocation.target !== "standalone" ||
-        plan.invocation.kind === "called" ||
-        (program.startup.length !== 1 && !ownsOnlyRealm))
-    )
-      invalid(`startup source ${source.id} has an invalid created Script property`);
+    if (invalidGlobalKeys(plan, scriptProperties))
+      invalid(`startup source ${source.id} has invalid global object keys`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -739,18 +761,7 @@ function sourceMapStartupOccurrences(
   sourceMapArray(input.startup);
   const candidates: IrModuleInitPlan[] = [];
   for (const plan of input.startup) {
-    sourceMapFields(plan, [
-      "sourceId",
-      "unitId",
-      "executable",
-      "bindings",
-      "liveSeeds",
-      "evaluations",
-      "exports",
-      "invocation",
-      "gaps",
-      ...(Object.hasOwn(plan, "createdProperties") ? ["createdProperties"] : []),
-    ]);
+    sourceMapFields(plan, moduleInitPlanFields(plan));
     if (plan.sourceId === point.sourceId || plan.unitId === point.donorUnitId) candidates.push(plan);
   }
   if (candidates.length !== 1) sourceMapInvalid("startup point lacks its unique source/unit plan");

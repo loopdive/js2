@@ -2,6 +2,7 @@
 
 import type { IrType } from "../core/types.js";
 import { irTypeEquals } from "../core/types.js";
+import { isFrameScalar, isNativeFrameValue } from "../core/frame-forms.js";
 import { PLAN_FUNC_KIND, type IrAsyncPlan } from "../core/async-plan.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { assertIrAsyncPlan } from "../analysis/async-plan.js";
@@ -61,18 +62,11 @@ export function frameOutcome<P, F extends string>(
   }
 }
 
-/** The adapter's kind-only conversions cannot preserve branded/unsigned domains. */
 export function scalar(type: IrType, where: string, mode: "host" | "native"): ValType {
   const dynamic = mode === "host" ? preparedHostAsyncDynamicCarrier(type) : undefined;
   if (dynamic) return dynamic;
-  if (
-    type.kind !== "val" ||
-    type.typeRef ||
-    type.signed === false ||
-    !["i32", "i64", "f32", "f64", "externref"].includes(type.val.kind) ||
-    Reflect.ownKeys(type.val).some((key) => key !== "kind")
-  )
-    return gap(`${where} requires an unsupported scalar/domain mapping`);
+  const held = mode === "native" ? isNativeFrameValue : isFrameScalar;
+  if (!held(type)) return gap(`${where} requires an unsupported scalar/domain mapping`);
   return { ...type.val };
 }
 
@@ -103,7 +97,7 @@ export function authenticatedRuntime(
     runtime.plan.kind !== kind ||
     fn.funcKind !== PLAN_FUNC_KIND[kind] ||
     runtime.plan.entry !== 0 ||
-    runtime.plan.handlers.length ||
+    (runtime.plan.handlers.length && kind !== "generator") ||
     !runtime.plan.states.length ||
     runtime.states.length !== runtime.plan.states.length
   )

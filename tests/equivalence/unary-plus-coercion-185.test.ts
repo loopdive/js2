@@ -7,7 +7,7 @@ import {
   compile,
   readFileSync,
   resolve,
-} from "./helpers.js";
+} from "./standalone-helpers.js";
 
 describe("unary plus coercion (#185)", () => {
   it('+\"\" produces 0', async () => {

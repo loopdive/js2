@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("splits native UTF-16 strings and applies ToUint32 in observable order", async () => {
   await agreesWithNode(
@@ -61,9 +55,9 @@ it("uses the original matcher on a private sticky cursor, preserving captures an
   );
 }, 300_000);
 
-// (#7826) The protocol is checked at run time: an own property is the named site abort; a replaced
-// RegExp.prototype.exec aborts at the write, in the kernel's named abort of the fixed %RegExp.prototype%.
-it.each<[string, string | undefined]>([
+// (#7826) The protocol is checked at run time: an own property, or (#8150) a replaced RegExp.prototype.exec, which
+// clears the guard mark of %RegExp.prototype%, is the named site abort.
+it.each<[string, string]>([
   [
     'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});',
     "String.prototype.split on a RegExp with an own property besides lastIndex",
@@ -72,24 +66,65 @@ it.each<[string, string | undefined]>([
     'Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});',
     "String.prototype.split on a RegExp with an own property besides lastIndex",
   ],
-  ['RegExp.prototype.exec = function(){trace+="e";return null;};', undefined],
+  [
+    'RegExp.prototype.exec = function(){trace+="e";return null;};',
+    "String.prototype.split on a RegExp with an own property besides lastIndex",
+  ],
 ])(
   "aborts split at run time where %s can be observed through the RegExp protocol",
   async (setup, reason) => {
     const source = `var trace=""; var separator=/a/; ${setup} var pieces="aA".split(separator); var out=trace+pieces.length;`;
     expect(freshRealmOut(source)).toMatch(/^[fce]/);
-    const frame = await abortsAtRunTime(source, { ...runnerOptions(), deferTopLevelInit: true }, reason, freshRealmOut);
-    if (reason === undefined) expect(frame).toMatch(/:builtins:unmodelled:%RegExp\.prototype%$/);
+    await abortsAtRunTime(source, { ...runnerOptions(), deferTopLevelInit: true }, reason, freshRealmOut);
   },
   300_000,
 );
 
-it("refuses a custom Symbol.split instead of stringifying the separator", async () => {
+it("calls a custom Symbol.split instead of stringifying the separator", async () => {
   const source = `
     var separator = {};
     separator[Symbol.split] = function () { return "custom"; };
     var out = "text".split(separator);
   `;
   expect(freshRealmOut(source)).toBe("custom");
-  expect(await refusal(source, runnerOptions())).toBeTruthy();
+  await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
 }, 300_000);
+
+it("calls the inherited splitter once before conversion with the original receiver and limit", async () => {
+  await agreesWithNode(
+    `
+    var trace = "", proto = {}, separator = Object.create(proto);
+    var receiver = { toString:function(){ throw 1; } }, limit = { valueOf:function(){ throw 2; } };
+    Object.defineProperty(proto, Symbol.split, {get:function(){
+      trace += this === separator ? "G" : "!";
+      return function(value,n) {
+        trace += this === separator && value === receiver && arguments.length === 2 ? "C" : "!";
+        return n;
+      };
+    }});
+    var split = String.prototype.split;
+    var out = String(split.call(receiver,separator,limit) === limit) + "|" +
+      String(split.call(receiver,separator) === undefined) + "|" + trace;
+  `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 300000);
+
+it("rejects a non-callable splitter before conversion and uses ordinary split after deletion", async () => {
+  await agreesWithNode(
+    `
+    var trace = "", separator = { toString:function(){trace+="S";return ",";} };
+    var receiver = {toString:function(){trace+="R";return "a,b";}};
+    separator[Symbol.split] = 0;
+    try { String.prototype.split.call(receiver, separator); } catch(e) { trace += e instanceof TypeError ? "T" : "!"; }
+    delete separator[Symbol.split];
+    var parts = String.prototype.split.call(receiver,separator);
+    var out = trace + "|" + parts.length + ":" + parts[0] + "-" + parts[1];
+  `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 300000);

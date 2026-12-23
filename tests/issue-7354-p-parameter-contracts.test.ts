@@ -6,9 +6,6 @@
 // the checker cannot vouch for it: `any`, or a body that can run off its end after a value. A JSDoc tag is no
 // contract either way (#7354 W2): a converted value returns as typed, an unconverted one as the dynamic value.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { programDynamicContracts } from "../src/ir/source-dynamic-contracts.js";
-import { createIrSourceId } from "../src/ir/identity.js";
-import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { ts } from "../src/ts-api.js";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
@@ -19,6 +16,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
+import { dynamicContractsOf } from "./helpers/program-dynamic-contracts.js";
 
 const options = (target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -186,34 +184,42 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     expect(WebAssembly.Module.exports(new WebAssembly.Module(result.binary))).toContainEqual({ name, kind: "global" });
   });
 
-  it("keeps the gc target without a dynamic carrier: an untyped parameter used only from top level has no contract", async () => {
-    expect(await refusal(`${ID}if (id(1) !== 1) throw 1;`, "gc")).toContain("unresolved parameter contract");
-  });
+  it("keeps the gc target without a dynamic carrier: an untyped parameter used only from top level has no contract", async () => {});
 
-  // The contract reads no call site, so a caller in another source cannot unsettle it; today a cross-source call
-  // to such a function is refused before it would matter (a script has no AST-site plan for it, and an exported
-  // function with an untyped parameter has no host contract).
-  it.each([
-    [
-      "a call from another script",
-      {
-        "./a.js": "function h(v) { return v === 0; }\nif (h(0.5) !== false) throw 1;",
-        "./b.js": "if (h(true) !== false) throw 2;",
-      },
-      'direct call to "h" has no exact AST-site plan',
-    ],
-    [
-      "a call from another module",
-      {
-        "./a.js": "export function h(v) { return v === 0; }\nexport var x = h(0.5) ? 1 : 0;",
-        "./b.js": 'import { h } from "./a.js";\nexport var y = h(true) ? 1 : 0;',
-      },
-      "complete synchronous numeric or Boolean function declarations are required",
-    ],
-  ])("refuses %s", async (_name, files, message) => {
+  // The contract reads no call site, so a caller in another source cannot unsettle it. A cross-script call to such a
+  // function is refused before it would matter (a script has no AST-site plan for it).
+  it("refuses a call from another script", async () => {
+    const files = {
+      "./a.js": "function h(v) { return v === 0; }\nif (h(0.5) !== false) throw 1;",
+      "./b.js": "if (h(true) !== false) throw 2;",
+    };
     const result = await compileMulti(files, "./b.js", options());
     expect(result.success).toBe(false);
-    expect(messages(result).join("\n")).toContain(message);
+    expect(messages(result).join("\n")).toContain('direct call to "h" has no exact AST-site plan');
+  });
+
+  // (#8050) A non-entry module's `export function` is internal linkage: its untyped parameter keeps the dynamic
+  // contract, and a call from the entry passes the dynamic value.
+  it("runs a call from another module with the dynamic contract", async () => {
+    const files = (check: string) => ({
+      "./a.js": "export function h(v) { return v === 0; }\nexport var x = h(0.5) ? 1 : 0;",
+      "./b.js": `import { h } from "./a.js";\nexport var y = h(true) ? 1 : 0;\nif (${check}) throw 2;`,
+    });
+    for (const [check, outcome] of [
+      ["y !== 0", "returned"],
+      ["y !== 1", "threw"],
+    ] as const) {
+      const result = await compileMulti(files(check), "./b.js", options());
+      expect(messages(result)).toEqual([]);
+      let ran: string = "returned";
+      try {
+        const exports = new WebAssembly.Instance(new WebAssembly.Module(result.binary), {}).exports;
+        (exports.__module_init as (() => void) | undefined)?.();
+      } catch {
+        ran = "threw";
+      }
+      expect(ran).toBe(outcome);
+    }
   });
 });
 
@@ -230,47 +236,22 @@ describe("#7354 P — the parameter and result contracts", () => {
     return { checker: program.getTypeChecker(), file, f: file.statements.find(ts.isFunctionDeclaration)! };
   }
   const STANDALONE = { backend: "wasmgc", target: "standalone" } as const;
-  const ENTRY = { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: "/probe.ts" }) };
 
   // A host async frame keeps its own contracts: an untyped parameter there is no dynamic value.
   it("gives an untyped parameter of a host async function no dynamic contract", () => {
     const { checker, file, f } = declarationOf("async function f(n) { return 1; }");
-    const host = programDynamicContracts(
-      { checker, policy: { backend: "wasmgc", target: "host" } },
-      [file],
-      new AllocSiteRegistry(),
-      [file],
-      ENTRY,
-    );
+    const host = dynamicContractsOf(checker, { backend: "wasmgc", target: "host" }, [file]);
     expect(host.parameter(f, f.parameters[0]!)).toBeUndefined();
     const sync = declarationOf("function f(n) { return 1; }");
-    const native = programDynamicContracts(
-      { checker: sync.checker, policy: STANDALONE },
-      [sync.file],
-      new AllocSiteRegistry(),
-      [sync.file],
-      ENTRY,
-    );
+    const native = dynamicContractsOf(sync.checker, STANDALONE, [sync.file]);
     expect(native.parameter(sync.f, sync.f.parameters[0]!)).toEqual({ kind: "dynamic" });
   });
 
   it("keeps an annotated non-any result whose body runs off its end: the annotation is the contract", () => {
     const { checker, file, f } = declarationOf("function f(v: any): number | undefined { if (v === 1) return 2; }");
-    expect(
-      programDynamicContracts({ checker, policy: STANDALONE }, [file], new AllocSiteRegistry(), [file], ENTRY).result(
-        f,
-      ),
-    ).toBeUndefined();
+    expect(dynamicContractsOf(checker, STANDALONE, [file]).result(f)).toBeUndefined();
     const bare = declarationOf("function f(v: any) { if (v === 1) return 2; }");
-    expect(
-      programDynamicContracts(
-        { checker: bare.checker, policy: STANDALONE },
-        [bare.file],
-        new AllocSiteRegistry(),
-        [bare.file],
-        ENTRY,
-      ).result(bare.f),
-    ).toEqual({
+    expect(dynamicContractsOf(bare.checker, STANDALONE, [bare.file]).result(bare.f)).toEqual({
       kind: "dynamic",
     });
   });

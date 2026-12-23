@@ -35,7 +35,6 @@ import { reportError } from "../context/errors.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { rollbackSpeculative, snapshotSpeculative } from "../context/speculative.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
-import { hostFreeEnvironment } from "../context/types.js";
 import { isViewRefTestInstrs } from "../dataview-native.js";
 import { arrayBufferIsViewStaticDecision } from "./arraybuffer-isview-static-decision.js";
 import { ensureReflectIsConstructor } from "../reflect-construct-native.js";
@@ -102,8 +101,7 @@ import { tryCompileTemporalStaticCall } from "../temporal-native.js";
 import { pushDefaultValue } from "../type-coercion.js";
 import { ensureDateDaysFromCivilHelper } from "./builtins.js";
 import { emitStandaloneDateNowValue } from "../standalone-clock-capability.js";
-import { compileNewExpression, isStringTypedArg, resolvesToNamedAmbientGlobal } from "./new-super.js";
-import { emitAcceleratedDateParse } from "../helpers/host-date-parse.js";
+import { compileNewExpression, resolvesToNamedAmbientGlobal } from "./new-super.js";
 import {
   emitThrowTypeError,
   getFuncParamTypes,
@@ -668,49 +666,6 @@ export function compileNamespaceStaticCall(
   if (ts.isIdentifier(propAccess.expression) && propAccess.expression.text === "Reflect") {
     const reflectMethod = propAccess.name.text;
 
-    // Helper — compile each argument as externref, padding missing positions with ref.null.extern.
-    //
-    // (#5381) `argumentsListIndex` names the position whose value the host
-    // reads with CreateListFromArrayLike (§7.3.18) — argument 1 of
-    // `Reflect.construct`, argument 2 of `Reflect.apply`. There the array
-    // literal's own LENGTH is the argument count, and the contextual type must
-    // not change it. TypeScript types `Reflect.construct<A extends any[]>` so
-    // that `A` infers from the TARGET's constructor signature: for
-    // `Reflect.construct(Intl.DateTimeFormat, ["en-US"])`, `A` is the OPTIONAL
-    // 2-tuple `[locales?, options?]`, and the tuple-literal lowering pads the
-    // one-element literal to a full 2-field struct whose second field is
-    // `undefined`. The host then ran `new Intl.DateTimeFormat("en-US", null)`
-    // and V8 threw "Intl.DateTimeFormat called on null or undefined" — an
-    // arity-signature masquerading as a length. `Reflect.construct(Map, [])`
-    // has the same shape and only escaped notice because `new Map(null)` is
-    // legal. Compiling this one position as a vec keeps the literal's length.
-    const emitReflectArgs = (count: number, argumentsListIndex?: number): void => {
-      const externRef: ValType = { kind: "externref" };
-      const forceVecFlag = ctx as unknown as { _arrayLiteralForceVec?: boolean };
-      for (let i = 0; i < count; i++) {
-        const arg = expr.arguments[i];
-        if (arg !== undefined) {
-          const forceVec = i === argumentsListIndex && ts.isArrayLiteralExpression(arg);
-          const previousForceVec = forceVecFlag._arrayLiteralForceVec;
-          if (forceVec) forceVecFlag._arrayLiteralForceVec = true;
-          let argTy: ValType | null;
-          try {
-            argTy = compileExpression(ctx, fctx, arg, externRef);
-          } finally {
-            if (forceVec) forceVecFlag._arrayLiteralForceVec = previousForceVec;
-          }
-          if (argTy && argTy.kind !== "externref") {
-            coerceType(ctx, fctx, argTy, externRef);
-          } else if (argTy === null) {
-            // Expression had no value — push null externref to keep arity.
-            fctx.body.push({ op: "ref.null.extern" });
-          }
-        } else {
-          fctx.body.push({ op: "ref.null.extern" });
-        }
-      }
-    };
-
     // JavaScript evaluates every supplied argument before entering the
     // Reflect builtin. Native get/has still need their arguments in locals so
     // the target can be validated after that evaluation, but before the native
@@ -753,15 +708,6 @@ export function compileNamespaceStaticCall(
 
     const externRef: ValType = { kind: "externref" };
     const i32Ty: ValType = { kind: "i32" };
-    const boundaryReflectInterop =
-      ctx.targetProfile.environment === "javascript" &&
-      ctx.targetProfile.hostValueInterop !== "off" &&
-      !ctx.strictNoHostImports;
-    const isDynamicBoundaryTarget = (argument: ts.Expression | undefined): boolean => {
-      if (!argument) return false;
-      const type = ctx.checker.getTypeAtLocation(argument);
-      return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
-    };
     const mayCarryNativeReflectSymbol = (argument: ts.Expression | undefined): boolean => {
       if (!argument) return false;
       const includesSymbol = (fact: ReturnType<typeof ctx.oracle.typeFactOf>): boolean => {
@@ -773,9 +719,7 @@ export function compileNamespaceStaticCall(
       return includesSymbol(ctx.oracle.typeFactOf(argument));
     };
     const guardNativeReflectTarget = (targetLocal: number, message: string): void => {
-      emitNativeReflectTargetGuard(ctx, fctx, targetLocal, message, {
-        boundaryAdmissionFuncIdx: boundaryReflectInterop ? ctx.funcMap.get("__boundary_object_is_admitted") : undefined,
-      });
+      emitNativeReflectTargetGuard(ctx, fctx, targetLocal, message);
     };
     // (#5196 R3 review F2) The §28.1.x step-1 Type(V)-is-Object test for the
     // arms this change-set ADDS. It rejects only positively-branded non-objects
@@ -953,35 +897,16 @@ export function compileNamespaceStaticCall(
       guardReflectTargetIsObjectOrNullish(targetLocal, "Reflect.get called on non-object", expr.arguments[0]);
       coerceReflectPropertyKey(argLocals[1]);
 
-      // (#2046/#4397) Preserve the optional receiver in Wasm. A native
-      // target uses __reflect_get_receiver; an admitted caller-owned JS
-      // target alone uses the boundary adapter. Runtime admission, rather
-      // than an `any` static type, decides the branch so Wasm-owned Proxy
-      // targets never leak into host semantics.
+      // (#2046/#4397) Preserve the optional receiver in Wasm:
+      // __reflect_get_receiver.
       if (expr.arguments.length > 2) {
         ensureObjectRuntime(ctx);
         const nativeIdx = ctx.funcMap.get("__reflect_get_receiver");
-        const boundaryIdx = boundaryReflectInterop ? ctx.funcMap.get("__boundary_object_reflect_get") : undefined;
-        const admittedIdx = boundaryReflectInterop ? ctx.funcMap.get("__boundary_object_is_admitted") : undefined;
         if (nativeIdx !== undefined) {
-          const callWithLocals = (funcIdx: number): Instr[] => [
-            ...argLocals.slice(0, 3).map((index): Instr => ({ op: "local.get", index })),
-            { op: "call", funcIdx },
-          ];
-          if (boundaryIdx !== undefined && admittedIdx !== undefined) {
-            fctx.body.push(
-              { op: "local.get", index: argLocals[0]! },
-              { op: "call", funcIdx: admittedIdx },
-              {
-                op: "if",
-                blockType: { kind: "val", type: externRef },
-                then: callWithLocals(boundaryIdx),
-                else: callWithLocals(nativeIdx),
-              },
-            );
-          } else {
-            fctx.body.push(...callWithLocals(nativeIdx));
-          }
+          fctx.body.push(...argLocals.slice(0, 3).map((index): Instr => ({ op: "local.get", index })), {
+            op: "call",
+            funcIdx: nativeIdx,
+          });
           releaseReflectArgumentLocals(argLocals);
           return { kind: "externref" };
         }
@@ -1016,16 +941,6 @@ export function compileNamespaceStaticCall(
       // wrong object for accessor setters (§28.1.12 → §10.1.9). Refuse
       // loudly with an explicit receiver until PR-C lands.
       if (expr.arguments.length > 3) {
-        if (boundaryReflectInterop && isDynamicBoundaryTarget(expr.arguments[0])) {
-          ensureObjectRuntime(ctx);
-          emitReflectArgs(4);
-          const boundaryIdx = ctx.funcMap.get("__boundary_object_reflect_set");
-          if (boundaryIdx !== undefined) {
-            fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-            return { kind: "i32" };
-          }
-          return fallbackReturn(4, "i32-false");
-        }
         // (#5316 r5 step 6) The refusal is replaced by the real thing:
         // `__reflect_set_receiver` is §10.1.9.2 OrdinarySetWithOwnDescriptor
         // with the receiver as an explicit parameter (see
@@ -1320,23 +1235,6 @@ export function compileNamespaceStaticCall(
         releaseTempLocal(fctx, keysLocal);
         return out;
       };
-      const boundaryOwnKeysIdx = boundaryReflectInterop ? ctx.funcMap.get("__boundary_object_own_keys") : undefined;
-      if (funcIdx !== undefined && boundaryOwnKeysIdx !== undefined) {
-        const resultLocal = allocTempLocal(fctx, externRef);
-        fctx.body.push({ op: "local.get", index: targetLocal });
-        fctx.body.push({ op: "call", funcIdx: boundaryOwnKeysIdx });
-        fctx.body.push({ op: "local.tee", index: resultLocal });
-        fctx.body.push({ op: "ref.is_null" });
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: externRef },
-          then: [{ op: "local.get", index: targetLocal }, { op: "call", funcIdx }, ...appendOwnSymbols()],
-          else: [{ op: "local.get", index: resultLocal }],
-        });
-        releaseTempLocal(fctx, resultLocal);
-        releaseTempLocal(fctx, targetLocal);
-        return { kind: "externref" };
-      }
       if (funcIdx !== undefined) {
         fctx.body.push({ op: "local.get", index: targetLocal });
         fctx.body.push({ op: "call", funcIdx });
@@ -1763,26 +1661,6 @@ export function compileNamespaceStaticCall(
 
       const nativeIdx = ensureLateImport(ctx, "__object_isExtensible", [externRef], [i32Ty]);
       flushLateImportShifts(ctx, fctx);
-      const boundaryIdx = boundaryReflectInterop ? ctx.funcMap.get("__boundary_object_is_extensible") : undefined;
-      if (nativeIdx !== undefined && boundaryIdx !== undefined) {
-        const resultLocal = allocTempLocal(fctx, i32Ty);
-        fctx.body.push({ op: "local.get", index: targetLocal });
-        fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-        fctx.body.push({ op: "local.tee", index: resultLocal });
-        fctx.body.push({ op: "i32.eqz" });
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: i32Ty },
-          then: [
-            { op: "local.get", index: targetLocal },
-            { op: "call", funcIdx: nativeIdx },
-          ],
-          else: [{ op: "local.get", index: resultLocal }, { op: "i32.const", value: 1 }, { op: "i32.sub" }],
-        });
-        releaseTempLocal(fctx, resultLocal);
-        releaseTempLocal(fctx, targetLocal);
-        return { kind: "i32" };
-      }
       fctx.body.push({ op: "local.get", index: targetLocal });
       if (nativeIdx !== undefined) fctx.body.push({ op: "call", funcIdx: nativeIdx });
       else {
@@ -1819,25 +1697,6 @@ export function compileNamespaceStaticCall(
               { op: "call", funcIdx: callIdx },
               { op: "call", funcIdx: prevExtIsTruthyIdx },
             ];
-      const boundaryIdx = boundaryReflectInterop
-        ? ctx.funcMap.get("__boundary_object_reflect_prevent_extensions")
-        : undefined;
-      if (nativeIdx !== undefined && boundaryIdx !== undefined) {
-        const resultLocal = allocTempLocal(fctx, i32Ty);
-        fctx.body.push({ op: "local.get", index: targetLocal });
-        fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-        fctx.body.push({ op: "local.tee", index: resultLocal });
-        fctx.body.push({ op: "i32.eqz" });
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: i32Ty },
-          then: [{ op: "local.get", index: targetLocal }, ...prevExtAnswer(nativeIdx)],
-          else: [{ op: "local.get", index: resultLocal }, { op: "i32.const", value: 1 }, { op: "i32.sub" }],
-        });
-        releaseTempLocal(fctx, resultLocal);
-        releaseTempLocal(fctx, targetLocal);
-        return { kind: "i32" };
-      }
       fctx.body.push({ op: "local.get", index: targetLocal });
       if (nativeIdx !== undefined) {
         fctx.body.push(...prevExtAnswer(nativeIdx));
@@ -1856,7 +1715,7 @@ export function compileNamespaceStaticCall(
     // `__extern_length`/`__extern_get_idx` (so a plain array works as the
     // list carrier) and carries the `$Proxy` front-guard, so a proxy target
     // routes into `__proxy_apply_dispatch` and runs its `apply` trap.
-    if (reflectMethod === "apply" && !boundaryReflectInterop) {
+    if (reflectMethod === "apply") {
       const argLocals = emitReflectArgumentLocals();
       const targetLocal = argLocals[0];
       if (targetLocal === undefined) {
@@ -1939,22 +1798,6 @@ export function compileNamespaceStaticCall(
       fctx.body.push({ op: "call", funcIdx: applyIdx });
       releaseReflectArgumentLocals(argLocals);
       return { kind: "externref" };
-    }
-
-    if (
-      reflectMethod === "apply" &&
-      expr.arguments.length >= 3 &&
-      boundaryReflectInterop &&
-      isDynamicBoundaryTarget(expr.arguments[0])
-    ) {
-      ensureObjectRuntime(ctx);
-      emitReflectArgs(3);
-      const boundaryIdx = ctx.funcMap.get("__boundary_object_apply");
-      if (boundaryIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-        return { kind: "externref" };
-      }
-      return fallbackReturn(3, "extern-null");
     }
 
     // (#5140) §28.1.1 Reflect.apply(target, thisArgument, argumentsList).
@@ -2052,22 +1895,6 @@ export function compileNamespaceStaticCall(
         }
         return { kind: "externref" };
       }
-    }
-
-    if (
-      reflectMethod === "construct" &&
-      boundaryReflectInterop &&
-      isDynamicBoundaryTarget(expr.arguments[0]) &&
-      (expr.arguments[2] === undefined || isDynamicBoundaryTarget(expr.arguments[2]))
-    ) {
-      ensureObjectRuntime(ctx);
-      emitReflectArgs(3);
-      const boundaryIdx = ctx.funcMap.get("__boundary_object_construct");
-      if (boundaryIdx !== undefined) {
-        fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-        return { kind: "externref" };
-      }
-      return fallbackReturn(3, "extern-null");
     }
 
     if (reflectMethod === "construct") {
@@ -2521,7 +2348,7 @@ export function compileNamespaceStaticCall(
       // Checker-only guard first (no emission for non-Set/Map args), then a
       // #1919-transactional probe confirms the arg genuinely lowers to the
       // native `$Map` struct (mirrors compileForOfNativeCollection).
-      if (nativeCombinatorEligible && arg0 !== undefined && ctx.nativeStrings && ctx.mapTypeIdx >= 0) {
+      if (nativeCombinatorEligible && arg0 !== undefined && ctx.mapTypeIdx >= 0) {
         const argTsType = ctx.checker.getTypeAtLocation(arg0);
         const symName = argTsType.getSymbol()?.getName() ?? argTsType.aliasSymbol?.name;
         if (symName === "Set" || symName === "Map") {
@@ -2610,7 +2437,7 @@ export function compileNamespaceStaticCall(
           fctx.body.push({ op: "ref.null.extern" });
           return { kind: "externref" };
         }
-        if (isDynamicCombinatorArgEligible(ctx, argType, arg0)) {
+        if (isDynamicCombinatorArgEligible(ctx, argType)) {
           // (#6651 D2b) all/race step the iterator in spec order instead of draining it.
           const driven = isPromiseSubclassReceiver
             ? undefined
@@ -3420,18 +3247,7 @@ export function compileNamespaceStaticCall(
       // only tests asserting a *real* current time (which standalone WasmGC
       // cannot provide) stay failing — and those need a clock source, not a
       // host import.
-      // (#6708) a JS environment owns a clock capability even under the regime
-      if (hostFreeEnvironment(ctx)) {
-        emitStandaloneDateNowValue(ctx, fctx);
-        return { kind: "f64" };
-      }
-      const dateNowIdx = ensureLateImport(ctx, "__date_now", [], [{ kind: "f64" }]);
-      if (dateNowIdx !== undefined) {
-        flushLateImportShifts(ctx, fctx);
-        fctx.body.push({ op: "call", funcIdx: dateNowIdx });
-      } else {
-        fctx.body.push({ op: "f64.const", value: 0 });
-      }
+      emitStandaloneDateNowValue(ctx, fctx);
       return { kind: "f64" };
     }
     if (method === "UTC") {
@@ -3655,10 +3471,6 @@ export function compileNamespaceStaticCall(
         return { kind: "f64" };
       }
 
-      // (#6978) Native regime + `date` host accelerator: host-parse a string.
-      if (emitAcceleratedDateParse(ctx, fctx, expr.arguments, isStringTypedArg(ctx, expr.arguments[0]!))) {
-        return { kind: "f64" };
-      }
       // Standalone / WASI: pure-Wasm native parser (#2164).
       emitNativeDateParse(ctx);
       const dateParseIdx = ctx.funcMap.get("__date_parse")!;

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { clampToLength } from "./emit-idioms.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
@@ -9,8 +10,8 @@ export function buildFlatStringView(
   start: number,
   end: number,
   offset: number,
-  backing: readonly Instr[],
-): Instr[] {
+  backing: readonly NeutralInstr[],
+): NeutralInstr[] {
   return [
     { op: "local.get", index: end },
     { op: "local.get", index: start },
@@ -19,7 +20,7 @@ export function buildFlatStringView(
     { op: "local.get", index: start },
     { op: "i32.add" },
     ...backing,
-    { op: "struct.new", typeIdx },
+    { op: "record.new", type: typeIdx },
   ];
 }
 
@@ -31,7 +32,7 @@ export function buildStringSubstringDefinition(
   layout: Pick<NativeStringLayout, "nativeStrTypeIdx">,
   flattenHandle: number,
   carrierStringType?: number,
-): { locals: LocalDef[]; body: Instr[] } {
+): NeutralFunction {
   const strTypeIdx = layout.nativeStrTypeIdx;
   const params = flatStringParams(
     strTypeIdx,
@@ -48,46 +49,21 @@ export function buildStringSubstringDefinition(
   );
   const s = params.sources[0]!;
   const { start, end, sOff, sLen } = params.slots;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // sOff = s.off
     { op: "local.get", index: s },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: strTypeIdx, field: 1 },
     { op: "local.set", index: sOff },
 
     // sLen = s.len
     { op: "local.get", index: s },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: strTypeIdx, field: 0 },
     { op: "local.set", index: sLen },
 
-    // Clamp start: max(0, min(start, sLen))
-    { op: "local.get", index: start },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: start },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: start }, // start = max(0, start)
-    { op: "local.get", index: sLen },
-    { op: "local.get", index: start },
-    { op: "local.get", index: sLen },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: start }, // start = min(start, sLen)
-
-    // Clamp end: max(0, min(end, sLen))
-    { op: "local.get", index: end },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: end },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    { op: "select" },
-    { op: "local.tee", index: end }, // end = max(0, end)
-    { op: "local.get", index: sLen },
-    { op: "local.get", index: end },
-    { op: "local.get", index: sLen },
-    { op: "i32.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: end }, // end = min(end, sLen)
+    ...clampToLength(start, sLen),
+    { op: "local.set", index: start },
+    ...clampToLength(end, sLen),
+    { op: "local.set", index: end },
 
     // Swap if start > end (JS substring semantics)
     { op: "local.get", index: start },
@@ -106,10 +82,10 @@ export function buildStringSubstringDefinition(
 
     ...buildFlatStringView(strTypeIdx, start, end, sOff, [
       { op: "local.get", index: s },
-      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+      { op: "record.get", type: strTypeIdx, field: 2 },
     ]),
     // The carrier ABI answers an externref.
-    ...(carrierStringType === undefined ? [] : [{ op: "extern.convert_any" } as const]),
+    ...(carrierStringType === undefined ? [] : [{ op: "value.from_object" } as const]),
   ];
   return {
     locals: params.locals,

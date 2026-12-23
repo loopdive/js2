@@ -5,7 +5,7 @@
 //
 // Two sides of the IR disagreed about what an `ExportAssignment` is:
 //
-//   * `src/ir/module-init-plan.ts` records an `export-assignment` EVALUATION
+//   * `src/ir/modules/module-init-plan.ts` records an `export-assignment` EVALUATION
 //     for one, which is right — the direct front end queues that statement into
 //     `ctx.moduleInitStatements` (the `__default_expr_N` snapshot-cell arm in
 //     `declarations.ts`), and `reconcileIrModuleInitPlan` compares the plan's
@@ -63,7 +63,7 @@ async function compileFixture(files: Record<string, string>, entry: string): Pro
   return compileProject(join(root, entry), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     platform: "node",
   });
 }

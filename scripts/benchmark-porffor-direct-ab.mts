@@ -6,7 +6,7 @@ import { arch, cpus, platform, release } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { PORFFOR_IR_COMMIT, assertPorfforCommit } from "../src/ir/backend/porffor/compat.js";
+import { PORFFOR_IR_COMMIT, assertPorfforCommit } from "../src/experimental/porffor/compat.js";
 import {
   PORFFOR_DIRECT_AB_EXPECTED_CHECKSUM,
   PORFFOR_DIRECT_AB_EXPECTED_FIXED,

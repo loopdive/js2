@@ -113,6 +113,7 @@ async function runVitest() {
       unexpectedPasses: new Set(),
       messages: {},
       runIntegrityErrors: [],
+      runIntegrityWarnings: [],
     };
   }
   console.log(
@@ -120,14 +121,16 @@ async function runVitest() {
   );
   process.env.CI = "1";
   const runIntegrityErrors = [];
+  const runIntegrityWarnings = [];
   const results = await runFiles(REPO_ROOT, makeToRel(REPO_ROOT), files, {
     label: `shard ${SHARD || "full"}`,
     onRunIntegrity: (error) => runIntegrityErrors.push(error),
+    onRunWarning: (warning) => runIntegrityWarnings.push(warning),
   });
   // (#7860) A file with no result — the shard reached its deadline, or the runner never started it — is a gap in the
   // measurement, never a pass: it fails the merge as a run error instead of vanishing from the partial.
   for (const file of files) if (!results.has(file)) runIntegrityErrors.push(`${file}: not run`);
-  return { ...resultsToIds(files, results), runIntegrityErrors };
+  return { ...resultsToIds(files, results), runIntegrityErrors, runIntegrityWarnings };
 }
 
 function mergePartials(dir) {
@@ -136,6 +139,7 @@ function mergePartials(dir) {
   const unexpectedPasses = new Set();
   const messages = {};
   const runIntegrityErrors = [];
+  const runIntegrityWarnings = [];
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     const p = JSON.parse(readFileSync(join(dir, f), "utf8"));
@@ -145,11 +149,12 @@ function mergePartials(dir) {
     for (const id of p.unexpectedPasses || []) unexpectedPasses.add(id);
     Object.assign(messages, p.messages || {});
     for (const error of p.runIntegrityErrors || []) runIntegrityErrors.push(`${f}: ${error}`);
+    for (const warning of p.runIntegrityWarnings || []) runIntegrityWarnings.push(`${f}: ${warning}`);
   }
-  return { failing, passing, unexpectedPasses, messages, runIntegrityErrors };
+  return { failing, passing, unexpectedPasses, messages, runIntegrityErrors, runIntegrityWarnings };
 }
 
-const { failing, passing, unexpectedPasses, messages, runIntegrityErrors } = MERGE_DIR
+const { failing, passing, unexpectedPasses, messages, runIntegrityErrors, runIntegrityWarnings } = MERGE_DIR
   ? mergePartials(MERGE_DIR)
   : await runVitest();
 
@@ -165,15 +170,23 @@ if (SHARD && !MERGE_DIR && !UPDATE && !RATCHET) {
         unexpectedPasses: [...unexpectedPasses],
         messages,
         runIntegrityErrors,
+        runIntegrityWarnings,
       },
       null,
       2,
     ),
   );
   console.log(
-    `issue-tests-gate: wrote partial ${partialPath} (${failing.size} fail / ${passing.size} pass / ${unexpectedPasses.size} unexpected-pass)`,
+    `issue-tests-gate: wrote partial ${partialPath} (${failing.size} fail / ${passing.size} pass / ${unexpectedPasses.size} unexpected-pass / ${runIntegrityWarnings.length} run warning(s))`,
   );
   process.exit(0);
+}
+
+// (#7707) A tolerated run error (a worker RPC timeout in a batch whose files
+// all ended, see classifyRunErrors) is printed and does not refuse.
+for (const warning of runIntegrityWarnings) {
+  console.log(`::warning title=issue-tests run warning::${warning.split("\n", 1)[0]}`);
+  console.log(`    RUN WARNING: ${warning}`);
 }
 
 // Run-level errors are evidence of an incomplete/untrustworthy measurement,

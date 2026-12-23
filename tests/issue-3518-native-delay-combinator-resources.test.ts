@@ -4,8 +4,8 @@ import { setImmediate as yieldToReporter } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
@@ -14,7 +14,7 @@ import {
   planNativeVectorResources,
   planPreparedNativeDelayCombinatorResources,
   reservePreparedNativeDelayCombinatorResources,
-} from "../src/ir/program-physical-plan.js";
+} from "../src/ir/prepared-program/program-physical-plan.js";
 import {
   declareNativeClosureResources,
   reserveNativeClosureResourcesPrefix,
@@ -132,7 +132,6 @@ function setup(decoded = false, cachedZero = false, settleMinimum?: number) {
     { kind: "signature", id: "delay", params: [], results: [], allocationMode: "host-one-shot" },
   ];
   const closurePlan = declareNativeClosureResources({
-    key: "b3:closures",
     startingClosureCounter: 0,
     requests,
     referenceTypeKeys: [],
@@ -140,7 +139,7 @@ function setup(decoded = false, cachedZero = false, settleMinimum?: number) {
   const order: string[] = [];
   const closures = reserveNativeClosureResourcesPrefix(
     tx,
-    { key: "b3:closures", startingClosureCounter: 0, requests, referenceTypes: [] },
+    { startingClosureCounter: 0, requests, referenceTypes: [] },
     closurePlan,
     requests.length - 1,
   );
@@ -250,7 +249,6 @@ describe("B3 genuine source reservation ownership, not filled runtime", () => {
   it("rejects a minimum beyond canonical zeroarg arity in the real closure producer", () => {
     expect(() =>
       declareNativeClosureResources({
-        key: "invalid-minimum",
         startingClosureCounter: 0,
         referenceTypeKeys: [],
         requests: [

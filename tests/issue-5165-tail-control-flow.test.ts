@@ -24,7 +24,8 @@
 // i.e. a silent miscompile rather than a validation error. That shape must stay
 // on the legacy path.
 import { describe, expect, it } from "vitest";
-import { compile, type IrObservedOutcome } from "../src/index.js";
+import { compile } from "./equivalence/standalone-helpers.js";
+import { type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 const ENV_STUB = {
@@ -929,7 +930,9 @@ describe("#5165 — generators stay on the legacy path for both new tail arms", 
           !third.done && third.value === 7 ? 1 : 0;
       }`;
     const { legacy, ir } = await bothPaths(source, (f: () => number) => f(), "sequence");
-    expect(ir.outcome?.code).toBe("body-shape-rejected");
+    // On standalone the selector declines a generator before the body-shape
+    // check, under its own code.
+    expect(ir.outcome?.code).toBe("generator-function");
     expect(legacy.result, "legacy matches Node").toBe(1);
     expect(ir.result, "IR matches legacy").toBe(legacy.result);
   });
@@ -948,7 +951,9 @@ describe("#5165 — generators stay on the legacy path for both new tail arms", 
         return 0;
       }`;
     const { legacy, ir } = await bothPaths(source, (f: () => number) => f(), "failing");
-    expect(ir.outcome?.code).toBe("body-shape-rejected");
+    // On standalone the selector declines a generator before the body-shape
+    // check, under its own code.
+    expect(ir.outcome?.code).toBe("generator-function");
     expect(legacy.result, "legacy matches Node").toBe(1);
     expect(ir.result, "IR matches legacy").toBe(legacy.result);
   });

@@ -38,18 +38,9 @@ describe("#6706 A — eval provider on the native-first lane", () => {
     expect(job).toContain("JS2WASM_EVAL_ENGINE: ${{ inputs.eval_engine || 'quickjs' }}");
   });
 
-  it("downloads and verifies the provider instead of building the refusal tier", () => {
-    const job = jobBlock("test262-native-first");
-    expect(job).toContain("needs: [runtime-eval-provider, temporal-provider]");
-    // The lane is parked, not deleted: ae7991db21 retired JS-host Test262 and
-    // replaced the job's `!cancelled() && needs.runtime-eval-provider.result ==
-    // 'success'` condition with `if: false`. Its provider wiring is unchanged.
-    expect(job).toContain("if: false # JS-host Test262 is retired.");
-    expect(job).toContain("name: runtime-eval-provider-${{ github.run_id }}");
-    expect(job).toContain("node scripts/build-quickjs-eval-provider.mjs --require-cache");
-    expect(job).toContain("JS2WASM_EVAL_ENGINE: ${{ inputs.eval_engine || 'quickjs' }}");
-    expect(job).not.toContain("--refusal-only");
-    expect(job).not.toContain("JS2WASM_EVAL_ENGINE: interpreter");
+  it("the parked native-first lane is deleted with the JS-host lane (#8057)", () => {
+    expect(workflow).not.toContain("\n  test262-native-first:\n");
+    expect(workflow).not.toContain("\n  merge-native-first-report:\n");
   });
 });
 
@@ -107,16 +98,12 @@ describe("#6706 B — regime-compiled Temporal provider", () => {
     expect(worker).toContain("readTemporalPrewarmStamp(cacheDir, target)");
   });
 
-  it("builds and ships the regime provider under its own artifact", () => {
+  it("CI no longer builds the regime provider; the shared artifact keeps its name (#8057)", () => {
     const provider = jobBlock("temporal-provider");
-    expect(provider).toContain("--semantic-providers native-first");
-    expect(provider).toContain("name: temporal-provider-native-first-${{ github.run_id }}");
-    // The host artifact keeps its name and directory.
+    expect(provider).not.toContain("--semantic-providers native-first");
+    expect(provider).not.toContain("temporal-provider-native-first-");
     expect(provider).toContain(
       "name: temporal-provider-${{ github.run_id }}\n          path: .test262-cache/temporal\n",
     );
-    const lane = jobBlock("test262-native-first");
-    expect(lane).toContain("name: temporal-provider-native-first-${{ github.run_id }}");
-    expect(lane).not.toMatch(/name: temporal-provider-\$\{\{ github\.run_id \}\}/);
   });
 });

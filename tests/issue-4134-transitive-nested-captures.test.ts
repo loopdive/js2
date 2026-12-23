@@ -35,7 +35,7 @@ import { describe, expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
 async function run(source: string): Promise<Record<string, unknown>> {
-  const result = await compileMulti({ "./main.ts": source }, "./main.ts", { target: "gc" });
+  const result = await compileMulti({ "./main.ts": source }, "./main.ts", { target: "standalone" });
   expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
   const imports = { ...(result.importObject as Record<string, Record<string, unknown>>) };
   for (const imp of WebAssembly.Module.imports(new WebAssembly.Module(result.binary))) {
@@ -49,7 +49,7 @@ async function run(source: string): Promise<Record<string, unknown>> {
 }
 
 async function compileOnly(source: string): Promise<void> {
-  const result = await compileMulti({ "./main.ts": source }, "./main.ts", { target: "gc" });
+  const result = await compileMulti({ "./main.ts": source }, "./main.ts", { target: "standalone" });
   expect(result.success, result.errors.map((error) => error.message).join(" | ")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);
 }

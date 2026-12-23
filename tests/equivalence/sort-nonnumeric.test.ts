@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #1967 — sort on string (externref) and struct (ref) element arrays silently
 // no-op'd because the outer gate excluded non-numeric elements, even though

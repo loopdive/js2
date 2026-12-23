@@ -4208,7 +4208,7 @@ export function run() {
           <div class="how-step">
             <h3 class="how-step-title">
               <span>WebAssembly</span>
-              <span class="how-step-size" id="how-fib-wasm-size">(0.2 KB gzipped)</span>
+              <span class="how-step-size" id="how-fib-wasm-size"></span>
             </h3>
             <pre class="how-code wat">
 ;; Actual compiler output — number → f64 throughout.
@@ -4264,7 +4264,7 @@ document.body.appendChild(el);</pre
             <div class="how-step">
               <h3 class="how-step-title">
                 <span>WebAssembly</span>
-                <span class="how-step-size" id="how-dom-wasm-size">(0.3 KB gzipped)</span>
+                <span class="how-step-size" id="how-dom-wasm-size"></span>
               </h3>
               <pre class="how-code wat">
 (import "env" "global_document"
@@ -6836,14 +6836,20 @@ console.log(instance.exports.run()); // &rarr; 55</pre
             if (!node || typeof bytes !== "number") return;
             node.textContent = `(${formatKb(bytes)} gzipped)`;
           };
-          if (fib) {
-            setSize("how-fib-js-size", fib.jsSizeGzip);
-            setSize("how-fib-wasm-size", fib.wasmSizeGzip);
-          }
-          if (dom) {
-            setSize("how-dom-js-size", dom.jsSizeGzip);
-            setSize("how-dom-wasm-size", dom.wasmSizeGzip);
-          }
+          // (#8054) A snippet paused until an issue lands has no Wasm figure, so say why there is none. The static
+          // Wasm size is empty: the older compiler's figure would not describe the Prepared path.
+          const setSnippetSizes = (row, jsId, wasmId) => {
+            if (!row) return;
+            if (typeof row.pausedUntil === "string") {
+              const node = el(wasmId);
+              if (node) node.textContent = `(size paused until ${row.pausedUntil})`;
+              return;
+            }
+            setSize(jsId, row.jsSizeGzip);
+            setSize(wasmId, row.wasmSizeGzip);
+          };
+          setSnippetSizes(fib, "how-fib-js-size", "how-fib-wasm-size");
+          setSnippetSizes(dom, "how-dom-js-size", "how-dom-wasm-size");
         } catch {
           /* keep static fallbacks */
         }

@@ -10,7 +10,7 @@ import {
   bindingHasIrPlannedOpenWithTarget,
   bindingUsesOnlyIrPlannedOpenObjectOperations,
 } from "../src/codegen/declarations/dynamic-with-shape.js";
-import { planIrWithTarget } from "../src/ir/with-environment.js";
+import { planIrWithTarget } from "../src/legacy/ir-bridge/selection/with-environment.js";
 import { compile } from "../src/index.js";
 import { forEachChild, ts } from "../src/ts-api.js";
 import { wrapExports } from "../src/runtime.js";

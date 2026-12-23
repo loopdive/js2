@@ -645,14 +645,15 @@ describe("#5383 S2c — the standalone provider's `Intl` refusal shim", () => {
   });
 });
 
-describe("#5383 S2c — the shim re-keys the standalone provider and leaves the host lane alone", () => {
+describe("#5383 S2c — the shim re-keys the standalone provider", () => {
   const polyfillSource = "export const Temporal = { PlainDate: 1 };\n";
 
-  it("standalone and wasi keys differ from `gc` and from each other", () => {
-    const gc = temporalProviderCacheKey({ polyfillSource });
+  it("standalone and wasi keys differ from each other", () => {
     const standalone = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "standalone" } as never });
     const wasi = temporalProviderCacheKey({ polyfillSource, compileOptions: { target: "wasi" } as never });
-    expect(new Set([gc, standalone, wasi]).size).toBe(3);
+    expect(standalone).not.toBe(wasi);
+    // (#8089) No target is the standalone default.
+    expect(temporalProviderCacheKey({ polyfillSource })).toBe(standalone);
   });
 
   it("the shim declares `Intl` once and prefixes its own binding", () => {
@@ -701,7 +702,7 @@ describe("#5383 S2d — a provider-minted object survives the standalone getter 
     export function readMissing() { return NS.zzz === undefined ? 1 : 0; }
   `;
 
-  async function linkAndRun(providerSource: string, target: "standalone" | "gc") {
+  async function linkAndRun(providerSource: string) {
     const root = mkdtempSync(join(tmpdir(), "issue-5383-s2d-"));
     const packageRoot = join(root, "node_modules", "ns5383");
     mkdirSync(packageRoot, { recursive: true });
@@ -712,7 +713,7 @@ describe("#5383 S2d — a provider-minted object survives the standalone getter 
     writeFileSync(join(packageRoot, "index.js"), providerSource);
     const entry = join(root, "entry.js");
     writeFileSync(entry, `import { NS } from "ns5383";\nexport function __probe() { return typeof NS; }\n`);
-    const standalone = target === "standalone" ? { target: "standalone" as const, hostBridge: "off" as const } : {};
+    const standalone = { target: "standalone" as const, hostBridge: "off" as const };
     const built = await compileProject(entry, {
       allowJs: true,
       skipSemanticDiagnostics: true,
@@ -748,20 +749,16 @@ describe("#5383 S2d — a provider-minted object survives the standalone getter 
     expect(result.success).toBe(true);
     // The EMPTY import object is the host-free contract: nothing below may
     // depend on a JS host being present.
-    const { instance } = await instantiateLinkedProject(result, target === "standalone" ? {} : undefined);
+    const { instance } = await instantiateLinkedProject(result, {});
     const exports = instance.exports as unknown as Record<string, () => unknown>;
     return { keysHere: exports.keysHere(), readA: exports.readA(), readMissing: exports.readMissing() };
   }
 
   for (const [name, source] of Object.entries(CARRIERS)) {
     it(`host-free standalone: a ${name} carrier keeps its keys and values`, { timeout: 300_000 }, async () => {
-      expect(await linkAndRun(source, "standalone")).toEqual({ keysHere: 3, readA: 1, readMissing: 1 });
+      expect(await linkAndRun(source)).toEqual({ keysHere: 3, readA: 1, readMissing: 1 });
     });
   }
-
-  it("the gc control answers identically — the host mirror path is untouched", { timeout: 300_000 }, async () => {
-    expect(await linkAndRun(CARRIERS.literal, "gc")).toEqual({ keysHere: 3, readA: 1, readMissing: 1 });
-  });
 });
 
 // ── S2e — a `defineProperty` sidecar key must not cross scopes ───────────────
@@ -2120,23 +2117,17 @@ describe("#5383 S3 the pre-warm step and the CI job", () => {
     expect(script).toContain("JS2WASM_TEST262_TEMPORAL_STANDALONE");
   });
 
-  it("the workflow builds the standalone provider SOFT and the host one HARD", () => {
+  it("the workflow builds the standalone provider SOFT; the retired host build is gone (#8057)", () => {
     const workflow = readRepoFile(".github", "workflows", "test262-sharded.yml");
-    expect(workflow).toContain("node scripts/prewarm-temporal-provider.mjs --target host");
+    expect(workflow).not.toContain("node scripts/prewarm-temporal-provider.mjs --target host");
     expect(workflow).toContain("node scripts/prewarm-temporal-provider.mjs --target standalone");
     // The standalone step must be `continue-on-error`: no standalone baseline
     // was ever measured with a provider, so a failed build is a no-op for the
-    // numbers and must not block the merge queue. The host step must NOT be —
-    // the published baseline IS measured with the host provider.
+    // numbers and must not block the merge queue.
     const standaloneStep = workflow.slice(workflow.indexOf("Build and stamp the provider (standalone)"));
     expect(standaloneStep.slice(0, 400)).toContain("continue-on-error: true");
-    const hostStep = workflow.slice(
-      workflow.indexOf("Build and stamp the provider (host)"),
-      workflow.indexOf("Build and stamp the provider (standalone)"),
-    );
-    expect(hostStep).not.toContain("continue-on-error");
-    // …and the host guarantee is still asserted somewhere, now explicitly.
-    expect(workflow).toContain("test -f .test262-cache/temporal/prewarm.json");
+    expect(workflow).not.toContain("Build and stamp the provider (host)");
+    expect(workflow).not.toContain("test -f .test262-cache/temporal/prewarm.json");
   });
 
   it("every shard cell downloads the provider directory, standalone included", () => {
@@ -2144,14 +2135,14 @@ describe("#5383 S3 the pre-warm step and the CI job", () => {
     // A lane that cannot SEE the artifact can never link it. Both shard jobs
     // used to skip the download on standalone cells.
     expect(workflow).not.toMatch(/Download compiled Temporal provider \(#5353\)\n\s+if:/);
-    // Three downloads: `test262-shard` (since #7537 through the shared
-    // runner-setup action) and `test262-shard-mg` (both lanes), plus the
-    // host-only honest-audit shard, which reads the same artifact.
-    expect(workflow.match(/Download compiled Temporal provider \(#5353\)/g)?.length).toBe(2);
+    // The legacy shards download it through the shared runner-setup action
+    // (#7537); the retired `test262-shard-mg` and host honest-audit shards that
+    // carried inline copies are deleted (#8057).
+    expect(workflow.match(/Download compiled Temporal provider \(#5353\)/g)).toBeNull();
     const setup = readRepoFile(".github", "actions", "test262-runner-setup", "action.yml");
     // In the action the only condition is the explicit providers opt-in.
     expect(setup).toMatch(/Download compiled Temporal provider \(#5353\)\n\s+if: inputs\.providers == 'true'\n/);
-    const shard = workflow.slice(workflow.indexOf("  test262-shard:\n"), workflow.indexOf("  test262-shard-mg:\n"));
+    const shard = readRepoFile(".github", "workflows", "test262-legacy-shards.yml");
     expect(shard).toMatch(/test262-runner-setup\n\s+with:\n\s+providers: "true"/);
     // And the directory is always uploadable, even when the soft build failed —
     // `download-artifact` fails hard on a missing artifact, which would turn

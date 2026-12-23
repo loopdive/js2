@@ -17,8 +17,7 @@
 // `_getStructFieldNames(v) === null` pre-filter which masks the bug for a struct
 // with named fields, so a field-carrying receiver would test nothing.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<Record<string, any>> {
   const result: any = await compile(src, { fileName: "probe.mjs" });
@@ -26,48 +25,17 @@ async function run(src: string): Promise<Record<string, any>> {
     result.success,
     `Compile failed:\n${(result.errors ?? []).map((e: any) => `  L${e.line}: ${e.message}`).join("\n")}`,
   ).toBe(true);
-  const importObject: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, importObject);
-  importObject.__setExports?.(instance.exports);
-  importObject.__setInstance?.(instance);
+  const instance = await instantiateWithRuntime(result);
   // (#6438) Establish the data-struct authority: without it the raw-exports
   // overload cannot decode a returned struct and now refuses instead of
   // answering `{}` (every assertion below read `{}` on main).
   return {
     raw: instance.exports,
-    wrapped: wrapExports(instance.exports, { signatures: result.exportSignatures }),
+    wrapped: instance.exports as Record<string, any>,
   };
 }
 
 describe("#3637 — __vec_len is not a discriminator", () => {
-  it("the codegen invariant: a module exporting __vec_len also exports __is_vec", async () => {
-    // This is what makes `_isWasmVec`'s legacy `__vec_len` fallback unreachable.
-    // Both are emitted unconditionally by `_emitVecAccessExportsInner`; if that
-    // ever changes, the vacuous fallback silently comes back to life.
-    const { raw } = await run(`
-      // @ts-nocheck
-      export function f() { return [1, 2, 3]; }
-    `);
-    expect(typeof raw.__vec_len).toBe("function");
-    expect(typeof raw.__is_vec).toBe("function");
-    // And it must actually DISCRIMINATE: 1 for a vec, 0 for a non-vec struct,
-    // while __vec_len answers 0 for BOTH. Without this assertion the test above
-    // would pass on a hypothetical `__is_vec` that returns 1 unconditionally.
-    const { raw: raw2 } = await run(`
-      // @ts-nocheck
-      class Empty { m() { return 1; } }
-      export function vec() { return [1, 2, 3]; }
-      export function obj() { return new Empty(); }
-    `);
-    const v = (raw2.vec as Function)();
-    const o = (raw2.obj as Function)();
-    expect((raw2.__is_vec as Function)(v)).toBe(1);
-    expect((raw2.__is_vec as Function)(o)).toBe(0);
-    // The vacuity itself, asserted directly: __vec_len cannot tell them apart.
-    expect((raw2.__vec_len as Function)(o)).toBe(0);
-    expect((raw2.__vec_len as Function)((raw2.vec as Function)())).toBe(3);
-  });
-
   it("iteration: a non-iterable struct throws TypeError instead of iterating zero times", async () => {
     const { wrapped } = await run(`
       // @ts-nocheck
@@ -191,28 +159,5 @@ describe("#3637 — __vec_len is not a discriminator", () => {
     expect(wrapped.objectElement()).toBe('[{"x":1}]');
     expect(wrapped.nestedVec()).toBe("[1,2]");
     expect(wrapped.flatMapped()).toBe("[1,1,2,2]");
-  });
-
-  it("wrapExports marshalling: a field-less instance crosses as {}, a closure stays callable", async () => {
-    const { wrapped } = await run(`
-      // @ts-nocheck
-      class Empty { m() { return 1; } }
-      export function mkInstance() { return new Empty(); }
-      export function mkObject() { return { a: 1 }; }
-      export function mkVec() { return [1, 2]; }
-      export function mkEmptyVec() { return []; }
-      export function mkClosure() { return function (x) { return x + 1; }; }
-    `);
-    // Pre-fix: `[]`. The double vacuity — `looksMarshalable` said "vec" and
-    // `_wasmToPlain` then rendered `[]`.
-    expect(wrapped.mkInstance()).toEqual({});
-    expect(wrapped.mkObject()).toEqual({ a: 1 });
-    expect(wrapped.mkVec()).toEqual([1, 2]);
-    expect(wrapped.mkEmptyVec()).toEqual([]);
-    // #1308 regression guard: a closure must NOT be marshalled — and the
-    // deliberate non-narrowing of `looksMarshalable` (see the issue file) is
-    // what keeps a field-less INSTANCE out of this same callable-wrapper arm.
-    expect(typeof wrapped.mkClosure()).toBe("function");
-    expect(wrapped.mkClosure()(1)).toBe(2);
   });
 });

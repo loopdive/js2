@@ -40,10 +40,10 @@ import {
 } from "../src/codegen/multi-prepared-callable-publication.js";
 import { compileMulti } from "../src/index.js";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import type { IrIntegrationReport } from "../src/ir/integration-report.js";
+import type { IrIntegrationReport } from "../src/legacy/ir-bridge/integration-report.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { createPendingPreparedProgramComponentReceipt } from "../src/ir/prepared-component-publication.js";
+import { createPendingPreparedProgramComponentReceipt } from "../src/legacy/ir-bridge/prepared-component-publication.js";
 import type { WasmFunction } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
 

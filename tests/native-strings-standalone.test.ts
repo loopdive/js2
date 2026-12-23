@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
+import { expectHostStringsRemoved } from "./helpers/removed-host-strings.js";
 
 /**
  * Tests for the standalone `nativeStrings` compile option.
@@ -108,18 +109,7 @@ describe("nativeStrings flag (standalone, no fast mode)", () => {
     expect(result.wat).not.toContain("string_indexOf");
   });
 
-  it("nativeStrings: false with fast is rejected on the JS target (#6979)", async () => {
-    // nativeStrings: false used to select the host-assisted profile (host
-    // `wasm:js-string` strings), which #6979 removed — the compile now fails.
-    await expect(
-      (async () => {
-        const result = await compile(`export function test(): string { return "hello"; }`, {
-          fast: true,
-          nativeStrings: false,
-        });
-        if (!result.success) throw new Error(result.errors.map((e) => e.message).join("\n"));
-        return result;
-      })(),
-    ).rejects.toThrow(/nativeStrings: false selected the host-assisted semantic profile, which #6979 removed/);
+  it("nativeStrings: false with fast is rejected on the WasmGC backend (#6979, #8057)", async () => {
+    await expectHostStringsRemoved(`export function test(): string { return "hello"; }`, { fast: true });
   });
 });

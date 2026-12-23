@@ -10,72 +10,80 @@ import {
   stringMutation,
   wherePositive,
 } from "./dynamic-array-like.js";
-import { forEachArgument } from "./dynamic-index-loop.js";
+import { callArguments } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried, numberConst, sum } from "./dynamic-value-types.js";
 
-const METHOD = "push";
-/** The run-time abort of push with arguments on a String or String object. */
-const STRING_INDEX =
-  "Array.prototype.push on a String: it would define an index on its String object, then fail to set its length";
+/** Where a method puts its arguments: the index of the first, and what makes room for them before. */
+interface Place {
+  readonly start: IrValueId;
+  readonly instrs: IrInstr[];
+}
+type PlaceOf = (b: ObjectStaticBuilders, object: IrValueId, length: IrValueId, count: IrValueId) => Place;
+
+/** Sets each argument `given` visits on `object`, in order, at `start` plus its position in the call. */
+export const setArguments = (
+  b: ObjectStaticBuilders,
+  method: string,
+  object: IrValueId,
+  start: IrValueId,
+  given: ReturnType<typeof callArguments>,
+): IrInstr[] =>
+  given.each((value, position) => {
+    const [index, key] = [b.fresh(), b.fresh()];
+    return [sum(start, position, index), ...indexKey(b, index, key), ...setOrThrow(b, method, object, key, value)];
+  });
 
 /**
- * Array.prototype.push (§23.1.3.23) Sets each argument at the next index, in order, then `length`, and answers the new
- * length; a length past 2^53 - 1 is the TypeError before any Set. A call through the realm's built-in caller reads its
- * arguments from the caller's vector. On a String, push without arguments is the TypeError of its Set of `length`; with
- * arguments it would first define an index on the String object, which the realm cannot: the run-time abort
- * ({@link STRING_INDEX}).
+ * Array.prototype.push (§23.1.3.23), and (#8512) unshift: `method` Sets its arguments at the indices from `placeOf` on,
+ * in order, then `length`, and answers the new length; a length past 2^53 - 1 is the TypeError before any Set. A call
+ * through the realm's built-in caller reads its arguments from the caller's vector. On a String, a call without
+ * arguments is the TypeError of its Set of `length`; with arguments it would first define an index on the String
+ * object, which the realm cannot: the run-time abort.
  */
-export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, args, argumentVector } = call;
-  const push =
-    (object: IrValueId) =>
-    (r: IrValueId): IrInstr[] => {
-      const [length, count, end, max, fits] = Array.from({ length: 5 }, b.fresh);
-      const read = lengthOfArrayLike(b, instr, object, length);
-      const setAt = (position: IrValueId, value: IrValueId): IrInstr[] => {
-        const [index, key] = [b.fresh(), b.fresh()];
+export const insertArguments =
+  (method: string, placeOf: PlaceOf) =>
+  (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
+    const { instr } = call;
+    const insert =
+      (object: IrValueId) =>
+      (r: IrValueId): IrInstr[] => {
+        const [length, count, end, max, fits] = Array.from({ length: 5 }, b.fresh);
+        const read = lengthOfArrayLike(b, instr, object, length);
+        const given = callArguments(b, `${method} index`, call, count);
         return [
-          { kind: "binary", op: "f64.add", lhs: length, rhs: position, result: index, resultType: F64 },
-          ...indexKey(b, index, key),
-          ...setOrThrow(b, METHOD, object, key, value),
-        ];
-      };
-      const setArguments = (): IrInstr[] => {
-        if (argumentVector === undefined)
-          return args.flatMap((value, position) => {
-            const offset = b.fresh();
-            return [numberConst(position, offset), ...setAt(offset, value)];
-          });
-        const zero = b.fresh();
-        return [
-          numberConst(0, zero),
-          ...forEachArgument(b, `${METHOD} index`, argumentVector, zero, count, (value, position) =>
-            setAt(position, value),
+          ...read.instrs,
+          given.count,
+          sum(length, count, end),
+          numberConst(Number.MAX_SAFE_INTEGER, max),
+          { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
+          b.branch(
+            fits,
+            (s) => {
+              const place = placeOf(b, object, length, count);
+              return [
+                ...place.instrs,
+                ...setArguments(b, method, object, place.start, given),
+                ...setLength(b, instr, method, object, read.key, end),
+                b.intrinsic(instr, "js.number.box", [end], s),
+              ];
+            },
+            (s) => typeErrorAnswer(b, instr, `Array.prototype.${method} would make the length exceed 2^53 - 1`, s),
+            r,
+            CARRIER,
           ),
         ];
       };
-      return [
-        ...read.instrs,
-        argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
-        { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
-        numberConst(Number.MAX_SAFE_INTEGER, max),
-        { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
-        b.branch(
-          fits,
-          (s) => [
-            ...setArguments(),
-            ...setLength(b, instr, METHOD, object, read.key, end),
-            b.intrinsic(instr, "js.number.box", [end], s),
-          ],
-          (s) => typeErrorAnswer(b, instr, "Array.prototype.push would make the length exceed 2^53 - 1", s),
-          r,
-          CARRIER,
-        ),
-      ];
-    };
-  const ordinary = (r: IrValueId) => arrayLikeReceiver(b, call, METHOD, onString(b, call), push, r);
+    return arrayLikeReceiver(b, call, method, onString(b, call, method), insert, result);
+  };
+
+const pushOrdinary = insertArguments("push", (_b, _object, length) => ({ start: length, instrs: [] }));
+
+/** Array.prototype.push; one argument on a realm array with room is the realm's fast append. */
+export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const { args, argumentVector } = call;
+  const ordinary = (r: IrValueId) => pushOrdinary(b, call, r);
   if (argumentVector !== undefined || args.length !== 1) return ordinary(result);
   const [newLength, missed] = [b.fresh(), b.fresh()];
   return [
@@ -85,10 +93,13 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
   ];
 }
 
-/** push on a String: the TypeError without arguments, else the abort; a vector's count decides at run time. */
-function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: BuiltinCall) {
-  const mutation = stringMutation(b, instr, METHOD);
-  const indices = (r: IrValueId) => b.abort(instr, STRING_INDEX, r);
+/** The run-time abort of push and unshift with arguments on a String or String object. */
+const STRING_INDEX = "on a String: it would define an index on its String object, then fail to set its length";
+
+/** `method` on a String: the TypeError without arguments, else the abort; a vector's count decides at run time. */
+function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: BuiltinCall, method: string) {
+  const mutation = stringMutation(b, instr, method);
+  const indices = (r: IrValueId) => b.abort(instr, `Array.prototype.${method} ${STRING_INDEX}`, r);
   if (argumentVector === undefined) return args.length === 0 ? mutation : indices;
   return (r: IrValueId): IrInstr[] => {
     const count = b.fresh();

@@ -2,7 +2,7 @@
 //
 // #7106 — a destructuring declaration whose source is a fresh array or object
 // literal lowers in the IR without building the literal: the plan
-// (`src/ir/literal-pattern-plan.ts`) binds each leaf to the expression at its
+// (`src/ir/bindings/literal-pattern-plan.ts`) binds each leaf to the expression at its
 // position, to `undefined`, or to its default, and the selector checks the
 // same plan the builder lowers. These run the test262 `for (;;)` head shapes
 // behind the original harness on both lanes, and the shapes that stay legacy.
@@ -10,8 +10,8 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { planLiteralPattern } from "../src/ir/literal-pattern-plan.js";
-import { programPatchesDestructuringRealm } from "../src/ir/realm-keys.js";
+import { planLiteralPattern } from "../src/ir/bindings/literal-pattern-plan.js";
+import { programPatchesDestructuringRealm } from "../src/legacy/ir-bridge/selection/realm-keys.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 import {

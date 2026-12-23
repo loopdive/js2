@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function run(src: string, target: "gc" | "standalone"): Promise<any> {
+async function run(src: string, target: "standalone" | "standalone"): Promise<any> {
   const result: any = await compile(src, {
     fileName: "test.ts",
     target,
@@ -33,7 +33,7 @@ async function run(src: string, target: "gc" | "standalone"): Promise<any> {
   return (instance.exports as any).test?.();
 }
 
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   describe(`#3316 — singleton-regime carrier/gOPD fixes (${target})`, () => {
     it("minimal carrier repro: var d: any = { value: 5 } does not trap", async () => {
       const ret = await run(

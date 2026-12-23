@@ -49,13 +49,17 @@ export interface PreparedFrameSuspendEdge {
 export interface PreparedFrameAwait extends PreparedFrameSuspendEdge {
   readonly awaited: PreparedFrameOperation;
 }
-/** A generator suspend; without `yielded` it is the start suspend, which yields nothing. */
+/** A generator suspend: a yield's value, or (#8038) the start suspend's function object. */
 export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
-  readonly yielded?: PreparedFrameOperation;
+  readonly yielded: PreparedFrameOperation;
+  /** (#8139) A `yield*`'s yield of its inner iterator's result object (`STEP_COMPLETION`). */
+  readonly delegated?: true;
 }
 export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
   | S
   | { readonly kind: "resolve"; readonly value: PreparedFrameOperation }
+  /** (#8125) A throw: the frame's catch completes it as any throw from its body does. */
+  | { readonly kind: "reject"; readonly reason: PreparedFrameOperation }
   | { readonly kind: "goto"; readonly target: number }
   | {
       readonly kind: "branch";
@@ -67,6 +71,10 @@ export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = Prepare
 export interface PreparedFrameState<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> {
   readonly id: number;
   readonly resume?: PreparedFrameOperation;
+  /** (#8137) Where a throw from the body, or one delivered at the resume, continues; that state binds the thrown value. */
+  readonly catchTo?: number;
+  /** (#8137) Where a generator's `return(v)` delivered at this resumed state continues; that state binds `v`. */
+  readonly returnTo?: number;
   readonly restore: readonly number[];
   readonly body: PreparedFrameOperation;
   readonly terminator: PreparedFrameTerminator<S>;
@@ -139,11 +147,19 @@ export interface PreparedFrameResources extends PreparedFrameCommonResources {
 export interface PreparedGeneratorFrameResources extends PreparedFrameCommonResources {
   /** `construct (externref) → externref`; `message` pushes the re-entrancy message as an externref. */
   readonly typeError: { readonly construct: PreparedFrameFunction; readonly message: readonly Instr[] };
+  /** (#8038) The frame's step `(anyref, i32, externref) → (externref, i32)`, its resume over an untyped frame. */
+  readonly step: PreparedFrameHandle<WasmFunction>;
+  /**
+   * (#8038) The realm's `(function, anyref, step) → externref`, which wraps a suspended frame in a generator object
+   * linked to the generator function's `prototype`.
+   */
+  readonly createGenerator: PreparedFrameFunction;
 }
 
 export interface PreparedGeneratorFrameOutput {
   readonly entry: Pick<WasmFunction, "body" | "locals">;
   readonly resume: Pick<WasmFunction, "body" | "locals">;
+  readonly step: Pick<WasmFunction, "body" | "locals">;
 }
 
 export interface PreparedFrameOutput {

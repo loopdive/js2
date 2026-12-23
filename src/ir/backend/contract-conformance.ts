@@ -6,7 +6,7 @@
 // Two jobs, both COMPILE-TIME enforced (this file lives under src/** so the
 // `quality` gate's `pnpm run typecheck` checks it; vitest does not typecheck):
 //
-//   1. Prove the three existing emitters satisfy `BackendEmitter<Sink>` with
+//   1. Prove the two product emitters satisfy `BackendEmitter<Sink>` with
 //      their own sink types (the S1 acceptance criterion). They already
 //      declare `implements`, but the checks here go through the CONTRACT
 //      module's re-export, so a drift between contract.ts and emitter.ts is
@@ -20,13 +20,16 @@
 //      index-identity invariants (A1–A5) at runtime.
 //
 // The stub is NOT a compilation path. Nothing in the compiler imports it.
+// The side backends (bytecode, Porffor) prove the same in
+// src/experimental/side-backend-conformance.ts (#8180).
 // ---------------------------------------------------------------------------
 
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
 import type { AllocSiteId, IrFuncRef, IrFunction, IrGlobalRef, IrInstr, IrType, IrTypeRef } from "../nodes.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../string-runtime.js";
-import type { BlockType, FuncHandle, FuncTypeDef, GlobalHandle, Instr, TypeHandle, ValType } from "../types.js";
+import type { BlockType, FuncHandle, FuncTypeDef, GlobalHandle, TypeHandle, ValType } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { ModuleLayout } from "../../emit/resolve-layout.js";
 import {
   type BackendContract,
@@ -48,25 +51,20 @@ import type {
   IrVecLowering,
   LinearVecLowering,
 } from "./handles.js";
-import type { WasmGcEmitter } from "./wasmgc-emitter.js";
+import type { NeutralEmitter } from "./neutral-emitter.js";
 import type { LinearEmitter } from "./linear-emitter.js";
-import type { BytecodeEmitter, BytecodeSink } from "./bytecode-emitter.js";
-import type { PorfforEmitter, PorfforSink } from "./porffor/sink.js";
 
 // ---------------------------------------------------------------------------
-// 1 — the three in-tree emitters conform (type-level; no runtime cost)
+// 1 — the product emitters conform (type-level; no runtime cost)
 // ---------------------------------------------------------------------------
 
-type Conforms<Impl, Contract> = Impl extends Contract ? true : never;
+export type Conforms<Impl, Contract> = Impl extends Contract ? true : never;
 
 // Each of these lines FAILS TO COMPILE if the emitter stops satisfying the
 // contract surface (assigning `true` to `never` is a type error).
-const wasmGcEmitterConforms: Conforms<WasmGcEmitter, BackendEmitter<Instr[]>> = true;
-const linearEmitterConforms: Conforms<LinearEmitter, BackendEmitter<Instr[]>> = true;
-const bytecodeEmitterConforms: Conforms<BytecodeEmitter, BackendEmitter<BytecodeSink>> = true;
-const porfforEmitterConforms: Conforms<PorfforEmitter, BackendEmitter<PorfforSink>> = true;
-export const emittersConform: boolean =
-  wasmGcEmitterConforms && linearEmitterConforms && bytecodeEmitterConforms && porfforEmitterConforms;
+const neutralEmitterConforms: Conforms<NeutralEmitter, BackendEmitter> = true;
+const linearEmitterConforms: Conforms<LinearEmitter, BackendEmitter> = true;
+export const emittersConform: boolean = neutralEmitterConforms && linearEmitterConforms;
 
 // ---------------------------------------------------------------------------
 // 2 — the stub backend
@@ -90,7 +88,7 @@ export class StubEmitter implements BackendEmitter<StubSink> {
   newSink(): StubSink {
     return [];
   }
-  pushRaw(out: StubSink, instr: Instr): void {
+  pushRaw(out: StubSink, instr: LoweredInstr): void {
     out.push(`raw:${instr.op}`);
   }
   emitStringConst(value: string, _alloc: AllocSiteId | undefined, out: StubSink): void {

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { planSourceGoal, planTopLevelThis } from "../src/ir/this-binding.js";
+import { planSourceGoal, planTopLevelThis } from "../src/ir/functions/this-binding.js";
 import {
   compile,
   compileMulti,
@@ -80,7 +80,7 @@ it("does not give a markerless dependency the entry's top-level binding", async 
 });
 
 it.each(["script", "module"] as const)(
-  "leaves arrow and ordinary function bindings out of the %s top-level plan",
+  "gives an arrow the top-level binding of the %s, an ordinary function none",
   (goal) => {
     const source = ts.createSourceFile(
       "entry.js",
@@ -95,6 +95,6 @@ it.each(["script", "module"] as const)(
       ts.forEachChild(node, visit);
     };
     visit(source);
-    expect(uses).toEqual([goal, undefined, undefined]);
+    expect(uses).toEqual([goal, goal, undefined]);
   },
 );

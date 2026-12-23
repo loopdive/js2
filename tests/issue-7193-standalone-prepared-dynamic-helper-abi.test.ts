@@ -131,7 +131,7 @@ describe("#7193 — standalone prepared dynamic helper ABI", () => {
 
   it("claims `String(<carrier>)` on the native-first gc lane too", async () => {
     for (const [, body, inputs] of CLAIMED.slice(0, 2)) {
-      const result = await compile(program(body, inputs), { ...OPTIONS, target: "gc" });
+      const result = await compile(program(body, inputs), { ...OPTIONS, target: "standalone" });
       expect(initRow(result)).toMatchObject({ irBodyEmitted: true, legacyBodyEmitted: false });
     }
   }, 90_000);

@@ -11,7 +11,7 @@ import {
   acceptedPhysicalSetupPlan,
   acceptPreparedIrProgram,
   emitAcceptedIrProgram,
-} from "../../src/ir/program-consumer.js";
+} from "../../src/ir/prepared-program/program-consumer.js";
 import { assertCanonicalRuntimeHostCapabilityRecord } from "../../src/ir/runtime/host-capabilities.js";
 import {
   createScalarHostAsyncImportAdapters,
@@ -24,7 +24,7 @@ import type {
   PreparedIrBackendAcceptance,
   PreparedIrBackendOptions,
   PreparedIrProgram,
-} from "../../src/ir/program.js";
+} from "../../src/ir/prepared-program/program.js";
 
 export type ReplayBackend = PreparedIrBackendOptions["backend"];
 

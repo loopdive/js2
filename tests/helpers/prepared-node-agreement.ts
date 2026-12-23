@@ -4,9 +4,9 @@
 // sub-checks (the realm costs ~20 s per compile, so sub-checks are batched); node evaluates the same source for the
 // answer, and the Prepared program asserts it: once with node's answer (must return) and once with a wrong one (must
 // throw), so a check that cannot fail is caught.
-import { runInNewContext } from "node:vm";
 import { expect, vi } from "vitest";
 import * as gc from "../../src/codegen/index.js";
+import type { CompileResult } from "../../src/index.js";
 import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import {
@@ -16,8 +16,11 @@ import {
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
 import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
+import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
+import { nodeOut } from "./node-out.js";
 import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 
+export { freshRealmOut, nodeOut, scriptRealmOut } from "./node-out.js";
 export { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
 export const preparedOptions = (): Test262CompileOptions =>
@@ -64,11 +67,8 @@ export async function compileDeferredModule(source: string, extra: Partial<Test2
   return result;
 }
 
-/** Compile and run `source` through the strict Prepared entry; it must compile and validate. */
-export async function runPrepared(
-  source: string,
-  options: Test262CompileOptions = preparedOptions(),
-): Promise<"returned" | "threw"> {
+/** Compile `source` through the strict Prepared entry; it must compile and validate. */
+async function compilePrepared(source: string, options: Test262CompileOptions): Promise<CompileResult> {
   for (const spy of [
     vi.spyOn(gc, "generateModule"),
     vi.spyOn(gc, "generateMultiModule"),
@@ -82,6 +82,10 @@ export async function runPrepared(
   expect(errors(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(WebAssembly.validate(result.binary)).toBe(true);
+  return result;
+}
+
+function runCompiled(result: CompileResult): "returned" | "threw" {
   try {
     const exports = instantiatePreparedArtifact(result).instance.exports;
     (exports.__module_init as (() => void) | undefined)?.();
@@ -91,6 +95,12 @@ export async function runPrepared(
     return "threw";
   }
 }
+
+/** Compile and run `source` through the strict Prepared entry. */
+export const runPrepared = async (
+  source: string,
+  options: Test262CompileOptions = preparedOptions(),
+): Promise<"returned" | "threw"> => runCompiled(await compilePrepared(source, options));
 
 /**
  * `source` compiles and validates, and ends at the run-time abort (`js.value.unsupported`) where node returns. The
@@ -124,14 +134,8 @@ export async function abortsAtRunTime(
   return wasmErrorSite(trap).frames[0];
 }
 
-/** node's `out` for `body` (a script that assigns the string `out`). */
-export const nodeOut = (body: string): string => String(new Function(`${body}\nreturn out;`)());
-
-/**
- * (#7354 G1) node's `out` for `body` in a fresh realm: for a program that writes a built-in (`TypeError.prototype.name
- * = …`), which must reach neither this worker nor a later program.
- */
-export const freshRealmOut = (body: string): string => String(runInNewContext(`${body}\n;String(out);`, {}));
+/** `body`, which throws unless its `out` is `answer`. */
+const asserting = (body: string, answer: string) => `${body}\nif (out !== ${JSON.stringify(answer)}) throw 1;`;
 
 /** `body`'s `out` equals node's (`node`), and a program asserting a wrong `out` throws. */
 export async function agreesWithNode(
@@ -141,15 +145,43 @@ export async function agreesWithNode(
   node: (body: string) => string = nodeOut,
 ): Promise<void> {
   const expected = node(body);
-  const asserting = (answer: string) => `${body}\nif (out !== ${JSON.stringify(answer)}) throw 1;`;
-  expect(await runPrepared(asserting(expected), options)).toBe("returned");
-  if (withWrong) expect(await runPrepared(asserting(`${expected}!`), options)).toBe("threw");
+  expect(await runPrepared(asserting(body, expected), options)).toBe("returned");
+  if (withWrong) expect(await runPrepared(asserting(body, `${expected}!`), options)).toBe("threw");
 }
 
 /** `source` throws in node and in the Prepared program. */
 export async function throwsAsNode(source: string): Promise<void> {
   expect(() => new Function(source)()).toThrow(TypeError);
   expect(await runPrepared(source)).toBe("threw");
+}
+
+const abortBodyRows = (result: CompileResult): string[] =>
+  requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
+
+/** (#8712) The lines that `source` prints. None of its functions is the run-time abort. */
+export async function printedWithoutAborts(source: string, options: Test262CompileOptions): Promise<string[]> {
+  const result = await compilePrepared(source, options);
+  expect(abortBodyRows(result)).toEqual([]);
+  const { exports } = instantiatePreparedArtifact(result).instance;
+  (exports.__module_init as () => void)();
+  const lines: string[] = [];
+  captureNativeStdout(exports, (line) => lines.push(line));
+  return lines;
+}
+
+/** The slot types of the locals `names` in `source` (WAT), each named with its function: `f.x`. */
+export async function slotTypes(
+  source: string,
+  names: readonly string[],
+  options: Test262CompileOptions,
+): Promise<string[]> {
+  const result = await compileAfterRpc(source, { ...options, emitWat: true } as Test262CompileOptions);
+  return (result.wat ?? "").split("(func $").flatMap((fn) =>
+    [...fn.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)]
+      .map(([, slot, type]) => [`${/^\w+/.exec(fn)}.${slot}`, type] as const)
+      .filter(([name]) => names.includes(name))
+      .map(([name, type]) => `${name}:${type}`),
+  );
 }
 
 /** (#7354 U) The functions of `source`, which must compile, whose body is the run-time abort: `name: refusal`. */
@@ -159,7 +191,7 @@ export async function abortBodies(
 ): Promise<string[]> {
   const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
-  return requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
+  return abortBodyRows(result);
 }
 
 /**

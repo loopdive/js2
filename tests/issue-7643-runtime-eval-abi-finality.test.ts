@@ -13,7 +13,7 @@ import {
 } from "../scripts/runtime-eval-provider.mjs";
 import { RUNTIME_RECGROUP_TYPE_NAMES } from "../src/emit/canonical-recgroup.js";
 import { compile } from "../src/index.js";
-import { isRuntimeEvalBoundaryProviderName } from "../src/ir/runtime-eval-boundary-plan.js";
+import { isRuntimeEvalBoundaryProviderName } from "../src/ir/eval/runtime-eval-boundary-plan.js";
 import { ts } from "../src/ts-api.js";
 
 const CONSUMER = `function dyn(s: string): string { return s; }

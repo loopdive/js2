@@ -9,7 +9,7 @@ import { compile, type CompileResult, type IrObservedOutcome } from "../src/inde
 // Register the low-level codegen delegates used by compile.
 import "../src/codegen/expressions.js";
 
-const TARGETS = ["gc", "standalone"] as const;
+const TARGETS = ["standalone"] as const;
 type Target = (typeof TARGETS)[number];
 
 afterEach(() => {

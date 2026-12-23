@@ -4,7 +4,7 @@ import { ts } from "../src/ts-api.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { makeIrIdentityImportedFunctionResolver } from "../src/ir/imported-functions.js";
+import { makeIrIdentityImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { irVal } from "../src/ir/nodes.js";
 import { irTypeBindingKey } from "../src/ir/abi-bindings.js";

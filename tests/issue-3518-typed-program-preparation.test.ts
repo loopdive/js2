@@ -1,18 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import * as typed from "../src/ir/program-prepare-ir.js";
-import * as middleend from "../src/ir/program-middleend-ir.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import * as typed from "../src/ir/prepared-program/program-prepare-ir.js";
+import * as middleend from "../src/ir/prepared-program/program-middleend-ir.js";
 import * as legacy from "../src/ir/passes/gvn.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
-import { ownTypedIrProgramInput } from "../src/ir/program-input.js";
-import { captureTypedIrProgramInput } from "../src/ir/program-source.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { admitTypedIrProgramInput } from "../src/ir/program-input.js";
+import { captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep, irVal } from "../src/ir/nodes.js";
-import * as verification from "../src/ir/verify.js";
-import * as allocationVerification from "../src/ir/verify-alloc.js";
+import * as verification from "../src/ir/runtime/verify.js";
+import * as allocationVerification from "../src/ir/analysis/alloc-verification.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
 import {
@@ -224,17 +224,15 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
     const site = source.allocations.fresh("object", irVal({ kind: "f64" }));
     source.allocations.annotate(site, "future", undefined);
     const packet = captureTypedIrProgramInput(source);
-    expect(ownTypedIrProgramInput(packet).allocations.captureSnapshot().metadata).toEqual(packet.allocations.metadata);
+    expect(admitTypedIrProgramInput(packet).captureSnapshot().metadata).toEqual(packet.allocations.metadata);
     expect(() => typed.prepareTypedIrProgram(packet, typedOptions)).toThrow(/metadata|namespace/);
   });
 
-  it("detaches caller state and refuses frontend carriers, missing populations and diagnostic authority", () => {
+  it("refuses frontend carriers, missing populations and diagnostic authority", () => {
     const { packet, source } = sourcePacket(startupFiles);
-    const restored = ownTypedIrProgramInput(packet);
-    expect(restored.input).toEqual(packet);
-    expect(restored.input.ir).not.toBe(packet.ir);
-    expect(() => ownTypedIrProgramInput(source as never)).toThrow();
-    expect(() => ownTypedIrProgramInput({ ...packet, counters: createGvnCounters() } as never)).toThrow();
+    expect(() => admitTypedIrProgramInput(packet)).not.toThrow();
+    expect(() => admitTypedIrProgramInput(source as never)).toThrow();
+    expect(() => admitTypedIrProgramInput({ ...packet, counters: createGvnCounters() } as never)).toThrow();
     expect(() => typed.prepareTypedIrProgram({ ...packet, ir: { functions: [] } }, typedOptions)).toThrow();
     let invoked = false;
     const accessor = Object.defineProperty({ ...packet }, "ir", {
@@ -243,7 +241,7 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
         return packet.ir;
       },
     });
-    expect(() => ownTypedIrProgramInput(accessor)).toThrow(/accessor/);
+    expect(() => admitTypedIrProgramInput(accessor)).toThrow(/accessor/);
     expect(invoked).toBe(false);
     expect(() => typed.prepareTypedIrProgram(packet, typedOptions, { functions: 0, merged: 0, poisoned: 0 })).toThrow(
       /counters/,
@@ -268,7 +266,7 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
     expect(packet.inventory.sources).toHaveLength(2);
     expect(packet.inventory.terminalUnits).toHaveLength(3);
     expect(packet.globals).toHaveLength(3);
-    expect(ownTypedIrProgramInput(packet).input).toEqual(packet);
+    expect(() => admitTypedIrProgramInput(packet)).not.toThrow();
     const [base, answer, spare] = packet.globals;
     expect(answer!.identity.sourceId).toBe(spare!.identity.sourceId);
     expect(base!.identity.sourceId).not.toBe(answer!.identity.sourceId);
@@ -311,7 +309,7 @@ describe("source-free typed program preparation, standalone WasmGC", () => {
         throw new Error(`missing mutation ${mutation}`);
     }
     // Intentionally malformed data, not a cast of source/AST into semantic input.
-    expect(() => ownTypedIrProgramInput({ ...packet, globals } as never)).toThrow(/typed global/);
+    expect(() => admitTypedIrProgramInput({ ...packet, globals } as never)).toThrow(/typed global/);
   });
 
   it.each([

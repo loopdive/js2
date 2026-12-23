@@ -11,8 +11,7 @@
  * quantifier capture reset), `lastIndex`, and every regex-consuming method.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs } from "./helpers.js";
+import { compile, evaluateAsJs } from "./standalone-helpers.js";
 
 /** Run `main(): string` host-free and read the native string back unit by unit. */
 async function runStandalone(source: string): Promise<string> {

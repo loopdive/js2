@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, assertEquivalent, compile } from "./helpers.js";
+import { compileToWasm, assertEquivalent, compile } from "./standalone-helpers.js";
 
 // #1603 — optional-chaining short-circuit emitted invalid wasm:
 // `ref.is_null expected reference type, found local.tee of type i32`.

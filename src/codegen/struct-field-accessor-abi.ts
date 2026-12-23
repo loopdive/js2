@@ -41,6 +41,7 @@ export const STRUCT_FIELD_ACCESSOR_ROLE = "struct-field-accessor";
 export const STRUCT_FIELD_ACCESSOR_KIND = Object.freeze({
   get: 0,
   set: 1,
+  // `has`/`bool` have no producer since #8170; they go with the stale #3520 ABI tests in #8170 E2.
   has: 2,
   bool: 3,
 } as const);

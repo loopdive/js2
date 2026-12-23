@@ -14,15 +14,14 @@
 // JS value is the expectation; the two same-named-class repros trap on the
 // IR-free path too (a pre-existing legacy bug), so that trap is what is pinned.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { classNameIsAmbiguous } from "../../src/ir/private-member-syntax.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+import { classNameIsAmbiguous } from "../../src/ir/classes/private-member-syntax.js";
 import { ts } from "../../src/ts-api.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
 
 const LANES: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
   { name: "wasi", options: { target: "wasi" } },
-  { name: "gc (default)", options: {} },
 ];
 
 const wasiStub = new Proxy({}, { get: () => () => 0 });

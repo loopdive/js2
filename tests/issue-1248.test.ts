@@ -17,8 +17,7 @@
 // `s.length` (computed via wasm:js-string.length) instead of `0`.
 
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runStringTest(source: string, fn = "test"): Promise<string> {
   const r = await compile(source, { fileName: "test.ts" });

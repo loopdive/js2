@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("logical/conditional operators preserve object identity (#435)", () => {
   it("&& returns right operand when left is truthy (number)", async () => {

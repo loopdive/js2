@@ -397,7 +397,7 @@ export function shiftLateImportIndices(
   }
   // (#1712) The module start function index also moves if it was a defined
   // function at or above the insertion point. Mirrors the startFuncIdx shift
-  // in addStringImports / addUnionImports (index.ts) — without it, a late
+  // in addUnionImports (index.ts) — without it, a late
   // import added through ensureLateImport / flushLateImportShifts (e.g.
   // __box_number for a boxed numeric struct field) shifts every defined-func
   // index up by one but leaves `(start N)` pointing at the function that USED
@@ -738,44 +738,15 @@ export function flushLateImportShifts(ctx: CodegenContext, fctx: FunctionContext
 }
 
 /**
- * Ensure the __get_undefined host import exists, returning its funcIdx.
- * This import returns the actual JS `undefined` value as externref,
- * allowing Wasm to distinguish null from undefined at runtime.
- *
- * Under native-strings mode (auto-on for `--target standalone`/`wasi`) there is
- * no JS host to satisfy this import, and undefined is conflated with null (same
- * convention as `__extern_is_undefined` → bare `ref.is_null`). Returning
- * `undefined` here makes callers fall back to the native `ref.null.extern`
- * sentinel via `emitUndefined`, which (a) keeps standalone host-import-free and
- * (b) avoids adding a late import *after* the native-string helpers were emitted
- * — that post-helper import otherwise drives `reconcileNativeStrFinalizeShift`
- * an extra time and off-by-ones the baked `__str_flatten`→`__str_copy_tree`
- * call (#329: `let g: any; g = function(){…}; g()` invalid wasm).
- */
-export function ensureGetUndefined(ctx: CodegenContext): number | undefined {
-  if (ctx.nativeStrings) return undefined;
-  return ensureLateImport(ctx, "__get_undefined", [], [{ kind: "externref" }]);
-}
-
-/**
- * Emit instructions that push the JS `undefined` value onto the stack.
- * Uses the __get_undefined host import when available; falls back to
- * ref.null.extern (indistinguishable from null) in standalone mode — unless
- * the (#2106 S1) `undefinedSingleton` regime is active, in which case the
+ * Emit instructions that push the JS `undefined` value onto the stack:
+ * ref.null.extern (indistinguishable from null) — unless the (#2106 S1)
+ * `undefinedSingleton` regime is active, in which case the
  * distinct extern-wrapped tag-1 `$undefined` singleton is pushed instead
  * (a GLOBAL read, not a func import, so the #329 late-import finalize shift
  * is never driven — see the S1.0 reservation in `ensureAnyValueType`).
  */
 export function emitUndefined(ctx: CodegenContext, fctx: FunctionContext): void {
-  const funcIdx = ensureGetUndefined(ctx);
-  if (funcIdx !== undefined) {
-    flushLateImportShifts(ctx, fctx);
-    fctx.body.push({ op: "call", funcIdx });
-  } else if (emitUndefinedExtern(ctx, fctx)) {
-    // (#2106 S1) flag regime: `global.get $undefined; extern.convert_any`.
-  } else {
-    fctx.body.push({ op: "ref.null.extern" });
-  }
+  if (!emitUndefinedExtern(ctx, fctx)) fctx.body.push({ op: "ref.null.extern" });
 }
 registerExpressionHelpers({ emitUndefined }); // (#6797) late-bound for the expressions/ leaves
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, evaluateAsJs } from "./helpers.js";
+import { compileToWasm, evaluateAsJs } from "./standalone-helpers.js";
 
 // #6780 — `await <settled operand>` must yield a microtask turn exactly like
 // any other await: the caller resumes BEFORE the continuation runs.

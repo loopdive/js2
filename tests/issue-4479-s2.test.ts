@@ -69,10 +69,10 @@ const LANES: Array<[string, boolean]> = [
  *
  * (#7014) Seven of those nine host pins pass on main as of 2026-10-16 (the
  * issue-tests detector reported them as UNEXPECTED PASS) and are plain `it`
- * now. Two still fail in the host lane and keep the helper: `__lookupGetter__`
- * on a missing key, and the non-extensible TypeError.
+ * now. The last two (`__lookupGetter__` on a missing key, the non-extensible
+ * TypeError) pass since #8200 made standalone the default target, which the
+ * "host" lane now compiles to.
  */
-const itStandaloneOnly = (standalone: boolean): typeof it | typeof it.fails => (standalone ? it : it.fails);
 
 describe("#4479 slice 2 — Annex B Object.prototype accessor methods", () => {
   for (const [lane, standalone] of LANES) {
@@ -184,7 +184,7 @@ export function test(): number {
       });
 
       // test262: __lookupGetter__/lookup-not-found.js
-      itStandaloneOnly(standalone)("__lookupGetter__ answers undefined when the chain has no such key", async () => {
+      it("__lookupGetter__ answers undefined when the chain has no such key", async () => {
         const src = `
 var subject: any = Object.create(Object.create({}));
 export function test(): number { return subject.__lookupGetter__("missing") === undefined ? 1 : 0; }
@@ -246,7 +246,7 @@ export function test(): number { return count; }
       // DefinePropertyOrThrow's extensibility failure — a NEW key on a
       // non-extensible object must THROW, while an EXISTING key still succeeds.
       // test262: __defineGetter__/define-non-extensible.js
-      itStandaloneOnly(standalone)("throws TypeError for a new key on a non-extensible object", async () => {
+      it("throws TypeError for a new key on a non-extensible object", async () => {
         const src = `
 var noop: any = function (): number { return 1; };
 var subject: any = Object.preventExtensions({ existing: null });

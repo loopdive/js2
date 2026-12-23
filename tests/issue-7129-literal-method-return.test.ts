@@ -12,14 +12,14 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { uniformLiteralReturnKind } from "../src/ir/select-expression-structure.js";
+import { uniformLiteralReturnKind } from "../src/legacy/ir-bridge/selection/select-expression-structure.js";
 import { buildImports } from "../src/runtime.js";
 
 type Lane = { target: "standalone" | "gc"; semanticProviders?: "host-assisted" | "native-first" };
 
 const STANDALONE: Lane = { target: "standalone" };
-const GC_HOST_ASSISTED: Lane = { target: "gc", semanticProviders: "host-assisted" };
-const GC_NATIVE_FIRST: Lane = { target: "gc", semanticProviders: "native-first" };
+const GC_HOST_ASSISTED: Lane = { target: "standalone", semanticProviders: "host-assisted" };
+const GC_NATIVE_FIRST: Lane = { target: "standalone", semanticProviders: "native-first" };
 
 function laneName(lane: Lane): string {
   return lane.semanticProviders ? `${lane.target} ${lane.semanticProviders}` : lane.target;

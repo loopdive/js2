@@ -3,9 +3,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
   collectNativeStringValueDemands,
@@ -240,7 +240,8 @@ describe("native string output requirements over the complete prepared family", 
         expect(demands.buffers).toHaveLength(80);
         // (#7354 L0c) 16 of them are the cells of `delay`'s parameters its closures share, made at entry, and their
         // reads, in `delay` and its inlined copy in fetchUser's async state, in both views.
-        expect(demands.occurrences).toHaveLength(232);
+        // (#3760) 8 of them came with Number counters, for loops up to a `length` that proves no bound.
+        expect(demands.occurrences).toHaveLength(240);
         expect(demands.buffers.filter((row) => row.path.length > 0)).toHaveLength(12);
         expect(demands.allocations).toBe(program.allocations);
         expect(new Set(demands.buffers.map((row) => row.root.kind))).toEqual(

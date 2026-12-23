@@ -7,14 +7,14 @@ import type {
   IrIntegrationError,
   IrIntegrationReport,
   IrIntegrationTerminalEvidence,
-} from "../ir/integration.js";
-import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
+} from "../legacy/ir-bridge/integration.js";
+import { collectModuleInitPopulation, MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
 import type { IrObservedOutcome, IrPreparationFailure } from "../ir/outcomes.js";
 import { nonExecutableOutcomeDefect } from "../ir/outcomes.js";
-import type { IrObservedOutcomeWithBodyAccountingNote } from "../ir/body-accounting-note.js";
-import type { IrR2Withdrawal } from "../ir/r2-withdrawal.js";
+import type { IrObservedOutcomeWithBodyAccountingNote } from "../legacy/ir-bridge/body-accounting-note.js";
+import type { IrR2Withdrawal } from "../legacy/ir-bridge/r2-withdrawal.js";
 import type { IrLegacyUnitProjection, IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { IrDirectFunctionBodyReceiptAudit } from "./legacy-body-audit.js";
 import { hasDeclareModifier, hasExportModifier } from "./ast-modifiers.js";
 import type { IrOverlayIdentityPlan } from "./ir-overlay-identity.js";

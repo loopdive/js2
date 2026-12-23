@@ -5,11 +5,10 @@
 // type and `__tag`, so the struct/tag brand predicate accepted them. Private
 // brands are own brands of instances (§7.3.31), never of the constructor, its
 // prototype or an object inheriting from an instance. Each row is diffed
-// against native JS on the gc (native-first), standalone and wasi lanes.
+// against native JS on the standalone and wasi lanes.
 // Private methods/accessors and static private names are #7162, not here.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const C = `class C { #x = 1; static has(v: any) { return #x in v; } static ht(v: C) { return #x in v; } t() { return #x in this; } static st() { return #x in this; } }\n`;
 const D = `class D extends C { #y = 2; static hy(v: any) { return #y in v; } }\n`;
@@ -39,8 +38,8 @@ const ROWS: [string, string][] = [
 async function expectSameOnAllLanes(body: string): Promise<void> {
   const src = `${C}${D}function value(): boolean { ${body} }\nexport function test(): number { return value() ? 1 : 0; }`;
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone", "wasi"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone", "wasi"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

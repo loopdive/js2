@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("iterator protocol — custom and generator-as-iterator", () => {
   it("generator returned from [Symbol.iterator]() is itself", async () => {

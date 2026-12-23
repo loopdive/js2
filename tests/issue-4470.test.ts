@@ -33,7 +33,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
 import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/ir/index.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports, instantiateWasm } from "../src/runtime.js";
 
 /** Is `f` claimed by the IR selector, and if not, under which reason bucket? */

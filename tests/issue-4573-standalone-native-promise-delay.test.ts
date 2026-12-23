@@ -243,7 +243,7 @@ describe("#4573 standalone native Promise-delay compile-once ownership", () => {
         abiNamespace: "js2wasm:capability/timers",
         abiVersion: 1,
         selectedProviders: ["embedder"],
-        compatibleProviders: ["js-host", "embedder"],
+        compatibleProviders: ["embedder"],
         imports: [
           expect.objectContaining({
             module: "env",

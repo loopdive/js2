@@ -76,7 +76,6 @@ import { ensureDisposableStackNew } from "../disposable-runtime.js";
 import { emitSetNewTargetBeforeCall, ensureNewTargetGlobal } from "../new-target.js"; // (#2023)
 import { fnctorBindingName } from "./new-target-value.js"; // (#6774 S4)
 import {
-  ensureNativeProxyRuntime,
   ensureObjectRuntime,
   ensureObjVecBuilders,
   reserveApplyClosure,
@@ -192,7 +191,7 @@ import { buildThrowJsErrorInstrs } from "../js-errors.js"; // (#5350 r2, R2) sup
 import { TA_INTRINSIC_ABSTRACT_MSG } from "./calls.js"; // (#6769 S7d)
 import { buildTypedArrayIntrinsicCarrierMatch } from "../ta-static-from-of-spec.js"; // (#6769 S7d)
 import { localGlobalIdx } from "../registry/imports.js";
-import { ensureGetUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
+import { ensureLateImport, flushLateImportShifts } from "./late-imports.js";
 import { holeToUndefinedInstrs } from "../array-holes.js";
 import { ensureCurrentThisGlobal } from "../statements/nested-declarations.js";
 import { SUPER_HOME_OBJECT_CAPTURE_NAME } from "../closures.js";
@@ -200,7 +199,6 @@ import { emitClosedLiteralSuperBase } from "../object-literal-super-base.js"; //
 import { NEW_GLOBAL_FALLTHROUGH, tryCompileBuiltinGlobalNew } from "./new-builtin-globals.js"; // (#3281 slice 1) built-in global ctor dispatch
 import { tryCompileBuiltinPrototypeConstructorNew } from "./builtin-prototype-constructor.js";
 import { NEW_INDEXED_FALLTHROUGH, tryCompileIndexedBuiltinNew } from "./new-indexed.js"; // (#3281 slice 2) indexed builtin ctor dispatch
-import { tryCompileIntlHostOnlyNew } from "./new-intl-host-bridge.js"; // (#5355) standalone Intl refusal
 import { emitFnctorProtoGet, resolveUserFnctorName } from "./fnctor-prototype.js"; // (#2660 S3a) reconstruct `new F()` as $Object; (#3981) proto for a value-bound ctor
 import { emitStandalonePromiseFromExecutor, emitStandalonePromiseFromExecutorValue } from "../promise-executor.js"; // (#2959 / #2903 R1) native new Promise(executor)
 import { calleeIsStandaloneSelfGuardedConstructor, funcConstructorForCallee } from "../fnctor-ctor-decl.js"; // (#6974) a bare name is not a binding
@@ -3563,7 +3561,7 @@ function tryCompileNativeConstructFromValue(
     proxyCtorValue ||
     boundValue
   ) {
-    if (proxyValue || proxyCtorValue) ensureNativeProxyRuntime(ctx);
+    if (proxyValue || proxyCtorValue) ensureObjectRuntime(ctx);
     // (#5196 R3-0) Arm the driver's proxy-carrier identity test for this module.
     if (proxyCtorValue) ctx.proxyConstructorValueNewSite = true;
     ensureObjVecBuilders(ctx);
@@ -5330,11 +5328,7 @@ function tryCompileNativeWeakCollectionNew(
   fctx: FunctionContext,
   expr: ts.NewExpression,
 ): ValType | undefined {
-  if (
-    !ctx.nativeStrings ||
-    !ts.isIdentifier(expr.expression) ||
-    (expr.expression.text !== "WeakMap" && expr.expression.text !== "WeakSet")
-  ) {
+  if (!ts.isIdentifier(expr.expression) || (expr.expression.text !== "WeakMap" && expr.expression.text !== "WeakSet")) {
     return undefined;
   }
   const isWeakMap = expr.expression.text === "WeakMap";
@@ -5692,7 +5686,7 @@ function compileNewExpression(ctx: CodegenContext, fctx: FunctionContext, expr: 
   // WASI builds cannot depend on host `env.TextEncoder_*` imports. The instance
   // carries no state for the UTF-8-only surface implemented here, so the native
   // method fast paths use this evaluated placeholder receiver.
-  if (ctx.nativeStrings && ts.isIdentifier(expr.expression)) {
+  if (ts.isIdentifier(expr.expression)) {
     const ctorName = expr.expression.text;
     if (ctorName === "TextEncoder" || ctorName === "TextDecoder") {
       const args = expr.arguments ?? [];
@@ -5721,14 +5715,14 @@ function compileNewExpression(ctx: CodegenContext, fctx: FunctionContext, expr: 
   // WasmGC-native DisposableStack runtime (externref-carried struct). The ctor
   // takes no args (extra args ignored per spec). AsyncDisposableStack is Phase 2
   // and keeps the host `AsyncDisposableStack_new` path.
-  if (ctx.nativeStrings && ts.isIdentifier(expr.expression) && expr.expression.text === "DisposableStack") {
+  if (ts.isIdentifier(expr.expression) && expr.expression.text === "DisposableStack") {
     addUnionImports(ctx);
     const newIdx = ensureDisposableStackNew(ctx);
     fctx.body.push({ op: "call", funcIdx: newIdx });
     return { kind: "externref" };
   }
 
-  if (ctx.nativeStrings && resolvesToNamedAmbientGlobal(ctx, expr.expression, "Map")) {
+  if (resolvesToNamedAmbientGlobal(ctx, expr.expression, "Map")) {
     const args = expr.arguments ?? ([] as readonly ts.Expression[]);
     // `new Map([[k,v],...])` — an array literal of 2-element array-literal pairs
     // (the dominant iterable form). Each pair seeds the map via `__map_set`. Any
@@ -5851,7 +5845,7 @@ function compileNewExpression(ctx: CodegenContext, fctx: FunctionContext, expr: 
   // dominant iterable form) seeds it element-by-element via `__set_add` (which
   // dedups through the shared Map insert). A non-literal iterable still needs
   // the general iterator drive (follow-up slice) and falls through.
-  if (ctx.nativeStrings && ts.isIdentifier(expr.expression) && expr.expression.text === "Set") {
+  if (ts.isIdentifier(expr.expression) && expr.expression.text === "Set") {
     const args = expr.arguments ?? ([] as readonly ts.Expression[]);
     const arrArg = args.length === 1 && ts.isArrayLiteralExpression(args[0]!) ? args[0]! : undefined;
     // (#2162) A single NON-literal argument whose static type is an array (a
@@ -5965,12 +5959,7 @@ function compileNewExpression(ctx: CodegenContext, fctx: FunctionContext, expr: 
   // generic externClass ctor table emits a `WeakRef_new` host import the
   // standalone runtime can't satisfy. Strong-backed (no real GC weakness); see
   // weakref-runtime.ts. Requires exactly one arg — other arities fall through.
-  if (
-    ctx.nativeStrings &&
-    ts.isIdentifier(expr.expression) &&
-    expr.expression.text === "WeakRef" &&
-    (expr.arguments?.length ?? 0) === 1
-  ) {
+  if (ts.isIdentifier(expr.expression) && expr.expression.text === "WeakRef" && (expr.arguments?.length ?? 0) === 1) {
     addUnionImports(ctx); // register __box_number before the target coerce (idempotent)
     const weakRefResult = tryCompileNativeWeakRefNew(ctx, fctx, expr);
     if (weakRefResult !== undefined) return weakRefResult;
@@ -7246,14 +7235,6 @@ function compileNewExpression(ctx: CodegenContext, fctx: FunctionContext, expr: 
   {
     const r = tryCompileIndexedBuiltinNew(ctx, fctx, expr, className);
     if (r !== NEW_INDEXED_FALLTHROUGH) return r;
-  }
-
-  // (#5355) Standalone/WASI `new Intl.DateTimeFormat(...)` — a catchable
-  // TypeError naming the bound, instead of the `undefined` this terminal
-  // reportError yields (whose first method call then traps).
-  {
-    const r = tryCompileIntlHostOnlyNew(ctx, fctx, expr, className);
-    if (r !== undefined) return r;
   }
 
   {

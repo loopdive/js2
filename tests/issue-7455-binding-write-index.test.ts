@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { bindingWrites, deAliasedSymbol } from "../src/shared/binding-write-index.js";
-import { preparedBindingRewritten, scriptVarWrites } from "../src/ir/module-binding-script-var.js";
+import { preparedBindingRewritten, scriptVarWrites } from "../src/ir/modules/module-binding-script-var.js";
 import { ts } from "../src/ts-api.js";
 
 function analyze(source: string) {

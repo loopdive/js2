@@ -186,9 +186,11 @@ describe("#3518 startup contract: actual D0 boundary enforcement", () => {
       state: "clean",
       layer: "ir-program",
     });
-    const program = policy.files.find((file: { path: string }) => file.path === "src/ir/program.ts");
+    const program = policy.files.find((file: { path: string }) => file.path === "src/ir/prepared-program/program.ts");
     expect(program.state).toBe("unmigrated");
     expect(program.nextBoundary).toContain("src/ir/program/index.ts");
-    expect(policy.files.find((file: { path: string }) => file.path === old).state).toBe("unmigrated");
+    expect(
+      policy.files.find((file: { path: string }) => file.path === "src/ir/modules/module-init-plan.ts").state,
+    ).toBe("unmigrated");
   });
 });

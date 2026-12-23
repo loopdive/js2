@@ -9,7 +9,7 @@
 //
 // After: `string` OR `number` claims, and a numeric substitution lowers
 // through `IR_NUMBER_TO_STRING_FN`, whose provider is per-lane
-// (src/ir/number-to-string-provider.ts): the `env.number_toString` import in
+// (src/legacy/ir-bridge/number-to-string-provider.ts): the `env.number_toString` import in
 // host mode, the #3912 native formatter behind a `(f64) -> (ref $AnyString)`
 // carrier thunk in the native lanes.
 //

@@ -13,7 +13,7 @@
 // shifts arm and claims nothing:
 //   1. `src/ir/identity.ts::memberBaseName`     — minted the display and legacy
 //      match name `<computed>` for EVERY private member;
-//   2. `src/ir/select.ts::phase1MemberName`     — returned null, so
+//   2. `src/legacy/ir-bridge/selection/select.ts::phase1MemberName`     — returned null, so
 //      `select-identity.ts` stamped `class-method` before any descriptor was
 //      consulted;
 //   3. the method-descriptor loop in `buildIrClassShapes`
@@ -40,7 +40,7 @@ import { describe, expect, it } from "vitest";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-const TARGETS = ["gc", "standalone"] as const;
+const TARGETS = ["standalone"] as const;
 type Target = (typeof TARGETS)[number];
 
 function outcome(result: CompileResult, displayName: string): IrObservedOutcome {

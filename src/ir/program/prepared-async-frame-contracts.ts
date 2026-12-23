@@ -151,7 +151,8 @@ export interface PreparedNativeGeneratorFramePlan extends Omit<
 > {
   readonly kind: "native-generator";
   readonly frame: PreparedHostAsyncFramePlan["frame"];
-  readonly auxiliaries: { readonly resume: PreparedAsyncFrameCallable };
+  /** Its resume and (#8038) its step, the resume a generator object calls over an untyped frame. */
+  readonly auxiliaries: { readonly resume: PreparedAsyncFrameCallable; readonly step: PreparedAsyncFrameCallable };
 }
 
 export type PreparedNativeGeneratorFrameOutcome = PreparedFrameOutcome<

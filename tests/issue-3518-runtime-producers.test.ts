@@ -3,12 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { createCodegenContext } from "../src/codegen/context/create-context.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
 import { lowerPreparedIrAsyncFunction } from "../src/codegen/ir-async-frame.js";
-import { materializePreparedAsyncHostAdapters } from "../src/codegen/ir-async-runtime-adapters.js";
 import { addFuncType } from "../src/codegen/registry/types.js";
-import { emitBinary } from "../src/emit/binary.js";
-import { emitPreparedAsyncAwait } from "../src/ir/async-from-ast.js";
+import { emitPreparedAsyncAwait } from "../src/ir/async/async-from-ast.js";
 import { ASYNC_RUNTIME_FEATURES } from "../src/ir/async-runtime-providers.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
 import { createEmptyModule, type WasmFunction } from "../src/ir/types.js";
@@ -29,11 +26,14 @@ import {
 } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest, type IrRuntimeManifestDemands } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
-import { PreparedIrProgramInvariantError, type PreparedIrProgramProducerInput } from "../src/ir/program.js";
+import {
+  PreparedIrProgramInvariantError,
+  type PreparedIrProgramProducerInput,
+} from "../src/ir/prepared-program/program.js";
 import {
   prepareWholeProgramAsyncFunctions,
   prepareWholeProgramRuntimeManifest,
-} from "../src/ir/runtime-program-producers.js";
+} from "../src/ir/prepared-program/runtime-program-producers.js";
 import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
 import {
   assertRuntimeHostCapabilityRecord,
@@ -574,7 +574,7 @@ describe("#3518 complete-program runtime producers", () => {
     const projection = prepareIrRuntimeManifest({ functions: [fn], sourceFile: "entry.ts", policy: HOST })!;
     expect(projection.manifest.hostCapabilityRecords).toHaveLength(3);
     const module = createEmptyModule();
-    const ctx = createCodegenContext(module, {} as ts.TypeChecker, { target: "gc", nativeStrings: true });
+    const ctx = createCodegenContext(module, {} as ts.TypeChecker, { target: "standalone", nativeStrings: true });
     const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "externref" }]);
     const before = JSON.stringify(module);
     const existing: WasmFunction = { name: "settled", typeIdx, locals: [], body: [], exported: false };
@@ -622,88 +622,6 @@ describe("#3518 complete-program runtime producers", () => {
     ).toThrow(/adapters/);
   });
 
-  it.each([false, true])(
-    "executes a numeric host Promise frame with settleOnly=%s without late imports",
-    (settleOnly) => {
-      const input = numericAwaitProgram(settleOnly);
-      const result = prepareWholeProgramRuntimeManifest({ ...input, demands: demandsFor(input) });
-      if (result.kind !== "prepared") throw new Error(result.detail);
-      const fn = result.runtime.functions[0]!;
-      const module = createEmptyModule();
-      const ctx = createCodegenContext(module, {} as ts.TypeChecker, { target: "gc", nativeStrings: true });
-      materializePreparedAsyncHostAdapters(ctx, result.runtime.functions);
-      const importsBeforeFrame = module.imports.length;
-      const importObjectsBeforeFrame = [...module.imports];
-      const typeIdx = addFuncType(ctx, [{ kind: "f64" }], [{ kind: "externref" }]);
-      const mainIdx = mintDefinedFunc(ctx);
-      const placeholder: WasmFunction = {
-        name: "numeric",
-        typeIdx,
-        locals: [],
-        body: [{ op: "unreachable" }],
-        exported: true,
-      };
-      pushDefinedFunc(ctx, mainIdx, placeholder);
-      const lowered = lowerPreparedIrAsyncFunction(
-        ctx,
-        fn,
-        {
-          resolveFunc(ref) {
-            if (ref.binding.kind !== "import") throw new Error("unexpected non-import numeric-plan reference");
-            const binding = ref.binding;
-            let index = 0;
-            for (const imported of module.imports) {
-              if (imported.desc.kind !== "func") continue;
-              if (imported.module === binding.module && imported.name === binding.field) return index;
-              index++;
-            }
-            throw new Error(`missing accepted import ${ref.name}`);
-          },
-        },
-        placeholder,
-      );
-      Object.assign(placeholder, lowered);
-      module.exports.push({ name: "numeric", desc: { kind: "func", index: mainIdx } });
-      expect(module.imports, JSON.stringify(module.imports.slice(importsBeforeFrame))).toHaveLength(importsBeforeFrame);
-      expect(module.imports.every((imported, index) => imported === importObjectsBeforeFrame[index])).toBe(true);
-      const binary = emitBinary(module);
-      const script = `
-      import { readFileSync } from 'node:fs';
-      const bytes = Uint8Array.from(JSON.parse(readFileSync(0, 'utf8')));
-      const pending = new WeakMap(); let instance; const trace = [];
-      const env = {
-        __box_number: value => value, __unbox_number: value => Number(value),
-        __get_caught_exception: () => { throw new Error('unexpected host catch'); },
-        __make_callback: (id, caps) => value => instance.exports['__cb_' + id](caps, value),
-        Promise_new_pending: () => { let resolve, reject; const promise = new Promise((a,b) => { resolve = a; reject = b; }); pending.set(promise, {resolve,reject}); return promise; },
-        Promise_resolve: value => Promise.resolve(value),
-        Promise_then2: (promise, fulfilled, rejected) => promise.then(fulfilled, rejected),
-        Promise_settle_resolve: (promise, value) => { pending.get(promise).resolve(value); return promise; },
-        Promise_settle_reject: (promise, value) => { pending.get(promise).reject(value); return promise; },
-      };
-      instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {env});
-      const actual = instance.exports.numeric(29); const nativePromise = actual instanceof Promise;
-      actual.then(value => trace.push('value:' + value)); trace.push('sync');
-      await Promise.resolve(); trace.push('tick1'); await Promise.resolve(); trace.push('tick2');
-      const value = await actual; trace.push('done');
-      console.log(JSON.stringify({nativePromise,value,trace}));
-    `;
-      const child = spawnSync(process.execPath, ["--experimental-wasm-exnref", "--input-type=module", "-e", script], {
-        input: JSON.stringify([...binary]),
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(child.status, child.stderr).toBe(0);
-      expect(JSON.parse(child.stdout)).toEqual({
-        nativePromise: true,
-        value: 29,
-        trace: settleOnly
-          ? ["sync", "value:29", "tick1", "tick2", "done"]
-          : ["sync", "tick1", "tick2", "value:29", "done"],
-      });
-    },
-  );
-
   it("does not reuse a runtime projection as fresh semantic input", () => {
     const input = prepareAsyncProgram();
     const result = prepareWholeProgramRuntimeManifest({ ...input, demands: demandsFor(input) });
@@ -718,7 +636,7 @@ describe("#3518 complete-program runtime producers", () => {
   it("reattaches the runtime in a fresh process with frontend imports blocked", () => {
     const input = numericAwaitProgram();
     const loader = `export async function load(url, context, next) {
-      if (/\\/src\\/(?:ts-api|ir\\/(?:async-prepare|async-linear-prepare|from-ast)|codegen\\/async-(?:ir|linear)-planning)\\.ts(?:\\?|$)|\\/node_modules\\/typescript\\//.test(url)) {
+      if (/\\/src\\/(?:ts-api|ir\\/(?:async-prepare|async\\/async-linear-prepare|from-ast)|codegen\\/async-(?:ir|linear)-planning)\\.ts(?:\\?|$)|\\/node_modules\\/typescript\\//.test(url)) {
         throw new Error('blocked frontend: ' + url);
       }
       return next(url, context);

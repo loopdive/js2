@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7274) Externref-ABI adapters over the native `ArrayBuffer` providers, the
- * backend half of `ir/native-buffer-surface.ts`.
+ * backend half of `ir/arrays/native-buffer-surface.ts`.
  *
  * The IR carries a native buffer as `extern<ArrayBuffer>` — physically the
  * externref legacy stores in a script var's `__mod_` slot — and calls one

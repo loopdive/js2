@@ -17,8 +17,7 @@
 // which resolves by the receiver's REAL runtime identity — correct for user
 // objects AND for genuine host objects.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<any> {
   const result: any = await compile(src, { fileName: "test.mjs", skipSemanticDiagnostics: true } as any);
@@ -26,7 +25,7 @@ async function run(src: string): Promise<any> {
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#3033 — user-defined member names are not hijacked by ambient extern classes", () => {

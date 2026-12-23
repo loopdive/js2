@@ -2,7 +2,7 @@
 //
 // #743 — call-graph COMPLETENESS: prototype/static-method call edges and
 // `new this(…)` edges in the fnctor graph fixpoint
-// (src/ir/fnctor-method-edges.ts).
+// (src/legacy/ir-bridge/fnctor-method-edges.ts).
 //
 // Two measured nulls (#4117 single-hop, #4131 fixpoint `new`-edges + `.d.ts`
 // seeds) both died at the same wall on acorn: the chain from every typed
@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { fnctorFieldProvenanceRecords, resetFnctorFieldProvenance } from "../src/codegen/fnctor-field-provenance.js";
-import { computeFnctorGraphCtorParamFacts } from "../src/ir/fnctor-method-edges.js";
+import { computeFnctorGraphCtorParamFacts } from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { ts } from "../src/ts-api.js";
 
 function fixture(source: string): { checker: ts.TypeChecker; file: ts.SourceFile } {

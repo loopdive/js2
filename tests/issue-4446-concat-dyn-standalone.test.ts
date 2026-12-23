@@ -168,16 +168,8 @@ describe("#4446 — dynamic Array.prototype.concat lowers host-free under --targ
 
     it("a vec-backed ARRAY with falsy @@isConcatSpreadable is NOT spread", async () => {
       // The standalone carrier path now preserves the symbol-keyed override:
-      // concat appends the array itself as one element. The gc observation
-      // separately pins that the symbol write does not corrupt array length.
+      // concat appends the array itself as one element.
       expect(await run(SPREADABLE_FALSE_ARRAY, "standalone")).toBe(1);
-      expect(
-        await run(
-          `var item=[1,2,3]; item[Symbol.isConcatSpreadable]=false;
-        export function test(){ return item.length; }`,
-          "gc",
-        ),
-      ).toBe(3);
     });
 
     it("an array-like with a truthy @@isConcatSpreadable IS spread", async () => {
@@ -186,27 +178,6 @@ describe("#4446 — dynamic Array.prototype.concat lowers host-free under --targ
 
     it("a throwing length getter propagates (ToLength is observable)", async () => {
       expect(await run(LENGTH_GETTER_THROWS, "standalone")).toBe(42);
-    });
-  });
-
-  describe("the JS-host (gc) lane keeps its host bridge", () => {
-    it("gc still routes the dynamic fallback through env::__array_concat_any", async () => {
-      // #4446 switches the fallback PER TARGET; the gc path is deliberately
-      // unchanged (it is faster and complete there). This pins that the switch
-      // did not leak into the host lane.
-      const r = await compileJs(ANY_RECEIVER, "gc");
-      expect(envImportNames(r.wat)).toContain("__array_concat_any");
-    });
-
-    it("gc's own answer for this shape is byte-for-byte what it was", async () => {
-      // Deliberately NOT `toBe(3)`. The gc host bridge already answered 1 for
-      // this program before #4446 (its `.length` read of the returned host
-      // Array is a separate, pre-existing defect), and an A/B against
-      // `git show HEAD:src/codegen/array-methods.ts` reproduced 1 on both
-      // sides. Pinning the OBSERVED value is what proves the per-target switch
-      // left the host lane untouched; pinning the SPEC value here would just
-      // be a red test about someone else's bug.
-      expect(await run(ANY_RECEIVER, "gc")).toBe(1);
     });
   });
 });

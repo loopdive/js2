@@ -16,7 +16,7 @@ import {
 } from "../src/ir/abi-bindings.js";
 import { createIrBindingId, createIrSourceId, type IrBindingId } from "../src/ir/identity.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { PorfforModuleAssembler } from "../src/ir/backend/porffor/assembler.js";
+import { PorfforModuleAssembler } from "../src/experimental/porffor/assembler.js";
 import { asBlockId, asValueId, type IrFunction, type IrGlobalRef, type IrTypeRef } from "../src/ir/nodes.js";
 import { irGlobalReferenceProblem, irTypeReferenceProblem, verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrClassId, createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

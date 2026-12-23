@@ -4,7 +4,7 @@
 //
 // This is the single source of truth for the register+accumulator opcode set
 // (ADR-0019). It is authored in the js2wasm-compilable TypeScript subset — the
-// same discipline `src/ir/backend/bytecode-vm.ts` proves (`export const OP =
+// same discipline `src/experimental/bytecode/bytecode-vm.ts` proves (`export const OP =
 // {...}`, plain integer members usable as `switch` case labels, no `enum`, no
 // numeric `_` separators). E2 (#2928) self-compiles this file; E1 runs it in
 // Node.

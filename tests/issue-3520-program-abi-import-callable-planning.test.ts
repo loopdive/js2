@@ -10,7 +10,7 @@ import {
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { irCallableBindingKey, irImportFuncRef } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, createIrBindingId } from "../src/ir/identity.js";
-import { ProgramAbiInvariantError } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../src/ir/prepared-program/program-abi.js";
 import { createEmptyModule, type FuncTypeDef, type Import, type TypeDef, type WasmModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
 

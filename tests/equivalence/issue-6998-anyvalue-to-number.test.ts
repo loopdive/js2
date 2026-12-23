@@ -7,8 +7,7 @@
 // ToPrimitive + ToNumber; unary `-` takes the same conversion instead of
 // `__any_neg`. Standalone-only: the js-host lane keeps its bytes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs } from "./helpers.js";
+import { compile, evaluateAsJs } from "./standalone-helpers.js";
 
 async function assertStandaloneEquivalent(source: string): Promise<void> {
   const result = await compile(source, { fileName: "issue-6998.ts", target: "standalone" });

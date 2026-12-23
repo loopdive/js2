@@ -2,7 +2,7 @@
 /**
  * Standalone provider for the exact checker-certified Promise delay.
  *
- * The source proof lives in `ir/promise-delay.ts`; this file owns only the
+ * The source proof lives in `ir/async/promise-delay.ts`; this file owns only the
  * target projection. The certified executor has one effect: register one
  * zero-argument timer callback which resolves the newly-created Promise with
  * the owner's grounded numeric value. Emitting that relationship directly
@@ -20,7 +20,7 @@ import {
   buildNativePromiseDelayProviderLocals,
   buildNativePromiseDelayProviderBody,
 } from "../runtime/wasmgc/promise/delay-bodies.js";
-import { IR_NATIVE_PROMISE_DELAY_FN } from "../ir/promise-delay-lowering.js";
+import { IR_NATIVE_PROMISE_DELAY_FN } from "../ir/async/promise-delay-lowering.js";
 import { ensureAsyncDriveRuntime } from "./async-scheduler.js";
 import { getOrCreateFuncRefWrapperTypes } from "./closures.js";
 import { closureBagInitInstr } from "./closures/funcref-wrapper-types.js";
@@ -97,7 +97,7 @@ export function ensureIrNativePromiseDelayProvider(ctx: CodegenContext): number 
     }
     return cached.providerFuncIdx;
   }
-  if (!ctx.nativeStrings || ctx.wasi) {
+  if (ctx.wasi) {
     throw new Error("native Promise-delay provider requires the standalone native-string target");
   }
   requireUnoccupiedProviderName(ctx);

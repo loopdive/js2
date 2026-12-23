@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #3205 — property-call / element-access callable dispatch must be independent
 // of funcref-wrapper creation ORDER. A closure whose ACTUAL signature differs

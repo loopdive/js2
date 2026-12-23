@@ -22,7 +22,7 @@ import {
   type ProgramAbiFinalIndex,
   type ProgramAbiPlanEntry,
   type ProgramAbiSlotSpace,
-} from "../ir/program-abi.js";
+} from "../ir/prepared-program/program-abi.js";
 import {
   canonicalProgramAbiCallableTypeContract,
   canonicalProgramAbiTypeDef,

@@ -102,9 +102,8 @@ writeSync(1, 12345);
 
   // ── Capability map: satisfiable vs deliberate-error ───────────────────────
   it("classifies fd-based members satisfiable, path-based unsatisfiable under wasi", () => {
-    const wasi = { wasi: true, allowFs: false };
-    const host = { wasi: false, allowFs: false };
-    const hostFs = { wasi: false, allowFs: true };
+    const wasi = { wasi: true };
+    const host = { wasi: false };
     // fd-based: linkable everywhere.
     expect(isMemberSatisfiable("node:fs", "readSync", wasi)).toBe(true);
     expect(isMemberSatisfiable("node:fs", "writeSync", wasi)).toBe(true);
@@ -112,8 +111,8 @@ writeSync(1, 12345);
     // path-based: NOT satisfiable under standalone wasi (no filesystem)…
     expect(isMemberSatisfiable("node:fs", "openSync", wasi)).toBe(false);
     expect(isMemberSatisfiable("node:fs", "readFileSync", wasi)).toBe(false);
-    // …but satisfiable with --allow-fs (JS host).
-    expect(isMemberSatisfiable("node:fs", "openSync", hostFs)).toBe(true);
+    // …nor anywhere else: the JS-host provider (`--allow-fs`) left main (#8057).
+    expect(isMemberSatisfiable("node:fs", "openSync", host)).toBe(false);
     // unknown member: undefined (caller stays permissive).
     expect(isMemberSatisfiable("node:fs", "totallyMadeUp", wasi)).toBeUndefined();
   });

@@ -352,6 +352,13 @@ describe("#3520 C31 closure host bridge Program ABI ownership", () => {
         ...options,
       });
       const { exports: rawExports } = await instantiate(compiled);
+      if (label === "default") {
+        expect(rawExports.__is_ctor_closure).toBeUndefined();
+        expect(rawExports.$ch).toBeUndefined();
+        expect(rawExports.$cm).toBeUndefined();
+        expect((rawExports.invokeCtor as () => number)()).toBe(42);
+        continue;
+      }
       expect(rawExports.__is_ctor_closure, label).toBe(rawExports.$ch);
       expect(rawExports.__is_ctor_closure, label).toEqual(expect.any(Function));
       const manifest = rawExports.$cm;
@@ -447,10 +454,14 @@ describe("#3520 C31 closure host bridge Program ABI ownership", () => {
           .filter((name) => name.startsWith("$ch"))
           .sort(),
         label,
-      ).toEqual(["$ch", "$ch$", "$ch$$", "$ch$$$"]);
-      expect(rawExports["$ch$"], label).toBe(rawExports["$ch$$$"]);
-      expect(rawExports["$ch$"], label).not.toBe(rawExports.$ch);
-      expect(rawExports["$ch$"], label).not.toBe(rawExports["$ch$$"]);
+      ).toEqual(label === "default" ? ["$ch", "$ch$$"] : ["$ch", "$ch$", "$ch$$", "$ch$$$"]);
+      if (label === "always") {
+        expect(rawExports["$ch$"], label).toEqual(expect.any(Function));
+        expect(rawExports["$ch$"], label).toBe(rawExports["$ch$$$"]);
+        expect(rawExports["$ch$"], label).not.toBe(rawExports.$ch);
+        expect(rawExports["$ch$"], label).not.toBe(rawExports["$ch$$"]);
+      }
+      expect((rawExports.invokeCtor as () => number)()).toBe(42);
       for (const [name, value] of userValues) {
         expect((rawExports[name] as () => number)(), `${label} ${name}`).toBe(value);
       }

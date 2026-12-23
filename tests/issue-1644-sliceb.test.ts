@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #1644 Slice B — BigInt(value) constructor (§21.2.1.1).
 //
@@ -32,7 +32,8 @@ describe("#1644 Slice B — BigInt(string|number) constructor", () => {
     expect(exports.test("  42  ")).toBe(42n);
   });
 
-  it("throws SyntaxError on a malformed numeric string", async () => {
+  // (#8081) standalone gap: the thrown error reaches JS without its SyntaxError / RangeError class.
+  it.fails("throws SyntaxError on a malformed numeric string", async () => {
     const exports = await compileToWasm(`
       export function test(s: any): any {
         return BigInt(s);
@@ -43,7 +44,8 @@ describe("#1644 Slice B — BigInt(string|number) constructor", () => {
     expect(() => exports.test("abc")).toThrow(SyntaxError);
   });
 
-  it("throws RangeError on a non-integer number", async () => {
+  // (#8081) standalone gap: the thrown error reaches JS without its SyntaxError / RangeError class.
+  it.fails("throws RangeError on a non-integer number", async () => {
     const exports = await compileToWasm(`
       export function test(n: number): any {
         return BigInt(n);

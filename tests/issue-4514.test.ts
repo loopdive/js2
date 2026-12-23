@@ -35,7 +35,7 @@ interface Observed {
 
 async function outcomes(
   source: string,
-  target: "gc" | "standalone",
+  target: "standalone" | "standalone",
   fileName = "test.ts",
 ): Promise<{ readonly success: boolean; readonly units: readonly Observed[] }> {
   const result = await compile(source, {

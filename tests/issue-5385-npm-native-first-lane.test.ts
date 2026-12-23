@@ -7,44 +7,32 @@ import {
 } from "../scripts/lib/npm-compat-perf.mjs";
 import { buildNpmCompatPerfDriver, getNpmCompatPerfSpec } from "./dogfood/npm-compat-perf-specs.mjs";
 
-// (#6979 S7) The JS-host lane IS the native regime; the S6 `jsHostNative`
-// alias record and the `jsHostAssisted` control lane are gone.
-describe("native-first npm performance evidence", () => {
-  it("the JS-host driver takes runtime input and carries no standalone benchmark", () => {
+// (#6979 S7) The JS-host lane was the native regime. (#8054) It ended: CI measures
+// only the Prepared path, so records and chart rows carry the standalone lanes, while
+// the history backfill still reads the JS-host lane of reports measured before.
+describe("native-first npm performance evidence after the JS-host lane ended", () => {
+  it("has no JS-host driver", () => {
     for (const name of ["react", "hono", "redux"]) {
-      const spec = getNpmCompatPerfSpec(name);
-      const driver = buildNpmCompatPerfDriver(spec, "./package/index.js", "js-host");
-      expect(driver).toContain("export function __npmCompatPerf(input)");
-      expect(driver).not.toContain("export function __npmCompatStandaloneBenchmark");
+      expect(() => buildNpmCompatPerfDriver(getNpmCompatPerfSpec(name), "./package/index.js", "js-host")).toThrow(
+        /No npm compatibility performance driver for lane js-host/,
+      );
     }
   });
 
-  it("charts and history carry the jsHost and standalone lanes only", () => {
-    const measured = (ratio: number) => ({
-      status: "measured",
-      ratio,
-      wasmUs: 1,
-      nodeUs: ratio,
-      placement: "js-host",
-      inputMode: "runtime-dynamic",
-    });
-    const perf = packagePerfRecord("op", measured(2), failedPerfLane("standalone", "compile-error", "unavailable"), {
-      jsHostNative: { ...measured(3), semanticProviders: "native-first" },
-    });
-    const packages = [{ name: "pkg", entryFile: "index.js", perf }];
-    expect(npmPerfRows(packages).map((row) => row.path)).toEqual(["index.js#jsHost"]);
+  it("a perf record holds the standalone lanes only", () => {
+    const standalone = failedPerfLane("standalone", "compile-error", "refused: unsupported");
+    const perf = packagePerfRecord("op", { standalone });
+    expect(perf).toEqual({ sampleOp: "op", lanes: { standalone } });
+    expect(perf).not.toHaveProperty("ratio");
+  });
+
+  it("a carried-forward JS-host measurement makes no chart row, but stays in the history backfill", () => {
+    const jsHost = { status: "measured", ratio: 2, wasmUs: 1, nodeUs: 2, placement: "js-host" };
+    const packages = [{ name: "pkg", entryFile: "index.js", perf: { sampleOp: "op", lanes: { jsHost } } }];
+    expect(npmPerfRows(packages)).toEqual([]);
     expect(npmPerfHistoryPoint(packages, "2026-09-07").packages.pkg).toEqual({
       jsHost: { dynamic: 2 },
       standalone: {},
     });
-    expect(perf.ratio).toBe(2);
-  });
-
-  it("retains JS-host failures without manufacturing timing bars", () => {
-    const failure = failedPerfLane("js-host", "compile-error", "string_constants forbidden");
-    const perf = packagePerfRecord("op", failure, null);
-    expect(perf.lanes.jsHost).toEqual(failure);
-    expect(npmPerfRows([{ name: "pkg", perf }])).toEqual([]);
-    expect(npmPerfHistoryPoint([{ name: "pkg", perf }], "2026-09-07").packages).toEqual({});
   });
 });

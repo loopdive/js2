@@ -87,10 +87,4 @@ describe("#6840 — standalone dependency node:fs calls throw at the call site",
     expect(result.success).toBe(false);
     expect(result.errors.map((e) => e.message).join("\n")).toContain("requires the --allow-fs flag");
   });
-
-  it("the JS-host target keeps the #1491 compile error for dependency code too", async () => {
-    const result = await compile(project({ ...DEP_FILES, "main.js": MAIN }), "gc");
-    expect(result.success).toBe(false);
-    expect(result.errors.map((e) => e.message).join("\n")).toContain("requires the --allow-fs flag");
-  });
 });

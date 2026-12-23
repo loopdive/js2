@@ -46,7 +46,7 @@ import {
   ensureAnyFromExternHelper, // (#3053 U0) settled honest classifier (CS1b)
   ensureAnyToExternHelper, // (#3053 U0) key marshalling
 } from "./any-helpers.js";
-import { emitUndefined, ensureGetUndefined } from "./expressions/late-imports.js";
+import { emitUndefined } from "./expressions/late-imports.js";
 import { ensureObjectRuntime } from "./object-runtime.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
@@ -103,11 +103,8 @@ export function ensureDynReadHelpers(ctx: CodegenContext): void {
     return;
   }
 
-  // `undefined` as externref: host `__get_undefined` when present, else the
-  // standalone `ref.null.extern` convention.
-  const getUndefIdx = ensureGetUndefined(ctx);
-  const undefInstrs: Instr[] =
-    getUndefIdx !== undefined ? [{ op: "call", funcIdx: getUndefIdx }] : [{ op: "ref.null.extern" }];
+  // `undefined` as externref: the standalone `ref.null.extern` convention.
+  const undefInstrs: Instr[] = [{ op: "ref.null.extern" }];
   // (#2106 S1) Under the `undefinedSingleton` regime `__extern_get` ALREADY
   // returns the singleton for an absent property, and a null result means a
   // STORED JS null — so `__dyn_get` must NOT remap null → undefined (that
@@ -1495,7 +1492,6 @@ export function emitGlobalThisGopdFold(ctx: CodegenContext, fctx: FunctionContex
     [{ kind: "externref" }],
   );
   const isUndefIdx = ensureLateImport(ctx, "__extern_is_undefined", [{ kind: "externref" }], [{ kind: "i32" }]);
-  const getUndefIdx = key === "undefined" ? ensureGetUndefined(ctx) : undefined;
   addStringConstantGlobal(ctx, key);
   flushLateImportShifts(ctx, fctx);
   if (createIdx === undefined || dynGopdIdx === undefined || isUndefIdx === undefined) {
@@ -1512,10 +1508,8 @@ export function emitGlobalThisGopdFold(ctx: CodegenContext, fctx: FunctionContex
   fctx.body.push({ op: "i32.or" });
   const thenInstrs: Instr[] = [];
   if (key === "undefined") {
-    // Regime-aware `undefined` (host sentinel / standalone singleton / null
-    // extern) — its import was pre-ensured above (getUndefIdx), so this
-    // detached-array emission cannot add a late import mid-build.
-    void getUndefIdx;
+    // Regime-aware `undefined` (standalone singleton / null extern): a global
+    // read or constant, so this detached-array emission adds no late import.
     const savedBody = fctx.body;
     fctx.body = thenInstrs;
     emitUndefined(ctx, fctx);

@@ -79,7 +79,6 @@ export function sortDeclaredSlotWrite(
   strictSetIdx: number,
   keyString: (key: string) => Instr[],
 ): Instr[] {
-  if (!ctx.nativeStrings) return [];
   const out: Instr[] = [];
   for (const [typeIdx, indices] of declaredIndexSlots(ctx)) {
     // `if (i == n0) set "n0" else if (i == n1) …`

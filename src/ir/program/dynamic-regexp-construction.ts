@@ -4,7 +4,7 @@ import { REGEXP_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamed, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { hasDefaultRegExpMatch, isRealmRegExp } from "./dynamic-regexp-test.js";
+import { isRegExp } from "./dynamic-regexp-test.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
@@ -111,7 +111,7 @@ export function dynamicRegExpConstruction(
       ...initialize(source, options, r),
     ];
   };
-  const [branded, inherited, isRegExp] = [b.fresh(), b.fresh(), b.fresh()];
+  const [branded, matches] = [b.fresh(), b.fresh()];
   const allocate: Arm = (r) => [b.branch(branded, copy, fromProperties, r, CARRIER)];
   const returnPattern: Arm = (r) => {
     const [actual, intrinsic] = [b.fresh(), b.fresh()];
@@ -137,9 +137,7 @@ export function dynamicRegExpConstruction(
     ];
   };
   return [
-    ...isRealmRegExp(b, instr, pattern, branded),
-    ...hasDefaultRegExpMatch(b, instr, pattern, inherited),
-    { kind: "binary", op: "i32.or", lhs: branded, rhs: inherited, result: isRegExp, resultType: BOOLEAN },
-    b.branch(isRegExp, fromRegExp, construct, instr.result!, CARRIER),
+    ...isRegExp(b, instr, pattern, branded, matches),
+    b.branch(matches, fromRegExp, construct, instr.result!, CARRIER),
   ];
 }

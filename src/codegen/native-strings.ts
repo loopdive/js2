@@ -29,15 +29,14 @@ import { emitStrFlattenHelpers, emitStrToUtf8Helper } from "./native-strings-cor
 import { emitStrConcatHelpers, emitStrCompareHelpers, emitStrSliceCharHelpers } from "./native-strings-basics.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
-import { hostFreeEnvironment, inModuleStdoutSink, jsValueBoundary } from "./context/types.js";
-import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3) stable-regime minting
+import { inModuleStdoutSink } from "./context/types.js";
+import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3) stable-regime minting
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
 import { emitNativeNumberFormat } from "./number-format-native.js";
 import { bigIntToStringIdx } from "./bigint-string-context.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { liteExnRenderPrepareBody, usesLiteExnRender } from "./exn-render-lite.js"; // (#6666)
 import { exnRenderKindBody, pushExnRenderKindExport } from "./exn-render-kind.js";
-import { pendingStringConstantGlobalGet } from "./registry/imports.js";
 import { addImport, addUnionImports } from "./registry/imports.js";
 import {
   addFuncType,
@@ -64,27 +63,13 @@ export function nativeStringType(ctx: CodegenContext): ValType {
 
 /**
  * Build inline instructions that push a string constant onto the stack as an
- * externref (the type expected by the throw tag and by host imports). In
- * nativeStrings mode, materializes the FlatString struct inline and converts
- * to externref. In legacy mode, emits a plain `global.get` of the
- * `string_constants` import. Both branches require the value to be present
- * in `ctx.stringGlobalMap` — call `addStringConstantGlobal(ctx, value)` first.
+ * externref (the type expected by the throw tag and by host imports): the
+ * FlatString struct materialized inline, converted to externref.
  */
 export function stringConstantExternrefInstrs(ctx: CodegenContext, value: string): Instr[] {
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
-    const instrs = nativeStringLiteralInstrs(ctx, value);
-    // ref $NativeString -> externref
-    instrs.push({ op: "extern.convert_any" });
-    return instrs;
-  }
-  const pending = pendingStringConstantGlobalGet(ctx, value);
-  if (pending) return pending;
-  const strIdx = ctx.stringGlobalMap.get(value);
-  if (strIdx === undefined || strIdx < 0) {
-    // Defensive: caller forgot to register, or sentinel. Push undefined.
-    return [{ op: "ref.null.extern" }];
-  }
-  return [{ op: "global.get", index: strIdx }];
+  const instrs = nativeStringLiteralInstrs(ctx, value);
+  instrs.push({ op: "extern.convert_any" });
+  return instrs;
 }
 
 /**
@@ -413,7 +398,7 @@ export function ensureAnyToStringHelper(ctx: CodegenContext): number {
   // captures below, so those stay consistent). Native-strings-gated so host/gc
   // lanes stay byte-identical (there `number_toString` is host-provided/absent
   // and the numberArm keeps its prior fallback).
-  if (ctx.nativeStrings && !ctx.funcMap.has("number_toString")) {
+  if (!ctx.funcMap.has("number_toString")) {
     emitNativeNumberFormat(ctx, new Set(["number_toString"]));
   }
 
@@ -434,9 +419,7 @@ export function ensureAnyToStringHelper(ctx: CodegenContext): number {
   // (byte-identical). Native-strings-gated so host/gc lanes stay byte-identical
   // (there `__any_to_string`'s boxed arms keep their prior fallback and the box
   // types are host concepts).
-  if (ctx.nativeStrings) {
-    addUnionImports(ctx);
-  }
+  addUnionImports(ctx);
 
   // (#2962) Emit the §20.5.3.4 `__error_to_string` helper BEFORE this
   // function's own index is baked (it appends a function — no import, so no
@@ -1137,79 +1120,6 @@ export function ensureStrToCharVecHelper(ctx: CodegenContext): { funcIdx: number
   return { funcIdx, vecTypeIdx: nstrVecTypeIdx };
 }
 
-/**
- * (#3912) Can the `__str_to_extern` / `__str_from_extern` bridge be emitted in
- * this module at all?
- *
- * ## Why this is NOT `ctx.nativeStrings`
- *
- * The bridge is the only way to convert between a WasmGC `$AnyString` and a
- * REAL JS string, and it does that by copying UTF-16 code units through linear
- * memory using three **JS-host imports** — `__str_from_mem`, `__str_to_mem`,
- * `__str_extern_len` (see `ensureNativeStringExternBridge` below). There is no
- * pure-Wasm way to manufacture a JS string, so the bridge is *inherently*
- * host-dependent even though it is part of the NATIVE string subsystem.
- *
- * That makes "strings are native here" (`ctx.nativeStrings`) exactly the wrong
- * question — it is true in six lanes, three of which have no usable host:
- *
- *     nativeStrings = fast || wasi || standalone || strictNoHostImports || utf8Storage
- *
- * `wasi` / `standalone` have no JS runtime at all, and `strictNoHostImports`
- * has one but **forbids** host imports — the strict gate DROPS them, and
- * because `ensureNativeStringExternBridge` bakes the three funcidxs into
- * compiled helper bodies before the drop, the result is not a clean refusal but
- * a hard `absoluteFuncIndex: unresolved call target` codegen error.
- *
- * So the real question is "is there a JS host AND are host imports allowed?".
- * Callers that can degrade (hand the host an externref some other way, or skip
- * the marshal) MUST consult this first.
- *
- * ## Known pre-existing violation, deliberately not fixed here
- *
- * `console.log(<string>)` reaches the bridge unguarded, so it already fails to
- * compile under `strictNoHostImports` on `main` today with this exact error
- * (verified directly). Fixing that needs a decision about what `console.log`
- * should *do* with no host — it cannot both refuse to marshal and still call
- * the host console — so it is left alone rather than guessed at. This predicate
- * exists so that decision has a name to hang on.
- */
-export function hostStringBridgeUsable(ctx: CodegenContext): boolean {
-  return !hostFreeEnvironment(ctx) && !ctx.strictNoHostImports; // (#6685) environment, not regime
-}
-
-/**
- * (#6879) Grow the bridge's scratch memory to hold `len` UTF-16 code units
- * before a copy. The memory starts at one page, so any string over 32,767 code
- * units trapped out of bounds in the Wasm copy loop (the host side already
- * refused the oversize write silently) — acorn's perf lane passes its own
- * 230 KB bundle. `scratch` is an i32 local the caller overwrites afterwards.
- * Only where a JS host serves the bridge; the host-free lanes keep their bytes.
- */
-function growStrMemFor(ctx: CodegenContext, lenLocal: number, scratch: number): Instr[] {
-  if (!hostStringBridgeUsable(ctx)) return [];
-  return [
-    // scratch = ceil(len * 2 / 64 KiB) - memory.size ; if (scratch > 0) memory.grow(scratch)
-    { op: "local.get", index: lenLocal },
-    { op: "i32.const", value: 1 },
-    { op: "i32.shl" },
-    { op: "i32.const", value: 0xffff },
-    { op: "i32.add" },
-    { op: "i32.const", value: 16 },
-    { op: "i32.shr_u" },
-    { op: "memory.size" },
-    { op: "i32.sub" },
-    { op: "local.tee", index: scratch },
-    { op: "i32.const", value: 0 },
-    { op: "i32.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [{ op: "local.get", index: scratch }, { op: "memory.grow" }, { op: "drop" }],
-    },
-  ];
-}
-
 export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
   ensureNativeStringHelpers(ctx);
   if (ctx.nativeStrExternBridgeEmitted) return;
@@ -1298,7 +1208,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
       { op: "local.get", index: FLAT_LOCAL },
       { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
       { op: "local.set", index: 3 },
-      ...growStrMemFor(ctx, 1, 2),
       { op: "i32.const", value: 0 },
       { op: "local.set", index: 2 },
       {
@@ -1361,7 +1270,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
       { op: "local.get", index: 0 },
       { op: "call", funcIdx: externLenIdx },
       { op: "local.set", index: 1 },
-      ...growStrMemFor(ctx, 1, 3),
       { op: "local.get", index: 0 },
       { op: "i32.const", value: 0 },
       { op: "call", funcIdx: toMemIdx },
@@ -1419,43 +1327,6 @@ export function ensureNativeStringExternBridge(ctx: CodegenContext): void {
 }
 
 /**
- * Expose the existing native-string extern bridge only when a user export has
- * a source-level string at the JS boundary. Internal string semantics keep the
- * helpers private; the JS adapter calls these exports to preserve primitive
- * string values while object and array results remain live views.
- */
-export function ensureNativeStringBoundaryBridge(ctx: CodegenContext): void {
-  // (#6686) boundary question, not provider: the regime in a JS env marshals too
-  if (!jsValueBoundary(ctx) || ctx.strictNoHostImports) return;
-  ensureNativeStringExternBridge(ctx);
-  if (!ctx.funcMap.has("__str_is_native")) {
-    const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "i32" }]);
-    const funcIdx = mintDefinedFunc(ctx);
-    ctx.funcMap.set("__str_is_native", funcIdx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_is_native",
-      typeIdx,
-      locals: [],
-      body: [
-        { op: "local.get", index: 0 },
-        { op: "any.convert_extern" },
-        { op: "ref.test", typeIdx: ctx.anyStrTypeIdx },
-      ],
-      exported: true,
-    });
-  }
-  for (const name of ["__str_to_extern", "__str_from_extern", "__str_is_native"] as const) {
-    const funcIdx = ctx.funcMap.get(name);
-    if (funcIdx === undefined) continue;
-    const func = definedFuncAt(ctx, funcIdx);
-    if (func) func.exported = true;
-    if (!ctx.mod.exports.some((entry) => entry.name === name)) {
-      ctx.mod.exports.push({ name, desc: { kind: "func", index: funcIdx } });
-    }
-  }
-}
-
-/**
  * Emit `__test_str_from_externref` and `__test_str_to_externref` exported
  * helpers (#1187). These are the test-runtime bridge that lets vitest tests
  * pass JS strings into Wasm exports whose native-string params have type
@@ -1466,13 +1337,11 @@ export function ensureNativeStringBoundaryBridge(ctx: CodegenContext): void {
  * from the module entirely — zero runtime overhead.
  *
  * Preconditions (set up by the pre-pass in `generateModule`):
- *   - `addStringImports` has been called → `length`, `charCodeAt`, `concat`,
- *     `substring` are registered as `wasm:js-string` imports.
  *   - `String_fromCharCode` is registered as an `env` host import.
  *   - `ensureNativeStringHelpers` has been called → `__str_flatten` exists.
  */
 export function emitTestRuntimeStringHelpers(ctx: CodegenContext): void {
-  if (!ctx.testRuntime || !ctx.nativeStrings) return;
+  if (!ctx.testRuntime) return;
   if (ctx.testRuntimeStringHelpersEmitted) return;
   ctx.testRuntimeStringHelpersEmitted = true;
 
@@ -1741,7 +1610,6 @@ export function emitTestRuntimeStringHelpers(ctx: CodegenContext): void {
  * helper emission or import registration.
  */
 export function emitExceptionRenderExports(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   if (ctx.exnTagIdx < 0) return;
   if (ctx.funcMap.has("__exn_render_prepare")) return;
 
@@ -1992,12 +1860,11 @@ export const STANDALONE_STDOUT_APPEND_FN = "__stdout_append";
  * console surface.
  */
 export function standaloneConsoleSinkAvailable(ctx: CodegenContext): boolean {
-  return inModuleStdoutSink(ctx) && ctx.nativeStrings && ctx.funcMap.get(STANDALONE_STDOUT_APPEND_FN) !== undefined;
+  return inModuleStdoutSink(ctx) && ctx.funcMap.get(STANDALONE_STDOUT_APPEND_FN) !== undefined;
 }
 
 export function ensureStandaloneStdoutSink(ctx: CodegenContext): void {
   if (!inModuleStdoutSink(ctx)) return;
-  if (!ctx.nativeStrings) return;
   if (ctx.stdoutAccGlobalIdx >= 0) return; // already minted
 
   // `__str_concat`(a: ref $AnyString, b: ref $AnyString) -> ref $AnyString is
@@ -2052,7 +1919,7 @@ export function emitScalarToNativeString(
   valType: ValType,
   isBoolean: boolean,
 ): boolean {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return false;
+  if (ctx.nativeStrTypeIdx < 0) return false;
   if (valType.kind === "i32" && valType.symbol === true) return false; // a symbol id, not a number
   if (valType.kind === "i32" && (isBoolean || valType.boolean === true)) {
     fctx.body.push({
@@ -2151,7 +2018,6 @@ export function emitStandaloneStdoutAppendValue(
  */
 export function emitStdoutSinkExports(ctx: CodegenContext): void {
   if (ctx.stdoutAccGlobalIdx < 0) return; // sink never minted
-  if (!ctx.nativeStrings) return;
   if (ctx.funcMap.has("__stdout_prepare")) return;
 
   const flattenIdx = ctx.funcMap.get("__str_flatten") ?? ctx.nativeStrHelpers.get("__str_flatten");

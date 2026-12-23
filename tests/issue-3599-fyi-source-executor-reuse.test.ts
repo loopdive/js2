@@ -61,7 +61,7 @@ describe("#3599 FyiSourceExecutor reuse", () => {
 
     try {
       await executeTestFile({
-        target: "gc",
+        target: "standalone",
         test262Root: TEST262_ROOT,
         inputPath: join(TEST262_ROOT, "test", "sample.js2wasm"),
         engineSuffix: "js2wasm",
@@ -76,7 +76,7 @@ describe("#3599 FyiSourceExecutor reuse", () => {
   it("still shuts down its own executor when none is provided (original one-shot contract)", async () => {
     writeAssembledTest("sample", PASSING_SOURCE);
     const result = await executeTestFile({
-      target: "gc",
+      target: "standalone",
       test262Root: TEST262_ROOT,
       inputPath: join(TEST262_ROOT, "test", "sample.js2wasm"),
       engineSuffix: "js2wasm",

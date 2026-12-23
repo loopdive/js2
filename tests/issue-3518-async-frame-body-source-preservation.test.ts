@@ -81,7 +81,7 @@ const fixtures = [
   {id:"multi-await",path:"tests/issue-2906-async-multiawait.test.ts",call:"instantiateWasi",needle:"cap = a * 100 + b",target:"standalone",action:"cap",getter:"getCap",expected:4142},
   {id:"try-catch",path:"tests/issue-2906-3c-trycatch.test.ts",call:"driveCap",needle:'const x = await Promise.reject(new Error("boom"))',argument:"standalone",target:"standalone",action:"cap",getter:"getCap",expected:42},
   {id:"try-finally",path:"tests/issue-2906-gap3-tryfinally.test.ts",call:"instantiateWasi",needle:"ran = 99",target:"standalone",action:"cap",getter:"getRan",expected:99},
-  {id:"late-import",path:"tests/issue-2710-late-bind.test.ts",call:"compileToWasm",needle:"async function fetchA()",target:"gc",action:"host",expected:130},
+  {id:"late-import",path:"tests/issue-2710-late-bind.test.ts",call:"compileToWasm",needle:"async function fetchA()",target: "standalone",action:"host",expected:130},
 ];
 for (const fixture of fixtures) {
   if (!fixture.source) fixture.source = template(fixture.path,fixture.call,fixture.needle,fixture.argument);

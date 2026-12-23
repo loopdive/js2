@@ -2,7 +2,7 @@
 import { expect, it } from "vitest";
 import { compileMulti } from "../src/index.js";
 
-it.each(["gc", "standalone"] as const)("classifies imported runtime bindings in %s", async (target) => {
+it.each(["standalone"] as const)("classifies imported runtime bindings in %s", async (target) => {
   const result = await compileMulti(
     {
       "/imports/owner.ts": `
@@ -46,21 +46,19 @@ it.each(["gc", "standalone"] as const)("classifies imported runtime bindings in 
   expect((instance.exports.run as () => number)()).toBe(42);
 });
 
-it.each(["gc", "standalone"] as const)(
-  "preserves import erasure and live re-export typeof forms in %s",
-  async (target) => {
-    const result = await compileMulti(
-      {
-        "/composition/owner.ts": `
+it.each(["standalone"] as const)("preserves import erasure and live re-export typeof forms in %s", async (target) => {
+  const result = await compileMulti(
+    {
+      "/composition/owner.ts": `
           export function callable():number {return 42;}
           export default callable;
           export let changing:any={answer:1};
           export function clear():void {changing=undefined;}
         `,
-        "/composition/reexport.ts": `
+      "/composition/reexport.ts": `
           export {callable as renamed,changing as current,clear} from "./owner.ts";
         `,
-        "/composition/main.ts": `
+      "/composition/main.ts": `
           import type ErasedDefault from "./owner.ts";
           import type {callable as ErasedCallable} from "./owner.ts";
           import type * as ErasedNamespace from "./owner.ts";
@@ -93,18 +91,17 @@ it.each(["gc", "standalone"] as const)(
             return 42;
           }
         `,
-      },
-      "/composition/main.ts",
-      { target, skipSemanticDiagnostics: true },
-    );
-    expect(result.success, JSON.stringify(result.errors)).toBe(true);
-    const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
-    (result.importObject as { __setInstance?: (instance: WebAssembly.Instance) => void } | undefined)?.__setInstance?.(
-      instance,
-    );
-    expect((instance.exports.run as () => number)()).toBe(42);
-  },
-);
+    },
+    "/composition/main.ts",
+    { target, skipSemanticDiagnostics: true },
+  );
+  expect(result.success, JSON.stringify(result.errors)).toBe(true);
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), result.importObject ?? {});
+  (result.importObject as { __setInstance?: (instance: WebAssembly.Instance) => void } | undefined)?.__setInstance?.(
+    instance,
+  );
+  expect((instance.exports.run as () => number)()).toBe(42);
+});
 
 import { TsCheckerOracle } from "../src/checker/oracle.js";
 import type { CodegenContext } from "../src/codegen/context/types.js";

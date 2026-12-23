@@ -36,10 +36,10 @@ import {
   type IrUnionLowering,
   type IrValueId,
 } from "../../src/ir/index.js";
-import { createIrCountedStringAppendSiteId } from "../../src/ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../../src/ir/strings/counted-string-append-provenance.js";
 import { monomorphize } from "../../src/ir/passes/monomorphize.js";
 import { runTaggedUnions, taggedUnions } from "../../src/ir/passes/tagged-unions.js";
-import { UnionStructRegistry } from "../../src/ir/passes/tagged-union-types.js";
+import { UnionStructRegistry } from "../../src/legacy/ir-bridge/tagged-union-types.js";
 import { IR_STRING_REPEAT_FN } from "../../src/ir/string-runtime.js";
 import type { StructTypeDef, ValType } from "../../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "../helpers/ir-identities.js";

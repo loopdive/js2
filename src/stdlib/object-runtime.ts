@@ -26,7 +26,7 @@
  * tests/issue-3160.test.ts + #2042 suites, host byte-inert.
  */
 
-import type { SelfHostedFuncDef } from "../codegen/stdlib-selfhost.js";
+import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { irVal, type IrType } from "../ir/nodes.js";
 
 const EXT: IrType = irVal({ kind: "externref" });

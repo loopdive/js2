@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { captureTypedIrProgramInput, type IrProgramSourcePreparation } from "../../src/ir/program-source.js";
+import {
+  captureTypedIrProgramInput,
+  type IrProgramSourcePreparation,
+} from "../../src/ir/prepared-program/program-source.js";
 import { prepareNumberFormatRuntimeSupport } from "../../src/frontend/builtins/prepare-number-format.js";
 import type { RuntimeManifestPolicy } from "../../src/ir/runtime-manifest.js";
 import type { TypedIrProgramInput } from "../../src/ir/program/input-contracts.js";

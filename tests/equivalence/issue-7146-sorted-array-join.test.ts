@@ -4,10 +4,9 @@
 // `for…in` emitted invalid wasm under native strings: the storage vec holds
 // externref elements, but the native join skips its receiver probe for a
 // `.sort()` receiver and took the checker's `string[]` vec type instead. Each
-// row is diffed against native JS on the gc (native-first) and standalone lanes.
+// row is diffed against native JS on the standalone lane.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 // Keys are enumerated already in order: the comparator-less `sort()` of an
 // externref-element vec is still a no-op on these lanes (#2502 fallback), a
@@ -21,8 +20,8 @@ const ENC = `function enc(s) { let h = s.length; for (let i = 0; i < s.length; i
 async function expectSameOnBothLanes(prelude: string, expr: string): Promise<void> {
   const src = `${ENC}${prelude}export function test() { return enc(String(${expr})); }`;
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.js", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

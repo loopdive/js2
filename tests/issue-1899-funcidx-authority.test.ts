@@ -271,7 +271,7 @@ describe("#1899 churning string/closure programs stay valid across targets", () 
   const churn = `let g: any; g = function (): string { return "ab".slice(1) + "x".repeat(2); };
 export function test(): number { return (g() as string).length; }`;
 
-  for (const target of ["standalone", "wasi", "gc"] as const) {
+  for (const target of ["standalone", "wasi"] as const) {
     it(`closure-assign + string helpers compiles + validates [${target}]`, async () => {
       await compileValidate(churn, target);
     });

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const WORKFLOW_PATH = resolve(ROOT, ".github/workflows/test262-sharded.yml");
 const workflowText = readFileSync(WORKFLOW_PATH, "utf8");
+const legacyShards = readFileSync(resolve(ROOT, ".github/workflows/test262-legacy-shards.yml"), "utf8");
 const MATCHER = resolve(ROOT, "scripts/test262-paths-match.sh");
 
 // Text slicing rather than a YAML parse: `yaml` is not a direct dependency and
@@ -271,21 +272,15 @@ describe("test262 per-lane gating — workflow wiring", () => {
     expect(envEntry(changes, "run_standalone")).toContain("steps.detect.outputs.run_standalone");
   });
 
-  it("the merge_group matrix is built from the lane verdict", () => {
-    const s = step("changes", "Compute merge_group shard matrix (#3431)");
-    expect(envEntry(s, "RUN_HOST")).toContain("steps.detect.outputs.run_host");
-    expect(envEntry(s, "RUN_STANDALONE")).toContain("steps.detect.outputs.run_standalone");
-    expect(s).toContain("--lanes");
-    // A missing verdict must select the lane, not drop it.
-    expect(s).toContain('if [ "$RUN_HOST" != "false" ]');
-    expect(s).toContain('if [ "$RUN_STANDALONE" != "false" ]');
+  it("the retired merge_group matrix and its producer are gone (#8057)", () => {
+    expect(job("changes")).not.toContain("Compute merge_group shard matrix (#3431)");
+    expect(job("changes")).not.toContain("mg_shard_matrix");
   });
 
   it("the daily legacy matrix cannot cascade-skip through `changes`, which does not run on schedule (#7551)", () => {
-    expect(job("test262-shard-mg")).toContain("if: false");
+    expect(workflowText).not.toContain("\n  test262-shard-mg:\n");
     const shardJob = job("test262-shard");
     expect(shardJob).toMatch(/if: \|\n\s+!cancelled\(\) &&/);
-    expect(shardJob).toMatch(/strategy:\n\s+fail-fast: false\n\s+max-parallel: 40\n/);
     for (const dep of ["mg-artifact-probe", "runtime-eval-provider", "temporal-provider", "admit-measurement-baseline"])
       expect(shardJob).toContain(`needs.${dep}.result == 'success'`);
   });
@@ -297,26 +292,20 @@ describe("test262 per-lane gating — workflow wiring", () => {
       expect(expr, `${jobName}.${flag}`).toContain(`needs.changes.outputs.${lane} != 'false'`);
       // Still requires a shard job to have actually succeeded.
       expect(expr, `${jobName}.${flag}`).toContain("needs.test262-shard.result == 'success'");
-      expect(expr, `${jobName}.${flag}`).toContain("needs.test262-shard-mg.result == 'success'");
     }
   });
 
-  it("the retired host flags are false in every context", () => {
-    expect(envEntry(job("merge-report"), "HOST_RAN")).toBe('"false"');
-    expect(envEntry(job("regression-gate"), "HOST_RAN")).toBe('"false"');
+  it("the retired host flags and their steps are gone (#8057)", () => {
+    expect(job("merge-report")).not.toContain("HOST_RAN");
+    expect(job("regression-gate")).not.toContain("HOST_RAN");
   });
 
   it("each lane's steps are gated on that lane", () => {
-    const host = "env.HOST_RAN == 'true'";
     const standalone = "env.STANDALONE_RAN == 'true'";
     // (#7537) Whole-corpus gates also need the full scope: a completed-editions
     // push run has no whole-corpus counts.
     const standaloneFull = "env.STANDALONE_RAN == 'true' && env.LEGACY_SCOPE == 'full'";
     const expected: Array<[string, string]> = [
-      ["Merge JS-host test262 JSONL results", host],
-      ["Build merged JS-host test262 report", host],
-      ["Catastrophic regression guard (#1668)", host],
-      ["Compile-time regression guard (#1942, #3447)", host],
       ["Merge standalone test262 JSONL results", standalone],
       ["Build merged standalone test262 report", standalone],
       ["Standalone pass-count high-water floor (#2097)", standaloneFull],
@@ -328,21 +317,23 @@ describe("test262 per-lane gating — workflow wiring", () => {
     }
   });
 
-  it("regression-gate is host-lane and no-ops when js-host did not run", () => {
-    // The whole job consumes js-host JSONLs only; the standalone lane's gates
-    // live in merge-report. It must not look for artifacts that do not exist.
-    // No `SHARDS_RAN` env KEY (the prose mentions it) — the job must not have
-    // a lane-agnostic flag left to accidentally gate on.
-    expect(job("regression-gate")).not.toMatch(/\n {6}SHARDS_RAN:/);
-    expect(job("regression-gate")).not.toContain("env.SHARDS_RAN");
-    expect(stepIf("regression-gate", "No-op pass (no merged test262 report to diff)")).toBe("env.HOST_RAN != 'true'");
+  it("regression-gate is a green no-op since the JS-host lane retired (#8057)", () => {
+    // It only ever diffed js-host JSONLs; the standalone lane's gates live in
+    // merge-report. It must keep publishing its required context.
+    const gate = job("regression-gate");
+    expect(gate).toContain("name: check for test262 regressions");
+    expect(gate).toMatch(/if: \|\n\s+always\(\) &&/);
+    expect(gate).not.toContain("env.SHARDS_RAN");
+    expect(gate).not.toContain("download-artifact");
+    expect(gate).toContain("      - name: No-op pass (JS-host Test262 retired)\n");
     for (const name of [
-      "Download shard artifacts",
       "Merge JS-host test262 JSONL results",
       "Compare against current main baseline",
       "Hard-error stability gate (#1853)",
+      "Catastrophic regression guard (#1668)",
+      "Compile-time regression guard (#1942, #3447)",
     ]) {
-      expect(stepIf("regression-gate", name), name).toContain("env.HOST_RAN == 'true'");
+      expect(workflowText, name).not.toContain(`      - name: ${name}\n`);
     }
   });
 
@@ -362,15 +353,19 @@ describe("test262 per-lane gating — workflow wiring", () => {
     );
     // (#7551) In the merge queue the required context carries the IR
     // current-edition verdict instead of the legacy shards'.
-    expect(stepIf("merge-report", "IR current-edition gate (#7551)")).toBe("github.event_name == 'merge_group'");
+    expect(stepIf("merge-report", "IR current-edition gate (#7551)")).toBe(
+      "github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred == ''",
+    );
+    expect(stepIf("merge-report", "Record pending prefix without publishing a merge verdict")).toBe(
+      "github.event_name == 'merge_group' && needs.compiler-path-measurement-plan.outputs.deferred != ''",
+    );
   });
 
   it("the push/workflow_dispatch matrix carries only standalone", () => {
     // Only standalone is measured; the host snapshot remains frozen.
-    const shardJob = job("test262-shard");
-    expect(shardJob).not.toContain("- name: js-host");
-    expect(shardJob).toContain("- name: standalone");
-    expect(shardJob).not.toContain("test262_target: gc");
-    expect(shardJob).toContain("test262_target: standalone");
+    expect(legacyShards).not.toContain("- name: js-host");
+    expect(legacyShards).toContain("- name: standalone");
+    expect(legacyShards).not.toContain("test262_target: gc");
+    expect(legacyShards).toContain("test262_target: standalone");
   });
 });

@@ -17,7 +17,7 @@ const MODULE = `
   export function twice(n) { return n * 2; }
 `;
 
-async function runEntry(entrySource: string, target: "gc" | "standalone"): Promise<unknown> {
+async function runEntry(entrySource: string, target: "standalone" | "standalone"): Promise<unknown> {
   const entry = "./entry.js";
   const result = await compileMulti({ [entry]: entrySource, "./mod.js": MODULE }, entry, {
     target,
@@ -39,7 +39,7 @@ async function runEntry(entrySource: string, target: "gc" | "standalone"): Promi
 }
 
 describe("#5284 module namespace over a const export", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`reads a numeric const through the namespace (${target})`, async () => {
       expect(await runEntry(`import * as m from "./mod.js";\nexport function test() { return m.COUNT; }`, target)).toBe(
         7,
@@ -73,7 +73,7 @@ describe("#5284 module namespace over a const export", () => {
       },
       entry,
       {
-        target: "gc",
+        target: "standalone",
         allowJs: true,
         skipSemanticDiagnostics: true,
         deferTopLevelInit: true,

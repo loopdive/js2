@@ -2,7 +2,8 @@
 
 **Responsibility:** the five-part contract a backend implements (#3029-S1
 freeze, `contract.ts`) plus the in-tree realizations: the `BackendEmitter`
-trait (`emitter.ts`) with its WasmGC / linear / bytecode implementations,
+trait (`emitter.ts`) with its WasmGC and linear implementations (the bytecode
+and Porffor side backends live in `src/experimental/`, #8180),
 the per-backend legality checker (`legality.ts`), and the layout-handle
 shapes (`handles.ts`).
 
@@ -44,7 +45,8 @@ count check. New `pushRaw` sites without a tag are a review reject.
 - A new backend implements the five interfaces (in-tree) or consumes the
   serialized IR (#3030, out-of-tree). Never a fourth hand-rolled path.
 - Conformance: `contract-conformance.ts` must keep compiling — it proves
-  the three emitters satisfy `BackendEmitter<Sink>` with their own sinks
+  the product emitters satisfy `BackendEmitter<Sink>` with their own sinks
+  (the side backends: `src/experimental/side-backend-conformance.ts`)
   and that a from-scratch stub can implement all five parts.
 
 ## Dependencies (R-DEP)

@@ -104,7 +104,7 @@ const CLOSURE_CAPTURE_PIN = `function f(): number { let n = 0; for (var g: numbe
   export function main(): number { return f(); }`;
 
 describe("#7464 f64 undefined-sentinel residuals", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const [name, source] of ROWS) {
       it(`${target}: ${name}`, async () => {
         expect((await runMain(source, target)).value).toBe(nodeMain(source));

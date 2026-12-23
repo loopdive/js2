@@ -10,7 +10,7 @@
 // the digest is useful evidence, never authority for a foreign object.
 
 import { effectsOf, type IrEffects } from "./effects.js";
-import { freezePreparedIrValue } from "./program.js";
+import { freezePreparedIrValue } from "./prepared-program/program.js";
 import { irImportFuncRef, irIntrinsicFuncRef, irRuntimeFuncRef, sameIrCallableBinding } from "./callable-bindings.js";
 import {
   forEachInstrDeep,

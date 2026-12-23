@@ -15,8 +15,8 @@ import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "../s
 import type { AllocRegistrySnapshot, AllocRegistryMetadataSnapshot } from "../src/ir/analysis/contracts/allocations.js";
 import type { IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 const cache = new Map<string, PreparedIrProgram>();
@@ -268,7 +268,7 @@ describe("genuine preparation and decoded population", () => {
                 },
               };
       const fixture = { ...program, runtime: [changed] } as PreparedIrProgram;
-      expect(() => collect(fixture)).toThrow("not consistently standalone WasmGC");
+      expect(() => collect(fixture)).toThrow("does not consistently own its strings");
     });
 });
 describe("ordered borrowed buffers and occurrences", () => {

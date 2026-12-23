@@ -4,6 +4,15 @@
 export const ext = { kind: "externref" } as const;
 const i32 = { kind: "i32" } as const;
 
+/** The resume modes, a generator resume's second parameter: §27.5.3.3-4 GeneratorResume and GeneratorResumeAbrupt. */
+export const RESUME_MODE = { next: 0, return: 1, throw: 2 } as const;
+
+/**
+ * How a generator resume completed, its second result: it yielded a value, it completed the generator, or (#8139) a
+ * `yield*` yielded its inner iterator's result object, which the generator's `next` answers as it is.
+ */
+export const STEP_COMPLETION = { yielded: 0, completed: 1, delegated: 2 } as const;
+
 /**
  * The support functions of a resumable frame, per plan kind, in declaration and reservation order, with their wasm
  * signatures. `"frame"` stands for the frame's own ref. The IR frame planner, the backend frame reservation, the
@@ -15,5 +24,9 @@ export const FRAME_AUXILIARIES = {
     { key: "fulfillStep", role: "fulfill", params: [ext, ext], results: [ext] },
     { key: "rejectStep", role: "reject", params: [ext, ext], results: [ext] },
   ],
-  generator: [{ key: "resume", role: "resume", params: ["frame", i32, ext], results: [ext, i32] }],
+  generator: [
+    { key: "resume", role: "resume", params: ["frame", i32, ext], results: [ext, i32] },
+    // (#8038) The resume over an untyped frame, which a generator object holds (`realm-generator-bodies.ts`).
+    { key: "step", role: "step", params: [{ kind: "anyref" }, i32, ext], results: [ext, i32] },
+  ],
 } as const;

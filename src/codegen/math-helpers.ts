@@ -11,9 +11,7 @@ import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
 import { mathLibraryClosure } from "../stdlib/math/index.js";
-
-/** The one codegen entry a module that owns its function space needs for a library source body. */
-export { lowerMathLibraryFunction } from "./stdlib-selfhost.js";
+import { MATH_RANDOM_SEED, buildMathRandomBody } from "../wasm/physical/math-random.js";
 
 // ─── Instruction shorthand helpers ──────────────────────────────────
 const f64c = (v: number): Instr => ({ op: "f64.const", value: v });
@@ -32,42 +30,16 @@ type MathFuncDef = {
   body: Instr[];
 };
 
-/**
- * Build the host-free standalone Math.random body.
- *
- * ECMAScript deliberately leaves the algorithm implementation-defined. A
- * module-local xorshift64 state gives standalone modules a changing value in
- * [0, 1) without inventing an entropy capability or retaining env.Math_random.
- * This is not a cryptographic generator; callers needing entropy must use an
- * explicit platform capability.
- */
+/** The host-free standalone Math.random body, over a state global it adds. */
 function nativeStandaloneRandomBody(ctx: CodegenContext): Instr[] {
   const stateIdx = ctx.numImportGlobals + ctx.mod.globals.length;
   ctx.mod.globals.push({
     name: "__math_random_state",
     type: { kind: "i64" },
     mutable: true,
-    init: [{ op: "i64.const", value: 0x123456789abcdefn }],
+    init: [{ op: "i64.const", value: MATH_RANDOM_SEED }],
   });
-  const mix = (shift: bigint, op: "i64.shl" | "i64.shr_u"): Instr[] => [
-    { op: "global.get", index: stateIdx },
-    { op: "global.get", index: stateIdx },
-    { op: "i64.const", value: shift },
-    { op },
-    { op: "i64.xor" },
-    { op: "global.set", index: stateIdx },
-  ];
-  return [
-    ...mix(13n, "i64.shl"),
-    ...mix(7n, "i64.shr_u"),
-    ...mix(17n, "i64.shl"),
-    { op: "global.get", index: stateIdx },
-    { op: "i64.const", value: 11n },
-    { op: "i64.shr_u" },
-    { op: "f64.convert_i64_s" },
-    f64c(1 / 9007199254740992),
-    mul,
-  ];
+  return buildMathRandomBody(stateIdx);
 }
 
 /**

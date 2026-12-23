@@ -5,8 +5,7 @@
 // across three files so the equivalence shards run them in parallel).
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 import { ALL, ENC, FULL_SWEEP, headSummary, LANES, type Lane, pinLane, readSummary } from "./issue-7164-harness.js";
 import {
   LEAK_SETUPS,

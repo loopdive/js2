@@ -3,12 +3,13 @@
 // #7777 — One shared OrdinaryToPrimitive per program on the Prepared path. The algorithm used to be written out at
 // every ToString / ToNumber / `+` site of a value that may be an object or a function; a program now holds it once
 // per variant (receiver and hint) its sites call, as a derived function of its initializer, and a site calls it and
-// keeps only its own finish.
+// keeps only its own finish. (#8030) Mixed numeric sites also share their slow conversion to f64.
 //
 // The answers are checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). The sharing itself is read from the emitted module: the helpers'
 // definitions, and what one more conversion site costs.
 import { describe, expect, it } from "vitest";
+import { BIGINT_ABORT } from "../src/ir/program/dynamic-bigint.js";
 import {
   compile,
   requiredPreparedAbortSites,
@@ -21,9 +22,12 @@ import {
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
+import { watCallTargets, watFunctionNames } from "./helpers/wat-functions.js";
 
 const SLOW = 300_000;
+const SLOW_NUMBER = "__to_number_slow";
 const HELPERS = [
+  SLOW_NUMBER,
   "__to_primitive_function_default",
   "__to_primitive_function_number",
   "__to_primitive_function_string",
@@ -34,13 +38,20 @@ const HELPERS = [
 const withWat = (): Test262CompileOptions => ({ ...runnerOptions(), emitWat: true });
 
 /** `source` compiled, which must succeed: its binary's size and the shared helpers it defines, sorted. */
-async function emitted(source: string): Promise<{ readonly bytes: number; readonly helpers: string[] }> {
+async function emitted(source: string) {
   await yieldToRpc();
   const result = await compile(source, withWat());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const helpers = [...result.wat!.matchAll(/\(func \$(__to_primitive_\w+)/g)].map((match) => match[1]!);
-  return { bytes: result.binary.length, helpers: helpers.sort() };
+  const wat = result.wat!;
+  const helpers = watFunctionNames(wat).filter((name) => name.startsWith("__to_primitive_") || name === SLOW_NUMBER);
+  const numberCalls = watCallTargets(wat, wat).filter((target) => target === SLOW_NUMBER).length;
+  return {
+    bytes: result.binary.length,
+    helpers: helpers.sort(),
+    numberCalls,
+    sites: requiredPreparedAbortSites(result),
+  };
 }
 
 /** A program whose `conv` converts its argument by every hint, `statements` times. */
@@ -79,12 +90,43 @@ var out = [conv(o), conv(skipped), conv(f), conv({}), conv(new Number(5)), conv(
   );
 
   it(
+    "ToNumber reads its operand once, observes reentrant changes and propagates a callable's throw",
+    async () => {
+      const source = `var trace = "", box = {};
+function read(b) { return +b.value; }
+Object.defineProperty(box, "value", { get: function () { trace += "g"; return current; } });
+var current = {
+  valueOf: function () {
+    trace += "v";
+    current = 6;
+    var n = read(box);
+    this.toString = function () { trace += "s"; return "17"; };
+    trace += n;
+    return this;
+  },
+  toString: function () { trace += "stale"; return "9"; }
+};
+var out = read(box) + ":" + read(box);
+current = function () {};
+current.valueOf = function () { trace += this === current ? "f" : "wrong"; throw 43; };
+current.toString = function () { trace += "late"; return "5"; };
+try { read(box); } catch (e) { trace += "!" + e; }
+out += ":" + trace;`;
+      expect((await emitted(source)).numberCalls).toBeGreaterThan(0);
+      await agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+    },
+    SLOW,
+  );
+
+  it(
     "a program holds each variant once, and a conversion site is a call of it",
     async () => {
       const [one, many] = [await emitted(converting(1)), await emitted(converting(21))];
       expect(one.helpers).toEqual(HELPERS);
       expect(many.helpers).toEqual(HELPERS);
-      // Three conversions and their concatenations: 1,124 bytes a statement here, 4,670 written out at each site.
+      expect(one.numberCalls).toBeGreaterThan(0);
+      expect(many.numberCalls).toBeGreaterThan(one.numberCalls);
+      // Three conversions and their concatenations cost 4,670 bytes a statement when written out at each site.
       expect((many.bytes - one.bytes) / 20).toBeLessThan(2000);
     },
     SLOW,
@@ -114,9 +156,23 @@ var out = [conv(o), conv(skipped), conv(f), conv({}), conv(new Number(5)), conv(
   );
 
   it(
-    "`+` of a function without a toString aborts by its own reason, at the shared helper",
+    "a BigInt from valueOf still aborts by the original numeric site's name",
     async () => {
-      const source = "var f = function () {};\nvar out = f + 1;";
+      const source = `function read(box) { return +box.value; }
+var box = { value: { valueOf: function () { return BigInt("1"); } } };
+try { read(box); } catch (e) {}`;
+      const { numberCalls, sites } = await emitted(source);
+      expect(numberCalls).toBeGreaterThan(0);
+      expect(sites!.filter((site) => site.detail === BIGINT_ABORT.toNumber).map((site) => site.name)).toEqual(["read"]);
+      await abortsAtRunTime(source, runnerOptions(), BIGINT_ABORT.toNumber);
+    },
+    SLOW,
+  );
+
+  it(
+    "`+` of a bound function without stored source aborts by its own reason, at the shared helper",
+    async () => {
+      const source = "function f() {}\nvar out = f.bind(null) + 1;";
       const reason = "+ of a function: its source text, which the closure does not carry";
       await abortsAtRunTime(source, runnerOptions(), reason);
       const sites = requiredPreparedAbortSites(await compile(source, runnerOptions()))!;

@@ -13,8 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 import { createEvalShim } from "../src/runtime-eval.js";
 
 async function compileAndInstantiate(source: string): Promise<Record<string, Function>> {

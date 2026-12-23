@@ -16,7 +16,13 @@ import { asCallableRuntimeHostCapabilityRecord } from "./host-capabilities.js";
 import { projectRuntimeBackendRequirements } from "./manifest.js";
 
 /** Frame consumers read their plan kind and suspend operands through the attachment they already authenticate against. */
-export { awaitedOperand, planSuspendOperand, PLAN_FUNC_KIND } from "../core/async-plan.js";
+export {
+  awaitedOperand,
+  frameBindsResume,
+  frameEntries,
+  planSuspendOperand,
+  PLAN_FUNC_KIND,
+} from "../core/async-plan.js";
 
 const preparedManifestByPlan = new WeakMap<IrAsyncPlan, FrozenRuntimeManifest>();
 

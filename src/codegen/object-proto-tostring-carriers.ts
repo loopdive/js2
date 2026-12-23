@@ -260,7 +260,6 @@ function tailStart(fn: WasmFunction): number {
  * consumer body (a second run would only append arms that can never fire).
  */
 export function fillObjectProtoToStringCarrierArms(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   for (const [name, receiverIndex] of CONSUMERS) {
     const fn = ctx.mod.functions.find((f) => (f as { name?: string }).name === name) as WasmFunction | undefined;
     if (!fn || filled.has(fn)) continue;

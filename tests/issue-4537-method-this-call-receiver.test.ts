@@ -11,8 +11,7 @@
 // shape (the range[1] writes behind `this.options.ranges` never ran).
 
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports, instantiateWasm, wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("issue #4537: .call(this) inside a class method", () => {
   it("threads the method's receiver into the callee", async () => {
@@ -27,14 +26,8 @@ describe("issue #4537: .call(this) inside a class method", () => {
     `;
     const result = await compile(SRC, { testRuntime: true, fileName: "issue-4537.ts", skipSemanticDiagnostics: true });
     expect(result.success, result.errors?.map((e) => e.message).join("; ")).toBe(true);
-    const built = buildImports(
-      result.imports,
-      { console_log_number() {}, console_log_string() {}, console_log_bool() {} },
-      result.stringPool,
-    );
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    const wrapped = wrapExports(instance.exports as Record<string, Function>) as {
+    const instance = await instantiateWithRuntime(result);
+    const wrapped = instance.exports as Record<string, any> as {
       fromMethod: () => string;
       fromTop: () => string;
     };
@@ -69,14 +62,8 @@ describe("issue #4537: .call(this) inside a class method", () => {
     `;
     const result = await compile(SRC, { testRuntime: true, fileName: "issue-4537b.ts", skipSemanticDiagnostics: true });
     expect(result.success, result.errors?.map((e) => e.message).join("; ")).toBe(true);
-    const built = buildImports(
-      result.imports,
-      { console_log_number() {}, console_log_string() {}, console_log_bool() {} },
-      result.stringPool,
-    );
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    const wrapped = wrapExports(instance.exports as Record<string, Function>) as { t: () => string };
+    const instance = await instantiateWithRuntime(result);
+    const wrapped = instance.exports as Record<string, any> as { t: () => string };
     expect(wrapped.t()).toBe("[9,[4,9]]");
   });
 });

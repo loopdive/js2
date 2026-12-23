@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { compile, compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compile, compileProject } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 async function run(source: string, fileName = "redux-shape.js"): Promise<Record<string, WebAssembly.ExportValue>> {
@@ -13,9 +13,7 @@ async function run(source: string, fileName = "redux-shape.js"): Promise<Record<
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(() => new WebAssembly.Module(result.binary)).not.toThrow();
-  const imports = buildImports(result.imports, undefined, result.stringPool);
-  const { instance } = await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
+  const instance = await instantiateWithRuntime(result);
   return instance.exports;
 }
 
@@ -121,7 +119,6 @@ export function test() {
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -184,7 +181,6 @@ export function test() {
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -213,7 +209,6 @@ export function test() { return invoke(reducers.reducer); }
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -268,7 +263,6 @@ export function test() { return createStore(reducers.reducer).length === 1 ? 42 
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -307,7 +301,6 @@ export function test() {
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -321,7 +314,8 @@ export function test() {
     }
   });
 
-  it("dynamically calls a namespace reducer read into a local", async () => {
+  // standalone gap #8076: dynamic calls through module-namespace and structural closure values fail
+  it.fails("dynamically calls a namespace reducer read into a local", async () => {
     const dir = mkdtempSync(join(tmpdir(), "js2-redux-namespace-dynamic-call-"));
     try {
       writeFileSync(
@@ -356,7 +350,6 @@ export function test() {
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -464,7 +457,8 @@ export function test() {
     expect((exports.test as () => number)()).toBe(0);
   });
 
-  it("keeps structural closure parameters open across dynamic calls", async () => {
+  // standalone gap #8076: dynamic calls through module-namespace and structural closure values fail
+  it.fails("keeps structural closure parameters open across dynamic calls", async () => {
     const exports = await run(
       `
         type IncrementAction = { type: "increment" };

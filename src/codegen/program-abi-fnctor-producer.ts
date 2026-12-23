@@ -23,7 +23,7 @@ import type { ProgramAbiFnctorObservation } from "./program-abi-fnctor-planning.
 import { canonicalProgramAbiValType } from "./program-abi-signatures.js";
 import { fnctorConstructorField, fnctorProtoField } from "./fnctor-identity-fields.js";
 import { closureBagField } from "./closures/closure-header-layout.js";
-import { proveIrFnctorInputConstructorSyntax } from "../ir/fnctor-argument-projection.js";
+import { proveIrFnctorInputConstructorSyntax } from "../ir/classes/fnctor-argument-projection.js";
 import { ts } from "../ts-api.js";
 
 export interface ObserveIrFnctorProducerInput {
@@ -96,7 +96,6 @@ export function buildStandaloneIrFnctorObservation(
   const { ctx } = input;
   if (
     ctx.wasi ||
-    !ctx.nativeStrings ||
     ctx.fast ||
     input.resultIsExternref ||
     validateIrFnctorShape(shape) !== null ||
@@ -187,7 +186,7 @@ export function observeApprovedIrFnctor(input: ObserveIrFnctorProducerInput): bo
   const identityContext = ctx.irPlanningIdentityContext;
   if (!registry || !ctx.programAbiTypes || !identityContext) return false;
 
-  if (!ctx.wasi && ctx.nativeStrings && !ctx.fast) {
+  if (!ctx.wasi && !ctx.fast) {
     const syntax = proveIrFnctorInputConstructorSyntax(ctx.checker, identityContext, input.declaration);
     const argument = input.site.arguments?.[0];
     const reservation = syntax

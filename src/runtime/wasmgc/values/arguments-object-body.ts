@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
+import {
+  DESCRIPTOR_WORD,
+  FULL_DATA_DESCRIPTOR,
+  NON_ENUMERABLE_DATA_DESCRIPTOR,
+} from "../../../shared/contracts/descriptor-word.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../contracts/well-known-symbols.js";
@@ -9,7 +13,7 @@ import {
   argumentVectorLength,
   type ArgumentVectorTypes,
 } from "./argument-vector-bodies.js";
-import { markObjectFlag } from "./ordinary-object-descriptor-common.js";
+import { markBrand } from "./ordinary-object-descriptor-common.js";
 import {
   sourceObjectCreate,
   type SourceObjectCreateOperands,
@@ -28,7 +32,6 @@ interface Operands extends SourceObjectCreateOperands, ArgumentVectorTypes {
   readonly calleeKey: readonly Instr[];
 }
 
-const DATA = FULL_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.enumerable;
 const ACCESSOR =
   DESCRIPTOR_WORD.enumerableSpecified |
   DESCRIPTOR_WORD.configurableSpecified |
@@ -41,7 +44,7 @@ const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
 export function buildArgumentsObjectDefinition(d: Operands): SourceObjectDefinition {
   const [argv, callee, strict, object, count, index, poison] = [0, 1, 2, 3, 4, 5, 6];
   const empty = { kind: "empty" } as const;
-  const data = (key: readonly Instr[], value: readonly Instr[], word = DATA): Instr[] => [
+  const data = (key: readonly Instr[], value: readonly Instr[], word = NON_ENUMERABLE_DATA_DESCRIPTOR): Instr[] => [
     get(object),
     ...key,
     ...value,
@@ -59,7 +62,7 @@ export function buildArgumentsObjectDefinition(d: Operands): SourceObjectDefinit
     body: [
       ...sourceObjectCreate(d),
       { op: "local.set", index: object },
-      ...markObjectFlag(d.objectTypeIdx, [get(object)], REALM_BRAND.arguments),
+      ...markBrand(d.objectTypeIdx, [get(object)], REALM_BRAND.arguments),
       get(argv),
       { op: "ref.is_null" },
       { op: "i32.eqz" },

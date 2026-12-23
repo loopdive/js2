@@ -17,7 +17,6 @@ import {
   buildCompiledImports as buildCompiledImportsRuntime,
   registerLinkedConsumerModule,
   registerLinkedProviderModule,
-  wrapLinkedProviderValue,
   type BuildImportsOptions,
 } from "./runtime.js";
 
@@ -328,46 +327,14 @@ export function instantiateLinkedProviders(
     }
     const instance = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes(artifact.binary)), providerImports);
     wireProviderInstance(artifact, providerImports, instance);
-    const manifest = decodeLinkedProviderManifest(artifact);
     const rawExports = instance.exports as Record<string, Function>;
-    // (#5225) Register unconditionally: a provider whose whole export surface is
-    // plain FUNCTIONS never reaches `wrapLinkedProviderValue` (the loop below
-    // skips `kind === "function"`), yet its `__extern_get` is exactly where a
-    // consumer-minted argument arrives undecodable.
+    // (#5225) Register unconditionally: a consumer-minted argument arrives at
+    // the provider's `__extern_get` undecodable otherwise. (#5383 S2d, #8057)
+    // The exports pass through raw: every provider hands its values to a Wasm
+    // consumer, which cannot read a JS host mirror.
     registerLinkedProviderModule(rawExports, rootImports);
-    const exposedExports: Record<string, any> = { ...rawExports };
-    // (#5383 S2d) A provider compiled for a NON-JavaScript environment
-    // (`--target standalone`) hands its values to a WASM consumer, not to a
-    // host. `wrapLinkedProviderValue` replaces the value with a JS host mirror
-    // bound to this provider's `__struct_field_names` / `__sget_*` exports —
-    // exactly right for the JS lane, and a dead end for the standalone one:
-    // those exports do not exist in a standalone binary (#4035 strips the host
-    // bridge), and the consumer is wasm, which cannot read a JS proxy at all.
-    // Measured: with the mirror in place the consumer sees an object with zero
-    // own keys and every read `undefined`. Passing the raw struct through is
-    // what lets the #5383 S2d boundary terminals decode it.
-    //
-    // (#6748) A provider lowered with the native REGIME in a JavaScript
-    // environment is the same case: its consumer is a regime module too (the
-    // linker compiles every provider with the consumer's options), whose
-    // dynamic reads already route a missed receiver to the provider's
-    // `__js2wasm_link_*` terminals — both halves lower with the native regime and the
-    // provider is `exportsConsumedByWasm`. A host mirror there handed the
-    // consumer a JS proxy its native MOP could only treat as an unadmitted
-    // foreign object: `new Temporal.PlainTime()` read "value is not a
-    // constructor" on every regime row.
-    const profile = manifest.providerMetadata.targetProfile;
-    const noHostMirror = profile?.environment !== "javascript" || profile?.nativeRegime === true;
-    for (const boundary of Object.values(manifest.exportBoundaries)) {
-      if (boundary.kind === "function" || noHostMirror) continue;
-      const getter = rawExports[boundary.field];
-      if (typeof getter !== "function") {
-        throw new Error(`Linked provider ${artifact.namespace} has no getter ${boundary.field}`);
-      }
-      exposedExports[boundary.field] = (...args: any[]) => wrapLinkedProviderValue(getter(...args), rawExports);
-    }
-    providerExports.set(artifact.namespace, exposedExports as WebAssembly.Exports);
-    rootImports[artifact.namespace] = exposedExports as WebAssembly.Exports;
+    providerExports.set(artifact.namespace, rawExports);
+    rootImports[artifact.namespace] = rawExports;
   }
   return providerExports;
 }

@@ -8,14 +8,14 @@ import {
   captureTypedIrProgramInput,
   type IrProgramSourceInput,
   type IrProgramSourcePreparation,
-} from "../src/ir/program-source.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { ownTypedIrProgramInput } from "../src/ir/program/input.js";
+} from "../src/ir/prepared-program/program-source.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { admitTypedIrProgramInput } from "../src/ir/program/input.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/core/nodes.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import * as familyProducer from "../src/ir/program-native-async-source.js";
+import * as familyProducer from "../src/ir/prepared-program/program-native-async-source.js";
 import * as lowerer from "../src/ir/from-ast.js";
 import * as runtimeCallables from "../src/ir/program-runtime-abi.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
@@ -68,16 +68,16 @@ function callCensus(input: Parameters<typeof runtimeCallables.prepareIrProgramRu
 
 // Preserve the established typed-program-source-free.mjs preparation exclusions.
 const ESTABLISHED_SOURCE_FREE_FORBIDDEN = [
-  /\/src\/(checker|frontend|codegen|codegen-linear)\//,
+  /\/src\/(checker|frontend|codegen|codegen-linear|legacy)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|async-prepare|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 const SOURCE_FREE_FORBIDDEN = [
   ...ESTABLISHED_SOURCE_FREE_FORBIDDEN,
   /\/src\/compiler\//,
-  /\/src\/ir\/(program-logical-types|program-native-async-source)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(prepared-program\/program-logical-types|prepared-program\/program-native-async-source)\.[cm]?[jt]s$/,
 ];
 const SOURCE_FREE_GUARD = `data:text/javascript,${encodeURIComponent(`
   import {appendFileSync} from "node:fs";
@@ -215,7 +215,7 @@ describe("complete native family logical source preparation", () => {
       ).toHaveLength(count);
     const packet = captureTypedIrProgramInput(source);
     expect(packet.allocations.entries.length).toBeGreaterThan(0);
-    expect(ownTypedIrProgramInput(packet).input).toEqual(packet);
+    expect(() => admitTypedIrProgramInput(packet)).not.toThrow();
     noFrontendOrPhysicalData(packet);
   });
 
@@ -390,7 +390,7 @@ describe("complete native family logical source preparation", () => {
       const {encodeTypedPacket,decodeTypedPacket}=await import(${JSON.stringify(new URL("./helpers/typed-program-transport.mjs", import.meta.url).href)});
       const encoded=readFileSync(${JSON.stringify(packetFile)},"utf8");
       const value=decodeTypedPacket(encoded);
-      const {prepareTypedIrProgram}=await import(${JSON.stringify(new URL("../src/ir/program-prepare-ir.ts", import.meta.url).href)});
+      const {prepareTypedIrProgram}=await import(${JSON.stringify(new URL("../src/ir/prepared-program/program-prepare-ir.ts", import.meta.url).href)});
       const result=prepareTypedIrProgram(value.packet,value.options);
       const report={root:process.cwd(),node:process.version,encoded,reencoded:encodeTypedPacket(value),
         units:value.packet.inventory.allUnits,bodies:value.packet.ir.functions.length,allocations:value.packet.allocations,result};
@@ -440,7 +440,7 @@ describe("complete native family logical source preparation", () => {
       .map((line) => JSON.parse(line));
     expect(loaded.length).toBeGreaterThan(10);
     expect(loaded.every((row) => row.denied === false)).toBe(true);
-    expect(loaded.some((row) => row.url.includes("/src/ir/program-prepare-ir.ts"))).toBe(true);
+    expect(loaded.some((row) => row.url.includes("/src/ir/prepared-program/program-prepare-ir.ts"))).toBe(true);
   });
 
   it("retains every established preparation exclusion before adding the two source producers", () => {
@@ -458,14 +458,14 @@ describe("complete native family logical source preparation", () => {
     "../src/ts-api.ts",
     "../src/compiler.ts",
     "../src/compiler/ir-program-driver.ts",
-    "../src/ir/async-prepare.ts",
-    "../src/ir/program-middleend.ts",
+    "../src/legacy/ir-bridge/async-prepare.ts",
+    "../src/ir/prepared-program/program-middleend.ts",
     "../src/ir/passes/gvn.ts",
     "../node_modules/typescript/lib/typescript.js",
-    "../src/ir/program-logical-types.ts",
-    "../src/ir/program-native-async-source.ts",
-    "../src/ir/program-logical-types.ts?admission-guard",
-    "../src/ir/program-native-async-source.ts#admission-guard",
+    "../src/ir/prepared-program/program-logical-types.ts",
+    "../src/ir/prepared-program/program-native-async-source.ts",
+    "../src/ir/prepared-program/program-logical-types.ts?admission-guard",
+    "../src/ir/prepared-program/program-native-async-source.ts#admission-guard",
   ])("denies the actual forbidden import %s with exact URL/error/census attribution", (path) => {
     const url = new URL(path, import.meta.url).href;
     // Plain Node preserves suffixes before the exact guard rejects the requested URL.

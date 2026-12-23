@@ -2,12 +2,12 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import {
   encodePreparedIrProgram,
   decodePreparedIrProgram,
   reauthenticatePreparedIrProgram,
-} from "../src/ir/program-codec.js";
+} from "../src/ir/prepared-program/program-codec.js";
 import { assertIrRuntimeSupport, irRuntimeSupportOccurrences } from "../src/ir/program/runtime-support.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";

@@ -15,7 +15,7 @@
 // or a reassigned `let`, where switching one member alone would copy the vec
 // and lose the other side's pushes (the #6937 failure class).
 //
-// Each program is compiled once per lane (gc native-first, standalone, wasi);
+// Each program is compiled once per lane (standalone, wasi);
 // each read is its own row, diffed against native JS. Rows that still differ
 // for reasons outside this issue are `it.fails` with the issue that owns them,
 // so a later fix flips the row and has to update this table.
@@ -24,8 +24,7 @@
 // issue-7164-escape-and-target-sweeps.test.ts (#7565: one file of ~1,100 rows
 // was the slowest equivalence shard on its own).
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 import { ALL, ENC, LANES, type Lane, pinLane } from "./issue-7164-harness.js";
 
 const PROGRAMS: Record<string, string> = {
@@ -57,7 +56,7 @@ const READS: Record<string, string> = {
   sort: `(() => { g.sort(); return g.join("|"); })()`,
 };
 
-const NATIVE: readonly Lane[] = ["gc", "standalone"];
+const NATIVE: readonly Lane[] = ["standalone"];
 
 // Known gaps: program → reads → lanes, with the issue that owns the rows.
 const GROWTH = "grow|zeroGrow|growBig";

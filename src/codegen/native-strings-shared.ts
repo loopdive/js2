@@ -44,10 +44,7 @@ export function nativeStringLayoutOf(ctx: CodegenContext): NativeStringLayout {
 /** Is `slot` the native string type (`$AnyString`, nullable or not) of a native-strings lane? */
 export function isAnyStringSlot(ctx: CodegenContext, slot: ValType): boolean {
   return (
-    (slot.kind === "ref" || slot.kind === "ref_null") &&
-    ctx.nativeStrings &&
-    ctx.anyStrTypeIdx >= 0 &&
-    slot.typeIdx === ctx.anyStrTypeIdx
+    (slot.kind === "ref" || slot.kind === "ref_null") && ctx.anyStrTypeIdx >= 0 && slot.typeIdx === ctx.anyStrTypeIdx
   );
 }
 

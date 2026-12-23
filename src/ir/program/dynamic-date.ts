@@ -1,65 +1,118 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  DATE_COMPONENT_GETTERS,
+  DATE_COMPONENT_SETTERS,
+  DATE_COMPONENTS,
+  DATE_LEGACY_YEAR_BASE,
+  DATE_SET_YEAR,
+  DATE_TO_ISO_STRING,
+  type DateComponent,
+  type DateComponentGetter,
+  type DateComponentSetter,
+  type DateFieldMethod,
+} from "../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   argumentCount,
   closureCall,
+  hasBrand,
+  rangeErrorAnswer,
   realmCall,
-  typeErrorAnswer,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
-/** A native program has no clock: what reads the current time (`Date()`, `new Date()`, `Date.now()`) aborts. */
-const CLOCK_UNAVAILABLE = "Date clock and call forms are unavailable";
+/**
+ * (#8154) A native program holds no clock capability (#8062): its current time is frozen at the epoch, as the
+ * standalone async clock's (`async.native.clock-zero`). `new Date()` and `Date.now()` read it. Standalone-only policy
+ * until #8062: this legalization runs only on the native dynamic lane (`nativeDynamicLane`: wasmgc standalone), so a
+ * WASI program, whose legacy Date reads `clock_time_get`, never gets the frozen time.
+ */
+const FROZEN_CLOCK_TIME = 0;
+/** `Date()` answers the current time's `Date.prototype.toString`, which the realm does not format yet. */
+const CALL_FORM_UNAVAILABLE = "Date called as a function needs Date.prototype.toString";
 
-/** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
-function dateCalendarTime(
+/** The components a time value is made of, in `js.object.date-utc`'s operand order. */
+const CALENDAR_COMPONENTS = DATE_COMPONENTS.slice(0, DATE_UTC_DEFAULTS.length);
+
+/**
+ * ToNumber of a call's leading arguments, which have already been evaluated, in order; `absent[i]` answers for one the
+ * call did not pass. A call through a value counts its arguments at run time (`argumentVector`).
+ */
+function suppliedNumbers(
   b: ObjectStaticBuilders,
   { instr, args, argumentVector }: Pick<BuiltinCall, "args" | "argumentVector"> & { instr: IrInstr },
-  result: IrValueId,
-): IrInstr[] {
-  const body: IrInstr[] = [];
+  absent: readonly ((result: IrValueId) => IrInstr[])[],
+): [steps: IrInstr[], numbers: IrValueId[]] {
+  const steps: IrInstr[] = [];
   const count = b.fresh();
-  if (argumentVector !== undefined) body.push(argumentCount(argumentVector, count));
-  const parts = DATE_UTC_DEFAULTS.map((absent, index) => {
-    const part = b.fresh();
+  if (argumentVector !== undefined) steps.push(argumentCount(argumentVector, count));
+  const numbers = absent.map((missing, index) => {
+    const number = b.fresh();
     if (argumentVector === undefined) {
       const value = args[index];
-      body.push(...(value === undefined ? [numberConst(absent, part)] : b.toNumber(instr, value, part)));
-      return part;
+      steps.push(...(value === undefined ? missing(number) : b.toNumber(instr, value, number)));
+      return number;
     }
     const [position, present, value] = [b.fresh(), b.fresh(), b.fresh()];
-    body.push(
+    steps.push(
       numberConst(index, position),
       { kind: "binary", op: "f64.lt", lhs: position, rhs: count, result: present, resultType: BOOLEAN },
       b.branch(
         present,
         (r) => [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, position], value), ...b.toNumber(instr, value, r)],
-        (r) => [numberConst(absent, r)],
-        part,
+        missing,
+        number,
         F64,
       ),
     );
-    return part;
+    return number;
   });
-  return [...body, realmCall("js.object.date-utc", parts, result)];
+  return [steps, numbers];
 }
 
-/** (#7909) A call of the realm's `Date.now`: the current time, which a native program cannot read. */
+const absentNumber = (value: number) => (result: IrValueId) => [numberConst(value, result)];
+
+/** MakeDate and TimeClip of the calendar `parts`; `mapsShortYear`: MakeFullYear of the year. */
+const calendarTime = (b: ObjectStaticBuilders, parts: readonly IrValueId[], mapsShortYear: boolean, r: IrValueId) =>
+  b.selectorCall("js.object.date-utc", parts, Number(mapsShortYear), r);
+
+/** The time of a call's calendar parts, `Date.UTC`'s and the Date constructor's. */
+function dateCalendarTime(
+  b: ObjectStaticBuilders,
+  call: Parameters<typeof suppliedNumbers>[1],
+  result: IrValueId,
+): IrInstr[] {
+  const [steps, parts] = suppliedNumbers(b, call, DATE_UTC_DEFAULTS.map(absentNumber));
+  return [...steps, ...calendarTime(b, parts, true, result)];
+}
+
+/** (#7909) A call of the realm's `Date.now`: the current time. */
 export function dateNow(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  return b.abort(call.instr, CLOCK_UNAVAILABLE, result);
+  const time = b.fresh();
+  return [numberConst(FROZEN_CLOCK_TIME, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
 export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const time = b.fresh();
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
+}
+
+/** (#8441) A new Date of the calendar parts in the arguments of `call`, at least two, into `result`. */
+export function dateOfArguments(
+  b: ObjectStaticBuilders,
+  call: Parameters<typeof dateCalendarTime>[1],
+  result: IrValueId,
+): IrInstr[] {
+  const time = b.fresh();
+  return [...dateCalendarTime(b, call, time), realmCall("js.object.create-date", [time], result)];
 }
 
 /** Construct a Date from evaluated arguments, copying a Date input by its private slot. */
@@ -70,11 +123,12 @@ export function dynamicDateConstruction(
 ): IrInstr[] {
   const result = instr.result!;
   const input = args[0];
-  if (instr.kind !== "dyn.construct" || input === undefined) return b.abort(instr, CLOCK_UNAVAILABLE, result);
-  if (args.length > 1) {
+  if (instr.kind !== "dyn.construct") return b.abort(instr, CALL_FORM_UNAVAILABLE, result);
+  if (input === undefined) {
     const time = b.fresh();
-    return [...dateCalendarTime(b, { instr, args }, time), realmCall("js.object.create-date", [time], result)];
+    return [numberConst(FROZEN_CLOCK_TIME, time), realmCall("js.object.create-date", [time], result)];
   }
+  if (args.length > 1) return dateOfArguments(b, { instr, args }, result);
   return b.kindChain(
     instr,
     input,
@@ -88,7 +142,7 @@ export function dynamicDateConstruction(
       if (!isOrdinaryObject(kind)) return unsupported(r);
       const date = b.fresh();
       return [
-        ...b.selectorCall("js.object.has-brand", [input], REALM_BRAND.date, date),
+        ...hasBrand(b, input, REALM_BRAND.date, date),
         b.branch(
           date,
           (s) => [realmCall("js.object.date-time", [input], time), { ...create, result: s }],
@@ -103,40 +157,157 @@ export function dynamicDateConstruction(
   );
 }
 
-/** Validate ThisTimeValue before reading the slot or coercing the setter argument. */
+/** ThisTimeValue (§21.4.4): `access` of a Date receiver, else the TypeError, before any argument is coerced. */
+function thisTimeValue(
+  b: ObjectStaticBuilders,
+  { instr, receiver, detached }: BuiltinCall,
+  access: (result: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  return requireBrand(
+    b,
+    instr,
+    receiver,
+    receiverKinds(b, receiver, detached),
+    REALM_BRAND.date,
+    "this is not a Date object",
+    access,
+    result,
+  );
+}
+
+/** The time value's own methods: read the slot, or (`setTime`) coerce the argument and store it. */
 export function dateTimeMethod(
   b: ObjectStaticBuilders,
-  { instr, receiver, args, detached }: BuiltinCall,
+  call: BuiltinCall,
   name: (typeof BUILTIN_RUNG_NAMES.dateTime)[number],
   result: IrValueId,
 ): IrInstr[] {
-  const wrongReceiver = (r: IrValueId) => typeErrorAnswer(b, instr, "this is not a Date object", r);
-  const access = (r: IrValueId): IrInstr[] => {
-    const time = b.fresh();
-    if (name !== "setTime")
-      return [realmCall("js.object.date-time", [receiver], time), b.intrinsic(instr, "js.number.box", [time], r)];
-    const argument = args[0] ?? b.fresh();
-    const number = b.fresh();
-    return [
-      ...(args[0] === undefined ? [b.intrinsic(instr, "js.value.undefined", [], argument)] : []),
-      ...b.toNumber(instr, argument, number),
-      realmCall("js.object.set-date-time", [receiver, number], time),
-      b.intrinsic(instr, "js.number.box", [time], r),
-    ];
-  };
-  return b.kindChain(
-    instr,
-    receiver,
-    result,
-    (kind, r) => {
-      if (!isOrdinaryObject(kind)) return wrongReceiver(r);
-      const date = b.fresh();
+  const { instr, receiver } = call;
+  return thisTimeValue(
+    b,
+    call,
+    (r) => {
+      const time = b.fresh();
+      if (name !== "setTime")
+        return [realmCall("js.object.date-time", [receiver], time), b.intrinsic(instr, "js.number.box", [time], r)];
+      const [coerce, [number]] = suppliedNumbers(b, call, [absentNumber(NaN)]);
       return [
-        ...b.selectorCall("js.object.has-brand", [receiver], REALM_BRAND.date, date),
-        b.branch(date, access, wrongReceiver, r, CARRIER),
+        ...coerce,
+        realmCall("js.object.set-date-time", [receiver, number!], time),
+        b.intrinsic(instr, "js.number.box", [time], r),
       ];
     },
-    receiverKinds(b, receiver, detached),
-    CARRIER,
+    result,
+  );
+}
+
+/** The time value's field `name` (`js.object.date-component`), NaN for an invalid time, into `result`. */
+const component = (b: ObjectStaticBuilders, time: IrValueId, name: DateComponent, result: IrValueId): IrInstr[] =>
+  b.selectorCall("js.object.date-component", [time], DATE_COMPONENTS.indexOf(name), result);
+
+/** A getter's Number of the time value: its component, or (§B.2.3.1) `getYear`'s year less 1900. */
+function getterValue(
+  b: ObjectStaticBuilders,
+  time: IrValueId,
+  name: DateComponentGetter,
+  result: IrValueId,
+): IrInstr[] {
+  if (name !== "getYear") return component(b, time, DATE_COMPONENT_GETTERS[name], result);
+  const [year, base] = [b.fresh(), b.fresh()];
+  return [
+    ...component(b, time, "year", year),
+    numberConst(DATE_LEGACY_YEAR_BASE, base),
+    { kind: "binary", op: "f64.sub", lhs: year, rhs: base, result, resultType: F64 },
+  ];
+}
+
+/**
+ * A setter (§21.4.4.20 on, Annex B §B.2.3.2) of the time value `time`, read before its arguments are coerced: MakeDate
+ * of the numbers they give, from the setter's first component on, and the time's other components. An invalid time
+ * counts as +0 where the year is set; any other setter then answers NaN and stores nothing. The stored, clipped time
+ * into `result`.
+ */
+function setComponents(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  time: IrValueId,
+  name: DateComponentSetter | typeof DATE_SET_YEAR,
+  result: IrValueId,
+): IrInstr[] {
+  const setter = name === DATE_SET_YEAR ? ({ first: "year", count: 1 } as const) : DATE_COMPONENT_SETTERS[name];
+  const first = CALENDAR_COMPONENTS.indexOf(setter.first);
+  const [valid, zero] = [b.fresh(), b.fresh()];
+  const base = first === 0 ? b.fresh() : time;
+  const kept = (part: DateComponent) => (r: IrValueId) => component(b, base, part, r);
+  const [coerce, given] = suppliedNumbers(
+    b,
+    call,
+    CALENDAR_COMPONENTS.slice(first, first + setter.count).map((part, i) => (i === 0 ? absentNumber(NaN) : kept(part))),
+  );
+  const store = (r: IrValueId): IrInstr[] => {
+    const steps: IrInstr[] = [];
+    const parts = CALENDAR_COMPONENTS.map((part, index) => {
+      const number = given[index - first];
+      if (number !== undefined) return number;
+      const read = b.fresh();
+      steps.push(...kept(part)(read));
+      return read;
+    });
+    const updated = b.fresh();
+    return [
+      ...steps,
+      ...calendarTime(b, parts, name === DATE_SET_YEAR, updated),
+      realmCall("js.object.set-date-time", [call.receiver, updated], r),
+    ];
+  };
+  const isValid = booleanOf("f64.eq", time, time, valid);
+  if (first !== 0) return [...coerce, isValid, b.branch(valid, store, absentNumber(NaN), result, F64)];
+  return [
+    isValid,
+    numberConst(0, zero),
+    { kind: "select", condition: valid, whenTrue: time, whenFalse: zero, result: base, resultType: F64 },
+    ...coerce,
+    ...store(result),
+  ];
+}
+
+/** `toISOString` (§21.4.4.36): the text of the time value's fields, or an invalid time's RangeError. */
+function isoString(b: ObjectStaticBuilders, instr: IrInstr, time: IrValueId, result: IrValueId): IrInstr[] {
+  const valid = b.fresh();
+  const text = (r: IrValueId): IrInstr[] => {
+    const parts = DATE_UTC_DEFAULTS.map(() => b.fresh());
+    return [
+      ...parts.flatMap((part, index) => component(b, time, DATE_COMPONENTS[index]!, part)),
+      realmCall("js.object.date-iso-string", parts, r),
+    ];
+  };
+  const invalid = (r: IrValueId) => rangeErrorAnswer(b, instr, "Invalid time value", r);
+  return [booleanOf("f64.eq", time, time, valid), b.branch(valid, text, invalid, result, CARRIER)];
+}
+
+const isGetter = (name: DateFieldMethod): name is DateComponentGetter => name in DATE_COMPONENT_GETTERS;
+
+/** (#8154, #8621) A component getter (§21.4.4; local time is UTC) or setter, Annex B's too, or (#8713) `toISOString`. */
+export function dateFieldMethod(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: DateFieldMethod,
+  result: IrValueId,
+): IrInstr[] {
+  return thisTimeValue(
+    b,
+    call,
+    (r) => {
+      const [time, value] = [b.fresh(), b.fresh()];
+      const read = realmCall("js.object.date-time", [call.receiver], time);
+      if (name === DATE_TO_ISO_STRING) return [read, ...isoString(b, call.instr, time, r)];
+      return [
+        read,
+        ...(isGetter(name) ? getterValue(b, time, name, value) : setComponents(b, call, time, name, value)),
+        b.intrinsic(call.instr, "js.number.box", [value], r),
+      ];
+    },
+    result,
   );
 }

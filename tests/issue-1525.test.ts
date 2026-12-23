@@ -48,7 +48,7 @@
  *   built-ins/DataView/prototype/setInt8/toindex-byteoffset.js
  */
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function runWasm(src: string): Promise<unknown> {
   const exports = await compileToWasm(src);

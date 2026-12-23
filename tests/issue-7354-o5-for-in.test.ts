@@ -62,6 +62,11 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
       ].join("\n"),
     ],
     [
+      // A `let` head is no const: each key lands in the script's lexical binding, a string before the loop.
+      "writes each key into a let identifier head",
+      ['var o = { a: 1, b: 2 }; let k = ""; var out = "";', "for (k in o) out += k;", "out += '|' + k;"].join("\n"),
+    ],
+    [
       // §14.7.5.6 step 6.b; a key added during iteration is not visited (the snapshot, which §14.7.5.9 allows).
       "runs no iteration for null and undefined, and skips a key added during the loop",
       [
@@ -97,6 +102,26 @@ describe("#7377 — for-in over a dynamic receiver, script-level heads", () => {
         "for (var k in o) { out += k; delete o.b; } out += '|' + k + '|' + o.b;",
         "var p = { a: 1, b: 2 }; for (var m in p) { delete p.b; } out += '|' + m;",
       ].join("\n"),
+    ],
+    [
+      // R1: defineProperties copies an enumerable Symbol-keyed descriptor; for-in never visits a Symbol key.
+      "copies a Symbol-keyed descriptor through defineProperties and skips it in for-in",
+      [
+        "var p = {}; Object.defineProperty(p, Symbol.iterator, { value: { value: 1 }, enumerable: true });",
+        "var o = Object.defineProperties({ a: 1 }, p); var out = '';",
+        "for (var k in o) out += k;",
+        "out += '|' + o[Symbol.iterator];",
+      ].join("\n"),
+    ],
+    [
+      // (#8403) A head nothing binds is an implicit global: each key is written to the global object's property.
+      "writes a head nothing binds as the global property it creates",
+      "var o = { a: 1, b: 2 }; var out = typeof undeclaredHead; for (undeclaredHead in o) {} out += '|' + undeclaredHead;",
+    ],
+    [
+      // A `let` head is a module binding: the loop writes each key into it, whatever its initializer's type.
+      "writes a let identifier head",
+      'var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;',
     ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 });
@@ -140,34 +165,18 @@ describe("#7377 — refusals by name", () => {
       "var o = { ab: 1 }; for (var [a] in o) {}",
       "module-init unit contains a nested var declaration",
     ],
-    ["a let head", "var o = { a: 1 }; for (let k in o) {}", 'for-in head "k" declares no script var'],
-    // (N3) An undeclared head would be an implicit global: never the loop's private slot.
-    ["an undeclared head", "var o = { a: 1 }; for (k in o) {}", 'assignment to undeclared identifier "k"'],
-    // (#7434) A const head would write the const: refused like every other write to one (`refuseImmutableWrite`).
-    [
-      "a const identifier head",
-      'var o = { a: 1 }; const k = "x"; for (k in o) {}',
-      'const-write: for-in head write to "k"',
-    ],
-    // A `let` head is no const: it reaches the typed module binding's own refusal (a string binding, a dynamic key).
-    [
-      "a let identifier head over a typed binding",
-      'var o = { a: 1 }; let k = ""; for (k in o) {}',
-      'assignment to module binding "k" (string) got dynamic',
-    ],
-    // R1 pin: a Symbol-keyed descriptor cannot be named here, so the walk's Symbols are pinned on a kernel fixture.
-    [
-      "a Symbol-keyed defineProperties",
-      "var p = {}; Object.defineProperty(p, Symbol.iterator, { value: { value: 1 }, enumerable: true }); " +
-        "var o = Object.defineProperties({}, p);",
-      'identifier "Symbol" is not in scope',
-    ],
   ])(
     "refuses %s",
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),
     SLOW,
   );
 });
+
+it(
+  "stores the enumerated key in a mutable script binding",
+  () => agreesWithNode('var o = { a: 1 }; let k = ""; for (k in o) {} var out = k;', true, runnerOptions()),
+  SLOW,
+);
 
 describe("#7377 — function-local heads", () => {
   it(
@@ -197,17 +206,17 @@ describe("#7377 — function-local heads", () => {
 
 describe("#7377 — the script-var model", () => {
   /** Every `var` list of `source`, with each model's answer. */
-  function answers(source: string): { text: string; forInHead: boolean; answer: Record<ScriptVarModel, boolean> }[] {
+  function answers(source: string): { text: string; loopHead: boolean; answer: Record<ScriptVarModel, boolean> }[] {
     const file = ts.createSourceFile("m.js", source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
-    const rows: { text: string; forInHead: boolean; answer: Record<ScriptVarModel, boolean> }[] = [];
+    const rows: { text: string; loopHead: boolean; answer: Record<ScriptVarModel, boolean> }[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclarationList(node))
         rows.push({
           text: node.getText(),
-          forInHead: ts.isForInStatement(node.parent) && node.parent.initializer === node,
+          loopHead: ts.isForInStatement(node.parent) || ts.isForOfStatement(node.parent),
           answer: {
             "statement-and-for-heads": isModuleInitVarList(node, "statement-and-for-heads"),
-            "with-for-in-heads": isModuleInitVarList(node, "with-for-in-heads"),
+            "with-for-in-of-heads": isModuleInitVarList(node, "with-for-in-of-heads"),
           },
         });
       node.forEachChild(visit);
@@ -219,23 +228,39 @@ describe("#7377 — the script-var model", () => {
     "var a = 1; let b = 2; const c = 3;",
     "if (a) { var d; for (var i = 0; i < 1; i++) {} }",
     "for (var k in o) {} for (let l in o) {} for (var [p] in o) {} for (var m = 1 in o) {}",
-    "for (var e of o) {} label: for (var n in o) {}",
-    "function f() { var g; for (var h in o) {} }",
-    "with (o) { var q; for (var r in o) {} }",
-    "try {} catch (s) { var s; for (var s in o) {} }",
+    "for (var e of o) {} label: for (var n in o) {} for (let t of o) {} if (o) for (var [u, { v }] of o) {}",
+    "function f() { var g; for (var h in o) {} for (var w of o) {} }",
+    "with (o) { var q; for (var r in o) {} for (var x of o) {} }",
+    "try {} catch (s) { var s; for (var s in o) {} for (var s of o) {} }",
+    "try {} catch ([y]) { var y; } try {} catch (z) { var [z] = o; for (var [z] of o) {} }",
   ].join("\n");
 
-  it("answers alike on every list that is not a for-in head", () => {
-    const rows = answers(SOURCE).filter((row) => !row.forInHead);
-    expect(rows.length).toBeGreaterThan(8);
-    for (const row of rows)
-      expect(row.answer["with-for-in-heads"], row.text).toBe(row.answer["statement-and-for-heads"]);
+  it("admits the non-loop var inside with, and (#8299) a simple catch parameter's redeclaration, only in the Prepared model", () => {
+    const rows = answers(SOURCE).filter((row) => !row.loopHead);
+    expect(rows.length).toBeGreaterThan(7);
+    const differences = rows.filter(
+      (row) => row.answer["with-for-in-of-heads"] !== row.answer["statement-and-for-heads"],
+    );
+    expect(differences.map((row) => [row.text, row.answer["with-for-in-of-heads"]])).toEqual([
+      ["var q", true],
+      ["var s", true],
+    ]);
   });
 
-  it("admits a for-in head only under the Prepared model, and only a plain script-level one", () => {
-    const heads = answers(SOURCE).filter((row) => row.forInHead);
+  it("admits a for-in head only under the Prepared model, and only a plain script-level one; (#8115) any script-level for-of var head", () => {
+    const heads = answers(SOURCE).filter((row) => row.loopHead);
     for (const row of heads) expect(row.answer["statement-and-for-heads"], row.text).toBe(false);
-    expect(heads.filter((row) => row.answer["with-for-in-heads"]).map((row) => row.text)).toEqual(["var k", "var n"]);
+    expect(heads.filter((row) => row.answer["with-for-in-of-heads"]).map((row) => row.text)).toEqual([
+      "var k",
+      "var e",
+      "var n",
+      "var [u, { v }]",
+      "var r",
+      "var x",
+      "var s",
+      "var s",
+      "var [z]",
+    ]);
   });
 });
 
@@ -317,8 +342,10 @@ function fixture() {
     anyStrTypeIdx: string.typeIndex,
     objectPrototype: tx.physicalIndex(objectPrototype),
     undefinedGlobal: tx.physicalIndex(undefinedGlobal),
-    // The fixture's kernel holds no identity-only object (#7609), so the walk seals nothing.
+    // The fixture's kernel holds no identity-only object (#7609), so the walk seals nothing, and no partially known
+    // object shape.
     objects: [],
+    partialObjectShapes: [],
   } as unknown as ForInKeysOperands;
   const get = (index: number): Instr => ({ op: "local.get", index });
   tx.fillGlobal(undefinedGlobal, [

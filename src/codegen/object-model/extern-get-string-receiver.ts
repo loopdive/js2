@@ -23,7 +23,7 @@ import { demandStringWrapperDynamicLength, stringWrapperLengthArm } from "../str
  * `__extern_get` is an import.
  */
 export function unshiftExternGetNativeStringReceiverArm(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0 || ctx.nativeStrTypeIdx < 0) return;
+  if (ctx.anyStrTypeIdx < 0 || ctx.nativeStrTypeIdx < 0) return;
   const fn = ctx.mod.functions.find((candidate) => candidate.name === "__extern_get");
   if (!fn) return;
   demandStringWrapperDynamicLength(ctx);

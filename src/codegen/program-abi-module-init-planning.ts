@@ -3,7 +3,7 @@
 import { irSupportFuncRef, irUnitCallableBindingId, irUnitFuncRef } from "../ir/callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } from "../ir/identity.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { FuncHandle, FuncTypeDef, Instr, WasmExport, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";

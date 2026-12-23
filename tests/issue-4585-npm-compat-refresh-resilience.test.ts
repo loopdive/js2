@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { type JavaScriptAdapterManifestV1, compile, validateJavaScriptAdapterManifest } from "../src/index.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 const ACORN_PARSE_SHAPE = `
   var pp = {};
@@ -18,7 +18,10 @@ const ACORN_PARSE_SHAPE = `
 `;
 
 describe("#4585 npm compatibility refresh resilience", () => {
-  it("reuses the ambient parseInt slot across legacy and prepared IR consumers", async () => {
+  // (#6708) parseInt is native now: the Acorn shape that once duplicated the ambient `env.parseInt` slot imports
+  // none. (#8089) It runs on the standalone default target with the harness text bridge; the JS-host adapter's
+  // duplicate-import check (a gc manifest row) left with the host mode.
+  it("compiles the Acorn parseInt shape without an ambient parseInt import", async () => {
     const previous = process.env.JS2WASM_LIB_SCAN;
     try {
       for (const scanner of [undefined, "checker"] as const) {
@@ -32,28 +35,19 @@ describe("#4585 npm compatibility refresh resilience", () => {
         expect(WebAssembly.validate(result.binary)).toBe(true);
 
         const physical = WebAssembly.Module.imports(new WebAssembly.Module(result.binary)).filter(
-          ({ module, name, kind }) => module === "env" && name === "parseInt" && kind === "function",
+          ({ module, name }) => module === "env" && name === "parseInt",
         );
-        expect(physical, scanner ?? "syntactic").toHaveLength(1);
+        expect(physical, scanner ?? "syntactic").toHaveLength(0);
 
         const manifest = result.adapterManifest!;
-        const projected = manifest.imports.filter(
-          ({ module, name, kind }) => module === "env" && name === "parseInt" && kind === "func",
-        );
-        expect(projected, scanner ?? "syntactic").toHaveLength(1);
+        expect(
+          manifest.imports.filter(({ module, name }) => module === "env" && name === "parseInt"),
+          scanner ?? "syntactic",
+        ).toHaveLength(0);
 
-        const imports = result.importObject!;
-        const { instance } = await WebAssembly.instantiate(result.binary, imports);
-        imports.__setInstance?.(instance);
-        expect((instance.exports.run as (value: string) => number)("17")).toBe(30);
-
-        const forged = {
-          ...manifest,
-          imports: [...manifest.imports, projected[0]!],
-        } as JavaScriptAdapterManifestV1;
-        expect(validateJavaScriptAdapterManifest(forged)).toContain(
-          "duplicate adapter import 'env::parseInt' appears 2 times",
-        );
+        const { instance } = await WebAssembly.instantiate(result.binary, {});
+        const exports = jsFacingExports(result, instance) as unknown as { run(value: string): number };
+        expect(exports.run("17")).toBe(30);
       }
     } finally {
       if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_LIB_SCAN");
@@ -63,36 +57,22 @@ describe("#4585 npm compatibility refresh resilience", () => {
 
   it("uses a supported optimized tier for standalone npm measurements", () => {
     const generator = readFileSync(new URL("../scripts/generate-npm-compat-report.mjs", import.meta.url), "utf8");
-    const standalone = generator.slice(
-      generator.indexOf("async function compileStandaloneLane"),
-      generator.indexOf("// Per-package perf probes"),
-    );
-    const generic = generator.slice(
-      generator.indexOf("async function compileNpmCompatPerfLane"),
-      generator.indexOf("async function perfNpmCompatPackage"),
+    const build = generator.slice(
+      generator.indexOf("async function buildPreparedLaneBinary"),
+      generator.indexOf("async function measurePreparedLane"),
     );
 
-    expect(standalone).toContain("optimize: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
-    expect(generator).toContain("NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL = 4");
     expect(generator).toContain("NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL = 4");
-    expect(generator).toContain("npmPerfOptimizationOmittedPasses(");
-    expect(generator).toContain("npmPerfOptimizationFailure(result");
     expect(generator).toContain("assertMeasuredOptimizationReceipts(packages)");
     expect(generator).toContain("--reuse-standalone-binary is diagnostic-only");
     expect(generator.match(/failedPerfLane\(/g)).toHaveLength(1);
     expect(generator).toContain("optimizationVerified: false");
     expect(generator).toContain("optimizationReceiptHolds(lane, expectedLevel)");
-    expect(generator).toContain("npmPerfOptimizationFailure(floorResult, NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL)");
-    // (#6742) Standalone lanes compile raw and optimize under the size/time
-    // budget; JS-host lanes keep the integrated O4 request.
-    expect(generic).toContain('optimize: target === "standalone" ? false : npmCompatOptimizationLevel("js-host")');
-    expect(generic).toContain("optimizeStandaloneLaneBinary(result.binary");
-    expect(generic.indexOf("...(compileOptions ?? {})")).toBeLessThan(
-      generic.indexOf('optimize: target === "standalone"'),
-    );
-    expect(generic.indexOf("...(compileOptions ?? {})")).toBeLessThan(generic.indexOf("target,"));
-    expect(generator).toContain("optimizationLevels: {");
-    expect(generator).toContain('"js-host": NPM_COMPAT_JS_HOST_OPTIMIZE_LEVEL');
-    expect(generator).toContain("standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
+    // (#6742, #8054) The Prepared path emits the raw module; the lane optimizes it under the size/time budget, so
+    // the level that produced the artifact is known and recorded.
+    expect(build).toContain('compilePreparedBenchmark(program, { target: "standalone" })');
+    expect(build).toContain("optimizeStandaloneLaneBinary(build.binary");
+    expect(build).toContain("requestedLevel: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL");
+    expect(generator).toContain("optimizationLevels: { standalone: NPM_COMPAT_STANDALONE_OPTIMIZE_LEVEL }");
   });
 });

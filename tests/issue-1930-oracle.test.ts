@@ -13,8 +13,7 @@ import { describe, it, expect } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { TsCheckerOracle } from "../src/checker/oracle.js";
 import { ts } from "../src/ts-api.js";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 function oracleFor(source: string) {
   const { sourceFile, checker } = analyzeSource(source, "oracle-probe.ts");

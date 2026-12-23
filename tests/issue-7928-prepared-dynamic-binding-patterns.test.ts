@@ -2,8 +2,8 @@
 //
 // #7928 — on the Prepared path a binding pattern over a dynamic value (§8.6.2, §14.3.3) reads each element by an
 // ordinary [[Get]], at any depth, with element defaults and computed keys; an array pattern reads a realm array's
-// indices. Parameters bind left to right, a pattern's defaults after the defaults before it. Each compile takes
-// seconds, so the sub-checks are batched.
+// indices. Parameters bind left to right, a pattern's defaults after the defaults before it. Object rest elements are
+// #8334's. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -58,11 +58,8 @@ out = obj(null) + obj(undefined) + obj(1) + arr(null) + arr(undefined) + arr([1]
 );
 
 it(
-  "a rest element and a pattern default reading a later parameter are refused by name",
+  "a pattern default reading a later parameter is refused by name",
   async () => {
-    expect(await refusal(`function f(o) { var { ...r } = o; return r; } var out = f({});`)).toContain(
-      "ir/from-ast: rest element in a dynamic binding pattern (f)",
-    );
     expect(await refusal(`function g({ a = b }, b) { return a; } var out = g({});`)).toContain(
       "ir/from-ast: a parameter reads a binding in its TDZ (g)",
     );
@@ -91,15 +88,22 @@ try { try { throw null; } catch ({}) { out += "handler"; } } catch (e) { out += 
 );
 
 it(
-  "refuses catch initializers that read uninitialized bindings and nested arrays needing arbitrary iteration",
+  "refuses TDZ reads and iterates caught values including nested strings",
   async () => {
     for (const pattern of ["x = typeof x", "x = y, y = 4"]) {
       expect(await refusal(`var x = 1, y = 2; try { throw {}; } catch ({ ${pattern} }) {}`, runnerOptions())).toContain(
         "reads a binding in its TDZ",
       );
     }
-    expect(await refusal(`try { throw { v: "ab" }; } catch ({ v: [a, b] }) {}`, runnerOptions())).toContain(
-      "destructuring catch param",
+    await agreesWithNode(
+      `
+var out = "";
+try { throw { v: "🙃b" }; } catch ({ v: [a, b] }) { out += a + ":" + b; }
+try { throw [1, 2]; } catch ([x, y]) { out += ":" + x + ":" + y; }
+try { try { throw {}; } catch ([z]) { out += "bad"; } } catch (e) { out += ":" + e.name; }
+`,
+      true,
+      runnerOptions(),
     );
   },
   SLOW,

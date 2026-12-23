@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../../shared/contracts/number-remainder-helpers.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
@@ -14,13 +15,13 @@ const RESULTS = Object.freeze([F64]);
 export const NUMBER_REMAINDER_DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.freeze([
   Object.freeze({
     feature: "js.number.remainder",
-    ref: irIntrinsicFuncRef("__fmod"),
+    ref: irIntrinsicFuncRef(FMOD_FN),
     params: PARAMS,
     results: RESULTS,
   }),
   Object.freeze({
     feature: "js.number.remainder.early-magnitude",
-    ref: irIntrinsicFuncRef("__fmod_early_magnitude"),
+    ref: irIntrinsicFuncRef(FMOD_EARLY_MAGNITUDE_FN),
     params: PARAMS,
     results: RESULTS,
   }),

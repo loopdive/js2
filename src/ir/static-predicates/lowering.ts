@@ -17,12 +17,12 @@
  *   - `Object.is` of two strings is string equality, of two booleans `i32.eq`,
  *     of two `undefined` or two `null` `true`, of two different families `false`;
  *   - `Array.isArray` of a primitive is `false`.
- * A missing argument is `undefined`. `./selection.ts` admits only operands of
+ * A missing argument is `undefined`. the selector (`static-predicates-selection.ts`) admits only operands of
  * these families and at most the plan's arity of them.
  */
 
 import type { IrFunctionBuilder } from "../builder.js";
-import { irBool } from "../boolean-brand.js";
+import { irBool } from "../numeric/boolean-brand.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { nullishLiteralFamily, type OperandFamily } from "../analysis/operand-admissibility.js";
@@ -83,7 +83,7 @@ interface Operand {
 const IR_BOOL = irBool();
 const F64: IrType = irVal({ kind: "f64" });
 const I64: IrType = irVal({ kind: "i64" });
-/** The families a lowered operand may have: `./selection.ts` admits only these. */
+/** The families a lowered operand may have: the selector (`static-predicates-selection.ts`) admits only these. */
 export const LOWERED_FAMILIES: ReadonlySet<OperandFamily> = new Set(["number", "string", "boolean"]);
 
 export function lowerStaticPredicateCall(
@@ -145,10 +145,14 @@ function booleanConst(value: boolean, b: IrFunctionBuilder): IrValueId {
 }
 
 /** `numberIsPredicateOps` (codegen/number-is-predicate-ops.ts) over an f64. */
+export function finiteNumberTest(x: IrValueId, b: IrFunctionBuilder): IrValueId {
+  const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
+  return b.emitBinary("f64.eq", b.emitBinary("f64.sub", x, x, F64), zero, IR_BOOL);
+}
+
 function numberTest(test: IrStaticPredicateTest, x: IrValueId, b: IrFunctionBuilder): IrValueId {
   if (test === "nan") return selfUnequal(x, b);
-  const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
-  const finite = b.emitBinary("f64.eq", b.emitBinary("f64.sub", x, x, F64), zero, IR_BOOL);
+  const finite = finiteNumberTest(x, b);
   if (test === "finite") return finite;
   const integral = b.emitBinary("f64.eq", x, b.emitUnary("f64.trunc", x, F64), IR_BOOL);
   const integer = b.emitBinary("i32.and", integral, finite, IR_BOOL);

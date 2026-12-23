@@ -20,10 +20,8 @@
  * `value`/`done`, so it stringifies as `null` (fails the same on main).
  */
 import { describe, expect, it } from "vitest";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 import ts from "typescript";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
-import { jsFacingExports } from "./helpers/compile.js";
 
 const DIAG = "generator-eager-unsupported";
 
@@ -34,14 +32,8 @@ async function compileSrc(src: string) {
 async function runWasm(src: string): Promise<unknown> {
   const r = await compileSrc(src);
   if (!r.success) throw new Error(r.errors.map((e) => e.message).join(" | "));
-  const imports = buildImports(r.imports, undefined, r.stringPool) as Record<string, unknown> & {
-    setExports?: (e: unknown) => void;
-    setInstance?: (i: unknown) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
-  imports.setInstance?.(instance);
-  imports.setExports?.(instance.exports);
-  return (jsFacingExports(r, instance) as { run(): unknown }).run(); // (#6979 S7-f) the embedder-facing view
+  const instance = await instantiateWithRuntime(r);
+  return (instance.exports as { run(): unknown }).run();
 }
 
 /** The same program under Node (type-stripped), for parity assertions. */

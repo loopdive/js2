@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const sharded = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf8");
+const legacyShards = readFileSync(resolve(ROOT, ".github/workflows/test262-legacy-shards.yml"), "utf8");
 const refresh = readFileSync(resolve(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
 const runner = readFileSync(resolve(ROOT, "tests/test262-shared.ts"), "utf8");
 
@@ -28,8 +29,7 @@ function job(workflow: string, name: string): string {
 
 describe("#3522 Test262 shard completion evidence", () => {
   it("gives every shard-producing Vitest parent a 1 GiB heap", () => {
-    expect(job(sharded, "test262-shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
-    expect(job(sharded, "test262-shard-mg")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
+    expect(job(legacyShards, "shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
     expect(job(refresh, "test262-shard")).toContain('VITEST_FORK_MAX_OLD_SPACE_SIZE: "1024"');
   });
 
@@ -40,15 +40,15 @@ describe("#3522 Test262 shard completion evidence", () => {
     // (#7537) The sharded workflow's total comes from the plan: 16 shards of the
     // completed editions on push, 102 of the full corpus on schedule/dispatch.
     expect(job(sharded, "test262-shard")).toContain(
-      "TEST262_CHUNK_TOTAL: ${{ needs.compiler-path-measurement-plan.outputs.legacy_chunks }}",
+      "chunks: ${{ needs.compiler-path-measurement-plan.outputs.legacy_chunks }}",
     );
+    expect(job(legacyShards, "shard")).toContain("TEST262_CHUNK_TOTAL: ${{ inputs.chunks }}");
     expect(job(refresh, "test262-shard")).toContain('TEST262_CHUNK_TOTAL: "102"');
-    for (const workflowJob of [job(sharded, "test262-shard"), job(refresh, "test262-shard")]) {
+    for (const workflowJob of [job(legacyShards, "shard"), job(refresh, "test262-shard")]) {
       expect(workflowJob).toContain("export TEST262_CHUNK_INDEX=$(( ${{ matrix.chunk }} - 1 ))");
       expect(workflowJob).toContain("run tests/test262-chunk-dynamic.test.ts");
       expect(workflowJob).not.toContain("TEST262_TOTAL_CHUNKS");
     }
-    expect(job(sharded, "test262-shard-mg")).toContain("TEST262_CHUNK_TOTAL: ${{ matrix.chunk_total }}");
   });
 
   it("writes the completion marker only from the shard afterAll hook", () => {
@@ -67,8 +67,7 @@ describe("#3522 Test262 shard completion evidence", () => {
 
   it("rejects a missing marker before any shard workflow accepts exit code 1", () => {
     for (const [label, workflowJob] of [
-      ["static", job(sharded, "test262-shard")],
-      ["merge-group", job(sharded, "test262-shard-mg")],
+      ["static", job(legacyShards, "shard")],
       ["refresh", job(refresh, "test262-shard")],
     ] as const) {
       expect(workflowJob, label).toContain(

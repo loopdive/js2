@@ -7,6 +7,7 @@
  */
 import { ts } from "../ts-api.js";
 import { identifierWritesOf, type IdentifierWrite } from "./binding-writes.js";
+import { withBodyReferenceSymbol } from "./var-declaration-lists.js";
 
 /**
  * `symbol` with import aliases followed to the declaration they name, or `undefined` when the chain is cyclic,
@@ -71,14 +72,15 @@ function buildWriteIndex(checker: ts.TypeChecker, file: ts.SourceFile): WriteInd
 
 /**
  * The symbol a write target stores into. A shorthand target (`({ f } = o)`) names its property; the binding is
- * the shorthand's value symbol. A target the checker cannot resolve has no symbol and certifies nothing.
+ * the shorthand's value symbol. A target in a `with` body may store into the binding past the object environment. A
+ * target the checker cannot resolve has no symbol and certifies nothing.
  */
 function targetSymbol(checker: ts.TypeChecker, target: ts.Identifier): ts.Symbol | undefined {
   try {
     const { parent } = target;
     return ts.isShorthandPropertyAssignment(parent)
       ? checker.getShorthandAssignmentValueSymbol(parent)
-      : checker.getSymbolAtLocation(target);
+      : (checker.getSymbolAtLocation(target) ?? withBodyReferenceSymbol(target, checker));
   } catch {
     return undefined;
   }

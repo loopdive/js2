@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
-import { validateIrIntegrationPopulation } from "../src/ir/integration-identity.js";
+import { validateIrIntegrationPopulation } from "../src/legacy/ir-bridge/integration-identity.js";
 import { IrInvariantError } from "../src/ir/outcomes.js";
 import {
   buildIrLegacyUnitProjection,
@@ -11,7 +11,7 @@ import {
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
 } from "../src/ir/planning-identity.js";
-import { MODULE_INIT_UNIT_NAME, type IrSelection } from "../src/ir/select.js";
+import { MODULE_INIT_UNIT_NAME, type IrSelection } from "../src/legacy/ir-bridge/selection/select.js";
 import { ts } from "../src/ts-api.js";
 
 const SOURCE_TEXT = `

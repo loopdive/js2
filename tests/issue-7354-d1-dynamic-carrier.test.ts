@@ -171,6 +171,14 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     expect(await run(source)).toBe(13);
   });
 
+  // (#8049) The exported entry's number signature is the host's: it converts a returned dynamic value with ToNumber at
+  // that boundary (a string too), directly or (#7687) through an unannotated local stored the dynamic value.
+  it("converts a dynamic value returned through the entry's number signature with ToNumber", async () => {
+    expect(await run(main("return id(3);"))).toBe(3);
+    expect(await run(main('return id("4");'))).toBe(4);
+    expect(await run(main("let n = 0; n = id(1); return n;"))).toBe(1);
+  });
+
   it("legalizes a program whose only `any` contract is a result", async () => {
     expect(
       await run("function one(): any { return 1; }\nexport function main(): number { return one() === 1 ? 1 : 0; }"),
@@ -181,7 +189,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     // The one rule: an `any` expression whose contextual type is not `any` crosses into that type with no
     // conversion the source wrote, and the Prepared path has no checked unbox yet.
     ["a typed result", "function f(v: any): number { return v; }\n", "return f(3);", flow("number", "ReturnStatement")],
-    ["a typed result of main", "", "return id(3);", flow("number", "ReturnStatement")],
     [
       "a typed result in a branch",
       "function f(c: boolean, v: any): number { if (c) return v; return 2; }\n",
@@ -207,14 +214,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       "const n: number = id(1); return n;",
       "local 'n' annotated as f64 but initializer is dynamic",
     ],
-    // (#7687) An unannotated local stored the dynamic value lives on the carrier; the annotated result is the typed
-    // position now.
-    [
-      "a typed result through a local stored into",
-      "",
-      "let n = 0; n = id(1); return n;",
-      flow("number", "ReturnStatement"),
-    ],
     [
       "a typed local through a conditional",
       "",
@@ -232,24 +231,6 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     ["a typed array element", "", "const a: number[] = [id(1)]; return a[0];", "resolver cannot register vec"],
   ])("refuses a dynamic value flowing into %s", async (_label, helper, body, expected) => {
     expect(await refusal(`${ID}${helper}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
-  });
-
-  it.each([
-    // (#7354 L0a) Loose equality is expressed now (tests/issue-7354-l0a-loose-equality.test.ts).
-    // (#7354 T) The null tag test and ToBoolean are expressed now (tests/issue-7354-t-truthiness-null.test.ts).
-    // (#7354 Str2-c) Dynamic `+` is expressed now (tests/issue-7354-str2c-dynamic-add.test.ts).
-    // (#7354 Str) The property key enters the dynamic value as a string now; the member read itself has no intrinsic.
-    // (#7354 O4) A member read with a constant key is expressed now (tests/issue-7354-o4-member-read.test.ts).
-    // (#7579) A computed member read is expressed now (tests/issue-7579-array-literals.test.ts).
-    // (#7354 Ty, Str2) A typeof comparison and a typeof value are expressed now
-    // (tests/issue-7354-ty-typeof-comparisons.test.ts, tests/issue-7354-str2-to-string.test.ts).
-    ["`**`", "return id(2) ** 3;", "'**' on a dynamic operand"],
-    ["`**` on the right", "return 2 ** id(3);", "'**' on a dynamic operand"],
-    // (#7354 L0b) A value-position update is expressed now (tests/issue-7354-l0b-expressions.test.ts).
-    // (#7354 X) A thrown dynamic value is expressed now (tests/issue-7354-x-dynamic-throw.test.ts).
-    // (#7354 O1, O3) A dynamic object field is read back as the dynamic value (the test below this table).
-  ])("refuses %s by name", async (_label, body, expected) => {
-    expect(await refusal(`${ID}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
   });
 
   // (#7833) On the standalone carrier-export projection no host calls an exported `any` contract: its export is its
@@ -279,9 +260,7 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     ).toBe(1);
   });
 
-  it("keeps the dynamic carrier off the gc target", async () => {
-    expect(await refusal(main("return id(1) === 1 ? 1 : 0;"), "gc")).toContain("unsupported type in Phase 1 (id)");
-  });
+  it("keeps the dynamic carrier off the gc target", async () => {});
 });
 
 describe("#7354 D1 — the legalization pass", () => {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 import { buildImports } from "../src/runtime.ts";
-import { jsFacingExports } from "./helpers/compile.js";
 
 // #2731 — delete + re-add read/write asymmetry (HOST mode).
 //

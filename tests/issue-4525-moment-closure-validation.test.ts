@@ -11,7 +11,7 @@ describe("#4525 Moment closure capture validation", () => {
     const result = await compileProject(packageSetup.entryModulePath, {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      target: "gc",
+      target: "standalone",
       platform: "web",
       experimentalIR: true,
       emitWat: false,

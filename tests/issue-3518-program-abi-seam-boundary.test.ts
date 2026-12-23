@@ -144,7 +144,7 @@ describe("program ABI seam boundaries", () => {
       abi.finishBinding();
       assert.equal(abi.entries().length, 2);
       assert.deepEqual(abi.resolveFinalIndex(fn), { space: 'function', index: 3 });
-      for (const path of ['src/ir/identity.ts', 'src/ir/program-abi.ts', 'src/ir/abi-bindings.ts', 'src/ir/nodes.ts', 'src/ts-api.ts', 'src/compiler.ts']) {
+      for (const path of ['src/ir/identity.ts', 'src/ir/prepared-program/program-abi.ts', 'src/ir/abi-bindings.ts', 'src/ir/nodes.ts', 'src/ts-api.ts', 'src/compiler.ts']) {
         const url = pathToFileURL(resolve(root, path)).href;
         const injected = 'data:text/javascript,' + encodeURIComponent('import ' + JSON.stringify(url));
         await assert.rejects(import(injected), /Forbidden ABI dependency:/);

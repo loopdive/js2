@@ -87,3 +87,9 @@ Open questions the design must answer, all of which have consumers today:
 `TEST262_TARGET=standalone` over `built-ins/Object/defineProperty`,
 `built-ins/Array` and `built-ins/Object/keys` — plus an explicit no-trap
 assertion, since a trap is not a test failure the harness can attribute.
+
+## More programs (measured on main 6609241946, 2026-12-22)
+
+A plain store traps too, on the ordinary path only: `a[3e8] = 5` ("requested new array is too large"), `a[2147483648] = 5` and
+`a[4294967294] = 5` ("array element access out of bounds"). The legacy and the Prepared path give the right `length`.
+`a[1e8] = 5` is right everywhere.

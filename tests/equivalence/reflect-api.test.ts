@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Reflect API compile-time rewrites", () => {
   it("Reflect.get(obj, prop) reads a property", async () => {

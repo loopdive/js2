@@ -5,12 +5,12 @@ import {
   isIrNestedClassFieldCallProofCurrent,
   planIrNestedClassFieldCalls,
   type IrNestedClassFieldCallProof,
-} from "../src/ir/class-field-call-planning.js";
+} from "../src/legacy/ir-bridge/selection/class-field-call-planning.js";
 import { buildIrUnitInventory, getIrNestedClassFieldCallInventoryCandidates } from "../src/ir/identity.js";
-import { makeIrIdentityImportedFunctionResolver } from "../src/ir/imported-functions.js";
+import { makeIrIdentityImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { irUnitFuncRef } from "../src/ir/callable-bindings.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { planIrCompilationByIdentity } from "../src/ir/select-identity.js";
+import { planIrCompilationByIdentity } from "../src/legacy/ir-bridge/selection/select-identity.js";
 import { buildIrOverlayIdentityMaps, planIrOverlayByIdentity } from "../src/codegen/ir-overlay-identity.js";
 import { ts } from "../src/ts-api.js";
 

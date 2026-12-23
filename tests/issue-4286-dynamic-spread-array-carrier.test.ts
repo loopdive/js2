@@ -44,7 +44,7 @@ function flagRoutes(routes) {
         fileName: "dynamic-spread-map.js",
         platform: "node",
         skipSemanticDiagnostics: true,
-        target: "gc",
+        target: "standalone",
       },
     );
     const exports = await instantiate(result);

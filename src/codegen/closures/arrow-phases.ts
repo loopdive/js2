@@ -860,7 +860,6 @@ export function planClosureCaptures(
       !createdInParameterEnvironment &&
       localIdx >= fctx.params.length &&
       ctx.funcMap.has(name) &&
-      ctx.funcMap.get(name) !== ctx.jsStringImports.get(name) &&
       !hasEnclosingParam &&
       bindsMappedFunctionDeclaration(ctx, arrow, name, bindingDeclaration, mappedFunctionDeclaration) &&
       !transitivelyRequiredNames.has(name) &&

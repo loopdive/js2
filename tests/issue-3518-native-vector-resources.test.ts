@@ -5,17 +5,17 @@ import { describe, expect, it } from "vitest";
 import { createEmptyModule, type Instr, type ValType } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { forEachInstrDeep, type IrFunction } from "../src/ir/core/nodes.js";
 import {
   deriveNativeVectorResourcePlan,
   type NativeVectorResourceInput,
 } from "../src/ir/program/native-vector-resources.js";
 import { collectVectorCallableDemands } from "../src/ir/runtime/vector-callables.js";
-import { planPhysicalSetup, planNativeVectorResources } from "../src/ir/program-physical-plan.js";
+import { planPhysicalSetup, planNativeVectorResources } from "../src/ir/prepared-program/program-physical-plan.js";
 import {
   reserveNativeVectorTypes,
   reserveNativeVectorHelper,
@@ -176,7 +176,6 @@ describe("native vector physical resource planning from the complete source fami
       const { program, plan } = prepared();
       const manifest = program.runtime[0]!.prepared.manifest;
       const input: NativeVectorResourceInput = {
-        anchor: plan.anchor,
         functions: program.ir.functions,
         abiEntries: program.abi.entries,
         policy: manifest.policy,
@@ -219,9 +218,9 @@ describe("native vector physical resource planning from the complete source fami
         expect(refusal.kind).toBe("unsupported");
         if (refusal.kind === "planned") throw new Error("whole-family physical execution unexpectedly admitted");
         // 999a6a4235 replaced the "scheduler/promise runtime materialization" refusal with the located gap
-        // report of the source-free physical setup; the family's first gap is its async frames.
+        // report of the source-free physical setup; the family's async frames are among the gaps.
         expect(refusal.detail).toMatch(
-          /^wasmgc:standalone physical setup cannot be materialized \(\d+ gaps\): async frames do not support wasmgc:standalone;/,
+          /^wasmgc:standalone physical setup cannot be materialized \(\d+ gaps\): (.*; )?async frames do not support wasmgc:standalone;/,
         );
         expect(refusal.location.sourceId).toBeDefined();
         expect(program.allocations.size).toBeGreaterThan(0);

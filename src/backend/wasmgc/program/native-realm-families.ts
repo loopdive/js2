@@ -6,6 +6,7 @@
  * `%Object.prototype%`, is the kernel's `object-prototype` wherever a row links or refers to it.
  */
 import {
+  FUNCTION_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   OBJECT_PROTOTYPE_ID,
   type NativeRealmIntrinsic,
@@ -16,20 +17,23 @@ import type {
   NativeBuiltinObject,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
-import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "../../../runtime/contracts/well-known-symbols.js";
 import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
-function realmStorageKey(key: NativeRealmPropertyKey) {
-  return key.kind === "string"
-    ? key.value
-    : key.value === "Symbol.toStringTag"
-      ? WELL_KNOWN_SYMBOL_IDS.toStringTag
-      : undefined;
-}
+/** The kernel's key of a catalog property: a symbol's is its well-known id. */
+const realmStorageKey = (key: NativeRealmPropertyKey): string | number =>
+  key.kind === "string" ? key.value : WELL_KNOWN_SYMBOL_IDS[key.value.slice("Symbol.".length) as WellKnownSymbolName];
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
-/** The kernel's name of the realm object `id`: the root is its `object-prototype`. */
-const kernelId = (id: string): string => (id === OBJECT_PROTOTYPE_ID ? "object-prototype" : id);
+/**
+ * The kernel's name of the realm object `id`: the root is its `object-prototype`, (#8130) Function.prototype its
+ * entry `function-prototype`.
+ */
+const KERNEL_IDS: ReadonlyMap<string, string> = new Map([
+  [OBJECT_PROTOTYPE_ID, "object-prototype"],
+  [FUNCTION_PROTOTYPE_ID, "function-prototype"],
+]);
+const kernelId = (id: string): string => KERNEL_IDS.get(id) ?? id;
 
 /**
  * (#7489) The realm's entry or object for a catalog id, `undefined` where the realm does not hold its value (`values`, the
@@ -51,9 +55,9 @@ export function realmEntryOf(
  * A held row's own properties beyond `length` and `name`, as the kernel defines them (catalog order). `entryOf` names
  * the realm's entry or object for a catalog id, or `undefined` where the realm does not hold that intrinsic: a property
  * naming one is not seeded, and every read that could reach it refuses or aborts at its site
- * (`BUILTIN_REACHABLE_KEYS`). (#7489) Where `accessors` (the program can reach one, `restrictedFunctionAccessors`) an
- * accessor is seeded with its realm getter and setter (%Function.prototype%'s `caller` and `arguments`, both
- * %ThrowTypeError%); (#7739) a getter-only accessor with its getter alone.
+ * (`BUILTIN_REACHABLE_KEYS`). Where `accessors` (`seedsAccessors`) an accessor is seeded with its realm getter and
+ * setter ((#7489) %Function.prototype%'s `caller` and `arguments`, both %ThrowTypeError%); (#7739) a getter-only
+ * accessor with its getter alone.
  */
 export function familyProperties(
   row: NativeRealmIntrinsic,
@@ -62,7 +66,7 @@ export function familyProperties(
 ): NativeBuiltinProperty[] {
   return row.properties.flatMap((property): NativeBuiltinProperty[] => {
     const key = realmStorageKey(property.key);
-    if (key === undefined || (typeof key === "string" && row.callable && SEEDED_BY_THE_KERNEL.has(key))) return [];
+    if (typeof key === "string" && row.callable && SEEDED_BY_THE_KERNEL.has(key)) return [];
     const seeded = (value: NativeBuiltinProperty["value"], writable: boolean): NativeBuiltinProperty[] => [
       {
         key,
@@ -97,9 +101,12 @@ export const isRootMethod = (heldRows: readonly NativeRealmIntrinsic[], row: Nat
       (property) => property.kind === "data" && property.value.kind === "intrinsic" && property.value.id === row.id,
     );
 
-/** (#7580) Whether the realm holds one of the properties the held row `row` fixes (`NativeRealmIntrinsic.fixed`). */
-export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
-  row.properties.some(({ key }) => key.kind === "string" && row.fixed?.includes(key.value));
+/**
+ * (#7580) Whether the realm holds one of the properties the held row `row` fixes (`NativeRealmIntrinsic.fixed`) or
+ * (#8150) guards (`NativeRealmIntrinsic.guarded`).
+ */
+export const holdsMarkedProperty = (row: NativeRealmIntrinsic, mark: "fixed" | "guarded"): boolean =>
+  row.properties.some(({ key }) => key.kind === "string" && row[mark]?.includes(key.value));
 
 /**
  * The held families' ordinary objects, each after the object it links to (catalog order), and (#7574) the root's
@@ -109,28 +116,28 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-  { scriptProperties, createdProperties }: Pick<NativeBuiltinObject, "scriptProperties" | "createdProperties">,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
     .map((row) => ({
       id: row.id,
-      prototype: kernelId(row.prototype!),
+      prototype: row.prototype === null ? null : kernelId(row.prototype),
       ...(row.primitiveData === undefined ? {} : { primitiveData: row.primitiveData }),
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
-      ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
-      ...(row.id === GLOBAL_OBJECT_ID && createdProperties?.length ? { createdProperties } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
-      ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
+      ...(holdsMarkedProperty(row, "fixed") ? { fixed: true as const } : {}),
+      ...(holdsMarkedProperty(row, "guarded") ? { guarded: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;
+  // (#8547) Its accessor `__proto__` is seeded where the realm holds the root complete.
   const held = rootRow.properties.filter(
-    (property) => property.kind === "data" && property.value.kind === "intrinsic" && members.has(property.value.id),
+    (property) =>
+      property.kind === "accessor" || (property.value.kind === "intrinsic" && members.has(property.value.id)),
   );
-  const root = familyProperties({ ...rootRow, properties: held }, entryOf, false);
+  const root = familyProperties({ ...rootRow, properties: held }, entryOf, true);
   return { ...(objects.length === 0 ? {} : { objects }), ...(root.length === 0 ? {} : { root }) };
 }

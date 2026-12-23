@@ -8,15 +8,29 @@ import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
 import type { PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { profileOwnDataReads } from "./inline-own-data-read.js";
+import { specializeNumberRegions } from "./number-regions.js";
 import { fusePropertyReads } from "./fused-property-read.js";
+import { replaceTailFrames } from "./tail-frames.js";
+import { outlineFailureArms } from "./cold-branches.js";
 
-/** Complete the backend-only projection before the compiler encodes its standalone module. */
+/** `WasmModule.javaScriptExports`, for the storage the projection works on. */
+type JavaScriptReadModule = PhysicalModuleStorage & { readonly javaScriptExports?: ReadonlySet<string> };
+
+/**
+ * Complete the backend-only projection before the compiler encodes its standalone module. (#8731) It is the one switch
+ * of proper tail calls: the WASI target does not come here, until its engines are tested with them.
+ */
 export function finalizeInternalGcProgram<
-  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+  M extends JavaScriptReadModule & { invocationContext?: InvocationContextSlots },
 >(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
-  if (closed === mod) return profiling ? profileOwnDataReads(mod, profiling) : mod;
-  return fusePropertyReads(mod, liftInvocationContext(closed), profiling);
+  if (closed === mod) {
+    const complete = replaceTailFrames(mod);
+    return profiling ? profileOwnDataReads(complete, profiling) : complete;
+  }
+  return fusePropertyReads(mod, liftInvocationContext(closed), profiling, (fused) =>
+    replaceTailFrames(specializeNumberRegions(mod, outlineFailureArms(fused))),
+  );
 }
 
 const ANY: ValType = { kind: "anyref" };
@@ -25,16 +39,18 @@ const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
 /** Project a closed Prepared Standalone module's extern carrier onto the GC hierarchy at emission.
  * The embedding only handles numbers or memory. An internal, unexported exception tag cannot be
  * supplied to Exception.getArg outside the module. Imported/exported tags and reference boundaries
- * keep the original model. Preserve producer-owned instructions and sharing between nested bodies.
+ * keep the original model, except (#8773) the exports only JavaScript reads. Preserve producer-owned
+ * instructions and sharing between nested bodies.
  */
-export function internalGcCarriers<M extends PhysicalModuleStorage>(mod: M): M {
+export function internalGcCarriers<M extends JavaScriptReadModule>(mod: M): M {
   if (mod.imports.length || mod.canonicalRuntimeRecGroup || mod.tables.some((t) => t.elementType !== "funcref"))
     return mod;
   const flat = indexPhysicalTypes(mod.types).entries;
   const publicTypes = new Set<number>();
   const addressTaken = new Set<number>();
   const addr = (index: number) => addressTaken.add(mod.functions[physicalFunctionIndex(mod, index)]!.typeIdx);
-  for (const { desc } of mod.exports) {
+  for (const { name, desc } of mod.exports) {
+    if (mod.javaScriptExports?.has(name)) continue;
     switch (desc.kind) {
       case "memory":
         break;

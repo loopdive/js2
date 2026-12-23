@@ -15,7 +15,7 @@
  * arm is the array-like loop (`__extern_length` / `__extern_get_idx`), the
  * same one a legacy site with an untyped receiver takes.
  *
- * The naming contract lives in `ir/array-prototype-borrow-call.ts`; the
+ * The naming contract lives in `ir/arrays/array-prototype-borrow-call.ts`; the
  * template-wrapper mechanics are shared with the dynamic method-call wrapper
  * (`helpers/template-wrapper.ts`, `ir-dynamic-construct.ts`).
  */
@@ -89,7 +89,7 @@ function borrowResultReachesCarrier(ctx: CodegenContext, call: ts.CallExpression
 
 /**
  * Reserve (once per method/arity) the wrapper `name` — the IR names it
- * (`ir/array-prototype-borrow-call.ts`), and only an identifier-safe `method`
+ * (`ir/arrays/array-prototype-borrow-call.ts`), and only an identifier-safe `method`
  * reaches here. Returns its function index, or undefined off the wrapper
  * lanes. Legacy's borrow compiler reports an error only for the methods
  * {@link irArrayPrototypeBorrowWrapperLane} already excludes, so the template

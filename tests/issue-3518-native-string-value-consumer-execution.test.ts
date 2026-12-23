@@ -9,11 +9,11 @@ import {
   emitAcceptedIrProgram,
   emittedProgramBindingIndex,
   emittedStartupAdapterIndex,
-} from "../src/ir/program-consumer.js";
+} from "../src/ir/prepared-program/program-consumer.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { EXTERNREF_TO_F64_INTRINSIC_SIGNATURE } from "../src/ir/core/intrinsics.js";
@@ -177,14 +177,14 @@ async function execute(
         const chunkIndices: number[] = [];
         for (let offset = 0; offset < literalText.length; offset += 10_000)
           chunkIndices.push(literalGlobal(literalText.slice(offset, offset + 10_000), false));
+        // (#7993) The first call copies every chunk into one flat string, which later calls return.
+        const build = materializer.body.find((instruction) => instruction.op === "if");
+        if (build?.op !== "if") throw new Error("materializer has no cached build");
         expect(
-          materializer.body
-            .filter((instruction) => instruction.op === "global.get")
-            .map((instruction) => instruction.index),
+          build.then.filter((instruction) => instruction.op === "global.get").map((instruction) => instruction.index),
         ).toEqual(chunkIndices);
-        expect(materializer.body.filter((instruction) => instruction.op === "struct.new")).toHaveLength(
-          chunkIndices.length - 1,
-        );
+        expect(build.then.filter((instruction) => instruction.op === "array.copy")).toHaveLength(chunkIndices.length);
+        expect(build.then.filter((instruction) => instruction.op === "struct.new")).toHaveLength(1);
       } else {
         const ascii = Array.from(literalText).every((character) => character.charCodeAt(0) <= 0x7f);
         const index = literalGlobal(literalText, utf8Storage && ascii);

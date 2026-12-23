@@ -8,8 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileMulti } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileMulti, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function compileAndRunMulti(files: Record<string, string>, entryFile: string) {
   const result = await compileMulti(files, entryFile);

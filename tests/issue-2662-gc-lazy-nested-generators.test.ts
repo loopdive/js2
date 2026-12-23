@@ -16,9 +16,8 @@
 // Their lazy routing waits on the JS-boundary wrapper (the remaining #2662
 // epic lever). The guard-rail tests below lock that boundary in.
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 import { buildImports } from "../src/runtime.js";
-import { jsFacingExports } from "./helpers/compile.js";
 
 // Local harness that WIRES setExports — the eager-buffer nested-generator path
 // (the guard-rail cases that deliberately stay eager) uses a lazy thunk that

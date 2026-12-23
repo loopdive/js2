@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8071, #8091) Node agreement of a program's printed lines once its jobs have run: the Prepared program prints
+// through `print` (console.log, the native stdout sink the test262 worker reads) and its initializer drains the
+// realm's job queue; node runs the same source and prints once its microtasks have run.
+import { expect } from "vitest";
+import { captureNativeStdout } from "../../scripts/test262-native-drain.mjs";
+import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
+import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
+import { runnerOptions } from "./prepared-node-agreement.js";
+
+const PRINT = "var print = function (value) { console.log(value); };\n";
+
+/** The lines node prints for `body` once its jobs have run. */
+async function nodeLines(body: string): Promise<string[]> {
+  const lines: string[] = [];
+  new Function("print", body)((value: unknown) => lines.push(String(value)));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return lines;
+}
+
+/** The lines the Prepared program of `body` prints; its initializer drains the jobs. */
+export async function preparedLines(body: string): Promise<string[]> {
+  const result = await compileAfterRpc(PRINT + body, runnerOptions());
+  expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
+  const exports = instantiatePreparedArtifact(result).instance.exports;
+  (exports.__module_init as () => void)();
+  const lines: string[] = [];
+  captureNativeStdout(exports, (line: string) => lines.push(line));
+  return lines;
+}
+
+/** `body` prints `lines` on the Prepared path, where node's answer is not the specification's. */
+export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
+  expect(await preparedLines(body)).toEqual(lines);
+
+/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
+export async function printsAsNode(body: string): Promise<void> {
+  const expected = await nodeLines(body);
+  expect(expected.length).toBeGreaterThan(1);
+  expect(await preparedLines(body)).toEqual(expected);
+}

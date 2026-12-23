@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("Issue #289: For-in compile errors -- property enumeration edge cases", () => {
   it("for-in with bare identifier initializer", async () => {

@@ -366,11 +366,7 @@ export function tryCompileStandaloneSplitSeparator(
     }
   };
 
-  if (
-    ctx.nativeStrings &&
-    ctx.anyStrTypeIdx >= 0 &&
-    (sepExpr === undefined || isDefinitelyUndefinedExpr(ctx, sepExpr))
-  ) {
+  if (ctx.anyStrTypeIdx >= 0 && (sepExpr === undefined || isDefinitelyUndefinedExpr(ctx, sepExpr))) {
     const elemType: ValType = { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx };
     const vecTypeIdx = getOrRegisterVecType(ctx, `ref_${ctx.anyStrTypeIdx}`, elemType);
     const arrTypeIdx = getArrTypeIdxFromVec(ctx, vecTypeIdx);

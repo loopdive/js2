@@ -122,7 +122,7 @@ export function nullableNativeStringElemBindingType(
   decl: ts.VariableDeclaration,
   resolved: ValType,
 ): ValType {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return resolved;
+  if (ctx.anyStrTypeIdx < 0) return resolved;
   if (resolved.kind !== "ref" || resolved.typeIdx !== ctx.anyStrTypeIdx) return resolved;
   if (!isBlockScopedDeclaration(decl)) return resolved;
   const initializer = decl.initializer;

@@ -1,0 +1,32 @@
+{
+  "about": "#7707 reviewed manifest, owned by scripts/hooks/changed-root-tests.sh (see scripts/lib/prepared-agreement-pins.mjs). Each file was verified green on main, alone, with the hook's own vitest invocation; seconds is that run's wall time. Budget: about 6 min per root-tests shard (3 shards). A pin that goes red parks every IR PR, so add only files green on main, and drop or fix a red one at once. The triggers include every tests/ helper a pin imports, directly or not (tests/hooks/changed-root-tests.test.ts checks it).",
+  "measured": "2026-12-16, origin/main 9bd67d301c5, 4-core box at load 1-2.6",
+  "triggers": [
+    "src/ir/",
+    "src/codegen/registry/imports.ts",
+    "src/checker/oracle.ts",
+    "tests/helpers/prepared-node-agreement.ts",
+    "tests/helpers/prepared-compile-after-rpc.ts",
+    "tests/helpers/function-expression-cases.ts",
+    "tests/equivalence/helpers.ts",
+    "scripts/prepared-agreement-pins.json"
+  ],
+  "files": [
+    { "path": "tests/issue-7354-f1-function-expressions.test.ts", "seconds": 23 },
+    { "path": "tests/issue-7354-f1b-function-objects.test.ts", "seconds": 29 },
+    { "path": "tests/issue-7354-f2-calls-through-values.test.ts", "seconds": 33 },
+    { "path": "tests/issue-7354-l0c-captured-writes.test.ts", "seconds": 44 },
+    { "path": "tests/issue-7487-function-source-text.test.ts", "seconds": 21 },
+    { "path": "tests/issue-7487-prepared-literal-function.test.ts", "seconds": 56 },
+    { "path": "tests/issue-7354-l0b-expressions.test.ts", "seconds": 30 },
+    { "path": "tests/issue-7354-l0b-statements.test.ts", "seconds": 36 },
+    { "path": "tests/issue-7354-o-objects.test.ts", "seconds": 25 },
+    { "path": "tests/issue-7710-object-keys.test.ts", "seconds": 32 },
+    { "path": "tests/prepared-object-shorthand-methods.test.ts", "seconds": 24 },
+    { "path": "tests/prepared-in-operator.test.ts", "seconds": 42 },
+    { "path": "tests/issue-7354-t2-isnan.test.ts", "seconds": 30 },
+    { "path": "tests/issue-7608-globalthis.test.ts", "seconds": 25 },
+    { "path": "tests/issue-7354-t2-string-number-add.test.ts", "seconds": 30 },
+    { "path": "tests/prepared-string-concat.test.ts", "seconds": 36 }
+  ]
+}

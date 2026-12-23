@@ -98,29 +98,6 @@ export function fnShadowSlot(ctx: CodegenContext, name: string): number {
   return idx;
 }
 
-/**
- * (#4648) Keep the cached slot indices in step when a LATE import global is
- * inserted below them.
- *
- * `fnShadowSlot` caches an ABSOLUTE global index. On the JS-host lane every
- * string literal becomes an imported `string_constants` global, and one added
- * after a slot was minted shifts the whole module-global range — so the cached
- * index silently names a DIFFERENT global. Observed on
- * `asyncHelpers-asyncTest-then-rejects`: the write arm's `global.set` landed on
- * the `var realDone = $DONE` module global instead of the slot, and the later
- * `realDone()` trapped on a null closure struct. Standalone never saw it
- * (native strings are not import globals), which is why #4630 shipped without
- * this. Same discipline as `newTargetGlobalIdx` / `holeGlobalIdx` /
- * `sharedEmptyVecGlobals` in registry/imports.ts.
- */
-export function shiftFnShadowSlots(ctx: CodegenContext, threshold: number, delta: number): void {
-  const slots = slotsByCtx.get(ctx);
-  if (!slots) return;
-  for (const [name, idx] of slots) {
-    if (idx >= threshold) slots.set(name, idx + delta);
-  }
-}
-
 /** Run `emit` with the shadow READ arm suppressed (for compiling the static fallback). */
 export function withShadowReadSuppressed<T>(emit: () => T, name?: string): T {
   readSuppression++;

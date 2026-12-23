@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as driver from "../src/compiler/ir-program-driver.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
-import type { PreparedIrProgram } from "../src/ir/program.js";
+import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,

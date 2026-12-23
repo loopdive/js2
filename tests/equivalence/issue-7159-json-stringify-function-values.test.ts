@@ -5,7 +5,7 @@
 // and `[C]` renders `null`. A class VALUE is a `$C` struct singleton, so the
 // codec's closed-struct classifier walked it as an instance (`{}`, `{"y":0}`)
 // and its `toJSON` dispatcher found the INSTANCE method. Each row is diffed
-// against native JS on the gc (native-first), standalone and wasi lanes.
+// against native JS on the standalone and wasi lanes.
 //
 // NOT covered: a callable at the TOP level. node answers `undefined`; the codec
 // roots coalesce "no serialisation" to `"null"`, because a `JSON.stringify`
@@ -13,9 +13,7 @@
 // `console.log(JSON.stringify(undefined))` traps on the same slot today). The
 // `it.skip` rows below pin those programs for #6734.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { buildImports as buildRuntimeImports, instantiateWasm } from "../../src/runtime.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime, readStandaloneStdout } from "./standalone-helpers.js";
 
 // Standalone returns a native string struct, so every row returns a numeric
 // digest (-1 for `undefined`) and all lanes compare numbers.
@@ -40,12 +38,9 @@ const NOT_ON_WASI = new Set([
 async function expectSameOnAllLanes(name: string, body: string): Promise<void> {
   const src = `${ENC}function value(): string | undefined { ${body} }\nexport function test(): number { return enc(value()); }`;
   const expected = evaluateAsJs(src).test!();
-  const targets = NOT_ON_WASI.has(name)
-    ? ([undefined, "standalone"] as const)
-    : ([undefined, "standalone", "wasi"] as const);
-  for (const target of targets) {
-    const lane = target ?? "gc";
-    const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
+  const targets = NOT_ON_WASI.has(name) ? (["standalone"] as const) : (["standalone", "wasi"] as const);
+  for (const lane of targets) {
+    const result = await compile(src, { fileName: "probe.ts", target: lane });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);
     expect((instance.exports.test as () => unknown)(), lane).toBe(expected);
@@ -143,7 +138,7 @@ describe("#7159 JSON.stringify of function values (class constructors included)"
 });
 
 // The issue's property / array programs, printed through console.log as the
-// report showed them (gc native-first and standalone; the digest rows cover wasi).
+// report showed them (standalone; the digest rows cover wasi).
 const PRINTED: Record<string, string> = {
   property: `class C { #x = 1 }\nconsole.log(JSON.stringify({ a: C }));`,
   array: `class C { #x = 1 }\nconsole.log(JSON.stringify([C]));`,
@@ -156,44 +151,18 @@ function runV8(src: string): string[] {
   return out;
 }
 
-async function runPrinted(src: string, target: "standalone" | "gc"): Promise<string[]> {
-  const result = await compile(src, {
-    fileName: "probe.js",
-    deferTopLevelInit: true,
-    ...(target === "standalone" ? { target: "standalone" as const, hostBridge: "always" as const } : {}),
-  });
+async function runPrinted(src: string): Promise<string[]> {
+  const result = await compile(src, { fileName: "probe.js", deferTopLevelInit: true });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-  const out: string[] = [];
-  type Exports = Record<string, ((...a: number[]) => number) | undefined>;
-  if (target === "gc") {
-    const built = buildRuntimeImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    const origLog = console.log;
-    console.log = (...a: unknown[]) => out.push(a.map(String).join(" "));
-    try {
-      (instance.exports as Exports).__module_init?.();
-    } finally {
-      console.log = origLog;
-    }
-    return out;
-  }
   const { instance } = await WebAssembly.instantiate(result.binary, {});
-  const exp = instance.exports as Exports;
-  exp.__module_init?.();
-  const len = exp.__stdout_prepare!() | 0;
-  let sink = "";
-  for (let i = 0; i < len; i++) sink += String.fromCharCode(exp.__stdout_char!(i) & 0xffff);
-  for (const line of sink.split("\n")) if (line.length > 0) out.push(line);
-  return out;
+  (instance.exports as Record<string, (() => void) | undefined>).__module_init?.();
+  return readStandaloneStdout(instance);
 }
 
 describe("#7159 printed output", () => {
-  for (const target of ["gc", "standalone"] as const) {
-    for (const [name, src] of Object.entries(PRINTED)) {
-      it(`${target === "gc" ? "gc native-first" : "standalone"}: ${name}`, async () => {
-        expect(await runPrinted(src, target)).toEqual(runV8(src));
-      });
-    }
+  for (const [name, src] of Object.entries(PRINTED)) {
+    it(`standalone: ${name}`, async () => {
+      expect(await runPrinted(src)).toEqual(runV8(src));
+    });
   }
 });

@@ -75,7 +75,7 @@ async function runJs(body: string): Promise<{ main: number; ctl: number }> {
   return { main: exports.main!(), ctl: exports.ctl!() };
 }
 
-async function runTs(source: string, target: "gc" | "standalone"): Promise<number> {
+async function runTs(source: string, target: "standalone" | "standalone"): Promise<number> {
   const result = await compile(source, { fileName: "test.ts", target });
   if (!result.success) throw new Error(result.errors.map((error) => error.message).join(" | "));
   const built = buildImports(result.imports, {}, result.stringPool);
@@ -90,11 +90,8 @@ describe("#7497 — a narrowed BigInt keeps its carrier for a reference consumer
   });
 });
 
-describe.each(["gc", "standalone"] as const)(
-  "#7497 — a narrowed BigInt keeps its carrier (%s, TypeScript)",
-  (target) => {
-    it.each(TS_ROWS)("%s", async (_, source) => {
-      expect(await runTs(source, target)).toBe(1);
-    });
-  },
-);
+describe.each(["standalone"] as const)("#7497 — a narrowed BigInt keeps its carrier (%s, TypeScript)", (target) => {
+  it.each(TS_ROWS)("%s", async (_, source) => {
+    expect(await runTs(source, target)).toBe(1);
+  });
+});

@@ -7,7 +7,7 @@ import {
   compile,
   readFileSync,
   resolve,
-} from "./helpers.js";
+} from "./standalone-helpers.js";
 
 describe("IIFE and call expression edge cases", () => {
   it("IIFE with no args", async () => {

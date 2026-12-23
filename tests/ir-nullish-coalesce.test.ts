@@ -19,9 +19,8 @@
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 const ENV_STUB = {
   console_log_number: () => {},

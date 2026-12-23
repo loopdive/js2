@@ -75,14 +75,13 @@ describe("#6751 — CJS export written through an alias of `module`", () => {
     expect(await runStandalone("direct", DIRECT_LIB)).toEqual({ words: 3, kind: 1, selfAlias: 1 });
   });
 
-  it("adopts the module object's exports slot only when `module` is aliased and the option is on", () => {
+  it("adopts the module object's exports slot only when `module` is aliased", () => {
     const footer = "if (module.exports !== exports) __cjs_default_export = module.exports;";
-    expect(rewriteCjsRequire(ALIASED_LIB, { aliasedModuleExports: true })).toContain(footer);
-    // JS-host (option off) output is unchanged.
-    expect(rewriteCjsRequire(ALIASED_LIB)).not.toContain(footer);
-    expect(rewriteCjsRequire(ALIASED_LIB)).toContain("const module = {};");
+    expect(rewriteCjsRequire(ALIASED_LIB)).toContain(footer);
     // No alias of `module`: nothing to observe, so no footer either.
     const literalOnly = "exports.a = 1;\nmodule.exports.b = 2;\n";
-    expect(rewriteCjsRequire(literalOnly, { aliasedModuleExports: true })).toBe(rewriteCjsRequire(literalOnly));
+    const rewritten = rewriteCjsRequire(literalOnly);
+    expect(rewritten).not.toContain(footer);
+    expect(rewritten).toContain("const module = {};");
   });
 });

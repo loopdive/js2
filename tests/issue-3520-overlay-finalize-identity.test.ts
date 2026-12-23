@@ -9,7 +9,10 @@ import {
   type IrPlanningIdentityContext,
   type IrPlanningIdentityInvariantCode,
 } from "../src/ir/planning-identity.js";
-import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../src/ir/promise-delay-lowering.js";
+import type {
+  IrPromiseDelayLoweringPlan,
+  IrPromiseDelayLoweringPlans,
+} from "../src/ir/async/promise-delay-lowering.js";
 import { ts } from "../src/ts-api.js";
 import type { CodegenContext } from "../src/codegen/context/types.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";

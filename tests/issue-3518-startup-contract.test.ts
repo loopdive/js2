@@ -8,7 +8,7 @@ import {
   IrModuleInitPlanInvariantError,
   reconcileIrModuleInitPlan,
   verifyIrModuleInitPlan,
-} from "../src/ir/module-init-plan.js";
+} from "../src/ir/modules/module-init-plan.js";
 import type { IrModuleInitPlan, IrModuleInitTarget } from "../src/ir/program/startup.js";
 
 function build(source: string, target: IrModuleInitTarget = "standalone", deferTopLevelInit = false) {

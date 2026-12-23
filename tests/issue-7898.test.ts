@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * #7898 — the Prepared path's class-value rules (#7840, `src/ir/prepared-class-refusals.ts`) count only value reads of a
+ * #7898 — the Prepared path's class-value rules (#7840, `src/ir/classes/prepared-class-refusals.ts`) count only value reads of a
  * class binding. A name in a type position (an annotation, a type alias or interface body, a type-level `typeof`) is
  * erased and reads nothing, so it no longer refuses the whole program at select.
  */
 import { describe, expect, it } from "vitest";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 
 const FN = "export function f(a: number): number { return a + 1; }\n";

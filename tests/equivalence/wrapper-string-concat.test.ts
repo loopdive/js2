@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 
 describe("String wrapper type in + operator (#649)", () => {
   it("new String('1') + number compiles without type error", async () => {

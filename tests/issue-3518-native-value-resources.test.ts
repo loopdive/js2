@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 import {
@@ -144,7 +144,7 @@ describe("native primitive resources: executed bodies, not signature-only admiss
     const { program, plan } = actual();
     expect(plan.owners).toEqual(program.ir.functions.map((fn) => fn.unitId));
     expect(plan.owners.length).toBeGreaterThan(0);
-    expect(executed().census.completedFunctions).toBe(8);
+    expect(executed().census.completedFunctions).toBe(9);
     expect(executed().census.completedGlobals).toBe(1);
     expect(executed().census.types).toBeGreaterThanOrEqual(6);
   });
@@ -382,7 +382,7 @@ describe("native value producer completion authority", () => {
     });
   // Mandatory countermodels: returning from an intercepted ledger operation is
   // not proof that its token entered the ledger's successful-fill map.
-  for (const omitted of [0, 1, 2, 3])
+  for (const omitted of [0, 1, 2, 3, 4])
     it(`rejects nonthrowing omission of fill ${omitted}`, () => {
       const positive = filled();
       expect(requireCompletedNativeValues(positive.tx, positive.pack, positive.plan, positive.dependencies)).toBe(
@@ -402,7 +402,7 @@ describe("native value producer completion authority", () => {
         return fn(...args);
       });
       fillNativeValueResources(state.tx, state.pack, state.dependencies);
-      expect(calls).toBe(4);
+      expect(calls).toBe(5);
       expect(() => requireCompletedNativeValues(state.tx, state.pack, state.plan, state.dependencies)).toThrow();
     });
   it("rejects post-fill type drift via completion accessor", () => {

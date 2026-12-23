@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrUnitId } from "../ir/identity.js";
-import type { IrProgramCallableBindingGraph } from "../ir/program-callable-bindings.js";
+import type { IrProgramCallableBindingGraph } from "../ir/prepared-program/program-callable-bindings.js";
 
 declare module "./context/types.js" {
   interface CodegenContext {

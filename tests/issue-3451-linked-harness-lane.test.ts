@@ -74,7 +74,9 @@ describe("#3451 P3 — linked-harness shadow lane is opt-in", () => {
     // (#6723 P2) The gate lives in `test262OracleLane`; standalone is admitted
     // only under the explicit TEST262_STANDALONE_LINKED=1 opt-in (unit-tested in
     // tests/issue-6723-p1-harness-cache-lane.test.ts).
-    expect(shared).toContain("const ORACLE_LANE = test262OracleLane({");
+    // (#7354) A required-prepared run pins the honest lane before the gate.
+    expect(shared).toContain("const ORACLE_LANE = REQUIRED_PREPARED");
+    expect(shared).toContain(": test262OracleLane({");
     expect(shared).toContain("standaloneLinked: process.env.TEST262_STANDALONE_LINKED,");
     expect(shared).toContain('const LINKED_HARNESS_ORACLE = ORACLE_LANE === "linked-harness"');
     // The split is computed ONLY when the lane is on; otherwise the message is
@@ -153,19 +155,16 @@ describe("#3451 P3 — linked-harness shadow lane is opt-in", () => {
 // the linked lane was a shadow. Now that these two lines decide which oracle
 // produces the PUBLISHED conformance number, they get the same source-level
 // protection the gating expressions above have.
-describe("#3451 slice 6 — the authoritative host lane runs the linked oracle", () => {
+describe("#3451 slice 6 — the linked oracle in the remaining shard matrices", () => {
   const workflow = read(".github/workflows/test262-sharded.yml");
+  const legacyShards = read(".github/workflows/test262-legacy-shards.yml");
 
-  it("both authoritative shard matrices set TEST262_ORACLE_MODE=linked", () => {
-    // Once per job env (`test262-shard`, `test262-shard-mg`) plus (#6723 P2)
-    // the dispatch-only standalone linked SHADOW job — and nowhere else, so the
-    // audit lane cannot drift back into linked mode.
-    expect(workflow.match(/^ {6}TEST262_ORACLE_MODE: linked$/gm)).toHaveLength(3);
-    const audit = workflow.slice(
-      workflow.indexOf("  test262-honest-audit:"),
-      workflow.indexOf("  merge-honest-audit-report:"),
-    );
-    expect(audit).not.toMatch(/^ {6}TEST262_ORACLE_MODE:/m);
+  it("the shard matrix and the standalone linked shadow set TEST262_ORACLE_MODE=linked", () => {
+    // The legacy shard matrix plus (#6723 P2) the dispatch-only standalone linked
+    // SHADOW job. The JS-host `test262-shard-mg` matrix and honest audit lane
+    // are deleted (#8057).
+    expect(legacyShards.match(/^ {6}TEST262_ORACLE_MODE: linked$/gm)).toHaveLength(1);
+    expect(workflow.match(/^ {6}TEST262_ORACLE_MODE: linked$/gm)).toHaveLength(1);
     const shadow = workflow.slice(
       workflow.indexOf("  test262-standalone-linked:"),
       workflow.indexOf("  merge-standalone-linked-report:"),
@@ -173,29 +172,17 @@ describe("#3451 slice 6 — the authoritative host lane runs the linked oracle",
     expect(shadow).toContain("TEST262_ORACLE_MODE: linked");
     expect(shadow).toContain('TEST262_STANDALONE_LINKED: "1"');
     expect(shadow).toContain("TEST262_RESULT_PREFIX: test262-standalone-linked");
-    // The result prefix is deliberately untouched, which is what keeps
-    // merge-report / regression gate / promote-baseline / Pages wired as-is.
-    expect(workflow).toContain("TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}");
-    expect(workflow).toContain("TEST262_RESULT_PREFIX: ${{ matrix.result_prefix }}");
+    expect(legacyShards).toContain("TEST262_RESULT_PREFIX: ${{ matrix.target.result_prefix }}");
   });
 
-  it("the retired honest host audit job cannot run", () => {
-    expect(workflow).toContain("  test262-honest-audit:");
-    expect(workflow).toContain("  merge-honest-audit-report:");
-    expect(workflow).toContain("TEST262_RESULT_PREFIX: test262-honest");
-    expect(workflow).toContain("RUN_TIMESTAMP: ${{ github.run_id }}-honest-chunk${{ matrix.chunk }}");
-    // Schedule + opt-in dispatch only: never pull_request / merge_group / push.
-    const audit = workflow.slice(
-      workflow.indexOf("  test262-honest-audit:"),
-      workflow.indexOf("  merge-honest-audit-report:"),
-    );
-    expect(audit).toContain("if: false # JS-host Test262 is retired.");
-    expect(workflow).toContain("      honest_audit:");
+  it("the retired honest host audit job is deleted (#8057)", () => {
+    expect(workflow).not.toContain("  test262-honest-audit:");
+    expect(workflow).not.toContain("  merge-honest-audit-report:");
     expect(workflow).not.toContain("inputs.linked_lane");
   });
 
-  it("the parity report is called with the roles the flip assigns", () => {
-    expect(workflow).toContain("--authoritative-label linked");
-    expect(workflow).toContain("--audit-label honest");
+  it("the standalone shadow parity report keeps honest authoritative", () => {
+    expect(workflow).toContain("--authoritative-label honest");
+    expect(workflow).toContain("--audit-label linked");
   });
 });

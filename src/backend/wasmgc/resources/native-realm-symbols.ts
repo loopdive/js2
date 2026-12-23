@@ -16,6 +16,8 @@ import {
   LAST_WELL_KNOWN_SYMBOL_ID,
   buildIsSymbolDefinition,
   buildSymbolCreateDefinition,
+  buildSymbolForDefinition,
+  buildSymbolKeyForDefinition,
   buildSymbolDescriptionDefinition,
   buildSymbolDescriptionGetterDefinition,
 } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
@@ -35,26 +37,41 @@ export function reserveNativeRealmSymbols(
   key: string,
   features: readonly OrdinaryObjectRuntimeFeature[],
   intrinsics: readonly string[],
+  symbols: NativeSymbolCarrierReservations,
+  equals: FunctionReservation,
 ) {
   const reserve = (name: string, results: typeof EXT | typeof I32) =>
     tx.reserveFunction(`${key}:${name}`, `__realm_symbol_${name}`, { params: [EXT], results: [results] });
   const called = (feature: OrdinaryObjectRuntimeFeature) => features.includes(feature);
   const isSymbol = called("js.object.is-symbol") ? reserve("is", I32) : undefined;
-  const create = called("js.object.symbol-create") ? reserve("create", EXT) : undefined;
+  const symbolFor = called("js.object.symbol-for") ? reserve("for", EXT) : undefined;
+  const keyFor = called("js.object.symbol-key-for") ? reserve("key_for", EXT) : undefined;
+  const table = symbols.types.internArray.typeIndex;
+  const registry =
+    (symbolFor || keyFor) &&
+    tx.reserveGlobal(`${key}:registry`, "__symbol_registry", { kind: "ref_null", typeIdx: table }, true);
+  const create = called("js.object.symbol-create") || symbolFor ? reserve("create", EXT) : undefined;
   /** The last id the realm gave a Symbol: it counts new ones up from the last well-known id. */
   const lastId = create && tx.reserveGlobal(`${key}:last-id`, "__symbol_last_id", I32, true);
   const description = called("js.object.symbol-description") ? reserve("description", EXT) : undefined;
   const getter = holdsSymbolDescriptionGetter(intrinsics) ? reserve("description_getter", EXT) : undefined;
 
-  function fill(
-    kernel: BuiltinFunctionPropertyOperands,
-    d: { readonly symbols: NativeSymbolCarrierReservations; readonly anyStringTypeIdx: number },
-  ): void {
-    const symbol = d.symbols.types.symbol.typeIndex;
+  function fill(kernel: BuiltinFunctionPropertyOperands, d: { readonly anyStringTypeIdx: number }): void {
+    const symbol = symbols.types.symbol.typeIndex;
     if (isSymbol) tx.fillFunction(isSymbol, buildIsSymbolDefinition(symbol));
     if (create && lastId) {
       tx.fillGlobal(lastId, [{ op: "i32.const", value: LAST_WELL_KNOWN_SYMBOL_ID }]);
       tx.fillFunction(create, buildSymbolCreateDefinition(symbol, d.anyStringTypeIdx, tx.physicalIndex(lastId)));
+    }
+    if (registry) {
+      tx.fillGlobal(registry, [{ op: "ref.null", typeIdx: table }]);
+      const operands = { symbol, table, global: tx.physicalIndex(registry) };
+      if (symbolFor && create)
+        tx.fillFunction(
+          symbolFor,
+          buildSymbolForDefinition(operands, d.anyStringTypeIdx, equals.handle, create.handle),
+        );
+      if (keyFor) tx.fillFunction(keyFor, buildSymbolKeyForDefinition(operands));
     }
     if (description)
       tx.fillFunction(description, buildSymbolDescriptionDefinition(symbol, d.anyStringTypeIdx, kernel.text));
@@ -73,12 +90,16 @@ export function reserveNativeRealmSymbols(
   return Object.freeze({
     isSymbol,
     create,
+    symbolFor,
+    keyFor,
     description,
     algorithms: Object.freeze<Record<string, FunctionReservation>>(
       getter ? { [SYMBOL_DESCRIPTION_GETTER_ID]: getter } : {},
     ),
-    functions: Object.freeze([isSymbol, create, description, getter].flatMap((token) => (token ? [token] : []))),
-    globals: Object.freeze(lastId ? [lastId] : []),
+    functions: Object.freeze(
+      [isSymbol, create, symbolFor, keyFor, description, getter].flatMap((token) => (token ? [token] : [])),
+    ),
+    globals: Object.freeze([lastId, registry].flatMap((token) => (token ? [token] : []))),
     fill,
   });
 }

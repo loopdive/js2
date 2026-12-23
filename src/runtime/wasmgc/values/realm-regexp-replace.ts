@@ -24,6 +24,9 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
+import { objectFlags } from "./ordinary-object-descriptor-common.js";
+import { asEq } from "./prototype-receiver-bodies.js";
+import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs, regExpFlagSet } from "./regexp-shared-instrs.js";
@@ -357,20 +360,55 @@ function capture(f: ReplaceFrame): Instr[] {
 /**
  * `__realm_regexp_global(regexp) -> i32`: whether the RegExp is global, read from its matcher, where its only own
  * property is `lastIndex` (which it is created with and cannot lose). Any other own property may be a `flags`,
- * `global` or `unicode` that Get(R, "flags") would see instead, so the answer is `shadowed`.
+ * `global` or `unicode` that Get(R, "flags") would see instead, so the answer is `shadowed`. The caller has excluded a
+ * RegExp that inherits from another prototype. (#8150) With `guard` (the
+ * global holding %RegExp.prototype%), so is any RegExp once a write has changed that object (cleared its guard mark),
+ * and %RegExp.prototype% itself, whose `flags` is `""`, answers not global while it is unchanged.
  */
 export function regExpGlobalBody(d: {
   readonly object: TypeHandle;
   readonly matcherField: number;
   readonly carrier: TypeHandle;
+  readonly guard?: { readonly prototype: number; readonly objectTypeIdx: number };
 }): { locals: LocalDef[]; body: Instr[] } {
   const [object, matcher] = [1, 2];
+  const intact: Instr[] = d.guard
+    ? [
+        ...objectFlags(d.guard.objectTypeIdx, [{ op: "global.get", index: d.guard.prototype }]),
+        int(BUILTIN_GUARDED_FLAG),
+        { op: "i32.and" },
+        int(0),
+        { op: "i32.ne" },
+      ]
+    : [];
+  const prototype: Instr[] = d.guard
+    ? [
+        ...asEq(get(0)),
+        ...asEq({ op: "global.get", index: d.guard.prototype }),
+        { op: "ref.eq" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...intact,
+            {
+              op: "if",
+              blockType: { kind: "val", type: I32 },
+              then: [int(0)],
+              else: [int(REGEXP_GLOBAL_ANSWER.shadowed)],
+            },
+            { op: "return" },
+          ],
+        },
+      ]
+    : [];
   return {
     locals: [
       { name: "object", type: { kind: "ref", typeIdx: d.object } },
       { name: "matcher", type: { kind: "ref", typeIdx: d.carrier } },
     ],
     body: [
+      ...prototype,
       get(0),
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: d.object },
@@ -378,6 +416,7 @@ export function regExpGlobalBody(d: {
       { op: "struct.get", typeIdx: d.object, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
       int(1),
       { op: "i32.eq" },
+      ...(d.guard ? [...intact, { op: "i32.and" } as Instr] : []),
       {
         op: "if",
         blockType: { kind: "val", type: I32 },

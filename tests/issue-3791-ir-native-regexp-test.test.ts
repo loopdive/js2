@@ -261,7 +261,7 @@ describe("#3791 standalone native RegExp.test IR bridge", () => {
 
   it.each([
     ["standalone fast", { target: "standalone" as const, fast: true }],
-    ["gc fast", { target: "gc" as const, fast: true }],
+    ["gc fast", { target: "standalone" as const, fast: true }],
   ])("keeps numeric-array globals on direct codegen for %s", async (_label, mode) => {
     const result = await compile(
       `

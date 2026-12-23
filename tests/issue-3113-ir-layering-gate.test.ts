@@ -144,6 +144,20 @@ describe("#3113 — IR→codegen layering ratchet", () => {
       expect(res.stderr).toContain("ir/a.ts: codegen imports INCREASED 1 → 2");
     });
 
+    it("counts an import of src/legacy/ like one of src/codegen/ (#8178)", () => {
+      mkdirSync(join(src, "legacy", "ir-bridge"), { recursive: true });
+      writeFileSync(join(src, "legacy", "ir-bridge", "glue.ts"), "export const GLUE = 4;\n");
+      writeIr({
+        "a.ts": 'import { VOCAB } from "../codegen/vocab.js";\nexport const a = VOCAB;\n',
+        "b.ts":
+          'import type { GLUE } from "../legacy/ir-bridge/glue.js";\nexport const b = 1 as unknown as typeof GLUE;\n',
+      });
+
+      const res = runGate(["--src", src, "--baseline", baseline]);
+      expect(res.status).toBe(1);
+      expect(res.stderr).toContain("NEW file with codegen imports: ir/b.ts (1 import line)");
+    });
+
     it("does NOT count src/codegen-linear/ — a sibling backend, not the codegen layer", () => {
       writeIr({
         "a.ts":

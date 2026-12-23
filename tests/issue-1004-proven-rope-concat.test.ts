@@ -19,7 +19,7 @@ async function compileNative(source: string, enabled = true) {
     const result = await compile(source, {
       fileName: "proven-rope.ts",
       fast: true,
-      target: "gc",
+      target: "standalone",
       optimize: 0,
       emitWat: true,
     });

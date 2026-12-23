@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { declaredTypesKey } from "../src/backend/wasmgc/resources/native-resource-declarations.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { forEachInstrDeep, type IrInstrRefCellNew } from "../src/ir/core/nodes.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
@@ -237,7 +238,8 @@ describe("issued scalar mutable-cell ownership", () => {
     const f = fixture();
     expect(f.requirements.refCells).toHaveLength(2);
     const late = f.requirements.refCells[1]!;
-    f.tx.reserveType(`${f.requirements.key}:ref-cell:${late.id}`, { kind: "struct", name: "existing", fields: [] });
+    const lateKey = `${f.requirements.key}:ref-cell:${declaredTypesKey([late.inner])}`;
+    f.tx.reserveType(lateKey, { kind: "struct", name: "existing", fields: [] });
     noAllocation(f, () => reserveNativeRefCells(f.tx, f.requirements), /key/);
   });
   it("resolves only the actual scalar and allocation association", () => {

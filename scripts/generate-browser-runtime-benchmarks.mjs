@@ -9,24 +9,6 @@ import os from "node:os";
 
 const ROOT = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const PUBLIC_DIR = resolve(ROOT, "website", "public");
-const PLAYGROUND_RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "playground-benchmark-sidebar.json");
-const PLAYGROUND_PUBLIC_PATH = resolve(
-  ROOT,
-  "website",
-  "public",
-  "benchmarks",
-  "results",
-  "playground-benchmark-sidebar.json",
-);
-const PLAYGROUND_PLAYGROUND_PUBLIC_PATH = resolve(
-  ROOT,
-  "website",
-  "playground",
-  "public",
-  "benchmarks",
-  "results",
-  "playground-benchmark-sidebar.json",
-);
 const BROWSER_RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "browser-runtime-benchmarks.json");
 const BROWSER_PUBLIC_PATH = resolve(
   ROOT,
@@ -74,10 +56,6 @@ function ensureParent(path) {
 function copyFileTo(source, destination) {
   ensureParent(destination);
   copyFileSync(source, destination);
-}
-
-function readJson(path) {
-  return JSON.parse(readFileSync(path, "utf8"));
 }
 
 function writeJson(path, value) {
@@ -242,16 +220,7 @@ function extractJson(text) {
   throw new Error(`Unable to parse Playwright result JSON from output:\n${text}`);
 }
 
-function mergeRuntimeSnapshots(nodeRows, browserRows) {
-  const browserPaths = new Set(browserRows.map((row) => row.path));
-  return [...nodeRows.filter((row) => !browserPaths.has(row.path)), ...browserRows];
-}
-
 async function main() {
-  if (!existsSync(PLAYGROUND_RESULTS_PATH)) {
-    throw new Error(`Missing compute runtime snapshot: ${PLAYGROUND_RESULTS_PATH}`);
-  }
-
   // Skip browser benchmarks if Playwright is not available (e.g. CI runners)
   const pwcli = playwrightWrapperPath();
   if (!existsSync(pwcli)) {
@@ -284,18 +253,13 @@ async function main() {
     // the committed JSON. If `extractJson` throws, the catch block in
     // `main().catch(...)` will surface it and the on-disk artifacts stay
     // unchanged (acceptance criterion #5).
-    const browserRows = extractJson(rawOutput);
+    // (#8054) The page measures the loadtime assets, which `generate-size-benchmarks.ts` compiles on the Prepared
+    // path; a DOM entry comes back as a row paused until #8053. Every row names the path.
+    const browserRows = extractJson(rawOutput).map((row) => ({ ...row, compilerPath: "prepared-ir" }));
     writeJson(BROWSER_RESULTS_PATH, browserRows);
     copyFileTo(BROWSER_RESULTS_PATH, BROWSER_PUBLIC_PATH);
 
-    const computeRows = readJson(PLAYGROUND_RESULTS_PATH);
-    const mergedRows = mergeRuntimeSnapshots(computeRows, browserRows);
-    writeJson(PLAYGROUND_RESULTS_PATH, mergedRows);
-    copyFileTo(PLAYGROUND_RESULTS_PATH, PLAYGROUND_PUBLIC_PATH);
-    copyFileTo(PLAYGROUND_RESULTS_PATH, PLAYGROUND_PLAYGROUND_PUBLIC_PATH);
-
     console.log(`Wrote ${BROWSER_RESULTS_PATH}`);
-    console.log(`Updated ${PLAYGROUND_RESULTS_PATH}`);
   } finally {
     // `server.close()` waits for in-flight requests to finish; combined
     // with the bounded eval timeout this is now guaranteed to exit.

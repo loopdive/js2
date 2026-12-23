@@ -1,0 +1,123 @@
+// #8155, #8636: the six-hourly refresh of the site's IR standalone figures.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  decide,
+  MEASUREMENT_WORKFLOW,
+  PRODUCER_JOB,
+  REFRESH_INTERVAL_MS,
+  REFRESH_MAX_PARALLEL,
+  refresh,
+} from "./test262-ir-site-refresh.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const TIP = "tip";
+const START = "2026-12-22T10:00:00Z";
+const run = (fields) => ({
+  id: 1,
+  event: "workflow_dispatch",
+  status: "completed",
+  head_sha: "older",
+  created_at: START,
+  updated_at: "2026-12-22T11:10:00Z",
+  producer: "success",
+  ...fields,
+});
+const deploy = { created_at: "2026-12-22T11:10:05Z", conclusion: null };
+/** The step `sinceStart` milliseconds after START. */
+const step = (sinceStart, runs, deploys = [deploy]) =>
+  decide({ tip: TIP, now: Date.parse(START) + sinceStart, runs, deploys }).action;
+
+test("a full run in flight makes the refresh wait, however long ago it started", () => {
+  for (const event of ["workflow_dispatch", "schedule"])
+    assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ event, status: "in_progress", producer: undefined })]), "wait");
+});
+
+test("a new tip is measured only once the interval has passed since the last attempt started", () => {
+  assert.equal(step(0, []), "measure");
+  for (const fields of [{}, { event: "schedule" }, { producer: "failure" }]) {
+    assert.equal(step(REFRESH_INTERVAL_MS - 1, [run(fields)]), "none");
+    assert.equal(step(REFRESH_INTERVAL_MS, [run(fields)]), "measure");
+  }
+  // A dispatch without the IR job (a legacy rerun or bisect) is no attempt.
+  assert.equal(step(0, [run({ producer: "absent" })]), "measure");
+});
+
+test("a tip that was attempted is not measured again, so a real failure cannot loop", () => {
+  for (const producer of ["success", "failure"])
+    assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ head_sha: TIP, producer })]), "none");
+});
+
+test("a finished measurement is deployed once, also when main moved on meanwhile", () => {
+  const before = { created_at: "2026-12-22T11:09:00Z", conclusion: "success" };
+  assert.equal(step(0, [run()], [before]), "deploy");
+  assert.equal(step(0, [run()], [{ ...deploy, conclusion: "cancelled" }]), "deploy");
+  assert.equal(step(0, [run()], [before, deploy]), "none");
+});
+
+/** A fake `gh` over canned API answers that records the dispatches. */
+function fakeGh({ runs, jobs = {}, deploys = [] }) {
+  const dispatched = [];
+  const gh = (args) => {
+    if (args[0] === "workflow") {
+      dispatched.push(args);
+      return "";
+    }
+    const path = args[1];
+    if (path.endsWith("/commits/main")) return JSON.stringify({ sha: TIP });
+    if (path.includes(`/workflows/${MEASUREMENT_WORKFLOW}/runs`))
+      return JSON.stringify({ workflow_runs: runs.filter((r) => path.includes(`event=${r.event}&`)) });
+    if (path.includes("/workflows/deploy-pages.yml/runs")) return JSON.stringify({ workflow_runs: deploys });
+    const id = path.match(/runs\/(\d+)\/jobs/)?.[1];
+    // The producer job is on the last page: the matrix alone has over 100 jobs.
+    const shards = Array.from({ length: 100 }, (_, i) => ({ name: `shard ${i}`, conclusion: "success" }));
+    if (id) return JSON.stringify({ jobs: /page=[12]$/.test(path) ? shards : (jobs[id] ?? []) });
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  return { gh, dispatched };
+}
+const repo = { full_name: "loopdive/js2" };
+
+test("refresh dispatches an IR-only, unpromoted, throttled full measurement of main", () => {
+  const { gh, dispatched } = fakeGh({ runs: [] });
+  assert.equal(refresh({ repository: "loopdive/js2", gh, log: () => {} }).action, "measure");
+  assert.deepEqual(dispatched, [
+    [
+      "workflow",
+      "run",
+      MEASUREMENT_WORKFLOW,
+      "--repo",
+      "loopdive/js2",
+      "--ref",
+      "main",
+      "-f",
+      "compiler_path_measurement=true",
+      "-f",
+      `measurement_max_parallel=${REFRESH_MAX_PARALLEL}`,
+    ],
+  ]);
+});
+
+test("refresh reads the producer job of completed runs and deploys after a success", () => {
+  const runs = [{ ...run({ id: 7 }), head_repository: repo }];
+  const jobs = { 7: [{ name: PRODUCER_JOB, conclusion: "success" }] };
+  const { gh, dispatched } = fakeGh({ runs, jobs });
+  assert.equal(refresh({ repository: "loopdive/js2", gh, log: () => {} }).action, "deploy");
+  assert.deepEqual(dispatched, [["workflow", "run", "deploy-pages.yml", "--repo", "loopdive/js2", "--ref", "main"]]);
+  // A skipped producer job is no attempt: measure.
+  const skipped = fakeGh({ runs, jobs: { 7: [{ name: PRODUCER_JOB, conclusion: "skipped" }] } });
+  assert.equal(refresh({ repository: "loopdive/js2", gh: skipped.gh, log: () => {} }).action, "measure");
+  // A fork's run never counts.
+  const fork = fakeGh({ runs: [{ ...runs[0], head_repository: { full_name: "someone/js2" } }], jobs });
+  assert.equal(refresh({ repository: "loopdive/js2", gh: fork.gh, log: () => {} }).action, "measure");
+});
+
+test("the producer job name and the dispatch input exist in the measurement workflow", () => {
+  const workflow = fs.readFileSync(join(root, ".github/workflows", MEASUREMENT_WORKFLOW), "utf8");
+  assert.match(workflow, new RegExp(`name: ${PRODUCER_JOB}\\n`));
+  assert.match(workflow, /\n {6}measurement_max_parallel:\n/);
+  assert.match(workflow, /\n {6}compiler_path_measurement:\n/);
+});

@@ -127,7 +127,7 @@ async function instantiate(): Promise<WebAssembly.Exports> {
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     platform: "node",
     deferTopLevelInit: true,
   });

@@ -5,7 +5,7 @@ import { irCallableBindingKey } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../ir/identity.js";
 import type { IrClosureSignature, IrType, IrTypeRef, IrVecLayoutRef } from "../ir/nodes.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { FuncTypeDef, StructTypeDef, TypeDef, ValType } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
@@ -446,9 +446,8 @@ export class ProgramAbiTypeRegistry {
     const entrySourceId = canonicalEntrySource(this.session);
     const ref = this.stringCarrierRef();
     const structuralReferenceKey = irTypeBindingKey(ref.binding);
-    const nativeType =
-      this.ctx.nativeStrings && this.ctx.anyStrTypeIdx >= 0 ? this.ctx.mod.types[this.ctx.anyStrTypeIdx] : undefined;
-    if (this.ctx.nativeStrings && this.ctx.anyStrTypeIdx >= 0 && !nativeType) {
+    const nativeType = this.ctx.anyStrTypeIdx >= 0 ? this.ctx.mod.types[this.ctx.anyStrTypeIdx] : undefined;
+    if (this.ctx.anyStrTypeIdx >= 0 && !nativeType) {
       throw new ProgramAbiInvariantError(
         "type-remap-mismatch",
         `native string carrier type ${this.ctx.anyStrTypeIdx} is absent from the allocator module`,

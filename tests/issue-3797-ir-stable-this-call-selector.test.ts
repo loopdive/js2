@@ -5,11 +5,11 @@ import {
   makeIrModuleBindingResolver,
   type IrLegacyModuleBindingResolver,
   type IrStableFunctionCallPlan,
-} from "../src/ir/module-bindings.js";
+} from "../src/ir/modules/module-bindings.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { buildTypeMap } from "../src/ir/propagate.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { ts } from "../src/ts-api.js";
 
 const MODULE_OPTIONS = {
@@ -316,7 +316,7 @@ describe("#3797 finishNodeAt selector preclaim", () => {
     expect(selected.reason).toBeDefined();
   });
 
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "does not prematurely claim the target in a production %s compile",
     async (target) => {
       const result = await compile(

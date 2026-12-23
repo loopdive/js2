@@ -48,7 +48,7 @@ function strFlattenIdx(ctx: CodegenContext): number | undefined {
  * is absent (no string machinery in the module — nothing to flatten).
  */
 export function emitStringExternResultFlatten(ctx: CodegenContext, fctx: FunctionContext): void {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0 || ctx.anyStrTypeIdx < 0) return;
+  if (ctx.nativeStrTypeIdx < 0 || ctx.anyStrTypeIdx < 0) return;
   const flattenIdx = strFlattenIdx(ctx);
   if (flattenIdx === undefined) return;
   const tmp = allocLocal(fctx, `__strflat_ext_${fctx.locals.length}`, { kind: "externref" });
@@ -75,7 +75,7 @@ export function emitStringExternResultFlatten(ctx: CodegenContext, fctx: Functio
  * the incoming ValType EXACTLY.
  *
  * Preserving the ValType is load-bearing: downstream signature inference (the
- * IR/legacy two-lane "typeIdx parity" contract, src/ir/integration.ts)
+ * IR/legacy two-lane "typeIdx parity" contract, src/legacy/ir-bridge/integration.ts)
  * derives function types from expression result types, so widening `ref` →
  * `ref_null` here demoted acorn's `tokenizer` IR body with a "function
  * typeIdx parity mismatch" fallback during development. For a non-null input
@@ -90,7 +90,7 @@ export function emitStringRefResultFlatten(
   fctx: FunctionContext,
   argType: ValType,
 ): ValType | null {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return null;
+  if (ctx.nativeStrTypeIdx < 0) return null;
   if (argType.kind !== "ref" && argType.kind !== "ref_null") return null;
   // Only `$AnyString` may carry a rope; a `ref $NativeString` is flat by
   // construction and any other struct type is not a string.

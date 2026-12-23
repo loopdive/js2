@@ -16,7 +16,6 @@ import type { Instr, ValType } from "../../ir/types.js";
 import { ts } from "../../ts-api.js";
 import type { TypeFact } from "../../checker/oracle.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
-import { hostFreeEnvironment } from "../context/types.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { addUnionImports, getArrTypeIdxFromVec, getOrRegisterVecType, typedArrayVecStorage } from "../index.js";
 import { taIntElemConversionInstrs, taSourceGetOp } from "../array/ta-int-elem-coercion.js"; // (#7018)
@@ -32,9 +31,9 @@ import {
 import { dateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { emitNativeDateParse } from "../date-parse-native.js";
 import { compileOpenProxyOperandLiteral } from "../object-model/proxy-own-keys-surfaces.js";
-import { ensureAnyToStringHelper, ensureNativeStringBoundaryBridge } from "../native-strings.js";
+import { ensureAnyToStringHelper } from "../native-strings.js";
 import { emitNativeNumberFormat } from "../number-format-native.js";
-import { ensureNativeProxyRuntime, ensureObjectRuntime } from "../object-runtime.js";
+import { ensureObjectRuntime } from "../object-runtime.js";
 import { ensureSymbolCarrier } from "../symbol-native.js";
 import { undefinedSingletonActive } from "../any-helpers.js";
 import { emitStandalonePromiseFromExecutor, emitStandalonePromiseFromExecutorValue } from "../promise-executor.js";
@@ -49,7 +48,6 @@ import { errorCtorNameIsUserFunctionShadowed, errorCtorNameIsUserShadowed } from
 import { coerceType, compileArrowAsClosure, compileExpression } from "../shared.js";
 import type { InnerResult } from "../shared.js";
 import { compileStringLiteral } from "../string-ops.js";
-import { emitAcceleratedDateParse } from "../helpers/host-date-parse.js";
 import { coerceType as coerceTypeImpl } from "../type-coercion.js";
 import { ensureNativeStrictSpreadRuntime } from "../iterator-native.js";
 import { ensureDateDaysFromCivilHelper, ensureDateFormatStringHelper, ensureDateStruct } from "./builtins.js";
@@ -955,19 +953,6 @@ export function tryCompileBuiltinGlobalNew(
         }
         return { kind: "externref" };
       }
-      // (#5161) In the `nativeStrings` / `fast` lanes the message about to be
-      // handed to the host ctor is a WasmGC `array i16` carrier, not a host
-      // string. `_errorMessageToString` decodes it with the module's own
-      // `__str_is_native` / `__str_to_extern` discriminator — but those exports
-      // are otherwise emitted only when some UNRELATED part of the module needs
-      // the boundary bridge. Measured 2026-08-28: `new Error("m")` threw
-      // "Cannot convert object to primitive value" in a module that merely
-      // constructs the error, and did not in one that also did
-      // `String(e.message)` — the same source, two outcomes, decided by
-      // unrelated content. Request the bridge here so the decode is available
-      // whenever a host Error ctor is emitted. No-op in the default host lane
-      // (`ctx.nativeStrings` false), which keeps that lane byte-identical.
-      if (ctx.nativeStrings) ensureNativeStringBoundaryBridge(ctx);
       // Use host import to create a real Error object with correct .name/.message/.stack
       const funcIdx = ensureLateImport(
         ctx,
@@ -1055,10 +1040,6 @@ export function tryCompileBuiltinGlobalNew(
     } else {
       fctx.body.push({ op: "ref.null.extern" });
     }
-    // (#5161) Same native-string message decode as the plain Error family
-    // above — `__new_AggregateError` reaches the SAME `_errorMessageToString`,
-    // so it needs the same discriminator exports to be present.
-    if (ctx.nativeStrings) ensureNativeStringBoundaryBridge(ctx);
     const funcIdx = ensureLateImport(
       ctx,
       "__new_AggregateError",
@@ -1102,10 +1083,6 @@ export function tryCompileBuiltinGlobalNew(
       fctx.body.push({ op: "call", funcIdx: nativeSuppressedIdx });
       return { kind: "externref" };
     }
-    // (#5161) Third caller of `_errorMessageToString` — kept consistent with
-    // the Error / AggregateError sites so the three cannot drift. Unverifiable
-    // today: this host has no `SuppressedError` (see the #5159 record).
-    if (ctx.nativeStrings) ensureNativeStringBoundaryBridge(ctx);
     const funcIdx = ensureLateImport(
       ctx,
       "__new_SuppressedError",
@@ -1160,7 +1137,7 @@ export function tryCompileBuiltinGlobalNew(
     const args = expr.arguments ?? [];
     const hasSpread = args.some((arg) => ts.isSpreadElement(arg));
     const proxyArgs = hasSpread ? flattenProxyArguments(args) : args;
-    // `ensureNativeProxyRuntime` mints `__proxy_create` before the argument
+    // `ensureObjectRuntime` mints `__proxy_create` before the argument
     // expressions are visited.  Pre-register the already-supported native
     // Symbol carrier whenever the target or handler can carry one, so the
     // construction-time object classifier has a stable carrier to test even
@@ -1168,7 +1145,7 @@ export function tryCompileBuiltinGlobalNew(
     if (nativeProxyArgsMayCarrySymbol(ctx, proxyArgs ?? args)) ensureSymbolCarrier(ctx);
     // Force the object runtime (which registers the native __proxy_create +
     // the trap dispatch helpers + the front-guards) before we look up the idx.
-    ensureNativeProxyRuntime(ctx);
+    ensureObjectRuntime(ctx);
     const compileToExternref = (arg: ts.Expression | undefined): void => {
       if (arg === undefined) {
         fctx.body.push({ op: "ref.null.extern" });
@@ -1347,20 +1324,7 @@ export function tryCompileBuiltinGlobalNew(
       // import (which made `new Date()` a hard instantiate failure standalone,
       // breaking unrelated Date tests). See the matching Date.now() fallback in
       // expressions/calls.ts.
-      // (#6708) a JS environment owns a clock capability even under the regime
-      if (hostFreeEnvironment(ctx)) {
-        emitStandaloneDateTimestamp(ctx, fctx);
-        fctx.body.push({ op: "struct.new", typeIdx: dateTypeIdx });
-        return { kind: "ref", typeIdx: dateTypeIdx };
-      }
-      const dateNowIdx = ensureLateImport(ctx, "__date_now", [], [{ kind: "f64" }]);
-      if (dateNowIdx !== undefined) {
-        flushLateImportShifts(ctx, fctx);
-        fctx.body.push({ op: "call", funcIdx: dateNowIdx });
-        fctx.body.push({ op: "i64.trunc_sat_f64_s" });
-      } else {
-        fctx.body.push({ op: "i64.const", value: 0n });
-      }
+      emitStandaloneDateTimestamp(ctx, fctx);
       fctx.body.push({ op: "struct.new", typeIdx: dateTypeIdx });
       return { kind: "ref", typeIdx: dateTypeIdx };
     }
@@ -1372,9 +1336,7 @@ export function tryCompileBuiltinGlobalNew(
       // through the same TimeClip path below. Gated to standalone / WASI for the
       // same reason as Date.parse (host strings + lazy helper wiring trip the
       // late-import shift class #2043); host keeps the prior ToNumber(str)→NaN.
-      if (emitAcceleratedDateParse(ctx, fctx, [args[0]!], isStringTypedArg(ctx, args[0]!))) {
-        // (#6978) Native regime + `date` host accelerator: parsed by host Date.parse.
-      } else if (isStringTypedArg(ctx, args[0]!)) {
+      if (isStringTypedArg(ctx, args[0]!)) {
         emitNativeDateParse(ctx);
         const argType = compileExpression(ctx, fctx, args[0]!, { kind: "externref" });
         if (argType && argType.kind !== "externref") coerceType(ctx, fctx, argType, { kind: "externref" });
@@ -2119,7 +2081,7 @@ export function tryCompileDateCallWithoutNew(
   if (!ts.isIdentifier(callee) || callee.text !== "Date") return undefined;
   if (ctx.classSet.has("Date")) return undefined;
   if (!resolvesToAmbientGlobal(ctx, callee)) return undefined;
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (ctx.nativeStrTypeIdx < 0) return undefined;
 
   for (const arg of expr.arguments ?? []) {
     const argResult = compileExpression(ctx, fctx, arg);

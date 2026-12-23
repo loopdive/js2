@@ -13,18 +13,16 @@ import type {
   IrNestedClassFieldCallInventoryCandidate,
   IrUnitId,
 } from "../ir/identity.js";
-import type { IrNestedClassFieldCallProofSidecar } from "../ir/class-field-call-planning.js";
+import type { IrNestedClassFieldCallProofSidecar } from "../legacy/ir-bridge/selection/class-field-call-planning.js";
 import { irVal } from "../ir/nodes.js";
 import {
   makeIrIdentityImportedFunctionResolver,
   projectIrIdentityImportedFunctionResolverToLegacy,
   type IrIdentityImportedFunctionResolver,
-  type IrIdentityResolvedFunctionTarget,
   type IrImportedFunctionResolver,
-  type IrResolvedFunctionTarget,
-} from "../ir/imported-functions.js";
+} from "../ir/modules/imported-functions.js";
 
-export type { IrIdentityImportedFunctionResolver } from "../ir/imported-functions.js";
+export type { IrIdentityImportedFunctionResolver } from "../ir/modules/imported-functions.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import {
   buildIrLegacyUnitProjection,
@@ -33,7 +31,7 @@ import {
   type IrPlanningIdentityContext,
 } from "../ir/planning-identity.js";
 import { IR_STRING_REPEAT_FN } from "../ir/string-runtime.js";
-import { createIrCountedStringAppendSiteId } from "../ir/counted-string-append-provenance.js";
+import { createIrCountedStringAppendSiteId } from "../ir/strings/counted-string-append-provenance.js";
 import {
   buildIrUnitTypeMap,
   projectIrUnitTypeMapToLegacy,
@@ -48,9 +46,9 @@ import {
   type IrIdentitySelection,
   type IrIdentitySelectionOptions,
   type IrLegacySelectionProjection,
-} from "../ir/select-identity.js";
+} from "../legacy/ir-bridge/selection/select-identity.js";
 
-export { computeIrNestedClassFieldCallAdmission } from "../ir/select-identity.js";
+export { computeIrNestedClassFieldCallAdmission } from "../legacy/ir-bridge/selection/select-identity.js";
 
 export interface IrOverlayIdentityFunctionClaim {
   readonly unitId: IrUnitId;
@@ -250,29 +248,6 @@ export function requireIrOverlayUnitId(
   return unitId;
 }
 
-/** Correlate a legacy certification with the exact resolver at the same AST site. */
-export function requireIrIdentityImportedTarget(
-  resolver: IrIdentityImportedFunctionResolver,
-  kind: "imported-call" | "top-level-value",
-  node: ts.Expression,
-  legacyTarget: IrResolvedFunctionTarget,
-): IrIdentityResolvedFunctionTarget {
-  if (!ts.isIdentifier(node)) mismatch(`${kind} certification did not retain an identifier target`);
-  const target =
-    kind === "imported-call"
-      ? resolver.resolveImportedFunctionTarget(node)
-      : resolver.resolveTopLevelFunctionValueTarget(node);
-  if (
-    !target ||
-    target.legacyProjection !== "unambiguous" ||
-    target.targetName !== legacyTarget.targetName ||
-    target.declaration !== legacyTarget.declaration
-  ) {
-    mismatch(`${kind} target at ${node.getSourceFile().fileName}:${node.pos} diverged across identity projection`);
-  }
-  return target;
-}
-
 export function projectIrOverlayImportedResolver(
   resolver: IrIdentityImportedFunctionResolver | undefined,
 ): IrImportedFunctionResolver | undefined {
@@ -289,32 +264,6 @@ export function makeIrOverlayImportedResolver(
     return sourceFile;
   });
   return makeIrIdentityImportedFunctionResolver(checker, sourceFiles, identityContext);
-}
-
-/** Pre-bind exact owner/target validation for feature-plan construction. */
-export function makeIrFeaturePlanIdentity(
-  identityPlan: IrOverlayIdentityPlan,
-  resolver: IrIdentityImportedFunctionResolver,
-) {
-  const target = (
-    ownerName: string,
-    kind: "imported-call" | "top-level-value",
-    node: ts.Expression,
-    legacyTarget: IrResolvedFunctionTarget,
-  ) => {
-    const resolved = requireIrIdentityImportedTarget(resolver, kind, node, legacyTarget);
-    return {
-      ownerUnitId: requireIrOverlayFunctionUnitId(identityPlan, ownerName),
-      target: irUnitFuncRef({ unitId: resolved.targetUnitId, name: resolved.targetName }),
-    };
-  };
-  return {
-    owner: (ownerName: string): IrUnitId => requireIrOverlayFunctionUnitId(identityPlan, ownerName),
-    imported: (ownerName: string, node: ts.Expression, legacyTarget: IrResolvedFunctionTarget) =>
-      target(ownerName, "imported-call", node, legacyTarget),
-    value: (ownerName: string, node: ts.Expression, legacyTarget: IrResolvedFunctionTarget) =>
-      target(ownerName, "top-level-value", node, legacyTarget),
-  };
 }
 
 export function projectIrIntegrationLoweringPlans(

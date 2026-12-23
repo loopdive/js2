@@ -13,8 +13,8 @@ import {
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 const policy = { backend: "wasmgc", target: "standalone" } as const;
 
 describe("ordinary object symbolic provider obligations", () => {

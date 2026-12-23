@@ -19,8 +19,7 @@
 // compared against native JS. Results are numbers so the standalone lane can
 // return them without a host string bridge.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 async function runLane(source: string, standalone: boolean): Promise<Record<string, () => unknown>> {
   const result = await compile(source, {

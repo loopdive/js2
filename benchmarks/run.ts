@@ -9,7 +9,7 @@
  *   npx tsx benchmarks/run.ts --strategy js,gc-native  # specific strategies
  */
 
-import { runSuite, type BenchmarkDef, type BenchmarkResult, type Strategy } from "./harness.js";
+import { ALL_STRATEGIES, isStrategy, runSuite, type BenchmarkDef, type BenchmarkResult } from "./harness.js";
 import { stringBenchmarks } from "./suites/strings.js";
 import { arrayBenchmarks } from "./suites/arrays.js";
 import { domBenchmarks } from "./suites/dom.js";
@@ -31,7 +31,14 @@ function getArg(name: string): string | undefined {
 const suiteFilter = getArg("suite");
 const nameFilter = getArg("filter");
 const strategyArg = getArg("strategy");
-const strategies: Strategy[] | undefined = strategyArg ? (strategyArg.split(",") as Strategy[]) : undefined;
+const strategyNames = strategyArg?.split(",");
+const unknownStrategies = strategyNames?.filter((s) => !isStrategy(s)) ?? [];
+if (unknownStrategies.length > 0) {
+  // (#8054) A retired lane such as `host-call` has no Prepared target; compiling it anyway would measure nothing.
+  console.error(`Unknown strategy: ${unknownStrategies.join(", ")} (known: ${ALL_STRATEGIES.join(", ")})`);
+  process.exit(2);
+}
+const strategies = strategyNames?.filter(isStrategy);
 
 // ---------------------------------------------------------------------------
 // Suite registry

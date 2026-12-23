@@ -11,22 +11,22 @@ import {
   literalDynamicCodeFileName,
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import {
   buildIrModuleInitPlan,
   IrModuleInitPlanInvariantError,
   verifyIrModuleInitPlan,
   type IrModuleInitPlan,
-} from "../src/ir/module-init-plan.js";
+} from "../src/ir/modules/module-init-plan.js";
 import { runsAtStartup } from "../src/ir/program/startup.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import {
   acceptPreparedIrProgram,
   emitAcceptedIrProgram,
   emittedStartupAdapterIndex,
-} from "../src/ir/program-consumer.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+} from "../src/ir/prepared-program/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { compileMulti, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";

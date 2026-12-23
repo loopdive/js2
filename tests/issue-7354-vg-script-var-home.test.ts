@@ -8,7 +8,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
-import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "../src/ir/module-binding-script-var.js";
+import {
+  type NamedVariableDeclaration,
+  scriptVarReadsFollowInitializer,
+} from "../src/ir/modules/module-binding-script-var.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -105,10 +108,8 @@ describe("#7354 V — the IR's own typed home for a script var", () => {
   // dynamic home: `tests/issue-7354-h-script-var-dynamic-home.test.ts` runs those programs. (#7372 1b) A repeated
   // `var` is one binding: `tests/issue-7372-nested-script-var.test.ts` runs it.
 
-  it("refuses a var of a non-writable global, whose write never lands", async () => {
-    expect(await refusal("var Infinity = 1; if (Infinity === 1) throw 1;")).toContain(
-      "module binding Infinity has no exact typed storage",
-    );
+  it("gives a var of a non-writable global no home: its write never lands (#8660)", async () => {
+    expect(await run("var Infinity = 1; if (Infinity === 1) throw 1;")).toBe("returned");
   });
 
   it("presents a script var whose name a lib declaration also declares", async () => {

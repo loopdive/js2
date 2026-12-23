@@ -15,9 +15,9 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import type { RuntimeProviderDefinition } from "../src/ir/runtime/contracts/manifest.js";
-import type { PhysicalNativeStringSetup, PhysicalSetupPlan } from "../src/ir/program-physical-plan.js";
-import type { EmittedPreparedIrProgram } from "../src/ir/program.js";
-import { emittedNativeRealmSlots } from "../src/ir/program-consumer.js";
+import type { PhysicalNativeStringSetup, PhysicalSetupPlan } from "../src/ir/prepared-program/program-physical-plan.js";
+import type { EmittedPreparedIrProgram } from "../src/ir/prepared-program/program.js";
+import { emittedNativeRealmSlots } from "../src/ir/prepared-program/program-consumer.js";
 import type { NativeSetupSlots } from "../src/compiler/prepared-provider-census.js";
 import { RUNTIME_PROVIDERS } from "../src/ir/runtime/manifest.js";
 import { preparedIrDataMismatch } from "../src/ir/program/data.js";
@@ -54,8 +54,8 @@ vi.mock("../src/compiler/prepared-provider-census.js", async (original) => {
     },
   };
 });
-vi.mock("../src/ir/program-consumer.js", async (original) => {
-  const real = await original<typeof import("../src/ir/program-consumer.js")>();
+vi.mock("../src/ir/prepared-program/program-consumer.js", async (original) => {
+  const real = await original<typeof import("../src/ir/prepared-program/program-consumer.js")>();
   return {
     ...real,
     emittedSupportFunctionReceipts: (...args: Parameters<typeof real.emittedSupportFunctionReceipts>) => {
@@ -156,7 +156,7 @@ describe("#7354 R — the Prepared presentation's provider census", () => {
     expect(f(2)).toBe(1);
   });
 
-  it.each(["gc", "wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
+  it.each(["wasi"] as const)("keeps the %s contract: no native number boundary is selected", async (target) => {
     const result = await compile(
       "export function f(x: number): number { if (x !== 1) throw x; return x; }",
       options(target, "entry.ts"),
@@ -399,7 +399,7 @@ describe("#7354 R — the census refuses what joins nothing", () => {
     expect(await refusal()).toContain(RUNTIME_DEMAND);
   });
 
-  it.each(["gc", "wasi"] as const)("refuses a native setup census run for the %s target", async (target) => {
+  it.each(["wasi"] as const)("refuses a native setup census run for the %s target", async (target) => {
     census.target = target;
     expect(await refusal()).toContain(RUNTIME_DEMAND);
   });

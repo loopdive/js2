@@ -164,7 +164,7 @@ const WRAPPED_TARGETS: readonly (readonly [string, string])[] = [
   ["`x!`", "x!"],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7360 — nullish tests see an f64 `undefined` (%s)", (target) => {
+describe.each(["standalone"] as const)("#7360 — nullish tests see an f64 `undefined` (%s)", (target) => {
   it.each(PROGRAMS)("%s answers like node", async (_, source, expected) => {
     expect(await runMain(source, target)).toBe(expected);
   });

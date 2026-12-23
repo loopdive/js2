@@ -18,7 +18,6 @@ import {
 } from "../shared/contracts/dynamic-operator-helpers.js";
 import { ensureExternLooseEqHelper } from "./helpers/loose-equality-to-primitive.js";
 import type { CodegenContext } from "./context/types.js";
-import { jsValueBoundary } from "./context/types.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { makeHelperFctx, reservePlaceholder } from "./helpers/reserved-helper-funcs.js";
 import { emitAnyAddFromExternTemps } from "./native-addition.js";
@@ -35,13 +34,10 @@ import {
   IR_DYN_CALL_ARGUMENT_FN,
   IR_DYN_CALL_BOX_FN,
   IR_DYN_CALL_VALUE_FN,
+  IR_DYN_METHOD_CALL_0_FN,
+  IR_DYN_METHOD_CALL_1_FN,
+  IR_DYN_STRING_REPLACE_FN,
 } from "../shared/contracts/dynamic-call-helpers.js";
-
-export { IR_DYN_ADD_FN, IR_DYN_GE_FN, IR_DYN_GT_FN, IR_DYN_LE_FN, IR_DYN_LT_FN };
-export const IR_DYN_METHOD_CALL_0_FN = "__ir_dyn_method_call_0";
-export const IR_DYN_METHOD_CALL_1_FN = "__ir_dyn_method_call_1";
-export { IR_DYN_CALL_BOX_FN, IR_DYN_CALL_VALUE_FN, IR_DYN_CALL_ARGUMENT_FN };
-export const IR_DYN_STRING_REPLACE_FN = "__ir_dyn_string_replace";
 
 export type IrDynamicRuntimeNeed =
   | "add"
@@ -136,7 +132,7 @@ function ensureDynamicAdd(ctx: CodegenContext, carrier: ValType): void {
   // then concat or numeric add). `__any_add` reads only the `$AnyValue` tag, so a
   // boxed object reached it as "[object Object]" without calling `valueOf`.
   if (ctx.funcMap.has(IR_DYN_ADD_FN)) return;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) ensureObjectRuntime(ctx); // `__to_primitive`, as `emitAnyAdd`
+  if (ctx.anyStrTypeIdx >= 0) ensureObjectRuntime(ctx); // `__to_primitive`, as `emitAnyAdd`
   const fctx = makeHelperFctx(IR_DYN_ADD_FN, "lhs", carrier);
   fctx.params.push({ name: "rhs", type: carrier });
   const funcIdx = reservePlaceholder(ctx, IR_DYN_ADD_FN, [carrier, carrier], IR_DYN_ADD_FN);
@@ -274,27 +270,6 @@ function ensureDynamicCallBoundaryExtern(ctx: CodegenContext): number {
         op: "if",
         blockType: { kind: "empty" },
         then: [
-          // (#6686) With a JS value boundary a JS-owned object reaches tag 6
-          // as a non-eq host ref parked in the externval slot (refval null);
-          // hand that externref back instead of a null receiver.
-          ...(jsValueBoundary(ctx)
-            ? ([
-                { op: "local.get", index: 0 },
-                { op: "ref.as_non_null" },
-                { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 3 },
-                { op: "ref.is_null" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [
-                    { op: "local.get", index: 0 },
-                    { op: "ref.as_non_null" },
-                    { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 4 },
-                    { op: "return" },
-                  ],
-                },
-              ] satisfies Instr[])
-            : []),
           { op: "local.get", index: 0 },
           { op: "ref.as_non_null" },
           { op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 3 },

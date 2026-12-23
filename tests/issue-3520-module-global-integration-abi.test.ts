@@ -7,9 +7,12 @@ import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import { compileDeclarations, collectDeclarations } from "../src/codegen/declarations.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { compileIrPathFunctions } from "../src/ir/integration.js";
+import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import { buildIrLegacyUnitProjection, buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { planIrCompilationByIdentity, projectIrSelectionToLegacy } from "../src/ir/select-identity.js";
+import {
+  planIrCompilationByIdentity,
+  projectIrSelectionToLegacy,
+} from "../src/legacy/ir-bridge/selection/select-identity.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
 

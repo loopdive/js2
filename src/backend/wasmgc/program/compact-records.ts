@@ -11,7 +11,9 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { specializeConstructors } from "./record-construction.js";
 import { specializeRecordAllocations } from "./compact-record-sites.js";
+import { groupRecordReads } from "./compact-record-reads.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { installRecordShapes } from "./compact-record-shapes.js";
 import { absentOnParents, recordAccess } from "./compact-record-access.js";
@@ -22,6 +24,7 @@ import {
   materializer,
   recordType,
   shapeType,
+  tailType,
   nullable,
   type RecordLayout,
 } from "./compact-record-storage.js";
@@ -150,10 +153,12 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   if (props?.kind !== "ref_null" || props.typeIdx !== slots.propMap) return old;
   const string = table[slots.hashedString]?.definition;
   if (string?.kind !== "struct") return old;
-  const shape = table.length,
+  const tail = table.length,
+    shape = tail + 1,
     record = shape + 1;
   const d = {
     ...slots,
+    tail,
     shape,
     record,
     offset: parent.fields.length,
@@ -165,7 +170,7 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   const readers = mapReaders(mod, d);
   if (!readers?.has(slots.findOwn) || !readers.has(getter) || !readers.has(fused) || !readers.has(source.fresh))
     return old;
-  const types = [...mod.types, shapeType(d), recordType(parent, d)];
+  const types = [...mod.types, tailType(), shapeType(d), recordType(parent, d)];
   const ids = canonicalTypes(types, new Map(), { id: 0 });
   for (const i of [shape, record, d.object, d.propMap, d.propEntry, d.hashedString]) {
     if (ids.indexOf(ids[i]!) !== ids.lastIndexOf(ids[i]!)) return old;
@@ -175,7 +180,11 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     absent = expand + 1;
   types.push(
     { kind: "func", params: [nullable(record)], results: [nullable(d.propMap)] },
-    { kind: "func", params: [nullable(d.object), nullable(d.hashedString)], results: [{ kind: "i32" }] },
+    {
+      kind: "func",
+      params: [nullable(d.object), nullable(d.hashedString), { kind: "i32" }],
+      results: [{ kind: "i32" }],
+    },
   );
   for (const i of readers) {
     const fn = functions[i]!,
@@ -189,6 +198,7 @@ export function compactRecords<M extends PhysicalModuleStorage>(
   for (const [i, kind] of [
     [getter, "get"],
     [fused, "get"],
+    ...(source.fieldRead === undefined ? [] : [[source.fieldRead, "get"] as const]),
     [source.set, "set"],
     ...(source.replace === undefined ? [] : [[source.replace, "replace"] as const]),
     ...slots.initializers.map(
@@ -200,6 +210,13 @@ export function compactRecords<M extends PhysicalModuleStorage>(
     if (sig?.kind !== "func") return old;
     functions[i] = recordAccess(fn, sig.params.length, d, absent, source.undefinedGlobal, kind, initialShape);
   }
-  if (!specializeRecordAllocations(mod, slots, source, getter, functions, creator, children)) return old;
+  const sites = specializeRecordAllocations(mod, slots, source, getter, fused, functions, creator, children);
+  if (!sites) return old;
+  specializeConstructors(mod, slots, getter, functions, sites);
+  for (const i of sites.readers) {
+    const fn = functions[i]!;
+    const sig = table[fn.typeIdx]?.definition;
+    if (sig?.kind === "func") functions[i] = groupRecordReads(fn, sig.params.length, d, fused, sites.layouts, children);
+  }
   return { module: { ...mod, types, functions, globals }, fast: guarded };
 }

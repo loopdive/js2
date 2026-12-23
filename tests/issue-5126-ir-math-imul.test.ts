@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../src/ir/lower.js";
@@ -153,7 +153,7 @@ describe("#5126 exact ambient Math.imul IR ownership", () => {
     expect(imulWat.match(/i64\.reinterpret_f64/g)).toHaveLength(2);
     expect(imulWat).toContain("i32.mul");
     expect(imulWat).toContain("f64.convert_i32_s");
-    expect(imulWat).not.toContain("i64.trunc_sat_f64_s");
+    expect(imulWat.match(/i64\.const 1086\s+i64\.lt_u/g)).toHaveLength(2); // converts in hardware below 2^63 only
     expect(imulWat).not.toContain("call");
     expect(imulWat).not.toContain("$__toUint32");
     expect(wat).not.toContain("$Math_imul");
@@ -240,7 +240,7 @@ describe("#5126 exact ambient Math.imul IR ownership", () => {
       policy: { target: "standalone", backend: "wasmgc" },
     });
     if (!prepared) throw new Error("expected a non-empty runtime manifest");
-    const wasmgc = lowerIrFunctionToWasm(prepared.functions[0]!, minimalResolver(), new WasmGcEmitter()).func;
+    const wasmgc = lowerIrFunctionToWasm(prepared.functions[0]!, minimalResolver(), new NeutralEmitter()).func;
     const linear = lowerIrFunctionToWasm(prepared.functions[0]!, minimalResolver(), new LinearEmitter()).func;
     expect(linear.body).toEqual(wasmgc.body);
     const rhs = wasmgc.locals.findIndex((local) => local.name === "$js_bitwise_rhs_i32") + 2;

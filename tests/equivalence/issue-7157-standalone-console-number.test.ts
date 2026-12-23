@@ -8,8 +8,7 @@
 // 1/0 and truncated fractions. Each program's output must equal V8's, with every
 // argument converted by `String(x)` and joined by one space.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { buildImports, instantiateWasm } from "../../src/runtime.js";
+import { compile } from "./standalone-helpers.js";
 
 const PROGRAMS: Record<string, string> = {
   "number alone": `console.log(1);`,
@@ -26,9 +25,6 @@ const PROGRAMS: Record<string, string> = {
   "single arguments": `console.log(1.5);\nconsole.log(NaN);\nconsole.log(true);\nconsole.log(JSON.stringify({}));\nconsole.log(1);`,
 };
 
-// The gc lane hands each argument to the host console separately, one line per
-// argument: only single-argument programs are comparable there.
-const GC_PROGRAMS = ["number alone", "untyped function linked", "single arguments"];
 // WASI still prints "[object]" for a bigint argument.
 const NOT_ON_WASI = new Set(["bigint"]);
 
@@ -38,7 +34,7 @@ function runV8(src: string): string[] {
   return out;
 }
 
-type Lane = "standalone" | "standalone-off" | "gc" | "wasi";
+type Lane = "standalone" | "standalone-off" | "wasi";
 
 async function compileOn(src: string, lane: Lane) {
   const result = await compile(src, {
@@ -86,20 +82,6 @@ function runWasi(binary: Uint8Array): string[] {
 async function runWasm(src: string, lane: Lane): Promise<string[]> {
   const result = await compileOn(src, lane);
   if (lane === "wasi") return runWasi(result.binary);
-  if (lane === "gc") {
-    const out: string[] = [];
-    const built = buildImports(result.imports, {}, result.stringPool);
-    const { instance } = await instantiateWasm(result.binary, built.env, built.string_constants);
-    built.setInstance?.(instance);
-    const origLog = console.log;
-    console.log = (...a: unknown[]) => out.push(a.map(String).join(" "));
-    try {
-      (instance.exports as Record<string, () => void>).__module_init?.();
-    } finally {
-      console.log = origLog;
-    }
-    return out;
-  }
   const { instance } = await WebAssembly.instantiate(result.binary, {});
   const exp = instance.exports as Record<string, (i?: number) => number>;
   exp.__module_init?.();
@@ -126,10 +108,5 @@ describe("#7157 console.log of numbers and booleans", () => {
         expect(await runWasm(src, "wasi")).toEqual(runV8(src));
       });
     }
-  }
-  for (const name of GC_PROGRAMS) {
-    it(`gc native-first: ${name}`, async () => {
-      expect(await runWasm(PROGRAMS[name]!, "gc")).toEqual(runV8(PROGRAMS[name]!));
-    });
   }
 });

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7106 — one `String.prototype` method surface (`src/ir/string-method-surface.ts`)
+// #7106 — one `String.prototype` method surface (`src/ir/strings/string-method-surface.ts`)
 // for the selector, the builder and both backends. Every row is claimed on
 // both WasmGC lanes with a rope receiver (a concatenation of parameters) and
 // is never withdrawn; each role's omitted value and literal folds answer as
@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { buildImports } from "../src/runtime.js";
 import { lane, TARGETS, type Target } from "./helpers/ambient-intrinsic-probe.js";
 import { compileHarnessBody, moduleInit, runModuleInit } from "./helpers/harness-module-init.js";

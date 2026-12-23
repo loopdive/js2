@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Codegen adapter for the backend-neutral `with` environment capture plan. */
-import { planWithEnvironmentCaptures } from "../ir/with-environment.js";
+import { planWithEnvironmentCaptures } from "../legacy/ir-bridge/selection/with-environment.js";
 import type { FunctionContext } from "./context/types.js";
 
 /** Merge hidden environment receivers with any direct-eval-forced captures. */

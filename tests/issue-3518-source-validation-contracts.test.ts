@@ -17,7 +17,7 @@ import * as oldProducer from "../src/ir/producer.js";
 import * as producer from "../src/ir/runtime/producer.js";
 import * as oldStrings from "../src/ir/string-runtime.js";
 import * as strings from "../src/ir/core/string-runtime.js";
-import * as oldSites from "../src/ir/counted-string-append-provenance.js";
+import * as oldSites from "../src/ir/strings/counted-string-append-provenance.js";
 import * as sites from "../src/shared/contracts/ir-counted-string-site-id.js";
 import * as oldSurrogates from "../src/string-surrogate.js";
 import * as surrogates from "../src/shared/contracts/string-surrogate.js";

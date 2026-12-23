@@ -13,8 +13,8 @@ import { freezePreparedIrValue, preparedIrReadonlyMap } from "../src/ir/program/
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { requireProgram, sourceInput, sourcePacket, typedOptions } from "./helpers/typed-program-fixtures.js";
 import { rebuiltPreparedData } from "./helpers/rebuilt-prepared-data.js";
 

@@ -91,40 +91,37 @@ describe("#7375 — a numeric compound reads a boolean or string right-hand side
       expect(compoundWriteAdmissible(op, "dynamic", value, false)).toBe(false);
       expect(compoundWriteAdmissible(op, "dynamic", value, true)).toBe(true);
       expect(compoundWriteAdmissible(op, "number", value, true)).toBe(true);
-      expect(compoundWriteAdmissible(ts.SyntaxKind.AsteriskAsteriskEqualsToken, "dynamic", value, true)).toBe(false);
+      // (#8533) `**=` as every other operator.
+      expect(compoundWriteAdmissible(ts.SyntaxKind.AsteriskAsteriskEqualsToken, "dynamic", value, true)).toBe(true);
     }
+    // (#8633) A number slot takes a dynamic right-hand side the same way; `+=` may concatenate there.
+    expect(compoundWriteAdmissible(op, "number", "dynamic", false)).toBe(false);
+    expect(compoundWriteAdmissible(op, "number", "dynamic", true)).toBe(true);
+    expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "dynamic", true)).toBe(false);
     // `n += "3"` concatenates: a string right-hand side of `+=` is never read with ToNumber.
     expect(compoundWriteAdmissible(ts.SyntaxKind.PlusEqualsToken, "number", "string", true)).toBe(false);
   });
 
-  it("holds the capability on host-free standalone only", () => {
+  it("holds the capability on standalone only", () => {
     const profile = (overrides: Partial<IrBackendTargetProfile>): IrBackendTargetProfile => ({
       backend: "wasmgc",
       target: "standalone",
-      allowHostImports: false,
       ...overrides,
     });
     expect(supportsIrBackendTargetCapability(profile({}), "native-dynamic-to-number")).toBe(true);
-    expect(supportsIrBackendTargetCapability(profile({ nativeRegimeInJs: true }), "native-dynamic-to-number")).toBe(
-      false,
-    );
-    expect(
-      supportsIrBackendTargetCapability(profile({ target: "gc", allowHostImports: true }), "native-dynamic-to-number"),
-    ).toBe(false);
+    expect(supportsIrBackendTargetCapability(profile({ target: "wasi" }), "native-dynamic-to-number")).toBe(false);
+    expect(supportsIrBackendTargetCapability(profile({ fast: true }), "native-dynamic-to-number")).toBe(false);
   });
 
-  // The ordinary selector asks the same table: standalone claims the module-init, the JS environment does not.
-  it.each([
-    ["standalone", true],
-    ["the JS environment", false],
-  ] as const)('the ordinary pipeline on %s claims `x *= "1"`: %s', async (target, claims) => {
+  // The ordinary selector asks the same table: standalone claims the module-init.
+  it('the ordinary pipeline on standalone claims `x *= "1"`', async () => {
     const result = await compileOrdinary('var x; x = "1"; x *= "1"; if (x !== 1) throw "bad";', {
       fileName: "test.js",
       allowJs: true,
       trackIrOutcomes: true,
-      ...(target === "standalone" ? { target: "standalone" as const } : {}),
+      target: "standalone",
     });
     expect(result.success).toBe(true);
-    expect(result.irOutcomes?.some((outcome) => outcome.irBodyEmitted)).toBe(claims);
+    expect(result.irOutcomes?.some((outcome) => outcome.irBodyEmitted)).toBe(true);
   });
 });

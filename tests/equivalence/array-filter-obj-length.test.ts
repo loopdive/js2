@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 /**
  * Regression tests for Array.prototype.filter/forEach/reduce where

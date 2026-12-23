@@ -169,7 +169,7 @@ describe("#4222 — array HOFs skip a deleted index", () => {
 describe("#4222 — the delete-free path is untouched", () => {
   // The pre-scan flag is what arms all of the above; a module with no
   // `delete <elementAccess>` must keep the dense answers on BOTH lanes.
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`presence, for-in and keys are unchanged without a delete (${target})`, async () => {
       expect(await run(`${DECL}export function test(): boolean { return 1 in arr; }`, target)).toBe(1);
       expect(await run(`${DECL}export function test(): boolean { return 9 in arr; }`, target)).toBe(0);

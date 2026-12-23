@@ -74,7 +74,7 @@ export async function runHarness({ quiet = false } = {}) {
       "tsx",
       COMPILE_PROJECT_PROBE,
       entryModulePath,
-      JSON.stringify({ allowJs: true, target: "gc", platform: "node" }),
+      JSON.stringify({ allowJs: true, target: "standalone" }),
     ],
     {
       cwd: join(HERE, "../.."),

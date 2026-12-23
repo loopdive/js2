@@ -22,7 +22,7 @@ import {
 import { MultiPreparedProgramOwner } from "../src/codegen/multi-prepared-program.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import type { CodegenContext, CodegenOptions } from "../src/codegen/context/types.js";
-import { collectModuleInitPopulation } from "../src/ir/module-init.js";
+import { collectModuleInitPopulation } from "../src/ir/modules/module-init.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { createEmptyModule, type WasmModule } from "../src/ir/types.js";

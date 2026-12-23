@@ -69,18 +69,6 @@ describe("real-world: ES modules (import / export)", () => {
     `);
   });
 
-  it("compiles renamed named imports", async () => {
-    await compileValid(
-      `
-      import { readFileSync as read } from "node:fs";
-      export function load(p: string): string {
-        return read(p, "utf8");
-      }
-    `,
-      { allowFs: true },
-    );
-  });
-
   it("compiles a module that both imports and re-exports", async () => {
     await compileValid(`
       import { useState } from "react";

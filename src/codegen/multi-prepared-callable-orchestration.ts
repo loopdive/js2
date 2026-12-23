@@ -5,11 +5,9 @@ import type { TypeFact } from "../checker/oracle.js";
 import type { IrImportedCallLoweringPlan, IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
 import { irUnitFuncRef } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "../ir/identity.js";
-import type { IrIntegrationError } from "../ir/integration.js";
+import type { IrIntegrationError } from "../legacy/ir-bridge/integration.js";
 import type { IrFuncRef } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import { makeIrPlatformGlobalUseProbe } from "../ir/host-extern.js"; // (#7091)
-import { isJsEnvironmentPlatformGlobalName } from "./extern-declarations.js";
 import {
   planMultiPreparedModuleInit,
   type MultiPreparedModuleInitPlanningInput,
@@ -25,9 +23,11 @@ import {
   buildIrProgramCallableBindingGraph,
   type IrProgramCallableBindingGraph,
   type IrProgramCallableUse,
-} from "../ir/program-callable-bindings.js";
+} from "../ir/prepared-program/program-callable-bindings.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { effectiveIrParamTypeNode, irClosureSignatureFromFunctionTypeNode, type IrSelection } from "../ir/select.js";
+import { type IrSelection } from "../legacy/ir-bridge/selection/select.js";
+import { effectiveIrParamTypeNode } from "../ir/functions/effective-type-annotations.js";
+import { irClosureSignatureFromFunctionTypeNode } from "../ir/functions/closure-signature-from-type-node.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext, CodegenError, CodegenOptions } from "./context/types.js";
 import type { IrOverlayPlan } from "./index.js";
@@ -162,7 +162,6 @@ export function initializeMultiPreparedProgram(
     multiAst.sourceFiles.length > 1 &&
     !ctx.wasi &&
     !ctx.fast &&
-    ctx.nativeStrings &&
     !explicitlyDisabled(readEnv("JS2WASM_MULTI_PREPARED_CALLABLE_COMPONENT_CUTOVER"));
   return createMultiPreparedProgramOwner<IrOverlayPlan>(multiAst, options, ctx);
 }
@@ -626,17 +625,6 @@ function preflightMultiPreparedCallableComponents(
     group.push(member);
     groupsByRoot.set(root, group);
   }
-  // (#7091) The platform-extern lane routes a component that touches a DOM /
-  // declared-API global through the imported-call surface it shares with the
-  // host lane. Dropping the WHOLE group is the same as the group never forming
-  // (the population filter below), so the attempted census stays closed.
-  const namesPlatformGlobal = makeIrPlatformGlobalUseProbe(
-    input.ctx,
-    input.multiAst.checker,
-    isJsEnvironmentPlatformGlobalName,
-  );
-  const groupNamesPlatformGlobal = (group: readonly CallablePreflightMember[]): boolean =>
-    !!namesPlatformGlobal && group.some(({ declaration }) => namesPlatformGlobal(declaration));
   const order = new Map(input.identityContext.inventory.terminalUnits.map((unit, index) => [unit.id, index] as const));
   const compare = (left: CallablePreflightMember, right: CallablePreflightMember): number =>
     (order.get(left.unitId) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.unitId) ?? Number.MAX_SAFE_INTEGER) ||
@@ -648,8 +636,7 @@ function preflightMultiPreparedCallableComponents(
         const unitIds = new Set(group.map(({ unitId }) => unitId));
         return (
           new Set(group.map(({ sourceId }) => sourceId)).size > 1 &&
-          crossSourceEdges.some(([owner, target]) => unitIds.has(owner) && unitIds.has(target)) &&
-          !groupNamesPlatformGlobal(group)
+          crossSourceEdges.some(([owner, target]) => unitIds.has(owner) && unitIds.has(target))
         );
       })
       .sort((left, right) => compare(left[0]!, right[0]!))

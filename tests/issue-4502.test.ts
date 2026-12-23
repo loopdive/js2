@@ -164,12 +164,4 @@ describe("#4502 — a claimed unit's capability gap demotes to legacy instead of
       expect(Number(main())).toBe(expected);
     });
   }
-
-  it("emits a non-empty binary on the gc target too, not just standalone", async () => {
-    for (const { name, source } of CONVERTED) {
-      const r = await build(source, "gc");
-      expect(r.success, `${name} @gc: ${r.errors.map((e) => e.message).join("; ")}`).toBe(true);
-      expect(r.binary.length, `${name} @gc produced an empty binary`).toBeGreaterThan(0);
-    }
-  });
 });

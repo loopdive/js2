@@ -2,7 +2,7 @@
 //
 // #3520 W1-G cluster C row 15 — an implicit derived constructor is lowered from
 // a factory-synthesised `ConstructorDeclaration` whose parameters have no
-// `parent`. `effectiveIrParamTypeNode` (`src/ir/select.ts`) used to fall
+// `parent`. `effectiveIrParamTypeNode` (`src/legacy/ir-bridge/selection/select.ts`) used to fall
 // straight through to `ts.getJSDocType`, which walks `param.parent` and threw
 // `Cannot read properties of undefined (reading 'kind')` — an
 // `unexpected-internal-throw` invariant (a hard compile error, not a demote).

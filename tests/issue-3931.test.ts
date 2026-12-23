@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #3931 — the #2682 canonical char-read-loop recogniser, ported into the IR
-// front-end (`src/ir/char-read-loop.ts`).
+// front-end (`src/ir/strings/char-read-loop.ts`).
 //
 // Legacy's `detectCanonicalCharReadLoop` only ever ran on the AST path, and the
 // IR overlay had taken ownership of these bodies everywhere except one

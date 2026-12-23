@@ -44,8 +44,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -191,7 +190,6 @@ async function instantiate(moduleSource: string, names: readonly string[]): Prom
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "node",
     deferTopLevelInit: true,
   });

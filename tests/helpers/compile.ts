@@ -275,15 +275,13 @@ export async function compileAndRunTestSyncNumber(source: string): Promise<numbe
 
 /**
  * Cluster M (2 files — issue-1068/1070): cluster F with all compile-error
- * messages joined by `"; "` in the throw. `options` adds compile options, e.g.
- * `hostAccelerators: ["intl"]` for the Intl cases (#6986).
+ * messages joined by `"; "` in the throw. `options` adds compile options.
  */
 export async function compileAndRunTestSyncJoined(source: string, options: CompileOptions = {}): Promise<any> {
   const result = await compile(source, { fileName: "test.ts", ...options });
   if (!result.success) {
     throw new Error(`Compile error: ${result.errors?.map((e) => e.message).join("; ")}`);
   }
-  // The embedder binder: it admits the result's selected host accelerators.
   const imports = buildCompiledImports(result);
   const mod = new WebAssembly.Module(result.binary);
   const instance = new WebAssembly.Instance(mod, imports);
@@ -353,39 +351,6 @@ export async function compileAndRunTestNumber(src: string): Promise<number> {
   const { instance } = await WebAssembly.instantiate(r.binary, imports);
   imports.setInstance?.(instance); // (#6708) binds the native-string bridge memory
   return jsFacingExports(r, instance).test() as number;
-}
-
-/**
- * Cluster Q (6 files — the `tests/equivalence/ir-slice*` IR-vs-legacy pairs):
- * compile with `{ experimentalIR }`, throw `compile failed: <first message>`,
- * instantiate against bare no-op `env.console_log_*` stub imports, then call an
- * arbitrary named export with the given args and return its result. Callers pass
- * `experimentalIR` true/false to compare the IR path against legacy. Byte-for-byte
- * identical to the local `compileAndRun` + `ENV_STUB` these files declared.
- */
-export async function compileAndRunIRVariant(
-  source: string,
-  fnName: string,
-  args: ReadonlyArray<string | number | boolean>,
-  experimentalIR: boolean,
-): Promise<unknown> {
-  const r = await compile(source, { experimentalIR });
-  if (!r.success) {
-    throw new Error(`compile failed: ${r.errors[0]?.message ?? "<unknown>"}`);
-  }
-  const imports = buildImports(
-    r.imports,
-    {
-      console_log_number: () => {},
-      console_log_string: () => {},
-      console_log_bool: () => {},
-    },
-    r.stringPool,
-  );
-  const { instance } = await WebAssembly.instantiate(r.binary, imports);
-  imports.setInstance?.(instance); // (#6708) binds the native-string bridge memory
-  const fn = jsFacingExports(r, instance)[fnName] as (...a: unknown[]) => unknown;
-  return fn(...args);
 }
 
 /**

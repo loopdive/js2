@@ -18,24 +18,14 @@
 //      silent no-op wiped by the next crossing's refresh.
 
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildCompiledImports, wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 async function runJs(source: string, fileName: string) {
   const result = await compile(source, { fileName, skipSemanticDiagnostics: true, allowJs: true });
   expect(result.success).toBe(true);
-  const imports = buildCompiledImports(result as never, {}) as WebAssembly.Imports & {
-    setInstance?: (i: WebAssembly.Instance) => void;
-    __setInstance?: (i: WebAssembly.Instance) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-  imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
+  const instance = await instantiateWithRuntime(result);
   (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return wrapExports(instance, {
-    signatures: (result as { exportSignatures?: unknown }).exportSignatures,
-  }) as Record<string, (...args: unknown[]) => unknown>;
+  return instance.exports as Record<string, any> as Record<string, (...args: unknown[]) => unknown>;
 }
 
 describe("#4531 class-field array keeps native identity across ops", () => {

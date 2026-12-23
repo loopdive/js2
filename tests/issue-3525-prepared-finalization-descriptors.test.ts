@@ -7,6 +7,7 @@ import {
   prepareIrProgramPresentation,
 } from "../src/compiler/ir-program-presentation.js";
 import { widenNonDefaultableTypes } from "../src/compiler/output.js";
+import { preparedNumberFormatOptions, preparedPresentationPolicy } from "../src/compiler/prepared-provider-census.js";
 import {
   observeModuleData,
   observedWideningMembership,
@@ -19,7 +20,7 @@ function widenedToken() {
     {
       "./entry.ts": `
 export function initial(): number { return 1; }
-export async function run(value: number): Promise<number> { return await (value + 1); }
+export function run(value: number): number { return ("v" + value).length; }
 `,
     },
     "./entry.ts",
@@ -29,16 +30,17 @@ export async function run(value: number): Promise<number> { return await (value 
       sourceFiles: ast.sourceFiles,
       entrySource: ast.entryFile,
       checker: ast.checker,
-      policy: { backend: "wasmgc", target: "host" },
+      policy: preparedPresentationPolicy("wasmgc", "standalone"),
       deferTopLevelInit: false,
     },
     backendOptions: {
       backend: "wasmgc",
-      target: "host",
+      target: "standalone",
       sharedExceptionTag: false,
       utf8Storage: false,
       sourceMap: false,
       moduleName: "finalization-descriptors",
+      ...preparedNumberFormatOptions("wasmgc", "standalone"),
     },
     output: {
       userSourceFiles: ast.sourceFiles,
@@ -54,7 +56,7 @@ export async function run(value: number): Promise<number> { return await (value 
       codegenOptions: { link: [], sourceMap: false },
       sourcesContent: new Map(ast.sourceFiles.map((file) => [file.fileName, file.text])),
       diagnosticAnchor: ast.entryFile,
-      options: { target: "gc", optimize: false, sourceMap: false, moduleName: "finalization-descriptors" },
+      options: { target: "standalone", optimize: false, sourceMap: false, moduleName: "finalization-descriptors" },
     },
   });
   if (result.kind !== "prepared-presentation" || !result.requiresDetachedFinalization)

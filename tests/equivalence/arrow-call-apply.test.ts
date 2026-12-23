@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("arrow function .call() and .apply()", () => {
   it("arrow.call() drops thisArg and passes arguments", async () => {

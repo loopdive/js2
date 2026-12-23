@@ -15,12 +15,12 @@ import { compile, type CompileResult } from "../src/index.js";
 import {
   makeIrDeclaredPrimitiveExpressionClassifier,
   makeIrPrimitiveExpressionClassifier,
-} from "../src/ir/module-bindings.js";
-import { planIrCompilation } from "../src/ir/select.js";
+} from "../src/ir/modules/module-bindings.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 
-const LANES = ["standalone", "gc"] as const;
+const LANES = ["standalone"] as const;
 type Lane = (typeof LANES)[number];
 
 const OPERATORS = ["%", "**", "&", "|", "^", "<<", ">>", ">>>"] as const;

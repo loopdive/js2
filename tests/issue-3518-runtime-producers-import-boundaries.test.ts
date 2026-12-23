@@ -17,7 +17,7 @@ function importWithFrontendBarrier(body: string) {
   const loader = `
     export async function load(url, context, next) {
       const path = decodeURIComponent(url);
-      if (/\\/src\\/(?:ts-api|compiler|ir\\/(?:from-ast|async-prepare|async-linear-prepare)|codegen\\/(?:index|multi-source-ir-integration|async-ir-planning|async-linear-planning))\\.[cm]?[jt]s(?:\\?|$)|\\/node_modules\\/typescript\\//.test(path)) {
+      if (/\\/src\\/(?:ts-api|compiler|ir\\/(?:from-ast|async-prepare|async\\/async-linear-prepare)|codegen\\/(?:index|multi-source-ir-integration|async-ir-planning|async-linear-planning))\\.[cm]?[jt]s(?:\\?|$)|\\/node_modules\\/typescript\\//.test(path)) {
         throw new Error('blocked frontend module: ' + url);
       }
       const result = await next(url, context);

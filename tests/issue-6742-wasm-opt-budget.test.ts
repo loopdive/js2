@@ -214,6 +214,25 @@ describe("#6742 — budget-aware standalone optimization level", () => {
     expect(metadata.optimizationLevel).toBe(4);
     expect(metadata.optimizationOmittedPasses).toEqual(["flatten"]);
     expect(metadata).not.toHaveProperty("optimizationLevelReason");
+
+    // (#8054, ported from the #3781 receipt test) The omission is an O4 receipt only: below O4 the same warning, and
+    // at O4 any other warning, did not produce the measured artifact.
+    const belowO4 = await optimizeStandaloneLaneBinary(raw, {
+      requestedLevel: 3,
+      optimize: async () => ({ binary: out, optimized: true, warning: O4_TRY_TABLE_FLATTEN_OMISSION }),
+    });
+    expect(belowO4.metadata.optimizationLevel).toBe(0);
+    expect(belowO4.metadata).not.toHaveProperty("optimizationOmittedPasses");
+    const otherWarning = await optimizeStandaloneLaneBinary(raw, {
+      requestedLevel: 4,
+      optimize: async (_binary: Uint8Array, options: { level: number }) => ({
+        binary: out,
+        optimized: true,
+        warning: options.level === 4 ? "wasm-opt -O4 omitted another pass" : undefined,
+      }),
+    });
+    expect(otherWarning.metadata.optimizationLevel).toBeLessThan(4);
+    expect(otherWarning.metadata).not.toHaveProperty("optimizationOmittedPasses");
   });
 
   it("measures the raw module as level 0, unverified, when every rung fails", async () => {

@@ -7,26 +7,30 @@ import {
   type IrTopLevelFunctionValueLoweringPlan,
   type IrIntegrationLoweringPlans,
 } from "../ir/ast-lowering-plans.js";
-import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
-import { isBoundedPreparedAccessorClass } from "../ir/class-accessor-safety.js";
+import { requireValidPreparedCountedStringAppendReceipt } from "../ir/strings/counted-string-append-provenance.js";
+import { isBoundedPreparedAccessorClass } from "../ir/classes/class-accessor-safety.js";
 import { irPreparedNestedOrdinaryClass } from "../ir/identity.js";
-import { compilerTimerShimTerminalUnitIds } from "../ir/compiler-timer-shim-preparation.js";
+import { compilerTimerShimTerminalUnitIds } from "../legacy/ir-bridge/compiler-timer-shim-preparation.js";
 import type { IrClassId, IrUnitId } from "../ir/identity.js";
-import { compileIrPathFunctions, type IrIntegrationReport, type IrTypeOverrideMap } from "../ir/integration.js";
+import {
+  compileIrPathFunctions,
+  type IrIntegrationReport,
+  type IrTypeOverrideMap,
+} from "../legacy/ir-bridge/integration.js";
 import { asVal, type IrClassShape, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrR2Withdrawal, IrR2WithdrawalReason } from "../ir/r2-withdrawal.js";
+import type { IrR2Withdrawal, IrR2WithdrawalReason } from "../legacy/ir-bridge/r2-withdrawal.js";
 import {
   buildIrLegacyUnitProjection,
   requireIrPlanningOwnerUnitId,
   type IrLegacyUnitProjection,
 } from "../ir/planning-identity.js";
-import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../ir/promise-delay-lowering.js";
-import { constructorHasIrSafeReceiverSemantics, type IrSelection } from "../ir/select.js";
-import { MODULE_INIT_UNIT_NAME } from "../ir/module-init.js";
+import type { IrPromiseDelayLoweringPlan, IrPromiseDelayLoweringPlans } from "../ir/async/promise-delay-lowering.js";
+import { constructorHasIrSafeReceiverSemantics, type IrSelection } from "../legacy/ir-bridge/selection/select.js";
+import { MODULE_INIT_UNIT_NAME } from "../ir/modules/module-init.js";
 import type { ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
-import { withSelectedTopLevelAccessorUnitIds } from "../ir/module-bindings.js";
+import { withSelectedTopLevelAccessorUnitIds } from "../ir/modules/module-bindings.js";
 import { resolveIrDynamicCarrierType } from "./any-helpers.js";
 import type { CodegenContext } from "./context/types.js";
 import { installAstFreeClassConstructorNewWrapper } from "./class-constructor-wrapper.js";
@@ -60,7 +64,7 @@ import { containsUnplannedNestedExecutableSyntax } from "./ir-prepared-nested-ex
 import { applyArgArrayTypeErrorMaterializesReceiver } from "./apply-arglist-typeerror.js";
 import { prepareImplicitConstructorSupports } from "./ir-plain-implicit-constructors.js";
 import { hasPreparedFunctionObjectReference } from "./ir-imported-call-planning.js";
-import type { PreparedCallableBoundaryCandidate } from "../ir/prepared-callable-boundary.js";
+import type { PreparedCallableBoundaryCandidate } from "../legacy/ir-bridge/prepared-callable-boundary.js";
 
 /** Preserve the inherited compile-once allowlist for owners not prepared early. */
 export function computePreparedInheritedIrFirstSkipUnitIds(
@@ -635,7 +639,6 @@ function r2StableValType(
     return { kind: "externref" };
   }
   if (type.kind === "string") {
-    if (!ctx.nativeStrings) return { kind: "externref" };
     return ctx.anyStrTypeIdx >= 0 ? { kind: "ref", typeIdx: ctx.anyStrTypeIdx } : undefined;
   }
   if (type.kind === "vec") {

@@ -15,8 +15,8 @@ import {
   prepareBackendRealmProgram,
 } from "./helpers/native-realm-source-integration.js";
 import { prepareGetterProgram, GETTER_SOURCE } from "./helpers/native-getter-invocation-fixture.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptedPhysicalSetupPlan, acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptedPhysicalSetupPlan, acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
 import { nativeInvocationFunctions } from "../src/backend/wasmgc/resources/native-invocation.js";
 import { nativeInvocationSubstrateReservationInventory } from "../src/backend/wasmgc/resources/native-invocation-substrate.js";
@@ -26,7 +26,7 @@ import {
   requireCompletedNativeRealmBootstrap,
   fillNativeRealmResources,
 } from "../src/backend/wasmgc/program/native-realm.js";
-import { beginNativeSourceClosureEmission } from "../src/ir/program-native-invocation.js";
+import { beginNativeSourceClosureEmission } from "../src/ir/prepared-program/program-native-invocation.js";
 import { requireNativeSourceClosureTypes } from "../src/backend/wasmgc/resources/native-source-closures.js";
 import { declareNativeBuiltinFunctionRequests } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
 import {
@@ -284,25 +284,27 @@ describe("realm join ownership and phase completion", () => {
     );
     expect(population(f)).toEqual(before);
   });
-  it.each(["strings", "vectors"] as const)(
-    "refuses a genuine alternate same-ledger %s carrier at the source join",
-    (role) => {
-      const f = realmFoundation(source()),
-        carriers = shared(f);
-      if (role === "strings") {
-        const types = reserveNativeStringLiteralTypes(f.tx, "alternate:strings", false);
-        carriers.strings = { types, key: types.key, utf8Storage: types.utf8Storage };
-      } else {
-        const alternate = realmInput(prepareGetterProgram(REALM_CALL_SOURCE, false, "./alternate.ts"));
-        carriers.vectors = reserveNativeVectorTypes(f.tx, alternate.vectorPlan);
-        carriers.vectorPlan = alternate.vectorPlan;
-      }
-      const emitted = beginNativeSourceClosureEmission(f.tx, f.requirements.source!, carriers, f.realm.requests),
-        before = population(f);
-      expect(() => reserveNativeRealmKernel(f.tx, f.realm, f.exception, emitted.types)).toThrow(/shared|carrier/);
-      expect(population(f)).toEqual(before);
-    },
-  );
+  it("refuses a genuine alternate same-ledger strings carrier at the source join", () => {
+    const f = realmFoundation(source()),
+      types = reserveNativeStringLiteralTypes(f.tx, "alternate:strings", false),
+      carriers = { ...shared(f), strings: { types, key: types.key, utf8Storage: types.utf8Storage } };
+    const emitted = beginNativeSourceClosureEmission(f.tx, f.requirements.source!, carriers, f.realm.requests),
+      before = population(f);
+    expect(() => reserveNativeRealmKernel(f.tx, f.realm, f.exception, emitted.types)).toThrow(/shared|carrier/);
+    expect(population(f)).toEqual(before);
+  });
+  it("refuses a second vector carrier population on the same ledger", () => {
+    const f = realmFoundation(source()),
+      alternate = realmInput(prepareGetterProgram(REALM_CALL_SOURCE, false, "./alternate.ts"));
+    expect(() => reserveNativeVectorTypes(f.tx, alternate.vectorPlan)).toThrow("duplicate resource key");
+  });
+  it("refuses a copied vector carrier as the expected shared one", () => {
+    const f = realmSource(realmFoundation(source())),
+      expected = { ...shared(f), vectors: { ...f.foundation.vectorTypes } };
+    expect(() =>
+      requireNativeSourceClosureTypes(f.tx, f.source!.types, f.requirements.source!, f.realm.requests, expected),
+    ).toThrow("foreign shared source carriers");
+  });
   it.each(["accessor", "hidden", "extra"] as const)(
     "refuses %s expected-carrier records without running getters",
     (kind) => {

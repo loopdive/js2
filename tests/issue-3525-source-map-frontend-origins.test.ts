@@ -8,7 +8,7 @@ import {
   type IrProgramSourceInput,
   type IrProgramSourcePreparation,
   type IrSourceMapCaptureRequest,
-} from "../src/ir/program-source.js";
+} from "../src/ir/prepared-program/program-source.js";
 import { forEachInstrDeep, type IrSiteId } from "../src/ir/nodes.js";
 import type { IrPreparedSourceMap, IrSourceMapPoint } from "../src/shared/contracts/ir-unit-inventory.js";
 

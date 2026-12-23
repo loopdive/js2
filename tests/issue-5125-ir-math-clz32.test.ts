@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
 import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
@@ -156,7 +156,7 @@ describe("#5125 exact ambient Math.clz32 IR ownership", () => {
     expect(wat).toContain("i64.reinterpret_f64");
     expect(wat).toContain("i32.clz");
     expect(wat).toContain("f64.convert_i32_s");
-    expect(wat).not.toContain("i64.trunc_sat_f64_s");
+    expect(wat).toMatch(/i64\.const 1086\s+i64\.lt_u/); // converts in hardware below 2^63 only
     expect(wat).not.toContain("$Math_clz32");
     const bodyStart = wat.indexOf("  (func $clz32");
     const bodyEnd = wat.indexOf("\n  (func $", bodyStart + 1);

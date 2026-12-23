@@ -56,7 +56,7 @@ function memberSource(declaration: string): string {
 }
 
 describe("#7106 function-object receivers need no signature evidence", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const [name, declaration] of [
       ["missing parameter and result", "function subject(value) { return arguments[0]; }"],
       ["missing parameter", "function subject(value): number { return arguments[0]; }"],

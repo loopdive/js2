@@ -12,15 +12,16 @@ import {
   irSourceGlobalRef,
   sameIrGlobalBinding,
 } from "../src/ir/abi-bindings.js";
-import { makeIrStandaloneDomCapabilityPlan, sourceTouchesIrStandaloneDomSurface } from "../src/ir/dom-capability.js";
+import { sourceTouchesIrStandaloneDomSurface } from "../src/ir/dom/dom-capability.js";
+import { certifyIrStandaloneDomProgram } from "../src/ir/dom/dom-certification.js";
 import { buildIrUnitInventory, type IrTerminalUnitRecord, type IrUnitId } from "../src/ir/identity.js";
 import { asBlockId, asValueId, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import {
   derivePreparedComponentDependencies,
   type PreparedComponentAbiEntry,
   type PreparedComponentAbiLookup,
-} from "../src/ir/prepared-component-dependencies.js";
-import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/prepared-component-dependencies.js";
+import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../src/ir/prepared-program/program-abi.js";
 import { ts } from "../src/ts-api.js";
 
 const CALENDAR_SOURCE = readFileSync(
@@ -32,7 +33,7 @@ const DOM_BINDING_NAMES = new Set(["gridEl", "monthEl", "yearEl", "nightsEl", "t
 
 function calendarPlan(source: string) {
   const analyzed = analyzeSource(source, "calendar.ts");
-  return makeIrStandaloneDomCapabilityPlan(analyzed.checker, analyzed.sourceFile);
+  return certifyIrStandaloneDomProgram(analyzed.checker, [analyzed.sourceFile]);
 }
 
 function irFunction(
@@ -67,8 +68,8 @@ describe("#4577 exact Calendar DOM module storage", () => {
   it("certifies exactly five closed Calendar bindings and keeps base dom@1 storage-free", () => {
     const calendar = analyzeSource(CALENDAR_SOURCE, "calendar.ts");
     const builtins = analyzeSource(BUILTINS_SOURCE, "builtins.ts");
-    const calendarCapability = makeIrStandaloneDomCapabilityPlan(calendar.checker, calendar.sourceFile);
-    const builtinsCapability = makeIrStandaloneDomCapabilityPlan(builtins.checker, builtins.sourceFile);
+    const calendarCapability = certifyIrStandaloneDomProgram(calendar.checker, [calendar.sourceFile]);
+    const builtinsCapability = certifyIrStandaloneDomProgram(builtins.checker, [builtins.sourceFile]);
 
     expect(calendarCapability?.requiresInteraction).toBe(true);
     expect(builtinsCapability?.requiresInteraction).toBe(false);
@@ -100,7 +101,10 @@ describe("#4577 exact Calendar DOM module storage", () => {
     expect(calendarPlan(source)).toBeUndefined();
   });
 
-  it("rejects an aliased el producer and a sixth nullable DOM binding", () => {
+  // #8169: slots are certified by provenance, not counted. A sixth slot that
+  // only ever holds null carries no handle, so it is certified; one written
+  // with a value no certified producer made refuses the closed component.
+  it("rejects an aliased el producer and a sixth binding with a forged write", () => {
     const aliasedFactory = CALENDAR_SOURCE.replace(
       `gridEl = el("div", "display:grid;grid-template-columns:repeat(7,1fr);gap:2px");`,
       `const makeElement = el;\n  gridEl = makeElement("div", "display:grid;grid-template-columns:repeat(7,1fr);gap:2px");`,
@@ -109,8 +113,14 @@ describe("#4577 exact Calendar DOM module storage", () => {
       `let totalEl: HTMLElement | null = null;`,
       `let totalEl: HTMLElement | null = null;\nlet extraEl: HTMLElement | null = null;`,
     );
+    const forgedSixth = sixthBinding.replace(
+      `if (gridEl === null) return;`,
+      `if (gridEl === null) return;\n  extraEl = JSON.parse("{}");`,
+    );
+    expect(forgedSixth).not.toBe(sixthBinding);
     expect(calendarPlan(aliasedFactory)).toBeUndefined();
-    expect(calendarPlan(sixthBinding)).toBeUndefined();
+    expect(calendarPlan(forgedSixth)).toBeUndefined();
+    expect(calendarPlan(sixthBinding)?.requiresInteraction).toBe(true);
   });
 
   it("requires the exact ten-terminal component and a closed el producer", () => {
@@ -162,7 +172,7 @@ describe("#4577 exact Calendar DOM module storage", () => {
     );
 
     expect(sourceTouchesIrStandaloneDomSurface(calendar.checker, calendar.sourceFile)).toBe(true);
-    expect(makeIrStandaloneDomCapabilityPlan(calendar.checker, calendar.sourceFile)).toBeDefined();
+    expect(certifyIrStandaloneDomProgram(calendar.checker, [calendar.sourceFile])).toBeDefined();
     expect(sourceTouchesIrStandaloneDomSurface(harmless.checker, harmless.sourceFile)).toBe(false);
     expect(
       sourceTouchesIrStandaloneDomSurface(ordinaryDocumentProperty.checker, ordinaryDocumentProperty.sourceFile),
@@ -173,9 +183,9 @@ describe("#4577 exact Calendar DOM module storage", () => {
     expect(sourceTouchesIrStandaloneDomSurface(ambient.checker, ambient.sourceFile)).toBe(true);
     expect(sourceTouchesIrStandaloneDomSurface(uncertainDocument.checker, uncertainDocument.sourceFile)).toBe(true);
     expect(sourceTouchesIrStandaloneDomSurface(descriptor.checker, descriptor.sourceFile)).toBe(true);
-    expect(makeIrStandaloneDomCapabilityPlan(ambient.checker, ambient.sourceFile)).toBeUndefined();
-    expect(makeIrStandaloneDomCapabilityPlan(uncertainDocument.checker, uncertainDocument.sourceFile)).toBeUndefined();
-    expect(makeIrStandaloneDomCapabilityPlan(descriptor.checker, descriptor.sourceFile)).toBeUndefined();
+    expect(certifyIrStandaloneDomProgram(ambient.checker, [ambient.sourceFile])).toBeUndefined();
+    expect(certifyIrStandaloneDomProgram(uncertainDocument.checker, [uncertainDocument.sourceFile])).toBeUndefined();
+    expect(certifyIrStandaloneDomProgram(descriptor.checker, [descriptor.sourceFile])).toBeUndefined();
   });
 
   it("walks namespace exports transitively without treating harmless or cyclic graphs as DOM authority", () => {

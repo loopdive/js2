@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #2767 — a nominal value assigned into an uninitialized / untyped `var`/`let`
 // binding loses its nominal type, so method dispatch on it fell to the generic

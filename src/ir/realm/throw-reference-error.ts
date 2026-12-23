@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { realmConstructorId } from "../program/builtin-prototype-keys.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import { irVal, type IrGlobalRef } from "../nodes.js";
+
+/** Throw through the selected lane's ReferenceError constructor when a lexical binding is still uninitialized. */
+export function emitBindingReferenceError(builder: IrFunctionBuilder, name: string, prepared: boolean): void {
+  const carrier = irVal({ kind: "externref" });
+  const result = prepared
+    ? builder.emitCall(
+        irIntrinsicFuncRef("js.object.create-error"),
+        [
+          builder.emitCoerceToExternref(builder.emitStringConst(`Cannot access '${name}' before initialization`)),
+          builder.emitConst(
+            { kind: "i32", value: realmConstructorId("ReferenceError")!.selector },
+            irVal({ kind: "i32" }),
+          ),
+        ],
+        carrier,
+      )
+    : builder.emitCall(
+        irRuntimeFuncRef("__new_ReferenceError"),
+        [builder.emitConst({ kind: "null", ty: carrier }, carrier)],
+        carrier,
+      );
+  if (result === null) throw new Error("The ReferenceError constructor returned no value");
+  builder.emitThrow(result);
+}
+
+/** Throw while the lexical binding `name` is uninitialized: `flag`, its TDZ global, is still zero. */
+export function emitInitializedCheck(
+  builder: IrFunctionBuilder,
+  name: string,
+  flag: IrGlobalRef | null,
+  prepared: boolean,
+): void {
+  if (!flag) return;
+  const initialized = builder.emitGlobalGet(flag, irVal({ kind: "i32" }));
+  const cond = builder.emitUnary("i32.eqz", initialized, irVal({ kind: "i32" }));
+  const then = builder.collectBodyInstrs(() => emitBindingReferenceError(builder, name, prepared));
+  builder.emitIfStmt({ cond, then, else: [] });
+}

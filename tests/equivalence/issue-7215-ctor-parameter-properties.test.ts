@@ -10,11 +10,9 @@
 // TypeScript ES2022 emit (`x; z = …; constructor(x) { super(); this.x = x; … }`).
 // Each row is diffed against native JS on gc, standalone and wasi.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

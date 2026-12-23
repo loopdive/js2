@@ -5,7 +5,7 @@
 // and a string-literal computed key (`Math["sin"](x)`) like the dot form.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { IR_MATH_METHOD_TABLE } from "../src/ir/math-method-table.js";
+import { IR_MATH_METHOD_TABLE } from "../src/ir/realm/math-method-table.js";
 import { buildImports, instantiateWasm, wrapCompiledExports } from "../src/runtime.js";
 
 const SOURCE = `

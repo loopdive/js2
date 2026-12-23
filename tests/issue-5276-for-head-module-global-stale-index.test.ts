@@ -45,7 +45,7 @@ afterEach(() => {
 async function readExport(source: string, seam: boolean, fileName: string): Promise<unknown> {
   if (seam) process.env[SEAM_ENV] = "1";
   else Reflect.deleteProperty(process.env, SEAM_ENV);
-  const result = await compile(source, { fileName, skipSemanticDiagnostics: true, target: "gc" });
+  const result = await compile(source, { fileName, skipSemanticDiagnostics: true, target: "standalone" });
   expect(result.success, result.success ? "" : result.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, {}, result.stringPool);
   // Pre-fix, the string-variable shape threw right here: the off-by-one wrote

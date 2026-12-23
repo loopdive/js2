@@ -36,7 +36,7 @@ describe("#3349 propertyHelper.js compiles (verifyEnumerable index-shift guard)"
       const body = rd("assert.js") + rd("sta.js") + rd("propertyHelper.js") + '\nconsole.log("ok");\n';
       const src = `export function test() {\n${body}\n}`;
       const r = await compile(src, {
-        target: "gc",
+        target: "standalone",
         fileName: "test.ts",
         skipSemanticDiagnostics: true,
         emitWat: false,

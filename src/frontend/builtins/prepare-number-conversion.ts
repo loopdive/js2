@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../typescript.js";
 import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
+import {
+  REALM_STRING_FUNCTION_NAMES,
+  type RealmStringFunctionName,
+} from "../../shared/contracts/realm-string-functions.js";
 
 /** (#7350) The realm keeps its own value under the callee's name (`pristineBuiltinGlobal`, `src/ir`). */
 type Pristine = (identifier: ts.Identifier) => boolean;
-type ParseName = "parseInt" | "parseFloat";
-type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | ParseName;
+type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | "isFinite" | RealmStringFunctionName;
 
 /**
  * Source binding evidence for direct calls `Name(…)` of one ambient conversion function; the conversion's
@@ -96,8 +99,9 @@ export function prepareNumberConversionResolver(
  * callee identifier (`isAmbientStringBinding`), so only the callee of an admitted direct call answers yes. (#7350) Each
  * plan holds while the realm's global is pristine, independent of value reads: a read of the value
  * (`map.call(a, String)` in the harness prelude, `var N = Number`) is the realm's own value (`identifier-read.ts`) and
- * cannot rebind the name, while a declaration or write of it anywhere in the program withdraws the plan. (#7697)
- * `parseInt(s, r)` / `parseFloat(s)` hold on the same evidence: ToString of the first argument, then the realm's parse.
+ * cannot rebind the name, while a declaration or write of it anywhere in the program withdraws the plan. (#7697, #8400)
+ * `parseInt(s, r)` / `parseFloat(s)` / `escape(s)` / `unescape(s)` hold on the same evidence: ToString of the first
+ * argument, then the realm's function.
  */
 export function prepareConversionResolvers(
   checker: ts.TypeChecker,
@@ -107,14 +111,15 @@ export function prepareConversionResolvers(
 ) {
   const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
-  const parseCalls = (["parseInt", "parseFloat"] as const).map((name) => [name, plan(name)] as const);
+  const stringFunctionCalls = REALM_STRING_FUNCTION_NAMES.map((name) => [name, plan(name)] as const);
   return {
-    preparedParseCall: (call: ts.CallExpression): ParseName | undefined =>
-      parseCalls.find(([, admits]) => admits(call))?.[0],
+    preparedStringFunctionCall: (call: ts.CallExpression): RealmStringFunctionName | undefined =>
+      stringFunctionCalls.find(([, admits]) => admits(call))?.[0],
     preparedNumberCall: plan("Number"),
     preparedBooleanCall: plan("Boolean"),
     isAmbientStringBinding: (node: ts.Identifier): boolean =>
       ts.isCallExpression(node.parent) && node.parent.expression === node && stringCall(node.parent),
     preparedIsNaNCall: plan("isNaN"),
+    preparedIsFiniteCall: plan("isFinite"),
   };
 }

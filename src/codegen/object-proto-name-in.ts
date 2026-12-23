@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
-import { hostFreeEnvironment } from "./context/types.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { IN_HAS_PROPERTY } from "../shared/contracts/in-operator-helper.js";
@@ -204,11 +203,9 @@ export function objectProtoNameKeyBody(
 }
 
 /**
- * (#7304) Register the `in` helpers' natives on a host-free lane: the IR's `in`
- * entry (filled at finalize by `fillInHelperBuiltinTerminal`) and
- * `__object_proto_name_key`, whose index is returned. The js lane (gc) keeps its
- * pre-#7304 bytes: the IR's `in` is an alias of the plain HasProperty, and the
- * result is `undefined`.
+ * (#7304) Register the `in` helpers' natives: the IR's `in` entry (filled at
+ * finalize by `fillInHelperBuiltinTerminal`) and `__object_proto_name_key`,
+ * whose index is returned.
  */
 export function registerInHelperNatives(
   ctx: CodegenContext,
@@ -221,11 +218,7 @@ export function registerInHelperNatives(
   ) => number,
   flattenIdx: number,
   equalsIdx: number,
-): number | undefined {
-  if (!hostFreeEnvironment(ctx)) {
-    ctx.funcMap.set(IN_HAS_PROPERTY, ctx.funcMap.get("__extern_has")!);
-    return undefined;
-  }
+): number {
   registerNative(IN_HAS_PROPERTY, [{ kind: "externref" }, { kind: "externref" }], [{ kind: "i32" }], [], []);
   const { locals, body } = objectProtoNameKeyBody(ctx, flattenIdx, equalsIdx);
   return registerNative("__object_proto_name_key", [{ kind: "externref" }], [{ kind: "i32" }], locals, body);
@@ -233,11 +226,9 @@ export function registerInHelperNatives(
 
 /**
  * (#7304) The `in` helper's step after its HasProperty miss: a key the
- * implicit %Object.prototype% does not own is absent (key in param 1). The
- * js lane, which passes only those names, has no such step.
+ * implicit %Object.prototype% does not own is absent (key in param 1).
  */
-export function objectProtoNameMissInstrs(nameKeyIdx: number | undefined): Instr[] {
-  if (nameKeyIdx === undefined) return [];
+export function objectProtoNameMissInstrs(nameKeyIdx: number): Instr[] {
   return [
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: nameKeyIdx },

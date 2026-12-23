@@ -17,13 +17,12 @@
 // standalone and gives the JS answer; the pre-flip `wasiValue` pins recorded
 // WASI's old legacy divergence and are no longer consulted.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
   { name: "standalone", options: { target: "standalone" }, ir: true },
   { name: "wasi", options: { target: "wasi" }, ir: true },
-  { name: "gc (default)", options: {}, ir: true },
 ];
 
 const wasiStub = new Proxy({}, { get: () => () => 0 });

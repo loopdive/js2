@@ -27,7 +27,7 @@ async function run(source: string, target: Target): Promise<number> {
   return (instance.exports.runCase as () => number)();
 }
 
-describe.each<Target>(["gc", "standalone"])("#4370 Object.keys(any).map [%s]", (target) => {
+describe.each<Target>(["standalone"])("#4370 Object.keys(any).map [%s]", (target) => {
   it("materializes the dynamic Object.keys result and preserves mapped values", async () => {
     const actual = await run(
       `

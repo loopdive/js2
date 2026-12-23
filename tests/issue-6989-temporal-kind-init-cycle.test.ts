@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function run(source: string, target: "gc" | "standalone"): Promise<unknown> {
+async function run(source: string, target: "standalone" | "standalone"): Promise<unknown> {
   const result = await compile(source, {
     fileName: "cycle.js",
     allowJs: true,

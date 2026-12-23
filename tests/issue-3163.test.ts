@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#3163 — new (Fn as any)() constructs the fnctor instance", () => {
   it("single as-any cast returns the instance", async () => {

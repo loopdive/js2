@@ -10,7 +10,7 @@ import { walkInstructions } from "../src/codegen/walk-instructions.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { resolveLayout } from "../src/emit/resolve-layout.js";
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
 import { assertFrozenIrBodyBatch, type FrozenIrBodyBatch } from "../src/ir/frozen-body-batch.js";
 import type { IrFunction } from "../src/ir/nodes.js";
 import {

@@ -50,7 +50,7 @@ const ROWS: [string, string, string][] = [
   ],
 ];
 
-describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s)", (target) => {
+describe.each<Target>(["standalone"])("#7862 JSON.stringify of a tuple (%s)", (target) => {
   it.each(ROWS)("serialises %s", async (_name, body, want) => {
     expect(await stringifiesTo(target, body, want)).toBe(1);
   });

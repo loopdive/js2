@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // Boolean-brand pair. i32-returning predicates lacked the boolean brand, so a
 // string context formatted them numerically ("1"/"0") instead of "true"/"false".

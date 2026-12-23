@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, evaluateAsJs, assertEquivalent } from "./helpers.js";
+import { compileToWasm, evaluateAsJs, assertEquivalent } from "./standalone-helpers.js";
 
 describe("Async function support (synchronous compilation)", () => {
   it("async function returning a literal compiles and returns correct value", async () => {

@@ -35,7 +35,6 @@
 import type { Instr } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
-import { hostRegExpRegisterInstrs } from "../helpers/host-regexp-search.js";
 import { regexI32ArrayType } from "../native-regex.js";
 import { nativeStringType } from "../native-strings.js";
 import { RE_FLAG_I, RE_FLAG_U } from "../../runtime/contracts/regexp-bytecode.js";
@@ -112,7 +111,7 @@ function ensureFullDynamicRegExpCompiler(
     regexpTypeIdx: regexpStruct,
     flattenFuncIdx: flattenIdx,
     throwSyntax,
-    afterCreate: hostRegExpRegisterInstrs(ctx, regexpStruct), // (#6978)
+    afterCreate: [],
   });
   pushDefinedFunc(ctx, fnIdx, {
     name: FULL_COMPILER,

@@ -2,12 +2,12 @@
 //
 // #7831 — on the Prepared path an owned top-level `let`/`const` whose value the resolver does not type (an object, a
 // RegExp, a function, `null`, a union of them) gets the IR-owned dynamic home instead of refusing the whole program
-// with "module binding <x> has no exact typed storage: unsupported". A binding with a number, boolean or string part
+// with "module binding <x> has no exact typed storage: unsupported". (#8769) So does a string. A number or Boolean
 // keeps the resolver's typed storage, or its refusal.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { abortBodies, agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -53,11 +53,19 @@ it(
 );
 
 it(
-  "a function that reads the binding is the named TDZ abort, never a wrong answer",
+  "a function observes the temporal dead zone and then the initialized object",
   async () => {
-    expect(await abortBodies("let n = { a: 4 }; function r() { return n.a; } var out = String(r());")).toEqual([
-      "r: ir/from-ast: TDZ check of 'n' has no Prepared throw in r",
-    ]);
+    await agreesWithNode(
+      `
+      function r() { return n.a; }
+      var out = "";
+      try { out += r(); } catch (e) { out += e instanceof ReferenceError; }
+      let n = { a: 4 };
+      out += "|" + r();
+    `,
+      true,
+      runnerOptions(),
+    );
   },
   SLOW,
 );

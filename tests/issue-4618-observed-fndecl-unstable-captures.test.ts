@@ -13,8 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("#4618 observed fn-decl with entry-unstable captures", () => {
   it("jest __jestFn shape: self-read sees post-decl props; calls tracked across host/compiled", async () => {
@@ -38,12 +37,8 @@ describe("#4618 observed fn-decl with entry-unstable captures", () => {
       { testRuntime: true, fileName: "issue-4618-observed-fndecl.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
-    const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};
-    const { instance } = await WebAssembly.instantiate(result.binary!, importObject);
-    (importObject as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exp = wrapExports(instance, {
-      signatures: (result as { exportSignatures?: unknown }).exportSignatures,
-    }) as Record<string, (...args: unknown[]) => unknown>;
+    const instance = await instantiateWithRuntime(result);
+    const exp = instance.exports as Record<string, any> as Record<string, (...args: unknown[]) => unknown>;
 
     expect((exp.callIt as (x: unknown) => unknown)("a")).toBe(1);
     expect((exp.callCount as () => unknown)()).toBe(1);

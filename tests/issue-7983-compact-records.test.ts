@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import { RECORD_WIDTH } from "../src/backend/wasmgc/program/compact-record-storage.js";
 import {
   collectPropertyReadProfile,
   hotOwnDataSites,
@@ -10,6 +11,7 @@ import {
 import * as binaryEmitter from "../src/emit/binary.js";
 import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
 import type { Instr, WasmModule } from "../src/ir/types.js";
+import { HASHED_STRING_HASH_FIELD } from "../src/runtime/wasmgc/values/string-layouts.js";
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
@@ -38,14 +40,41 @@ const mutations = `
   var wide = createEntry(13);
   wide.field0 = 100; wide.field1 = 101; wide.field2 = 102;
   wide.field3 = 103; wide.field4 = 104; wide.field5 = 105;
-  note(wide.field5); wide.field6 = 106; note(wide.field5);
+  note(wide.field5); wide.field6 = 106; note(wide.field4); note(wide.field5);
   for (var i = 7; i < 32; i++) wide["field" + i] = 100 + i;
   note(wide.field5); note(wide.field6); note(wide.field31); note(read(wide)); keys(wide);
 
-  function Flags() { this.a = false; this.b = false; this.c = false; this.d = false; this.e = false; }
+  function Flags() { this.e = this.d = this.c = this.b = this.a = false; }
   function createFlags() { return new Flags(); }
   var flags = createFlags();
   note(flags.a); note(flags.b); note(flags.c); note(flags.d); note(flags.e); keys(flags);
+  // Only the last key is inherited. Its setter must see the four earlier writes.
+  Object.defineProperty(Flags.prototype, "e", { set: function(v) { note(v); keys(this); } });
+  keys(createFlags());
+
+  function readPair(o) { var label = o.label, amount = o.amount; note(label); note(amount); }
+  function reassign(o) { var label = o.label; o = o.amount; note(label); note(o.label); }
+  var live = createEntry(41);
+  readPair(live);
+  live.label = "edited"; readPair(live);
+  live.amount = createEntry(43); reassign(live);
+
+  // The first slot agrees, but the second belongs to a different key.
+  function Reordered(n) { this.label = "other"; this.done = false; this.amount = n; }
+  function createReordered(n) { return new Reordered(n); }
+  readPair(createReordered(54));
+
+  var changed = createEntry(19), step = 0;
+  Object.defineProperty(changed, "label", { get: function() {
+    note(++step);
+    if (step === 1) this.amount = 78;
+    if (step === 3) throw 83;
+    return "getter";
+  }});
+  readPair(changed);
+  Object.defineProperty(changed, "amount", { get: function() { note("second"); throw 82; } });
+  try { readPair(changed); } catch (e) { note(e); }
+  try { readPair(changed); } catch (e) { note(e); }
 
   function Other() {}
   function createOther() { return new Other(); }
@@ -179,7 +208,8 @@ function callsFrom(mod: WasmModule, name: string) {
   if (!fn) throw new Error("Missing source wrapper " + name);
   const calls = new Set<number>();
   walkInstructionDag(fn.body, (op) => {
-    if (op.op === "call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
+    // (#8731) A call in return position is a tail call.
+    if (op.op === "call" || op.op === "return_call") calls.add(absoluteFuncIndex(mod, op.funcIdx));
   });
   return calls;
 }
@@ -190,6 +220,52 @@ function ordinaryFactory(mod: WasmModule) {
   return index;
 }
 
+function checkHashReads(mod: WasmModule) {
+  const types = indexPhysicalTypes(mod.types).entries;
+  const hashRead = (op: Instr) =>
+    op.op === "struct.get" &&
+    op.fieldIdx === HASHED_STRING_HASH_FIELD &&
+    types[op.typeIdx]?.definition.name === "HashedString";
+  // A probe still needs the live occupant's hash. Its input hash belongs outside the walk.
+  const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
+  for (const [name, width] of [
+    ["__record_absent_on_parents", 1],
+    ["source-objects:js.object.try-initialize-fresh-three", 3],
+    ["source-objects:js.object.try-initialize-fresh", 5],
+    ["__record_transition", 0],
+  ] as const) {
+    const fn = mod.functions.find((f) => f.name.endsWith(name));
+    if (!fn) throw new Error("Missing record helper " + name);
+    const seen = new WeakSet<Instr[]>();
+    let hashes = 0;
+    const count = (op: Instr) => {
+      if (hashRead(op)) hashes++;
+    };
+    if (width === 0) walkInstructionDag(fn.body, count);
+    else
+      walkInstructionDag(fn.body, (op) => {
+        if (op.op === "loop") walkInstructionDag(op.body, count, seen);
+      });
+    expect(hashes, name).toBe(width);
+  }
+  // Each unrolled own scan loads the input once and each possible resident once.
+  let scans = 0;
+  for (const fn of mod.functions) {
+    const prefix = fn.body[0];
+    if (prefix?.op !== "block") continue;
+    let probesParents = false,
+      hashes = 0;
+    walkInstructionDag(prefix.body, (op) => {
+      if (op.op === "call" && absoluteFuncIndex(mod, op.funcIdx) === parents) probesParents = true;
+      if (hashRead(op)) hashes++;
+    });
+    if (!probesParents) continue;
+    scans++;
+    expect(hashes, fn.name).toBe(RECORD_WIDTH + 1);
+  }
+  expect(scans).toBeGreaterThanOrEqual(2);
+}
+
 function checkAllocationSites(mod: WasmModule) {
   const ordinary = ordinaryFactory(mod);
   const compact = mod.functions.findIndex((fn) => fn.name === "__create_compact_record");
@@ -197,14 +273,18 @@ function checkAllocationSites(mod: WasmModule) {
   for (const [name, selected] of [
     ["createEntry", true],
     ["createFlags", true],
+    ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    ["make", false],
+    // `make` constructs a value: the shared function allocates for it (#8585).
+    ["__construct:1", false],
   ] as const) {
     const calls = callsFrom(mod, name);
     expect(calls.has(compact), name).toBe(selected);
     expect(calls.has(ordinary), name).toBe(!selected);
   }
+  const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
+  expect(callsFrom(mod, "make").has(shared), "make").toBe(true);
 }
 
 function counter(mod: WasmModule, name: string) {
@@ -224,17 +304,24 @@ function counter(mod: WasmModule, name: string) {
 // inside the materializer must never make an all-fallback execution pass this check.
 function observeInlineAccesses(captured: WasmModule) {
   const mod = structuredClone(captured);
-  const record = indexPhysicalTypes(mod.types).entries.find(({ definition }) => definition.name === "$CompactRecord");
-  if (!record) throw new Error("Missing compact record type");
+  const types = indexPhysicalTypes(mod.types).entries;
+  const record = types.find(({ definition }) => definition.name === "$CompactRecord");
+  const tail = types.find(({ definition }) => definition.name === "$CompactRecordTail");
+  if (!record || !tail) throw new Error("Missing compact record or tail type");
   const layout = record.definition.kind === "sub" ? record.definition.type : record.definition;
   if (layout.kind !== "struct") throw new Error("Missing compact record fields");
+  expect(layout.fields.filter((field) => field.name.startsWith("value"))).toHaveLength(7);
   const materialize = mod.functions.find(({ name }) => name === "__materialize_record");
   if (!materialize) throw new Error("Missing compact record materializer");
   const transitions = counter(mod, "transitions");
+  const tails = counter(mod, "tails");
   const reads = counter(mod, "reads");
+  const groupedReads = counter(mod, "groupedReads");
   const writes = counter(mod, "writes");
   const attempts = counter(mod, "attempts");
   const pairWrites = counter(mod, "pairWrites");
+  const triples = counter(mod, "triples");
+  const groups = counter(mod, "groups");
   const avoided = counter(mod, "avoided");
   const searched = counter(mod, "searched");
   const parents = mod.functions.findIndex((fn) => fn.name === "__record_absent_on_parents");
@@ -266,9 +353,27 @@ function observeInlineAccesses(captured: WasmModule) {
       if (op.op === "call" && mod.functions[owner]!.name === "swap" && absoluteFuncIndex(mod, op.funcIdx) === replace) {
         body.splice(i, 0, ...attempts.increment);
       }
-      if ((op.op !== "struct.get" && op.op !== "struct.set") || op.typeIdx !== record.typeIndex) continue;
-      if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
-      if (owner === replace && op.op === "struct.set") body.splice(i, 0, ...pairWrites.increment);
+      if (op.op === "struct.new" && op.typeIdx === tail.typeIndex) body.splice(i, 0, ...tails.increment);
+      if (op.op !== "struct.get" && op.op !== "struct.set") continue;
+      if (op.typeIdx === record.typeIndex) {
+        if (!layout.fields[op.fieldIdx]!.name.startsWith("value")) continue;
+        // The setter copies the last inline value on overflow. A tail pointer
+        // is also an internal load. Count the value read from the tail itself.
+        if (op.op === "struct.get") {
+          const next = body[i + 1];
+          if (next?.op === "ref.cast" && next.typeIdx === tail.typeIndex) continue;
+          if (mod.functions[owner]!.name.endsWith("source-objects:js.object.set")) continue;
+        }
+      } else if (op.typeIdx !== tail.typeIndex) continue;
+      if (op.op === "struct.get" && mod.functions[owner]!.name === "readPair")
+        body.splice(i, 0, ...groupedReads.increment);
+      if (op.op === "struct.set") {
+        const name = mod.functions[owner]!.name;
+        if (owner === replace) body.splice(i, 0, ...pairWrites.increment);
+        if (name.endsWith("source-objects:js.object.try-initialize-fresh-three"))
+          body.splice(i, 0, ...triples.increment);
+        if (name.endsWith("source-objects:js.object.try-initialize-fresh")) body.splice(i, 0, ...groups.increment);
+      }
       body.splice(
         i,
         0,
@@ -284,12 +389,16 @@ function observeInlineAccesses(captured: WasmModule) {
   (exports.__module_init as () => void)();
   return {
     reads: (exports.reads as WebAssembly.Global).value,
+    groupedReads: (exports.groupedReads as WebAssembly.Global).value,
     writes: (exports.writes as WebAssembly.Global).value,
     attempts: (exports.attempts as WebAssembly.Global).value,
+    triples: (exports.triples as WebAssembly.Global).value,
+    groups: (exports.groups as WebAssembly.Global).value,
     pairWrites: (exports.pairWrites as WebAssembly.Global).value,
     avoided: (exports.avoided as WebAssembly.Global).value,
     searched: (exports.searched as WebAssembly.Global).value,
     transitions: (exports.transitions as WebAssembly.Global).value,
+    tails: (exports.tails as WebAssembly.Global).value,
   };
 }
 
@@ -305,7 +414,7 @@ async function run(body: string, propertyReadProfiling?: PropertyReadProfiling, 
     expect(result.errors.map((error) => error.message)).toEqual([]);
     expect(requiredPreparedEmission(result)).toBeDefined();
     expect(requiredPreparedAbortBodies(result)).toEqual([]);
-    const mod = new WebAssembly.Module(result.binary);
+    const mod = new WebAssembly.Module(Uint8Array.from(result.binary));
     expect(WebAssembly.Module.imports(mod)).toEqual([]);
     const instance = new WebAssembly.Instance(mod);
     (instance.exports.__module_init as () => void)();
@@ -348,18 +457,59 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   expect(first & 255).toBe(displaced & 255);
   const { captured } = await run(mutations);
   checkAllocationSites(captured);
+  checkHashReads(captured);
   // The ninth property is read on both sides of adding the tenth. Only the first
-  // read should still hit the inline slot, even before any reflection or growth.
+  // read should still hit the compact tail before the dictionary takes over.
   const observed = observeInlineAccesses(captured);
   expect(observed.reads).toBe(1);
+  const pair = captured.functions.find((fn) => fn.name === "readPair");
+  expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
+  // Only the two calls on the original layout can read both slots directly.
+  expect(observed.groupedReads).toBe(4);
   expect(observed.writes).toBeGreaterThanOrEqual(6);
   expect(observed.transitions).toBeGreaterThan(0);
   // All five calls in swap must reach the pair probe. Only the first can
   // commit both private slots. A null previous value is the miss sentinel.
   expect(observed.attempts).toBe(5);
   expect(observed.pairWrites).toBe(2);
+  expect(observed.triples).toBeGreaterThanOrEqual(3);
+  // Only the first Flags allocation can commit the five private slots.
+  expect(observed.groups).toBe(5);
   expect(observed.avoided).toBeGreaterThan(0);
   expect(observed.searched).toBeGreaterThan(0);
+}, 180_000);
+
+it("moves the seventh value only when the eighth own property is added", async () => {
+  const { captured } = await run(`
+    function seven() {
+      var o = createEntry(1);
+      o.d = 4; o.e = 5; o.f = 6; o.g = null;
+      return o;
+    }
+    function update(o, g, h) { var old = o.g; o.g = g; o.h = h; return old; }
+    var row = seven(), other = seven(), alias = row, token = {};
+    row.g = token; note(alias.g === token);
+    alias.h = 8; note(row.g === token);
+    note(update(alias, 70, 80) === token); note(row.g); note(row.h);
+    row.i = 9; alias.g = 71; note(row.g);
+
+    Object.defineProperty(alias, "h", {
+      get: function() { note("get"); return this.i; },
+      set: function(n) { note(this.g); this.i = n; }
+    });
+    note(update(row, 72, 81)); note(alias.h);
+    delete alias.g; keys(row); row.g = 73; keys(alias);
+
+    Object.defineProperty(Entry.prototype, "h", {
+      set: function(n) { note(this.g); note(n); this.g = 74; }
+    });
+    other.h = 8; note(other.g); keys(other);
+  `);
+  const observed = observeInlineAccesses(captured);
+  // The inherited setter leaves the second object at seven own properties.
+  expect(observed.tails).toBe(1);
+  // The second update sees an accessor and must run both original writes in order.
+  expect(observed.pairWrites).toBe(2);
 }, 180_000);
 
 it("keeps live values and enumeration order through profiled reads and materialization", async () => {

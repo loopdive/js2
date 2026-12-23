@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { EmittedPreparedIrProgram, PreparedIrProgram, PreparedIrProgramFailure } from "../ir/program.js";
+import type {
+  EmittedPreparedIrProgram,
+  PreparedIrProgram,
+  PreparedIrProgramFailure,
+} from "../ir/prepared-program/program.js";
 
 /** Internal emission evidence, deliberately not a public CompileResult. */
 export type IrProgramDriverResult =

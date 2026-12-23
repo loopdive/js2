@@ -120,7 +120,7 @@ import {
 import {
   STANDALONE_REGEXP_CARRIER_TEST_HELPER,
   STANDALONE_REGEXP_CARRIER_TO_STRING_HELPER,
-} from "../ir/regexp-runtime-contract.js";
+} from "../ir/regexp/regexp-runtime-contract.js";
 import { integrityVarKey } from "./widened-var-key.js";
 import { emitRegExpSymbolMatchBody, emitRegExpSymbolSearchBody } from "./regexp-exec-protocol.js";
 import { emitRegExpSymbolReplaceBody } from "./regexp-replace-protocol.js";
@@ -135,7 +135,6 @@ import {
   fileObservesRegExpExecProtocol,
 } from "./regexp-symbol-protocol-call.js";
 import { emitTestCapsAcquire, emitTestCapsRelease } from "./regex-scratch-pool.js";
-import { hostRegExpRegisterInstrs } from "./helpers/host-regexp-search.js";
 import {
   ensureDynamicPatternTokenDecoder,
   makeDynamicPatternAccessors,
@@ -2321,7 +2320,6 @@ export function ensureDynamicStandaloneRegExpCompiler(ctx: CodegenContext): numb
     { op: "i32.const", value: 0 },
     { op: "i32.const", value: 0 },
     { op: "struct.new", typeIdx: structTypeIdx },
-    ...hostRegExpRegisterInstrs(ctx, structTypeIdx), // (#6978)
   ];
 
   pushDefinedFunc(ctx, funcIdx, {
@@ -2397,7 +2395,6 @@ function emitStandaloneRegExpStruct(
     source: () => !!compileStringLiteral(ctx, fctx, escapeRegExpPattern(pattern), node),
   });
   if (!created) return null;
-  fctx.body.push(...hostRegExpRegisterInstrs(ctx, typeIdx));
   return { kind: "ref", typeIdx };
 }
 
@@ -6131,7 +6128,7 @@ export function tryCompileStandaloneRegExpLastIndexWrite(
   // Keep the native-string undefined sentinel arm in `coerceType`, where the
   // nullable `$AnyString` → externref mapping is canonicalized to `undefined`.
   const isNullableNativeString =
-    ctx.nativeStrings && valType.kind === "ref_null" && ctx.anyStrTypeIdx >= 0 && valType.typeIdx === ctx.anyStrTypeIdx;
+    valType.kind === "ref_null" && ctx.anyStrTypeIdx >= 0 && valType.typeIdx === ctx.anyStrTypeIdx;
   if (valType.kind === "ref" || valType.kind === "ref_null") {
     // The same nominal object can be observed later by an untyped assertion
     // helper.  Remember this concrete shape before it crosses the raw slot so
@@ -6442,7 +6439,7 @@ export function inferStandaloneRegExpMatchResultType(
   ctx: CodegenContext,
   decl: ts.VariableDeclaration,
 ): ValType | null {
-  if (!usesNativeRegExpProvider(ctx) || !ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return null;
+  if (!usesNativeRegExpProvider(ctx) || ctx.anyStrTypeIdx < 0) return null;
   const carrier = standaloneMatchResultDeclarationCarrier(ctx, decl);
   return carrier === null ? null : standaloneMatchResultCarrierType(ctx, carrier);
 }

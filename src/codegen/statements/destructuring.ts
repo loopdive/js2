@@ -1210,7 +1210,6 @@ export function compileArrayDestructuring(
 
   // Check if this is a string type (AnyString, NativeString, ConsString)
   const isStringStruct =
-    ctx.nativeStrings &&
     ctx.anyStrTypeIdx >= 0 &&
     (typeIdx === ctx.anyStrTypeIdx || typeIdx === ctx.nativeStrTypeIdx || typeIdx === ctx.consStrTypeIdx);
 

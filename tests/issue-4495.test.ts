@@ -50,7 +50,7 @@ function bothLanesBothScopes(
   scopes: readonly boolean[] = [false, true],
   fileName = "issue-4495.js",
 ): void {
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     for (const inFunction of scopes) {
       it(`${name} [${lane}, ${inFunction ? "function local" : "module binding"}]`, async () => {
         await runScript(body, lane, inFunction, fileName);
@@ -253,7 +253,7 @@ export function run(n) {
   for (w of ['p', 'q']) s = s + w;
   return s.length + a + b + k;
 }`;
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`no local of run() is widened to externref [${lane}]`, async () => {
       const r = await compile(PRECISE, {
         ...(lane === "standalone" ? { target: "standalone" as const } : {}),
@@ -293,7 +293,7 @@ export function aliased(): number {
   xs.push(2);
   return n.length * 10 + ys.length;
 }`;
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`a typed local written through a nested pattern stays f64; an any value still aliases [${lane}]`, async () => {
       const r = await compile(TYPED, {
         ...(lane === "standalone" ? { target: "standalone" as const } : {}),

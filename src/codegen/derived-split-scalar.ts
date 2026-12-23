@@ -20,7 +20,6 @@ export function tryCompileSingleUnitSplitLengthBinding(
 ): boolean {
   if (isModuleInitChunkFunctionContext(fctx)) return false;
   if (
-    !ctx.nativeStrings ||
     ctx.anyStrTypeIdx < 0 ||
     ctx.nativeStrTypeIdx < 0 ||
     ctx.nativeStrDataTypeIdx < 0 ||

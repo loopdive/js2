@@ -7,20 +7,24 @@
  */
 
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
-import type { EmittedPreparedIrProgram, PreparedIrBackendOptions, PreparedIrProgram } from "../ir/program.js";
+import type {
+  EmittedPreparedIrProgram,
+  PreparedIrBackendOptions,
+  PreparedIrProgram,
+} from "../ir/prepared-program/program.js";
 import {
   emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
   emittedSupportFunctionReceipts,
-} from "../ir/program-consumer.js";
+} from "../ir/prepared-program/program-consumer.js";
 import type { EmittedNativeRealmSlots } from "../backend/wasmgc/program/native-realm.js";
 import {
   nativeRole,
   type NativeStringValueAbiBinding,
   type PhysicalNativeNumberFormatSetup,
   type PhysicalNativeStringSetup,
-} from "../ir/program-physical-plan.js";
+} from "../ir/prepared-program/program-physical-plan.js";
 import {
   formatterSetupJoins,
   formatterJoins,
@@ -32,14 +36,8 @@ import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
 import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
-import { collectNativeStringValueDemands } from "../ir/program/native-string-value-demands.js";
-import {
-  irStringConcatDemand,
-  irStringConstDemand,
-  irStringEqDemand,
-  irStringLenDemand,
-  irStdoutAppendDemand,
-} from "../ir/program/runtime-demands.js";
+import { collectNativeStringValueDemands, ownsNativeStrings } from "../ir/program/native-string-value-demands.js";
+import { irNativeStringDemands } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
@@ -55,7 +53,7 @@ import { RUNTIME_PROVIDERS } from "../ir/runtime/manifest.js";
 import { selectNativeLiteralDemand } from "../backend/wasmgc/program/native-string-values.js";
 import type { NativeStringLiteralSelection } from "../runtime/wasmgc/values/string-literal-bodies.js";
 import { irCallableBindingKey } from "../ir/core/callable-bindings.js";
-import { f64LeafClosure, f64LeafSymbol } from "../ir/f64-leaf-callables.js";
+import { f64LeafClosure, f64LeafSymbol } from "../ir/prepared-program/f64-leaf-callables.js";
 import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
@@ -80,6 +78,15 @@ export function preparedPresentationPolicy(
   backend: PreparedIrBackendOptions["backend"],
   target: PreparedIrBackendOptions["target"],
 ): RuntimeManifestPolicy {
+  // (#8381) Linear memory has the string operations whose runtime bodies are neutral.
+  if (backend === "linear")
+    return {
+      backend,
+      target,
+      stringConst: { storage: "native" },
+      stringEq: { eq: "native" },
+      stringLen: { len: "native" },
+    };
   return backend === "wasmgc" && target === "standalone"
     ? {
         backend,
@@ -290,29 +297,23 @@ const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
- * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
- * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; these rows copy its string rows, written with the family constants.)
+ * The string and (#7709) stdout features the executable projection demands, by the manifest's own demand readers. (The
+ * scan-to-feature table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518
+ * validator relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
-  const constant = irStringConstDemand(functions);
-  const concat = irStringConcatDemand(functions);
+  const { constant, eq, len, concat, stdoutAppend } = irNativeStringDemands(functions);
   const demanded: [boolean, RuntimeFeature][] = [
     [constant.literal, STRING_CONST_RUNTIME_FEATURES[0]],
     [constant.utf16, STRING_CONST_RUNTIME_FEATURES[1]],
-    [irStringEqDemand(functions), STRING_EQ_RUNTIME_FEATURES[0]],
-    [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
+    [eq, STRING_EQ_RUNTIME_FEATURES[0]],
+    [len, STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [stdoutAppend, NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
-/**
- * (#7709) The output the executable projection demands: the stdout sink, which the manifest selects by the callable
- * declaration of a call of it, the call `irStdoutAppendDemand` scans for.
- */
-const demandedOutputFeatures = (functions: readonly IrFunction[]): RuntimeFeature[] =>
-  irStdoutAppendDemand(functions) ? [NATIVE_STDOUT_APPEND_FEATURE] : [];
 /** The setup function that implements a string provider the IR reaches through its own instruction, by role. */
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
@@ -418,10 +419,7 @@ function stringProvidersJoin(
   providers: readonly RuntimeProviderDefinition[],
   utf8Storage: boolean,
 ): boolean {
-  const demanded = [
-    ...demandedStringFeatures(projection.prepared.functions),
-    ...demandedOutputFeatures(projection.prepared.functions),
-  ];
+  const demanded = demandedStringFeatures(projection.prepared.functions);
   if (
     !samePopulation(
       providers.map((row) => row.feature),
@@ -517,8 +515,8 @@ const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefi
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
  * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a
- * runtime callable of the native setup (standalone only), and every support receipt exactly one of those rows or a
- * function the native setup plan declares. (#7564) A canonical backend op, sequence or composite (`Math.abs`,
+ * runtime callable of the native setup (`ownsNativeStrings`), and every support receipt exactly one of those rows or
+ * a function the native setup plan declares. (#7564) A canonical backend op, sequence or composite (`Math.abs`,
  * `Math.max`, …) is emitted in place of its intrinsic, so it joins no support row. Answers the native setup's slots
  * when there is one, an empty census when there is none (then every support function is an f64 leaf), and undefined
  * when anything joins nothing.
@@ -543,7 +541,7 @@ export function runtimeCensus(
   const realmCallables = sourceObjectCallables(emission, realm);
   if (!realmCallables) return undefined;
   const native =
-    setup && projection && backend.target === "standalone"
+    setup && projection && ownsNativeStrings(backend)
       ? nativeRows(projection, program, emission, setup, plan.nativeNumberFormat, natives, realmCallables, backend)
       : undefined;
   if (!leaves || !inline.every((row) => canonicalProvider(RUNTIME_PROVIDERS, row)) || (!native && natives.length))

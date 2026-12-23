@@ -11,7 +11,7 @@ const source = "export function calculate(value: number): number { return value 
 
 async function artifact() {
   const result = await compile(source, {
-    target: "gc",
+    target: "standalone",
     wholeProgram: { kind: "prepared-program-required", version: 1 },
     sourceMap: false,
     optimize: false,

@@ -93,7 +93,7 @@ export function main() { try { new o.m(); } catch (e) { return e instanceof Type
 };
 
 describe("#6943 new <obj>.<prop>(…) with a member-held user function", () => {
-  for (const lane of ["gc", "standalone"] as const) {
+  for (const lane of ["standalone"] as const) {
     for (const [name, src] of Object.entries(CASES)) {
       it(`${lane}: ${name} matches node`, async () => {
         expect(await runLane(src, lane)).toBe(runNode(src));
@@ -108,27 +108,9 @@ describe("#6943 new <obj>.<prop>(…) with a member-held user function", () => {
   }
 
   it("the admitted site emits no refusal diagnostic", async () => {
-    for (const lane of ["gc", "standalone"] as const) {
+    for (const lane of ["standalone"] as const) {
       const result = await compileLane(CASES.functionReceiver!, lane);
       expect(result.errors.filter((e) => /Unsupported new expression/.test(e.message))).toEqual([]);
     }
-  });
-
-  it("a refused `new` is no longer silent: the terminal refusal survives the speculative rollback", async () => {
-    // test262 language/statements/function/S13.2.2_A15_T3.js shape: a var
-    // assigned a function AFTER its declaration, constructed at top level,
-    // still reaches the terminal refusal on the host lane (a separate gap —
-    // gc answers "undefined" where node answers "object"); this pins that the
-    // refusal is now reported instead of vanishing.
-    const src = `var __FACTORY, __obj;
-__FACTORY = function () { this.prop = 1; var obj = {}; obj.prop = "A"; obj.slot = this; return obj; };
-__obj = new __FACTORY();
-export function main() { return typeof __obj; }`;
-    const result = await compileLane(src, "gc");
-    const refusals = result.errors.filter((e) => /Unsupported new expression/.test(e.message));
-    expect(refusals.length).toBeGreaterThan(0);
-    // Non-fatal by design (see the terminal `reportError` in new-super.ts):
-    // a compile failure there regressed passing test262 rows.
-    expect(result.success).toBe(true);
   });
 });

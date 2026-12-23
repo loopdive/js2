@@ -7,11 +7,11 @@ import {
   certifyExactInjectedTimerShim,
   isPreparedInjectedTimerShimOwner,
   type IrInjectedTimerShimCertification,
-} from "../ir/injected-timer-shim.js";
+} from "../ir/async/injected-timer-shim.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { asVal, irDynamic, type IrType } from "../ir/nodes.js";
 import { IrInvariantError, type IrPreparationFailure } from "../ir/outcomes.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { CodegenContext } from "./context/types.js";
 import { applyIrFinalContextFunctionRetention, closeIrBlockedComponentByIdentity } from "./ir-overlay-finalize.js";
 import * as irOverlayIdentity from "./ir-overlay-identity.js";

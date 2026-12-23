@@ -245,7 +245,7 @@ export function emitStringMatchSearchMemberBody(
 ): ValType | null {
   // Host lane and any build without the standalone engine keep the refusal:
   // there `String.prototype.match` is served by the host bridge.
-  if (!usesNativeRegExpProvider(ctx) || !ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return null;
+  if (!usesNativeRegExpProvider(ctx) || ctx.anyStrTypeIdx < 0) return null;
 
   // (1) Every late-import / type / helper registration happens FIRST and is
   // settled by ONE flush, so each funcIdx fetched BY NAME below is

@@ -6,7 +6,7 @@
 // the builtin parent must work, and `.message` must round-trip via the host.
 
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#1366a — class extends Error / TypeError / ... (host-constructible builtin subclassing)", () => {
   it("new MyError('x') instanceof MyError → true", async () => {

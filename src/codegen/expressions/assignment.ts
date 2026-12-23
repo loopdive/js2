@@ -47,7 +47,6 @@ import {
   addFuncType,
   addImport,
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   ensureExnTag,
   ensureI32Condition,
@@ -2094,8 +2093,8 @@ function compileArrayDestructuringAssignment(
   const savedBodyADA = pushBody(fctx);
   const arrDestructInstrsADA = fctx.body;
   // (#2869) Keep the detached element buffer reachable by the late-import
-  // func-idx repoint pass (`shiftLateImportIndices`) AND the module-global
-  // shift (`fixupModuleGlobalIndices`) — both walk `ctx.liveBodies`. A member
+  // func-idx repoint pass (`shiftLateImportIndices`), which walks
+  // `ctx.liveBodies`. A member
   // target (`[x.y] = …`) reserves the #2664 member-set dispatcher here; a LATER
   // in-window flush (a heterogeneous element's `__extern_is_undefined`, or the
   // `buildDestructureNullThrow` splice-gap below) would otherwise leave the
@@ -2701,8 +2700,8 @@ function compileExternrefArrayDestructuringAssignment(
  * but a LATER in-window late import (a heterogeneous element's `__extern_is_undefined`
  * flush, or the `buildDestructureNullThrow` splice-gap) shifts every defined-func
  * index up by `added`; without the liveBodies registration the detached buffer's
- * already-emitted `call <dispIdx>` is never walked by `shiftLateImportIndices`
- * (nor `fixupModuleGlobalIndices`), goes stale-low by one, and the module is
+ * already-emitted `call <dispIdx>` is never walked by `shiftLateImportIndices`,
+ * goes stale-low by one, and the module is
  * invalid (`need 3 got 2`) / recurses on a plain `{}`. Mirrors #2567/#1109.
  */
 function emitDynamicMemberSet(

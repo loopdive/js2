@@ -26,6 +26,8 @@ on:
       - "scripts/lib/porffor-direct-source-adapter.mts"
       - "scripts/wasmtime-bench-child-js.mjs"
       - "src/ir/**"
+      - "src/legacy/ir-bridge/**"
+      - "src/experimental/**"
       - "tests/issue-3498*.test.ts"
       - "vendor/Porffor"
       - "website/public/benchmarks/competitive/programs/*.js"
@@ -63,7 +65,7 @@ jobs:
           git -c submodule.porffor.update=checkout submodule update --init --checkout vendor/Porffor
           gitlink="$(git rev-parse HEAD:vendor/Porffor)"
           checkout="$(git -C vendor/Porffor rev-parse HEAD)"
-          fingerprint="$(sed -n 's/^export const PORFFOR_IR_COMMIT = "\([0-9a-f]\{40\}\)";$/\1/p' src/ir/backend/porffor/compat.ts)"
+          fingerprint="$(sed -n 's/^export const PORFFOR_IR_COMMIT = "\([0-9a-f]\{40\}\)";$/\1/p' src/experimental/porffor/compat.ts)"
           test -n "$fingerprint"
           test "$checkout" = "$gitlink"
           test "$checkout" = "$fingerprint"

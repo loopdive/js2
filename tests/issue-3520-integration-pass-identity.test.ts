@@ -14,7 +14,7 @@ import {
   type IrFunction,
   type IrInstr,
 } from "../src/ir/index.js";
-import { findReferencedWithdrawnIrUnit } from "../src/ir/integration.js";
+import { findReferencedWithdrawnIrUnit } from "../src/legacy/ir-bridge/integration.js";
 import { runTaggedUnions } from "../src/ir/passes/tagged-unions.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 

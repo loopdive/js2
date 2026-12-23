@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+/**
+ * The fields of a time value the realm's `js.object.date-component` reads (ECMA-262 §21.4.1), by position: the first
+ * seven in `Date.UTC`'s argument order (`DATE_UTC_DEFAULTS`), so a setter rebuilds a time from them.
+ */
+export const DATE_COMPONENTS = [
+  "year",
+  "month",
+  "date",
+  "hours",
+  "minutes",
+  "seconds",
+  "milliseconds",
+  "day",
+  "timezoneOffset",
+] as const;
+export type DateComponent = (typeof DATE_COMPONENTS)[number];
+
+/**
+ * Date.prototype's getters of one component (§21.4.4), local and UTC alike (local time is UTC), and Annex B's
+ * `getYear` (§B.2.3.1), whose year counts from {@link DATE_LEGACY_YEAR_BASE}.
+ */
+export const DATE_COMPONENT_GETTERS = {
+  getFullYear: "year",
+  getUTCFullYear: "year",
+  getMonth: "month",
+  getUTCMonth: "month",
+  getDate: "date",
+  getUTCDate: "date",
+  getDay: "day",
+  getUTCDay: "day",
+  getHours: "hours",
+  getUTCHours: "hours",
+  getMinutes: "minutes",
+  getUTCMinutes: "minutes",
+  getSeconds: "seconds",
+  getUTCSeconds: "seconds",
+  getMilliseconds: "milliseconds",
+  getUTCMilliseconds: "milliseconds",
+  getTimezoneOffset: "timezoneOffset",
+  getYear: "year",
+} as const satisfies Record<string, DateComponent>;
+export type DateComponentGetter = keyof typeof DATE_COMPONENT_GETTERS;
+export const DATE_LEGACY_YEAR_BASE = 1900;
+
+/**
+ * Date.prototype's setters (§21.4.4.20 on), local and UTC alike: the component the first argument sets and how many
+ * consecutive ones a call may set, which is the setter's `length`. In the realm catalog's row order.
+ */
+export const DATE_COMPONENT_SETTERS = {
+  setDate: { first: "date", count: 1 },
+  setMilliseconds: { first: "milliseconds", count: 1 },
+  setUTCDate: { first: "date", count: 1 },
+  setUTCMilliseconds: { first: "milliseconds", count: 1 },
+  setMonth: { first: "month", count: 2 },
+  setSeconds: { first: "seconds", count: 2 },
+  setUTCMonth: { first: "month", count: 2 },
+  setUTCSeconds: { first: "seconds", count: 2 },
+  setFullYear: { first: "year", count: 3 },
+  setMinutes: { first: "minutes", count: 3 },
+  setUTCFullYear: { first: "year", count: 3 },
+  setUTCMinutes: { first: "minutes", count: 3 },
+  setHours: { first: "hours", count: 4 },
+  setUTCHours: { first: "hours", count: 4 },
+} as const satisfies Record<string, { readonly first: DateComponent; readonly count: number }>;
+export type DateComponentSetter = keyof typeof DATE_COMPONENT_SETTERS;
+
+/** Annex B's `setYear` (§B.2.3.2): `setFullYear` of a year alone, 0 to 99 counting from 1900. */
+export const DATE_SET_YEAR = "setYear";
+
+/** The text of the time value's fields (§21.4.4.36). */
+export const DATE_TO_ISO_STRING = "toISOString";
+
+/** The Date.prototype methods the Prepared path answers beyond the time value's own (`DATE_TIME_METHODS`). */
+export const DATE_FIELD_METHODS = [
+  ...(Object.keys(DATE_COMPONENT_GETTERS) as DateComponentGetter[]),
+  DATE_SET_YEAR,
+  DATE_TO_ISO_STRING,
+  ...(Object.keys(DATE_COMPONENT_SETTERS) as DateComponentSetter[]),
+] as const;
+export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];

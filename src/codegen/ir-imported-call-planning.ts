@@ -1,32 +1,24 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
-import type {
-  IrImportedCallLoweringPlan,
-  IrImportedOptionalParamPlan,
-  IrTopLevelFunctionValueLoweringPlan,
-} from "../ir/ast-lowering-plans.js";
-import { planIrNestedClassFieldCalls } from "../ir/class-field-call-planning.js";
+import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "../ir/ast-lowering-plans.js";
+import { planIrNestedClassFieldCalls } from "../legacy/ir-bridge/selection/class-field-call-planning.js";
 import type { MultiPreparedFunctionValueSupportReceipt } from "./multi-prepared-scalar-leaf.js";
-import { collectIrClassInstanceInitializers } from "../ir/class-instance-initializers.js";
-import { irArgcGlobalRef, irSupportGlobalRef, irTypeBindingKey } from "../ir/abi-bindings.js";
+import { collectIrClassInstanceInitializers } from "../ir/classes/class-instance-initializers.js";
+import { irSupportGlobalRef, irTypeBindingKey } from "../ir/abi-bindings.js";
 import { irImportFuncRef, irSupportFuncRef, irUnitFuncRef, sameIrCallableBinding } from "../ir/callable-bindings.js";
-import type { IrAmbientClassCallResolver } from "../ir/host-extern.js";
-import type { IrIdentityImportedFunctionResolver, IrImportedFunctionResolver } from "../ir/imported-functions.js";
+import type { IrIdentityImportedFunctionResolver } from "../ir/modules/imported-functions.js";
 import type { IrBindingId, IrSourceId, IrUnitId, IrNestedClassFieldCallAdmission } from "../ir/identity.js";
 import type { IrClosureSignature, IrType } from "../ir/nodes.js";
-import type { IrModuleInitEvaluationEntry, IrModuleInitPlanningEvidence } from "../ir/module-init-plan.js";
+import type { IrModuleInitEvaluationEntry, IrModuleInitPlanningEvidence } from "../ir/modules/module-init-plan.js";
 import { classifyIrFailure, IrInvariantError, IrUnsupportedError, type IrPreparationFailure } from "../ir/outcomes.js";
 import type { LatticeType } from "../ir/propagate.js";
 import {
-  certifiedImportedHofCall,
-  certifyImportedIrCall,
-  effectiveIrParamTypeNode,
-  effectiveIrReturnTypeNode,
   isFunctionObjectReceiverUse,
   functionObjectStoreRoot,
   type IrSelection,
-} from "../ir/select.js";
+} from "../legacy/ir-bridge/selection/select.js";
+import { effectiveIrParamTypeNode, effectiveIrReturnTypeNode } from "../ir/functions/effective-type-annotations.js";
 import type { ValType } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import type { IrClassShapeLookup } from "./ir-class-shapes.js";
@@ -211,91 +203,6 @@ function opaqueReceiverSignature(declaration: ts.FunctionDeclaration): IrClosure
   return { params: declaration.parameters.map(() => dynamic), returnType: dynamic };
 }
 
-function ambientHostValType(type: IrType | null): ValType | null | undefined {
-  if (type === null) return null;
-  if (type.kind === "string") return { kind: "externref" };
-  if (type.kind !== "val") return undefined;
-  // (#7091) `externref` is the native-string lane's carrier for a `string` param.
-  if (type.val.kind === "f64" || type.val.kind === "i32" || type.val.kind === "externref") return type.val;
-  return undefined;
-}
-
-function ambientHostParamCarrier(type: IrType, nativeStrings: boolean): IrType {
-  return nativeStrings && type.kind === "string" ? { kind: "val", val: { kind: "externref" } } : type;
-}
-
-function sameAmbientHostValType(left: ValType, right: ValType): boolean {
-  if (left.kind !== right.kind) return false;
-  if ((left.kind === "ref" || left.kind === "ref_null") && (right.kind === "ref" || right.kind === "ref_null")) {
-    return left.typeIdx === right.typeIdx;
-  }
-  return true;
-}
-
-function hasPreparedAmbientHostImport(ctx: CodegenContext, plan: IrImportedCallLoweringPlan): boolean {
-  if (plan.source !== "ambient-host" || plan.target.binding.kind !== "import" || plan.target.binding.module !== "env") {
-    return false;
-  }
-  const params = plan.params.map(ambientHostValType);
-  const result = ambientHostValType(plan.returnType);
-  if (params.some((param) => param === undefined) || result === undefined) return false;
-
-  const targetName = plan.target.binding.field;
-  const funcIdx = ctx.funcMap.get(targetName);
-  if (funcIdx === undefined || funcIdx < 0 || funcIdx >= ctx.numImportFuncs) return false;
-  let importFuncIdx = 0;
-  for (const imported of ctx.mod.imports) {
-    if (imported.desc.kind !== "func") continue;
-    if (importFuncIdx++ !== funcIdx) continue;
-    if (imported.module !== plan.target.binding.module || imported.name !== targetName) return false;
-    const type = ctx.mod.types[imported.desc.typeIdx];
-    const expectedParams = params as ValType[];
-    const expectedResults = result === null ? [] : [result];
-    return (
-      type?.kind === "func" &&
-      type.params.length === expectedParams.length &&
-      type.results.length === expectedResults.length &&
-      type.params.every((param, index) => sameAmbientHostValType(param, expectedParams[index]!)) &&
-      type.results.every((actual, index) => sameAmbientHostValType(actual, expectedResults[index]!))
-    );
-  }
-  return false;
-}
-
-/**
- * Prove declaration collection materialized every certified class-member
- * ambient call as the exact env import before lowering.
- */
-export function prepareIrAmbientClassCallLowering(
-  ctx: CodegenContext,
-  plan: IrImportedCallOverlayPlan,
-  selection: IrSelection,
-): IrSelection {
-  const classMembers = new Set(selection.classMembers ?? []);
-  if (classMembers.size === 0) return selection;
-  const blocked = new Set<string>();
-  for (const callPlan of plan.importedCalls.values()) {
-    if (
-      callPlan.source === "ambient-host" &&
-      classMembers.has(callPlan.ownerName) &&
-      !hasPreparedAmbientHostImport(ctx, callPlan)
-    ) {
-      blocked.add(callPlan.ownerName);
-    }
-  }
-  if (blocked.size === 0) return selection;
-  for (const ownerName of blocked) {
-    classMembers.delete(ownerName);
-    recordIrOverlayPreparationFailure(plan, ownerName, {
-      kind: "unsupported",
-      code: "late-preparation-unsupported",
-      stage: "resolve",
-      detail: "the checker-certified ambient function is absent from the final env import manifest",
-    });
-  }
-  return { ...selection, classMembers };
-}
-
 function importedVoidCallIsDiscarded(call: ts.CallExpression, owner: ts.FunctionDeclaration): boolean {
   let current: ts.Expression = call;
   for (;;) {
@@ -337,7 +244,7 @@ function programCallableBoundaryUse(
   identityPlan: irOverlayIdentity.IrOverlayIdentityPlan,
   ownerUnitId: IrUnitId,
   call: ts.CallExpression,
-): import("../ir/program-callable-bindings.js").IrProgramCallableUse | undefined {
+): import("../ir/prepared-program/program-callable-bindings.js").IrProgramCallableUse | undefined {
   const graph = ctx.irProgramCallableCutoverEnabled ? ctx.irProgramCallableBindingGraph : undefined;
   if (!graph) return undefined;
   const use = graph.resolveCall(call, ownerUnitId);
@@ -393,7 +300,7 @@ function planProgramCallableCall(
   ownerName: string,
   owner: ts.FunctionDeclaration,
   call: ts.CallExpression,
-  use: import("../ir/program-callable-bindings.js").IrProgramCallableUse,
+  use: import("../ir/prepared-program/program-callable-bindings.js").IrProgramCallableUse,
   classShapeSidecar: IrClassShapeLookup,
   resolvePositionType: IrPositionTypeResolver,
 ): IrImportedCallLoweringPlan {
@@ -522,8 +429,6 @@ interface IrImportedOverlayPlans {
 function planSourceUnitImportedCalls(
   ctx: CodegenContext,
   state: IrImportedCallPlanningState,
-  identityImportedFunctions: IrIdentityImportedFunctionResolver | undefined,
-  legacyImportedFunctions: IrImportedFunctionResolver | undefined,
   resolvePreparedTimerShim: IrPreparedTimerShimResolver | undefined,
   classShapeSidecar: IrClassShapeLookup,
   safeSelection: IrMutableCallSelection,
@@ -535,17 +440,6 @@ function planSourceUnitImportedCalls(
     ts.Identifier,
     import("../ir/ast-lowering-plans.js").IrTopLevelFunctionValueLoweringPlan
   >();
-  const planIdentity = identityImportedFunctions
-    ? irOverlayIdentity.makeIrFeaturePlanIdentity(identityPlan, identityImportedFunctions)
-    : undefined;
-  const entrySourceId = identityPlan.identityContext.inventory.sources.find((source) => source.kind === "entry")?.id;
-  if (identityImportedFunctions && !entrySourceId) {
-    throw new IrInvariantError(
-      "selection-preparation-mismatch",
-      "resolve",
-      "imported lowering requires one exact entry-source identity",
-    );
-  }
   for (const [ownerName, declaration] of identityPlan.declarationByLegacyName) {
     if (!safeSelection.funcs.has(ownerName) || !declaration.body) continue;
     const ownerUnitId = irOverlayIdentity.requireIrOverlayUnitId(identityPlan, ownerName);
@@ -561,9 +455,7 @@ function planSourceUnitImportedCalls(
       if (planningFailure) return;
       if (node !== declaration && ts.isFunctionLike(node)) return;
       if (ts.isCallExpression(node)) {
-        const graphUse = certifiedImportedHofCall(node, legacyImportedFunctions)
-          ? undefined
-          : programCallableBoundaryUse(ctx, identityPlan, ownerUnitId, node);
+        const graphUse = programCallableBoundaryUse(ctx, identityPlan, ownerUnitId, node);
         if (graphUse) {
           try {
             injectImportedPlanningFailure(ownerName);
@@ -583,100 +475,13 @@ function planSourceUnitImportedCalls(
             planningFailure = classifyIrFailure(error, "resolve");
             return;
           }
-        } else if (planIdentity) {
-          const certified = certifyImportedIrCall(node, legacyImportedFunctions);
-          if (certified) {
-            try {
-              injectImportedPlanningFailure(ownerName);
-              const params = certified.target.declaration.parameters.map((parameter) =>
-                resolvePositionType(effectiveIrParamTypeNode(parameter), undefined, classShapeSidecar),
-              );
-              const returnNode = effectiveIrReturnTypeNode(certified.target.declaration);
-              const returnType =
-                returnNode?.kind === ts.SyntaxKind.VoidKeyword
-                  ? null
-                  : resolvePositionType(returnNode, undefined, classShapeSidecar);
-              if (returnType === null && !importedVoidCallIsDiscarded(node, declaration)) {
-                throw new IrUnsupportedError(
-                  "imported-call-planning-unsupported",
-                  "resolve",
-                  "void imported result is used in a value context",
-                );
-              }
-              if (returnType?.kind === "callable") {
-                throw new IrUnsupportedError(
-                  "imported-call-planning-unsupported",
-                  "resolve",
-                  "callable imported results are outside A+B1",
-                );
-              }
-              const optionalParams = new Map<number, IrImportedOptionalParamPlan>();
-              for (const optional of ctx.funcOptionalParams.get(certified.target.targetName) ?? []) {
-                optionalParams.set(optional.index, {
-                  ...(optional.constantDefault ? { constantDefault: optional.constantDefault } : {}),
-                  ...(optional.hasExpressionDefault ? { hasExpressionDefault: true } : {}),
-                });
-              }
-              const importedIdentity = planIdentity.imported(ownerName, node.expression, certified.target);
-              const needsArgc =
-                ctx.funcUsesArguments.has(certified.target.targetName) ||
-                ctx.funcOptionalParams.has(certified.target.targetName);
-              importedCalls.set(node, {
-                source: "module-import",
-                ...importedIdentity,
-                ownerName,
-                params,
-                returnType,
-                optionalParams,
-                needsArgc,
-                ...(needsArgc ? { argcGlobal: irArgcGlobalRef(entrySourceId!) } : {}),
-              });
-              for (const functionArgument of certified.functionArguments) {
-                const valueIdentity = planIdentity.value(ownerName, functionArgument.argument, functionArgument.target);
-                if (valueIdentity.target.binding.kind !== "unit") {
-                  throw new IrInvariantError(
-                    "selection-preparation-mismatch",
-                    "resolve",
-                    `function-value target ${valueIdentity.target.name} has no exact source-unit binding`,
-                  );
-                }
-                const trampolineName = `__fn_tramp_${functionArgument.target.targetName}_cached`;
-                const cacheGlobalName = `__fn_closure_${functionArgument.target.targetName}`;
-                topLevelFunctionValues.set(functionArgument.argument, {
-                  accessor: irSupportFuncRef(
-                    valueIdentity.target.binding.unitId,
-                    "function-value-accessor",
-                    `__fn_value_${functionArgument.target.targetName}`,
-                  ),
-                  ...valueIdentity,
-                  ownerName,
-                  signature: functionArgument.signature,
-                  trampoline: irSupportFuncRef(
-                    valueIdentity.target.binding.unitId,
-                    "function-value-trampoline",
-                    trampolineName,
-                  ),
-                  cacheGlobal: irSupportGlobalRef(
-                    valueIdentity.target.binding.unitId,
-                    "function-value-cache",
-                    cacheGlobalName,
-                  ),
-                  cacheGlobalName,
-                });
-              }
-            } catch (error) {
-              planningFailure = classifyIrFailure(error, "resolve");
-              return;
-            }
-          }
         }
       }
       ts.forEachChild(node, visit);
     };
     if (
       shouldVisitIrImportedCallBody(
-        planIdentity !== undefined ||
-          (ctx.irProgramCallableCutoverEnabled === true && ctx.irProgramCallableBindingGraph !== undefined),
+        ctx.irProgramCallableCutoverEnabled === true && ctx.irProgramCallableBindingGraph !== undefined,
         preparedTimerShim !== undefined,
       )
     ) {
@@ -697,142 +502,24 @@ function planSourceUnitImportedCalls(
   return { importedCalls, topLevelFunctionValues };
 }
 
-function appendAmbientClassCalls(
-  state: IrImportedCallPlanningState,
-  resolveAmbientClassCall: IrAmbientClassCallResolver,
-  classShapeSidecar: IrClassShapeLookup,
-  safeSelection: IrMutableCallSelection,
-  importedCalls: Map<ts.CallExpression, IrImportedCallLoweringPlan>,
-  resolvePositionType: IrPositionTypeResolver,
-  nativeStrings: boolean,
-): void {
-  const { identityPlan } = state;
-  const retainedClassMembers = new Set(safeSelection.classMembers ?? []);
-  if (retainedClassMembers.size === 0) return;
-
-  for (const [ownerUnitId, owner] of identityPlan.identitySelection.classMembers ?? []) {
-    const ownerName = owner.legacyMatchName;
-    if (!retainedClassMembers.has(ownerName)) continue;
-    const declaration = identityPlan.identityContext.declarationByUnitId.get(ownerUnitId);
-    const implicitConstructor =
-      identityPlan.identityContext.terminalByUnitId.get(ownerUnitId)?.kind === "class-implicit-constructor";
-    const executableRoots =
-      implicitConstructor && declaration && (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration))
-        ? collectIrClassInstanceInitializers(declaration)?.map(({ expression }) => expression)
-        : declaration &&
-            (ts.isMethodDeclaration(declaration) ||
-              ts.isGetAccessorDeclaration(declaration) ||
-              ts.isSetAccessorDeclaration(declaration) ||
-              ts.isConstructorDeclaration(declaration)) &&
-            declaration.body
-          ? [declaration.body]
-          : undefined;
-    if (!executableRoots) {
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "resolve",
-        `ambient class-call owner ${ownerUnitId} / ${ownerName} has no exact executable declaration`,
-      );
-    }
-
-    let planningFailure: IrPreparationFailure | undefined;
-    const visit = (node: ts.Node): void => {
-      if (planningFailure) return;
-      if (node !== declaration && ts.isFunctionLike(node)) return;
-      if (ts.isCallExpression(node)) {
-        const certified = resolveAmbientClassCall(node);
-        if (certified) {
-          try {
-            // (#7091) Under native strings a `string` param crosses as the
-            // externref carrier (`extern.convert_any`, exactly what legacy
-            // passes); a `string` RESULT has no IR carrier conversion yet.
-            const params = certified.declaration.parameters.map((parameter) =>
-              ambientHostParamCarrier(
-                resolvePositionType(effectiveIrParamTypeNode(parameter), undefined, classShapeSidecar),
-                nativeStrings,
-              ),
-            );
-            const returnType = resolvePositionType(
-              effectiveIrReturnTypeNode(certified.declaration),
-              undefined,
-              classShapeSidecar,
-            );
-            if (nativeStrings && returnType?.kind === "string") {
-              throw new IrUnsupportedError(
-                "imported-call-planning-unsupported",
-                "resolve",
-                `ambient host call ${certified.targetName} returns a native string with no IR carrier conversion`,
-              );
-            }
-            if (importedCalls.has(node)) {
-              throw new IrInvariantError(
-                "selection-preparation-mismatch",
-                "resolve",
-                `ambient and source-unit imported-call plans overlap at ${node.getSourceFile().fileName}:${node.pos}`,
-              );
-            }
-            importedCalls.set(node, {
-              source: "ambient-host",
-              ownerUnitId,
-              ownerName,
-              target: irImportFuncRef("env", certified.targetName),
-              params,
-              returnType,
-              optionalParams: new Map(),
-              needsArgc: false,
-            });
-          } catch (error) {
-            planningFailure = classifyIrFailure(error, "resolve");
-            return;
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    for (const root of executableRoots) visit(root);
-    if (planningFailure) {
-      recordIrOverlayPreparationFailure(state, ownerName, planningFailure);
-      retainedClassMembers.delete(ownerName);
-      for (const [call, plan] of importedCalls) {
-        if (plan.source === "ambient-host" && plan.ownerUnitId === ownerUnitId) importedCalls.delete(call);
-      }
-    }
-  }
-  safeSelection.classMembers = retainedClassMembers;
-}
-
 export interface PlanIrImportedCallsOptions extends IrImportedCallPlanningState {
   readonly sourceOwnerUnitId: (node: ts.Node) => IrUnitId;
   readonly ctx: CodegenContext;
-  readonly identityImportedFunctions?: IrIdentityImportedFunctionResolver;
   readonly functionObjectValues?: IrIdentityImportedFunctionResolver;
-  readonly legacyImportedFunctions?: IrImportedFunctionResolver;
   readonly resolvePreparedTimerShim?: IrPreparedTimerShimResolver;
-  readonly resolveAmbientClassCall?: IrAmbientClassCallResolver;
   readonly classShapeSidecar: IrClassShapeLookup;
   readonly safeSelection: IrMutableCallSelection;
   readonly resolvePositionType: IrPositionTypeResolver;
 }
 
 export function planIrImportedCalls(options: PlanIrImportedCallsOptions): IrImportedOverlayPlans {
-  const {
-    ctx,
-    identityImportedFunctions,
-    functionObjectValues,
-    legacyImportedFunctions,
-    resolvePreparedTimerShim,
-    resolveAmbientClassCall,
-    classShapeSidecar,
-    safeSelection,
-    resolvePositionType,
-  } = options;
+  const { ctx, functionObjectValues, resolvePreparedTimerShim, classShapeSidecar, safeSelection, resolvePositionType } =
+    options;
   const plans =
-    identityImportedFunctions || resolvePreparedTimerShim || ctx.irProgramCallableBindingGraph
+    resolvePreparedTimerShim || ctx.irProgramCallableBindingGraph
       ? planSourceUnitImportedCalls(
           ctx,
           options,
-          identityImportedFunctions,
-          legacyImportedFunctions,
           resolvePreparedTimerShim,
           classShapeSidecar,
           safeSelection,
@@ -983,17 +670,6 @@ export function planIrImportedCalls(options: PlanIrImportedCallsOptions): IrImpo
         addOwner(owner.legacyMatchName, ownerUnitId, declaration.body, true);
     }
   }
-  if (resolveAmbientClassCall) {
-    appendAmbientClassCalls(
-      options,
-      resolveAmbientClassCall,
-      classShapeSidecar,
-      safeSelection,
-      plans.importedCalls,
-      resolvePositionType,
-      ctx.nativeStrings,
-    );
-  }
   return plans;
 }
 
@@ -1025,15 +701,9 @@ export function dropClassMemberFunctionValuePlans(plan: {
 export function planIrFunctionValueResolverState(
   ctx: CodegenContext,
   identityContext: irOverlayIdentity.IrOverlayIdentityPlan["identityContext"],
-  options: {
-    readonly importedFunctions?: IrIdentityImportedFunctionResolver;
-    readonly resolver?: IrIdentityImportedFunctionResolver;
-  },
   resolveIdentity: () => IrIdentityImportedFunctionResolver,
   valueType: (type: ValType) => IrType,
 ) {
-  const identityImportedFunctions = options.importedFunctions;
-  const legacyImportedFunctions = irOverlayIdentity.projectIrOverlayImportedResolver(identityImportedFunctions);
   // (#3522 F2/F4) ONE exact resolver per source, constructed before identity
   // selection and reused by direct-call projection and the field-call proof.
   const identityResolver = resolveIdentity();
@@ -1062,8 +732,6 @@ export function planIrFunctionValueResolverState(
       proofs: nestedClassFieldCallProofs,
     });
   return {
-    identityImportedFunctions,
-    legacyImportedFunctions,
     identityResolver,
     functionObjectValues,
     functionMemberClosures,
@@ -1218,7 +886,6 @@ export function preparedMemberInit(
   const identity = plan.identityPlan.identityContext;
   if (
     ctx.fast ||
-    !ctx.nativeStrings ||
     ctx.wasi ||
     ctx.strictNoHostImports ||
     ctx.targetProfile.semanticProviders !== "native-first" ||

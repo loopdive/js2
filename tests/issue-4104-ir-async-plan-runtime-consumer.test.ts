@@ -8,7 +8,7 @@ import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import { lowerPreparedIrAsyncFunction } from "../src/codegen/ir-async-frame.js";
 import {
   getPreparedAsyncDrivePromiseTypeIdx,
-  materializePreparedAsyncHostAdapters,
+  materializePreparedAsyncRuntime,
 } from "../src/codegen/ir-async-runtime-adapters.js";
 import { planProgramAbiCallableImports } from "../src/codegen/program-abi-import-planning.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
@@ -26,12 +26,11 @@ import {
   ASYNC_RUNTIME_FEATURES,
   type AsyncHostAdapter,
 } from "../src/ir/async-runtime-providers.js";
-import { irCallableBindingKey } from "../src/ir/callable-bindings.js";
-import { attachIrExternSupport } from "../src/ir/extern-support.js";
+import { attachIrExternSupport } from "../src/legacy/ir-bridge/extern-support.js";
 import { buildIrUnitInventory, type IrTerminalUnitRecord } from "../src/ir/identity.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { asBlockId, asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";
-import { derivePreparedComponentDependencies } from "../src/ir/prepared-component-dependencies.js";
+import { derivePreparedComponentDependencies } from "../src/ir/prepared-program/prepared-component-dependencies.js";
 import {
   RUNTIME_BACKEND_REQUIREMENTS,
   RuntimeManifestInvariantError,
@@ -245,6 +244,7 @@ function settleOnlyIrFunction(unit: IrTerminalUnitRecord): IrFunction {
   };
 }
 
+/** Replace the pre-transform body with an `await` block the async transform discards. */
 function withDiscardedAwaitBlock(fn: IrFunction): IrFunction {
   const promise = fn.params[0]!.value;
   return {
@@ -254,14 +254,7 @@ function withDiscardedAwaitBlock(fn: IrFunction): IrFunction {
         id: asBlockId(0),
         blockArgs: [],
         blockArgTypes: [],
-        instrs: [
-          {
-            kind: "await",
-            operand: promise,
-            result: asValueId(9),
-            resultType: F64,
-          },
-        ],
+        instrs: [{ kind: "await", operand: promise, result: asValueId(9), resultType: F64 }],
         terminator: { kind: "return", values: [promise] },
       },
     ],
@@ -384,28 +377,6 @@ describe("#4104 IR async plan runtime consumer", () => {
         second.functions[0]!.asyncRuntime,
       ),
     ).not.toThrow();
-  });
-
-  it("preserves a valid partial semantic provider closure without widening it to all seven imports", () => {
-    const { unit } = fixture("-partial");
-    const prepared = prepare(settleOnlyIrFunction(unit));
-    const fn = prepared.functions[0]!;
-    const expected = ASYNC_HOST_CAPABILITY_RECORDS.filter(
-      (record) =>
-        record.capability === "async.exception.caught" ||
-        record.capability === "async.promise.capability.create" ||
-        record.capability === "async.promise.settle.fulfill",
-    );
-    expect(prepared.manifest.hostCapabilityRecords).toEqual(expected);
-    expect(fn.asyncRuntime?.adapters.map((adapter) => adapter.record)).toEqual(expected);
-    expect(verifyIrFunction(fn)).toEqual([]);
-
-    const module = createEmptyModule();
-    const ctx = createCodegenContext(module, {} as ts.TypeChecker);
-    materializePreparedAsyncHostAdapters(ctx, prepared.functions);
-    expect(module.imports.map((entry) => `${entry.module}.${entry.name}`)).toEqual(
-      expected.map((record) => `${record.module}.${record.field}`),
-    );
   });
 
   it("keeps semantic plan bodies target-neutral while attaching intrinsic providers to prepared states", () => {
@@ -543,13 +514,13 @@ describe("#4104 IR async plan runtime consumer", () => {
     const rejectHost = (malformed: IrFunction, detail: RegExp): void => {
       const ctx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
       const before = allocationShape(ctx);
-      expect(() => materializePreparedAsyncHostAdapters(ctx, [malformed])).toThrow(detail);
+      expect(() => materializePreparedAsyncRuntime(ctx, [malformed])).toThrow(detail);
       expect(allocationShape(ctx)).toEqual(before);
     };
     const rejectNative = (malformed: IrFunction, detail: RegExp): void => {
       const ctx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, { standalone: true });
       const before = allocationShape(ctx);
-      expect(() => materializePreparedAsyncHostAdapters(ctx, [malformed])).toThrow(detail);
+      expect(() => materializePreparedAsyncRuntime(ctx, [malformed])).toThrow(detail);
       expect(allocationShape(ctx)).toEqual(before);
     };
 
@@ -707,7 +678,7 @@ describe("#4104 IR async plan runtime consumer", () => {
     );
   });
 
-  it("validates the complete host and native request census before allocating", () => {
+  it("validates the native request census and refuses host runtimes before allocating", () => {
     const { units } = pairFixture();
     const host = prepareIrRuntimeManifest({
       functions: units.map((unit) => irFunction(unit)),
@@ -720,80 +691,52 @@ describe("#4104 IR async plan runtime consumer", () => {
       policy: { target: "standalone", backend: "wasmgc" },
     });
     if (!host || !native) throw new Error("missing paired async runtime manifests");
-
-    const malformedHost = replaceRuntime(host.functions[1]!, {
-      providers: Object.freeze(host.functions[1]!.asyncRuntime!.providers!.slice(1)),
-    });
-    const hostCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
-    const hostBefore = allocationShape(hostCtx);
-    expect(() => materializePreparedAsyncHostAdapters(hostCtx, [host.functions[0]!, malformedHost])).toThrow(
-      /exact providers/,
-    );
-    expect(allocationShape(hostCtx)).toEqual(hostBefore);
-
-    const droppedRuntime: IrFunction = { ...host.functions[1]!, asyncRuntime: undefined };
-    const droppedCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
-    const droppedBefore = allocationShape(droppedCtx);
-    expect(() => materializePreparedAsyncHostAdapters(droppedCtx, [host.functions[0]!, droppedRuntime])).toThrow(
-      /no valid async plan owner/,
-    );
-    expect(allocationShape(droppedCtx)).toEqual(droppedBefore);
-
-    const droppedAuthority: IrFunction = {
-      ...host.functions[1]!,
-      asyncPlan: undefined,
-      asyncRuntime: undefined,
+    const nativeCtx = () => createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, { standalone: true });
+    const rejects = (
+      ctx: ReturnType<typeof createCodegenContext>,
+      functions: readonly IrFunction[],
+      detail: RegExp,
+    ): void => {
+      const before = allocationShape(ctx);
+      expect(() => materializePreparedAsyncRuntime(ctx, functions)).toThrow(detail);
+      expect(allocationShape(ctx)).toEqual(before);
     };
-    // (#7014) An async function with neither a plan nor a runtime is not a prepared async owner: it keeps the direct
-    // lowering and requests no prepared host adapter, where the same unit with its attachment requests them.
-    const droppedAuthorityCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
-    const droppedAuthorityBefore = allocationShape(droppedAuthorityCtx);
-    materializePreparedAsyncHostAdapters(droppedAuthorityCtx, [droppedAuthority]);
-    expect(allocationShape(droppedAuthorityCtx)).toEqual(droppedAuthorityBefore);
-    const attachedCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
-    const attachedBefore = allocationShape(attachedCtx);
-    materializePreparedAsyncHostAdapters(attachedCtx, [host.functions[1]!]);
-    expect(allocationShape(attachedCtx)).not.toEqual(attachedBefore);
 
-    const runtimeWithoutPlan: IrFunction = { ...host.functions[1]!, asyncPlan: undefined };
-    const orphanCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
-    const orphanBefore = allocationShape(orphanCtx);
-    expect(() => materializePreparedAsyncHostAdapters(orphanCtx, [host.functions[0]!, runtimeWithoutPlan])).toThrow(
-      /no valid async plan owner/,
-    );
-    expect(allocationShape(orphanCtx)).toEqual(orphanBefore);
+    const droppedRuntime: IrFunction = { ...native.functions[1]!, asyncRuntime: undefined };
+    rejects(nativeCtx(), [native.functions[0]!, droppedRuntime], /no valid async plan owner/);
+    const runtimeWithoutPlan: IrFunction = { ...native.functions[1]!, asyncPlan: undefined };
+    rejects(nativeCtx(), [native.functions[0]!, runtimeWithoutPlan], /no valid async plan owner/);
+
+    // (#7014) An async function with neither a plan nor a runtime is not a prepared async owner: it keeps the direct
+    // lowering and requests no prepared runtime, where the same unit with its attachment requests it.
+    const droppedAuthority: IrFunction = { ...native.functions[1]!, asyncPlan: undefined, asyncRuntime: undefined };
+    const droppedAuthorityCtx = nativeCtx();
+    const droppedAuthorityBefore = allocationShape(droppedAuthorityCtx);
+    materializePreparedAsyncRuntime(droppedAuthorityCtx, [droppedAuthority]);
+    expect(allocationShape(droppedAuthorityCtx)).toEqual(droppedAuthorityBefore);
+    const attachedCtx = nativeCtx();
+    const attachedBefore = allocationShape(attachedCtx);
+    materializePreparedAsyncRuntime(attachedCtx, [native.functions[1]!]);
+    expect(allocationShape(attachedCtx)).not.toEqual(attachedBefore);
 
     const malformedNative = replaceRuntime(native.functions[1]!, {
       backendRequirements: Object.freeze(RUNTIME_BACKEND_REQUIREMENTS.slice(0, 2)),
     });
-    const nativeCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, { standalone: true });
-    const nativeBefore = allocationShape(nativeCtx);
-    expect(() => materializePreparedAsyncHostAdapters(nativeCtx, [native.functions[0]!, malformedNative])).toThrow(
-      /backend-requirement projection/,
-    );
-    expect(allocationShape(nativeCtx)).toEqual(nativeBefore);
+    rejects(nativeCtx(), [native.functions[0]!, malformedNative], /backend-requirement projection/);
 
-    const strictCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, {
-      strictNoHostImports: true,
-    });
-    const strictBefore = allocationShape(strictCtx);
-    expect(() => materializePreparedAsyncHostAdapters(strictCtx, host.functions)).toThrow(
-      /host runtime on the wrong target/,
-    );
-    expect(allocationShape(strictCtx)).toEqual(strictBefore);
-
-    const linearCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, { target: "linear" });
-    const linearBefore = allocationShape(linearCtx);
-    expect(() => materializePreparedAsyncHostAdapters(linearCtx, host.functions)).toThrow(
-      /host runtime on the wrong target/,
-    );
-    expect(allocationShape(linearCtx)).toEqual(linearBefore);
-
-    const nativeFirstHostCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, {
-      semanticProviders: "native-first",
-    });
-    materializePreparedAsyncHostAdapters(nativeFirstHostCtx, host.functions);
-    expect(nativeFirstHostCtx.mod.imports).toHaveLength(ASYNC_HOST_ADAPTERS.length);
+    const targets: Parameters<typeof createCodegenContext>[2][] = [
+      undefined,
+      { standalone: true },
+      { strictNoHostImports: true },
+      { target: "linear" },
+    ];
+    for (const options of targets) {
+      rejects(
+        createCodegenContext(createEmptyModule(), {} as ts.TypeChecker, options),
+        host.functions,
+        /host runtime on the wrong target/,
+      );
+    }
   });
 
   it("requires native drive reservation before frame lowering and resolves it without lazy allocation", () => {
@@ -819,10 +762,48 @@ describe("#4104 IR async plan runtime consumer", () => {
     expect(allocationShape(ctx)).toEqual(before);
     expect(() => getPreparedAsyncDrivePromiseTypeIdx(ctx)).toThrow(/not reserved/);
 
-    materializePreparedAsyncHostAdapters(ctx, [fn]);
+    materializePreparedAsyncRuntime(ctx, [fn]);
     const promiseTypeIdx = getPreparedAsyncDrivePromiseTypeIdx(ctx);
     expect(promiseTypeIdx).toBeGreaterThanOrEqual(0);
     expect(module.types[promiseTypeIdx]).toMatchObject({ kind: "struct", name: "$Promise" });
+  });
+
+  it("scans semantic async states instead of the discarded pre-transform await block", () => {
+    const { inventory, unit } = fixture("-discarded-block");
+    const module = createEmptyModule();
+    const session = new ProgramAbiSession(inventory, module);
+    const ctx = createCodegenContext(module, {} as ts.TypeChecker, { standalone: true }, session);
+    const prepared = prepareForTarget(withDiscardedAwaitBlock(irFunction(unit)), "standalone");
+    materializePreparedAsyncRuntime(ctx, prepared.functions);
+    planProgramAbiCallableImports(ctx);
+    const dependencies = (functions: readonly IrFunction[]) =>
+      derivePreparedComponentDependencies({
+        module: { functions },
+        terminalUnitIds: new Set([unit.id]),
+        inventory,
+        abi: {
+          get: (id) => session.getDraft(id),
+          bindingIdsForStructuralReference: (key) => session.bindingIdsForStructuralReference(key),
+        },
+      }).components[0];
+    expect(dependencies(prepared.functions)).toMatchObject({ status: "complete", failures: [] });
+
+    // The same body as an ordinary function has no async runtime to resolve its `await`.
+    const ordinary = {
+      ...prepared.functions[0]!,
+      funcKind: "regular" as const,
+      asyncPlan: undefined,
+      asyncRuntime: undefined,
+    };
+    expect(dependencies([ordinary])).toMatchObject({
+      status: "blocked",
+      failures: [
+        expect.objectContaining({
+          code: "implicit-support-reference-unavailable",
+          detail: expect.stringContaining("await resolves async runtime support"),
+        }),
+      ],
+    });
   });
 
   it("preserves frozen attachment evidence across the trusted extern-state copy-on-write pass", () => {
@@ -853,7 +834,7 @@ describe("#4104 IR async plan runtime consumer", () => {
     };
     const ctx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
     const before = allocationShape(ctx);
-    expect(() => materializePreparedAsyncHostAdapters(ctx, [mutable])).toThrow(/mutable attachment/);
+    expect(() => materializePreparedAsyncRuntime(ctx, [mutable])).toThrow(/mutable attachment/);
     expect(allocationShape(ctx)).toEqual(before);
   });
 
@@ -864,46 +845,6 @@ describe("#4104 IR async plan runtime consumer", () => {
       expect(source, relative).not.toContain(["ASYNC", "RUNTIME", "PROVIDERS"].join("_"));
       if (relative.endsWith("ir-async-frame.ts")) expect(source, relative).not.toContain("ensureAsyncDriveRuntime");
     }
-  });
-
-  it("materializes, reuses, and Program-ABI-plans all seven imports before component sealing", () => {
-    const { inventory, unit } = fixture();
-    const module = createEmptyModule();
-    const session = new ProgramAbiSession(inventory, module);
-    const ctx = createCodegenContext(module, {} as ts.TypeChecker, undefined, session);
-    const prepared = prepare(irFunction(unit));
-
-    const functions = [prepared.functions[0]!];
-    materializePreparedAsyncHostAdapters(ctx, functions);
-    const typeCount = module.types.length;
-    materializePreparedAsyncHostAdapters(ctx, functions);
-
-    expect(module.imports.map((imported) => `${imported.module}.${imported.name}`)).toEqual(
-      ASYNC_HOST_ADAPTERS.map((adapter) => `${adapter.module}.${adapter.field}`),
-    );
-    expect(module.imports).toHaveLength(7);
-    expect(module.types).toHaveLength(typeCount);
-
-    const planned = planProgramAbiCallableImports(ctx);
-    expect(planned.size).toBe(7);
-    const report = derivePreparedComponentDependencies({
-      module: { functions },
-      terminalUnitIds: new Set([unit.id]),
-      inventory,
-      abi: {
-        get: (id) => session.getDraft(id),
-        bindingIdsForStructuralReference: (key) => session.bindingIdsForStructuralReference(key),
-      },
-    });
-    expect(report.components[0]?.status).toBe("complete");
-    expect(
-      report.components[0]?.externalCallables.map((dependency) => dependency.structuralReferenceKey).sort(),
-    ).toEqual(
-      functions[0]!.asyncRuntime!.adapters.map((adapter) => irCallableBindingKey(adapter.target.binding)).sort(),
-    );
-    expect(report.components[0]?.externalCallables.every((dependency) => dependency.programAbiBindingId !== null)).toBe(
-      true,
-    );
   });
 
   it("rejects dropped, duplicated, substituted, cloned, or cross-wired records before allocation", () => {
@@ -921,7 +862,7 @@ describe("#4104 IR async plan runtime consumer", () => {
         ...fn,
         asyncRuntime: Object.freeze({ ...fn.asyncRuntime!, adapters: Object.freeze(mutated) }),
       };
-      expect(() => materializePreparedAsyncHostAdapters(ctx, [malformed])).toThrow(detail);
+      expect(() => materializePreparedAsyncRuntime(ctx, [malformed])).toThrow(detail);
       expect(module.imports).toEqual([]);
       expect(module.types).toHaveLength(typeCount);
     };
@@ -950,94 +891,6 @@ describe("#4104 IR async plan runtime consumer", () => {
     );
   });
 
-  it("keeps import order and Program-ABI dependencies stable under function input traversal reordering", () => {
-    const { inventory, units } = pairFixture();
-    const prepared = prepareIrRuntimeManifest({
-      functions: units.map((unit) => irFunction(unit)),
-      sourceFile: "/repo/async-plan-consumer-pair.ts",
-      policy: { target: "host", backend: "wasmgc" },
-    });
-    if (!prepared) throw new Error("missing paired async runtime manifest");
-    const functions = [...prepared.functions].reverse().map((fn) => {
-      if (fn.asyncRuntime?.kind !== "host-wasmgc") throw new Error("missing paired host runtime");
-      return fn;
-    });
-    const module = createEmptyModule();
-    const session = new ProgramAbiSession(inventory, module);
-    const ctx = createCodegenContext(module, {} as ts.TypeChecker, undefined, session);
-
-    materializePreparedAsyncHostAdapters(ctx, functions);
-    planProgramAbiCallableImports(ctx);
-    expect(module.imports.map((entry) => `${entry.module}.${entry.name}`)).toEqual(
-      ASYNC_HOST_ADAPTERS.map((record) => `${record.module}.${record.field}`),
-    );
-
-    const report = derivePreparedComponentDependencies({
-      module: { functions },
-      terminalUnitIds: new Set(units.map((unit) => unit.id)),
-      inventory,
-      abi: {
-        get: (id) => session.getDraft(id),
-        bindingIdsForStructuralReference: (key) => session.bindingIdsForStructuralReference(key),
-      },
-    });
-    const expectedDependencies = ASYNC_HOST_ADAPTERS.map((record) =>
-      irCallableBindingKey({ kind: "import", module: record.module, field: record.field }),
-    ).sort();
-    expect(report.components).toHaveLength(2);
-    for (const component of report.components) {
-      expect(component.status).toBe("complete");
-      expect(component.externalCallables.map((entry) => entry.structuralReferenceKey).sort()).toEqual(
-        expectedDependencies,
-      );
-    }
-  });
-
-  it("scans semantic async states instead of the discarded pre-transform await block", () => {
-    const { inventory, unit } = fixture("-discarded-block");
-    const module = createEmptyModule();
-    const session = new ProgramAbiSession(inventory, module);
-    const ctx = createCodegenContext(module, {} as ts.TypeChecker, undefined, session);
-    const prepared = prepare(withDiscardedAwaitBlock(irFunction(unit)));
-
-    materializePreparedAsyncHostAdapters(ctx, prepared.functions);
-    planProgramAbiCallableImports(ctx);
-    const report = derivePreparedComponentDependencies({
-      module: { functions: prepared.functions },
-      terminalUnitIds: new Set([unit.id]),
-      inventory,
-      abi: {
-        get: (id) => session.getDraft(id),
-        bindingIdsForStructuralReference: (key) => session.bindingIdsForStructuralReference(key),
-      },
-    });
-    expect(report.components[0]).toMatchObject({ status: "complete", failures: [] });
-    expect(report.components[0]?.externalCallables).toHaveLength(ASYNC_HOST_ADAPTERS.length);
-
-    const ordinary = {
-      ...prepared.functions[0]!,
-      funcKind: "regular" as const,
-      asyncPlan: undefined,
-      asyncRuntime: undefined,
-    };
-    const control = derivePreparedComponentDependencies({
-      module: { functions: [ordinary] },
-      terminalUnitIds: new Set([unit.id]),
-      inventory,
-      abi: {
-        get: (id) => session.getDraft(id),
-        bindingIdsForStructuralReference: (key) => session.bindingIdsForStructuralReference(key),
-      },
-    });
-    expect(control.components[0]?.status).toBe("blocked");
-    expect(control.components[0]?.failures).toEqual([
-      expect.objectContaining({
-        code: "implicit-support-reference-unavailable",
-        detail: expect.stringContaining("await resolves async runtime support"),
-      }),
-    ]);
-  });
-
   it("fails closed on owner drift and unavailable target policies", () => {
     const first = fixture();
     const second = fixture("-other");
@@ -1051,17 +904,5 @@ describe("#4104 IR async plan runtime consumer", () => {
         policy: { target: "strict-no-host", backend: "wasmgc" },
       }),
     ).toThrowError(expect.objectContaining<RuntimeManifestInvariantError>({ code: "provider-target-unavailable" }));
-
-    const malformedModule = createEmptyModule();
-    malformedModule.types.push({ kind: "func", params: [{ kind: "f64" }], results: [] });
-    malformedModule.imports.push({
-      module: "env",
-      name: "Promise_resolve",
-      desc: { kind: "func", typeIdx: 0 },
-    });
-    const malformedCtx = createCodegenContext(malformedModule, {} as ts.TypeChecker);
-    expect(() => materializePreparedAsyncHostAdapters(malformedCtx, prepare(irFunction(first.unit)).functions)).toThrow(
-      /signature outside the frozen catalogue/,
-    );
   });
 });

@@ -1,12 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { nativePreparedFrameKernel } from "./helpers/native-prepared-frame-kernel.js";
 import { emitBinary } from "../src/emit/binary.js";
 import type { PreparedNativeFrameInput } from "../src/ir/program/prepared-async-frame-contracts.js";
 import { fillPreparedNativeAsyncFrame } from "../src/backend/wasmgc/resources/prepared-native-async-frame.js";
+import * as framePlanning from "../src/ir/program/prepared-frame-planning.js";
+import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
+import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
 const policy = {
   backend: "wasmgc",
@@ -20,6 +24,7 @@ const sources = {
   live: "export async function run(seed:number, other:number):Promise<number>{const first=await seed; await other; return first;}",
 };
 const programs = new Map<string, ReturnType<typeof requireProgram>>();
+afterEach(() => vi.restoreAllMocks());
 beforeAll(() => {
   vi.stubEnv("JS2WASM_IR_GVN", "0");
   try {
@@ -148,5 +153,29 @@ describe("source-owned native async frame materialization (kernel integration)",
     frame.fields[0]!.mutable = false;
     expect(() => fillPreparedNativeAsyncFrame(h.tx, h.sourceFrame!, h.dependencies)).toThrow();
     expect(h.sourceFrame!.entry.object.body).toEqual([]);
+  });
+  it("(#8728) refuses a frame whose ABI changed after it was reserved", () => {
+    const abiEntries = [...input().abiEntries];
+    const h = nativePreparedFrameKernel(undefined, { ...input(), abiEntries });
+    abiEntries.length = 0;
+    expect(() => fillPreparedNativeAsyncFrame(h.tx, h.sourceFrame!, h.dependencies)).toThrow(
+      "changed source frame plan",
+    );
+    expect(h.sourceFrame!.entry.object.body).toEqual([]);
+  });
+  it("(#8728) refuses to plan a frame whose frozen input holds a list that can still change", () => {
+    const open = Object.freeze({ ...input(), abiEntries: [...input().abiEntries] });
+    expect(() => nativePreparedFrameKernel(undefined, open)).toThrow("can still change at (root).abiEntries");
+  });
+  it("(#8728) a production compile of a generator program plans its frame once", async () => {
+    const planFrame = vi.spyOn(framePlanning, "planFrame");
+    setPreparedValidation(false);
+    try {
+      const result = await compileAfterRpc("function* g() { yield 1; }\ng();", preparedOptions());
+      expect(result.success, result.errors[0]?.message).toBe(true);
+    } finally {
+      setPreparedValidation(true);
+    }
+    expect(planFrame).toHaveBeenCalledTimes(1);
   });
 });

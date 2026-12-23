@@ -13,7 +13,10 @@ import {
   type IrBindingId,
   type IrUnitId,
 } from "../src/ir/identity.js";
-import { PreparedIrCandidateProgramBuilder, type PreparedIrIrCandidateInput } from "../src/ir/prepare.js";
+import {
+  PreparedIrCandidateProgramBuilder,
+  type PreparedIrIrCandidateInput,
+} from "../src/ir/prepared-program/prepare.js";
 import { IR_CLASS_SHAPE_CELL, type IrClassShape } from "../src/ir/nodes.js";
 import {
   createPreparedIrCandidateProgram,
@@ -22,9 +25,9 @@ import {
   PreparedIrProgramInvariantError,
   type PreparedIrCandidateProgram,
   type PreparedIrProgramInvariantCode,
-} from "../src/ir/program.js";
-import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/program-abi.js";
-import { ProgramAbiMap } from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/program.js";
+import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/prepared-program/program-abi.js";
+import { ProgramAbiMap } from "../src/ir/prepared-program/program-abi.js";
 import {
   createEmptyModule,
   type FuncTypeDef,
@@ -432,7 +435,7 @@ function preparedInput(unitId: IrUnitId, marker: string): PreparedIrIrCandidateI
   return {
     unitId,
     assertedSignature: { params: ["f64"], results: ["f64"] },
-    assertedBackendLegality: { backend: "wasmgc", target: "gc", verified: true },
+    assertedBackendLegality: { backend: "wasmgc", target: "standalone", verified: true },
     assertedOptimization: {
       inlineSmall: marker === "beta" ? "applied" : "not-applicable",
       monomorphization: marker === "alpha" ? "applied" : "not-applicable",

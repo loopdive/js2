@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { computeFnctorGraphFieldVerdicts } from "../src/ir/fnctor-method-edges.js";
+import { computeFnctorGraphFieldVerdicts } from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { ts } from "../src/ts-api.js";
 
 async function run(source: string, env: Record<string, string> = {}): Promise<unknown> {

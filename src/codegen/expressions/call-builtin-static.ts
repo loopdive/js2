@@ -19,7 +19,7 @@ import { emitToInt32 } from "../binary-ops.js";
 import { emitTaIntElemConversion, tryEmitPackedTaOfWithSpread } from "../array/ta-int-elem-coercion.js"; // (#7018)
 import { integrityVarKey, widenedVarKeyFromDecl } from "../widened-var-key.js";
 import type { Instr, ValType } from "../../ir/types.js";
-import { isPristineEs5IntrinsicIsFrozenCall } from "../../ir/object-integrity.js";
+import { isPristineEs5IntrinsicIsFrozenCall } from "../../ir/objects/object-integrity.js";
 import { resolveArrayInfo, typedArraySearchSignedness } from "../array-methods.js";
 import { admitArrayFromVecCarrier } from "../array-from-vec-carrier.js";
 import { numberIsPredicateOps } from "../number-is-predicate-ops.js";
@@ -80,7 +80,6 @@ import { dynamicProtoRootFor, dynamicProtoFieldIdx, reserveDynprotoNorm } from "
 import { emitNativeGeneratorToVec, nativeGeneratorInfoForForOfSubject } from "../generators-native.js";
 import {
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   getArrTypeIdxFromVec,
   getOrRegisterVecType,
@@ -114,12 +113,7 @@ import {
   compileObjectDefineProperty,
   compileObjectKeysOrValues,
 } from "../object-ops.js";
-import {
-  ensureNativeProxyRuntime,
-  ensureObjVecBuilders,
-  ensureObjectGroupBy,
-  ensureObjectRuntime,
-} from "../object-runtime.js";
+import { ensureObjVecBuilders, ensureObjectGroupBy, ensureObjectRuntime } from "../object-runtime.js";
 import { isArrayCarrierValType, retainArrayIsArrayExternrefCandidate } from "../array-carrier-brand.js"; // (#4556)
 import { integrityCallLiteralArg } from "../object-model/object-literal-reflective-escape.js"; // (#6770 S2)
 import {
@@ -151,7 +145,7 @@ import { isClassStaticReflectiveMember } from "../class-static-descriptor.js"; /
 import { standaloneClassProtoObjectApplies } from "../class-proto-object.js";
 import { expectedArgumentCountOfParams } from "../../shared/function-expected-argument-count.js";
 import { mayStaticallyExpandCreateDescriptor, staticDescriptorTypeError } from "../descriptor-shape.js";
-import { emitUndefined, ensureGetUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
+import { emitUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
 import { resolveStructName } from "./misc.js";
 import { closedReflectiveStructName } from "../fnctor-instance-names.js";
 import * as objectGetPrototypeOf from "./object-get-prototype-of.js";
@@ -754,8 +748,7 @@ export function compileBuiltinStaticCall(
   if (
     ts.isIdentifier(propAccess.expression) &&
     isGlobalRegExpIdentifier(ctx, propAccess.expression) &&
-    propAccess.name.text === "escape" &&
-    ctx.nativeStrings
+    propAccess.name.text === "escape"
   ) {
     const arg = expr.arguments[0];
     const argTsType = arg ? ctx.checker.getTypeAtLocation(arg) : undefined;
@@ -934,7 +927,7 @@ export function compileBuiltinStaticCall(
     // #1598: nativeStrings mode (forced on for --target wasi / standalone) uses
     // a pure-Wasm __str_fromCharCode helper — no env.String_fromCharCode import.
     // #2088: the variadic concat fold is shared via compileFromCharCodeFamily.
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       const helperIdx = ctx.nativeStrHelpers.get("__str_fromCharCode");
       if (helperIdx !== undefined) {
         const r = compileFromCharCodeFamily(ctx, fctx, expr, { native: true, helperIdx });
@@ -947,11 +940,10 @@ export function compileBuiltinStaticCall(
       // 1-arg, so each code unit produces a 1-char string joined via the
       // js-string `concat` import — register it before the shared fold so the
       // host repr can resolve it.
-      if (expr.arguments.length > 1) addStringImports(ctx);
       const r = compileFromCharCodeFamily(ctx, fctx, expr, { native: false, helperIdx: funcIdx });
       if (r === null) return r;
       // In fast mode, marshal externref string to native string.
-      if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (ctx.nativeStrTypeIdx >= 0) {
         ensureNativeStringExternBridge(ctx);
         flushLateImportShifts(ctx, fctx);
         const fromExternIdx = ctx.nativeStrHelpers.get("__str_from_extern");
@@ -974,7 +966,7 @@ export function compileBuiltinStaticCall(
   ) {
     // Native strings mode: use pure-Wasm __str_fromCodePoint (no host import).
     // #2088: shares the variadic concat fold via compileFromCharCodeFamily.
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       const helperIdx = ctx.nativeStrHelpers.get("__str_fromCodePoint");
       if (helperIdx !== undefined) {
         const r = compileFromCharCodeFamily(ctx, fctx, expr, { native: true, helperIdx, isFromCodePoint: true });
@@ -986,7 +978,6 @@ export function compileBuiltinStaticCall(
     if (funcIdx !== undefined) {
       // #2122: variadic — each code point produces a string joined via the
       // js-string `concat` import; register it before the shared fold.
-      if (expr.arguments.length > 1) addStringImports(ctx);
       const r = compileFromCharCodeFamily(ctx, fctx, expr, {
         native: false,
         helperIdx: funcIdx,
@@ -1408,7 +1399,7 @@ export function compileBuiltinStaticCall(
     // host import and (post late-import shift) emitted an invalid module
     // under --target standalone. Tentatively compile and only commit when
     // the argument genuinely lowers to a native string ref (#1610 pattern).
-    if (!hasMapFn && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && isStringType(argTsType)) {
+    if (!hasMapFn && ctx.anyStrTypeIdx >= 0 && isStringType(argTsType)) {
       // #1919 — transactional try-lower: keep the compiled arg when it lowers
       // to a native string; otherwise roll back the body AND any locals / late
       // imports / errors so the fallback paths below start clean.
@@ -1471,7 +1462,7 @@ export function compileBuiltinStaticCall(
     // `$ObjVec` pair-indexing path, which is not yet sound here, so Map keeps
     // the existing routing — see the WeakSet/WeakMap/Map reject below.)
     const argSymName = (argTsType.symbol ?? argTsType.aliasSymbol)?.name;
-    if (!hasMapFn && ctx.nativeStrings && argSymName === "Set") {
+    if (!hasMapFn && argSymName === "Set") {
       const matType = emitCollectionIteratorVec(ctx, fctx, expr.arguments[0]!, "values", /* isSet */ true);
       if (matType != null && matType !== VOID_RESULT && (matType.kind === "ref" || matType.kind === "ref_null")) {
         return matType;
@@ -1505,7 +1496,7 @@ export function compileBuiltinStaticCall(
     // change, so they are escalated as the entries-mode substrate follow-up
     // rather than half-fixed here. Under `--target standalone` the path lowers
     // to a zero-import, fully-native module (verified), so ship that.
-    if (!hasMapFn && ctx.nativeStrings && argSymName === "Map") {
+    if (!hasMapFn && argSymName === "Map") {
       const matType = emitCollectionIteratorVec(ctx, fctx, expr.arguments[0]!, "entries", /* isSet */ false);
       if (matType != null && matType !== VOID_RESULT && (matType.kind === "ref" || matType.kind === "ref_null")) {
         // The materialized vec carries 2-element `$ObjVec` `[key, value]` pairs
@@ -1810,10 +1801,6 @@ export function compileBuiltinStaticCall(
   // `isExtensible`→0 / `isFrozen`,`isSealed`→1 and never reached the runtime.
   const isObjectRef = (t: ValType): boolean =>
     t.kind === "ref" || t.kind === "ref_null" || t.kind === "anyref" || t.kind === "eqref" || t.kind === "externref";
-  const boundaryObjectInterop =
-    ctx.targetProfile.environment === "javascript" &&
-    ctx.targetProfile.hostValueInterop !== "off" &&
-    !ctx.strictNoHostImports;
   const emitIntegrityPredicateCall = (
     arg0: ts.Expression,
     argType: ValType,
@@ -1822,37 +1809,8 @@ export function compileBuiltinStaticCall(
     if (argType.kind !== "externref") fctx.body.push({ op: "extern.convert_any" });
     const objLocal = allocTempLocal(fctx, { kind: "externref" });
     fctx.body.push({ op: "local.set", index: objLocal });
-    if (boundaryObjectInterop) ensureObjectRuntime(ctx);
     const nativeIdx = ensureIntegrityPredicate(ctx, arg0, method);
     flushLateImportShifts(ctx, fctx);
-    const boundaryIdx = boundaryObjectInterop
-      ? ctx.funcMap.get(
-          method === "isFrozen"
-            ? "__boundary_object_is_frozen"
-            : method === "isSealed"
-              ? "__boundary_object_is_sealed"
-              : "__boundary_object_is_extensible",
-        )
-      : undefined;
-    if (nativeIdx !== undefined && boundaryIdx !== undefined) {
-      const boundaryResultLocal = allocTempLocal(fctx, { kind: "i32" });
-      fctx.body.push({ op: "local.get", index: objLocal });
-      fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-      fctx.body.push({ op: "local.tee", index: boundaryResultLocal });
-      fctx.body.push({ op: "i32.eqz" });
-      fctx.body.push({
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [
-          { op: "local.get", index: objLocal },
-          { op: "call", funcIdx: nativeIdx },
-        ],
-        else: [{ op: "local.get", index: boundaryResultLocal }, { op: "i32.const", value: 1 }, { op: "i32.sub" }],
-      });
-      releaseTempLocal(fctx, boundaryResultLocal);
-      releaseTempLocal(fctx, objLocal);
-      return { kind: "i32" };
-    }
     fctx.body.push({ op: "local.get", index: objLocal });
     if (nativeIdx !== undefined) fctx.body.push({ op: "call", funcIdx: nativeIdx });
     else {
@@ -1948,37 +1906,8 @@ export function compileBuiltinStaticCall(
       // Use the actual JS Object.freeze/seal/preventExtensions via host import
       const importName =
         method === "freeze" ? "__object_freeze" : method === "seal" ? "__object_seal" : "__object_preventExtensions";
-      if (boundaryObjectInterop) ensureObjectRuntime(ctx);
       const hostIdx = ensureLateImport(ctx, importName, [{ kind: "externref" }], [{ kind: "externref" }]);
       flushLateImportShifts(ctx, fctx);
-      const boundaryIdx = boundaryObjectInterop
-        ? ctx.funcMap.get(
-            method === "freeze"
-              ? "__boundary_object_freeze"
-              : method === "seal"
-                ? "__boundary_object_seal"
-                : "__boundary_object_prevent_extensions",
-          )
-        : undefined;
-
-      if (hostIdx !== undefined && boundaryIdx !== undefined) {
-        const boundaryResultLocal = allocTempLocal(fctx, { kind: "externref" });
-        fctx.body.push({ op: "local.get", index: objLocal });
-        fctx.body.push({ op: "call", funcIdx: boundaryIdx });
-        fctx.body.push({ op: "local.tee", index: boundaryResultLocal });
-        fctx.body.push({ op: "ref.is_null" });
-        fctx.body.push({
-          op: "if",
-          blockType: { kind: "val", type: { kind: "externref" } },
-          then: [
-            { op: "local.get", index: objLocal },
-            { op: "call", funcIdx: hostIdx },
-          ],
-          else: [{ op: "local.get", index: boundaryResultLocal }],
-        });
-        releaseTempLocal(fctx, boundaryResultLocal);
-        return { kind: "externref" };
-      }
       // (#5316) §20.1.2.19 steps 3-4: `Object.preventExtensions(O)` THROWS when
       // `O.[[PreventExtensions]]()` reports false, and returns O — not the
       // status. For an ordinary receiver the native helper's answer is the
@@ -2053,7 +1982,7 @@ export function compileBuiltinStaticCall(
 
     // Test262's original top-level harness is not yet IR-claimed. Keep this
     // compatibility adapter thin: the semantic classification remains owned
-    // by ir/object-integrity and is shared with selector + AST→IR lowering.
+    // by ir/objects/object-integrity and is shared with selector + AST→IR lowering.
     if (
       method === "isFrozen" &&
       isPristineEs5IntrinsicIsFrozenCall(expr, (node) => isGlobalBuiltinIdentifier(ctx, fctx, node))
@@ -3090,9 +3019,8 @@ export function compileBuiltinStaticCall(
                   // guard, so a proxy receiver reaches its trap and a
                   // proxy-of-proxy recurses), so route there instead.
                   //
-                  // Resolved AFTER the then-arm's late imports, for the same
-                  // source-order reason the `ensureGetUndefined` comment below
-                  // gives: the then-arm's funcIdx are already baked.
+                  // Resolved AFTER the then-arm's late imports (source-order
+                  // property eval): the then-arm's funcIdx are already baked.
                   const dynGopdIdx = ensureLateImport(
                     ctx,
                     "__getOwnPropertyDescriptor",
@@ -3117,20 +3045,8 @@ export function compileBuiltinStaticCall(
                     ] satisfies Instr[];
                   }
                   // (#3321) Cast would fail — the runtime miss must be JS
-                  // `undefined` on every lane: host/gc → the real
-                  // `__get_undefined` sentinel (bare null externref is `null`
-                  // there); standalone singleton regime → the tag-1
-                  // `$undefined` singleton; legacy standalone keeps the
-                  // byte-identical `ref.null.extern`. Resolved AFTER the
-                  // then-arm's late imports (source-order property eval) so
-                  // adding the import cannot skew the already-baked idxs —
-                  // and in gc all three are env imports (idx-stable), while
-                  // standalone adds no import at all here.
-                  const undefIdx = ensureGetUndefined(ctx);
-                  if (undefIdx !== undefined) {
-                    flushLateImportShifts(ctx, fctx);
-                    return [{ op: "call", funcIdx: undefIdx } satisfies Instr];
-                  }
+                  // `undefined`: the singleton regime's tag-1 `$undefined`
+                  // singleton, else the byte-identical `ref.null.extern`.
                   return (
                     undefinedExternInstrs(ctx)?.map((i) => ({ ...i })) ?? [{ op: "ref.null.extern" } satisfies Instr]
                   );
@@ -3713,7 +3629,7 @@ export function compileBuiltinStaticCall(
         return { kind: "i32" };
       }
 
-      if (bothString && ctx.nativeStrings) {
+      if (bothString) {
         // SameValue(String x, String y) === string content equality. Use the
         // native `__str_equals` (over flattened native strings) — no host call.
         const eqIdx = ctx.nativeStrHelpers.get("__str_equals");
@@ -3941,12 +3857,6 @@ export function compileBuiltinStaticCall(
     }
     const argType = compileExpression(ctx, fctx, entriesArg, { kind: "externref" });
     if (argType && argType.kind !== "externref") coerceType(ctx, fctx, argType, { kind: "externref" });
-    // (#5205) The host handler must decode the compiled entries vec (and each
-    // compiled pair) through the module's exported `__vec_len` / `__vec_get`.
-    // At module top level those exports do not exist yet — the `start` section
-    // runs inside `WebAssembly.instantiate` — so ask for #5193's funcref
-    // self-registration prologue on `__module_init`.
-    ctx.needsInitMarshalHelpers = true;
     const funcIdx = ensureLateImport(ctx, "__object_fromEntries", [{ kind: "externref" }], [{ kind: "externref" }]);
     flushLateImportShifts(ctx, fctx);
     if (funcIdx !== undefined) {
@@ -4097,7 +4007,7 @@ export function compileBuiltinStaticCall(
     propAccess.expression.text === "Proxy" &&
     propAccess.name.text === "revocable"
   ) {
-    ensureNativeProxyRuntime(ctx);
+    ensureObjectRuntime(ctx);
     ctx.proxyRevocableSite = true; // (#5196 R3-4) arm the revoker metadata arms
     const compileProxyInput = (arg: ts.Expression | undefined): void => {
       if (arg === undefined) {
@@ -4196,7 +4106,7 @@ export function tryCompileFromCharCodeFamilyReflective(
   innerExpr: ts.Expression,
   isCall: boolean,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
+  if (ctx.nativeStrTypeIdx < 0) return undefined;
   let target: ts.Expression = innerExpr;
   while (ts.isParenthesizedExpression(target) || ts.isAsExpression(target) || ts.isNonNullExpression(target)) {
     target = target.expression;

@@ -16,6 +16,7 @@ import {
 import { execFileSync, fork } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jsHostModeRemovedError } from "../src/target-profile.ts";
 import { discoverTestPaths, loadOriginalHarnessTests } from "./test262-fyi-reader.mjs";
 import { enforceTest262FyiRuntime } from "./test262-fyi-runtime.mjs";
 
@@ -64,7 +65,7 @@ Options:
   --paths-file <path>  Run the newline-delimited Test262 paths in this file
   --limit <n>           Stop after n selected test records
   --workers <n>         Parallel source workers, 1-${MAX_WORKERS} (default: ${DEFAULT_WORKERS})
-  --target <target>     gc (default), standalone, or wasi
+  --target <target>     standalone (default) or wasi
   --compiler-path <path> legacy (compatibility; default) or ir (currently unavailable)
   --json <path>         Write the complete result document to path
   --non-authoritative-smoke
@@ -85,7 +86,7 @@ export function parseArgs(argv) {
     pathsFile: undefined,
     limit: Infinity,
     workers: configuredWorkerCount(),
-    target: "gc",
+    target: "standalone",
     compilerPath: parseTest262CompilerPath(process.env.TEST262_COMPILER_PATH),
     json: undefined,
     list: false,
@@ -140,9 +141,8 @@ export function parseArgs(argv) {
     }
     if (arg === "--target") {
       const value = argv[++i];
-      if (value !== "gc" && value !== "standalone" && value !== "wasi") {
-        throw new Error("--target must be gc, standalone, or wasi");
-      }
+      if (value === "gc") throw jsHostModeRemovedError("--target gc");
+      if (value !== "standalone" && value !== "wasi") throw new Error("--target must be standalone or wasi");
       options.target = value;
       continue;
     }

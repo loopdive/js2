@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("unary +/- on empty string (#374)", () => {
   it("unary plus on empty string produces 0", async () => {

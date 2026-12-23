@@ -186,7 +186,7 @@ const COMMON_FEATURE_FUNCTIONS = [
   "addConditional",
 ] as const;
 
-async function compileTarget(target: "gc" | "standalone") {
+async function compileTarget(target: "standalone") {
   const result = await compile(DYNAMIC_OPERATIONS_SOURCE, {
     fileName: `issue-3790-ir-dynamic-string-loop-${target}.ts`,
     target,
@@ -206,57 +206,54 @@ async function compileTarget(target: "gc" | "standalone") {
 }
 
 describe("#3790 IR dynamic string operations and loop coercion", () => {
-  it.each(["gc", "standalone"] as const)(
-    "selects and executes the supported dynamic operations on %s",
-    async (target) => {
-      const result = await compileTarget(target);
-      const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
-      const exports = instance.exports as Record<string, (...args: unknown[]) => number>;
+  it.each(["standalone"] as const)("selects and executes the supported dynamic operations on %s", async (target) => {
+    const result = await compileTarget(target);
+    const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
+    const exports = instance.exports as Record<string, (...args: unknown[]) => number>;
 
-      const expectedNoArgumentExports: Record<string, number> = {
-        runNumberAddition: 42,
-        runStringAddition: 1,
-        runDynamicToNumberCall: 42,
-        runAddedStringMethod: 90,
-        runNumericRelations: 1,
-        runStringRelations: 1,
-        runIncomparableRelations: 1,
-        runCharCodeAtZero: 65,
-        runCharCodeAtOne: 90,
-        runDynamicLoop: 5,
-        runDynamicLoopDown: 2,
-        runConditionalTrue: 1,
-        runConditionalFalse: 1,
-        runConditionalAddition: 1,
-      };
-      if (target === "gc") {
-        expect(exports.memberAddition({ value: 41 })).toBe(42);
-        expect(
-          exports.callWithoutArgument({
-            read() {
-              return 37;
+    const expectedNoArgumentExports: Record<string, number> = {
+      runNumberAddition: 42,
+      runStringAddition: 1,
+      runDynamicToNumberCall: 42,
+      runAddedStringMethod: 90,
+      runNumericRelations: 1,
+      runStringRelations: 1,
+      runIncomparableRelations: 1,
+      runCharCodeAtZero: 65,
+      runCharCodeAtOne: 90,
+      runDynamicLoop: 5,
+      runDynamicLoopDown: 2,
+      runConditionalTrue: 1,
+      runConditionalFalse: 1,
+      runConditionalAddition: 1,
+    };
+    if (target === "gc") {
+      expect(exports.memberAddition({ value: 41 })).toBe(42);
+      expect(
+        exports.callWithoutArgument({
+          read() {
+            return 37;
+          },
+        }),
+      ).toBe(1);
+      expect(
+        exports.callWithArgument(
+          {
+            base: 37,
+            add(value: number) {
+              return this.base + value;
             },
-          }),
-        ).toBe(1);
-        expect(
-          exports.callWithArgument(
-            {
-              base: 37,
-              add(value: number) {
-                return this.base + value;
-              },
-            },
-            5,
-          ),
-        ).toBe(1);
-      } else {
-        expectedNoArgumentExports.runCustomCallZero = 1;
-        expectedNoArgumentExports.runCustomCallOne = 1;
-      }
+          },
+          5,
+        ),
+      ).toBe(1);
+    } else {
+      expectedNoArgumentExports.runCustomCallZero = 1;
+      expectedNoArgumentExports.runCustomCallOne = 1;
+    }
 
-      for (const [name, expected] of Object.entries(expectedNoArgumentExports)) {
-        expect(exports[name](), name).toBe(expected);
-      }
-    },
-  );
+    for (const [name, expected] of Object.entries(expectedNoArgumentExports)) {
+      expect(exports[name](), name).toBe(expected);
+    }
+  });
 });

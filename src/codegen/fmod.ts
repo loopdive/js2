@@ -47,10 +47,7 @@ import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 
-/** Reserved name for the f64 remainder helper. */
-export const FMOD_FN = "__fmod";
-/** Large-static-divisor variant that checks `|a| < |b|` before integer guards. */
-export const FMOD_EARLY_MAGNITUDE_FN = "__fmod_early_magnitude";
+import { FMOD_EARLY_MAGNITUDE_FN, FMOD_FN } from "../shared/contracts/number-remainder-helpers.js";
 
 /**
  * Ensure the `__fmod` helper function exists in the module and return its

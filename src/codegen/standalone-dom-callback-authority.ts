@@ -29,7 +29,8 @@ interface StandaloneDomCallbackCarrier {
 interface StandaloneDomCallbackReservation {
   readonly dispatcher: WasmFunction;
   readonly authorityBrandType: StructTypeDef;
-  readonly expectedByKey: ReadonlyMap<string, StandaloneDomCallbackExpectation>;
+  /** Grows only before sealing, when the direct front end adds the owners the IR left to it. */
+  readonly expectedByKey: Map<string, StandaloneDomCallbackExpectation>;
   readonly keyByNode: WeakMap<ts.ArrowFunction, string>;
   readonly carriersByKey: Map<string, StandaloneDomCallbackCarrier>;
   materialized: boolean;
@@ -94,12 +95,7 @@ export function reserveStandaloneDomCallbackDispatch(
   callbacks: ReadonlyMap<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>,
   retainedOwnerUnitIds?: ReadonlySet<IrUnitId>,
 ): boolean {
-  if (
-    ctx.requiresStandaloneDomInteractionCapability !== true ||
-    ctx.wasi ||
-    !ctx.nativeStrings ||
-    ctx.targetProfile.environment !== "none"
-  ) {
+  if (ctx.requiresStandaloneDomInteractionCapability !== true || ctx.wasi || ctx.targetProfile.environment !== "none") {
     return false;
   }
   const expectedByKey = exactStandaloneDomCallbackExpectations(callbacks, retainedOwnerUnitIds);
@@ -137,6 +133,33 @@ export function reserveStandaloneDomCallbackDispatch(
     carriersByKey: new Map(),
     materialized: false,
   });
+  return true;
+}
+
+/**
+ * Reserve the direct front end's population: every certified callback of the
+ * plan sources. Under IR-first the IR reserved first, for the owners it
+ * retained; the owners selection left to the direct front end join that
+ * reservation here, before sealing, so the dispatcher serves each certified
+ * callback whichever front end compiled its owner (#8169). An IR reservation
+ * outside this population is a disagreement, never a merge.
+ */
+export function reserveStandaloneDomDirectCallbackDispatch(
+  ctx: CodegenContext,
+  callbacks: ReadonlyMap<ts.ArrowFunction, IrHostVoidCallbackLoweringPlan>,
+): boolean {
+  const existing = standaloneDomCallbackReservations.get(ctx);
+  if (!existing) return reserveStandaloneDomCallbackDispatch(ctx, callbacks);
+  // The direct front end reserves before any body compiles, so before sealing.
+  if (existing.materialized) throw new Error("standalone DOM callback dispatcher sealed before the direct reservation");
+  const expectedByKey = exactStandaloneDomCallbackExpectations(callbacks);
+  for (const [key, reserved] of existing.expectedByKey) {
+    if (expectedByKey.get(key)?.node !== reserved.node) return false;
+  }
+  for (const [key, expectation] of expectedByKey) {
+    existing.expectedByKey.set(key, expectation);
+    existing.keyByNode.set(expectation.node, key);
+  }
   return true;
 }
 

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
+import { pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { ts } from "../src/ts-api.js";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it.each(["", '"use strict";'])("throws before evaluating the compound RHS (%s)", async (directive) => {
   const source = `${directive}
@@ -33,8 +33,13 @@ it("keeps the write and value semantics of a declared binding", async () => {
   );
 });
 
-it("refuses an assignment that may create the subsequently updated global", async () => {
-  expect(await refusal("missingTarget = 2; var out = missingTarget++;", runnerOptions())).toContain("missingTarget");
+it("updates a global that an assignment created", async () => {
+  await agreesWithNode(
+    'missingTarget = 2; var old = missingTarget++; var out = old + ":" + missingTarget;',
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
 });
 
 it("keeps updates visible to the pristine-global guard", () => {

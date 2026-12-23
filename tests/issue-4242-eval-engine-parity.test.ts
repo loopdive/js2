@@ -733,12 +733,12 @@ describe("QuickJS default-readiness CI wiring", () => {
     expect(sharded).toContain("quickjs-wasi-${{ steps.quickjs-key.outputs.cache_hash }}");
     expect(sharded).toContain(".test262-cache/quickjs-artifact-*/");
     expect(sharded).toContain(".test262-cache/quickjs-eval-adapter-*.wasm");
-    // Two standalone shard jobs + (#6706) the native-first measurement lane
-    // + (#6723 P2) the dispatch-only standalone linked shadow lane. (#7537)
-    // `test262-shard`'s copy moved into the shared runner-setup action.
+    // `test262-shard` (through the shared runner-setup action, #7537) + (#6723
+    // P2) the dispatch-only standalone linked shadow lane. The retired
+    // `test262-shard-mg` and native-first copies are deleted (#8057).
     const setup = readFileSync(join(root, ".github", "actions", "test262-runner-setup", "action.yml"), "utf8");
-    expect((sharded + setup).match(/build-quickjs-eval-provider\.mjs --require-cache/g)).toHaveLength(4);
-    expect((sharded + setup).match(/build-runtime-eval-provider\.mjs --require-full-cache/g)).toHaveLength(4);
+    expect((sharded + setup).match(/build-quickjs-eval-provider\.mjs --require-cache/g)).toHaveLength(2);
+    expect((sharded + setup).match(/build-runtime-eval-provider\.mjs --require-full-cache/g)).toHaveLength(2);
   });
 
   it("keeps explicit interpreter dispatches measurement-only after the flip", () => {

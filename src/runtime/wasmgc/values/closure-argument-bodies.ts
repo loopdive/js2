@@ -68,7 +68,6 @@ export interface ClosureArgumentConversion {
   readonly unboxNumber?: FuncHandle;
   readonly isUndefined?: FuncHandle;
   readonly toBigInt?: FuncHandle;
-  readonly unwrapForWasm?: FuncHandle;
   readonly materializer?: FuncHandle;
 }
 
@@ -91,7 +90,6 @@ export function buildClosureMethodArgument(
     else if (needsExternToAnyForClosureParam(paramType)) {
       const convert = (): Instr[] => [
         { op: "local.get", index: argLocalIdx },
-        ...(bindings.unwrapForWasm === undefined ? [] : [{ op: "call", funcIdx: bindings.unwrapForWasm } as Instr]),
         ...buildClosureReferenceArgument(paramType, bindings.materializer),
       ];
       ops =

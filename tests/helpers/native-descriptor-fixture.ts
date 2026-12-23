@@ -3,8 +3,8 @@ import { createEmptyModule } from "../../src/ir/types.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../../src/ir/prepared-program/program-codec.js";
 import { sourceInput } from "./typed-program-fixtures.js";
 import { fillBigIntOperands, reserveBigIntOperands, type BigIntOperand } from "./native-bigint-carrier-fixture.js";
 import { deriveNativeObjectAccessRequirements } from "../../src/ir/program/native-object-access-requirements.js";
@@ -161,13 +161,13 @@ export function descriptorFixture(offset = false) {
     errorDependencies = { strings, typeErrorTag: -11 };
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const closures = reserveNativeClosureResources(tx, {
-    key: "closures",
     startingClosureCounter: 0,
     referenceTypes: [],
     requests: [{ kind: "signature", id: "getter", params: [], results: [f64], allocationMode: "ordinary" }],
   });
   const dependencies = {
     access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,

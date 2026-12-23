@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #2056 — JS `%` must be the exact IEEE-754 remainder (fmod), not the lossy
 // `a - trunc(a/b)*b` formula which drifts by ULPs, collapses to 0 for large

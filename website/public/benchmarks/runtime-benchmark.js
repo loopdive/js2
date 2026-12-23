@@ -69,25 +69,10 @@ async function measureEntry(entry, runtimeHelpers, manifestUrl) {
     throw new Error(`JS export ${exportName} missing for ${entry.name}`);
   }
 
-  const imports = runtimeHelpers.buildImports(
-    entry.imports ?? [],
-    {
-      document,
-      window,
-      performance,
-      globalThis,
-    },
-    entry.stringPool ?? [],
-  );
+  // (#8054) A Prepared module is host-free: no imports; `instantiateHostFree` runs its `__module_init`.
   const wasmBytes = new Uint8Array(await (await fetch(wasmUrl, { cache: "no-store" })).arrayBuffer());
-  const wasmResult = await runtimeHelpers.instantiateWasm(
-    wasmBytes,
-    imports.env,
-    imports.string_constants,
-    imports.string_constants16,
-  );
-  imports.setInstance?.(wasmResult.instance);
-  const wasmFn = wasmResult.instance.exports?.[exportName];
+  const instance = await runtimeHelpers.instantiateHostFree(wasmBytes);
+  const wasmFn = instance.exports?.[exportName];
   if (typeof wasmFn !== "function") {
     throw new Error(`Wasm export ${exportName} missing for ${entry.name}`);
   }
@@ -158,12 +143,20 @@ export async function runBrowserRuntimeBenchmarks() {
   setStatus("Loading runtime benchmark manifest...");
   const manifestUrl = new URL(MANIFEST_URL, window.location.href);
   const manifest = await fetch(manifestUrl, { cache: "no-store" }).then((res) => res.json());
-  const entries = (manifest?.benchmarks ?? []).filter((entry) => entry?.runtimeEnvironment === "browser");
+  const entries = manifest?.benchmarks ?? [];
   const runtimeHelpers = await importFreshModule(new URL("./results/loadtime/runtime.js", window.location.href).href);
   recordProgress({ type: "done", name: "__manifest__", count: entries.length });
 
   const results = [];
   for (const entry of entries) {
+    // (#8054) An entry without assets stays a row that says why: paused until an issue lands (the DOM benchmarks,
+    // until #8053), or failed when the size generator could not compile it (the row carries the refusal).
+    if (entry.pausedUntil || entry.status === "failed") {
+      const reason = entry.pausedUntil ? { pausedUntil: entry.pausedUntil } : { status: "failed", error: entry.error };
+      results.push({ name: entry.name, path: entry.path, ...reason });
+      recordProgress({ type: "done", name: entry.name, ...reason });
+      continue;
+    }
     setStatus(`Measuring ${entry.name}...`);
     recordProgress({ type: "start", name: entry.name });
     try {
@@ -180,7 +173,8 @@ export async function runBrowserRuntimeBenchmarks() {
     }
   }
 
-  setStatus(`Done. Measured ${results.length} browser runtime benchmark${results.length === 1 ? "" : "s"}.`);
+  const measured = results.filter((row) => !row.pausedUntil && row.status !== "failed").length;
+  setStatus(`Done. Measured ${measured} browser runtime benchmark${measured === 1 ? "" : "s"}.`);
   const json = JSON.stringify(results, null, 2);
   if (resultEl) resultEl.textContent = json;
   window.__ts2wasmBenchmarkState.result = results;

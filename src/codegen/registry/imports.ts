@@ -25,7 +25,6 @@ import {
 import { buildBoxBigIntBody, buildTypeofBigIntBody } from "../../runtime/wasmgc/values/bigint-primitive-bodies.js";
 import type { CodegenContext, ExternClassInfo } from "../context/types.js";
 import { resolveWidenedVarKey } from "../widened-var-key.js";
-import { hasLoneSurrogate, hexCodeUnits, STRING_CONSTANTS16_NS } from "../../string-surrogate.js";
 import { addFuncType } from "./types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
 import { addImport, ensureExnTag } from "./physical-imports.js";
@@ -36,7 +35,6 @@ import { ts, forEachChild } from "../../ts-api.js";
 import { ensureLateImport, flushLateImportShifts } from "../shared.js";
 import { nativeStringLiteralInstrs } from "../native-string-literals.js";
 import { nativeStringLayoutOf } from "../native-strings-shared.js";
-import { shiftFnShadowSlots } from "../fn-global-shadow.js"; // (#4648)
 import { buildIsUndefinedExternBody, undefinedSingletonActive, ensureAnyValueType } from "../any-helpers.js";
 import {
   createUnifiedCollectorState,
@@ -54,15 +52,9 @@ import {
   buildStringToBigIntLocals,
 } from "../../runtime/wasmgc/values/string-to-bigint-body.js"; // (#6642 S61)
 import { boxBooleanBody } from "../interned-boolean-boxes.js"; // (#3780) interned true/false carriers
-import { planProgramAbiStringConstantImport } from "../program-abi-import-planning.js";
-import { shiftModuleGlobalExportIndices } from "../global-export-fixup.js";
 
 function stringConstantExternrefInstrs(ctx: CodegenContext, value: string): Instr[] {
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
-    return [...nativeStringLiteralInstrs(ctx, value), { op: "extern.convert_any" }];
-  }
-  const strIdx = ctx.stringGlobalMap.get(value);
-  return strIdx === undefined || strIdx < 0 ? [{ op: "ref.null.extern" }] : [{ op: "global.get", index: strIdx }];
+  return [...nativeStringLiteralInstrs(ctx, value), { op: "extern.convert_any" }];
 }
 
 /** Keep registry import collection independent of the codegen barrel. */
@@ -75,59 +67,6 @@ function isTupleType(type: ts.Type): boolean {
     if (target && (target.objectFlags & ts.ObjectFlags.Tuple) !== 0) return true;
   }
   return false;
-}
-
-const inheritedMapCarrierCache = new WeakMap<ts.TypeChecker, WeakMap<ts.Type, boolean>>();
-
-function isAmbientLibraryMapSymbol(symbol: ts.Symbol | undefined): boolean {
-  if (symbol?.name !== "Map" && symbol?.name !== "ReadonlyMap") return false;
-  const declarations = symbol.declarations;
-  if (!declarations || declarations.length === 0) return false;
-  return declarations.every((declaration) => {
-    const sourceFile = declaration.getSourceFile();
-    const baseName = sourceFile.fileName.split(/[\\/]/).pop() ?? sourceFile.fileName;
-    return sourceFile.isDeclarationFile && (sourceFile.hasNoDefaultLib || /^lib\\..*\\.d\\.ts$/i.test(baseName));
-  });
-}
-
-function inheritsMapCarrier(checker: ts.TypeChecker, type: ts.Type | undefined, seen?: Set<ts.Type>): boolean {
-  if (type === undefined) return false;
-  if (seen === undefined) {
-    let byType = inheritedMapCarrierCache.get(checker);
-    if (!byType) {
-      byType = new WeakMap();
-      inheritedMapCarrierCache.set(checker, byType);
-    }
-    const cached = byType.get(type);
-    if (cached !== undefined) return cached;
-    const result = inheritsMapCarrier(checker, type, new Set());
-    byType.set(type, result);
-    return result;
-  }
-  if (seen.has(type) || !(type.flags & ts.TypeFlags.Object)) return false;
-  seen.add(type);
-  const object = type as ts.InterfaceType;
-  const symbol = object.symbol ?? type.symbol;
-  if (object.objectFlags & ts.ObjectFlags.Class) return false;
-  if (isAmbientLibraryMapSymbol(symbol)) return true;
-  const target =
-    object.objectFlags & ts.ObjectFlags.Reference ? (object as unknown as ts.TypeReference).target : undefined;
-  const interfaceType =
-    object.objectFlags & ts.ObjectFlags.Interface
-      ? object
-      : ((target?.objectFlags ?? 0) & ts.ObjectFlags.Interface) !== 0
-        ? target
-        : undefined;
-  if (interfaceType === undefined) return false;
-  try {
-    return (checker.getBaseTypes(interfaceType) ?? []).some((base) => inheritsMapCarrier(checker, base, seen));
-  } catch {
-    return false;
-  }
-}
-
-function hostMapCarrierClassName(ctx: CodegenContext, type: ts.Type): "Map" | undefined {
-  return !ctx.nativeStrings && inheritsMapCarrier(ctx.checker, type) ? "Map" : undefined;
 }
 
 function stripRegExpInferenceWrapper(expr: ts.Expression): ts.Expression {
@@ -206,174 +145,25 @@ function isStandaloneRegExpMatchArrayValue(ctx: CodegenContext, expr: ts.Express
 }
 
 /**
- * Register a string literal as a global import from the "string_constants"
- * namespace and repair already-compiled module-global references if needed.
- *
- * In `nativeStrings` mode (auto-on for `--target wasi`), no JS host runtime
- * exists to satisfy the import, so we skip the import and just record the
- * string in `stringGlobalMap` with the sentinel `-1` (the same convention
- * used by `collectStringLiterals` finalize). Call sites that materialize a
- * string constant onto the stack must check the sentinel and use the native
- * string path (`compileNativeStringLiteral` + `extern.convert_any` for the
- * externref-typed throw payload) instead of `global.get`. (#1174)
+ * Record a string constant for inline materialization. WasmGC strings are
+ * native, so no `string_constants` global is imported: `stringGlobalMap` keeps
+ * the sentinel `-1` (the `collectStringLiterals` finalize convention) and use
+ * sites materialize the literal inline (#1174).
  */
 export function addStringConstantGlobal(ctx: CodegenContext, value: string): void {
   addStringConstantGlobals(ctx, [value]);
 }
 
-/**
- * Register several late string globals with one module-global index repair.
- *
- * Adding an imported global shifts every already-emitted reference to a
- * module-defined global. Rewalking the complete instruction graph once per
- * string is equivalent to one repair by the total import count, but becomes
- * prohibitively expensive for finalize-time producers such as
- * `__struct_field_names` (one CSV per visible struct shape).
- */
-export function addStringConstantGlobals(
-  ctx: CodegenContext,
-  values: Iterable<string>,
-  opts?: { deferFixup?: boolean },
-): void {
-  const pending: string[] = [];
-  const seen = new Set<string>();
+/** Record several string constants (see {@link addStringConstantGlobal}). */
+export function addStringConstantGlobals(ctx: CodegenContext, values: Iterable<string>): void {
   for (const value of values) {
-    if (!ctx.stringGlobalMap.has(value) && !seen.has(value)) {
-      seen.add(value);
-      pending.push(value);
-    }
-  }
-  if (pending.length === 0) return;
-
-  if (ctx.nativeStrings) {
-    for (const value of pending) {
-      // Sentinel: no host import, materialize inline at use sites.
-      ctx.stringGlobalMap.set(value, -1);
-      ctx.stringLiteralMap.set(value, `__str_${ctx.stringLiteralCounter}`);
-      ctx.stringLiteralValues.set(`__str_${ctx.stringLiteralCounter}`, value);
-      ctx.stringLiteralCounter++;
-      ctx.mod.stringPool.push(value);
-    }
-    return;
-  }
-
-  const hasModuleGlobals = ctx.mod.globals.length > 0 || ctx.mod.functions.length > 0;
-  const oldNumImportGlobals = ctx.numImportGlobals;
-  for (const value of pending) {
-    const globalIdx = ctx.numImportGlobals;
-    // (#2880) A wasm import field name must be valid UTF-8. A literal containing a
-    // lone surrogate cannot be its own field name (TextEncoder makes it lossy,
-    // V8 rejects WTF-8), so route it through the `string_constants16` namespace
-    // keyed by the hex of its UTF-16 code units (ASCII). The runtime mirrors this
-    // key in `buildStringConstants16`. Surrogate-free literals are unchanged.
-    const useSurrogateNs = hasLoneSurrogate(value);
-    const importModule = useSurrogateNs ? STRING_CONSTANTS16_NS : "string_constants";
-    const importName = useSurrogateNs ? hexCodeUnits(value) : value;
-    const stableOrdinal = ctx.stringLiteralCounter;
-    const importValue = addImport(ctx, importModule, importName, {
-      kind: "global",
-      type: { kind: "externref" },
-      mutable: false,
-    });
-    if (importValue) planProgramAbiStringConstantImport(ctx, importValue, stableOrdinal);
-    ctx.stringGlobalMap.set(value, globalIdx);
+    if (ctx.stringGlobalMap.has(value)) continue;
+    ctx.stringGlobalMap.set(value, -1);
     ctx.stringLiteralMap.set(value, `__str_${ctx.stringLiteralCounter}`);
     ctx.stringLiteralValues.set(`__str_${ctx.stringLiteralCounter}`, value);
     ctx.stringLiteralCounter++;
     ctx.mod.stringPool.push(value);
   }
-  const addedImportGlobals = ctx.numImportGlobals - oldNumImportGlobals;
-  if (hasModuleGlobals && addedImportGlobals > 0 && !opts?.deferFixup) {
-    fixupModuleGlobalIndices(ctx, oldNumImportGlobals, addedImportGlobals);
-  }
-}
-
-/** A `global.get` whose string-constant import is registered at the end of bodies. */
-type DeferredStringConstantGet = Instr & { op: "global.get"; index: number; deferredStringConst?: string };
-
-/**
- * (#1058) Emit `global.get` of a string-constant import whose registration may
- * be deferred to the end of the body phase.
- *
- * Every string registered after module globals exist rewalks the whole module
- * (`fixupModuleGlobalIndices`). Throw sites embed their source position in the
- * message (`Cannot access property on null or undefined at L:C`), so a large
- * program mints one string per guarded access: the TypeScript parser graph
- * adds ~11,500 of them, and the rewalks were a third of its compile time.
- *
- * While `ctx.deferredStringConstants` is active the read is emitted against a
- * PLACEHOLDER — an existing string-constant import, so every body-time type
- * query still sees an immutable externref global, and it lies below the
- * import/module threshold, so no shift ever moves it. The instr carries its
- * value; `resolveDeferredStringConstants` registers all pending values in one
- * batch and patches the marked reads in the same walk that shifts module
- * globals. That walk has exactly the coverage the eager path relied on, and a
- * marked read survives cloning because the marker is an own property.
- */
-export function deferrableStringConstantGlobalGet(ctx: CodegenContext, value: string): Instr[] | undefined {
-  const pending = ctx.deferredStringConstants;
-  if (!pending || ctx.nativeStrings || ctx.strictNoHostImports || ctx.stringGlobalMap.has(value)) return undefined;
-  let placeholder: number | undefined;
-  for (const idx of ctx.stringGlobalMap.values()) {
-    if (idx >= 0 && idx < ctx.numImportGlobals) {
-      placeholder = idx;
-      break;
-    }
-  }
-  if (placeholder === undefined) return undefined;
-  pending.add(value);
-  const get: DeferredStringConstantGet = { op: "global.get", index: placeholder, deferredStringConst: value };
-  return [get];
-}
-
-/**
- * (#1058) Register a string constant whose every read goes through
- * `stringConstantExternrefInstrs`. During the body phase the import joins the
- * end-of-bodies batch instead of rewalking the module now; property-name
- * constants were half of the TypeScript checker's compile time that way.
- */
-export function registerLateReadStringConstant(ctx: CodegenContext, value: string): void {
-  const pending = ctx.deferredStringConstants;
-  if (pending && !ctx.nativeStrings && !ctx.strictNoHostImports && !ctx.stringGlobalMap.has(value)) {
-    pending.add(value);
-    return;
-  }
-  addStringConstantGlobal(ctx, value);
-}
-
-/** Read a string constant still waiting in the batch, or undefined if it is not. */
-export function pendingStringConstantGlobalGet(ctx: CodegenContext, value: string): Instr[] | undefined {
-  if (!ctx.deferredStringConstants?.has(value) || ctx.stringGlobalMap.has(value)) return undefined;
-  const deferred = deferrableStringConstantGlobalGet(ctx, value);
-  if (deferred) return deferred;
-  addStringConstantGlobal(ctx, value);
-  return undefined;
-}
-
-/** Start deferring throw-message string constants (see `deferrableStringConstantGlobalGet`). */
-export function beginDeferredStringConstants(ctx: CodegenContext): void {
-  ctx.deferredStringConstants ??= new Set();
-}
-
-/** Register every deferred string constant and patch its placeholder reads. */
-export function resolveDeferredStringConstants(ctx: CodegenContext): void {
-  const pending = ctx.deferredStringConstants;
-  ctx.deferredStringConstants = undefined;
-  if (!pending || pending.size === 0) return;
-  const oldNumImportGlobals = ctx.numImportGlobals;
-  addStringConstantGlobals(ctx, pending, { deferFixup: true });
-  fixupModuleGlobalIndices(ctx, oldNumImportGlobals, ctx.numImportGlobals - oldNumImportGlobals, true);
-}
-
-/**
- * Register a real host string constant (a `string_constants` imported global).
- *
- * (#6979 S7-c) Every WasmGC build is on the native regime, which never imports
- * a host string, so this always answers `undefined` and every caller takes its
- * native arm. The callers' dead host arms fold in a later S7 sub-slice.
- */
-export function addHostStringConstantGlobal(_ctx: CodegenContext, _value: string): number | undefined {
-  return undefined;
 }
 
 /** Return the absolute Wasm global index for a new module-defined global. */
@@ -402,309 +192,6 @@ export function exportedExnTagIndex(
   return mod.imports.filter((imp) => imp.desc.kind === "tag").length + ctx.exnTagIdx;
 }
 
-/**
- * Fix up module-global absolute indices in all compiled function bodies when
- * new import globals are inserted after module globals already exist.
- */
-function fixupModuleGlobalIndices(ctx: CodegenContext, threshold: number, delta: number, patchDeferred = false): void {
-  // Dedupe per-call: an instr (or nested array node) reachable from multiple
-  // top-level bodies must only be shifted once per fixup call. The `shifted`
-  // Set below dedupes top-level Instr[] arrays, but nested arrays (if.then,
-  // block.body, try.body, try.catches[].body, try.catchAll) can be reached
-  // from multiple top-level paths (e.g. an if-then array that's also stored
-  // in a saved body via a manual swap pattern). Without per-call dedup, each
-  // additional reachability path applies an extra +delta, over-shifting the
-  // index past the declared global range (#1302 — lodash flow.js).
-  // (#2023) Keep the cached new.target global index in step with the shift, so
-  // call sites compiled after a later string-constant import still target it.
-  if (ctx.newTargetGlobalIdx !== undefined && ctx.newTargetGlobalIdx >= threshold) {
-    ctx.newTargetGlobalIdx += delta;
-  }
-  // (#2001 S1 regress) Same hazard for the `$__hole` singleton global. When a
-  // string-constant import is inserted after `$Hole` was registered,
-  // `shiftGlobalIndices` correctly bumps the already-emitted `global.get
-  // $__hole` refs, but the CACHED `ctx.holeGlobalIdx` would go stale — so a
-  // LATER `emitHoleSentinel` (a hole literal compiled after the string import)
-  // would target the wrong, un-shifted slot (it pointed one below, at
-  // `__current_this`), storing a null instead of `$Hole`. That null marshals to
-  // the host faithfully, so a hole-array call argument's destructuring default
-  // silently never fires (`f([,])` → the -39 regression in PR #1838). Keep the
-  // cached index in step exactly as `newTargetGlobalIdx` does.
-  if (ctx.holeGlobalIdx !== undefined && ctx.holeGlobalIdx >= threshold) {
-    ctx.holeGlobalIdx += delta;
-  }
-  // (#3032) Same hazard for the cached `__gen_eager_mode` flag global: a
-  // string-constant import inserted between two generator-expression
-  // emissions left the SECOND emission's `global.get` pointing one slot low
-  // (an externref global → "if[0] expected type i32, found global.get of
-  // type externref" — the fn-name-gen compile_error cluster in PR #2625's
-  // first merge_group cycle). Keep the cached index in step exactly as
-  // `newTargetGlobalIdx`/`holeGlobalIdx` above.
-  if (ctx.genEagerFlagGlobalIdx !== undefined && ctx.genEagerFlagGlobalIdx >= threshold) {
-    ctx.genEagerFlagGlobalIdx += delta;
-  }
-  // (#3933) And again for the per-element-type shared zero-length vec backing
-  // store. This is the FOURTH instance of the identical bug — the cache is a
-  // Map rather than a scalar, but the failure is the same: the emitted
-  // `global.get`s below are shifted correctly while the cache is not, so the
-  // NEXT `[]` of that element type reuses an index that now names an unrelated
-  // global. Landing on an i32/f64 global fails validation ("struct.new[1]
-  // expected type (ref null N), found global.get of type i32"); landing on an
-  // externref one instead validates — the coercion layer repairs it with
-  // `any.convert_extern` + `ref.cast` — and traps at run time. That is the
-  // 400 `wasm_compile` / 3,634 `illegal_cast` split that took PR #3933 out of
-  // the merge queue at −2,621 test262 passes.
-  if (ctx.sharedEmptyVecGlobals !== undefined) {
-    for (const [typeIdx, globalIdx] of ctx.sharedEmptyVecGlobals) {
-      if (globalIdx >= threshold) ctx.sharedEmptyVecGlobals.set(typeIdx, globalIdx + delta);
-    }
-  }
-  // (#4648) And for the `globalThis.<fn> =` override slots (#4630). Fifth
-  // instance of the same cache-staleness bug; see `shiftFnShadowSlots`.
-  shiftFnShadowSlots(ctx, threshold, delta);
-  // (#5276) Sixth instance, and the first this function CANNOT repair: the
-  // for-head `var` arm of `compileForStatement` held its index in a local
-  // across `compileExpression(initializer)`, so the shift below fixed every
-  // emitted instruction while the un-pushed `global.set` kept the pre-shift
-  // slot (`global.set N` against `global.get N+1` everywhere else — the
-  // initializer lands in the preceding global). A value in flight on the stack
-  // is out of reach of any fixup; that arm now re-reads `ctx.moduleGlobals` at
-  // the push, and any caller capturing an index across a subexpression compile
-  // owes itself the same — this list cannot grow to cover them.
-
-  const visitedInstrs = new WeakSet<object>();
-  const visitedArrays = new WeakSet<Instr[]>();
-  function shiftGlobalIndices(instrs: Instr[]): void {
-    if (visitedArrays.has(instrs)) return;
-    visitedArrays.add(instrs);
-    // (#6480) Indexed loop rather than `for…of`: this walk runs ~36 times per
-    // compile over every live body, and the per-array iterator object is pure
-    // overhead on arrays this small and this numerous. Semantics unchanged.
-    for (let i = 0; i < instrs.length; i++) {
-      const instr = instrs[i]!;
-      const deferred = patchDeferred ? (instr as DeferredStringConstantGet).deferredStringConst : undefined;
-      if (deferred !== undefined) {
-        // The resolved import index is already final; never shift it.
-        (instr as DeferredStringConstantGet).index = ctx.stringGlobalMap.get(deferred)!;
-        (instr as DeferredStringConstantGet).deferredStringConst = undefined;
-        visitedInstrs.add(instr as object);
-        continue;
-      }
-      if ((instr.op === "global.get" || instr.op === "global.set") && instr.index >= threshold) {
-        if (!visitedInstrs.has(instr as object)) {
-          visitedInstrs.add(instr as object);
-          instr.index += delta;
-        }
-      }
-      // (#4415) Direct property reads, not `in`. This walk visits ~89,000
-      // instructions per compile (32 calls x ~2,790 each — every string
-      // constant added after code exists rewalks the whole module), and `in`
-      // is a prototype-chain lookup where a plain load suffices. `Array.isArray`
-      // already rejects both absent and non-array values, so the `in` guard was
-      // never load-bearing.
-      const nested = instr as unknown as {
-        body?: unknown;
-        then?: unknown;
-        else?: unknown;
-        catches?: { body?: unknown }[];
-        catchAll?: unknown;
-      };
-      if (Array.isArray(nested.body)) shiftGlobalIndices(nested.body as Instr[]);
-      if (Array.isArray(nested.then)) shiftGlobalIndices(nested.then as Instr[]);
-      if (Array.isArray(nested.else)) shiftGlobalIndices(nested.else as Instr[]);
-      if (Array.isArray(nested.catches)) {
-        for (const c of nested.catches) if (Array.isArray(c.body)) shiftGlobalIndices(c.body as Instr[]);
-      }
-      if (Array.isArray(nested.catchAll)) shiftGlobalIndices(nested.catchAll as Instr[]);
-    }
-  }
-
-  const shifted = new Set<Instr[]>();
-  for (const func of ctx.mod.functions) {
-    if (!shifted.has(func.body)) {
-      shiftGlobalIndices(func.body);
-      shifted.add(func.body);
-    }
-  }
-
-  if (ctx.currentFunc) {
-    if (!shifted.has(ctx.currentFunc.body)) {
-      shiftGlobalIndices(ctx.currentFunc.body);
-      shifted.add(ctx.currentFunc.body);
-    }
-    for (const sb of ctx.currentFunc.savedBodies) {
-      if (shifted.has(sb)) continue;
-      shiftGlobalIndices(sb);
-      shifted.add(sb);
-    }
-  }
-
-  for (const parentFctx of ctx.funcStack) {
-    if (!shifted.has(parentFctx.body)) {
-      shiftGlobalIndices(parentFctx.body);
-      shifted.add(parentFctx.body);
-    }
-    for (const sb of parentFctx.savedBodies) {
-      if (!shifted.has(sb)) {
-        shiftGlobalIndices(sb);
-        shifted.add(sb);
-      }
-    }
-  }
-
-  for (const pb of ctx.parentBodiesStack) {
-    if (!shifted.has(pb)) {
-      shiftGlobalIndices(pb);
-      shifted.add(pb);
-    }
-  }
-
-  if (ctx.pendingInitBody && !shifted.has(ctx.pendingInitBody)) {
-    shiftGlobalIndices(ctx.pendingInitBody);
-    shifted.add(ctx.pendingInitBody);
-  }
-
-  // (#1712) Walk all live (allocated but not yet attached to mod.functions)
-  // FunctionContext bodies — same coverage the late FUNC-index shifters gained
-  // in #1384 (addStringImports/addUnionImports walk ctx.liveBodies). Without
-  // this, a lifted/callback closure body that is only reachable via
-  // liveBodies during its emission window keeps pre-shift module-global
-  // indices: compiling acorn left `FUNC_STATEMENT | FUNC_NULLABLE_ID` in
-  // __closure_86 reading the neighbouring global (ref-typed) and produced
-  // invalid Wasm (`f64.trunc[0] … found global.get of type (ref null 1)`).
-  for (const lb of ctx.liveBodies) {
-    if (!shifted.has(lb)) {
-      shiftGlobalIndices(lb);
-      shifted.add(lb);
-    }
-  }
-
-  for (const g of ctx.mod.globals) {
-    if (g.init) shiftGlobalIndices(g.init);
-  }
-
-  shiftModuleGlobalExportIndices(ctx, threshold, delta);
-  function shiftMap<Key>(map: Map<Key, number> | undefined): void {
-    for (const [key, idx] of map ?? []) {
-      if (idx >= threshold) {
-        map?.set(key, idx + delta);
-      }
-    }
-  }
-  for (const globals of [ctx.moduleGlobals, ctx.importMetaGlobals]) shiftMap(globals);
-  shiftMap(ctx.capturedGlobals);
-  // (#3039) `capturedBoxGlobals` values are objects, not bare indices — shift
-  // each entry's `globalIdx` in place like `protoOverrides` below. The
-  // pre-existing transitive-fn box global shared this latent staleness; a
-  // late string-constant import between registration and the box's
-  // `global.get`/`struct.set` would otherwise leave the recorded index
-  // pointing at the wrong (shifted) slot.
-  if (ctx.capturedBoxGlobals) {
-    for (const entry of ctx.capturedBoxGlobals.values()) {
-      if (entry.globalIdx >= threshold) {
-        entry.globalIdx += delta;
-      }
-    }
-  }
-  // (#4618) Per-class member-capture records carry the pass-1 global index
-  // across module-init passes — same shift discipline as capturedBoxGlobals.
-  if (ctx.classMemberCaptureGlobals) {
-    for (const record of ctx.classMemberCaptureGlobals.values()) {
-      for (const entry of record.values()) {
-        if (entry.globalIdx >= threshold) {
-          entry.globalIdx += delta;
-        }
-      }
-    }
-  }
-  shiftMap(ctx.staticProps);
-  shiftMap(ctx.protoGlobals);
-  shiftMap(ctx.nativeProtoGlobals);
-  shiftMap(ctx.classObjectGlobals); // (#1395) — same shift discipline as protoGlobals
-  shiftMap(ctx.classStaticSidecarGlobals); // (#5195 Step 2 / #5383 S2i) — ditto for the static sidecar
-  shiftMap(ctx.methodClosureGlobals); // (#1394) — cached per-method closure globals
-  shiftMap(ctx.funcClosureGlobals); // (#1340) — cached per-function closure globals
-  // (#4617) Prepared metadata and native names retain absolute global slots.
-  shiftMap(ctx.fnInstanceMetaGlobalByKey);
-  shiftMap(ctx.nativeStrLiteralGlobals);
-  shiftMap(ctx.tdzGlobals);
-  shiftMap(ctx.modulePatternTdzGlobals);
-  shiftMap(ctx.builtinFnSingletonGlobalByTypeIdx);
-
-  // (#1749) The CPR proto-override records (Array.prototype[@@iterator] /
-  // .values) root each lifted override closure in a module-defined `mut
-  // externref` global; the recorded absolute `globalIdx` must shift exactly
-  // like every other module-global index when a late string-constant import is
-  // inserted. Without this, the read-drive site (`arrayIteratorOverrideGlobalIdx`
-  // → `global.get`) reads a stale slot — e.g. a spread `[...arr]` whose result
-  // is later indexed (`a[0]`) adds a "Cannot access property" string global,
-  // shifting the override slot out from under the captured index → the drive
-  // reads null and the override is silently ignored.
-  for (const inner of ctx.protoOverrides.values()) {
-    for (const entry of inner.values()) {
-      if (entry.globalIdx !== undefined && entry.globalIdx >= threshold) {
-        entry.globalIdx += delta;
-      }
-    }
-  }
-
-  for (const entry of ctx.staticInitExprs) {
-    if (entry.globalIdx !== undefined && entry.globalIdx >= threshold) {
-      entry.globalIdx += delta;
-    }
-  }
-
-  if (ctx.undefinedGlobalIdx !== undefined && ctx.undefinedGlobalIdx >= threshold) {
-    ctx.undefinedGlobalIdx += delta;
-  }
-  if (ctx.symbolCounterGlobalIdx >= threshold) {
-    ctx.symbolCounterGlobalIdx += delta;
-  }
-  if (ctx.symbolDescGlobalIdx >= threshold) {
-    ctx.symbolDescGlobalIdx += delta;
-  }
-  if (ctx.symbolRegKeysGlobalIdx >= threshold) {
-    ctx.symbolRegKeysGlobalIdx += delta;
-  }
-  if (ctx.symbolRegIdsGlobalIdx >= threshold) {
-    ctx.symbolRegIdsGlobalIdx += delta;
-  }
-  if (ctx.symbolRegCountGlobalIdx >= threshold) {
-    ctx.symbolRegCountGlobalIdx += delta;
-  }
-  if (ctx.wasiBumpPtrGlobalIdx >= threshold) {
-    ctx.wasiBumpPtrGlobalIdx += delta;
-  }
-  if (ctx.argcGlobalIdx >= threshold) {
-    ctx.argcGlobalIdx += delta;
-  }
-  if (ctx.extrasArgvGlobalIdx >= threshold) {
-    ctx.extrasArgvGlobalIdx += delta;
-  }
-  if (ctx.currentThisGlobalIdx >= threshold) {
-    ctx.currentThisGlobalIdx += delta;
-  }
-  // (#4203) Explicit-null receiver marker — same reason as `currentThisGlobalIdx`.
-  if (ctx.explicitNullThisGlobalIdx !== undefined && ctx.explicitNullThisGlobalIdx >= threshold) {
-    ctx.explicitNullThisGlobalIdx += delta;
-  }
-  if (ctx.callerStrictGlobalIdx >= threshold) {
-    ctx.callerStrictGlobalIdx += delta;
-  }
-  // (#3251 S1) Vec-overlay state global (registered at finalize; standalone
-  // only — no import globals arrive that late, this is belt-and-suspenders).
-  if (ctx.vecOverlayStateGlobalIdx !== undefined && ctx.vecOverlayStateGlobalIdx >= threshold) {
-    ctx.vecOverlayStateGlobalIdx += delta;
-  }
-  // (#4504) The descriptor-aware [[Set]] result channel is a module global
-  // created before some compilation paths can still lazily insert an import
-  // global. Keep the cached index aligned with the emitted global.get/set
-  // instructions so later Reflect/strict helpers do not read an adjacent slot.
-  if (ctx.externSetResultGlobalIdx !== undefined && ctx.externSetResultGlobalIdx >= threshold) {
-    ctx.externSetResultGlobalIdx += delta;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // #808 — import collection & registration functions extracted from index.ts.
 // Behaviour-preserving verbatim move (byte-identity guarded via
@@ -715,18 +202,6 @@ export function collectAllSourceImports(ctx: CodegenContext, sourceFile: ts.Sour
   const state = createUnifiedCollectorState(sourceFile);
   forEachChild(sourceFile, (node) => unifiedVisitNode(ctx, state, node));
   finalizeUnifiedCollector(ctx, state);
-}
-
-/** Register wasm:js-string builtin imports (called on demand when strings are used) */
-export function addStringImports(ctx: CodegenContext): void {
-  if (ctx.hasStringImports) return;
-  // #1470: standalone target must never register the wasm:js-string namespace.
-  // The nativeStrings path is the standalone alternative and is forced on for
-  // the native regime in createCodegenContext. If a caller still reaches this
-  // path under standalone (e.g. via a missed gate), no-op so the resulting
-  // module remains JS-host-free. WASI mode keeps the historical no-op
-  // behavior via the same nativeStrings forcing.
-  ctx.hasStringImports = true;
 }
 
 /** Register union type helper imports (typeof checks, boxing/unboxing) */
@@ -867,7 +342,7 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   const i64ToExternref = addFuncType(ctx, [{ kind: "i64", bigint: true }], [{ kind: "externref" }]);
   const externrefToExternref = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "externref" }]);
 
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0 && !ctx.funcMap.has("__str_to_number")) {
+  if (ctx.anyStrTypeIdx >= 0 && !ctx.funcMap.has("__str_to_number")) {
     emitNativeParseNumber(ctx, new Set(["__str_to_number"]));
   }
   const strToNumberIdx = ctx.funcMap.get("__str_to_number");
@@ -880,11 +355,7 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   // space does not move — see string-to-bigint-body.ts.
   const strFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
   const strToBigIntLayout =
-    ctx.nativeStrings &&
-    ctx.anyStrTypeIdx >= 0 &&
-    ctx.nativeStrTypeIdx >= 0 &&
-    ctx.nativeStrDataTypeIdx >= 0 &&
-    strFlattenIdx !== undefined
+    ctx.anyStrTypeIdx >= 0 && ctx.nativeStrTypeIdx >= 0 && ctx.nativeStrDataTypeIdx >= 0 && strFlattenIdx !== undefined
       ? nativeStringLayoutOf(ctx)
       : undefined;
 
@@ -1315,7 +786,7 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   //     the late-import finalize shift cannot desync this body). Falls back to
   //     the old stub only when no native-string type is registered (then no
   //     string content could be represented anyway).
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const typeofTagArm = (test: Instr[], tag: string): Instr[] => [
       ...test,
       {
@@ -1718,7 +1189,7 @@ export function collectUsedExternImports(ctx: CodegenContext, sourceFile: ts.Sou
     while (current) {
       const info = ctx.externClasses.get(current);
       // (#6979) ECMAScript builtins have no host extern-class imports any more.
-      if (info && isRetiredEcmaScriptExternClass(info.className, ctx.targetProfile.accelerators)) return null;
+      if (info && isRetiredEcmaScriptExternClass(info.className)) return null;
       if (info) {
         if (kind === "method" && info.methods.has(memberName)) return info;
         if (kind === "property" && info.properties.has(memberName)) return info;
@@ -1754,7 +1225,7 @@ export function collectUsedExternImports(ctx: CodegenContext, sourceFile: ts.Sou
         !isNativeEncodingClass(className)
       ) {
         const info = ctx.externClasses.get(className);
-        if (info && !isRetiredEcmaScriptExternClass(info.className, ctx.targetProfile.accelerators)) {
+        if (info && !isRetiredEcmaScriptExternClass(info.className)) {
           register(`${info.importPrefix}_new`, info.constructorParams, [{ kind: "externref" }]);
         }
       }
@@ -1777,7 +1248,7 @@ export function collectUsedExternImports(ctx: CodegenContext, sourceFile: ts.Sou
 
       if (!isAssignTarget) {
         const objType = ctx.checker.getTypeAtLocation(node.expression);
-        const className = hostMapCarrierClassName(ctx, objType) ?? objType.getSymbol()?.name;
+        const className = objType.getSymbol()?.name;
         const memberName = node.name.text;
         if (className && !isNativeEncodingClass(className)) {
           const isCall = node.parent && ts.isCallExpression(node.parent) && node.parent.expression === node;
@@ -1813,7 +1284,7 @@ export function collectUsedExternImports(ctx: CodegenContext, sourceFile: ts.Sou
       ts.isPropertyAccessExpression(node.left)
     ) {
       const objType = ctx.checker.getTypeAtLocation(node.left.expression);
-      const className = hostMapCarrierClassName(ctx, objType) ?? objType.getSymbol()?.name;
+      const className = objType.getSymbol()?.name;
       const propName = node.left.name.text;
       // #1914 — `re.lastIndex = v` is a native struct.set in standalone; do
       // not pre-register env.RegExp_set_lastIndex.

@@ -37,7 +37,7 @@ describe("#4303 — module TDZ globals follow their exact value owner", () => {
         `,
       },
       "./entry.ts",
-      { target: "gc", skipSemanticDiagnostics: true, emitWat: true },
+      { target: "standalone", skipSemanticDiagnostics: true, emitWat: true },
     );
 
     const errors = result.errors.map((error) => error.message);

@@ -10,16 +10,16 @@ import { beforeAll, describe, expect, it } from "vitest";
 import ts from "typescript";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import {
   PORFFOR_KIND_NAMES,
   PORFFOR_TYPE_ENTRIES,
   porfforRendererOutputText,
   type PorfforNode,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+} from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { verifyIrFunction } from "../src/ir/verify.js";

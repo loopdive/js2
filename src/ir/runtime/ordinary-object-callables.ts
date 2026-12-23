@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import {
-  ASCII_TOKEN_REGION_BITMAP,
-  ASCII_TOKEN_REGION_BITMAP_WORDS,
-} from "../../shared/contracts/ascii-token-region.js";
+import { ASCII_TOKEN_REGION_BITMAP, ASCII_TOKEN_REGION_PARAMETERS } from "../../shared/contracts/ascii-token-region.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -75,7 +72,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-push-one": declaration("js.object.try-array-push-one", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-array-pop": declaration("js.object.try-array-pop", [EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-shift": declaration("js.object.try-array-shift", [EXTERNAL], [EXTERNAL]),
   "js.object.try-array-tail-read": declaration("js.object.try-array-tail-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.try-array-index-read": declaration("js.object.try-array-index-read", [EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.try-element-field-read": declaration("js.object.try-element-field-read", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-own-data": declaration("js.object.try-copy-own-data", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.try-copy-four-own-data": declaration(
     "js.object.try-copy-four-own-data",
@@ -95,7 +95,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
-  "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
   "js.object.create-type-error": declaration("js.object.create-type-error", [EXTERNAL], [EXTERNAL]),
@@ -112,10 +111,15 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
   "js.object.date-time": declaration("js.object.date-time", [EXTERNAL], [FLAGS]),
   "js.object.set-date-time": declaration("js.object.set-date-time", [EXTERNAL, FLAGS], [FLAGS]),
-  "js.object.date-utc": declaration(
-    "js.object.date-utc",
+  // The clipped time of seven fields; the flag: whether the years 0 to 99 count from 1900 (MakeFullYear).
+  "js.object.date-utc": declaration("js.object.date-utc", [...DATE_UTC_DEFAULTS.map(() => FLAGS), I32], [FLAGS]),
+  // One field of a time value, by its position in `DATE_COMPONENTS`.
+  "js.object.date-component": declaration("js.object.date-component", [FLAGS, I32], [FLAGS]),
+  // (#8713) The ISO text of a valid time's fields, in `Date.UTC`'s argument order.
+  "js.object.date-iso-string": declaration(
+    "js.object.date-iso-string",
     DATE_UTC_DEFAULTS.map(() => FLAGS),
-    [FLAGS],
+    [EXTERNAL],
   ),
   // (#7932) The buffer family. `to-index` is ToIndex of a Number (§7.1.22), the RangeError included. A view is created
   // to its buffer's end from a checked offset, then narrowed by `data-view-length`; `data-view-get` / `-set` take the
@@ -127,6 +131,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.data-view-length": declaration("js.object.data-view-length", [EXTERNAL, FLAGS], []),
   "js.object.data-view-get": declaration("js.object.data-view-get", [EXTERNAL, FLAGS, I32, I32], [FLAGS]),
   "js.object.data-view-set": declaration("js.object.data-view-set", [EXTERNAL, FLAGS, FLAGS, I32, I32], []),
+  // (#8168) DetachArrayBuffer of an object that is an ArrayBuffer.
+  "js.object.buffer-slice-length": declaration("js.object.buffer-slice-length", [EXTERNAL], [FLAGS]),
+  "js.object.buffer-slice-copy": declaration("js.object.buffer-slice-copy", [EXTERNAL, EXTERNAL, FLAGS, FLAGS], []),
+  "js.object.detach-array-buffer": declaration("js.object.detach-array-buffer", [EXTERNAL], []),
   // (#7978) A TypedArray of a checked length and element type (its position in `TYPED_ARRAY_ELEMENTS`), or a view on
   // a buffer from a checked offset whose window `typed-array-length` sets (NaN: to the buffer's end); `typed-array-set`
   // writes a converted Number at an index, nothing where it is out of range.
@@ -139,9 +147,28 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.typed-array-length": declaration("js.object.typed-array-length", [EXTERNAL, FLAGS], []),
   "js.object.typed-array-set": declaration("js.object.typed-array-set", [EXTERNAL, FLAGS, FLAGS], []),
   // The element index the key names on the object (-1 past the elements, -2 for no TypedArray or no canonical numeric
-  // key), and a TypedArray's builtinTag (`[object Int8Array]`).
+  // key), a TypedArray's builtinTag (`[object Int8Array]`), (#8070) its [[ArrayLength]] and (#8098) its element type
+  // (as `create-typed-array` takes it), [[ViewedArrayBuffer]] and the byte offset of the element at an index.
   "js.object.typed-array-key": declaration("js.object.typed-array-key", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.typed-array-tag": declaration("js.object.typed-array-tag", [EXTERNAL], [EXTERNAL]),
+  "js.object.typed-array-count": declaration("js.object.typed-array-count", [EXTERNAL], [FLAGS]),
+  "js.object.typed-array-element": declaration("js.object.typed-array-element", [EXTERNAL], [I32]),
+  "js.object.typed-array-buffer": declaration("js.object.typed-array-buffer", [EXTERNAL], [EXTERNAL]),
+  "js.object.typed-array-byte-offset": declaration("js.object.typed-array-byte-offset", [EXTERNAL, FLAGS], [FLAGS]),
+  // (#8168) IsTypedArrayOutOfBounds: its buffer is detached.
+  "js.object.typed-array-out-of-bounds": declaration("js.object.typed-array-out-of-bounds", [EXTERNAL], [BOOLEAN]),
+  // (#8332) A Uint8Array's text forms (`UINT8_ARRAY_TEXT_ALPHABETS`, `LAST_CHUNK_HANDLINGS`): the decoding of a String
+  // under an alphabet and a last-chunk mode, as the count of its bytes below a maximum (-1 for a SyntaxError) and as
+  // their write into a Uint8Array, answering the code units read; the encoding, with `omitPadding`.
+  "js.object.uint8-array-decoded-length": declaration(
+    "js.object.uint8-array-decoded-length",
+    [EXTERNAL, I32, I32, FLAGS],
+    [FLAGS],
+  ),
+  "js.object.uint8-array-decode": declaration("js.object.uint8-array-decode", [EXTERNAL, I32, I32, EXTERNAL], [FLAGS]),
+  "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
+  // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
+  "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
@@ -153,6 +180,42 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.collection-put": declaration("js.object.collection-put", [EXTERNAL, FLAGS, EXTERNAL, EXTERNAL], []),
   "js.object.collection-remove": declaration("js.object.collection-remove", [EXTERNAL, FLAGS], []),
   "js.object.collection-clear": declaration("js.object.collection-clear", [EXTERNAL], []),
+  // (#8038) A resume of a generator object's frame in the mode `selector` (`RESUME_MODE`) with the value it sends:
+  // the value the frame yields or returns; then whether that resume completed the generator, or (#8139) yielded a
+  // `yield*`'s inner result object.
+  "js.object.generator-resume": declaration("js.object.generator-resume", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.generator-done": declaration("js.object.generator-done", [EXTERNAL], [BOOLEAN]),
+  "js.object.generator-delegated": declaration("js.object.generator-delegated", [EXTERNAL], [BOOLEAN]),
+  // (#8114) A new array iterator over an object, of the kind `selector` (`ITERATION_KINDS`), and (#8126) a new
+  // Map or Set iterator over a collection; an iterator's [[IteratedObject]] (`null` once exhausted), next index and
+  // kind; and the write of the first two.
+  "js.object.create-array-iterator": declaration("js.object.create-array-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.create-map-iterator": declaration("js.object.create-map-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.create-set-iterator": declaration("js.object.create-set-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  // (#8129) A new String iterator over a string.
+  "js.object.create-string-iterator": declaration("js.object.create-string-iterator", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.iterator-object": declaration("js.object.iterator-object", [EXTERNAL], [EXTERNAL]),
+  "js.object.iterator-index": declaration("js.object.iterator-index", [EXTERNAL], [FLAGS]),
+  "js.object.iterator-kind": declaration("js.object.iterator-kind", [EXTERNAL], [I32]),
+  "js.object.iterator-advance": declaration("js.object.iterator-advance", [EXTERNAL, EXTERNAL, FLAGS], []),
+  // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
+  // [[ProxyHandler]].
+  "js.object.is-proxy": declaration("js.object.is-proxy", [EXTERNAL], [BOOLEAN]),
+  "js.object.proxy-create": declaration("js.object.proxy-create", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-target": declaration("js.object.proxy-target", [EXTERNAL], [EXTERNAL]),
+  "js.object.proxy-handler": declaration("js.object.proxy-handler", [EXTERNAL], [EXTERNAL]),
+  // (#8071) A promise (§27.2.6): a new pending one, its state (-1 for any other value), its result, its settlement
+  // (answering the reactions it held), a reaction's append and an [[AlreadyResolved]] record's claim, (#8091) a record's
+  // element write; and the realm's job queue: a job's append and the queued jobs taken whole (null for none).
+  "js.object.create-promise": declaration("js.object.create-promise", [], [EXTERNAL]),
+  "js.object.promise-state": declaration("js.object.promise-state", [EXTERNAL], [FLAGS]),
+  "js.object.promise-result": declaration("js.object.promise-result", [EXTERNAL], [EXTERNAL]),
+  "js.object.promise-settle": declaration("js.object.promise-settle", [EXTERNAL, FLAGS, EXTERNAL], [EXTERNAL]),
+  "js.object.promise-react": declaration("js.object.promise-react", [EXTERNAL, EXTERNAL], []),
+  "js.object.promise-claim": declaration("js.object.promise-claim", [EXTERNAL], [BOOLEAN]),
+  "js.object.promise-record-set": declaration("js.object.promise-record-set", [EXTERNAL, FLAGS, EXTERNAL], []),
+  "js.object.enqueue-job": declaration("js.object.enqueue-job", [EXTERNAL], []),
+  "js.object.take-jobs": declaration("js.object.take-jobs", [], [EXTERNAL]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
@@ -166,19 +229,34 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.same-value": declaration("js.object.same-value", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // [[GetPrototypeOf]] of an ordinary or function object (`Object.getPrototypeOf`): its link, `null` at the root.
   "js.object.get-prototype-of": declaration("js.object.get-prototype-of", [EXTERNAL], [EXTERNAL]),
+  // (#8167) ClassDefinitionEvaluation's link of a derived class's fresh `prototype` (an ordinary object) to its
+  // heritage's (§15.7.14 step 8): an ordinary object, or else `null` (the caller passes no other value).
+  "js.object.set-prototype-link": declaration("js.object.set-prototype-link", [EXTERNAL, EXTERNAL], []),
+  // (#8167) The same step's link of the derived class's constructor (a source closure) to its heritage (a
+  // constructor), which becomes the constructor's [[Prototype]].
+  "js.object.link-constructor-heritage": declaration("js.object.link-constructor-heritage", [EXTERNAL, EXTERNAL], []),
   // (#7354 O1) The realm's half of the `Object` statics, after the caller's kind tests and ToPropertyKey: an object
   // (ordinary or function), a canonical key, and the descriptor object ToPropertyDescriptor reads, then
   // DefinePropertyOrThrow (`Object.defineProperty`); ObjectDefineProperties over an object's own enumerable properties
   // (`Object.defineProperties`, `Object.create`'s second argument); FromPropertyDescriptor of an own property, or
   // `undefined` (`Object.getOwnPropertyDescriptor`).
+  "js.object.reflect-array-length": declaration(
+    "js.object.reflect-array-length",
+    [EXTERNAL, EXTERNAL, EXTERNAL],
+    [BOOLEAN],
+  ),
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
+  // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
+  "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),
   "js.object.own-descriptor": declaration("js.object.own-descriptor", [EXTERNAL, EXTERNAL], [EXTERNAL]),
-  // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones; (#8005) or
-  // of every own key, Symbols included.
+  // (#7574, #7710) A fresh realm array of an object's own keys, of the kind `OWN_KEY_LISTS` names.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
+  "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
+  // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
+  "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#7727) IsExtensible and PreventExtensions of an ordinary or function object; SetIntegrityLevel and
   // TestIntegrityLevel, frozen when the i32 is 1, sealed when 0 (`object-static-bodies.ts`).
   "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
@@ -199,6 +277,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
+  // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
+  "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [
@@ -236,7 +316,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     "js.object.try-ascii-token-region",
     [
       ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNAL),
-      ...Array.from({ length: 2 * ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+      ...Array.from({ length: ASCII_TOKEN_REGION_PARAMETERS - ASCII_TOKEN_REGION_BITMAP }, () => I32),
     ],
     [I32],
   ),
@@ -274,6 +354,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [I32],
   ),
+  "js.object.init-source-function": declaration(
+    "js.object.init-source-function",
+    [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
+    [],
+  ),
+  "js.object.has-source-text": declaration("js.object.has-source-text", [EXTERNAL], [BOOLEAN]),
+  "js.object.source-text": declaration("js.object.source-text", [EXTERNAL], [EXTERNAL]),
   "js.object.init-ascii-method": declaration(
     "js.object.init-ascii-method",
     [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
@@ -287,9 +374,18 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   // (#7693) The substring between two positions, clamped to the string and ordered.
   "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
+  // (#8056) Whether the search string occurs at, or ends at, a position clamped to the string.
+  "js.object.string-starts-with": declaration("js.object.string-starts-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
+  "js.object.string-ends-with": declaration("js.object.string-ends-with", [EXTERNAL, EXTERNAL, I32], [BOOLEAN]),
+  // (#8055) `count` copies of a string; the caller validated the count and the result length.
+  "js.object.string-repeat": declaration("js.object.string-repeat", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-start": declaration("js.object.string-trim-start", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-end": declaration("js.object.string-trim-end", [EXTERNAL], [EXTERNAL]),
+  // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
+  "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
@@ -325,17 +421,41 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
+  "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
+  // (#8360) JSON.rawJSON's frozen object of a checked text.
+  "js.object.create-raw-json": declaration("js.object.create-raw-json", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
+  // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
+  "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
+  "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
+  // (#8402) Math.random (§21.3.2.27): the realm's generator, a number in [0, 1).
+  "js.object.math-random": declaration("js.object.math-random", [], [FLAGS]),
+  "js.object.encode-uri": declaration("js.object.encode-uri", [EXTERNAL], [EXTERNAL]),
+  "js.object.encode-uri-component": declaration("js.object.encode-uri-component", [EXTERNAL], [EXTERNAL]),
+  "js.object.decode-uri": declaration("js.object.decode-uri", [EXTERNAL], [EXTERNAL]),
+  "js.object.decode-uri-component": declaration("js.object.decode-uri-component", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
   // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#8349) `a <operation> b` of two BigInt carriers (the operation a `BIGINT_ARITHMETIC` value), and a BigInt's
+  // ordering (-1, 0, 1) against another BigInt or against a Number (NaN where the Number is NaN).
+  "js.object.bigint-arithmetic": declaration("js.object.bigint-arithmetic", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.bigint-compare": declaration("js.object.bigint-compare", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.bigint-compare-number": declaration("js.object.bigint-compare-number", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7732) `typeof v === "bigint"`: the realm's own carrier test.
   "js.object.is-bigint": declaration("js.object.is-bigint", [EXTERNAL], [BOOLEAN]),
   // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or
   // null (a well-known one's is its name); `typeof v === "symbol"`, the realm's own carrier test.
   "js.object.symbol-create": declaration("js.object.symbol-create", [EXTERNAL], [EXTERNAL]),
+  "js.object.symbol-for": declaration("js.object.symbol-for", [EXTERNAL], [EXTERNAL]),
+  "js.object.symbol-key-for": declaration("js.object.symbol-key-for", [EXTERNAL], [EXTERNAL]),
+  // (#8359) Math.sumPrecise's exact sum: a new state, a Number added to it, its rounded sum.
+  "js.object.sum-precise-new": declaration("js.object.sum-precise-new", [], [EXTERNAL]),
+  "js.object.sum-precise-add": declaration("js.object.sum-precise-add", [EXTERNAL, FLAGS], []),
+  "js.object.sum-precise-result": declaration("js.object.sum-precise-result", [EXTERNAL], [FLAGS]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });
@@ -347,6 +467,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
 const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeature>([
   "js.object.define-accessor",
   "js.object.descriptor-define",
+  "js.object.reflect-array-length",
   "js.object.descriptors-define",
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);

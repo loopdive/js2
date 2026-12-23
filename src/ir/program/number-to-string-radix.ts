@@ -15,7 +15,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { constantOperandOf } from "./dynamic-member-access.js";
-import { realmErrorThen } from "./dynamic-realm-calls.js";
+import { rangeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -78,14 +78,7 @@ export function radixToString(
 ): Arm {
   if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, method, decimal, format, r);
   const radixMV = Math.trunc(radix);
-  if (!(radixMV >= 2 && radixMV <= 36))
-    return (r) =>
-      realmErrorThen(
-        { ...b, carrier: CARRIER },
-        "js.object.create-range-error",
-        RANGE_MESSAGE,
-        b.intrinsic(instr, "js.value.undefined", [], r),
-      );
+  if (!(radixMV >= 2 && radixMV <= 36)) return (r) => rangeErrorAnswer(b, instr, RANGE_MESSAGE, r);
   return radixMV === 10 ? decimal : format(radixMV);
 }
 

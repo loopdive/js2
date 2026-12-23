@@ -437,24 +437,19 @@ function tryStructStringHintExternrefDispatch(
   // late import can shift defined-function indices; resolving from funcMap only
   // after the final flush keeps the nested instruction arrays relocation-safe.
   addUnionImports(ctx);
-  if (!ctx.nativeStrings) {
-    ensureLateImport(ctx, "__extern_is_object", [{ kind: "externref" }], [{ kind: "i32" }]);
-  }
   ensureExternrefToStringProvider(ctx, fctx, "string");
   const throwTypeError = buildThrowJsErrorInstrs(ctx, "TypeError", "Cannot convert object to primitive value", {
     flush: fctx,
   });
   flushLateImportShifts(ctx, fctx);
-  const externIsObjectIdx = ctx.nativeStrings
-    ? ctx.funcMap.get("__typeof_object")
-    : ctx.funcMap.get("__extern_is_object");
-  const externIsFunctionIdx = ctx.nativeStrings ? ctx.funcMap.get("__typeof_function") : undefined;
+  const externIsObjectIdx = ctx.funcMap.get("__typeof_object");
+  const externIsFunctionIdx = ctx.funcMap.get("__typeof_function");
   const externToStringIdx = ensureExternrefToStringProvider(ctx, fctx, "string");
   const boxNumberIdx = ctx.funcMap.get("__box_number");
   const boxBooleanIdx = ctx.funcMap.get("__box_boolean");
   if (
     externIsObjectIdx === undefined ||
-    (ctx.nativeStrings && externIsFunctionIdx === undefined) ||
+    externIsFunctionIdx === undefined ||
     externToStringIdx === undefined ||
     boxNumberIdx === undefined ||
     boxBooleanIdx === undefined
@@ -592,29 +587,23 @@ function tryStructStringHintExternrefDispatch(
 
   const primaryResult = allocLocal(fctx, `__primitive_host_result_${fctx.locals.length}`, { kind: "externref" });
   const secondaryResult = allocLocal(fctx, `__primitive_host_result_${fctx.locals.length}`, { kind: "externref" });
-  const isObjectLike = (resultLocal: number): Instr[] =>
-    ctx.nativeStrings
-      ? [
-          // `typeof null` is "object", but ECMA Type(null) is not Object.
-          { op: "local.get", index: resultLocal },
-          { op: "ref.is_null" },
-          {
-            op: "if",
-            blockType: { kind: "val", type: { kind: "i32" } },
-            then: [{ op: "i32.const", value: 0 }],
-            else: [
-              { op: "local.get", index: resultLocal },
-              { op: "call", funcIdx: externIsObjectIdx },
-              { op: "local.get", index: resultLocal },
-              { op: "call", funcIdx: externIsFunctionIdx! },
-              { op: "i32.or" },
-            ],
-          },
-        ]
-      : [
-          { op: "local.get", index: resultLocal },
-          { op: "call", funcIdx: externIsObjectIdx },
-        ];
+  const isObjectLike = (resultLocal: number): Instr[] => [
+    // `typeof null` is "object", but ECMA Type(null) is not Object.
+    { op: "local.get", index: resultLocal },
+    { op: "ref.is_null" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [{ op: "i32.const", value: 0 }],
+      else: [
+        { op: "local.get", index: resultLocal },
+        { op: "call", funcIdx: externIsObjectIdx },
+        { op: "local.get", index: resultLocal },
+        { op: "call", funcIdx: externIsFunctionIdx },
+        { op: "i32.or" },
+      ],
+    },
+  ];
   const stringify = (resultLocal: number): Instr[] => [
     { op: "local.get", index: resultLocal },
     { op: "call", funcIdx: externToStringIdx },
@@ -917,13 +906,6 @@ export function buildVecFromExternref(
   // `env::__array_from_iter` (#2311/#2839: WASI too). (Generators / custom
   // @@iterator materialization is a separate slice — those don't reach an
   // $ObjVec source.)
-  // Native-first JS can reach this coercion with a typed Wasm vector (for
-  // example the result of `array.map`) as well as an `$ObjVec`. Normalize that
-  // broader iterable set through the native materializer before indexed reads;
-  // the historical standalone/WASI sites already prove their source is an
-  // `$ObjVec` and keep the cheaper direct path.
-  const useNativeMaterializer = ctx.targetProfile.environment === "javascript";
-  if (useNativeMaterializer) ensureNativeArrayFromIterN(ctx);
   // #2696 — register EVERY late import (helper) FIRST, flush ONCE, then read the
   // funcIdx values from funcMap. ensureLateImport for a NEW env import shifts the
   // index of every DEFINED helper func (the native `__box_number` /
@@ -948,7 +930,6 @@ export function buildVecFromExternref(
   const getIdx = ctx.funcMap.get("__extern_get");
   const unboxIdx = ctx.funcMap.get("__unbox_number");
   const boxIdx = ctx.funcMap.get("__box_number");
-  const iterIdx = useNativeMaterializer ? ctx.funcMap.get("__array_from_iter_n") : undefined;
   const getIdxIdx = ctx.funcMap.get("__extern_get_idx");
 
   if (lenIdx === undefined || getIdx === undefined) {
@@ -1133,18 +1114,10 @@ export function buildVecFromExternref(
     return [];
   };
 
-  const matInstrs: Instr[] =
-    iterIdx !== undefined
-      ? [
-          { op: "local.get", index: externLocal },
-          ...(useNativeMaterializer ? ([{ op: "f64.const", value: -1 }] satisfies Instr[]) : []),
-          { op: "call", funcIdx: iterIdx },
-          { op: "local.set", index: matLocal },
-        ]
-      : [
-          { op: "local.get", index: externLocal },
-          { op: "local.set", index: matLocal },
-        ];
+  const matInstrs: Instr[] = [
+    { op: "local.get", index: externLocal },
+    { op: "local.set", index: matLocal },
+  ];
 
   return [
     ...matInstrs,
@@ -2628,8 +2601,7 @@ export function coerceType(
         // Mirror the #1988 native-string-target path here.
         const toIdxStr = (to as { typeIdx: number }).typeIdx;
         const isNativeStrTarget =
-          ctx.nativeStrings &&
-          (toIdxStr === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && toIdxStr === ctx.nativeStrTypeIdx));
+          toIdxStr === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && toIdxStr === ctx.nativeStrTypeIdx);
         if (isNativeStrTarget) {
           fctx.body.push({ op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 4 }); // externval
           fctx.body.push({ op: "any.convert_extern" });
@@ -2707,8 +2679,7 @@ export function coerceType(
       // A native string lives in `externval` (field 4), NOT `refval` (field 3) —
       // the same #1988 split the sibling arms document.
       const isNativeStrTargetHere =
-        ctx.nativeStrings &&
-        (toUnboxIdx === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && toUnboxIdx === ctx.nativeStrTypeIdx));
+        toUnboxIdx === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && toUnboxIdx === ctx.nativeStrTypeIdx);
       if (isNativeStrTargetHere) {
         fctx.body.push({ op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 4 }); // externval
         fctx.body.push({ op: "any.convert_extern" });
@@ -2753,8 +2724,7 @@ export function coerceType(
       // externval and cast it; fall through to the field-3 eqref path for every
       // other GC ref target (objects/arrays/tag 6).
       const isNativeStrTarget =
-        ctx.nativeStrings &&
-        (toIdx === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && toIdx === ctx.nativeStrTypeIdx));
+        toIdx === ctx.anyStrTypeIdx || (ctx.nativeStrTypeIdx >= 0 && toIdx === ctx.nativeStrTypeIdx);
       if (isNativeStrTarget) {
         fctx.body.push({ op: "struct.get", typeIdx: ctx.anyValueTypeIdx, fieldIdx: 4 }); // externval
         fctx.body.push({ op: "any.convert_extern" });
@@ -2798,9 +2768,8 @@ export function coerceType(
     // concat/call paths. Non-string ref targets keep the assert: their sinks
     // (method dispatch on typed struct receivers) genuinely assume non-null.
     const isNativeStringTarget =
-      ctx.nativeStrings &&
-      ((ctx.anyStrTypeIdx >= 0 && toNonNullIdx === ctx.anyStrTypeIdx) ||
-        (ctx.nativeStrTypeIdx >= 0 && toNonNullIdx === ctx.nativeStrTypeIdx));
+      (ctx.anyStrTypeIdx >= 0 && toNonNullIdx === ctx.anyStrTypeIdx) ||
+      (ctx.nativeStrTypeIdx >= 0 && toNonNullIdx === ctx.nativeStrTypeIdx);
     if (!isNativeStringTarget) {
       fctx.body.push({ op: "ref.as_non_null" });
     }
@@ -3171,7 +3140,7 @@ export function coerceType(
     // may be carried by `$AnyValue` tag 5. Recover only an actual native-string
     // payload. Generic ToString here would corrupt null/undefined sentinels and
     // silently stringify unrelated objects at every typed-string boundary.
-    if (ctx.nativeStrings && toIdx === ctx.anyStrTypeIdx && ctx.anyStrTypeIdx >= 0 && ctx.anyValueTypeIdx >= 0) {
+    if (toIdx === ctx.anyStrTypeIdx && ctx.anyStrTypeIdx >= 0 && ctx.anyValueTypeIdx >= 0) {
       const anyValueTypeIdx = ctx.anyValueTypeIdx;
       const priorElse = elseBranch;
       const loadAnyValueStringPayload = (): Instr[] => [
@@ -3363,7 +3332,7 @@ export function coerceType(
     // a null `$AnyString` reference, but its public value is `undefined`, not
     // JavaScript `null`. Keep the nullable native string on the stack long
     // enough to distinguish that sentinel before crossing into externref.
-    if (ctx.nativeStrings && from.kind === "ref_null" && ctx.anyStrTypeIdx >= 0 && from.typeIdx === ctx.anyStrTypeIdx) {
+    if (from.kind === "ref_null" && ctx.anyStrTypeIdx >= 0 && from.typeIdx === ctx.anyStrTypeIdx) {
       const nativeString = allocTempLocal(fctx, from);
       fctx.body.push({ op: "local.tee", index: nativeString });
       fctx.body.push({ op: "ref.is_null" });
@@ -3401,7 +3370,7 @@ export function coerceType(
           // calls), which returns an externref wrapping a native string. Fall back
           // to boxing when it is unavailable (no string-hint context, or host mode
           // without the formatter) — preserves prior behaviour, no regression.
-          const numToStrIdx = hint === "string" && ctx.nativeStrings ? ctx.funcMap.get("number_toString") : undefined;
+          const numToStrIdx = hint === "string" ? ctx.funcMap.get("number_toString") : undefined;
           if (numToStrIdx !== undefined) {
             fctx.body.push({ op: "call", funcIdx: numToStrIdx });
           } else {
@@ -4681,7 +4650,7 @@ function emitToStringResultToF64(
  * their legacy drop+NaN byte-identically.
  */
 function refResultStringToF64Instrs(ctx: CodegenContext, fctx: FunctionContext): Instr[] | null {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return null;
+  if (ctx.anyStrTypeIdx < 0) return null;
   let strToNumberIdx = ctx.funcMap.get("__str_to_number");
   if (strToNumberIdx === undefined) {
     addUnionImports(ctx);
@@ -4744,19 +4713,9 @@ function emitToStringResultToF64ByKind(ctx: CodegenContext, fctx: FunctionContex
  * This is a local version to avoid circular deps with expressions.ts.
  */
 function emitUndefinedValue(ctx: CodegenContext, fctx: FunctionContext): void {
-  // (#2029) Standalone / native-strings mode has no JS host to satisfy a
-  // `__get_undefined` import, and `ensureLateImport` does NOT refuse this name —
-  // so without this guard the import LEAKS and the module fails to instantiate
-  // with an empty import object (the `env: module is not an object` linker
-  // error). Mirror the canonical `ensureGetUndefined` guard: undefined collapses
-  // to `ref.null.extern` standalone (indistinguishable from null, by design).
-  const funcIdx = ctx.nativeStrings ? undefined : ensureLateImport(ctx, "__get_undefined", [], [{ kind: "externref" }]);
-  if (funcIdx !== undefined) {
-    flushLateImportShifts(ctx, fctx);
-    fctx.body.push({ op: "call", funcIdx });
-    return;
-  }
-  // (#2106 S1) In standalone/nativeStrings with the $undefined singleton flag ON,
+  // Undefined collapses to `ref.null.extern` (indistinguishable from null, by
+  // design): there is no host `__get_undefined` import (#2029).
+  // (#2106 S1) With the $undefined singleton flag ON,
   // an absent optional/default parameter must be the tag-1 singleton so the
   // callee's externref default-check (`__extern_is_undefined`, singleton-only
   // under the flag) fires the default. Flag OFF → the legacy `ref.null.extern`

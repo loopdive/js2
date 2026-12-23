@@ -7,7 +7,7 @@ import { emitCachedFuncClosureAccess, emitFuncRefAsClosure } from "../closures.j
 import { emitBuiltinNamespaceObject } from "../builtin-static-globals.js";
 import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
-import { buildIrRuntimeEvalBoundaryPlan, directEvalSourceFiles } from "../../ir/runtime-eval-boundary-plan.js";
+import { buildIrRuntimeEvalBoundaryPlan, directEvalSourceFiles } from "../../ir/eval/runtime-eval-boundary-plan.js";
 import {
   currentDirectEvalBindings,
   directEvalRunsAtScriptGlobal,
@@ -49,7 +49,7 @@ import {
 } from "../runtime-eval-boundary.js";
 import { coerceType, compileExpression } from "../shared.js";
 import { ensureRuntimeEvalCallableCarrier } from "../registry/expression-helper-delegates.js";
-import { foldedEvalDeclarationNames } from "../../frontend/eval/declaration-names.js";
+import { foldedEvalDeclarationNames } from "../../shared/eval-declaration-names.js";
 import { exactGlobalEvalStatement } from "../../eval-call-shape.js";
 import { foldedEvalStaticSyntaxError } from "../../frontend/eval/script.js";
 import { parseEvalScript, providerOwnsEvalDeclarations } from "./eval-script.js";

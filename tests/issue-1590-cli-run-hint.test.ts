@@ -35,11 +35,10 @@ describe("issue #1590 — CLI post-compile run hint", () => {
     expect(out).not.toMatch(/all-proposals=y/);
   });
 
-  it("default (gc) target hints the JS-host run path", () => {
+  it("default target is standalone and hints the wasmtime command (#8089)", () => {
     const out = compileAndCapture("");
-    expect(out).toMatch(/JS-host build/);
-    expect(out).toMatch(/input\.imports\.js/);
-    expect(out).toMatch(/recompile with --standalone/);
+    expect(out).toMatch(/To run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y/);
+    expect(out).not.toMatch(/JS-host build/);
   });
 
   it("--quiet suppresses the hint", () => {

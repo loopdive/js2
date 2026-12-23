@@ -51,10 +51,10 @@ export function guardRecordPrototypes(
   d: Lookup,
   keys: readonly number[],
   locals: { object: number; cursor: number; next: number; depth: number },
-  probe?: { map: number; check: (key: number, fullLookup: Instr[]) => Instr[] },
+  probe?: { map: number; checkAt: (index: number, fullLookup: Instr[]) => Instr[] },
 ): Instr[] {
   const { object, cursor, next, depth } = locals;
-  const checkKey = (key: number): Instr[] => {
+  const checkKey = (key: number, index: number): Instr[] => {
     const fullLookup: Instr[] = [
       get(cursor),
       { op: "ref.as_non_null" },
@@ -64,7 +64,7 @@ export function guardRecordPrototypes(
       { op: "i32.eqz" },
       failIf,
     ];
-    return probe ? probe.check(key, fullLookup) : fullLookup;
+    return probe ? probe.checkAt(index, fullLookup) : fullLookup;
   };
   return [
     get(object),

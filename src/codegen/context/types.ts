@@ -7,6 +7,7 @@
  * to reference context/state shapes.
  */
 import { ts } from "../../ts-api.js";
+import type { CheckedBounds } from "../../ir/analysis/loop-counter.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { UsageInference } from "../../checker/usage-inference.js";
 import type { IrUnitId } from "../../ir/identity.js";
@@ -22,15 +23,15 @@ import type {
   WasmFunction,
   WasmModule,
 } from "../../ir/types.js";
-import type { IrModuleBindingRefusal } from "../../ir/module-bindings.js";
+import type { IrModuleBindingRefusal } from "../../ir/modules/module-bindings.js";
 import type { IrObservedOutcome } from "../../ir/outcomes.js";
-import type { IrR2Withdrawal } from "../../ir/r2-withdrawal.js";
+import type { IrR2Withdrawal } from "../../legacy/ir-bridge/r2-withdrawal.js";
 import type { NullableElemParamOverride } from "../array-hof-nullable-elem-param.js"; // (#6602)
 import type { StandaloneRegExpEngineConfig } from "../regexp-standalone.js";
 import type { ObjectRuntimeTypes } from "../object-runtime.js";
 import type { FallbackCounts } from "../fallback-telemetry.js";
 import type { CompileTargetProfile } from "../../target-profile.js";
-import type { IrRuntimeEvalBoundaryPlan } from "../../ir/runtime-eval-boundary-plan.js";
+import type { IrRuntimeEvalBoundaryPlan } from "../../ir/eval/runtime-eval-boundary-plan.js";
 import type { RuntimeEvalSourceTags } from "../runtime-eval-boundary.js";
 import type { StandaloneCapabilityDemandState } from "./capability-state.js";
 import type * as BodyRouteAudit from "./body-route-audit.js";
@@ -124,7 +125,7 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
   sourceMap?: boolean;
   /** Fast mode: i32 default numbers */
   fast?: boolean;
-  /** Use WasmGC-native strings instead of wasm:js-string imports */
+  /** WasmGC-native strings; `false` is a compile error (#6979, #8057). */
   nativeStrings?: boolean;
   /** #1588 PR-B: dual i8/i16 string storage (default false → byte-identical). */
   utf8Storage?: boolean;
@@ -185,8 +186,6 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
   };
   standaloneMicrotaskNotifyImport?: { module: string; name: string };
   standaloneScriptVarBindings?: boolean;
-  /** JS-host direct-eval lowering; see `CompileOptions.directEval`. */
-  directEval?: "legacy" | "reified-host";
   runtimeEvalProvider?: boolean; // see CompileOptions.runtimeEvalProvider (#6676)
   /**
    * (#4035) Host-bridge export policy — see `CompileOptions.hostBridge`.
@@ -196,7 +195,6 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
   hostBridge?: "auto" | "always" | "off";
   /** Select migrated Wasm-native semantic providers independently of JS interop. */
   semanticProviders?: import("../../target-profile.js").SemanticProviderSelection;
-  hostAccelerators?: readonly string[]; // (#6978) see CompileOptions.hostAccelerators
   /**
    * (#2141 S1) Honest generic `any` boxing — the Stage-B regime flag. When ON,
    * `boxToAny`'s externref arm routes through `__any_box_extern` (runtime
@@ -315,8 +313,6 @@ export interface CodegenOptions extends BodyRouteAudit.Options {
    *  lay out its iovec + result slot without a GC roundtrip. Honestly namespaced
    *  away from `wasi_snapshot_preview1` (no host provides them). */
   wasiMemAccessors?: Set<string>;
-  /** Allow `node:fs` JS-host imports for non-WASI targets (#1491). Default: false. */
-  allowFs?: boolean;
   /** (#4238) Resolve `declare function` extern signatures through the native
    *  type annotations (`type i32 = number`) before the default f64 mapping. */
   externNativeTypes?: boolean;
@@ -1142,13 +1138,12 @@ export interface FunctionContext {
    */
   hoistedCharReads?: Map<string, HoistedCharRead>;
   /**
-   * #1120: Set of let/const locals whose lifecycle is fully constrained
-   * to int32 by explicit `| 0` (or other bitwise) coercion. These get
-   * allocated as i32 instead of f64, and the binary-op layer can use
-   * native i32 arithmetic for `(a + b) | 0`-style updates without the
-   * heavy f64 -> ToInt32 -> f64 round-trip.
+   * #1120: let/const locals that `| 0` (or another bitwise coercion) keeps in int32. They are allocated as i32, and
+   * `(a + b) | 0`-style updates use native i32 arithmetic instead of the f64 -> ToInt32 -> f64 round-trip.
    */
   i32CoercedLocals?: Set<string>;
+  /** (#3760) The loop bounds checked around the loop copy being compiled. */
+  checkedBounds?: CheckedBounds;
   /**
    * (#3123) let-bindings declared as a fnctor-subclass class instance
    * (`class C extends F`, F a top-level plain function) that are REASSIGNED
@@ -1186,7 +1181,7 @@ export interface FunctionContext {
         // into a local; bare names matching a field route to direct struct
         // get/set.
         kind: "static";
-        /** Hidden by-reference closure capture selected by ir/with-environment. */
+        /** Hidden by-reference closure capture selected by the `with` environment planner (legacy/ir-bridge/selection/with-environment.ts). */
         captureName: string;
         localIdx: number;
         structTypeIdx: number;
@@ -1199,7 +1194,7 @@ export interface FunctionContext {
         // HasBinding gate (`__extern_has`) + `Get` (`emitDynGet`), falling back
         // to the outer lexical lowering when absent.
         kind: "dynamic";
-        /** Hidden by-reference closure capture selected by ir/with-environment. */
+        /** Hidden by-reference closure capture selected by the `with` environment planner (legacy/ir-bridge/selection/with-environment.ts). */
         captureName: string;
         localIdx: number;
         blockedNames: Set<string>;
@@ -1586,8 +1581,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   noBrandShapeTypes: Set<number>;
   /** Number of imported functions */
   numImportFuncs: number;
-  /** wasm:js-string import indices — separate from funcMap to prevent
-   *  user-defined functions from shadowing them (#1072). */
+  /** wasm:js-string import indices. Never populated since WasmGC strings are native; the IR host
+   *  string providers that still read it go with the IR host-string lane (#8057 slice 4 E2). */
   jsStringImports: Map<string, number>;
   /** Current function context (set during function compilation) */
   currentFunc: FunctionContext | null;
@@ -1640,7 +1635,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   /**
    * (#5285) Every unrepresentable top-level declaration of a source's
    * `<module-init>` population, in source order — not just the first, which is
-   * all a fail-fast path can report. Written by `ir/integration.ts` ONLY under
+   * all a fail-fast path can report. Written by `legacy/ir-bridge/integration.ts` ONLY under
    * `JS2WASM_IR_SHAPE_DIAG=1`, read once in `recordObservedIrOutcomes`, and
    * absent on every production compile. Keyed by source file so one map spans a
    * multi-source compile.
@@ -1694,20 +1689,10 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   funcSourceText: Map<string, string>;
   /** Map from string literal value → global import index */
   stringGlobalMap: Map<string, number>;
-  /** Host-string globals needed beside native-string literals at JS boundaries. */
-  hostStringGlobalMap: Map<string, number>;
-  /**
-   * (#1058) Throw-message strings whose import registration is deferred to the
-   * end of the body phase; undefined when deferral is inactive. See
-   * `deferrableStringConstantGlobalGet` in registry/imports.ts.
-   */
-  deferredStringConstants?: Set<string>;
   /** (#1058) Outlined dynamic-call ladders: shape key → helper function name. */
   outlinedDynamicCallHelpers?: Map<string, string>;
   /** Number of imported globals (string constants) */
   numImportGlobals: number;
-  /** Whether wasm:js-string imports have been registered */
-  hasStringImports: boolean;
   /** Map from "EnumName.Member" → numeric value */
   enumValues: Map<string, number>;
   /** Map from "EnumName.Member" → string value (for string enums) */
@@ -2526,8 +2511,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   /**
    * (#3251 S1) Absolute global index of the mutable `$__vec_overlay_state`
    * module global (null until the first vec companion is created). Registered
-   * at FINALIZE by `fillVecOverlayHelpers`; tracked here so a (hypothetical)
-   * late import-global insertion can shift it in `fixupModuleGlobalIndices`.
+   * at FINALIZE by `fillVecOverlayHelpers`.
    */
   vecOverlayStateGlobalIdx?: number;
   /** (#3673) i32 flag global — 1 once any overlay companion carries a numeric
@@ -3442,18 +3426,22 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * `isHeterogeneousPrimitiveUnion`) resolve to the universal `$AnyValue`
    * tagged carrier instead of externref, eliminating per-op box/unbox/typeof
    * helper round-trips. **Default derived from the lane** (#745 S4.5): ON for
-   * native-string lanes (the computed `nativeStrings` const) now that the S3
-   * (strict-eq / truthiness / string-concat) and S4 (params / returns /
-   * any-boundary) consumer sweeps made those paths carrier-agnostic; the
-   * JS-host lane stays default-OFF until S5 (hard-gated on #2141). Explicit
+   * every lane now that the S3 (strict-eq / truthiness / string-concat) and
+   * S4 (params / returns / any-boundary) consumer sweeps made those paths
+   * carrier-agnostic. Explicit
    * `CodegenOptions.unionAnyRep` wins; env kill-switch `JS2WASM_UNION_ANYREP=0`
    * forces the legacy externref regime for A/B. Modules with no such union
    * (and that never emit `__any_unbox_bool`) emit byte-identical wasm
    * regardless — see #745 S4.5 decision 4 for the two intended drift classes.
    */
   unionAnyRep: boolean;
-  /** Use WasmGC-native strings instead of wasm:js-string imports */
-  nativeStrings: boolean;
+  /**
+   * WasmGC strings are always native: `nativeStrings: false` is a compile error
+   * (#6979, #8057). Kept as a literal `true` for the `src/ir/` readers and the
+   * seven `src/codegen/` reads listed in #8170 (IR seams and native helpers
+   * alike); they fold away in #8057 slice 4 E2.
+   */
+  readonly nativeStrings: true;
   /** #1719 S1 — `ITER_OVERRIDDEN` whole-program brand for the array
    *  object-value representation track. Set by the `sourceOverridesArrayIterator`
    *  pre-scan (in index.ts) when the program may monkeypatch
@@ -3679,9 +3667,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
     readonly doneGlobalIdx: number;
     /**
      * The three top-level instruction objects planted into the prepared body,
-     * in order. `fixupModuleGlobalIndices` shifts their baked global indices in
-     * place on a late import-global insertion, so identity survives every
-     * legitimate late mutation while a body REPLACEMENT does not.
+     * in order. Identity survives every legitimate in-place mutation while a
+     * body REPLACEMENT does not.
      */
     planted?: { readonly doneGet: Instr; readonly eqz: Instr; readonly guard: Instr };
   };
@@ -3689,7 +3676,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * #1984 — freeze-point discipline (child of #2043 Option 3). Set to `true`
    * by `generateModule`/`generateMultiModule` once the module's index spaces
    * are final (right before `stackBalance`, after the last legitimate
-   * `addUnionImports`/`addStringImports`/`reconcileNativeStrFinalizeShift`
+   * `addUnionImports`/`reconcileNativeStrFinalizeShift`
    * mutation in every mode). While set, `addImport`/`ensureLateImport` throw a
    * named producer-site error instead of silently mutating a finalized import
    * space — so the producer that added an import too late self-identifies with
@@ -4159,8 +4146,8 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * invalid/miss value. Non-colliding structs remain absent and unchanged.
    */
   shapeIdByStructName: Map<string, number>;
-  /** (#2009) shape-id → ordered field-name CSV, for the host name export. */
-  shapeNameCsvById: string[];
+  /** (#2009) Next unallocated `$shape` id; starts at 1 because id 0 is the reserved miss value. */
+  nextShapeId: number;
   /**
    * (#2009 R3b) anon object-literal struct name → its field names in JS
    * INSERTION order (the order keys were first introduced while evaluating the
@@ -4206,14 +4193,10 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * runtime-keyed static (`C[x || 1]()`) is reachable at all.
    */
   classStaticSidecarGlobals: Map<string, number>;
-  /** Map from class name → global idx of the method-name CSV string constant (see #1047) */
-  classMethodsCsvGlobal: Map<string, number>;
   /** Map from class name → global index of the class-object externref singleton (#1395). Used so `C` resolves to a real object whose static-method descriptors are queryable. */
   classObjectGlobals: Map<string, number>;
   /** Map from class name → own static method names (for the static method allowlist; #1395) */
   classStaticMethodNames: Map<string, string[]>;
-  /** Map from class name → global idx of the static-method-name CSV string constant (#1395) */
-  classStaticMethodsCsvGlobal: Map<string, number>;
   /** #1888 S6 — lazily materialized built-in namespace singleton globals
    *  (Array/Object static method surface under standalone). */
   builtinObjectGlobals: Map<string, number>;
@@ -4271,11 +4254,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    *  itself takes the legacy inline splice instead of calling a function whose
    *  cached global is not set yet (which would recurse at runtime). */
   nativeGlobalThisSeedBuilding?: boolean;
-  /** Resolved JS-host direct-eval lowering. */
-  directEvalMode: "legacy" | "reified-host";
   runtimeEvalProviderAbsent?: boolean; // (#6676) standalone, no runtime-eval provider linked
-  /** Private externref-array carrier used only by reified JS-host direct eval. */
-  hostRuntimeEvalVecTypeIdx?: number;
   /** (#2141 S1) Honest generic `any` boxing regime flag — see the
    *  `CodegenOptions.honestAnyBoxing` doc. Default false (legacy tag-5
    *  box-the-externref ABI, byte-identical). */
@@ -4303,12 +4282,6 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   deferTopLevelInit: boolean;
   /** (#7453) Publish `__exn_render_kind` (exn-render-kind.ts). Default false. */
   exceptionKindExport: boolean;
-  /** (#5193) A host-lane call site needs compiled→host MARSHALLING to work while
-   *  the wasm `start` section runs — where `instance.exports` does not exist yet.
-   *  Set by `emitHostTaBufferConstruct`; consumed by
-   *  `emitInitMarshalHelperRegistration`, which emits the funcref self-registration
-   *  prologue on `__module_init`. Unset ⇒ byte-identical output. */
-  needsInitMarshalHelpers?: boolean;
   /** (#2179/#4745) True when the module body contains any `delete` of a
    *  property or element access (e.g. `delete o.a` / `delete o[k]`) or
    *  `Reflect.deleteProperty(o, k)`. Pre-scanned once at module setup. When
@@ -4500,7 +4473,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
    * (`await` = per-lane unwrap/identity, returns unwrapped; the #1796
    * call-site consumption contract owns Promise wrapping).
    *
-   * Read by `src/ir/select.ts` `isAsyncIrReady`; threaded via
+   * Read by `src/legacy/ir-bridge/selection/select.ts` `isAsyncIrReady`; threaded via
    * `planIrOverlay` (codegen/index.ts) into `IrSelectionOptions`.
    */
   supportsAsyncIr: boolean;
@@ -4783,8 +4756,6 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   reservedObjVecArrTypeIdx?: number;
   /** #1886 Slice B — global index of the page-4 linear-U8 arena bump pointer. */
   linearU8ArenaGlobalIdx?: number;
-  /** Whether `node:fs` JS-host imports are permitted (non-WASI target only, #1491). */
-  allowFs: boolean;
   /**
    * #1524 — When true, `addImport` rejects any JS-host `env` import that is
    * not on the dual-mode allowlist (`src/codegen/host-import-allowlist.ts`).
@@ -4925,30 +4896,10 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
 export type { SourcePos };
 
 /**
- * (#5385 S1, #6685) Is there NO JavaScript embedder? Answers the environment
- * question only (`targetProfile.environment !== "javascript"`); which
- * ECMAScript implementation lowers the module is the native regime. Console
- * sinks and other environment-shaped arms key on this, never on the regime.
- */
-export function hostFreeEnvironment(ctx: CodegenContext): boolean {
-  return ctx.targetProfile.environment !== "javascript";
-}
-
-/**
  * (#6979 S7-c) Does console output go to the in-module stdout sink
  * (`__stdout_append`, #3469)? Only with no embedder at all: WASI writes through
- * `fd_write` and a JavaScript environment through the host console. An
- * environment question, so it holds whichever semantic regime lowers the module.
+ * `fd_write`.
  */
 export function inModuleStdoutSink(ctx: CodegenContext): boolean {
   return ctx.targetProfile.environment === "none";
-}
-
-/**
- * (#5385 S2, #6686) Does the module keep the JS VALUE bridge (string marshal,
- * admitted-object MOP, callbacks)? `"required"` = JS embedder + bridge on; the
- * host-free `hostBridge: "always"` projection (`"enabled"`) may not import it.
- */
-export function jsValueBoundary(ctx: CodegenContext): boolean {
-  return ctx.targetProfile.hostValueInterop === "required";
 }

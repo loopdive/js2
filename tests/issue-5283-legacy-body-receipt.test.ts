@@ -38,7 +38,7 @@ import { analyzeSource } from "../src/checker/index.js";
 import { IrBodyRouteAuditSession } from "../src/codegen/legacy-body-audit.js";
 import { compile, type CompileResult } from "../src/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { collectModuleInitPopulation } from "../src/ir/module-init.js";
+import { collectModuleInitPopulation } from "../src/ir/modules/module-init.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { ts } from "../src/ts-api.js";
 

@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile, type IrObservedOutcome } from "../src/index.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 

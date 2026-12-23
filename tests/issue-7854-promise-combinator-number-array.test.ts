@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-const TARGETS = ["standalone", "wasi", "gc"] as const;
+const TARGETS = ["standalone", "wasi"] as const;
 const METHODS = ["all", "race", "allSettled", "any"] as const;
 
 async function compileFor(source: string, target: (typeof TARGETS)[number]) {

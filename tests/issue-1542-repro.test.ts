@@ -5,7 +5,7 @@
  * Repro before fix. Confirms the failure shape, then asserts the fix.
  */
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#1542 class method dstr default", () => {
   it("method([,] = g()) returns 'ok'", async () => {

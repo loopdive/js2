@@ -83,7 +83,7 @@ describe("issue-1279: CJS require() static module graph", () => {
           `
             var catalog = require("./data/forward.js");
             export function read() {
-              return catalog["application/x-loopdive"].extensions[0];
+              return catalog["application/x-loopdive"].extensions[0] === "loop" ? 1 : 0;
             }
           `,
         );
@@ -92,14 +92,12 @@ describe("issue-1279: CJS require() static module graph", () => {
           allowJs: true,
           skipSemanticDiagnostics: true,
           deferTopLevelInit: true,
+          target: "standalone",
         });
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-        const imports = buildImports(result.imports, undefined, result.stringPool);
-        const { instance } = await WebAssembly.instantiate(result.binary, imports);
-        imports.setInstance?.(instance);
+        const { instance } = await WebAssembly.instantiate(result.binary, {});
         (instance.exports as Record<string, Function>).__module_init?.();
-        const exports = wrapExports(instance.exports as Record<string, Function>);
-        expect(exports.read()).toBe("loop");
+        expect((instance.exports as Record<string, Function>).read()).toBe(1);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

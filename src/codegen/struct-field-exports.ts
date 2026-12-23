@@ -12,18 +12,13 @@
 import type { FieldDef, Instr, ValType, WasmFunction } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
-import { addStringConstantGlobals, addUnionImports } from "./registry/imports.js";
+import { addUnionImports } from "./registry/imports.js";
 import { isSyntheticStructName } from "./emit-helpers.js";
-import type { PresenceSlot } from "./fnctor-presence-bits.js"; // (#3780) packed own-presence flags
-import { presenceSlotOf, presenceTestInstrs } from "./fnctor-presence-bits.js";
 import { UNDEF_F64_BITS } from "./value-tags.js";
-import { DATA_STRUCT_HOST_BRIDGE_ORDINAL, publishDataStructHostBridge } from "./data-struct-host-bridge.js";
 import { recordStructFieldAccessor } from "./struct-field-accessor-abi.js"; // (#3520 C34) structural ownership
 import { buildShapeGuardedArm } from "./shape-guarded-arm.js"; // (#4645) single-`next` dispatch arm
 import { walkChildren } from "./walk-instructions.js";
 import { profileCount } from "../compile-profile.js";
-import type { FieldNameLegacyEntry } from "./object-model/struct-field-name-tags.js";
-import { fieldNameArmTest, tagDisambiguateSharedClassStructs } from "./object-model/struct-field-name-tags.js";
 
 /**
  * Emit exported getter/setter helper functions so the JS runtime can read
@@ -42,14 +37,10 @@ import { fieldNameArmTest, tagDisambiguateSharedClassStructs } from "./object-mo
  */
 
 /**
- * (#4616) Field names travel to the host as one comma-JOINED CSV string
- * (`__struct_field_names`), so a field name CONTAINING a comma (cookie's
- * snapshot table keys — `"Expires=Sun, 26 Jul …"`) made the host's split
- * re-derive phantom names: the key was never found, and even a literal-key
- * property read answered undefined. Escape commas with U+0001 (never present
- * in real keys); the runtime's `_structFieldNamesRaw` reverses it after the
- * split. The `__sget_`/`__shas_`/`__sset_` export names keep the RAW name —
- * only the CSV wire format is escaped.
+ * (#4616) A shape's ordered field names are joined into one CSV key that
+ * decides which colliding structs share a `$shape` id. Escape commas inside a
+ * name with U+0001 (never present in real keys) so the key stays injective:
+ * the single field `"a,b"` must not share an id with the fields `"a"`, `"b"`.
  */
 function escapeStructFieldNameForCsv(name: string): string {
   return name.includes(",") ? name.split(",").join("\u0001") : name;
@@ -61,104 +52,6 @@ export function emitStructFieldGetters(ctx: CodegenContext): void {
   } catch (e: any) {
     // Non-fatal: if getter emission fails, the module still works
     // (the runtime just can't read struct fields from JS)
-  }
-}
-
-/**
- * #2847 — emit per-property own-presence queries for conditionally initialized
- * fields. `__shas_<name>(obj) -> i32` returns the hidden presence bit for a
- * tracked shape, 1 for an ordinary always-present shape with that field, and 0
- * for unrelated values. The host filters `__struct_field_names` through these
- * queries, distinguishing an untouched default slot from explicit null/zero.
- */
-export function emitStructFieldPresenceGetters(ctx: CodegenContext): void {
-  if (ctx.nativeStrings) return;
-  const trackedNames = new Set<string>();
-  for (const fields of ctx.structFields.values()) {
-    for (const field of fields) {
-      if (field?.presenceTracked) trackedNames.add(field.name);
-    }
-  }
-  if (trackedNames.size === 0) return;
-
-  const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "i32" }], "$shas_type");
-  for (const fieldName of trackedNames) {
-    const entries: { structTypeIdx: number; presenceSlot?: PresenceSlot }[] = [];
-    for (const [structName, fields] of ctx.structFields) {
-      if (isSyntheticStructName(structName)) continue;
-      const structTypeIdx = ctx.structMap.get(structName);
-      if (structTypeIdx === undefined) continue;
-      const fieldIdx = fields.findIndex((field) => field?.name === fieldName);
-      if (fieldIdx < 0) continue;
-      const presenceSlot = presenceSlotOf(fields, fieldName);
-      entries.push({
-        structTypeIdx,
-        ...(presenceSlot ? { presenceSlot } : {}),
-      });
-    }
-    if (entries.length === 0) continue;
-
-    let dispatch: Instr[] = [{ op: "i32.const", value: 0 }];
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i]!;
-      const then: Instr[] =
-        entry.presenceSlot !== undefined
-          ? [
-              { op: "local.get", index: 1 },
-              { op: "ref.cast", typeIdx: entry.structTypeIdx },
-              ...presenceTestInstrs(entry.structTypeIdx, entry.presenceSlot),
-            ]
-          : [{ op: "i32.const", value: 1 }];
-      dispatch = [
-        { op: "local.get", index: 1 },
-        { op: "ref.test", typeIdx: entry.structTypeIdx },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "i32" } },
-          then,
-          else: dispatch,
-        },
-      ];
-    }
-
-    const funcName = `__shas_${fieldName}`;
-    const funcIdx = ctx.numImportFuncs + ctx.mod.functions.length;
-    const presenceFunc = {
-      name: funcName,
-      typeIdx,
-      locals: [{ name: "__any", type: { kind: "anyref" } }],
-      body: [{ op: "local.get", index: 0 }, { op: "any.convert_extern" }, { op: "local.set", index: 1 }, ...dispatch],
-      exported: true,
-    } as WasmFunction;
-    ctx.mod.functions.push(presenceFunc);
-    recordStructFieldAccessor(ctx, "has", fieldName, presenceFunc);
-    ctx.mod.exports.push({ name: funcName, desc: { kind: "func", index: funcIdx } });
-  }
-}
-
-/**
- * #2847 — export compiler-derived JS-boolean markers for host marshalling.
- * The marker is emitted only when whole-program analysis proved every visible
- * definition/write of the property boolean-producing. It covers both physical
- * struct slots and dynamic sidecar properties, including values that crossed a
- * generic closure bridge as boxed numeric 0/1.
- */
-export function emitStructFieldBooleanMarkers(ctx: CodegenContext): void {
-  if (ctx.nativeStrings || ctx.booleanPropertyNames.size === 0) return;
-  const typeIdx = addFuncType(ctx, [], [{ kind: "i32" }], "$sbool_type");
-  for (const fieldName of [...ctx.booleanPropertyNames].sort()) {
-    const funcName = `__sbool_${fieldName}`;
-    const funcIdx = ctx.numImportFuncs + ctx.mod.functions.length;
-    const markerFunc = {
-      name: funcName,
-      typeIdx,
-      locals: [],
-      body: [{ op: "i32.const", value: 1 }],
-      exported: true,
-    } as WasmFunction;
-    ctx.mod.functions.push(markerFunc);
-    recordStructFieldAccessor(ctx, "bool", fieldName, markerFunc);
-    ctx.mod.exports.push({ name: funcName, desc: { kind: "func", index: funcIdx } });
   }
 }
 
@@ -275,9 +168,7 @@ function _emitStructFieldGettersInner(ctx: CodegenContext): void {
       sentinelValueTypeIdxs.add(typeIdx);
     }
   }
-  const getUndefIdx = ctx.nativeStrings ? undefined : ctx.funcMap.get("__get_undefined");
-  const sentinelUndefInstrs: Instr[] =
-    getUndefIdx !== undefined ? [{ op: "call", funcIdx: getUndefIdx }] : [{ op: "ref.null.extern" }];
+  const sentinelUndefInstrs: Instr[] = [{ op: "ref.null.extern" }];
 
   // Two getter types: one for externref result, one for f64 result
   const getterExternTypeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "externref" }], "$sget_extern_type");
@@ -358,11 +249,6 @@ function _emitStructFieldGettersInner(ctx: CodegenContext): void {
     // key, so this is inert for every other path.
     ctx.funcMap.set(funcName, funcIdx);
   }
-
-  // Emit __struct_field_names(externref) -> externref
-  // Returns a comma-separated string of field names for the struct type of the argument.
-  // The runtime uses this for Object.keys(), JSON.stringify(), for-in, and spread on opaque structs.
-  emitStructFieldNamesExport(ctx, fieldMap);
 }
 
 /**
@@ -888,9 +774,8 @@ export function orderNamesByInsertion(ctx: CodegenContext, structName: string, s
 export function resolveSameShapeFieldNameCollisions(ctx: CodegenContext): readonly number[] {
   // Structural-shape key = field TYPES only (the thing WasmGC canonicalizes on),
   // ignoring names and any pre-existing internal `$`/`__` fields. The hidden
-  // identity is consumed both by host field-name exports and by standalone
-  // closed-struct runtime finalizers; ref.test alone cannot distinguish
-  // structurally equivalent anonymous structs.
+  // identity is consumed by the closed-struct runtime finalizers; ref.test
+  // alone cannot distinguish structurally equivalent anonymous structs.
   const typeKindKey = (t: ValType): string => {
     if (t.kind === "ref" || t.kind === "ref_null") return `${t.kind}:${(t as { typeIdx: number }).typeIdx}`;
     if (t.kind === "i32" && (t as { boolean?: true }).boolean) return "i32:bool";
@@ -916,10 +801,10 @@ export function resolveSameShapeFieldNameCollisions(ctx: CodegenContext): readon
       names.push(f.name);
       typeParts.push(typeKindKey(f.type));
     }
-    if (names.length === 0) continue; // no host-enumerable fields
+    if (names.length === 0) continue; // no enumerable fields
     // (#2009 R3b) The structural-shape key (`typeParts`) is built from slot order
     // so same-shape grouping is unaffected, but the enumerated `names` are
-    // permuted to JS insertion order — so the shape-id CSV the host reads
+    // permuted to JS insertion order — so the shape-id CSV key
     // reflects spec enumeration order, and two colliding structs with the SAME
     // insertion order share a shape-id.
     const orderedNames = orderNamesByInsertion(ctx, structName, names);
@@ -944,10 +829,8 @@ export function resolveSameShapeFieldNameCollisions(ctx: CodegenContext): readon
     // Shape id zero is the physical default observed when a structurally
     // accepted but logically unrelated receiver reaches a stamped candidate
     // arm. Reserve it as the invalid/miss identity so it can never authorize a
-    // field read or write (#4383).
-    if (ctx.shapeNameCsvById.length === 0) ctx.shapeNameCsvById.push("");
-    const shapeId = ctx.shapeNameCsvById.length;
-    ctx.shapeNameCsvById.push(csv);
+    // field read or write (#4383); `ctx.nextShapeId` therefore starts at 1.
+    const shapeId = ctx.nextShapeId++;
     shapeIdByCsv.set(csv, shapeId);
     return shapeId;
   };
@@ -1033,220 +916,6 @@ function patchStructNewsWithShapeIds(ctx: CodegenContext, shapeIdByTypeIdx: Read
   for (const global of ctx.mod.globals) {
     if (global.init.length > 0) patch(global.init);
   }
-}
-
-/**
- * Emit a __struct_field_names(externref) -> externref export.
- * For each struct type, ref.test and return a string constant with comma-separated field names.
- * Falls back to ref.null.extern for non-struct values.
- */
-function emitStructFieldNamesExport(
-  ctx: CodegenContext,
-  fieldMap: Map<string, { typeIdx: number; fieldIdx: number; fieldType: ValType }[]>,
-): void {
-  // The __struct_field_names export is only consumed by a JS host runtime
-  // (Object.keys / JSON.stringify / for-in introspection of opaque WasmGC
-  // structs). In nativeStrings mode (auto-on for `--target wasi`) there is no
-  // JS host, so the export is dead code AND its body uses `global.get` of a
-  // string_constants global to push the comma-separated field names — which
-  // forces a `string_constants::a,b,c` host import that fails to instantiate
-  // under wasmtime (#1174). Skip emission in nativeStrings mode.
-  //
-  // (#3912) NOTE — this predicate conflates "native strings" with "no JS host",
-  // and `fast` is the config where they come apart (nativeStrings + a live JS
-  // host). The consequence is real and measured: without this export the host's
-  // `_wasmToPlain` cannot enumerate an object's fields, so under `fast`
-  // `JSON.stringify({a: 42})` returns `"{}"` rather than `{"a":42}`. It was
-  // invisible before #3912 only because reading the result trapped first.
-  //
-  // It is NOT fixed here because the fix is not the predicate: switching to
-  // the native regime makes this body emit under native strings,
-  // where the string-constant globals it reads do not exist — the module then
-  // fails to build ("Codegen error: global index out of range"). Making the CSV
-  // a native string is a separate piece of work; see the follow-up issue.
-  if (ctx.nativeStrings) return;
-
-  const mod = ctx.mod;
-
-  // (#2009) Two arms per struct:
-  //  - COLLIDING structs (have a `$shape` field, from
-  //    resolveSameShapeFieldNameCollisions): read `struct.get $shape` and pick
-  //    the name CSV by shape-id VALUE — disambiguates same-shape types that
-  //    `ref.test` cannot tell apart.
-  //  - non-colliding structs: legacy `ref.test typeIdx → own CSV` arm.
-  type LegacyEntry = FieldNameLegacyEntry; // (#6872) `tag`: discriminating `__tag`
-  type ShapeEntry = { typeIdx: number; shapeFieldIdx: number };
-  // Every type index some other emitted type declares as its supertype (#6430).
-  const declaredSupertypes = new Set<number>();
-  for (const type of ctx.mod.types) {
-    const superIdx = (type as { superTypeIdx?: number }).superTypeIdx;
-    if (typeof superIdx === "number" && superIdx >= 0) declaredSupertypes.add(superIdx);
-  }
-  const legacyEntries: LegacyEntry[] = [];
-  const shapeEntries: ShapeEntry[] = [];
-  for (const [structName, fields] of ctx.structFields) {
-    const typeIdx = ctx.structMap.get(structName);
-    if (typeIdx === undefined) continue;
-    if (isSyntheticStructName(structName)) continue;
-
-    const shapeFieldIdx = fields.findIndex((f) => f && f.name === "$shape");
-    if (shapeFieldIdx >= 0 && ctx.shapeIdByStructName.has(structName)) {
-      shapeEntries.push({ typeIdx, shapeFieldIdx });
-      continue;
-    }
-
-    const names: string[] = [];
-    for (const field of fields) {
-      if (!field || !field.type || !field.name) continue;
-      if (isInternalStructFieldName(ctx, structName, field.name)) continue;
-      names.push(field.name);
-    }
-    // (#2009 R3b) Permute to JS insertion order for spec-correct host
-    // enumeration; no-op when no literal-derived order was recorded.
-    const orderedNames = orderNamesByInsertion(ctx, structName, names);
-    // (#6430) A FIELD-LESS shape gets an arm too, answering the empty CSV.
-    // Skipping it made `__struct_field_names` answer `ref.null` — which the
-    // host reads as "unknown legacy shape, keep probing" rather than "known
-    // shape with no fields". A `function f(opt = {}) {…}` whose `{}` lowers to
-    // `(struct)` then fell through to the `__sget_<key>` getter shared by
-    // structurally unrelated shapes and read back its f64 miss-default `0`, so
-    // `typeof opt.maxAge` answered `"number"` for an absent field (hono's
-    // `serialize` emitting a spurious `Max-Age=0`).
-    //
-    // NOT for a declared SUPERTYPE, though: `class A {}` / `class B extends A
-    // { x }` gives A a field-less struct that B declares as its super, and
-    // `ref.test $A` matches a B instance. An empty-CSV arm for A placed ahead
-    // of B's in the ladder would strip every field off B. A supertype that
-    // HAS fields already answers for its subclasses — pre-existing, not
-    // widened here — but a field-less one must not start doing so.
-    if (orderedNames.length > 0 || !declaredSupertypes.has(typeIdx)) {
-      legacyEntries.push({ typeIdx, names: orderedNames, structName });
-    }
-  }
-  tagDisambiguateSharedClassStructs(ctx, legacyEntries);
-
-  if (legacyEntries.length === 0 && shapeEntries.length === 0) return;
-  profileCount("struct-field-name-legacy-entries", legacyEntries.length);
-  profileCount("struct-field-name-shape-entries", shapeEntries.length);
-  profileCount("struct-field-name-shape-ids", ctx.shapeNameCsvById.length);
-
-  // Register comma-separated field name strings as string constants.
-  const legacyCsvEntries = legacyEntries.map(({ names }) => names.map(escapeStructFieldNameForCsv).join(","));
-  addStringConstantGlobals(ctx, [...legacyCsvEntries, ...ctx.shapeNameCsvById]);
-  // One CSV global per shape-id (colliding structs share the table by VALUE).
-  const shapeIdToGlobalIdx = new Map<number, number>();
-  for (let id = 0; id < ctx.shapeNameCsvById.length; id++) {
-    const csv = ctx.shapeNameCsvById[id]!;
-    const globalIdx = ctx.stringGlobalMap.get(csv);
-    if (globalIdx !== undefined) shapeIdToGlobalIdx.set(id, globalIdx);
-  }
-
-  // Build the function body: chain of ref.test / if-else returning the right string
-  const getterExternTypeIdx = addFuncType(ctx, [{ kind: "externref" }], [{ kind: "externref" }], "$sfnames_type");
-  const anyLocal = 1; // local 0 = externref param, local 1 = anyref conversion
-  const shapeLocal = 2; // i32 scratch for the read shape-id (colliding arms)
-
-  const body: Instr[] = [];
-  body.push({ op: "local.get", index: 0 });
-  body.push({ op: "any.convert_extern" });
-  body.push({ op: "local.set", index: anyLocal });
-
-  // Helper: dispatch the shape-id already stored in `shapeLocal` to its CSV.
-  // Keep exactly one physical ladder. Rebuilding this D-entry chain inside
-  // each of C colliding-type arms made both finalize time and emitted IR
-  // quadratic in the number of shapes.
-  const buildShapeIdDispatch = (): Instr[] => {
-    const ids = [...shapeIdToGlobalIdx.entries()];
-    let chain: Instr[] = [{ op: "ref.null.extern" }];
-    for (let i = ids.length - 1; i >= 0; i--) {
-      const [shapeId, globalIdx] = ids[i]!;
-      chain = [
-        { op: "local.get", index: shapeLocal },
-        { op: "i32.const", value: shapeId },
-        { op: "i32.eq" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "externref" } },
-          then: [{ op: "global.get", index: globalIdx }],
-          else: chain,
-        },
-      ];
-    }
-    return chain;
-  };
-
-  // Build nested if-else chain: legacy arms first, then colliding $shape arms.
-  let fallback: Instr[] = [{ op: "ref.null.extern" }];
-
-  for (let i = legacyEntries.length - 1; i >= 0; i--) {
-    const { typeIdx, tag } = legacyEntries[i]!;
-    const globalIdx = ctx.stringGlobalMap.get(legacyCsvEntries[i]!);
-    if (globalIdx === undefined) continue;
-    const matches = fieldNameArmTest(anyLocal, typeIdx, tag);
-    fallback = [
-      ...matches,
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
-        then: [{ op: "global.get", index: globalIdx }],
-        else: fallback,
-      },
-    ];
-  }
-
-  if (shapeEntries.length > 0) {
-    // First find one physically compatible stamped struct and read its shape
-    // id. `-1` means no stamped shape matched. Stamp 0 deliberately remains a
-    // matched-but-invalid identity and therefore routes to the shape table's
-    // null fallback instead of aliasing a legacy structural arm.
-    let readShapeId: Instr[] = [{ op: "i32.const", value: -1 }];
-    for (let i = shapeEntries.length - 1; i >= 0; i--) {
-      const { typeIdx, shapeFieldIdx } = shapeEntries[i]!;
-      readShapeId = [
-        { op: "local.get", index: anyLocal },
-        { op: "ref.test", typeIdx },
-        {
-          op: "if",
-          blockType: { kind: "val", type: { kind: "i32" } },
-          then: [
-            { op: "local.get", index: anyLocal },
-            { op: "ref.cast", typeIdx },
-            { op: "struct.get", typeIdx, fieldIdx: shapeFieldIdx },
-          ],
-          else: readShapeId,
-        },
-      ];
-    }
-    fallback = [
-      ...readShapeId,
-      { op: "local.tee", index: shapeLocal },
-      { op: "i32.const", value: -1 },
-      { op: "i32.ne" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "externref" } },
-        then: buildShapeIdDispatch(),
-        else: fallback,
-      },
-    ];
-  }
-
-  body.push(...fallback);
-
-  const locals: { name: string; type: ValType }[] = [{ name: "__any", type: { kind: "anyref" } }];
-  if (shapeEntries.length > 0) locals.push({ name: "__shapeId", type: { kind: "i32" } });
-
-  publishDataStructHostBridge(
-    ctx,
-    {
-      name: "__struct_field_names",
-      typeIdx: getterExternTypeIdx,
-      locals,
-      body,
-      exported: true,
-    } as WasmFunction,
-    DATA_STRUCT_HOST_BRIDGE_ORDINAL.structFieldNames,
-  );
 }
 
 /** (#3032 W6) Sentinel-canonicalizing arm config for the `value` getter. */

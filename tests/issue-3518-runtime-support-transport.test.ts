@@ -2,18 +2,18 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
 import { prepareNumberFormatRuntimeSupport } from "../src/frontend/builtins/prepare-number-format.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import {
   assertIrRuntimeSupport,
   irNumberFormatDemandOwners,
   irRuntimeSupportFunctions,
 } from "../src/ir/program/runtime-support.js";
 import { numberFormatRadixSupportDeclarations } from "../src/ir/program/formatter-support.js";
-import { preparedIrTypeKey, preparedIrDataKey } from "../src/ir/program-abi-contracts.js";
-import { assertPreparedIrRuntimeSupportDependencies } from "../src/ir/prepared-component-dependencies.js";
+import { preparedIrTypeKey, preparedIrDataKey } from "../src/ir/prepared-program/program-abi-contracts.js";
+import { assertPreparedIrRuntimeSupportDependencies } from "../src/ir/prepared-program/prepared-component-dependencies.js";
 import { irSupportTypeRef } from "../src/ir/core/type-references.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 

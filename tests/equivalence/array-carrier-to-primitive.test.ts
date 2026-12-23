@@ -2,7 +2,7 @@
 // (#6788) An array carrier in a String / `+` position runs ToPrimitive (its
 // `join(",")`) — the full matrix lives in tests/issue-6788-array-carrier-toprimitive.test.ts.
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Array carrier ToPrimitive (#6788)", () => {
   it("String(arr) and a template substitution join the elements", async () => {

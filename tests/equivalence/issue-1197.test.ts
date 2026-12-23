@@ -8,9 +8,8 @@
 // `__arr_i32` when promotion fires, and must NOT contain it when one of the
 // disqualification rules applies).
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
+import { compile, assertEquivalent } from "./standalone-helpers.js";
 import { buildImports } from "../../src/runtime.js";
-import { assertEquivalent } from "./helpers.js";
 
 async function compileWat(source: string, options: Parameters<typeof compile>[1] = {}): Promise<string> {
   const result = await compile(source, options);

@@ -17,7 +17,7 @@
  *
  * Usage:
  *   node [v8-flags] no-jit-bench-child.mjs --lane=js   --js-source <path> --export <name>
- *   node [v8-flags] no-jit-bench-child.mjs --lane=wasm --wasm <path> --imports <path> --export <name>
+ *   node [v8-flags] no-jit-bench-child.mjs --lane=wasm --wasm <path> --export <name>
  *
  * The child writes a single JSON object to stdout:
  *   { samplesUs: number[], iters: number }
@@ -26,7 +26,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { instantiateKernel } from "./lib/host-free-wasm.mjs";
 
 function parseArgs(argv) {
   const out = {};
@@ -169,21 +169,9 @@ async function loadJsFn(jsSourcePath, exportName) {
   return fn;
 }
 
-async function loadWasmFn(wasmPath, importsPath, exportName) {
-  const wasmBytes = readFileSync(wasmPath);
-  const importsManifest = JSON.parse(readFileSync(importsPath, "utf8"));
-  // The runtime helpers bundle is generated alongside the wasm so the child can
-  // build imports identically to how the in-process sidebar does it.
-  const helpersUrl = pathToFileURL(importsManifest.runtimeHelpersPath).href;
-  const { buildImports, buildCompiledAdapterImports, instantiateWasm } = await import(helpersUrl);
-  const imports = importsManifest.adapterManifest
-    ? buildCompiledAdapterImports(importsManifest.adapterManifest)
-    : buildImports(importsManifest.imports ?? [], {}, importsManifest.stringPool ?? []);
-  const { instance } = await instantiateWasm(wasmBytes, imports.env, imports.string_constants);
-  imports.setInstance?.(instance);
-  const fn = instance.exports?.[exportName];
-  if (typeof fn !== "function") throw new Error(`wasm export ${exportName} not found`);
-  return fn;
+async function loadWasmFn(wasmPath, exportName) {
+  // (#8054) The module is host-free (Prepared standalone): no import object, no runtime helpers.
+  return instantiateKernel(readFileSync(wasmPath), exportName);
 }
 
 async function main() {
@@ -192,10 +180,7 @@ async function main() {
   const exportName = args.export;
   if (!lane || !exportName) throw new Error("missing --lane / --export");
 
-  const fn =
-    lane === "js"
-      ? await loadJsFn(args["js-source"], exportName)
-      : await loadWasmFn(args.wasm, args.imports, exportName);
+  const fn = lane === "js" ? await loadJsFn(args["js-source"], exportName) : await loadWasmFn(args.wasm, exportName);
 
   // (#3777) Pin the scaffolding before it is ever called, so no tier-up can
   // fuse the subject into the timer. See `neverOptimize`.

@@ -13,30 +13,16 @@
  * `Expected a Test262Error, but a "Test262Error" was thrown.`
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 async function runJs(source: string): Promise<string[]> {
   const result = await compile(source, { fileName: "test.js" });
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const logged: string[] = [];
-  const imports = buildImports(result.imports, undefined, result.stringPool) as any;
-  const originalLog = console.log;
-  console.log = (...args: unknown[]) => {
-    logged.push(args.map(String).join(" "));
-  };
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-    imports.setInstance?.(instance);
-    imports.setExports?.(instance.exports);
-    const exports = instance.exports as Record<string, unknown>;
-    if (typeof exports.main === "function") (exports.main as () => void)();
-  } finally {
-    console.log = originalLog;
-  }
-  return logged;
+  const { instance } = await WebAssembly.instantiate(result.binary!, {});
+  (instance.exports.__module_init as (() => void) | undefined)?.();
+  return readStandaloneStdout(instance);
 }
 
 /** The literal sta.js declaration, plus assert.js's throw site. */
@@ -86,18 +72,6 @@ console.log("mismatch: " + assertThrows(Test262Error, function () { throw new Ty
 `);
     expect(logged).toContain("throws: ok");
     expect(logged).toContain("mismatch: wrong-ctor");
-  });
-
-  it("keeps the constructed value a real host Error (message, name, String())", async () => {
-    const logged = await runJs(`${HARNESS_PRELUDE}
-var e = new Test262Error("detail");
-console.log("name: " + e.name);
-console.log("message: " + e.message);
-console.log("typeofCtor: " + typeof e.constructor);
-`);
-    expect(logged).toContain("name: Test262Error");
-    expect(logged).toContain("message: detail");
-    expect(logged).toContain("typeofCtor: function");
   });
 
   it("leaves the builtin Error family's constructor identity intact", async () => {

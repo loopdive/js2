@@ -80,7 +80,7 @@
  *
  * The self-contained arm is reachable exactly when the boundary plan found no
  * bare `Function` VALUE read (`intrinsic-value` + `intrinsicName: "Function"`,
- * ir/runtime-eval-boundary-plan.ts). So a module that reaches the carrier arm
+ * ir/eval/runtime-eval-boundary-plan.ts). So a module that reaches the carrier arm
  * provably contains no bare `Function` read to disagree with, and the arm
  * itself emits only `__new_plain_object` / `__defineProperty_value` — defined
  * functions, never imports. `tests/issue-4442.test.ts` asserts the import list
@@ -113,7 +113,7 @@ import { compileExpression, ensureLateImport, flushLateImportShifts } from "./sh
 import { emitNativeGlobalThisObject } from "./array-object-proto.js"; // (#6651 W2a)
 import { emitRuntimeEvalSharedValueUnwrap } from "./global-environment.js"; // (#6651 W2a)
 import { stringConstantExternrefInstrs } from "./native-strings.js"; // (#6651 W2a)
-import { registerLateReadStringConstant } from "./registry/imports.js"; // (#6651 W2a)
+import { addStringConstantGlobal } from "./registry/imports.js"; // (#6651 W2a)
 
 const EXTERNREF: ValType = { kind: "externref" };
 
@@ -213,7 +213,7 @@ export function emitStandaloneGlobalFunctionPropertyValue(
     fctx.body.length = saved; // not-a-probe-rollback (#1919): nothing pushed on failure; trim a partial emit
     return undefined;
   }
-  registerLateReadStringConstant(ctx, "Function");
+  addStringConstantGlobal(ctx, "Function");
   fctx.body.push(...stringConstantExternrefInstrs(ctx, "Function"));
   fctx.body.push({ op: "call", funcIdx: ctx.funcMap.get("__extern_get") ?? getIdx });
   if (ctx.runtimeEvalGlobalFunctionBindings === true) emitRuntimeEvalSharedValueUnwrap(ctx, fctx);

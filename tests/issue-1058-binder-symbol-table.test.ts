@@ -33,7 +33,7 @@ async function instantiate(result: Built): Promise<Record<string, Function>> {
 }
 
 async function compileToWasm(source: string): Promise<Record<string, Function>> {
-  return instantiate((await compile(source, { target: "gc" })) as unknown as Built);
+  return instantiate((await compile(source, { target: "standalone" })) as unknown as Built);
 }
 
 describe("#1058 TypeScript binder shapes", () => {
@@ -152,7 +152,9 @@ import { callB } from "./b.js";
 export function run(): number { return callA(5, 2) * 1000 + callB(2); }
 `,
     );
-    const ex = await instantiate((await compileProject(join(dir, "entry.ts"), { target: "gc" })) as unknown as Built);
+    const ex = await instantiate(
+      (await compileProject(join(dir, "entry.ts"), { target: "standalone" })) as unknown as Built,
+    );
     expect(ex.run!()).toBe(3200);
   });
 });

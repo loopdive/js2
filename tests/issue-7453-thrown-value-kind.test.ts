@@ -75,7 +75,7 @@ throw new Test262Error("TypeError: x");`,
   },
 };
 
-async function thrownBy(body: string, target: "gc" | "standalone") {
+async function thrownBy(body: string, target: "standalone" | "standalone") {
   const source = `export function test(): number { run(); return 1; }\nfunction run(): void { ${body} }`;
   const r = await compile(source, { ...HARNESS, ...(target === "standalone" ? { target } : {}) });
   expect(r.success, r.errors.map((e) => `L${e.line}: ${e.message}`).join("\n")).toBe(true);
@@ -91,7 +91,7 @@ async function thrownBy(body: string, target: "gc" | "standalone") {
 }
 
 describe("#7453 a thrown value's kind is the module's own answer", () => {
-  for (const target of ["standalone", "gc"] as const)
+  for (const target of ["standalone"] as const)
     for (const [label, { body, kinds }] of Object.entries(THROWS))
       it(`${target}: ${label}`, async () => {
         expect((await thrownBy(body, target)).kinds).toEqual(kinds);

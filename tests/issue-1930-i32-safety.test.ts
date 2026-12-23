@@ -16,8 +16,7 @@ import { describe, it, expect } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { isSyntacticallyBooleanExpr } from "../src/checker/oracle.js";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function runHost(source: string, fn: string): Promise<unknown> {
   const result = await compile(source, { fileName: "t.ts" });

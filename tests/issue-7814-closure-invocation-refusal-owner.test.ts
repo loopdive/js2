@@ -5,7 +5,7 @@
 // unit; before the fix these refusals had no owner and surfaced as a PreparedIrProgramInvariantError ("source
 // preparation failed without an original owner").
 import { describe, expect, it } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { preparedCodeStrictness } from "../src/compiler/prepared-code-strictness.js";
 

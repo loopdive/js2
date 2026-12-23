@@ -21,8 +21,8 @@
 // where WASI already diverges from JS (base and head agree there; WASI keeps
 // every unit below on legacy).
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
   { name: "standalone", options: { target: "standalone" }, ir: true },
@@ -30,7 +30,6 @@ const LANES: { name: string; options: CompileOptions; ir: boolean }[] = [
   // body like standalone and gives the JS answer; the pre-flip `wasiValue` pins
   // recorded WASI's old divergence and are no longer consulted.
   { name: "wasi", options: { target: "wasi" }, ir: true },
-  { name: "gc (default)", options: {}, ir: true },
 ];
 
 const wasiStub = new Proxy({}, { get: () => () => 0 });

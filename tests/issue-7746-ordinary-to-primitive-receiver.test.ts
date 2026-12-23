@@ -49,15 +49,20 @@ var out = [str(o), num(o), add(o, 1), cat(o), str(f), num(f), add(f, 1), cat(f),
   cat(undefined), str(null), num(null)].join(",");`);
   }, 120_000);
 
-  // The realm holds no Array.prototype.toString yet, so an array (and a date, whose ToPrimitive reaches the same rung)
-  // still aborts at its named site, as on the base: narrowing the receiver adds no new abort and removes none.
-  it("still aborts on an array's ToPrimitive at its named site", async () => {
+  // (#8142) An array's ToPrimitive calls Array.prototype.toString, whose join the realm answers in place.
+  it("converts an array through Array.prototype.toString", async () => {
+    await agreesWithNode(`${HELPERS}
+var arr = [1, [2, 3]];
+var out = [cat(arr), str(arr), num([5]), add(arr, 1), add([], [])].join(";");`);
+  }, 120_000);
+
+  // A date's ToPrimitive still aborts at its named site: Date.prototype's conversions are not held.
+  it("still aborts on a date's ToPrimitive at its named site", async () => {
     await abortsAtRunTime(
       `${HELPERS}
-var arr = [1, 2];
-var out = cat(arr);`,
+var out = cat(new Date(0));`,
       runnerOptions(),
-      "ToPrimitive of an array: Array.prototype's toString, which the realm lacks",
+      "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks",
     );
   }, 120_000);
 

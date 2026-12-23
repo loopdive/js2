@@ -6,7 +6,10 @@ import { compile } from "../src/index.js";
 import { addRuntime, addArrayRuntime } from "../src/codegen-linear/runtime.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
-import { collectLinearBackendResourceDemand, getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
+import {
+  collectLinearBackendResourceDemand,
+  getLastLinearIrReport,
+} from "../src/legacy/ir-bridge/linear-integration.js";
 import {
   IrFunctionBuilder,
   AllocSiteRegistry,

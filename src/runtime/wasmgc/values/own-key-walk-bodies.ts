@@ -6,10 +6,17 @@
  * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
-import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import {
+  argumentVectorEach,
+  argumentVectorElement,
+  argumentVectorLength,
+  type ArgumentVectorTypes,
+} from "./argument-vector-bodies.js";
 import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
+import { abortUnmodelledRow } from "./builtin-function-property-bodies.js";
+import { eachEnumerableGlobalKey, mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 /** The kernel's own-key list and own-property read, and the vector its list is. */
 export interface OwnKeyWalkOperands extends ArgumentVectorTypes {
@@ -32,13 +39,14 @@ export interface OwnKeyWalkLocals {
  * `body` for every own key of the object `object` leaves, in [[OwnPropertyKeys]] order (the kernel's `ownKeys`: array
  * indices ascending, then strings in insertion order, then Symbols), with the key in `key` and its attribute word in
  * `word` (`ownDescriptor`'s; 0 for a key `body` removed meanwhile, which is not enumerable). Symbols are walked too:
- * a caller that wants string keys skips the others.
+ * a caller that wants string keys skips the others. (#8045) `list` replaces the kernel's list of them.
  */
 export function eachOwnKey(
   d: OwnKeyWalkOperands,
   object: readonly Instr[],
   locals: OwnKeyWalkLocals,
   body: readonly Instr[],
+  list: readonly Instr[] = [...object, { op: "call", funcIdx: d.ownKeys }],
 ): Instr[] {
   const { keys, index, key, word } = locals;
   const attribute: Instr[] =
@@ -55,8 +63,7 @@ export function eachOwnKey(
           { op: "drop" },
         ];
   return [
-    ...object,
-    { op: "call", funcIdx: d.ownKeys },
+    ...list,
     { op: "local.set", index: keys },
     ...argumentVectorEach(d, [{ op: "local.get", index: keys }], index, 1, [
       ...argumentVectorElement(d, [{ op: "local.get", index: keys }], [{ op: "local.get", index }]),
@@ -97,6 +104,11 @@ export function abortAtPartialReceivers(
 /** What the for-in snapshot reads beyond the walk: the kernel's carriers, chain and SameValue, and the string type. */
 export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, OwnKeyWalkOperands {
   readonly anyStrTypeIdx: number;
+  /**
+   * (#8045) Where the realm holds the global object or (#8150) a partially materialized prototype: the kernel's list
+   * of its stored keys.
+   */
+  readonly storedOwnKeys?: FuncHandle;
 }
 
 /**
@@ -111,9 +123,15 @@ export interface ForInKeysOperands extends BuiltinFunctionPrototypeOperands, Own
  * indices), and an unknown carrier is no object the kernel can walk. So does a link that ends at an object whose
  * prototype the kernel has not settled (`ordinaryParent`'s gap) anywhere but at the realm's Object.prototype, whose
  * own properties are user additions only: the specification's are all non-enumerable, and nothing lies beyond it.
+ *
+ * (#8045) The global object, as the walked object itself, lists the keys the program declares, then walks the keys it
+ * stores (a created or eval-instantiated property among them) ({@link globalLevel}). (#8150) A partially materialized
+ * prototype, anywhere on the chain, hides the keys it does not store ({@link shapeLevel}).
  */
 export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefinition {
-  const [result, seen, cursor, next, keys, index, key, word, probe, hidden] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const [result, seen, cursor, next, keys, index, key, word, probe, hidden, walksGlobal] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+  ];
   const get = (local: number): Instr => ({ op: "local.get", index: local });
   const set = (local: number): Instr => ({ op: "local.set", index: local });
   const push = (list: number): Instr[] => [get(list), get(key), { op: "call", funcIdx: d.push }];
@@ -126,8 +144,23 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       { op: "call", funcIdx: d.sameValue },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, set(hidden)] },
     ]),
+    ...(d.globalObject
+      ? [
+          get(walksGlobal),
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [...mayHaveUnstoredKey(d.globalObject, key), get(hidden), { op: "i32.or" }, set(hidden)],
+          } satisfies Instr,
+        ]
+      : []),
     get(hidden),
   ];
+  const objectList = shapeLevel(d, { cursor, key }, () => push(seen), [
+    get(cursor),
+    { op: "call", funcIdx: d.ownKeys },
+  ]);
+  const ownKeyList = globalLevel(d, { cursor, keys, index, key, probe, walksGlobal }, () => push(result), objectList);
   // A string key not seen on the way: it hides any later one of its name, and is listed when enumerable.
   const visit: Instr[] = [
     get(key),
@@ -176,7 +209,10 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
-      ...["word", "probe", "hidden"].map((name) => ({ name, type: { kind: "i32" } as const })),
+      ...["word", "probe", "hidden", ...(d.globalObject ? ["walksGlobal"] : [])].map((name) => ({
+        name,
+        type: { kind: "i32" } as const,
+      })),
     ],
     body: [
       { op: "call", funcIdx: d.initializer },
@@ -208,7 +244,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit),
+          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit, ownKeyList),
           ...link,
           get(next),
           { op: "ref.is_null" },
@@ -221,4 +257,102 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       { op: "unreachable" },
     ],
   };
+}
+
+/**
+ * (#8150) The own-key list of the object at `cursor` where it is a partially materialized prototype (a
+ * `partialObjectShapes` row not seeded whole), else `otherwise`. Its hidden keys are built-in properties the realm does
+ * not store, each non-enumerable (§18: a built-in's properties are, unless specified otherwise), so the walk marks
+ * them seen (each hides a later key of its name) and lists the keys it stores.
+ */
+function shapeLevel(
+  d: ForInKeysOperands,
+  { cursor, key }: { readonly cursor: number; readonly key: number },
+  markSeen: () => Instr[],
+  otherwise: readonly Instr[],
+): Instr[] {
+  return d.partialObjectShapes.reduceRight<Instr[]>(
+    (rest, { singleton, hiddenKeys, whole }) =>
+      whole || singleton === d.globalObject?.object
+        ? rest
+        : [
+            { op: "local.get", index: cursor },
+            { op: "global.get", index: singleton },
+            { op: "call", funcIdx: d.sameValue },
+            {
+              op: "if",
+              blockType: { kind: "val", type: { kind: "externref" } },
+              then: [
+                ...hiddenKeys.flatMap((hidden): Instr[] => [
+                  ...structuredClone(hidden),
+                  { op: "local.set", index: key },
+                  ...markSeen(),
+                ]),
+                { op: "local.get", index: cursor },
+                { op: "call", funcIdx: d.storedOwnKeys! },
+              ],
+              else: rest,
+            },
+          ],
+    [...otherwise],
+  );
+}
+
+/**
+ * (#8045) The own-key list of the object at `cursor` where it is the global object: lists the keys the program declares
+ * in `result` and leaves the storage's keys; else `otherwise`. `walksGlobal` then hides both and the realm's unstored
+ * globals from the rest of the walk. It aborts for a stored array index, which would precede the declared keys, and
+ * for a global object reached as a prototype, whose declared keys would skip the seen test.
+ */
+function globalLevel(
+  d: ForInKeysOperands,
+  locals: Readonly<Record<"cursor" | "keys" | "index" | "key" | "probe" | "walksGlobal", number>>,
+  list: () => Instr[],
+  otherwise: readonly Instr[],
+): Instr[] {
+  if (!d.globalObject) return [...otherwise];
+  const { cursor, keys, index, key, probe, walksGlobal } = locals;
+  const get = (local: number): Instr => ({ op: "local.get", index: local });
+  const abort: Instr = { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] };
+  return [
+    get(cursor),
+    { op: "global.get", index: d.globalObject.object },
+    { op: "call", funcIdx: d.sameValue },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [
+        get(cursor),
+        get(0),
+        { op: "call", funcIdx: d.sameValue },
+        { op: "i32.eqz" },
+        abort,
+        ...eachEnumerableGlobalKey(
+          d,
+          { number: probe, part: keys, position: index },
+          abortUnmodelledRow(d, [get(cursor), { op: "any.convert_extern" }]),
+          (name) => [...name, { op: "local.set", index: key }, ...list()],
+        ),
+        { op: "i32.const", value: 1 },
+        { op: "local.set", index: walksGlobal },
+        get(cursor),
+        { op: "call", funcIdx: d.storedOwnKeys! },
+        { op: "local.tee", index: keys },
+        ...argumentVectorLength(d, []),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            ...argumentVectorElement(d, [get(keys)], [{ op: "i32.const", value: 0 }]),
+            { op: "call", funcIdx: d.arrayIndex },
+            { op: "i64.const", value: 0n },
+            { op: "i64.ge_s" },
+            abort,
+          ],
+        },
+        get(keys),
+      ],
+      else: [...otherwise],
+    },
+  ];
 }

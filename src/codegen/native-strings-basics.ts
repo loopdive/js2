@@ -18,13 +18,13 @@
  * to the pre-split inline blocks (verified via `prove-emit-identity`).
  */
 import type { Instr } from "../ir/types.js";
-import { buildStringEqualityBody } from "../runtime/wasmgc/values/string-equality-body.js";
+import { buildStringEqualityDefinition } from "../runtime/wasmgc/values/string-equality-body.js";
 import { buildStringCompareDefinition } from "../runtime/wasmgc/values/string-compare-body.js";
 import { buildStringConcatDefinition } from "../runtime/wasmgc/values/string-concat-bodies.js";
 import { buildStringSubstringDefinition } from "../runtime/wasmgc/values/string-substring-body.js";
 import { addFuncType } from "./registry/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
-import { lazyStrFlattenEnabled, relocatedFlattenPreamble } from "./lazy-str-flatten.js";
+import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "./func-space.js";
+import { lazyStrFlattenEnabled } from "./lazy-str-flatten.js";
 import type { NativeStrShared } from "./native-strings-shared.js";
 
 /**
@@ -126,8 +126,8 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
 
 /**
  * `__str_concat_owned` — IR-only owned-append fast path (#3740 / #3744),
- * called by `string.concat` in `owned-append` mode (`ir/integration.ts`; shape
- * license in `src/ir/string-builder-shape.ts`). Split out of
+ * called by `string.concat` in `owned-append` mode (`legacy/ir-bridge/integration.ts`; shape
+ * license in `src/ir/strings/string-builder-shape.ts`). Split out of
  * `emitStrConcatHelpers` for the #3400 per-function LOC ceiling; emission
  * order (and thus every minted funcIdx) is unchanged — this runs as that
  * builder's final step.
@@ -314,54 +314,23 @@ function emitStrConcatOwnedHelper(shared: NativeStrShared): void {
  * Ordering & equality: `__str_equals`, `__str_compare` (UTF-16 code-unit order).
  */
 export function emitStrCompareHelpers(shared: NativeStrShared): void {
-  const { ctx, strTypeIdx, strDataTypeIdx, anyStrTypeIdx, strRef, strDataRef, getFlattenIdx, wrapBodyWithFlatten } =
-    shared;
+  const { ctx, strTypeIdx, strDataTypeIdx, anyStrTypeIdx, strRef, getFlattenIdx } = shared;
 
   // --- $__str_equals(a: ref $NativeString, b: ref $NativeString) -> i32 ---
   {
-    // (#4157) OFF: `wrapBodyWithFlatten([0, 1])` materializes BOTH operands at
-    // the top of the function, ahead of three answers that need no flat buffer.
-    // ON: `relocatedFlattenPreamble` emits the SAME guarded preamble further
-    // down (just before the character loop), and the length compare reads
-    // `$AnyString` field 0. See `lazy-str-flatten.ts`.
-    const lazy = lazyStrFlattenEnabled();
-    const lazyFlattenPreamble = relocatedFlattenPreamble(lazy, strTypeIdx, getFlattenIdx, [0, 1]);
     const typeIdx = addFuncType(ctx, [strRef, strRef], [{ kind: "i32" }]);
     const funcIdx = mintDefinedFunc(ctx);
     ctx.nativeStrHelpers.set("__str_equals", funcIdx);
 
-    // locals: len(2), i(3), aData(4), bData(5), aOff(6), bOff(7)
-    const body = buildStringEqualityBody(
-      {
-        nativeStrTypeIdx: strTypeIdx,
-        nativeStrDataTypeIdx: strDataTypeIdx,
-        anyStrTypeIdx,
-        hashedStrTypeIdx: ctx.hashedStrTypeIdx,
-      },
-      lazy,
-      lazyFlattenPreamble,
-    );
-
-    pushDefinedFunc(ctx, funcIdx, {
-      name: "__str_equals",
-      typeIdx,
-      locals: [
-        { name: "len", type: { kind: "i32" } },
-        { name: "i", type: { kind: "i32" } },
-        { name: "aData", type: strDataRef },
-        { name: "bData", type: strDataRef },
-        { name: "aOff", type: { kind: "i32" } },
-        { name: "bOff", type: { kind: "i32" } },
-        // (#3673 round 9) hash fast-reject scratch (locals 8/9).
-        { name: "aHash", type: { kind: "i32" } },
-        { name: "bHash", type: { kind: "i32" } },
-      ],
-      // (#4157) Under the flag the preamble is already spliced into `body`, so
-      // no params are declared here — the wrapper still runs for its second
-      // job, inserting `ref.cast $NativeString` before each `struct.get`.
-      body: wrapBodyWithFlatten(body, lazy ? [] : [0, 1]),
-      exported: false,
-    });
+    const layout = {
+      nativeStrTypeIdx: strTypeIdx,
+      nativeStrDataTypeIdx: strDataTypeIdx,
+      anyStrTypeIdx,
+      hashedStrTypeIdx: ctx.hashedStrTypeIdx,
+    };
+    // (#4157) When lazy, the operands are flattened only where the character loop needs them.
+    const definition = buildStringEqualityDefinition(layout, getFlattenIdx(), lazyStrFlattenEnabled());
+    pushNeutralFunc(ctx, funcIdx, "__str_equals", typeIdx, definition);
   }
 
   // --- $__str_compare(a: ref $NativeString, b: ref $NativeString) -> i32 ---
@@ -372,8 +341,8 @@ export function emitStrCompareHelpers(shared: NativeStrShared): void {
     ctx.nativeStrHelpers.set("__str_compare", funcIdx);
 
     const layout = { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
-    const { locals, body } = buildStringCompareDefinition(layout, getFlattenIdx());
-    pushDefinedFunc(ctx, funcIdx, { name: "__str_compare", typeIdx, locals, body, exported: false });
+    const definition = buildStringCompareDefinition(layout, getFlattenIdx());
+    pushNeutralFunc(ctx, funcIdx, "__str_compare", typeIdx, definition);
   }
 }
 
@@ -389,8 +358,8 @@ export function emitStrSliceCharHelpers(shared: NativeStrShared): void {
     const typeIdx = addFuncType(ctx, [strRef, { kind: "i32" }, { kind: "i32" }], [strRef]);
     const funcIdx = mintDefinedFunc(ctx);
     ctx.nativeStrHelpers.set("__str_substring", funcIdx);
-    const { locals, body } = buildStringSubstringDefinition({ nativeStrTypeIdx: strTypeIdx }, getFlattenIdx());
-    pushDefinedFunc(ctx, funcIdx, { name: "__str_substring", typeIdx, locals, body, exported: false });
+    const definition = buildStringSubstringDefinition({ nativeStrTypeIdx: strTypeIdx }, getFlattenIdx());
+    pushNeutralFunc(ctx, funcIdx, "__str_substring", typeIdx, definition);
   }
 
   // --- $__str_charAt(s: ref $NativeString, idx: i32) -> ref $NativeString ---

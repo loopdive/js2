@@ -489,7 +489,7 @@ describe("#5382 complete immutable source publication (stubbed compiler, real fi
       const shimmed = true;
       complete(result, expectedFiles(shimmed));
       const options = {
-        target: "gc",
+        target: "standalone",
         fast: false,
         nativeStrings: false,
         utf8Storage: false,

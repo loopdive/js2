@@ -13,7 +13,7 @@ function readRepo(path: string): string {
 function standaloneGuardBlock(): string {
   const workflow = readRepo(".github/workflows/test262-sharded.yml");
   const start = workflow.indexOf("- name: Standalone regression guard (#1897)");
-  const end = workflow.indexOf("- name: Compile-time regression guard", start);
+  const end = workflow.indexOf("\n      - name: ", start + 1);
   expect(start).toBeGreaterThanOrEqual(0);
   expect(end).toBeGreaterThan(start);
   return workflow.slice(start, end);

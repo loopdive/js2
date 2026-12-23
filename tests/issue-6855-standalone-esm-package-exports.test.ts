@@ -135,11 +135,4 @@ describe("#6855 standalone ESM import honours package `exports`", () => {
     expect(graph).toContain("node_modules/dualpkg/dist/umd/dualpkg.js");
     expect(graph).not.toContain("node_modules/dualpkg/index.js");
   });
-
-  it("control c3: the gc (JS-host) graph keeps Node10 main resolution", () => {
-    const root = makeProject();
-    const graph = graphOf(join(root, "main.js"), "gc");
-    expect(graph).toContain("node_modules/dualpkg/dist/umd/dualpkg.js");
-    expect(graph).not.toContain("node_modules/dualpkg/index.js");
-  });
 });

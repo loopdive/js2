@@ -2,8 +2,8 @@
 //
 // #7953 — on the Prepared path a binding pattern over a dynamic value (#7928) binds in every declaration position:
 // a top-level `var`/`let`/`const` (its leaves are script globals) and a for-of head (the catch parameter is #7965's).
-// An array pattern's rest element collects the remaining iterator steps into a new array. Each compile takes seconds,
-// so the sub-checks are batched.
+// An array pattern's rest element collects the remaining iterator steps into a new array; object rest elements
+// are #8334's. Each compile takes seconds, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -142,15 +142,8 @@ var out = log + a + b + "|" + v + w + "|" + s + "|" + labelled([[1, [{ c: 1 }]],
 );
 
 it(
-  "an object rest element, a var for-of head, a write to a const leaf and a leaf sharing a function's name are refused by name",
+  "a leaf sharing a function's name is refused by name",
   async () => {
-    expect(await refusal(`function f(o) { var { a, ...r } = o; return a; } var out = f({ a: 1 });`)).toContain(
-      "object rest element in a dynamic binding pattern",
-    );
-    expect(await refusal(`function f(o) { for (var [a] of o) return a; } var out = f([[1]]);`)).toContain(
-      "for-of over a dynamic value with a var head",
-    );
-    expect(await refusal(`const [c] = [1]; c = 2; var out = c;`, runnerOptions())).toContain("const-write");
     expect(await refusal(`var [f] = [1]; function f() {} var out = typeof f;`, runnerOptions())).toContain(
       "shares its binding with a function declaration",
     );

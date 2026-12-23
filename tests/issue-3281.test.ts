@@ -37,7 +37,7 @@ async function runStandalone(body: string): Promise<{ result: number; envImports
   return { result, envImports };
 }
 
-async function compilesOn(body: string, target: "gc" | "standalone" | "wasi"): Promise<boolean> {
+async function compilesOn(body: string, target: "standalone" | "wasi"): Promise<boolean> {
   const src = `export function test(): number { ${body} }`;
   const r = await compile(src, { target });
   return r.success && !!r.binary;
@@ -103,7 +103,7 @@ describe("#3281 slice 1 — built-in global ctors still dispatch (compile reacha
   ];
   for (const [label, body] of cases) {
     it(`${label} compiles in gc mode`, async () => {
-      expect(await compilesOn(body, "gc")).toBe(true);
+      expect(await compilesOn(body, "standalone")).toBe(true);
     });
   }
 });

@@ -8,7 +8,7 @@
  */
 
 import type { IrSourceId, IrUnitId } from "./identity.js";
-import type { IrModuleBindingRefusal } from "./module-bindings.js";
+import type { IrModuleBindingRefusal } from "./modules/module-bindings.js";
 import type { IrPreparationStage, IrPreparationFailure } from "../shared/contracts/ir-preparation-failure.js";
 export type {
   IrPreparationStage,

@@ -102,8 +102,11 @@ describe("native string types-only core split", () => {
     expect(census.requests[0]!.binding).toBe(census.requests[1]!.binding);
     expect(census.requests[0]!.cacheKey).toBe(`__strlit_materialize:u16:${value}`);
     expect(census.globals.map((row) => row.cacheKey)).toStrictEqual([`u16:${"x".repeat(10000)}`, "u16:x"]);
-    expect(census.globals.map((row) => row.global.object)).toStrictEqual(module.globals);
     expect(census.functions).toHaveLength(1);
+    // (#7993) The materializer's flat global follows its private chunks.
+    expect(
+      [...census.globals.map((row) => row.global), census.functions[0]!.flatGlobal].map((token) => token.object),
+    ).toStrictEqual(module.globals);
     expect(census.functions[0]!.function.object).toBe(module.functions[0]);
     expect(census.functions[0]!.chunkGlobals).toStrictEqual([
       census.globals[0]!.global,
@@ -128,8 +131,10 @@ describe("native string types-only core split", () => {
     expect(requireCompletedNativeStringLiterals(tx, pack)).toBe(pack);
   });
 
+  // The layout audit runs at phase boundaries, not per query (#7354 Perf4): a descriptor altered before an
+  // operation is reported at the next freeze or seal.
   for (const phase of ["reserve", "lookup", "inventory", "fill", "completion"] as const)
-    it(`reauthenticates actual descriptor contents at ${phase}`, () => {
+    it(`reports descriptor contents altered before ${phase} at the next phase boundary`, () => {
       const positive = fixture();
       const good = reserveNativeStringLiteralResources(positive.tx, demands(false));
       expect(requireNativeStringLiteral(positive.tx, good, "then")).toBe(good.literals[0]);
@@ -137,7 +142,8 @@ describe("native string types-only core split", () => {
       positive.tx.freezeReservations();
       fillNativeStringLiteralResources(positive.tx, good);
       expect(requireCompletedNativeStringLiterals(positive.tx, good)).toBe(good);
-      const { tx, module } = fixture();
+      positive.tx.seal();
+      const { tx } = fixture();
       const types = reserveNativeStringLiteralTypes(tx, "strings", false);
       const pack = phase === "reserve" ? undefined : reserveNativeStringLiteralResources(tx, demands(false), types);
       if (phase === "fill" || phase === "completion") tx.freezeReservations();
@@ -145,15 +151,13 @@ describe("native string types-only core split", () => {
       const descriptor = types.types[0]!.object;
       if (descriptor.kind !== "array") throw new Error("expected string data array");
       descriptor.mutable = false;
-      const before = structuredClone(module);
-      expect(() => {
-        if (phase === "reserve") reserveNativeStringLiteralResources(tx, demands(false), types);
-        if (phase === "lookup") requireNativeStringLiteral(tx, pack!, "then");
-        if (phase === "inventory") nativeStringLiteralReservationInventory(tx, pack!);
-        if (phase === "fill") fillNativeStringLiteralResources(tx, pack!);
-        if (phase === "completion") requireCompletedNativeStringLiterals(tx, pack!);
-      }).toThrow(/altered/);
-      expect(module).toStrictEqual(before);
+      if (phase === "reserve") reserveNativeStringLiteralResources(tx, demands(false), types);
+      if (phase === "lookup") requireNativeStringLiteral(tx, pack!, "then");
+      if (phase === "inventory") nativeStringLiteralReservationInventory(tx, pack!);
+      if (phase === "fill") fillNativeStringLiteralResources(tx, pack!);
+      if (phase === "completion") requireCompletedNativeStringLiterals(tx, pack!);
+      expect(() => (tx.state === "reserving" ? tx.freezeReservations() : tx.seal())).toThrow("altered type descriptor");
+      expect(tx.state).toBe("failed");
     });
   for (const utf8 of [false, true])
     it(`preserves combined allocation and fill order, utf8=${utf8}`, () => {

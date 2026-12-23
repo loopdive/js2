@@ -7,9 +7,8 @@
 // synchronously available: the helper now drains the inner buffer directly
 // and rethrows a pendingThrow (§27.6.3.8).
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 import { buildImports } from "../src/runtime.js";
-import { jsFacingExports } from "./helpers/compile.js";
 
 interface HostRun {
   test: () => unknown;

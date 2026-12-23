@@ -412,6 +412,13 @@ export interface AsciiTokenRegion extends TokenClassifier, NonNullable<ReturnTyp
   readonly dispatch: string;
   readonly dispatchSource: string;
   readonly punctuation?: AsciiPunctuation;
+  readonly skip?: {
+    readonly method: string;
+    readonly source: string;
+    readonly preserve: string;
+    readonly consume: readonly number[];
+    readonly exit: readonly number[];
+  };
 }
 
 function propertyOf(expression: ts.Expression) {
@@ -547,7 +554,63 @@ function planAsciiPunctuation(
   if (keys.length) return { otherSource, terminal: finish.terminal, keys, bitmap };
 }
 
-/** The live context initialization and the following effectful statement precede the region. */
+function negatedOperand(expression: ts.Expression) {
+  const node = stripParens(expression);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return node.operand;
+}
+
+/** Only bypass a complete method whose admitted iterations have no effect beyond advancing this cursor. */
+function planTokenSkip(
+  statement: ts.Statement,
+  region: AsciiTokenRegion,
+  methods: ReturnType<typeof facts>["methods"],
+): AsciiTokenRegion["skip"] {
+  if (!ts.isIfStatement(statement) || statement.elseStatement) return;
+  const condition = stripParens(statement.expression);
+  if (!ts.isBinaryExpression(condition) || condition.operatorToken.kind !== ts.SyntaxKind.BarBarToken) return;
+  const left = negatedOperand(condition.left);
+  const right = negatedOperand(condition.right);
+  const flag = right && propertyOf(right);
+  if (!left || !identifier(left, region.context.text) || !flag || !identifier(flag.expression, region.context.text))
+    return;
+  const call = expressionOf(statement.thenStatement);
+  if (!call || !ts.isCallExpression(call) || call.questionDotToken || call.arguments.length) return;
+  const method = thisMember(call.expression);
+  const fn = method && methods.get(method);
+  if (!method || !fn || !fixedParameters(fn) || fn.parameters.length) return;
+  const label = singleStatement(fn.body);
+  if (!label || !ts.isLabeledStatement(label) || !ts.isWhileStatement(label.statement)) return;
+  const source = sourceMethodIdentity(fn);
+  if (!source) return;
+  // The receiver may itself be the options, context, string prototype or token namespace.
+  // Base region checks already separate the cursor and start fields from the other receiver operands.
+  const preserve = flag.name.text;
+  const aliasesWrite = (key: string) => key === region.position || key === region.save;
+  if (
+    [
+      method,
+      preserve,
+      region.locations,
+      region.override,
+      region.version,
+      region.wordMethod.name.text,
+      region.otherMethod.name.text,
+      "length",
+      "charCodeAt",
+    ].some(aliasesWrite) ||
+    (region.punctuation &&
+      (aliasesWrite(region.punctuation.terminal.name.text) ||
+        region.punctuation.keys.some(({ token }) => aliasesWrite(token.name.text))))
+  )
+    return;
+  // The enclosing probe has already authenticated this own data path as falsy.
+  // Reuse it for branches in the callee until a non-cursor effect forces a miss.
+  const loop = planAsciiSwitch(label.statement, region);
+  if (!loop || loop.position !== region.position || loop.input !== region.input) return;
+  return { method, source, preserve, consume: loop.consume, exit: loop.exit };
+}
+
+/** The original suffix always starts at the save, even when the preceding branch also admits a probe. */
 export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefined {
   const source = body.getSourceFile();
   if (
@@ -558,7 +621,7 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
     !isClosedJsModule(source)
   )
     return;
-  const [context, , save, locate, eof, route] = body.statements;
+  const [context, preceding, save, locate, eof, route] = body.statements;
   const local = localInitializer(context!);
   const state = tokenState(save!, locate!, eof!);
   const tail = tailRoute(route!);
@@ -581,10 +644,11 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
   ];
   if (
     new Set(keys).size !== keys.length ||
-    [state.locations.name.text, tail.override.name.text, classifier.version].includes(state.start)
+    // The destination may be on String.prototype itself. The scanner validates charCodeAt before the save.
+    [state.locations.name.text, tail.override.name.text, classifier.version, "charCodeAt"].includes(state.start)
   )
     return;
-  return {
+  const region: AsciiTokenRegion = {
     ...cursor,
     ...classifier,
     first: save!,
@@ -602,6 +666,8 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
       classifier.words,
     ),
   };
+  const skip = planTokenSkip(preceding!, region, module.methods);
+  return skip ? { ...region, skip } : region;
 }
 
 export interface AsciiTerminatedLoop {
@@ -907,6 +973,7 @@ export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
           found.add(plan.forwardSource);
           found.add(plan.readerSource);
           found.add(plan.dispatchSource);
+          if (plan.skip) found.add(plan.skip.source);
           if (plan.punctuation) found.add(plan.punctuation.otherSource);
         }
       }
@@ -925,6 +992,7 @@ function switchStep(
   value: number,
   position: string,
   label: string,
+  falsy?: Pick<AsciiTokenRegion, "options" | "locations">,
 ): "consume" | "exit" | undefined {
   const clauses = statement.caseBlock.clauses;
   let index = clauses.findIndex(
@@ -946,7 +1014,11 @@ function switchStep(
       return incremented ? "consume" : undefined;
     }
     if (ts.isIfStatement(stmt)) {
-      const result = evaluate(stmt.expression, character, value);
+      const flag = falsy && propertyOf(stmt.expression);
+      const result =
+        falsy && flag && flag.name.text === falsy.locations && thisMember(flag.expression) === falsy.options
+          ? false
+          : evaluate(stmt.expression, character, value);
       if (typeof result !== "boolean") return;
       return result ? walk(stmt.thenStatement) : stmt.elseStatement ? walk(stmt.elseStatement) : "next";
     }
@@ -972,7 +1044,7 @@ function switchStep(
 }
 
 /** Derive consume and exit masks independently. Unproved effects resume the exact source loop. */
-export function planAsciiSwitch(loop: ts.WhileStatement) {
+export function planAsciiSwitch(loop: ts.WhileStatement, falsy?: Pick<AsciiTokenRegion, "options" | "locations">) {
   const label = loop.parent;
   if (
     !ts.isLabeledStatement(label) ||
@@ -1020,7 +1092,7 @@ export function planAsciiSwitch(loop: ts.WhileStatement) {
   const consume = [0, 0, 0, 0],
     exit = [0, 0, 0, 0];
   for (let char = 0; char < 128; char++) {
-    const effect = switchStep(dispatch, local.name, char, position, label.label.text);
+    const effect = switchStep(dispatch, local.name, char, position, label.label.text, falsy);
     if (!effect) continue;
     const mask = effect === "consume" ? consume : exit;
     mask[char >>> 5]! |= 1 << (char & 31);

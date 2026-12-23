@@ -1,0 +1,316 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8071) The promise machinery the Promise family's algorithms share (§27.2.1-2): CreateResolvingFunctions, the
+ * settling of a promise with its reaction jobs, NewPromiseResolveThenableJob, and the drain of the realm's job queue
+ * (`js.object.enqueue-job`, `js.object.take-jobs`), which the initializer's last helper call is written as.
+ *
+ * A job is an argument vector whose first element is its kind: a reaction job `[state, reaction, argument]` (the state
+ * its promise settled in picks the reaction's handler), a thenable job `[THENABLE, promise, thenable, then]`. A
+ * reaction is `[resolve, reject, onFulfilled, onRejected]`: its capability's resolving functions (`undefined` where it
+ * has no capability: an Await's, (#8333) `dynamic-async-functions.ts`) and its handlers, `undefined` where the call of
+ * `then` passed none that is callable.
+ */
+import {
+  PROMISE_ABSTRACT_FUNCTIONS,
+  PROMISE_STATE,
+  type AbstractFunction,
+  type PromiseAbstractFunction,
+} from "../../shared/contracts/promise-members.js";
+import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_BIND } from "../core/closure-invocation-callables.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { seedBoundFunction } from "./dynamic-function-methods.js";
+import {
+  argumentCount,
+  argumentOf,
+  attempt,
+  callbackCall,
+  closureCall,
+  realmCall,
+  vectorOf,
+} from "./dynamic-realm-calls.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+
+/** A thenable job's kind: no settled state, so no reaction job's. */
+const THENABLE = PROMISE_STATE.pending;
+/** A reaction's handler for the settled state `s` is its element `s + 1`, after the two resolving functions. */
+const HANDLER_OFFSET = 1;
+/** The name the Calls of the jobs report where the program has no function dispatcher. */
+const CALLER = "Promise job";
+
+/** The pair CreateResolvingFunctions (§27.2.1.3) makes for one promise. */
+export interface ResolvingFunctions {
+  readonly instrs: IrInstr[];
+  readonly resolve: IrValueId;
+  readonly reject: IrValueId;
+}
+
+/**
+ * (#8091) CreateBuiltinFunction of the anonymous built-in `kind` (§27.2's abstract closures) over `state`, into
+ * `result`: a bound function of the built-in, whose call passes `state` before its own arguments, named "" with the
+ * built-in's `length`, without [[Construct]].
+ */
+export function promiseFunction(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  kind: PromiseAbstractFunction | AbstractFunction,
+  state: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const { id, length } = typeof kind === "string" ? PROMISE_ABSTRACT_FUNCTIONS[kind] : kind;
+  const [absent, target, bindings, name, nameValue, count] = Array.from({ length: 6 }, b.fresh);
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...b.realmIntrinsic(id, target),
+    ...vectorOf(b, [absent, ...state], bindings),
+    closureCall(IR_CLOSURE_BIND, [target, bindings], result),
+    b.text("", name),
+    carried(name, nameValue),
+    numberConst(length, count),
+    ...seedBoundFunction(b, result, nameValue, count),
+  ];
+}
+
+/**
+ * CreateResolvingFunctions(`promise`): each function is the anonymous built-in's over `promise` and the pair's one
+ * [[AlreadyResolved]] record (an empty argument vector).
+ */
+export function createResolvingFunctions(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+): ResolvingFunctions {
+  const [absent, record, resolve, reject] = Array.from({ length: 4 }, b.fresh);
+  return {
+    resolve,
+    reject,
+    instrs: [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...vectorOf(b, [absent], record, 0),
+      ...promiseFunction(b, instr, "resolve", [promise, record], resolve),
+      ...promiseFunction(b, instr, "reject", [promise, record], reject),
+    ],
+  };
+}
+
+/** Enqueue the job of kind `kind` (an f64) with `elements` (§9.5 HostEnqueuePromiseJob). */
+function enqueue(b: ObjectStaticBuilders, instr: IrInstr, kind: IrValueId, elements: readonly IrValueId[]): IrInstr[] {
+  const [boxed, job] = [b.fresh(), b.fresh()];
+  return [
+    b.intrinsic(instr, "js.number.box", [kind], boxed),
+    ...vectorOf(b, [boxed, ...elements], job),
+    realmCall("js.object.enqueue-job", [job]),
+  ];
+}
+
+/** Enqueue NewPromiseReactionJob(`reaction`, `argument`) of a promise settled in the f64 `state`. */
+export const enqueueReactionJob = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  state: IrValueId,
+  reaction: IrValueId,
+  argument: IrValueId,
+): IrInstr[] => enqueue(b, instr, state, [reaction, argument]);
+
+/** Enqueue NewPromiseResolveThenableJob(`promise`, `thenable`, `then`). */
+export function enqueueThenableJob(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  thenable: IrValueId,
+  then: IrValueId,
+): IrInstr[] {
+  const kind = b.fresh();
+  return [numberConst(THENABLE, kind), ...enqueue(b, instr, kind, [promise, thenable, then])];
+}
+
+/**
+ * FulfillPromise / RejectPromise (§27.2.1.4, §27.2.1.7) of the pending `promise` into `state` with `value`, then
+ * TriggerPromiseReactions: one reaction job per reaction it held, in order.
+ */
+export function settlePromise(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  state: typeof PROMISE_STATE.fulfilled | typeof PROMISE_STATE.rejected,
+  value: IrValueId,
+): IrInstr[] {
+  const [settled, reactions, zero, count] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  return [
+    numberConst(state, settled),
+    realmCall("js.object.promise-settle", [promise, settled, value], reactions),
+    numberConst(0, zero),
+    argumentCount(reactions, count),
+    ...forEachArgument(b, "promise reaction index", reactions, zero, count, (reaction) =>
+      enqueueReactionJob(b, instr, settled, reaction, value),
+    ),
+  ];
+}
+
+/** Call(`fn`, undefined, «`argument`») for its effects. */
+export function callWith(b: ObjectStaticBuilders, instr: IrInstr, fn: IrValueId, argument: IrValueId): IrInstr[] {
+  const absent = b.fresh();
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...callbackCall(b, instr, CALLER, fn, absent, [argument], b.fresh()),
+  ];
+}
+
+/**
+ * The settling of a completion by a pair of resolving functions: which of them is called, and with what, is recorded
+ * while the completion is caught, and `call` makes that one call after it, so a throw of the function is not caught.
+ */
+export function settlement(b: ObjectStaticBuilders, instr: IrInstr, resolve: IrValueId, reject: IrValueId) {
+  const settler = b.slot("promise settler", { kind: "externref" });
+  const settled = b.slot("promise settled value", { kind: "externref" });
+  const [outcome, fn, value] = [b.fresh(), b.fresh(), b.fresh()];
+  const recorded = (with_: IrValueId, argument: IrValueId): IrInstr[] => [
+    writeSlot(settler, with_),
+    writeSlot(settled, argument),
+  ];
+  return {
+    fulfilled: (argument: IrValueId) => recorded(resolve, argument),
+    rejected: (argument: IrValueId) => recorded(reject, argument),
+    /** What `run` answers fulfills and what it throws rejects. */
+    completed: (run: Arm): IrInstr =>
+      attempt(b, "promise completion error", [...run(outcome), ...recorded(resolve, outcome)], (error) =>
+        recorded(reject, error),
+      ),
+    call: [readSlot(settler, fn, CARRIER), readSlot(settled, value, CARRIER), ...callWith(b, instr, fn, value)],
+  };
+}
+
+/**
+ * NewPromiseReactionJob's job (§27.2.2.1) of a promise settled in the f64 `state`: the handler's result resolves the
+ * derived promise and its throw rejects it; without a handler the argument passes through, fulfilling or rejecting as
+ * the promise settled. Either way one resolving function is called once, after the handler, where the reaction has a
+ * capability (step 1.f).
+ */
+function reactionJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId, state: IrValueId): IrInstr[] {
+  const [reaction, argument] = [argumentOf(b, job, 1), argumentOf(b, job, 2)];
+  const [resolve, reject] = [argumentOf(b, reaction.value, 0), argumentOf(b, reaction.value, 1)];
+  const [offset, position, handler, fulfilled, isFulfilled, absent] = Array.from({ length: 6 }, b.fresh);
+  const settle = settlement(b, instr, resolve.value, reject.value);
+  const unhandled = b.holds(instr, handler, ["undefined"]);
+  // (#8333) Only an Await's reaction has no capability, so only a program with an async function asks.
+  const withoutCapability = holdsFamily(b.program, "asyncFunction")
+    ? b.holds(instr, resolve.value, ["undefined"])
+    : undefined;
+  return [
+    ...reaction.instrs,
+    ...argument.instrs,
+    ...resolve.instrs,
+    ...reject.instrs,
+    numberConst(HANDLER_OFFSET, offset),
+    { kind: "binary", op: "f64.add", lhs: state, rhs: offset, result: position, resultType: F64 },
+    closureCall(IR_CLOSURE_ARGUMENT, [reaction.value, position], handler),
+    ...unhandled.instrs,
+    statementIf(
+      unhandled.cond,
+      [
+        numberConst(PROMISE_STATE.fulfilled, fulfilled),
+        { kind: "binary", op: "f64.eq", lhs: state, rhs: fulfilled, result: isFulfilled, resultType: BOOLEAN },
+        statementIf(isFulfilled, settle.fulfilled(argument.value), settle.rejected(argument.value)),
+      ],
+      [
+        b.intrinsic(instr, "js.value.undefined", [], absent),
+        settle.completed((r) => callbackCall(b, instr, CALLER, handler, absent, [argument.value], r)),
+      ],
+    ),
+    ...(withoutCapability
+      ? [...withoutCapability.instrs, statementIf(withoutCapability.cond, [], settle.call)]
+      : settle.call),
+  ];
+}
+
+/** NewPromiseResolveThenableJob's job (§27.2.2.2): `then` called on the thenable with fresh resolving functions. */
+function thenableJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): IrInstr[] {
+  const [promise, thenable, then] = [1, 2, 3].map((index) => argumentOf(b, job, index));
+  const resolving = createResolvingFunctions(b, instr, promise!.value);
+  return [
+    ...promise!.instrs,
+    ...thenable!.instrs,
+    ...then!.instrs,
+    ...resolving.instrs,
+    attempt(
+      b,
+      "promise thenable error",
+      callbackCall(b, instr, CALLER, then!.value, thenable!.value, [resolving.resolve, resolving.reject], b.fresh()),
+      (error) => callWith(b, instr, resolving.reject, error),
+    ),
+  ];
+}
+
+/** The job `job`, by its kind. */
+function runJob(b: ObjectStaticBuilders, instr: IrInstr, job: IrValueId): IrInstr[] {
+  const kindOf = argumentOf(b, job, 0);
+  const [kind, thenable, isThenable] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...kindOf.instrs,
+    b.intrinsic(instr, "js.number.unbox", [kindOf.value], kind),
+    numberConst(THENABLE, thenable),
+    { kind: "binary", op: "f64.eq", lhs: kind, rhs: thenable, result: isThenable, resultType: BOOLEAN },
+    statementIf(isThenable, thenableJob(b, instr, job), reactionJob(b, instr, job, kind)),
+  ];
+}
+
+/**
+ * The legalized helper call `__ir_realm_drain_jobs()` that ends the initializer: the queued jobs run in order, those
+ * they enqueue after them, until the queue stays empty (the script is done, §9.5: no execution context is running).
+ */
+export function drainJobs(b: ObjectStaticBuilders, instr: IrInstr): IrInstr[] {
+  const queue = b.slot("promise jobs", { kind: "externref" });
+  const [first, current, empty, pending, jobs, zero, count, next] = Array.from({ length: 8 }, b.fresh);
+  return [
+    realmCall("js.object.take-jobs", [], first),
+    writeSlot(queue, first),
+    {
+      kind: "while.loop",
+      cond: [
+        readSlot(queue, current, CARRIER),
+        { kind: "unary", op: "ref.is_null", rand: current, result: empty, resultType: BOOLEAN },
+        { kind: "unary", op: "i32.eqz", rand: empty, result: pending, resultType: BOOLEAN },
+      ],
+      condValue: pending,
+      body: [
+        readSlot(queue, jobs, CARRIER),
+        numberConst(0, zero),
+        argumentCount(jobs, count),
+        ...forEachArgument(b, "promise job index", jobs, zero, count, (job) => runJob(b, instr, job)),
+        realmCall("js.object.take-jobs", [], next),
+        writeSlot(queue, next),
+      ],
+      result: null,
+      resultType: null,
+    },
+  ];
+}
+
+/**
+ * PerformPromiseThen's steps 9-12 (§27.2.5.4.1) for `reaction` on `promise`, which is in the f64 `state`: appended
+ * while the promise is pending, else its job enqueued with the promise's result.
+ */
+export function reactTo(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  promise: IrValueId,
+  state: IrValueId,
+  reaction: IrValueId,
+): IrInstr[] {
+  const [pending, isPending, settledWith] = Array.from({ length: 3 }, b.fresh);
+  return [
+    numberConst(PROMISE_STATE.pending, pending),
+    { kind: "binary", op: "f64.eq", lhs: state, rhs: pending, result: isPending, resultType: BOOLEAN },
+    statementIf(
+      isPending,
+      [realmCall("js.object.promise-react", [promise, reaction])],
+      [
+        realmCall("js.object.promise-result", [promise], settledWith),
+        ...enqueueReactionJob(b, instr, state, reaction, settledWith),
+      ],
+    ),
+  ];
+}

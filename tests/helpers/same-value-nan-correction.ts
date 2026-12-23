@@ -75,16 +75,23 @@ export function beforeStrictEqualityFold(source: string): string {
   return previous;
 }
 const strictFamilyHash = "5da61b10098455d89646b7b5503331a30d64e640fd1deac643207fa5414d0432";
+// #8194 changes only the native string arm. Both authenticated revisions
+// replay the same immutable predecessor of the operand-family dispatch.
+const nativeStringHash = "536dffefe6efe2de00f632ba5bf85bea58a69be2ee22615b3f813f326a6a7091";
+const isFamilySource = (source: string) => {
+  const digest = hash(source);
+  return digest === strictFamilyHash || digest === nativeStringHash;
+};
 /** Authenticate the new source before loading the immutable input of the older fold replay. */
 export function beforeFirstOperandStrictEquality(source: string): string {
-  if (hash(source) !== strictFamilyHash) throw Error("strict-equality family source mismatch");
+  if (!isFamilySource(source)) throw Error("strict-equality family source mismatch");
   const previous = readFileSync(new URL("../fixtures/same-value/strict-equality-fold.ts.txt", import.meta.url), "utf8");
   if (hash(previous) !== foldHash) throw Error("strict-equality family retained source mismatch");
   return previous;
 }
 export function beforeSameValueNaNCorrection(path: string, source: string): string {
   if (path !== sameValueNaNPath || hash(source) === beforeHash) return source;
-  const folded = hash(source) === strictFamilyHash ? beforeFirstOperandStrictEquality(source) : source;
+  const folded = isFamilySource(source) ? beforeFirstOperandStrictEquality(source) : source;
   const corrected = hash(folded) === foldHash ? beforeStrictEqualityFold(folded) : folded;
   const before = applySameValueNaNCorrection(corrected, true);
   if (applySameValueNaNCorrection(before, false) !== corrected) throw Error("SameValue NaN replay mismatch");

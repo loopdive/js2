@@ -4,7 +4,7 @@ import { irSupportGlobalRef } from "../ir/abi-bindings.js";
 import { irSupportFuncRef, irUnitCallableBindingId, irUnitFuncRef } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrUnitId } from "../ir/identity.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { FuncHandle, FuncTypeDef, GlobalDef, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
@@ -22,7 +22,7 @@ import {
   type PreparedCallableBoundaryCandidate,
   type PreparedCallableBoundaryIssueInput,
   type PreparedCallableBoundarySemanticSignature,
-} from "../ir/prepared-callable-boundary.js";
+} from "../legacy/ir-bridge/prepared-callable-boundary.js";
 
 interface SourceCallableObservation {
   readonly unitId: IrUnitId;

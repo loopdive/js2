@@ -173,15 +173,16 @@ describe("#5353 the parent pre-warms before the fork pool starts", () => {
     const workflow = read(".github", "workflows", "test262-sharded.yml");
     expect(workflow).toContain("scripts/prewarm-temporal-provider.mjs");
     expect(workflow).toContain("temporal-provider-${{ github.run_id }}");
-    // Both shard jobs must depend on it, or a shard races an artifact that is
+    // The shard job must depend on it, or a shard races an artifact that is
     // not there yet and silently runs unlinked.
     // (#7537) `test262-shard` also needs the plan for its scope; read the list, not its layout.
-    const job = workflow.slice(workflow.indexOf("  test262-shard:\n"), workflow.indexOf("  test262-shard-mg:\n"));
+    const job = workflow.slice(workflow.indexOf("  test262-shard:\n"), workflow.indexOf("  merge-report:\n"));
     const needs = (job.match(/needs:\s*\[([^\]]*)\]/)?.[1] ?? "").split(",").map((n) => n.trim());
     expect(needs).toEqual(
       expect.arrayContaining(["changes", "mg-artifact-probe", "runtime-eval-provider", "temporal-provider"]),
     );
-    expect(workflow.match(/needs: \[changes, runtime-eval-provider, temporal-provider\]/)).not.toBeNull();
+    // (#8057) The second shard job (`test262-shard-mg`) is deleted.
+    expect(workflow).not.toContain("\n  test262-shard-mg:\n");
     expect(workflow).toContain("JS2WASM_TEMPORAL_CACHE: .test262-cache/temporal");
   });
 

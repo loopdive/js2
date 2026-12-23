@@ -24,10 +24,10 @@ import {
   planLinearMemory,
   type LinearAllocationSitePlan,
 } from "../src/ir/analysis/linear-memory-plan.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
-import { PORFFOR_KIND_NAMES, porfforRendererOutputText, type PorfforNode } from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
+import { PORFFOR_KIND_NAMES, porfforRendererOutputText, type PorfforNode } from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

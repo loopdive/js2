@@ -91,7 +91,7 @@ import {
   nativeSourceClosureResolver,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import type { IrLowerResolver } from "../../src/ir/backend/lower-contracts.js";
 
 export function mixedFoundation(displaced = false) {
@@ -399,7 +399,7 @@ export function mixedRuntime(displaced = false) {
         kind: "native",
         typeIdx: nativeType.typeIndex,
         native: {
-          metadataId: metadata.metadata.id,
+          metadataId: metadata.metadataOrdinal,
           liftedTypeIdx: metadata.signature.liftedFuncTypeIndex,
           singleton: ns,
           singletonExtern: true,
@@ -485,7 +485,7 @@ export function mixedRuntime(displaced = false) {
       ...prefix,
       { op: "struct.new", typeIdx: f.pack.types.objectPrototype.typeIndex },
       { op: "global.set", index: op },
-      ...native([n(metadata.metadata.id)], [n(0)], [global(op), { op: "extern.convert_any" }]),
+      ...native([n(metadata.metadataOrdinal)], [n(0)], [global(op), { op: "extern.convert_any" }]),
       { op: "global.set", index: ns },
       global(ns),
       { op: "global.set", index: tx.physicalIndex(f.pack.anchors.functionPrototype) },
@@ -505,7 +505,7 @@ export function mixedRuntime(displaced = false) {
   tx.fillFunction(controls.wrongLift!, {
     locals: [],
     body: native(
-      [n(metadata.metadata.id)],
+      [n(metadata.metadataOrdinal)],
       [n(0)],
       [global(op), { op: "extern.convert_any" }],
       controls.callCaptured!.handle,
@@ -744,5 +744,5 @@ export function mixedRuntime(displaced = false) {
   tx.seal();
   const wasm = new WebAssembly.Module(emitBinary(f.module) as BufferSource);
   const api = new WebAssembly.Instance(wasm).exports as Record<string, any>;
-  return { r, wasm, api, operands, metadataId: metadata.metadata.id };
+  return { r, wasm, api, operands, metadataId: metadata.metadataOrdinal };
 }

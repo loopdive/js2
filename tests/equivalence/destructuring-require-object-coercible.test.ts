@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.ts";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #846 — Destructuring a `null`/`undefined` value must throw TypeError, even
 // for an EMPTY object binding pattern.

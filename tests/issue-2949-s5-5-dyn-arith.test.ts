@@ -42,7 +42,8 @@ import { addUnionImports, createCodegenContext } from "../src/codegen/index.js";
 import { mintDefinedFunc, pushDefinedFunc } from "../src/codegen/func-space.js";
 import { addFuncType } from "../src/codegen/registry/types.js";
 import type { CodegenContext } from "../src/codegen/context/types.js";
-import { FMOD_FN, ensureFmod } from "../src/codegen/fmod.js";
+import { ensureFmod } from "../src/codegen/fmod.js";
+import { FMOD_FN } from "../src/shared/contracts/number-remainder-helpers.js";
 // #3954 phase 1 — `IrType`'s dynamic leaf carries an opaque TagId, so a
 // refinement is named through the JS tag domain, not the enum.
 import { analyzeSource } from "../src/checker/index.js";
@@ -55,12 +56,12 @@ import {
   irDynamic,
   irVal,
   lowerIrFunctionToWasm,
-  makeDynamicLowering,
   verifyIrFunction,
   type IrFunction,
   type IrLowerResolver,
   type IrType,
 } from "../src/ir/index.js";
+import { makeDynamicLowering } from "../src/legacy/ir-bridge/integration.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import type { FuncTypeDef } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
@@ -247,7 +248,7 @@ describe("#2949 S5.5 — from-ast lowers dynamic numeric arithmetic via dyn.to_n
     expect(fn.blocks.flatMap((b) => b.instrs).find((i) => i.kind === "unary")).toMatchObject({ op: "i32.eqz" });
   });
 
-  it("`+` stays EXCLUDED from the numeric arm (concat dispatch), a non-f64 counter-operand demotes, bitwise lowers", () => {
+  it("`+` stays EXCLUDED from the numeric arm (concat dispatch), `-` reads a string counter-operand, bitwise lowers", () => {
     // `x + 1` on a dynamic operand must NOT take a numeric fast path — JS `+`
     // is ToPrimitive + concat-or-add, so ToNumber-ing the operand is wrong.
     //
@@ -256,17 +257,19 @@ describe("#2949 S5.5 — from-ast lowers dynamic numeric arithmetic via dyn.to_n
     // `lowerBinary` is now conditioned on `!expressionProducesDynamic(...)`
     // for BOTH operands, so a dynamic operand skips the throw and lowers to a
     // call to the safe runtime helper instead. Same exclusion, expressed in IR
-    // rather than by demoting — so assert the exclusion directly (no
-    // `dyn.to_number`; the helper does the dispatch) rather than asserting the
-    // old escape hatch.
+    // rather than by demoting — so assert the exclusion directly: both
+    // operands reach the helper unconverted, and the one `dyn.to_number` is
+    // the f64 return reading the helper's dynamic result.
     const addFn = irFromSource(`export function add(x) { return x + 1; }`, [DYN], F64);
-    expect(instrKinds(addFn)).not.toContain("dyn.to_number");
+    expect(instrKinds(addFn)).toEqual(["const", "box", "call", "dyn.to_number"]);
     expect(addFn.blocks.flatMap((b) => b.instrs).find((i) => i.kind === "call")).toMatchObject({
       target: { name: "__ir_dyn_add" },
     });
-    // A string counter-operand cannot feed the numeric arm (relOperandToF64
-    // returns null) — the mixed string/dynamic pair demotes.
-    expect(() => irFromSource(`export function subs(x) { return x - "a"; }`, [DYN], F64)).toThrow();
+    // `-` is a ToNumber reader of both operands (§13.15.3), so a string counter-operand is boxed and read through
+    // `dyn.to_number` like the dynamic one.
+    const subs = irFromSource(`export function subs(x) { return x - "a"; }`, [DYN], F64);
+    expect(verifyIrFunction(subs)).toEqual([]);
+    expect(instrKinds(subs)).toEqual(["string.const", "box", "dyn.to_number", "dyn.to_number", "binary"]);
     // (#7106) A bitwise operator is a ToNumber reader too: ToNumber, then ToInt32.
     const band = irFromSource(`export function band(x) { return x & 1; }`, [DYN], F64);
     expect(verifyIrFunction(band)).toEqual([]);

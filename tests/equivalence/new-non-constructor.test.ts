@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { compile, type CompileResult } from "../../src/index.js";
+import { type CompileResult } from "../../src/index.js";
+import { compile } from "./standalone-helpers.js";
 import { wrapTest } from "../test262-runner.js";
 import { readFileSync } from "node:fs";
 

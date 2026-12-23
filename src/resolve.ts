@@ -2,11 +2,13 @@
 import * as path from "path";
 import { ts } from "./ts-api.js";
 import type { CompileOptions } from "./index.js";
-import { type CjsRewriteOptions, rewriteCjsRequire } from "./cjs-rewrite.js";
+import type { ProjectModuleResolutions } from "./checker/multi-file-paths.js";
+import { rewriteCjsRequire } from "./cjs-rewrite.js";
 import { foldStandaloneProcessEnvBranches } from "./cjs-standalone-env-fold.js";
 import { hoistStandaloneNestedRequires } from "./cjs-standalone-nested-require.js";
 import { getDefaultEnvironment } from "./env.js";
 import { resolveConsumerDrivenImports } from "./resolve/consumer-driven-barrels.js";
+import { requestedCompileTarget } from "./target-profile.js";
 
 export interface ModuleResolutionDiagnostic {
   message: string;
@@ -56,13 +58,6 @@ export class ModuleResolver {
    */
   private readonly esmPackageExports: boolean;
   /**
-   * (#6751) Options for the CJS rewrite this resolver applies. Host-free
-   * targets also observe `module.exports` writes made through an alias of
-   * `module`; the JS-host rewrite is unchanged.
-   */
-  readonly cjsRewriteOptions: CjsRewriteOptions;
-
-  /**
    * Create a resolver rooted at a directory.
    *
    * @param rootDir - Directory that bare and relative specifiers resolve against.
@@ -76,10 +71,10 @@ export class ModuleResolver {
     this.extensions = options?.resolve?.extensions ?? [".ts", ".tsx", ".d.ts"];
     this.consumerDrivenBarrels = options?.resolve?.consumerDrivenBarrels === true;
     const define = options?.define;
-    this.esmPackageExports = options?.target === "standalone";
-    this.cjsRewriteOptions = { aliasedModuleExports: (options?.target ?? "gc") !== "gc" };
+    const target = requestedCompileTarget(options);
+    this.esmPackageExports = target === "standalone";
     this.foldSource =
-      options?.target === "standalone"
+      target === "standalone"
         ? (source, filePath) =>
             hoistStandaloneNestedRequires(
               foldStandaloneProcessEnvBranches(source, define),
@@ -771,7 +766,7 @@ export function resolveAllImports(entryFile: string, resolver: ModuleResolver): 
     // Rewrite CJS `const X = require('Y')` to ESM `import X from 'Y'` so the
     // dependency-walk below picks up CommonJS modules' transitive deps the same
     // way it picks up ESM ones (#1279).
-    const rewritten = rewriteCjsRequire(content, resolver.cjsRewriteOptions);
+    const rewritten = rewriteCjsRequire(content);
     // (#6855) Only a file the rewrite left untouched is pure ESM: its import /
     // export-from edges are real ESM `import`s, resolved through `exports`
     // under the `import` condition. A rewritten `require` keeps Node10.
@@ -855,4 +850,46 @@ export function resolveAllImports(entryFile: string, resolver: ModuleResolver): 
 
   visit(path.resolve(entryFile));
   return resolved;
+}
+
+/** A resolved import graph in the shape the multi-file compilers take (see `keyedProjectGraph`). */
+export interface KeyedProjectGraph {
+  /** Each file's source, keyed by its path from the root directory (`./`-prefixed unless it starts with a dot). */
+  readonly files: Record<string, string>;
+  /** Canonical file path to its key in `files`. */
+  readonly fileKeys: Map<string, string>;
+  /** Importer key to specifier to target key, as the resolver found each import on disk. */
+  readonly projectResolutions: ProjectModuleResolutions;
+}
+
+/**
+ * Key `resolveAllImports`' graph for the multi-file compilers, with the exact importer → specifier → target edges
+ * found against the physical filesystem. The virtual checker cannot reconstruct bare-specifier or pnpm resolution
+ * from flattened in-memory file names (#3654), so a compile of `files` needs `projectResolutions` too.
+ */
+export function keyedProjectGraph(
+  allFiles: ReadonlyMap<string, string>,
+  rootDir: string,
+  resolver: ModuleResolver,
+): KeyedProjectGraph {
+  const files: Record<string, string> = {};
+  const fileKeys = new Map<string, string>();
+  for (const [filePath, content] of allFiles) {
+    const relPath = path.relative(rootDir, filePath);
+    const key = relPath.startsWith(".") ? relPath : `./${relPath}`;
+    files[key] = content;
+    fileKeys.set(resolver.canonicalize(filePath), key);
+  }
+  const projectResolutions: ProjectModuleResolutions = {};
+  for (const filePath of allFiles.keys()) {
+    const importerKey = fileKeys.get(resolver.canonicalize(filePath));
+    if (!importerKey) continue;
+    const resolutions: Record<string, string> = {};
+    for (const [specifier, targetPath] of resolver.getResolvedImports(filePath)) {
+      const targetKey = fileKeys.get(resolver.canonicalize(targetPath));
+      if (targetKey) resolutions[specifier] = targetKey;
+    }
+    if (Object.keys(resolutions).length > 0) projectResolutions[importerKey] = resolutions;
+  }
+  return { files, fileKeys, projectResolutions };
 }

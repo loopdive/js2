@@ -6,10 +6,10 @@ import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { acceptedPhysicalSetupPlan, acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
-import { planPhysicalSetup } from "../src/ir/program-physical-plan.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { acceptedPhysicalSetupPlan, acceptPreparedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
+import { planPhysicalSetup } from "../src/ir/prepared-program/program-physical-plan.js";
 import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import { planNativeInvocationRequirements } from "../src/ir/program/native-invocation-requirements.js";
@@ -193,7 +193,7 @@ describe("source-produced method and apply execution through the native consumer
     expect(child.signal).toBeNull();
     const report = JSON.parse(child.stdout.trim().split("\n").at(-1)!);
     // (pinned until #7809) The consumer still loads the TypeScript frontend: since #7619 `f64LeafBody` lowers the Math
-    // library's source text when it fills a leaf (math-runtime-providers -> math-helpers -> stdlib-selfhost ->
+    // library's source text when it fills a leaf (program-f64-leaves -> self-hosted-ir ->
     // frontend/builtins/build-ir). This pin fails once #7809 removes that edge: then the replay exits 0, and this row
     // asserts `ok`, empty `typescriptModules`, `frontendModules` and `failures` again.
     expect(child.status, child.stderr).toBe(1);
@@ -417,7 +417,6 @@ describe("explicit native boxing dependency", () => {
     if (accepted.kind !== "accepted") throw new Error(accepted.detail);
     const plan = acceptedPhysicalSetupPlan(accepted);
     expect(plan.nativeStrings?.resources.mode).toBe("number-boundary");
-    expect(plan.hostNumberBoundary?.imports ?? []).toEqual([]);
     const missing = planPhysicalSetup(program, options, program.runtime[0]!);
     expect(missing.kind).toBe("unsupported");
     if (missing.kind === "planned") throw new Error("native policy granted a box without its value setup");

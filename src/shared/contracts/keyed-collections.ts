@@ -3,8 +3,23 @@
 /** A prototype member: its name and `length`. */
 type Member = readonly [name: string, length: number];
 
-/** The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each). */
-export type CollectionMethod = "add" | "clear" | "delete" | "forEach" | "get" | "has" | "set";
+/**
+ * The prototype methods that have an algorithm on the Prepared path (`dynamic-collections.ts` holds one for each;
+ * (#8126) the iteration kinds create an iterator object, `dynamic-collection-iterators.ts`).
+ */
+export type CollectionMethod =
+  | "add"
+  | "clear"
+  | "delete"
+  | "forEach"
+  | "get"
+  | "getOrInsert"
+  | "getOrInsertComputed"
+  | "has"
+  | "set"
+  | CollectionIterationKind;
+/** (#8126) The methods that create an iterator object, each named by its kind (`ITERATION_KINDS`). */
+export type CollectionIterationKind = "entries" | "keys" | "values";
 
 /**
  * (#7933) One keyed collection constructor (§24.1-24.4): its prototype's members, of which `native` have an algorithm
@@ -17,8 +32,14 @@ export interface KeyedCollection {
   readonly members: readonly Member[];
   readonly native: readonly CollectionMethod[];
   /** A member that is another member's function object (§24.2.3.8: `Set.prototype.keys` is `values`). */
-  readonly aliases?: readonly (readonly [name: string, target: string])[];
+  readonly aliases?: readonly (readonly [name: string, target: CollectionMethod])[];
 }
+
+/** (#8126) The members of `collection` that have an algorithm, by name: each native method, and an alias of one. */
+export const nativeCollectionMembers = ({ native, aliases = [] }: KeyedCollection) => [
+  ...native.map((name) => [name, name] as const),
+  ...aliases.filter(([, target]) => native.includes(target)),
+];
 
 const LOOKUPS: readonly Member[] = [
   ["delete", 1],
@@ -53,14 +74,26 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ...KEYED, ["keys", 0]],
-    native: ["clear", "delete", "forEach", "get", "has", "set"],
+    native: [
+      "clear",
+      "delete",
+      "entries",
+      "forEach",
+      "get",
+      "getOrInsert",
+      "getOrInsertComputed",
+      "has",
+      "keys",
+      "set",
+      "values",
+    ],
   },
   {
     name: "Set",
     keyed: false,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ["add", 1], ...SET_ALGEBRA],
-    native: ["add", "clear", "delete", "forEach", "has"],
+    native: ["add", "clear", "delete", "entries", "forEach", "has", "values"],
     aliases: [["keys", "values"]],
   },
   {
@@ -68,17 +101,18 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: true,
     members: [...LOOKUPS, ...KEYED],
-    native: ["delete", "get", "has", "set"],
+    native: ["delete", "get", "getOrInsert", "getOrInsertComputed", "has", "set"],
   },
   { name: "WeakSet", keyed: false, weak: true, members: [...LOOKUPS, ["add", 1]], native: ["add", "delete", "has"] },
 ]);
 export type KeyedCollectionName = KeyedCollection["name"];
 
-/** The brand of each collection's internal slot ([[MapData]], …): the bits after the catalog's `REALM_BRAND`. */
-export const COLLECTION_BRAND = { Map: 0x100000, Set: 0x200000, WeakMap: 0x400000, WeakSet: 0x800000 } as const;
-
 /** The catalog id of the `size` getter of a collection that is not weak (§24.1.3.10, §24.2.3.9). */
 export const collectionSizeGetterId = (name: KeyedCollectionName): string => `%get ${name}.prototype.size%`;
+/** The collections that are not weak: those with a `size` getter. */
+export const SIZED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze(
+  KEYED_COLLECTIONS.filter(({ weak }) => !weak),
+);
 
 /** What `js.object.collection-entry(collection, index, part)` reads of an entry. */
 export const COLLECTION_ENTRY = { key: 0, value: 1 } as const;

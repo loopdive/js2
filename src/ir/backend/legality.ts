@@ -15,8 +15,6 @@ export { verifyIrBackendLegality } from "../analysis/backend-legality.js";
 
 /** Source/target features whose availability is known before IR construction. */
 export type IrBackendTargetCapability =
-  | "host-date-snapshot"
-  | "host-regexp-constructor"
   | "standalone-function-prototype-call"
   | "native-regexp"
   | "native-regexp-object"
@@ -32,7 +30,6 @@ export type IrBackendTargetCapability =
   | "native-arguments-length"
   | "native-current-this"
   | "native-own-property-test"
-  | "host-dynamic-method-call"
   | "native-own-property-introspection"
   | "native-array-is-array"
   | "native-number-conversion"
@@ -53,55 +50,22 @@ export type IrBackendTargetCapability =
  */
 export interface IrBackendTargetProfile {
   readonly backend: IrBackendKind;
-  readonly target: "gc" | "linear" | "standalone" | "wasi";
-  readonly allowHostImports: boolean;
+  readonly target: CompileTargetProfile["target"];
   /** Legacy fast-array storage has a distinct ABI not yet represented in IR. */
   readonly fast?: boolean;
-  /**
-   * (#7338) A JS environment under the native-first policy, projected as
-   * standalone. Read only by a capability measured on the host-free target
-   * alone, so that the JS environment's output does not move with it. Retired
-   * with that capability's split: when the JS environment adopts the statics
-   * table and `object-create-call.ts` folds into it.
-   */
-  readonly nativeRegimeInJs?: true;
 }
 
 /**
- * Exact IR projection of the compiler's normalized target policy (#4396).
- *
- * `allowHostImports` means ambient JavaScript capability imports, not JS value
- * interop. A JS value bridge may remain enabled when this is false.
- */
-export function projectIrBackendTargetProfile(
-  profile: CompileTargetProfile,
-  options: { readonly fast?: boolean } = {},
-): IrBackendTargetProfile {
-  // (#5385) The IR asks a SEMANTIC question here ("which provider regime lowers
-  // this?"), not an environment one. A JS-environment build under the
-  // native-first policy lowers with the standalone regime and never receives
-  // an implicit host semantic import, so it projects exactly like standalone.
-  const nativeRegimeInJs = profile.nativeRegime && profile.target === "gc";
-  return Object.freeze({
-    backend: profile.backend,
-    target: nativeRegimeInJs ? "standalone" : profile.target,
-    allowHostImports:
-      profile.environment === "javascript" && profile.capabilityPolicy === "ambient-js" && !nativeRegimeInJs,
-    fast: options.fast,
-    ...(nativeRegimeInJs ? { nativeRegimeInJs: true as const } : {}),
-  });
-}
-
-/**
- * A compile's {@link supportsIrBackendTargetCapability}, over its projected
- * target profile: the one question selection, lowering and the IR-first gate
+ * A compile's {@link supportsIrBackendTargetCapability}, over its target
+ * profile: the one question selection, lowering and the IR-first gate
  * ask of a compile.
  */
 export function irBackendCapabilityQuery(compile: {
   readonly targetProfile: CompileTargetProfile;
   readonly fast?: boolean;
 }): (capability: IrBackendTargetCapability) => boolean {
-  const profile = projectIrBackendTargetProfile(compile.targetProfile, { fast: compile.fast });
+  const { backend, target } = compile.targetProfile;
+  const profile: IrBackendTargetProfile = { backend, target, fast: compile.fast };
   return (capability) => supportsIrBackendTargetCapability(profile, capability);
 }
 
@@ -118,12 +82,8 @@ export function supportsIrBackendTargetCapability(
   capability: IrBackendTargetCapability,
 ): boolean {
   switch (capability) {
-    case "host-date-snapshot":
-      return profile.backend === "wasmgc" && profile.target === "gc" && profile.allowHostImports;
     case "native-regexp-object":
       return false; // Only the Prepared resolver has the realm object resource plan.
-    case "host-regexp-constructor":
-      return profile.backend === "wasmgc" && profile.target === "gc" && profile.allowHostImports;
     case "standalone-function-prototype-call":
     // (#3791, #7106 lever R) The in-module RegExp: construction from a static
     // pattern (`ensureIrRegExpLiteralHelper`) and the `$NativeRegExp` carrier helpers.
@@ -131,28 +91,23 @@ export function supportsIrBackendTargetCapability(
     // (#3793) Fnctor array methods and retained function-object method wrappers
     // through legacy's closed dispatcher.
     case "native-function-methods":
-      return profile.backend === "wasmgc" && profile.target === "standalone" && !profile.allowHostImports;
+      return profile.backend === "wasmgc" && profile.target === "standalone";
     case "standalone-wrapper-instanceof":
       // The IR producer consumes the fast lane's native `$AnyValue` object
       // payload as anyref. Non-fast standalone carries dynamic values as
       // externref and needs an explicit extern→any conversion node first.
-      return (
-        profile.backend === "wasmgc" &&
-        profile.target === "standalone" &&
-        !profile.allowHostImports &&
-        profile.fast === true
-      );
+      return profile.backend === "wasmgc" && profile.target === "standalone" && profile.fast === true;
     case "primitive-wrapper-to-primitive":
       // #4208 S4 / #7106 — a fresh wrapper operand crosses the wrapper object's
       // externref through the canonical `__to_primitive` runtime boundary,
       // then boxes that primitive into the dynamic carrier. That boundary is
       // representation-exact only for the non-fast externref carrier today.
-      // Host gc and host-free standalone/WASI both provide the wrapper ctor +
-      // OrdinaryToPrimitive runtime family; strict-no-host gc does not.
+      // Standalone and WASI both provide the wrapper ctor + OrdinaryToPrimitive
+      // runtime family.
       return (
         profile.backend === "wasmgc" &&
         profile.fast !== true &&
-        (profile.allowHostImports || profile.target === "standalone" || profile.target === "wasi")
+        (profile.target === "standalone" || profile.target === "wasi")
       );
     case "legacy-numeric-array-global":
       return profile.backend === "wasmgc" && profile.fast !== true;
@@ -176,7 +131,7 @@ export function supportsIrBackendTargetCapability(
       // native `__extern_is_array` — the provider legacy's `Array.isArray`
       // arm uses on standalone only (WASI keeps its inline `ref.test` chain).
       return profile.backend === "wasmgc" && profile.fast !== true && profile.target === "standalone";
-    // (#7338) The `Object` statics table (`ir/object-statics.ts`): the
+    // (#7338) The `Object` statics table (`ir/objects/object-statics.ts`): the
     // native object runtime's helpers and a member read that answers for an
     // open `$Object`, measured on host-free standalone only.
     case "native-object-statics":
@@ -188,24 +143,12 @@ export function supportsIrBackendTargetCapability(
     // (`dyn.to_number` of its box), which a numeric compound assignment reads
     // its right-hand side with (`compoundWriteAdmissible`).
     case "native-dynamic-to-number":
-      return (
-        profile.backend === "wasmgc" &&
-        profile.fast !== true &&
-        profile.target === "standalone" &&
-        profile.nativeRegimeInJs !== true
-      );
-    case "host-dynamic-method-call":
-      // (#7117) `recv.m(…)` on a dynamic receiver through the generic
-      // `__ir_dyn_method_call_N` → `__extern_method_call`. The host lane binds
-      // the real JS call; the native object runtime dispatches open-`$Object`
-      // methods only and answers `undefined` for primitive / vec / Map / …
-      // receivers, where legacy dispatches by brand.
-      return profile.backend === "wasmgc" && profile.allowHostImports;
+      return profile.backend === "wasmgc" && profile.fast !== true && profile.target === "standalone";
     case "native-dynamic-member-read":
     // (#7113, #7177) A property / element read on the boxed-any carrier in
     // a planned member closure. WASI's IR read has no string or vec
     // receiver arm and answers `undefined` (`.length`, `[i]`), so only the
-    // standalone regime (native gc projects as standalone) is admitted.
+    // standalone regime is admitted.
     // (#7267) `JSON.parse(s)` also requires it: its value graph is read back
     // through this read, which answers NaN for it on WASI.
     case "planned-closure-direct-call":
@@ -217,7 +160,7 @@ export function supportsIrBackendTargetCapability(
       // (#7113, #7193) A planned member closure inside a prepared
       // `<module-init>` component binds the carrier's `String` / `in` helpers
       // by Program ABI identity (`prepared-dynamic-support.ts` names the exact
-      // physical symbols). The native-first gc lane projects as standalone.
+      // physical symbols).
       return (
         profile.backend === "wasmgc" &&
         profile.fast !== true &&
@@ -295,10 +238,9 @@ export function supportsIrBackendTargetCapability(
         (profile.target === "standalone" || profile.target === "wasi")
       );
     case "number-to-string":
-      // (#4467) §7.1.17 Number::toString as a callable provider. Both wasmgc
-      // lanes own one: host binds `env.number_toString`, whose externref IS
-      // the host string carrier; native/standalone bind the #3912 native
-      // formatter behind a thunk that restores the `(ref $AnyString)` carrier.
+      // (#4467) §7.1.17 Number::toString as a callable provider. The wasmgc
+      // lanes bind the #3912 native formatter behind a thunk that restores
+      // the `(ref $AnyString)` carrier.
       // The other backends have no number formatter bound yet, so a numeric
       // template substitution must stay unclaimed there rather than reach a
       // resolver with no provider.

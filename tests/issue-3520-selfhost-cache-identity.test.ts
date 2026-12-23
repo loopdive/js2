@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { describe, expect, it } from "vitest";
-import { buildSelfHostedIr, type SelfHostedFuncDef } from "../src/codegen/stdlib-selfhost.js";
+import type { SelfHostedFuncDef } from "../src/frontend/builtins/contracts.js";
+import { buildSelfHostedIr } from "../src/ir/self-hosted-ir.js";
 import { irVal } from "../src/ir/nodes.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 

@@ -3,19 +3,17 @@
 // #7164 — what the three issue-7164 test files share. The issue's rows are
 // split across files only so the equivalence shards can run them in parallel
 // (#7565); the lanes, the pins and the way a summary is read are one table.
-import { compile } from "../../src/index.js";
-import { instantiateWithRuntime } from "./helpers.js";
+import { compile, instantiateWithRuntime } from "./standalone-helpers.js";
 
 /** Module-side string hash: a test export returns `enc(value)`, diffed against node's. */
 export const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 1000003; return h; }\n`;
 
 export const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;
 export type Lane = (typeof LANES)[number]["lane"];
-export const ALL: readonly Lane[] = ["gc", "standalone", "wasi"];
+export const ALL: readonly Lane[] = ["standalone", "wasi"];
 // (#6979 S7-c) WASI lowers with the native semantic regime, so it carries
 // standalone's pins: every known gap and origin/main base is looked up for
 // `pinLane(lane)`. The WASI-only pins these tables used to carry belonged to

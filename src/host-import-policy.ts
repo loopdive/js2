@@ -59,15 +59,6 @@ const VALUE_ADAPTER_BUILTINS = new Set([
 const INSTANCE_LIFECYCLE_PREFIXES = ["__register_"] as const;
 
 /**
- * (#7091) Is this extern class an ECMAScript builtin rather than a platform
- * capability? The IR's platform-extern lane (JS environment, native regime)
- * admits only the classes `classifyHostImport` calls `platform-capability`.
- */
-export function isEcmascriptExternClass(className: string): boolean {
-  return ECMASCRIPT_EXTERN_CLASSES.has(className);
-}
-
-/**
  * (#6979) ECMAScript builtins. The native semantic regime owns them, so a host
  * extern-class import of one is a retired host-semantic import (compile error),
  * while any other declared class stays an embedder capability. RegExp, Date and
@@ -114,19 +105,11 @@ const ECMASCRIPT_EXTERN_CLASSES = new Set([
 
 /**
  * (#6979) Would a host extern-class import of `className` be a retired
- * host-semantic import under these accelerators? ECMAScript builtins are owned
- * by the native regime; RegExp/Date reach the host only through their selected
- * accelerator. Codegen uses this to stop registering imports the publication
- * gate would reject.
+ * host-semantic import? ECMAScript builtins are owned by the native regime.
+ * Codegen uses this to stop registering imports the publication gate would reject.
  */
-export function isRetiredEcmaScriptExternClass(
-  className: string,
-  accelerators: readonly HostAcceleratorFamily[] | undefined,
-): boolean {
-  if (!ECMASCRIPT_EXTERN_CLASSES.has(className)) return false;
-  if (className === "RegExp") return accelerators?.includes("regexp") !== true;
-  if (className === "Date") return accelerators?.includes("date") !== true;
-  return true;
+export function isRetiredEcmaScriptExternClass(className: string): boolean {
+  return ECMASCRIPT_EXTERN_CLASSES.has(className);
 }
 
 function classifyBuiltin(name: string): HostImportPolicy {
@@ -173,9 +156,8 @@ function retired(reason: string): HostImportPolicy {
 
 /**
  * (#6979, #5385) Named regime gaps: host imports that are still the ONLY
- * implementation of a construct on the native regime. `scripts/check-host-import-policy.ts`
- * holds the explicit name ceiling so a new one cannot slip in unreviewed; each
- * would be a #5385 regime slice to close. None is left: `shared-array-buffer`
+ * implementation of a construct on the native regime; each would be a #5385
+ * regime slice to close (the ceiling script left with the JS host mode, #8110). None is left: `shared-array-buffer`
  * closed with #7011's native provider, `temporal-strings` with #7012's
  * in-module helpers, and `eager-generator-buffer` (the `__gen_*` /
  * `__create_generator` eager host buffer, #680) with #7010, which made a
@@ -229,12 +211,6 @@ function acceleratorFamilyOfEnvImport(descriptor: ImportDescriptor): HostAcceler
     default:
       return undefined;
   }
-}
-
-function acceleratorFamilyOfNonEnvImport(module: string): HostAcceleratorFamily | undefined {
-  return module === "wasm:js-string" || module === "string_constants" || module === "string_constants16"
-    ? "js-string"
-    : undefined;
 }
 
 function acceleratedPolicy(family: HostAcceleratorFamily): HostImportPolicy {
@@ -443,20 +419,16 @@ export function buildHostImportInventory(
   envManifest: readonly ImportDescriptor[],
   linkedNamespaces: readonly string[] = [],
   environment?: CompileEnvironment,
-  accelerators: readonly HostAcceleratorFamily[] = [],
 ): HostImportInventoryEntry[] {
   const envByName = new Map(envManifest.map((descriptor) => [descriptor.name, descriptor] as const));
   const linkedNamespaceSet = new Set(linkedNamespaces);
   return mod.imports.map((entry) => {
     const descriptor = entry.module === "env" ? envByName.get(entry.name) : undefined;
-    const nonEnvFamily = descriptor ? undefined : acceleratorFamilyOfNonEnvImport(entry.module);
     const classified = descriptor
-      ? classifyHostImport(descriptor, environment, accelerators)
+      ? classifyHostImport(descriptor, environment)
       : entry.module === "env"
         ? retired(`env import '${entry.name}' has no typed intent`)
-        : nonEnvFamily !== undefined && accelerators.includes(nonEnvFamily)
-          ? acceleratedPolicy(nonEnvFamily)
-          : classifyNonEnvImport(entry.module, entry.name, linkedNamespaceSet);
+        : classifyNonEnvImport(entry.module, entry.name, linkedNamespaceSet);
     return Object.freeze({
       module: entry.module,
       name: entry.name,

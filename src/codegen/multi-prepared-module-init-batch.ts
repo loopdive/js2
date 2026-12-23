@@ -15,25 +15,25 @@
 import type { MultiTypedAST } from "../checker/index.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "../ir/abi-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "../ir/identity.js";
-import type { IrModuleInitBindingIntent } from "../ir/module-init-plan.js";
+import type { IrModuleInitBindingIntent } from "../ir/modules/module-init-plan.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrIntegrationError, IrIntegrationReport } from "../ir/integration-report.js";
-import { collectModuleInitPopulation } from "../ir/module-init.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrIntegrationError, IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
+import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { GlobalDef, Instr, ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import {
   compilePreparedProgramComponent,
   samePreparedIrResourceAllocatorSnapshot,
   type PreparedIrResourceCensus,
-} from "../ir/integration.js";
+} from "../legacy/ir-bridge/integration.js";
 import {
   abortPendingPreparedProgramComponentReceipt,
   takePendingPreparedProgramComponentReceipt,
   type PendingPreparedProgramComponentReceipt,
   type PreparedComponentPublicationToken,
-} from "../ir/prepared-component-publication.js";
+} from "../legacy/ir-bridge/prepared-component-publication.js";
 import type { CodegenContext, CodegenOptions } from "./context/types.js";
 import { preallocateModuleInitCallable } from "./declarations.js";
 import { prepareModuleTdzGlobals } from "./module-global-registration.js";

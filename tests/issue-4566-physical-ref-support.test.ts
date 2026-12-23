@@ -6,7 +6,7 @@ import { irSupportTypeRef } from "../src/ir/abi-bindings.js";
 import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import { type IrLowerResolver, lowerIrTypeToValType } from "../src/ir/lower.js";
 import { asBlockId, asValueId, type IrFunction, type IrType } from "../src/ir/nodes.js";
-import { attachIrPhysicalRefTypeRefs } from "../src/ir/physical-ref-support.js";
+import { attachIrPhysicalRefTypeRefs } from "../src/legacy/ir-bridge/physical-ref-support.js";
 
 const sourceId = createIrSourceId({ kind: "entry", order: 0, sourceKey: "issue-4566-physical-ref-support.ts" });
 const unitId = createIrUnitId({

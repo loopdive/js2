@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { sourceMayContainRuntimeEvalBoundary } from "../src/ir/runtime-eval-boundary-plan.js";
+import { sourceMayContainRuntimeEvalBoundary } from "../src/ir/eval/runtime-eval-boundary-plan.js";
 import { buildCompiledAdapterImports, buildCompiledImports, wrapCompiledExports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 

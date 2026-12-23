@@ -23,9 +23,12 @@ import {
   type IrTerminalUnitRecord,
   type IrUnitId,
 } from "../../src/ir/identity.js";
-import type { IrModuleInitPlan } from "../../src/ir/module-init-plan.js";
+import type { IrModuleInitPlan } from "../../src/ir/modules/module-init-plan.js";
 import { IR_CLASS_SHAPE_CELL, irVal, type IrClassShape, type IrFunction, type IrType } from "../../src/ir/nodes.js";
-import { preparedIrCallableSignature, preparedIrDraftAbiLookup } from "../../src/ir/program-abi-contracts.js";
+import {
+  preparedIrCallableSignature,
+  preparedIrDraftAbiLookup,
+} from "../../src/ir/prepared-program/program-abi-contracts.js";
 import { irProgramRuntimeDemands } from "../../src/ir/program-runtime-demands.js";
 import {
   freezePreparedIrRuntimeValue,
@@ -34,7 +37,7 @@ import {
   type PreparedIrAbiEntry,
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
-} from "../../src/ir/program.js";
+} from "../../src/ir/prepared-program/program.js";
 import type { RuntimeManifestPolicy } from "../../src/ir/runtime-manifest.js";
 import { prepareWholeProgramRuntimeManifest } from "../../src/ir/runtime-program-manifest.js";
 

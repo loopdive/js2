@@ -1,19 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { compileToObject } from "../src/index.js";
+import { compile, compileToObject } from "../src/index.js";
 
 describe("#4579 standalone physical route audit", () => {
-  it("fails closed when relocatable object emission would bypass the target-aware pipeline", () => {
-    const result = compileToObject(`export function main(): number { return 1; }`, {
-      target: "standalone",
-    });
+  it("emits the relocatable object from the target-aware executable pipeline (#8082)", async () => {
+    const source = `declare function tick(): void; export function main(): number { tick(); return 1; }`;
+    const object = compileToObject(source, { target: "standalone" });
+    const executable = await compile(source, { target: "standalone", optimize: false });
 
-    expect(result.success).toBe(false);
-    expect(result.object).toHaveLength(0);
-    expect(result.errors).toEqual([
-      expect.objectContaining({
-        severity: "error",
-        message: expect.stringContaining("relocatable object emission consumes the Prepared IR program"),
-      }),
-    ]);
+    expect(object.success).toBe(true);
+    expect(executable.success).toBe(true);
+    const objectModule = new WebAssembly.Module(object.object);
+    const executableModule = new WebAssembly.Module(executable.binary);
+    expect(WebAssembly.Module.imports(objectModule)).toEqual(WebAssembly.Module.imports(executableModule));
+    expect(WebAssembly.Module.exports(objectModule)).toEqual(WebAssembly.Module.exports(executableModule));
+    expect(WebAssembly.Module.customSections(objectModule, "linking")).toHaveLength(1);
   });
 });

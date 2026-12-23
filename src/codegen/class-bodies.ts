@@ -2937,7 +2937,7 @@ function compileClassBodiesInner(
       // strings, silent miscompilation otherwise). Hoisting BEFORE the loop leaves
       // the super-call inlining below undisturbed. The #1210 string-builder
       // detector runs first so the hoist skips builder bindings (parity gate).
-      if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+      if (ctx.anyStrTypeIdx >= 0) {
         const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
         const builders = detectStringBuilders(ctx, ctor.body, presize);
         if (builders.size > 0) fctx.pendingStringBuilders = builders;
@@ -3365,7 +3365,7 @@ function compileClassBodiesInner(
         // a same-named module variable gets its own Wasm local (mirrors the
         // free-function generator path in function-body.ts). Hoist into the
         // same fctx, inside the pushBody scope, before the body loop.
-        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+        if (ctx.anyStrTypeIdx >= 0) {
           const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
           const builders = detectStringBuilders(ctx, member.body, presize);
           if (builders.size > 0) fctx.pendingStringBuilders = builders;
@@ -3421,7 +3421,7 @@ function compileClassBodiesInner(
         // local rather than aliasing the module global (the #2641 invalid-Wasm
         // symptom under native strings; a silent miscompilation otherwise).
         // Mirrors free functions in function-body.ts.
-        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+        if (ctx.anyStrTypeIdx >= 0) {
           const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
           const builders = detectStringBuilders(ctx, member.body, presize);
           if (builders.size > 0) fctx.pendingStringBuilders = builders;
@@ -3557,7 +3557,7 @@ function compileClassBodiesInner(
       if (member.body) {
         // (#2641) Hoist so a getter-body local shadowing a module variable gets
         // its own Wasm local (same vulnerability as method/ctor bodies).
-        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+        if (ctx.anyStrTypeIdx >= 0) {
           const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
           const builders = detectStringBuilders(ctx, member.body, presize);
           if (builders.size > 0) fctx.pendingStringBuilders = builders;
@@ -3722,7 +3722,7 @@ function compileClassBodiesInner(
       if (member.body) {
         // (#2641) Hoist so a setter-body local shadowing a module variable gets
         // its own Wasm local (same vulnerability as method/ctor bodies).
-        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+        if (ctx.anyStrTypeIdx >= 0) {
           const presize = new Map<ts.VariableDeclaration, StringBuilderPresizeInfo>();
           const builders = detectStringBuilders(ctx, member.body, presize);
           if (builders.size > 0) fctx.pendingStringBuilders = builders;

@@ -4,8 +4,8 @@
  * #7143 slice B0 — which syntax kinds still reach a legacy (direct AST→Wasm) body?
  *
  * Compiles every corpus source (scripts/legacy-reach-corpus.mjs) with
- * `experimentalIR: true, trackIrOutcomes: true` for each target (`standalone`,
- * and `gc`, whose default is native-first), then joins every IR outcome row to
+ * `experimentalIR: true, trackIrOutcomes: true` for the `standalone` target (the
+ * JS host `gc` target left main with #8057), then joins every IR outcome row to
  * its unit's AST — the declaration at the row's line:column, or for
  * `<module-init>` the top-level statements that are not function or class
  * declarations — and counts the SyntaxKinds that unit lexically contains.
@@ -20,7 +20,7 @@
  * Usage (needs the tsx loader: `node --import tsx …`, or `pnpm run measure:legacy-reach --`):
  *   --kind <SyntaxKind>     report one kind, listing its demoted units
  *   --corpus <a,b,…>        families (playground,cutover,equivalence,test262) or paths
- *   --target <t,…>          standalone,gc (default both)
+ *   --target <t,…>          standalone (the default and only target)
  *   --workers <n>           compile processes (default min(3, cores-1))
  *   --json                  print the aggregate as JSON
  *   --blockers <rounds>     (#7143 B1) peel each body-shape/class-member demote's
@@ -42,7 +42,7 @@ import { KIND_NAMES, PEEL_REASONS, blockerLabel, peelBlocker, rankBlockers } fro
 import { CORPUS_FAMILIES, REPO_ROOT, loadCorpus } from "./legacy-reach-corpus.mjs";
 
 export const BASELINE_PATH = join(REPO_ROOT, "scripts/legacy-reach-baseline.json");
-export const TARGETS = ["standalone", "gc"];
+export const TARGETS = ["standalone"];
 const SCHEMA = "js2-legacy-reach-v1";
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const ENTRY_TIMEOUT_MS = 120_000;

@@ -8,15 +8,12 @@
 // legacy body; a call with no override below the receiver's class stays a
 // direct IR call.
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { staticMemberBindingIsUnsound } from "../../src/ir/class-overrides.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
+import { staticMemberBindingIsUnsound } from "../../src/ir/classes/class-overrides.js";
 import { ts } from "../../src/ts-api.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
 
-const LANES: { name: string; options: CompileOptions }[] = [
-  { name: "standalone", options: { target: "standalone" } },
-  { name: "gc (default)", options: {} },
-];
+const LANES: { name: string; options: CompileOptions }[] = [{ name: "standalone", options: { target: "standalone" } }];
 
 async function compileAndRun(source: string, options: CompileOptions) {
   const result = await compile(source, { fileName: "issue-7000.ts", trackIrOutcomes: true, ...options });

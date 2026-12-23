@@ -1,7 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertEquivalent } from "./helpers.js";
-import { compile } from "../../src/index.js";
-import { buildImports } from "./helpers.js";
+import { assertEquivalent, compile, buildImports } from "./standalone-helpers.js";
 
 describe("BindingElement null guard (#821)", () => {
   it("destructure object with falsy value 0", async () => {

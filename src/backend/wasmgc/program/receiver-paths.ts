@@ -10,12 +10,17 @@ import type { WasmFunction } from "../../../wasm/model/module-records.js";
 export function receiverPaths(body: Instr[], isRead: (op: Extract<Instr, { op: "call" }>) => boolean) {
   const writes = new Map<number, Array<[Instr[], number]>>();
   const visited = new WeakSet<Instr[]>();
-  let containsGet = false;
+  // A set/get pair can be erased together only if no read observes
+  // a value from a different sequence, including exceptional successors.
+  const exposedReads = new Set<number>();
   const scan = (ops: Instr[]): void => {
     if (visited.has(ops)) return;
     visited.add(ops);
     for (const [i, op] of ops.entries()) {
-      if (op.op === "call" && isRead(op)) containsGet = true;
+      if (op.op === "local.get") {
+        const previous = ops[i - 1];
+        if (previous?.op !== "local.set" || previous.index !== op.index) exposedReads.add(op.index);
+      }
       if (op.op === "local.set" || op.op === "local.tee") {
         const defs = writes.get(op.index) ?? [];
         defs.push([ops, i - 1]);
@@ -25,7 +30,6 @@ export function receiverPaths(body: Instr[], isRead: (op: Extract<Instr, { op: "
     }
   };
   scan(body);
-  if (!containsGet) return;
   // A local can have many identical incoming aliases. Reuse its answer only at
   // the same depth so the remaining search limit and cycle cutoff stay exact.
   const answers: Map<number, boolean>[] = [];
@@ -45,15 +49,24 @@ export function receiverPaths(body: Instr[], isRead: (op: Extract<Instr, { op: "
       return result;
     }
     if (op.op === "block") return fromProperty(op.body, op.body.length - 1, depth + 1);
-    return (
-      op.op === "if" &&
-      !!op.else &&
-      fromProperty(op.then, op.then.length - 1, depth + 1) &&
-      fromProperty(op.else, op.else.length - 1, depth + 1)
-    );
+    if (op.op !== "if" || !op.else) return false;
+    // A checked read returns its saved result on a hit. Primitive and
+    // accessor misses can expand to arbitrary expressions. The consumer
+    // still checks the representation of the value selected by the join.
+    const input = ops[at - 2];
+    const hit = op.else[0];
+    if (
+      ops[at - 1]?.op === "ref.is_null" &&
+      input?.op === "local.get" &&
+      op.else.length === 1 &&
+      hit?.op === "local.get" &&
+      input.index === hit.index
+    )
+      return fromProperty(op.else, 0, depth + 1);
+    return fromProperty(op.then, op.then.length - 1, depth + 1) && fromProperty(op.else, op.else.length - 1, depth + 1);
   };
 
-  return fromProperty;
+  return { fromProperty, exposedReads };
 }
 
 /** Both operands have already been evaluated. The proven arm requires a non-null

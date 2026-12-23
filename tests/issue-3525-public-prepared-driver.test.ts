@@ -6,12 +6,12 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { runIrProgramDriver } from "../src/compiler/ir-program-driver.js";
 import { IrProgramDriverInvariantError } from "../src/compiler/ir-program-result.js";
-import * as preparation from "../src/ir/program-preparation.js";
-import * as consumer from "../src/ir/program-consumer.js";
+import * as preparation from "../src/ir/prepared-program/program-preparation.js";
+import * as consumer from "../src/ir/prepared-program/program-consumer.js";
 import * as gcCodegen from "../src/codegen/index.js";
 import * as linearCodegen from "../src/codegen-linear/index.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
-import { preparedIrProgramOwner, type PreparedIrBackendOptions } from "../src/ir/program.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { preparedIrProgramOwner, type PreparedIrBackendOptions } from "../src/ir/prepared-program/program.js";
 
 const scalar = "export function calculate(value: number): number { return value * 3 + 2; }";
 
@@ -247,9 +247,5 @@ describe("public output contract before prepared-program cutover", () => {
     const object = compileToObject(scalar);
     expect(object.success).toBe(true);
     expect(object.object.length).toBeGreaterThan(0);
-    const standalone = compileToObject(scalar, { target: "standalone" });
-    expect(standalone.success).toBe(false);
-    expect(standalone.object.length).toBe(0);
-    expect(standalone.errors[0].message).toContain("Prepared IR program");
   });
 });

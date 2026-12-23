@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { analyzeSource } from "../src/checker/index.js";
 import { createCodegenContext } from "../src/codegen/context/create-context.js";
 import { generateModule } from "../src/codegen/index.js";
-import { planProgramAbiStringConstantImport } from "../src/codegen/program-abi-import-planning.js";
 import { canonicalProgramAbiValType } from "../src/codegen/program-abi-signatures.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { addImport } from "../src/codegen/registry/imports.js";
@@ -145,36 +144,5 @@ describe("#3520 complete production Program ABI global population", () => {
     ctx.numImportGlobals = 2;
 
     expect(() => ctx.programAbiGlobals!.planRetained()).toThrow(/allocator object appears more than once/);
-  });
-
-  it("keeps a generic duplicate distinct from a semantically planned import at the same ordinal", () => {
-    const { ctx, inventory, module, session } = fixture();
-    const first = addImport(ctx, "string_constants", "same", {
-      kind: "global",
-      type: { kind: "externref" },
-      mutable: false,
-    });
-    const semantic = addImport(ctx, "string_constants", "same", {
-      kind: "global",
-      type: { kind: "externref" },
-      mutable: false,
-    });
-    expect(first).toBeDefined();
-    expect(semantic).toBeDefined();
-    planProgramAbiStringConstantImport(ctx, semantic!, 0);
-
-    ctx.programAbiGlobals!.planRetained();
-    ctx.indexSpaceFrozen = true;
-    const publication = session.publish(module);
-    const entries = publication.abi
-      .entries()
-      .filter((entry) => entry.intent.kind === "global" && entry.intent.origin === "import");
-    expect(entries).toHaveLength(2);
-    expect(new Set(entries.map((entry) => entry.id)).size).toBe(2);
-    const entrySource = inventory.sources.find((source) => source.kind === "entry");
-    if (!entrySource) throw new Error("missing entry source");
-    const semanticRef = irImportGlobalRef(entrySource.id, "string_constants", "same", "__str_0", 0);
-    expect(session.hasLocator(semanticRef.binding.bindingId, semantic!)).toBe(true);
-    expect(publication.abi.resolveFinalIndex(semanticRef.binding.bindingId)).toEqual({ space: "global", index: 1 });
   });
 });

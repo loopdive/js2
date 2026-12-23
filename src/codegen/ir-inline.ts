@@ -178,7 +178,7 @@ import { tunedFlagEnabled, tunedFlagExplicit } from "../perf-flags.js";
 import { IR_NUMBER_TO_FIXED_FN } from "../ir/string-runtime.js";
 import { EXEC_CENSUS_PREFIX } from "./exec-census.js";
 import type { CodegenContext } from "./context/types.js";
-import { IR_NATIVE_MAP_GET_NUM_FN, IR_NATIVE_MAP_NEW_FN, IR_NATIVE_MAP_SET_NUM_FN } from "./ir-native-map.js";
+import { isNativeMapCarrierAdapter } from "./ir-native-map.js";
 import { readEnv } from "../env.js";
 
 // ---------------------------------------------------------------------------
@@ -366,10 +366,6 @@ export function isAdapter(name: string): boolean {
     name === IR_NUMBER_TO_FIXED_FN ||
     isNativeMapCarrierAdapter(name)
   );
-}
-
-function isNativeMapCarrierAdapter(name: string): boolean {
-  return name === IR_NATIVE_MAP_NEW_FN || name === IR_NATIVE_MAP_GET_NUM_FN || name === IR_NATIVE_MAP_SET_NUM_FN;
 }
 
 /**

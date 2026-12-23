@@ -646,7 +646,7 @@ export function publishStandaloneLinkBoundaryExports(ctx: CodegenContext): void 
  * rather than silently asking the wrong module.
  *
  * MUST be called before the index-space freeze (#1984) — `ensureObjectRuntime`
- * is the caller, alongside the host lane's `__boundary_object_*` twins.
+ * is the caller.
  */
 export function standaloneLinkBoundaryPeerIndices(ctx: CodegenContext): {
   memberGet?: number;
@@ -669,9 +669,7 @@ export function standaloneLinkBoundaryPeerIndices(ctx: CodegenContext): {
   // SHIFTS the function index space, so an index captured from the first
   // `ensureLateImport` return names a different function once the second lands
   // (measured: the consumer called the 3-parameter apply terminal with 2
-  // arguments and the module failed to validate). This is the same
-  // register-all-then-flush-then-look-up discipline the `__boundary_object_*`
-  // block above follows, and for the same reason.
+  // arguments and the module failed to validate).
   for (const terminal of TERMINALS) {
     ensureLateImport(ctx, terminal.export, [...terminal.params], [...(terminal.results ?? [EXTERNREF])], namespace);
   }
@@ -705,38 +703,24 @@ export function standaloneLinkBoundaryPeerIndex(
 }
 
 /**
- * (#6748) The coherent (`callableKind`, `construct`) pairs a dynamic `new`
- * consults, wasm peer first. The two families answer for DIFFERENT values — the
- * peer for a struct the provider minted, the JS boundary for a host object this
- * instance admitted — and a native-regime consumer in a JavaScript environment
- * has both. Picking each index with `boundary ?? peer` separately paired the
- * peer's "constructible" verdict with the boundary's construct, which refuses
- * every value it did not admit: `new Temporal.PlainTime()` threw "Reflect.construct
- * target is not an admitted JavaScript constructor". A module with only one
- * family gets exactly the one arm it had.
+ * (#6748) The linked peer's coherent (`callableKind`, `construct`) pair a
+ * dynamic `new` consults, or undefined when this module is not a consumer of a
+ * standalone provider. Both indices come from the same family: pairing a
+ * "constructible" verdict with another family's construct terminal refused
+ * every value that family did not own.
  */
-export function constructBoundaryPairs(ctx: CodegenContext): { callableKind: number; construct: number }[] {
-  const pairs: { callableKind: number; construct: number }[] = [];
-  const peerKind = standaloneLinkBoundaryPeerIndex(ctx, "callableKind");
-  const peerConstruct = standaloneLinkBoundaryPeerIndex(ctx, "construct");
-  if (peerKind !== undefined && peerConstruct !== undefined) {
-    pairs.push({ callableKind: peerKind, construct: peerConstruct });
-  }
-  const boundaryKind = ctx.funcMap.get("__boundary_object_callable_kind");
-  const boundaryConstruct = ctx.funcMap.get("__boundary_object_construct");
-  if (boundaryKind !== undefined && boundaryConstruct !== undefined) {
-    pairs.push({ callableKind: boundaryKind, construct: boundaryConstruct });
-  }
-  return pairs;
+export function constructPeerPair(ctx: CodegenContext): { callableKind: number; construct: number } | undefined {
+  const callableKind = standaloneLinkBoundaryPeerIndex(ctx, "callableKind");
+  const construct = standaloneLinkBoundaryPeerIndex(ctx, "construct");
+  if (callableKind === undefined || construct === undefined) return undefined;
+  return { callableKind, construct };
 }
 
 /**
- * (#6882) The terminals that exist, in the order given. Replaces the
- * `boundary ?? peer ?? reverse` picks, which were written when the families
- * were mutually exclusive: a native-regime module in a JavaScript environment
- * has the JS boundary AND a wasm peer (consumer) or reverse hop (provider), and
- * each answers for different values. A module with one family gets a list of
- * one, so its arms are unchanged.
+ * (#6882) The terminals that exist, in the order given. A module can be both a
+ * consumer (wasm peer) and a provider (reverse hop), and each family answers
+ * for different values, so an arm asks every family it has rather than picking
+ * one with `peer ?? reverse`.
  */
 export function definedIdxs(...idxs: (number | undefined)[]): number[] {
   return idxs.filter((idx): idx is number => idx !== undefined);
@@ -767,17 +751,14 @@ export function hasTriStateArmsInstrs(terminalIdxs: readonly number[], resultLoc
 }
 
 /**
- * One forward `__extern_method_call` arm over a JS-boundary or peer call
- * terminal (params 0..2 = recv, name, args): a non-null answer is returned. A
- * PEER's null may also be a method's real answer (`peerNullAware`, see
- * {@link peerNullMethodResultInstrs}). (#6748) Factored out so a regime module
- * can emit it twice — peer first, then the JS boundary.
+ * The forward `__extern_method_call` arm over the peer call terminal (params
+ * 0..2 = recv, name, args): a non-null answer is returned, and a null may also
+ * be a method's real answer (see {@link peerNullMethodResultInstrs}).
  */
 export function methodCallForwardArmInstrs(
   ctx: CodegenContext,
   callIdx: number,
   resultLocal: number,
-  peerNullAware: boolean,
   memberGetIdx: number | undefined,
   getPrototypeOfIdx: number | undefined,
 ): Instr[] {
@@ -794,7 +775,7 @@ export function methodCallForwardArmInstrs(
       blockType: { kind: "empty" },
       then: [{ op: "local.get", index: resultLocal }, { op: "return" }],
     },
-    ...(peerNullAware ? peerNullMethodResultInstrs(ctx, memberGetIdx, getPrototypeOfIdx, resultLocal) : []),
+    ...peerNullMethodResultInstrs(ctx, memberGetIdx, getPrototypeOfIdx, resultLocal),
   ];
 }
 

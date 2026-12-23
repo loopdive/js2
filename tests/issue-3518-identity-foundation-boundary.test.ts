@@ -10,7 +10,7 @@ import * as old from "../src/ir/identity.js";
 import * as compatibility from "../src/ir/identity-values.js";
 import * as shared from "../src/shared/contracts/identity-values.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
-import { prepareIrProgramAbiEntries } from "../src/ir/program-abi-contracts.js";
+import { prepareIrProgramAbiEntries } from "../src/ir/prepared-program/program-abi-contracts.js";
 import { irUnitCallableBindingId } from "../src/ir/callable-bindings.js";
 
 const root = resolve(import.meta.dirname, "..");

@@ -36,7 +36,7 @@ import {
   bindNativeSourceClosureUnits,
   nativeRealmSourceClosureCallableBindings,
   requireCompletedNativeSourceClosures,
-} from "../src/ir/program-native-invocation.js";
+} from "../src/ir/prepared-program/program-native-invocation.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
@@ -61,9 +61,10 @@ describe("authentic full-catalog request issuer", () => {
     // (#7354 G1) The issuer declares the rows the realm holds: a family it does not hold (Error) is absent.
     expect(f.requests.intrinsics.some((row) => row.intrinsic.heldWith !== undefined)).toBe(false);
     // (#7615) `%Object%` and its prototype's conversion methods are held with Object as a value; this program does not
-    // use it, so the four are not declared.
-    expect(f.requests.intrinsics).toHaveLength(40);
-    expect(f.requests.requests).toHaveLength(80);
+    // use it, so the four are not declared. (#8589) Nor is Function.prototype[@@hasInstance], held only where the source
+    // reads `Symbol.hasInstance`.
+    expect(f.requests.intrinsics).toHaveLength(39);
+    expect(f.requests.requests).toHaveLength(78);
     expect(requireNativeBuiltinFunctionRequestIssuer(f.tx, f.requests)).toBe(f.requests);
     expect(() => requireNativeBuiltinFunctionRequests(f.tx, asAny(f.requests))).toThrow(
       "foreign or copied request issuer",
@@ -290,7 +291,7 @@ describe("pending full catalog population", () => {
       const f = publicRealmFoundation(displaced),
         c = publicRealmDeclarations(f),
         p = c.declarations;
-      expect(p.entries).toHaveLength(40);
+      expect(p.entries).toHaveLength(39);
       expect(p.entries.map((row) => row.request.intrinsic.id)).toEqual(
         f.requests.intrinsics.map((row) => row.intrinsic.id),
       );
@@ -299,8 +300,8 @@ describe("pending full catalog population", () => {
       expect(p.entries.find((row) => row.request.intrinsic.id === "%Function.prototype%")!.singleton).toBe(
         f.pack.anchors.functionPrototype,
       );
-      expect(new Set(p.entries.map((row) => row.metadata.metadata.id)).size).toBe(40);
-      expect(new Set(p.entries.map((row) => row.singleton)).size).toBe(40);
+      expect(new Set(p.entries.map((row) => row.metadata.metadataOrdinal)).size).toBe(39);
+      expect(new Set(p.entries.map((row) => row.singleton)).size).toBe(39);
       // (#7615) `%Object%` is held only with Object as a value, so its Construct slot is absent here.
       expect(p.entries.filter((row) => row.construct).map((row) => row.request.intrinsic.id)).toEqual(["%Function%"]);
       const table = indexPhysicalTypes(f.module.types);
@@ -334,9 +335,10 @@ describe("pending full catalog population", () => {
       const inventory = nativeObjectRealmDeclarationInventory(f.tx, p);
       // (#7615) Four fewer held callables than before: 4 fewer types and singleton globals, and 9 fewer functions
       // (an algorithm and a lifted function per callable, and `%Object%`'s Construct slot).
-      expect(inventory.types).toHaveLength(40);
-      expect(inventory.functions).toHaveLength(82);
-      expect(inventory.globals).toHaveLength(42);
+      // (#8589) One callable fewer again: Function.prototype[@@hasInstance] is held only where the source reads its key.
+      expect(inventory.types).toHaveLength(39);
+      expect(inventory.functions).toHaveLength(80);
+      expect(inventory.globals).toHaveLength(41);
       expect(inventory.globals).not.toContain(f.pack.anchors.realm);
       expect(inventory.globals).not.toContain(f.pack.anchors.functionPrototype);
       expect(requireNativeObjectRealmDeclarations(f.tx, p, c.dependencies)).toBe(p);
@@ -348,7 +350,7 @@ describe("pending full catalog population", () => {
       expect(f.realm.source).toBeUndefined();
       expect(f.realm.access.uses.length).toBeGreaterThan(0);
       expect(c.source).toBeUndefined();
-      expect(c.closures.metadata).toHaveLength(40);
+      expect(c.closures.metadata).toHaveLength(39);
       expect(c.closurePlan.requirements.requests).toEqual(f.requests.requests);
       expect(c.declarations.completionScope).toBe("public-realm-declarations-only");
     });
@@ -440,7 +442,7 @@ describe("pending full catalog population", () => {
       "foreign expected dependencies",
     );
     expect(population(f)).toEqual(before);
-    expect(publicRealmDeclarations(f, c).declarations.entries).toHaveLength(40);
+    expect(publicRealmDeclarations(f, c).declarations.entries).toHaveLength(39);
   });
   it("does not promote caller-filled algorithm slots to a completed public realm", () => {
     const f = publicRealmFoundation(),
@@ -451,7 +453,7 @@ describe("pending full catalog population", () => {
     fillNativeObjectRealmDeclarations(f.tx, c.declarations);
     // Fault injection only: these bodies are never emitted, executed or installed as standard methods.
     for (const slot of inventory.functions) f.tx.fillFunction(slot, { locals: [], body: [{ op: "unreachable" }] });
-    expect(inventory.functions).toHaveLength(82);
+    expect(inventory.functions).toHaveLength(80);
     expect(() => requireCompletedNativeObjectRealm(f.tx, c.declarations)).toThrow(
       "full Object/Function algorithms and runtime population remain incomplete",
     );

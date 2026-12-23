@@ -33,7 +33,7 @@ export function test(): number {
 } as const;
 
 describe("#1058 late reference predicate dispatch", () => {
-  it.each(["gc", "standalone"] as const)(
+  it.each(["standalone"] as const)(
     "finalizes a generic cast helper after its %s predicate wrapper exists",
     async (target) => {
       const result = await compileMulti(SOURCES, "./entry.ts", {

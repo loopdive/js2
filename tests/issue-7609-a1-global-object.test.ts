@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7609 A1 — `this` at script level through the strict Prepared entry: the realm's global object, in sloppy and strict
-// scripts alike. Node supplies the values and descriptors in a fresh Script realm. The kernel also has tests here for
-// the runtime refusal on global keys it cannot resolve. Each agreement run checks that a wrong answer throws.
-import { runInNewContext } from "node:vm";
+// scripts alike. Node supplies the values and descriptors in a fresh Script realm. Each agreement run checks that a wrong answer throws.
 import { afterEach, describe, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -88,15 +86,26 @@ describe("#7609 A1 — script-level this is the global object", () => {
       "an empty global descriptor creates a property with default attributes",
       "var obj = Object.create(null, {x: this}); var d = Object.getOwnPropertyDescriptor(obj, 'x'); var out = String(d.value) + String(d.writable) + String(d.enumerable) + String(d.configurable);",
     ],
+    // (#8143) The object holds the Script's own bindings, so its properties can be read through any alias.
+    [
+      "a read through a var holding it",
+      "var o = 3; var g = this; var out = String(g.x) + String(g.o) + String('x' in g);",
+    ],
+    [
+      "a read through a closure's capture",
+      "var o = 3; var g = this; var f = function(k){ return g[k]; }; var out = String(f('x')) + String(f('o'));",
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
-
-  it.each([
-    ["a read through a var holding it", "var o = {}; var g = this; var v = g.x;"],
-    ["a read through a closure's capture", "var g = this; var f = function(){ return g.x; }; var v = f();"],
-    ["a for-in over it", "var o = {}; var n = 0; for (var k in this) n++;"],
-  ])(
-    "ends %s at the run-time abort",
-    (_label, source) => abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+  // (#8045) Its declarations and the keys writes create are known, so a for-in enumerates it.
+  it(
+    "answers a for-in over it",
+    () =>
+      agreesWithNode(
+        'var o = {}; var out = ""; for (var k in this) out += k + ",";',
+        true,
+        runnerOptions(),
+        scriptRealmOut,
+      ),
     SLOW,
   );
 });

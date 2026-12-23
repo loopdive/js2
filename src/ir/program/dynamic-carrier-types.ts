@@ -7,7 +7,7 @@
  * re-typed with it.
  */
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { forEachInstrDeep, type IrFunction, type IrInstr } from "../core/nodes.js";
+import { forEachInstrDeep, mapNestedBuffers, type IrFunction, type IrInstr } from "../core/nodes.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
 import { CARRIER } from "./dynamic-value-chains.js";
 
@@ -56,8 +56,13 @@ export function inCarrierForm(instr: IrInstr): IrInstr {
   return resultType === typed.resultType ? typed : ({ ...typed, resultType } as IrInstr);
 }
 
+/** (#8128) Every instruction of `buffer`, at any depth, in carrier form. */
+function deepCarrierForm(buffer: readonly IrInstr[]): readonly IrInstr[] {
+  return buffer.map((instr) => mapNestedBuffers(inCarrierForm(instr), deepCarrierForm));
+}
+
 /** A lifted closure body's own subtype (its `__self`), in carrier form. */
-export function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closureSubtype"> {
+function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closureSubtype"> {
   if (!fn.closureSubtype) return {};
   const { signature, captureFieldTypes } = fn.closureSubtype;
   return {
@@ -66,6 +71,27 @@ export function carrierClosureSubtype(fn: IrFunction): Pick<IrFunction, "closure
       signature: carrierSignature(signature),
       captureFieldTypes: captureFieldTypes.map(carrierOf),
     },
+  };
+}
+
+/**
+ * `fn` with every type it names in carrier form, the instructions of its blocks mapped by `instrs` (by default only
+ * re-typed): (#8123) the types the generator producer sees once the legalization has run.
+ */
+export function inCarrierTypes(
+  fn: IrFunction,
+  instrs: (buffer: readonly IrInstr[]) => readonly IrInstr[] = deepCarrierForm,
+): IrFunction {
+  return {
+    ...fn,
+    params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),
+    resultTypes: fn.resultTypes.map(carrierOf),
+    blocks: fn.blocks.map((block) => ({
+      ...block,
+      blockArgTypes: block.blockArgTypes.map(carrierOf),
+      instrs: instrs(block.instrs),
+    })),
+    ...carrierClosureSubtype(fn),
   };
 }
 

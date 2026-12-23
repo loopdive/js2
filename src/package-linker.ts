@@ -23,7 +23,7 @@ import type {
 import { compileMultiSource } from "./compiler.js";
 import type { ProjectModuleResolutions } from "./checker/index.js";
 import { getBarePackageName } from "./resolve.js";
-import { resolveCompileTargetProfile } from "./target-profile.js";
+import { requestedCompileTarget, resolveCompileTargetProfile } from "./target-profile.js";
 import { LINKED_IMPORT_GETTER_PREFIX, LINKED_IMPORT_REEXPORT_PREFIX } from "./linked-import-getter-names.js";
 import { defaultCacheDir, getDefaultEnvironment } from "./env.js";
 import { buildCompiledImports } from "./runtime.js";
@@ -155,7 +155,7 @@ function hashText(parts: readonly string[]): string {
 
 function compilerOptionFingerprint(options: CompileOptions): string {
   return JSON.stringify({
-    target: options.target ?? "gc",
+    target: requestedCompileTarget(options),
     fast: options.fast === true,
     nativeStrings: options.nativeStrings === true,
     utf8Storage: options.utf8Storage === true,
@@ -1385,12 +1385,12 @@ function topoPackages(packages: Map<string, PackageNode>): { order?: PackageNode
  * imports the `js2wasm:runtime-eval` ABI exactly as a standalone root does,
  * and inherits it from the root import object (`buildProviderImportObject`
  * passes every non-env namespace through). `runtimeEvalProvider: false`
- * (#6676) promises no provider will be linked, so it stays out. (#6930) The
- * JS regime lowers eval the same way; WASI has no provider (#6979).
+ * (#6676) promises no provider will be linked, so it stays out. WASI has no
+ * provider (#6979).
  */
 function standaloneProviderRuntimeImports(options: CompileOptions): string[] {
-  const regime = options.target === "standalone" || resolveCompileTargetProfile(options).environment === "javascript";
-  return regime && options.runtimeEvalProvider !== false ? ["js2wasm:runtime-eval"] : [];
+  const standalone = resolveCompileTargetProfile(options).environment === "none";
+  return standalone && options.runtimeEvalProvider !== false ? ["js2wasm:runtime-eval"] : [];
 }
 
 /**

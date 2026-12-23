@@ -17,7 +17,7 @@ import { writeFileSync } from "node:fs";
 import { emitWat } from "./wat.js";
 import { WasmEncoder } from "./encoder.js";
 import { withoutSymbolIds } from "./debug-names.js";
-import { GC, OP, SECTION, SIMD, TYPE } from "./opcodes.js";
+import { GC, OP, RELOC, SECTION, SIMD, TYPE } from "./opcodes.js";
 import { resolveLayout, type ModuleLayout } from "./resolve-layout.js";
 import { readEnv } from "../env.js";
 
@@ -32,6 +32,34 @@ export interface EmitResult {
   binary: Uint8Array;
   sourceMapEntries: SourceMapEntry[];
 }
+
+/** The relocation kinds a code-section index immediate can carry. */
+export type CodeRelocationType =
+  | typeof RELOC.R_WASM_FUNCTION_INDEX_LEB
+  | typeof RELOC.R_WASM_GLOBAL_INDEX_LEB
+  | typeof RELOC.R_WASM_TAG_INDEX_LEB
+  | typeof RELOC.R_WASM_TYPE_INDEX_LEB;
+
+/** One relocatable index immediate of the code section; `offset` is relative to the section payload. */
+export interface CodeRelocation {
+  type: CodeRelocationType;
+  offset: number;
+  /** Final index in the operand's own space (function, global, tag or type). */
+  index: number;
+}
+
+/** The module bytes plus what an object writer needs to relocate their code section (#8082). */
+export interface RelocatableEmitResult {
+  binary: Uint8Array;
+  relocations: CodeRelocation[];
+  /** Position of the code section among the module's sections; undefined when there are no bodies. */
+  codeSectionIndex: number | undefined;
+  /** The final index layout the bytes were encoded against. */
+  layout: ModuleLayout;
+}
+
+/** How function bodies are encoded: plain (DAG-cached), recorded (source-map offsets), or recorded and relocatable. */
+type BodyEncoding = "plain" | "recorded" | "relocatable";
 
 /** Return flattened inclusive group ranges; ordinary flat inputs retain historical grouping. */
 export function computeRecGroups(
@@ -64,9 +92,7 @@ export function computeRecGroups(
  * each index pays only a null-check plus a range compare (a separate full
  * walk measured ~15% of emit time on the playground-examples corpus; inline
  * is <1%). `valCtx` is set only inside the complete-module emit entry points
- * (cleared in a finally); the relocatable object emitter
- * (`src/emit/object.ts`) reuses the encode helpers with symbolic placeholder
- * indices and intentionally runs unchecked.
+ * (cleared in a finally); direct `encodeInstr` callers run unchecked.
  *
  * Spaces covered: functions (call/return_call/ref.func, element segments,
  * declaredFuncRefs, start, exports), types (function/import/tag signatures,
@@ -101,6 +127,9 @@ interface EmitValidationCtx {
 
 let valCtx: EmitValidationCtx | null = null;
 
+/** Section-relative relocations of a relocatable emit (#8082); armed with `layout`, null otherwise. */
+let relocationSink: CodeRelocation[] | null = null;
+
 // ---------------------------------------------------------------------------
 // #1916/#2710 — handle→final-index resolution seam.
 //
@@ -108,9 +137,8 @@ let valCtx: EmitValidationCtx | null = null;
 // dereferenced by `fIdx`/`gIdx` at every seam where a function or
 // global reference becomes bytes: `call`, `return_call`, `ref.func`,
 // `global.{get,set}`, export descriptors, element-segment function lists,
-// `declaredFuncRefs`, and the start section. When unarmed (the relocatable
-// object emitter and other direct callers of the exported encode helpers),
-// handles pass through raw — identical to the historical behaviour.
+// `declaredFuncRefs`, and the start section. When unarmed (direct
+// `encodeInstr` callers), handles pass through raw.
 //
 // IDENTITY PHASE: `resolveLayout` is the identity map (handles == live
 // indices), so this seam is byte-neutral (proven by
@@ -260,40 +288,60 @@ function vStructField(typeIdx: number, fieldIdx: number, op: string): void {
 
 /** Emit a complete Wasm binary from an IR module */
 export function emitBinary(mod: WasmModule): Uint8Array {
-  return emitBinaryInternal(mod, false).binary;
+  return emitBinaryInternal(mod, "plain").binary;
+}
+
+/**
+ * Emit the same module bytes as `emitBinary`, except that every function,
+ * global, tag and concrete type immediate in a body is a 5-byte padded LEB
+ * that a linker can patch in place, and report those immediates. The
+ * relocatable object writer (`emitObject`) adds its linking metadata to this.
+ */
+export function emitRelocatableBinary(mod: WasmModule): RelocatableEmitResult {
+  const { binary, relocations, codeSectionIndex, layout } = emitBinaryInternal(mod, "relocatable");
+  return { binary, relocations, codeSectionIndex, layout };
 }
 
 /**
  * Emit a Wasm binary and collect source map entries.
  *
  * Arms the #2043 always-on index validation (see `EmitValidationCtx` above)
- * for the duration of this emit and disarms it in a finally, so the encode
- * helpers run unchecked for other callers (the relocatable object emitter).
+ * for the duration of this emit and disarms it in a finally, so direct
+ * `encodeInstr` callers run unchecked.
  * JS2WASM_SKIP_INDEX_VALIDATION=1 is an escape hatch only.
  */
 export function emitBinaryWithSourceMap(mod: WasmModule): EmitResult {
-  return emitBinaryInternal(mod, true);
+  const { binary, sourceMapEntries } = emitBinaryInternal(mod, "recorded");
+  return { binary, sourceMapEntries };
 }
 
-function emitBinaryInternal(mod: WasmModule, collectSourceMap: boolean): EmitResult {
-  valCtx = readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod);
-  // #1916/#2710 — resolve the final index layout once, at serialization: the
-  // single point that sees the fully-settled index space (post late imports,
-  // post DCE). All func/global references below dereference through it.
-  layout = resolveLayout(mod);
-  instrArrayEmitCache = null;
+function emitBinaryInternal(mod: WasmModule, encoding: BodyEncoding): EmitResult & RelocatableEmitResult {
+  const relocations: CodeRelocation[] = [];
   try {
-    return emitBinaryWithSourceMapUnguarded(mod, collectSourceMap);
+    relocationSink = encoding === "relocatable" ? relocations : null;
+    valCtx = readEnv("JS2WASM_SKIP_INDEX_VALIDATION") ? null : makeValidationCtx(mod);
+    // #1916/#2710 — resolve the final index layout once, at serialization: the
+    // single point that sees the fully-settled index space (post late imports,
+    // post DCE). All func/global references below dereference through it.
+    const finalLayout = resolveLayout(mod);
+    layout = finalLayout;
+    instrArrayEmitCache = null;
+    const emitted = emitBinaryWithSourceMapUnguarded(mod, encoding !== "plain");
+    return { ...emitted, relocations, layout: finalLayout };
   } finally {
+    relocationSink = null;
     valCtx = null;
     layout = null;
     instrArrayEmitCache = null;
   }
 }
 
-function emitBinaryWithSourceMapUnguarded(mod: WasmModule, collectSourceMap: boolean): EmitResult {
+type UnguardedEmitResult = EmitResult & Pick<RelocatableEmitResult, "codeSectionIndex">;
+
+function emitBinaryWithSourceMapUnguarded(mod: WasmModule, recordBodies: boolean): UnguardedEmitResult {
   const enc = new WasmEncoder();
   const sourceMapEntries: SourceMapEntry[] = [];
+  let codeSectionIndex: number | undefined;
 
   // Magic + Version
   enc.bytes([0x00, 0x61, 0x73, 0x6d]); // \0asm
@@ -566,8 +614,8 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, collectSourceMap: boo
         valCtx.maxLocals = params >= 0 ? params + f.locals.length : -1;
       }
       const bodyStartInSection = codeSectionBody.length;
-      if (collectSourceMap) {
-        encodeFunctionWithSourceMap(f, codeSectionBody, bodyStartInSection, funcRelativeEntries);
+      if (recordBodies) {
+        encodeRecordedFunction(f, codeSectionBody, bodyStartInSection, funcRelativeEntries);
       } else {
         instrArrayEmitCache = makeInstrArrayEmitCache(f.body);
         try {
@@ -585,9 +633,8 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, collectSourceMap: boo
     // Write the code section: id byte + length + data
     // The absolute offset of the code section payload within the final binary:
     // current enc.length + 1 (section id byte) + sizeof(u32(codeSectionData.length))
-    const sectionIdPos = enc.length;
+    codeSectionIndex = enc.sectionCount;
     enc.byte(SECTION.code);
-    const lengthBefore = enc.length;
     enc.u32(codeSectionData.length);
     const codeSectionPayloadStart = enc.length;
     enc.bytes(codeSectionData);
@@ -663,19 +710,21 @@ function emitBinaryWithSourceMapUnguarded(mod: WasmModule, collectSourceMap: boo
     }
   }
 
-  return { binary: enc.finish(), sourceMapEntries };
+  return { binary: enc.finish(), sourceMapEntries, codeSectionIndex };
+}
+
+/** The locals declaration that opens a function body. */
+function encodeLocalDecls(f: WasmFunction, body: WasmEncoder): void {
+  body.vector(groupLocals(f.locals), (group, e) => {
+    e.u32(group.count);
+    encodeValType(group.type, e);
+  });
 }
 
 /** Encode a function body when no source map was requested. */
 function encodeFunction(f: WasmFunction, enc: WasmEncoder): void {
   const body = new WasmEncoder();
-
-  const localGroups = groupLocals(f.locals);
-  body.vector(localGroups, (group, e) => {
-    e.u32(group.count);
-    encodeValType(group.type, e);
-  });
-
+  encodeLocalDecls(f, body);
   encodeInstrArray(f.body, body);
   body.byte(OP.end);
 
@@ -684,35 +733,39 @@ function encodeFunction(f: WasmFunction, enc: WasmEncoder): void {
   enc.bytes(bodyBytes);
 }
 
-interface SourceMapRecordingContext {
+interface BodyRecordingContext {
   readonly encoder: WasmEncoder;
   readonly entries: { instrOffset: number; sourcePos: SourcePos }[];
   readonly activeArrays: Set<Instr[]>;
+  /** Body-relative relocations; present only for relocatable emission. */
+  readonly relocations: CodeRelocation[] | undefined;
 }
 // Scoped to the actual function-body encoder; ordinary cached emission has no recorder.
-let sourceMapRecording: SourceMapRecordingContext | undefined;
+let bodyRecording: BodyRecordingContext | undefined;
 
 /** Encode a function body, tracking actual instruction offsets at every nesting level. */
-function encodeFunctionWithSourceMap(
+function encodeRecordedFunction(
   f: WasmFunction,
   enc: WasmEncoder,
   bodyStartInSection: number,
   entries: { bodyOffset: number; instrOffset: number; sourcePos: SourcePos }[],
 ): void {
   const body = new WasmEncoder();
-  const localGroups = groupLocals(f.locals);
-  body.vector(localGroups, (group, e) => {
-    e.u32(group.count);
-    encodeValType(group.type, e);
-  });
-  const recording: SourceMapRecordingContext = { encoder: body, entries: [], activeArrays: new Set() };
-  const previousRecording = sourceMapRecording;
-  sourceMapRecording = recording;
+  const recording: BodyRecordingContext = {
+    encoder: body,
+    entries: [],
+    activeArrays: new Set(),
+    relocations: relocationSink ? [] : undefined,
+  };
+  const previousRecording = bodyRecording;
+  bodyRecording = recording;
   try {
+    // Inside the recording scope, so typed locals' type indices are relocated too.
+    encodeLocalDecls(f, body);
     encodeInstrArray(f.body, body);
     body.byte(OP.end);
   } finally {
-    sourceMapRecording = previousRecording;
+    bodyRecording = previousRecording;
   }
   const bodyBytes = body.finish();
   const u32PrefixSize = leb128UnsignedSize(bodyBytes.length);
@@ -722,12 +775,40 @@ function encodeFunctionWithSourceMap(
       instrOffset: bodyStartInSection + u32PrefixSize + entry.instrOffset,
       sourcePos: entry.sourcePos,
     });
+  for (const r of recording.relocations ?? [])
+    relocationSink!.push({ ...r, offset: bodyStartInSection + u32PrefixSize + r.offset });
   enc.u32(bodyBytes.length);
   enc.bytes(bodyBytes);
 }
 
+/** The relocation sink of a relocatable emission, when `enc` is the body being recorded. */
+function relocationsFor(enc: WasmEncoder): CodeRelocation[] | undefined {
+  return bodyRecording?.encoder === enc ? bodyRecording.relocations : undefined;
+}
+
+/** A function, global, tag or type index immediate (unsigned LEB). */
+function indexImmediate(enc: WasmEncoder, type: CodeRelocationType, index: number): void {
+  const relocations = relocationsFor(enc);
+  if (!relocations) {
+    enc.u32(index);
+    return;
+  }
+  relocations.push({ type, offset: enc.length, index });
+  enc.u32Padded(index);
+}
+
+/**
+ * An s33 type immediate (a heap type, or a block type's signature index): only a
+ * concrete (non-negative) type index is relocatable.
+ */
+function heapTypeImmediate(enc: WasmEncoder, typeIdx: number): void {
+  // A padded unsigned LEB of a type index below 2^28 is also its valid s33 encoding.
+  if (typeIdx >= 0 && relocationsFor(enc)) indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, typeIdx);
+  else enc.i32(typeIdx);
+}
+
 /** Record immediately before the real opcode, then use the ordinary serializer. */
-function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: SourceMapRecordingContext): void {
+function encodeInstrWithSourceMap(instr: Instr, enc: WasmEncoder, recording: BodyRecordingContext): void {
   if (instr.sourcePos) recording.entries.push({ instrOffset: enc.length, sourcePos: instr.sourcePos });
   encodeInstr(instr, enc);
 }
@@ -742,7 +823,7 @@ function leb128UnsignedSize(value: number): number {
   return size;
 }
 
-export function encodeTypeDef(t: TypeDef, enc: WasmEncoder): void {
+function encodeTypeDef(t: TypeDef, enc: WasmEncoder): void {
   switch (t.kind) {
     case "func":
       enc.byte(TYPE.func);
@@ -847,12 +928,12 @@ export function encodeValType(t: ValType, enc: WasmEncoder): void {
     case "ref":
       if (valCtx) vHeapType(t.typeIdx);
       enc.byte(TYPE.ref);
-      enc.i32(t.typeIdx);
+      heapTypeImmediate(enc, t.typeIdx);
       break;
     case "ref_null":
       if (valCtx) vHeapType(t.typeIdx);
       enc.byte(TYPE.ref_null);
-      enc.i32(t.typeIdx);
+      heapTypeImmediate(enc, t.typeIdx);
       break;
     case "eqref":
       enc.byte(TYPE.ref_null);
@@ -878,7 +959,7 @@ export function encodeValType(t: ValType, enc: WasmEncoder): void {
   }
 }
 
-export function encodeImport(imp: Import, enc: WasmEncoder): void {
+function encodeImport(imp: Import, enc: WasmEncoder): void {
   enc.name(imp.module);
   enc.name(imp.name);
   switch (imp.desc.kind) {
@@ -925,14 +1006,14 @@ export function encodeImport(imp: Import, enc: WasmEncoder): void {
   }
 }
 
-export function encodeGlobal(g: GlobalDef, enc: WasmEncoder): void {
+function encodeGlobal(g: GlobalDef, enc: WasmEncoder): void {
   encodeValType(g.type, enc);
   enc.byte(g.mutable ? 0x01 : 0x00);
   for (const instr of g.init) encodeInstr(instr, enc);
   enc.byte(OP.end);
 }
 
-export function encodeExport(exp: WasmExport, enc: WasmEncoder, _numImportFuncs: number): void {
+function encodeExport(exp: WasmExport, enc: WasmEncoder, _numImportFuncs: number): void {
   // #1916/#2710 — func/global export descriptors carry handles; resolve to
   // final indices here. Table/memory/tag spaces never shift and stay raw.
   const k = exp.desc.kind;
@@ -964,7 +1045,7 @@ export interface LocalGroup {
   type: ValType;
 }
 
-export function groupLocals(locals: { type: ValType }[]): LocalGroup[] {
+function groupLocals(locals: { type: ValType }[]): LocalGroup[] {
   const groups: LocalGroup[] = [];
   for (const local of locals) {
     const last = groups[groups.length - 1];
@@ -985,7 +1066,7 @@ function valTypeEq(a: ValType, b: ValType): boolean {
   return true;
 }
 
-export function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
+function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
   switch (bt.kind) {
     case "empty":
       enc.byte(0x40);
@@ -998,7 +1079,7 @@ export function encodeBlockType(bt: BlockType, enc: WasmEncoder): void {
         vIdx("block type", bt.typeIdx, valCtx.numTypes);
         vSignature(bt.typeIdx);
       }
-      enc.i32(bt.typeIdx);
+      heapTypeImmediate(enc, bt.typeIdx);
       break;
   }
 }
@@ -1066,7 +1147,7 @@ function finishInstrArrayUse(cache: InstrArrayEmitCache, instrs: Instr[]): void 
 
 /** Encode one instruction array, reusing bytes only for shared DAG nodes. */
 function encodeInstrArray(instrs: Instr[], enc: WasmEncoder): void {
-  const recording = sourceMapRecording;
+  const recording = bodyRecording;
   if (recording?.encoder === enc) {
     if (recording.activeArrays.has(instrs))
       throw new Error("Codegen error: cyclic instruction-array graph cannot be emitted");
@@ -1161,14 +1242,14 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       const target = fIdx(instr.funcIdx);
       if (valCtx) vIdx("function", target, valCtx.numFuncs);
       enc.byte(OP.call);
-      enc.u32(target);
+      indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
       break;
     }
     case "return_call": {
       const target = fIdx(instr.funcIdx);
       if (valCtx) vIdx("function", target, valCtx.numFuncs);
       enc.byte(OP.return_call);
-      enc.u32(target);
+      indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
       break;
     }
     case "call_indirect":
@@ -1177,7 +1258,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
         vIdx("table", instr.tableIdx, valCtx.numTables);
       }
       enc.byte(OP.call_indirect);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.tableIdx);
       break;
     case "drop":
@@ -1208,14 +1289,14 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       const g = gIdx(instr.index);
       if (valCtx) vIdx("global", g, valCtx.numGlobals);
       enc.byte(OP.global_get);
-      enc.u32(g);
+      indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
       break;
     }
     case "global.set": {
       const g = gIdx(instr.index);
       if (valCtx) vIdx("global", g, valCtx.numGlobals);
       enc.byte(OP.global_set);
-      enc.u32(g);
+      indexImmediate(enc, RELOC.R_WASM_GLOBAL_INDEX_LEB, g);
       break;
     }
     case "i32.const":
@@ -1479,7 +1560,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "ref.null":
       if (valCtx) vHeapType(instr.typeIdx);
       enc.byte(OP.ref_null);
-      enc.i32(instr.typeIdx);
+      heapTypeImmediate(enc, instr.typeIdx);
       break;
     case "ref.null.extern":
       enc.byte(OP.ref_null);
@@ -1506,13 +1587,13 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       if (valCtx) vHeapType(instr.typeIdx);
       enc.byte(GC.prefix);
       enc.byte(GC.ref_cast);
-      enc.i32(instr.typeIdx);
+      heapTypeImmediate(enc, instr.typeIdx);
       break;
     case "ref.cast_null":
       if (valCtx) vHeapType(instr.typeIdx);
       enc.byte(GC.prefix);
       enc.byte(GC.ref_cast_null);
-      enc.i32(instr.typeIdx);
+      heapTypeImmediate(enc, instr.typeIdx);
       break;
     case "any.convert_extern":
       enc.byte(GC.prefix);
@@ -1534,70 +1615,70 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       if (valCtx) vHeapType(instr.typeIdx);
       enc.byte(GC.prefix);
       enc.byte(GC.ref_test);
-      enc.i32(instr.typeIdx);
+      heapTypeImmediate(enc, instr.typeIdx);
       break;
     case "struct.new":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.struct_new);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "struct.get":
       if (valCtx) vStructField(instr.typeIdx, instr.fieldIdx, "struct.get");
       enc.byte(GC.prefix);
       enc.byte(GC.struct_get);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.fieldIdx);
       break;
     case "struct.set":
       if (valCtx) vStructField(instr.typeIdx, instr.fieldIdx, "struct.set");
       enc.byte(GC.prefix);
       enc.byte(GC.struct_set);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.fieldIdx);
       break;
     case "array.new":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_new);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "array.new_fixed":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_new_fixed);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       enc.u32(instr.length);
       break;
     case "array.new_default":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_new_default);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "array.get":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_get);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "array.get_s":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_get_s);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "array.get_u":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_get_u);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "array.set":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_set);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "array.len":
       enc.byte(GC.prefix);
@@ -1610,31 +1691,31 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       }
       enc.byte(GC.prefix);
       enc.byte(GC.array_copy);
-      enc.u32(instr.dstTypeIdx);
-      enc.u32(instr.srcTypeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.dstTypeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.srcTypeIdx);
       break;
     case "array.fill":
       if (valCtx) vIdx("type", instr.typeIdx, valCtx.numTypes);
       enc.byte(GC.prefix);
       enc.byte(GC.array_fill);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "ref.func": {
       const target = fIdx(instr.funcIdx);
       if (valCtx) vIdx("function", target, valCtx.numFuncs);
       enc.byte(OP.ref_func);
-      enc.u32(target);
+      indexImmediate(enc, RELOC.R_WASM_FUNCTION_INDEX_LEB, target);
       break;
     }
     case "call_ref":
       if (valCtx) vSignature(instr.typeIdx);
       enc.byte(OP.call_ref);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "return_call_ref":
       if (valCtx) vSignature(instr.typeIdx);
       enc.byte(OP.return_call_ref);
-      enc.u32(instr.typeIdx);
+      indexImmediate(enc, RELOC.R_WASM_TYPE_INDEX_LEB, instr.typeIdx);
       break;
     case "memory.size":
       enc.byte(OP.memory_size);
@@ -1675,7 +1756,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
     case "throw":
       if (valCtx) vIdx("exception tag", instr.tagIdx, valCtx.numTags);
       enc.byte(OP.throw);
-      enc.u32(instr.tagIdx);
+      indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, instr.tagIdx);
       break;
     case "rethrow":
       enc.byte(OP.rethrow);
@@ -1691,14 +1772,14 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
             enc.byte(0x00);
             if (clause.tagIdx === undefined) throw new Error("try_table catch is missing a tag index");
             if (valCtx) vIdx("exception tag", clause.tagIdx, valCtx.numTags);
-            enc.u32(clause.tagIdx);
+            indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, clause.tagIdx);
             enc.u32(clause.depth);
             break;
           case "catch_ref":
             enc.byte(0x01);
             if (clause.tagIdx === undefined) throw new Error("try_table catch_ref is missing a tag index");
             if (valCtx) vIdx("exception tag", clause.tagIdx, valCtx.numTags);
-            enc.u32(clause.tagIdx);
+            indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, clause.tagIdx);
             enc.u32(clause.depth);
             break;
           case "catch_all":
@@ -1723,7 +1804,7 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       for (const c of instr.catches) {
         if (valCtx) vIdx("exception tag", c.tagIdx, valCtx.numTags);
         enc.byte(OP.catch);
-        enc.u32(c.tagIdx);
+        indexImmediate(enc, RELOC.R_WASM_TAG_INDEX_LEB, c.tagIdx);
         encodeInstrArray(c.body, enc);
       }
       // Encode catch_all clause
@@ -1757,6 +1838,11 @@ export function encodeInstr(instr: Instr, enc: WasmEncoder): void {
       break;
     case "i32.store":
       enc.byte(OP.i32_store);
+      enc.u32(instr.align);
+      enc.u32(instr.offset);
+      break;
+    case "i64.load":
+      enc.byte(OP.i64_load);
       enc.u32(instr.align);
       enc.u32(instr.offset);
       break;

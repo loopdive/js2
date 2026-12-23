@@ -64,7 +64,7 @@ describe("#7120 — generic instanceof answers Error-family membership like node
     }
   });
 
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`${lane}: every row answers as node`, async () => {
       const result = await compile(SOURCE, {
         ...(lane === "standalone" ? { target: "standalone" } : {}),

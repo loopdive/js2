@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { irFallbacks } from "./helpers/ir-fallbacks.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import ts from "typescript";
 
 const ENV_STUB = {
@@ -79,7 +79,7 @@ interface Case {
    * tracked separately, out of scope for #1183). Assert against an
    * expected JS-computed value instead of dual-running. The IR path
    * fixes the bug for itself by re-resolving by name in
-   * `resolver.resolveFunc` (see `src/ir/integration.ts`).
+   * `resolver.resolveFunc` (see `src/legacy/ir-bridge/integration.ts`).
    */
   expectedValue: number;
 }

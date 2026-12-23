@@ -54,17 +54,11 @@ jsonl.
 
 ## How it flows
 
-1. **Write** — `promote-baseline` (`.github/workflows/test262-sharded.yml`)
-   calls `scripts/write-run-cache.mjs` after refreshing the latest-main
-   baseline, writing `runs/<github.sha>.{json,jsonl}` into the baselines repo.
-   Corrupt reports (pass < 1000 or total < 40000) are declined, never written.
-2. **Read** — the PR `regression-gate` job calls
-   `scripts/resolve-merge-base-baseline.mjs`: it computes
-   `git merge-base origin/main HEAD`, and if `runs/<merge-base>.jsonl` exists
-   **and** its `test262_version` matches the PR's test262 submodule, it uses
-   that as the diff baseline. Otherwise it warns (cache MISS) and falls back to
-   the latest-main `test262-current.jsonl`. A miss never fails the build.
-3. **Prune** — `.github/workflows/test262-cache-prune.yml` runs weekly:
+1. **Write / Read** — retired with the JS-host Test262 lane (#8057): the
+   per-SHA writer (`write-run-cache.mjs`) and the PR gate's merge-base reader
+   (`resolve-merge-base-baseline.mjs`) were deleted from main; both survive on
+   branch `js-host-mode`. Entries already in the baselines repo stay readable.
+2. **Prune** — `.github/workflows/test262-cache-prune.yml` runs weekly:
    sprint-tagged commits are kept forever; entries older than 30 days are
    evicted; once total exceeds 500 MB the oldest survivors are LRU-evicted.
 
@@ -80,9 +74,6 @@ jsonl.
 
 | Script | Role |
 |--------|------|
-| `scripts/write-run-cache.mjs` | Build `<sha>.json` + copy `<sha>.jsonl` (promote-baseline). |
-| `scripts/resolve-merge-base-baseline.mjs` | Pick merge-base cache entry vs. latest-main fallback (PR gate). |
 | `scripts/prune-run-cache.mjs` | Apply retention policy (weekly prune); only matches `<sha>.{json,jsonl}`, never touches `index.json`/`editions-index.json`/`standalone-index.json`. |
-| `scripts/append-run-history.mjs` | Append a snapshot to `editions-index.json` / `standalone-index.json` (promote-baseline / write-run-cache-bot / refresh-baseline.yml). |
+| `scripts/append-run-history.mjs` | Append a snapshot to `editions-index.json` / `standalone-index.json` (promote-baseline / refresh-baseline.yml). |
 
-Unit tests: `tests/issue-1081.test.ts`.

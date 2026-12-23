@@ -22,8 +22,7 @@
 // valueOf — so the empty-match throw of tests/issue-2671-regexp.test.ts:108
 // still propagates without the eager hack.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 async function run(body: string): Promise<any> {
   const src = `export function test(): any { ${body} }`;
@@ -32,7 +31,7 @@ async function run(body: string): Promise<any> {
   const importObject: any = result.importObject ?? {};
   const { instance } = await WebAssembly.instantiate(result.binary, importObject);
   importObject.__setExports?.(instance.exports);
-  return wrapExports(instance.exports, { signatures: result.exportSignatures });
+  return jsFacingExports(result, instance);
 }
 
 describe("#3084 — no eager lastIndex coercion during RegExp protocol calls", () => {

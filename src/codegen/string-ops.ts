@@ -35,11 +35,10 @@ import { reportError } from "./context/errors.js";
 import { allocLocal, getLocalType } from "./context/locals.js";
 import type { ClosureInfo, CodegenContext, FunctionContext, HoistedCharRead } from "./context/types.js";
 import { buildThrowJsErrorInstrs, emitThrowTypeError, getFuncParamTypes } from "./expressions/helpers.js";
-import { addStringImports, flatStringType, nativeStringType, resolveIdentifierType, resolveWasmType } from "./index.js";
+import { flatStringType, nativeStringType, resolveIdentifierType, resolveWasmType } from "./index.js";
 import {
   ensureAnyToStringHelper,
   ensureNativeStringExternBridge,
-  hostStringBridgeUsable,
   nativeStringLiteralInstrs,
   nativeStringTypeNullable,
   stringConstantExternrefInstrs,
@@ -202,82 +201,6 @@ function emitGuardedFuncRefCast(fctx: FunctionContext, funcTypeIdx: number): voi
 function emitNativeStringRefFromExternref(ctx: CodegenContext, fctx: FunctionContext): void {
   fctx.body.push({ op: "any.convert_extern" });
   fctx.body.push({ op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
-}
-
-/**
- * (#3912) Marshal a NATIVE string ref on the stack into a REAL JS string
- * externref, for handing to a JS-host import.
- *
- * ## Why `coerceType(..., externref)` is NOT this
- *
- * `coerceType` lowers a GC ref to externref with `extern.convert_any`, which
- * only *widens the reference* — the host still receives the opaque WasmGC
- * `$NativeString` struct, not a string. `parseInt` then does `ToString` on it
- * and gets `"[object Object]"`-ish behaviour; V8 actually throws
- * `Cannot convert object to primitive value`, and `Number(...)` silently
- * returns `NaN`. Only `__str_to_extern` (which copies the code units out
- * through `__str_to_mem`) produces a genuine JS string.
- *
- * `__str_flatten` first, because a `$ConsString` rope has no contiguous
- * backing array for `__str_to_extern` to copy.
- *
- * This is the exact sequence `console.log`'s string arm and the
- * `string_<method>` host-method bridge already use; it is factored out here so
- * the remaining native→host argument sites can share one spelling.
- *
- * Returns false (emitting nothing) when the bridge is unavailable, so callers
- * can fall back rather than emit an invalid module.
- */
-export function emitNativeStringToHostExternref(ctx: CodegenContext, fctx: FunctionContext): boolean {
-  // (#3912 follow-up) The bridge needs `env.__str_{from,to}_mem` /
-  // `__str_extern_len`. Under `strictNoHostImports` those are DROPPED after
-  // being baked into helper bodies → `unresolved call target`, and under
-  // wasi/standalone there is no host at all. Decline so the caller keeps its
-  // previous lowering instead of producing an unbuildable module.
-  if (!hostStringBridgeUsable(ctx)) return false;
-  ensureNativeStringExternBridge(ctx);
-  flushLateImportShifts(ctx, fctx);
-  const toExternIdx = ctx.nativeStrHelpers.get("__str_to_extern");
-  if (toExternIdx === undefined) return false;
-  const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
-  if (flattenIdx !== undefined) fctx.body.push({ op: "call", funcIdx: flattenIdx });
-  fctx.body.push({ op: "call", funcIdx: toExternIdx });
-  return true;
-}
-
-/**
- * (#3912) The exact inverse: marshal a REAL JS-host string externref on the
- * stack into a native `$AnyString` ref, for a value that a JS-host import just
- * returned.
- *
- * ## When to use this, and when NOT to
- *
- * Use it when the externref provably came from a **host import** (`JSON_stringify`,
- * the `string_<method>` bridge). Do NOT use it on an externref that came from
- * the **native** number formatter — under native strings `number_toString`
- * returns an `$AnyString` merely widened by `extern.convert_any`, and
- * `__str_from_extern` reads it as a JS string and silently yields the EMPTY
- * string. That confusion is the second half of #3912 (`` `v${3}` `` → `"v"`);
- * the native-formatter case wants `emitNativeStringRefFromExternref` instead.
- *
- * The distinction is provenance, not ValType — both are `externref` — so it can
- * only be made at the producing call site. That is why both directions are
- * emitted next to the call that creates the value.
- *
- * Returns false (emitting nothing) when the bridge is unavailable.
- */
-export function emitHostExternrefToNativeString(ctx: CodegenContext, fctx: FunctionContext): ValType | null {
-  // (#3912 follow-up) See `emitNativeStringToHostExternref` — same three host
-  // imports, same strict-mode drop. Decline rather than emit an unbuildable
-  // module; the caller then reports the value as a plain `externref`, exactly
-  // as it did before #3912.
-  if (!hostStringBridgeUsable(ctx)) return null;
-  ensureNativeStringExternBridge(ctx);
-  flushLateImportShifts(ctx, fctx);
-  const fromExternIdx = ctx.nativeStrHelpers.get("__str_from_extern");
-  if (fromExternIdx === undefined) return null;
-  fctx.body.push({ op: "call", funcIdx: fromExternIdx });
-  return nativeStringType(ctx);
 }
 
 /**
@@ -643,7 +566,7 @@ export function compileStringLiteral(
   node?: ts.Node,
 ): ValType | null {
   // Fast mode: materialize as NativeString GC struct inline
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileNativeStringLiteral(ctx, fctx, value);
   }
 
@@ -655,7 +578,6 @@ export function compileStringLiteral(
   }
 
   // Late registration: string was not collected in first pass — register on demand
-  addStringImports(ctx);
   addStringConstantGlobal(ctx, value);
   const lateGlobalIdx = ctx.stringGlobalMap.get(value);
   if (lateGlobalIdx !== undefined) {
@@ -713,7 +635,7 @@ export function compileTemplateExpression(
   expr: ts.TemplateExpression,
 ): ValType | null {
   // Fast mode: use native string concat
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     return compileNativeTemplateExpression(ctx, fctx, expr);
   }
 
@@ -725,9 +647,8 @@ export function compileTemplateExpression(
     }
   }
 
-  // Ensure string imports (concat, etc.) are available — template literals need concat
-  addStringImports(ctx);
-
+  // (#8170) Host-string remnant: `jsStringImports` is never populated, so this
+  // returns null; #8170 E2 deletes the path.
   const concatIdx = ctx.jsStringImports.get("concat");
   const toStrIdx = ctx.funcMap.get("number_toString");
   if (concatIdx === undefined) return null;
@@ -1001,7 +922,7 @@ function pushTemplateStringElem(
     return;
   }
   compileStringLiteral(ctx, fctx, text, expr);
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) fctx.body.push({ op: "extern.convert_any" });
+  if (ctx.nativeStrTypeIdx >= 0) fctx.body.push({ op: "extern.convert_any" });
 }
 
 /**
@@ -1017,8 +938,6 @@ function compileStringRaw(
   rawParts: readonly string[],
   substitutions: readonly ts.Expression[],
 ): ValType | null {
-  addStringImports(ctx);
-
   // (#2160) Native-strings (standalone / WASI) path. The generic host-concat
   // loop below mixes representations here: a numeric substitution leaves an f64
   // / a `number_toString` externref that the native accumulator (a `ref
@@ -1030,7 +949,7 @@ function compileStringRaw(
   // The no-substitution case already worked via the generic template-vec fix;
   // this fixes the WITH-substitution case. (My prior #1812 added this branch
   // but was closed as superseded after only the no-subst case was probed.)
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const nativeConcatIdx = ctx.nativeStrHelpers.get("__str_concat");
     if (nativeConcatIdx === undefined) {
       reportError(ctx, expr, "String.raw: native string concat helper unavailable");
@@ -1755,7 +1674,7 @@ export function emitBoolToString(ctx: CodegenContext, fctx: FunctionContext): Va
   // module fails validation with "Invalid global index: 4294967295"). Select
   // a NativeString GC struct in each arm instead, built inline by
   // `compileNativeStringLiteral`.
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const trueInstrs = nativeStringLiteralInstrs(ctx, "true");
     const falseInstrs = nativeStringLiteralInstrs(ctx, "false");
     fctx.body.push({
@@ -2027,11 +1946,11 @@ export function compileStringBinaryOp(
   // TypeError before any concat lowering (native, batched, or host) runs.
   if (op === ts.SyntaxKind.PlusToken) {
     if ([expr.left, expr.right].some((operand) => tryThrowOnSymbolStringCoercion(ctx, fctx, operand))) {
-      return ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0 ? nativeStringType(ctx) : { kind: "externref" };
+      return ctx.nativeStrTypeIdx >= 0 ? nativeStringType(ctx) : { kind: "externref" };
     }
   }
   // Fast mode: native string operations
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const strFlattenIdx = ctx.nativeStrHelpers.get("__str_flatten")!;
 
     switch (op) {
@@ -2108,7 +2027,6 @@ export function compileStringBinaryOp(
   }
 
   // Ensure string imports are registered (may not be if no string literals in source)
-  addStringImports(ctx);
 
   // Constant-fold entire concat expression if all operands are compile-time constants (#1004)
   if (op === ts.SyntaxKind.PlusToken) {
@@ -3943,7 +3861,7 @@ export function compileNativeStringMethodCall(
  *            default rather than a wrong value).
  *
  * Standalone/WASI native-string mode only; the caller gates on
- * `ctx.nativeStrings && ctx.anyStrTypeIdx >= 0`.
+ * `ctx.anyStrTypeIdx >= 0`.
  */
 export function compileGuardedNativeStringMethodCall(
   ctx: CodegenContext,

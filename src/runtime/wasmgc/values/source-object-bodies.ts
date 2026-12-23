@@ -10,10 +10,11 @@ import {
   ifArrayBrand,
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
+import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
-import { PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
-  abortWhereFixed,
+  beforeEffectiveWrite,
   abortWhereMarked,
   buildAccessorCall,
   findInStorage,
@@ -23,9 +24,12 @@ import {
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { isEnumerableGlobalKey, wherePresentGlobalKey } from "./global-key-bodies.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
+  entryLink,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -76,16 +80,84 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
 }
 
 /**
+ * (#8167) `js.object.set-prototype-link(object, prototype)`: the [[Prototype]] link of a fresh ordinary object, a
+ * derived class's `prototype` (ClassDefinitionEvaluation, §15.7.14 step 8). The caller passes an ordinary object of
+ * this realm, whose link it becomes, or else `null`: the known-null link, as `create-null` makes it.
+ */
+export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreateOperands): SourceObjectDefinition {
+  const object: Instr[] = [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
+  const prototype: Instr[] = [{ op: "local.get", index: 1 }, { op: "any.convert_extern" }];
+  const linkFlags = (update: Instr[]): Instr[] => [
+    ...object,
+    ...object,
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    ...update,
+    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+  ];
+  const { nullPrototype } = flags;
+  return {
+    locals: [],
+    body: [
+      ...prototype,
+      { op: "ref.test", typeIdx: d.objectTypeIdx },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          ...object,
+          ...prototype,
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+          ...linkFlags([{ op: "i32.const", value: ~nullPrototype }, { op: "i32.and" }]),
+        ],
+        else: [
+          ...object,
+          { op: "ref.null", typeIdx: d.objectTypeIdx },
+          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+          ...linkFlags([{ op: "i32.const", value: nullPrototype }, { op: "i32.or" }]),
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
  * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
  * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout.
+ * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
  */
-export function buildSourceObjectInheritsDefinition(d: {
-  readonly objectTypeIdx: TypeHandle;
-  readonly sameValue: FuncHandle;
-}): SourceObjectDefinition {
+export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const cursor = 2;
+  const ordinaryLink: Instr[] = [
+    { op: "local.get", index: cursor },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+    { op: "extern.convert_any" },
+  ];
+  const link: Instr[] =
+    entryLinkedObjects(d).length === 0
+      ? ordinaryLink
+      : [
+          { op: "local.get", index: cursor },
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: d.objectTypeIdx },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "externref" } },
+            then: entryLink(d, cursor, ordinaryLink),
+            else: [
+              { op: "local.get", index: cursor },
+              { op: "call", funcIdx: d.getPrototypeOf },
+            ],
+          },
+        ];
   return {
     locals: [{ name: "cursor", type: { kind: "externref" } }],
     body: [
@@ -95,11 +167,7 @@ export function buildSourceObjectInheritsDefinition(d: {
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          { op: "local.get", index: cursor },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-          { op: "extern.convert_any" },
+          ...link,
           { op: "local.tee", index: cursor },
           { op: "ref.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
@@ -130,22 +198,26 @@ export function buildSourceObjectGetPrototypeOfDefinition(d: BuiltinFunctionProt
 
 /** Whether the projected prototype, an identity-only object, or a fixed write receiver
  * prevents resolving this key. An absent prototype argument asks only about the object marks.
- * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
+ * (#8108) An identity-only object's own key is its real property (a constructor's `@@species`): only a miss there is
+ * unknown. No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
 export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const [cursor, prototype, key, write, next] = [0, 1, 2, 3, 4];
   const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
-  const marked = (flag: number) =>
-    abortWhereMarked(
-      d.objectTypeIdx,
-      [
-        { op: "local.get", index: cursor },
-        { op: "call", funcIdx: d.bag },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-      ],
-      flag,
-      answer(1),
-    );
+  const storage: Instr[] = [
+    { op: "local.get", index: cursor },
+    { op: "call", funcIdx: d.bag },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+  ];
+  const marked = (flag: number, onMarked = answer(1)) => abortWhereMarked(d.objectTypeIdx, storage, flag, onMarked);
+  const ownOrUnknown: Instr[] = [
+    ...storage,
+    { op: "local.get", index: key },
+    { op: "call", funcIdx: d.findOrdinary },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: answer(1) },
+    ...answer(0),
+  ];
   return {
     locals: [{ name: "next", type: { kind: "externref" } }],
     body: [
@@ -155,7 +227,11 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...marked(BUILTIN_IDENTITY_ONLY_FLAG),
+          ...marked(BUILTIN_IDENTITY_ONLY_FLAG, [
+            ...symbolStorageIsComplete(d, cursor, key),
+            { op: "i32.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: ownOrUnknown },
+          ]),
           { op: "local.get", index: cursor },
           { op: "local.get", index: key },
           { op: "call", funcIdx: d.findOwn },
@@ -214,7 +290,7 @@ type SourceObjectSetOperands = Pick<
  * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
  * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
  * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
- * fixed bag aborts (`abortWhereFixed`). Creating a property on a non-extensible receiver answers false; the check is
+ * fixed bag aborts (`beforeEffectiveWrite`). Creating a property on a non-extensible receiver answers false; the check is
  * emitted only where the program can make an object non-extensible (`nonExtensibleObjects`).
  */
 export function buildSourceObjectSetDefinition(
@@ -340,7 +416,7 @@ export function buildSourceObjectSetDefinition(
       { op: "local.get", index: 3 },
       { op: "call", funcIdx: d.bag },
       { op: "local.set", index: storage },
-      ...findInStorage(d, storage, 1),
+      ...findInStorage(d, storage, 1, 3),
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       { op: "i32.eqz" },
@@ -349,7 +425,7 @@ export function buildSourceObjectSetDefinition(
         blockType: { kind: "empty" },
         then: [
           ...requireWritable,
-          ...abortWhereFixed(d, storageObject),
+          ...beforeEffectiveWrite(d, storageObject),
           ...define(flags.hasValue, ownDataStore),
           { op: "return" },
         ],
@@ -395,11 +471,11 @@ export function buildSourceObjectHasDefinition(d: {
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
  * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
- * error keys on any object, else one of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]]
- * step, met before an object that owns `key` (which answers the access exactly, so a property behind a left-out
- * member never stands in for it). Every key of the object counts at `object` itself and, for a read, past it; past it
- * a write counts only those that stop it creating `object`'s own property (each object's first `blocking`), and a
- * delete none. A link the kernel cannot follow aborts.
+ * error keys on any object (but for `own`), else one of a held object's keys on the chain walked with the kernel's
+ * [[GetPrototypeOf]] step, met before an object that owns `key` (which answers the access exactly, so a property behind
+ * a left-out member never stands in for it). Every key of the object counts at `object` itself and, for a read, past
+ * it; past it a write counts only those that stop it creating `object`'s own property (each object's first `blocking`),
+ * and a delete and `own` none. A link the kernel cannot follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
@@ -409,18 +485,12 @@ export function buildSourceObjectUnheldDefinition(
   const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
   const tests = (keys: readonly (readonly Instr[])[]): Instr[] =>
     testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
-  /** The tests of `keys` where every key counts (`allKeys`: at `object`, or for a read). */
-  const allKeysTests = (keys: readonly (readonly Instr[])[]): Instr[] =>
-    keys.length === 0
-      ? []
-      : [
-          { op: "local.get", index: allKeys },
-          { op: "if", blockType: { kind: "empty" }, then: tests(keys) },
-        ];
-  const isAccess = (access: number): Instr[] => [
+  const testsWhere = (cond: readonly Instr[], keys: readonly (readonly Instr[])[]): Instr[] =>
+    keys.length === 0 ? [] : [...cond, { op: "if", blockType: { kind: "empty" }, then: tests(keys) }];
+  const compareAccess = (op: "i32.eq" | "i32.ne" | "i32.ge_u", access: number): Instr[] => [
     { op: "local.get", index: selector },
     { op: "i32.const", value: access },
-    { op: "i32.eq" },
+    { op },
   ];
   const abort: Instr[] = [{ op: "unreachable" }];
   return {
@@ -430,7 +500,7 @@ export function buildSourceObjectUnheldDefinition(
       { name: "allKeys", type: { kind: "i32" } },
     ],
     body: [
-      ...tests(unheld.anyReceiver),
+      ...testsWhere(compareAccess("i32.ne", UNHELD_ACCESS.own), unheld.anyReceiver),
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
       { op: "i32.const", value: 1 },
@@ -448,10 +518,12 @@ export function buildSourceObjectUnheldDefinition(
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
             ifSameValue(d.sameValue, cursor, object, [
               ...tests(keys.slice(0, blocking)),
-              ...allKeysTests(keys.slice(blocking)),
+              // Every key counts at `object`, or for a read.
+              ...testsWhere([{ op: "local.get", index: allKeys }], keys.slice(blocking)),
             ]),
           ),
-          ...isAccess(UNHELD_ACCESS.delete),
+          // A delete and `own` stop at `object`.
+          ...compareAccess("i32.ge_u", UNHELD_ACCESS.delete),
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
@@ -459,7 +531,7 @@ export function buildSourceObjectUnheldDefinition(
           { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           { op: "local.get", index: next },
           { op: "local.set", index: cursor },
-          ...isAccess(UNHELD_ACCESS.read),
+          ...compareAccess("i32.eq", UNHELD_ACCESS.read),
           { op: "local.set", index: allKeys },
           { op: "br", depth: 0 },
         ],
@@ -518,16 +590,24 @@ export function buildSourceObjectIntrinsicDefinition(d: {
 /**
  * (#7354 P1) `js.object.has-own(object, key, selector) -> i32`: HasOwnProperty (§7.3.12) of a canonical key on an
  * ordinary or function object, through the kernel's own-property find (a function's own properties are in its bag);
- * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4).
+ * selector 1 also requires the property to be enumerable (`propertyIsEnumerable`, §20.1.3.4). (#8414) A key the
+ * global object has without storing it is answered before the find, which aborts on it.
  */
-export function buildSourceObjectHasOwnDefinition(d: {
-  readonly entryTypeIdx: TypeHandle;
-  readonly findOwn: FuncHandle;
-}): SourceObjectDefinition {
-  const entry = 3;
+export function buildSourceObjectHasOwnDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const [entry, state] = [3, 4];
   return {
-    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    locals: [
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      ...(d.globalObject ? [{ name: "state", type: { kind: "i32" } } as const] : []),
+    ],
     body: [
+      ...wherePresentGlobalKey(d, state, [
+        ...isEnumerableGlobalKey(state),
+        { op: "local.get", index: 2 },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
+        { op: "return" },
+      ]),
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.findOwn },

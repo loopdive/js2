@@ -227,7 +227,7 @@ async function wasmProbe(result: CompileResult): Promise<unknown> {
 }
 
 describe("#7106 propertyHelper — for-in head as a dynamic carrier", () => {
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     const target = lane === "standalone" ? "standalone" : undefined;
 
     it(`${lane}: propertyHelper's isEnumerable ships an IR body and answers like node`, async () => {
@@ -250,7 +250,7 @@ describe("#7106 propertyHelper — for-in head as a dynamic carrier", () => {
     });
   }
 
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     const target = lane === "standalone" ? "standalone" : undefined;
     for (const shape of REFUSED_HEAD_READS) {
       it(`${lane}: ${shape.name} is refused before the claim (${shape.arm}) and answers like node`, async () => {

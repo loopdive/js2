@@ -90,7 +90,7 @@ function admitsPullRequest(condition: string): boolean {
 
 describe("#4153 — the heavy test262 matrix is not PR-gated, and the header says so", () => {
   it("extracts real, non-empty job blocks (guards the assertions below from passing vacuously)", () => {
-    for (const name of ["test262-shard", "test262-shard-mg", "merge-report"]) {
+    for (const name of ["test262-shard", "merge-report"]) {
       const block = jobBlock(WORKFLOW, name);
       expect(block.length, `${name}: empty block`).toBeGreaterThan(100);
       expect(block, `${name}: block leaked into a sibling job`).toContain(`  ${name}:`);
@@ -111,8 +111,8 @@ describe("#4153 — the heavy test262 matrix is not PR-gated, and the header say
     expect(admitsPullRequest(condition)).toBe(false);
   });
 
-  it("test262-shard-mg is retired from the merge queue (#7551)", () => {
-    expect(jobIf(jobBlock(WORKFLOW, "test262-shard-mg"))).toBe("false");
+  it("test262-shard-mg, retired from the merge queue (#7551), is deleted (#8057)", () => {
+    expect(WORKFLOW).not.toContain("\n  test262-shard-mg:\n");
   });
 
   it("the predicate has teeth — a condition that DID admit pull_request is rejected", () => {
@@ -124,12 +124,12 @@ describe("#4153 — the heavy test262 matrix is not PR-gated, and the header say
     expect(admitsPullRequest(mutated)).toBe(true);
   });
 
-  it("SHARDS_RAN is derived from the two matrix jobs, so a PR-time skip reports as a green no-op", () => {
+  it("SHARDS_RAN is derived from the matrix job, so a PR-time skip reports as a green no-op", () => {
     const block = jobBlock(WORKFLOW, "merge-report");
 
     expect(block).toContain("SHARDS_RAN:");
     expect(block).toContain("needs.test262-shard.result");
-    expect(block).toContain("needs.test262-shard-mg.result");
+    expect(block).not.toContain("needs.test262-shard-mg.result");
   });
 
   it("the header no longer claims PR-time shard runs", () => {

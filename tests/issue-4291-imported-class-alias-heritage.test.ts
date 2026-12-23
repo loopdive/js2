@@ -45,7 +45,7 @@ describe("#4291 imported class-alias heritage identity", () => {
         allowJs: true,
         platform: "node",
         skipSemanticDiagnostics: true,
-        target: "gc",
+        target: "standalone",
       },
     );
     const exports = await instantiate(result);

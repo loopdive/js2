@@ -22,8 +22,8 @@ import * as shared from "../src/codegen/shared.js";
 import { allocLocal } from "../src/codegen/context/locals.js";
 import { definedFuncAt } from "../src/codegen/func-space.js";
 import type { FunctionContext } from "../src/codegen/context/types.js";
-import { prepareIrProgramSources } from "../src/ir/program-source.js";
-import { prepareSuspendingIrFunction } from "../src/ir/async-prepare-ir.js";
+import { prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import { prepareSuspendingIrFunction } from "../src/ir/async/async-prepare-ir.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerPreparedIrAsyncFunction } from "../src/codegen/ir-async-frame.js";
 

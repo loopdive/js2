@@ -11,12 +11,13 @@ import { planPreparedHostAsyncFrame } from "../src/ir/program/prepared-async-fra
 import { asAsyncStateId, createIrAsyncPlan } from "../src/ir/async-plan.js";
 import { generatorAbi, generatorRuntimeIntents } from "../src/ir/analysis/generator-plan-abi.js";
 import type { IrAsyncPlan, IrAsyncState } from "../src/ir/core/async-plan.js";
-import { irVal, type IrType } from "../src/ir/core/types.js";
+import { irDynamic, irVal, type IrType } from "../src/ir/core/types.js";
 import { asValueId, type IrInstr } from "../src/ir/nodes.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
 const NEXT = 0;
 const F64 = irVal({ kind: "f64" });
+const DYNAMIC = irDynamic();
 const I32 = irVal({ kind: "i32" });
 const EXTERNREF = irVal({ kind: "externref" });
 const SOURCE = "function* g(a: number) { yield a; return a; }";
@@ -63,16 +64,21 @@ function generatorPlan(
   });
 }
 
+/** The start suspend; the seed stands in for the generator's function object, which it hands out (#8038). */
+const START = { cause: "start", functionObject: 0 } as const;
+
 /** A suspend from the state that ends in it to `next`, which binds `resumed`. */
 function suspend(
-  cause: { cause: "start" } | { cause: "yield"; yielded: number },
+  cause: { cause: "start"; functionObject: number } | { cause: "yield"; yielded: number },
   next: number,
   resumed: number,
   live: readonly number[],
 ): IrAsyncState["terminator"] {
   return {
     kind: "suspend",
-    ...(cause.cause === "start" ? cause : { cause: "yield", yielded: value(cause.yielded) }),
+    ...(cause.cause === "start"
+      ? { cause: "start", functionObject: value(cause.functionObject) }
+      : { cause: "yield", yielded: value(cause.yielded) }),
     resume: { state: state(next), value: value(resumed) },
     rejected: { kind: "reject" },
     live: live.map(value),
@@ -93,7 +99,7 @@ function outboundPlan(): IrAsyncPlan {
     [F64, EXTERNREF, EXTERNREF, F64],
     [0],
     [
-      { id: state(0), body: [], terminator: suspend({ cause: "start" }, 1, 1, [0]) },
+      { id: state(0), body: [], terminator: suspend(START, 1, 1, [0]) },
       { id: state(1), resume: resumed(1), body: [], terminator: suspend({ cause: "yield", yielded: 0 }, 2, 2, []) },
       { id: state(2), resume: resumed(2), body: [call], terminator: { kind: "resolve", value: value(3) } },
     ],
@@ -133,7 +139,7 @@ function synthPlan(): IrAsyncPlan {
     [F64, EXTERNREF, I32, F64, EXTERNREF, EXTERNREF],
     [2, 3, 4],
     [
-      { id: state(0), body: [], terminator: suspend({ cause: "start" }, 1, 1, []) },
+      { id: state(0), body: [], terminator: suspend(START, 1, 1, []) },
       {
         id: state(1),
         resume: resumed(1),
@@ -156,27 +162,49 @@ function synthPlan(): IrAsyncPlan {
   );
 }
 
-function sourcePlan(legalize = true) {
-  const source = sourceGeneratorPlan(abi, SOURCE, legalize);
+function sourcePlan() {
+  const source = sourceGeneratorPlan(abi, SOURCE);
   if (!source) throw new Error("the producer refused the source generator");
   return source;
+}
+
+/**
+ * `yield seed; return <sent>` over `dynamic`, as the producer would plan it for a lane that keeps `dynamic`: (#8125) a
+ * source body is no longer such a plan, as its completion is a tagged dynamic value only the legalization unifies.
+ */
+function unlegalizedPlan(): IrAsyncPlan {
+  const sent = (id: number) => ({ value: value(id), type: DYNAMIC, source: "fulfilled" as const });
+  return generatorPlan(
+    [F64, DYNAMIC, DYNAMIC],
+    [0],
+    [
+      { id: state(0), body: [], terminator: suspend(START, 1, 1, [0]) },
+      { id: state(1), resume: sent(1), body: [], terminator: suspend({ cause: "yield", yielded: 0 }, 2, 2, []) },
+      { id: state(2), resume: sent(2), body: [], terminator: { kind: "resolve", value: value(2) } },
+    ],
+    DYNAMIC,
+  );
 }
 
 const kinds = (plan: IrAsyncPlan) => plan.values.map(({ type }) => (type.kind === "val" ? type.val.kind : type.kind));
 
 describe("#7886 native generator frame", () => {
-  it("runs a source plan with a synthetic ABI through the planner and the resource", async () => {
+  // (#8125) The body unit completes with the dynamic carrier, so its plan calls a helper that boxes the f64 it
+  // returns, which the kernel's one synthetic call row cannot stand in for: the end-to-end runs are
+  // tests/issue-8038-ir-generator-objects.test.ts'.
+  it("plans a source plan with a synthetic ABI through the native planner", () => {
     const { main, plan } = sourcePlan();
-    expect(kinds(plan)).toEqual(["f64", "externref", "externref"]);
-    const k = await instantiate(nativeGeneratorSourceKernel(generatorFrameInput(abi, plan, main)));
-    const g = k.run(7);
-    const [first, firstDone] = k.step(g, NEXT, k.undefined());
-    expect([k.unbox(first), firstDone]).toEqual([7, 0]);
-    const [second, secondDone] = k.step(g, NEXT, k.box(3));
-    expect([k.unbox(second), secondDone]).toEqual([7, 1]);
-    const [after, afterDone] = k.step(g, NEXT, k.undefined());
-    expect(after).toBe(k.undefined());
-    expect(afterDone).toBe(1);
+    expect(kinds(plan)).toEqual(["externref", "f64", "externref", "externref", "externref"]);
+    const planned = planPreparedNativeGeneratorFrame(generatorFrameInput(abi, plan, main));
+    if (planned.kind !== "planned") throw new Error(planned.detail);
+    expect(planned.plan.frame.fields.map(({ name, type }) => [name, type.kind])).toEqual([
+      ["state", "i32"],
+      ["sent", "externref"],
+      ["mode", "i32"],
+      ["abrupt", "externref"],
+      ["error", "externref"],
+      ["param_0", "f64"],
+    ]);
   });
 
   it("checks the outbound engine path: the frame's box and the lane's typeof-number share one struct", async () => {
@@ -252,14 +280,12 @@ describe("#7886 native generator frame", () => {
   });
 
   it("refuses an unlegalized plan, the shape every other target keeps, at the frame planners", () => {
-    const { main, plan } = sourcePlan(false);
-    expect(kinds(plan)).toEqual(["f64", "dynamic", "dynamic"]);
-    expect(planPreparedNativeGeneratorFrame(generatorFrameInput(abi, plan, main))).toMatchObject({
+    expect(planPreparedNativeGeneratorFrame(generatorFrameInput(abi, unlegalizedPlan()))).toMatchObject({
       kind: "unsupported",
       detail: "value 1 requires an unsupported scalar/domain mapping",
     });
-    const unlegalized = sourcePlan(false);
-    const host = generatorFrameInput(abi, unlegalized.plan, unlegalized.main, "host");
+    // Each attachment is the plan's own: the host planner gets a second plan.
+    const host = generatorFrameInput(abi, unlegalizedPlan(), undefined, "host");
     const callbacks = { fulfill: 1, reject: 2, occupiedIds: [], occupiedNames: [] };
     expect(planPreparedHostAsyncFrame({ ...host, callbacks })).toMatchObject({
       kind: "unsupported",

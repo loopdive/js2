@@ -7,29 +7,35 @@
  * HasProperty, Function.prototype.apply's argument list and call, `new`'s [[Construct]], (#8005) the member access of
  * a computed key (`computedMemberAccess`: [[Get]], [[Set]], [[Delete]]) and the realm's own-key list. Where Reflect
  * answers the operation's Boolean and the realm's operation throws instead (`js.object.descriptor-define`), a case
- * that could answer `false` is the run-time abort. The functions that are not native (`REFLECT_METHODS`) have no
+ * that could answer `false` is the run-time abort except for array length. The functions that are not native (`REFLECT_METHODS`) have no
  * algorithm here: a call of one is the realm's named abort.
  */
+import { withTypedArrayTarget } from "./dynamic-typed-array.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REFLECT_METHODS, type NativeReflectMethod } from "../../shared/contracts/reflect-methods.js";
-import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { PROXY_TRAPS, type ProxyTrap } from "../../shared/contracts/proxy.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import {
+  describedBy,
   hasProperty,
   objectStatic,
+  ordinaryDefine,
   paddedArguments,
   toPropertyKey,
+  withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
 import { reflectConstruct } from "./dynamic-function-operations.js";
-import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
-import { argumentCount, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { withArgumentList } from "./dynamic-function-methods.js";
+import { argumentCount, callWithList, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { ownKeyList, unlessUnheldOwnKey } from "./own-property-guards.js";
-import { computedMemberAccess, constantArgumentOf } from "./dynamic-member-access.js";
+import { proxyInvoke } from "./dynamic-proxy-invocation.js";
+import { proxyKeyList } from "./proxy-key-lists.js";
+import { ownKeyList } from "./own-property-guards.js";
+import { computedMemberAccess, type ProxyArms } from "./dynamic-member-access.js";
 
-type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
  * A function's steps after its first argument proved an object (`target`): the call's other arguments, padded to the
  * function's `length`.
@@ -45,6 +51,9 @@ type Steps = (
 /**
  * `steps` over the call's arguments padded to the function's `length`, where the first is an object (`target`, of the
  * first's object kinds alone), else the TypeError every Reflect function throws first for a target that is no object.
+ * (#8039) A proxy target reaches the steps of a function named as the trap of the internal method it runs
+ * (`PROXY_TRAPS`), which the member access, HasProperty and (#8158) the `Object` statics answer; any other's is the
+ * abort.
  */
 const onTarget =
   (name: NativeReflectMethod, steps: Steps): Algorithm =>
@@ -54,9 +63,10 @@ const onTarget =
     const [first, ...operands] = padded.values as [IrValueId, ...IrValueId[]];
     const target = b.fresh();
     b.kinds.learn(target, objectKinds(b.kinds.kindsOf(first)));
+    const { splitKinds } = PROXY_TRAPS.includes(name as ProxyTrap) ? b.answeringProxies : b;
     return [
       ...padded.instrs,
-      ...b.splitKinds(
+      ...splitKinds(
         instr,
         first,
         (kind) => IS_OBJECT[kind],
@@ -86,7 +96,18 @@ const apply: Algorithm = (b, call, result) => {
       : b.program.objects.functions
         ? withArgumentList(b, instr, list, false, callWithList(target, thisArgument))(r)
         : b.abort(instr, "Reflect.apply of a built-in function the realm holds", r);
-  return [...padded.instrs, ...b.kindChain(instr, target, result, arm, b.kinds.kindsOf(target), CARRIER)];
+  return [
+    ...padded.instrs,
+    ...b.answeringProxies.kindChain(
+      instr,
+      target,
+      result,
+      (kind, r) =>
+        kind === "proxy" ? proxyInvoke(b, instr, target, [], thisArgument, { arrayLike: list })(r) : arm(kind, r),
+      b.kinds.kindsOf(target),
+      CARRIER,
+    ),
+  ];
 };
 
 /**
@@ -112,67 +133,98 @@ function withOptional(
   ];
 }
 
-/** §28.1.2 Reflect.construct: newTarget is the target where the call passes none. */
+/** §28.1.2 steps 1–6 over `list`, an array-like: newTarget is the target where none is given. */
+function constructOverArrayLike(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  list: IrValueId,
+  newTarget: IrValueId | undefined,
+): Arm {
+  const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
+  const otherwise: Arm = (r) =>
+    b.answeringProxies.splitKinds(
+      instr,
+      target,
+      (kind) => kind === "proxy",
+      (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
+      () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+      r,
+      CARRIER,
+    );
+  return withTypedArrayTarget(b, instr, target, newTarget, withList, otherwise);
+}
+
+/** §28.1.2 Reflect.construct. */
 const construct: Algorithm = (b, call, result) => {
   const { instr } = call;
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.construct.length);
   const [target, list] = padded.values as [IrValueId, IrValueId];
-  const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const constructWith =
-    (newTarget: IrValueId | undefined): Arm =>
-    (r) =>
-      reflectConstruct(b.functionOperations, instr, target, newTarget, withList, r);
   b.kinds.learn(result, b.functionOperations.objects);
-  return [...padded.instrs, ...withOptional(b, call, 2, constructWith, result)];
+  const dispatch = (newTarget: IrValueId | undefined) => constructOverArrayLike(b, instr, target, list, newTarget);
+  return [...padded.instrs, ...withOptional(b, call, 2, dispatch, result)];
 };
 
 /**
- * §28.1.3 Reflect.defineProperty: ToPropertyKey, ToPropertyDescriptor and [[DefineOwnProperty]], answering `true`.
- * The realm's define throws where the operation fails, so where it could answer `false` (a target that is not
- * extensible or is an array, or an own property that is not configurable) the call is the run-time abort.
+ * (#8337) `__ir_construct_spread(callee, arguments)`: `new` (§13.3.5.1.1) after its operands, where an argument is a
+ * spread. The Array is the site's own, so reading it as a list is not observable.
+ */
+export function constructSpread(b: ObjectStaticBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const [callee, args] = instr.args as readonly [IrValueId, IrValueId];
+  b.kinds.learn(instr.result!, b.functionOperations.objects);
+  return constructOverArrayLike(b, instr, callee, args, undefined)(instr.result!);
+}
+
+/**
+ * §28.1.3 Reflect.defineProperty: ToPropertyKey, ToPropertyDescriptor and [[DefineOwnProperty]], its Boolean
+ * answered ({@link ordinaryDefine}); (#8166) a proxy's is its trap's.
  */
 const defineProperty: Steps = (b, { instr }, target, operands, result) => {
   const [key, attributes] = operands as [IrValueId, IrValueId];
   const property = b.fresh();
-  const define: Arm = (r) => {
-    const [extensible, array, ordinary, descriptor, absent, open, both, certain] = Array.from({ length: 8 }, b.fresh);
-    const configurable = (s: IrValueId): IrInstr[] => {
-      const value = b.fresh();
-      const read = getNamed(b, descriptor, "configurable", value);
-      return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], s)];
+  const defined: Arm = (s) => boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s);
+  const ordinary = (object: IrValueId): Arm => {
+    const arrayResult: Arm = (r) => {
+      const length = namedKey(b, "length"),
+        same = b.fresh();
+      return [
+        ...length.instrs,
+        realmCall("js.object.same-value", [property, length.key], same),
+        b.branch(
+          same,
+          (s) =>
+            boxedBoolean(
+              b,
+              instr,
+              (t) => [realmCall("js.object.reflect-array-length", [object, property, attributes], t)],
+              s,
+            ),
+          (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
+          r,
+          CARRIER,
+        ),
+      ];
     };
-    const isArray = (kind: CarrierKind, s: IrValueId) => arrayBrandOfKind(b, target, kind)(s);
-    return [
-      realmCall("js.object.is-extensible", [target], extensible),
-      ...b.kindChain(instr, target, array, isArray, b.kinds.kindsOf(target), BOOLEAN),
-      { kind: "unary", op: "i32.eqz", rand: array, result: ordinary, resultType: BOOLEAN },
-      realmCall("js.object.own-descriptor", [target, property], descriptor),
-      ...b.kindTest(instr, "undefined", descriptor, absent),
-      b.branch(absent, (s) => [booleanConst(true, s)], configurable, open, BOOLEAN),
-      { kind: "binary", op: "i32.and", lhs: extensible, rhs: ordinary, result: both, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: both, rhs: open, result: certain, resultType: BOOLEAN },
-      b.branch(
-        certain,
-        (s) => [
-          realmCall("js.object.descriptor-define", [target, property, attributes]),
-          ...boxedBoolean(b, instr, (t) => [booleanConst(true, t)], s),
-        ],
-        (s) => b.abort(instr, "Reflect.defineProperty where [[DefineOwnProperty]] may answer false", s),
-        r,
-        CARRIER,
-      ),
-    ];
+    return describedBy(
+      b,
+      instr,
+      attributes,
+      ordinaryDefine(b, instr, object, property, attributes, defined, key, arrayResult),
+    );
   };
-  const described = b.splitKinds(
-    instr,
-    attributes,
-    (kind) => IS_OBJECT[kind],
-    unlessUnheldOwnKey(b, instr, b.program, target, constantArgumentOf(b.definitions, key), define, property),
-    () => (r) => typeErrorAnswer(b, instr, "Property description must be an object", r),
-    result,
-    CARRIER,
-  );
-  return [...toPropertyKey(b, instr, key, property), ...described];
+  const proxied =
+    (proxies: ProxyArms, proxy: IrValueId): Arm =>
+    (r) =>
+      boxedBoolean(
+        b,
+        instr,
+        (s) => proxies.internal(instr, "defineProperty", proxy, [property, attributes, "answer"], s),
+        r,
+      );
+  return [
+    ...toPropertyKey(b, instr, key, property),
+    ...withProxies(b, instr, target, proxied, ordinary, CARRIER)(result),
+  ];
 };
 
 /** §28.1.4 Reflect.deleteProperty: [[Delete]] (`computedMemberAccess`, the sloppy `delete`'s), its Boolean answered. */
@@ -247,14 +299,36 @@ const has: Steps = (b, { instr }, target, [key], r) =>
 
 /**
  * §28.1.10 Reflect.ownKeys: [[OwnPropertyKeys]] as a realm array, Symbols included; the realm's list refuses a held
- * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s.
+ * built-in whose own keys it does not hold all of, as `Object.getOwnPropertyNames`'s; (#8676) a proxy's is its trap's.
  */
 const ownKeys: Steps = (b, { instr }, target, _operands, r) =>
-  ownKeyList(b, instr, b.program, target, "js.object.own-keys")(r);
+  withProxies(
+    b,
+    instr,
+    target,
+    (proxies, proxy) => proxyKeyList(b, instr, proxies, proxy, "js.object.own-keys"),
+    (object) => ownKeyList(b, instr, b.program, object, "js.object.own-keys"),
+    CARRIER,
+  )(r);
 
-/** §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`. */
+/**
+ * §28.1.11 Reflect.preventExtensions: an ordinary object's [[PreventExtensions]] always answers `true`; (#8158) a
+ * proxy's is its trap's.
+ */
 const preventExtensions: Steps = (b, { instr }, target, _operands, r) =>
-  boxedBoolean(b, instr, (s) => [realmCall("js.object.prevent-extensions", [target], s)], r);
+  boxedBoolean(
+    b,
+    instr,
+    withProxies(
+      b,
+      instr,
+      target,
+      (proxies, proxy) => (s) => proxies.internal(instr, "preventExtensions", proxy, [], s),
+      (object) => (s) => [realmCall("js.object.prevent-extensions", [object], s)],
+      BOOLEAN,
+    ),
+    r,
+  );
 
 /** The functions the Prepared path answers, by name. */
 export const REFLECT_ALGORITHMS: Readonly<Record<NativeReflectMethod, Algorithm>> = {

@@ -24,7 +24,7 @@ export function defaultNumber(value: any): number {
 }
 `;
 
-async function compileTarget(target: "gc" | "standalone") {
+async function compileTarget(target: "standalone") {
   const result = await compile(MUTABLE_DYNAMIC_SOURCE, {
     fileName: "issue-3789-ir-dynamic-param-slots.ts",
     target,
@@ -39,7 +39,7 @@ async function compileTarget(target: "gc" | "standalone") {
 }
 
 describe("#3789 IR mutable dynamic parameter slots", () => {
-  it.each(["gc", "standalone"] as const)("uses the backend dynamic carrier on %s", async (target) => {
+  it.each(["standalone"] as const)("uses the backend dynamic carrier on %s", async (target) => {
     const result = await compileTarget(target);
     const { instance } = await WebAssembly.instantiate(result.binary, result.importObject);
     const exports = instance.exports as {
@@ -80,7 +80,7 @@ describe("#3789 IR mutable dynamic parameter slots", () => {
       `,
       {
         fileName: "issue-3789-ir-dynamic-object-assignment.ts",
-        target: "gc",
+        target: "standalone",
         trackIrOutcomes: true,
       },
     );

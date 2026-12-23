@@ -10,7 +10,7 @@
 //   - single-block functions (the common Phase-1 shape) are unaffected.
 import { describe, expect, it } from "vitest";
 import { formatIrPathFallbackDiagnostic } from "../src/codegen/index.js";
-import { BytecodeEmitter, BytecodeTypeConverter } from "../src/ir/backend/bytecode-emitter.js";
+import { BytecodeEmitter, BytecodeTypeConverter } from "../src/experimental/bytecode/bytecode-emitter.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import {
   asBlockId,

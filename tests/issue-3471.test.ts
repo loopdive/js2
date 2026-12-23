@@ -24,9 +24,9 @@
 // for a genuinely-uncalled function. A polymorphic helper (has call sites, all
 // `any`) keeps its boxed `externref` params, so non-number args survive.
 
-import { compile } from "../src/index.js";
-import { buildImports, wrapExports } from "../src/runtime.js";
+import { buildImports } from "../src/runtime.js";
 import { describe, expect, it } from "vitest";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 
 const HOST_COMPILE_OPTIONS = { fileName: "t.ts" } as const;
 
@@ -37,7 +37,7 @@ async function runTest(src: string): Promise<unknown> {
   const imports = buildImports(r.imports, {}, r.stringPool);
   const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
   (imports as { setInstance?: (value: WebAssembly.Instance) => void }).setInstance?.(instance);
-  const exports = wrapExports(instance, { signatures: r.exportSignatures });
+  const exports = jsFacingExports(r, instance);
   return exports.test();
 }
 
@@ -126,7 +126,7 @@ describe("#3471 — numeric-kernel param inference is NOT regressed", () => {
     const imports = buildImports(r.imports, {}, r.stringPool);
     const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
     (imports as { setInstance?: (value: WebAssembly.Instance) => void }).setInstance?.(instance);
-    const exports = wrapExports(instance, { signatures: r.exportSignatures });
+    const exports = jsFacingExports(r, instance);
     expect((exports.baseToString as (value: string) => string)("Foo")).toBe("Foo");
   });
 

@@ -6,20 +6,21 @@
  * is no program value), so an entry's index never changes and an iteration in progress passes over it; the vectors
  * only grow. Keys are compared by SameValue: the caller canonicalizes -0.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { testBrand } from "./ordinary-object-descriptor-common.js";
+import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-export const COLLECTION_FIELD = Object.freeze({
-  keys: OBJECT_FIELD.nextSeq + 1,
-  values: OBJECT_FIELD.nextSeq + 2,
-  size: OBJECT_FIELD.nextSeq + 3,
-} as const);
+/** The private slots in field order, as offsets from the carrier's first. */
+export const COLLECTION_SLOT = Object.freeze({ keys: 0, values: 1, size: 2 } as const);
 const VECTOR_FIELD = { length: 0, data: 1 } as const;
 
 export interface CollectionOperands {
   readonly collectionTypeIdx: number;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly vectorTypeIdx: number;
@@ -42,22 +43,22 @@ const collection = (d: CollectionOperands): Instr[] => [
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.collectionTypeIdx },
 ];
-/** The collection's vector in `field`. */
-const vector = (d: CollectionOperands, field: number): Instr[] => [
+/** The collection's vector in the slot `slot`. */
+const vector = (d: CollectionOperands, slot: number): Instr[] => [
   ...collection(d),
-  { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: field },
+  { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + slot },
 ];
-const vectorData = (d: CollectionOperands, field: number): Instr[] => [
-  ...vector(d, field),
+const vectorData = (d: CollectionOperands, slot: number): Instr[] => [
+  ...vector(d, slot),
   { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.data },
 ];
 /** The number of entries ever appended, live or removed. */
 const used = (d: CollectionOperands): Instr[] => [
-  ...vector(d, COLLECTION_FIELD.keys),
+  ...vector(d, COLLECTION_SLOT.keys),
   { op: "struct.get", typeIdx: d.vectorTypeIdx, fieldIdx: VECTOR_FIELD.length },
 ];
 const keyAt = (d: CollectionOperands, index: number): Instr[] => [
-  ...vectorData(d, COLLECTION_FIELD.keys),
+  ...vectorData(d, COLLECTION_SLOT.keys),
   get(index),
   { op: "array.get", typeIdx: d.vectorArrayTypeIdx },
 ];
@@ -67,12 +68,12 @@ const isTombstone = (d: CollectionOperands): Instr[] => [
   { op: "ref.test", typeIdx: d.vectorTypeIdx },
 ];
 const tombstone = (d: CollectionOperands): Instr[] => [
-  ...vector(d, COLLECTION_FIELD.keys),
+  ...vector(d, COLLECTION_SLOT.keys),
   { op: "extern.convert_any" },
 ];
-/** Store `value` at the i32 local `index` of the vector in `field`. */
-const store = (d: CollectionOperands, field: number, index: number, value: Instr[]): Instr[] => [
-  ...vectorData(d, field),
+/** Store `value` at the i32 local `index` of the vector in the slot `slot`. */
+const store = (d: CollectionOperands, slot: number, index: number, value: Instr[]): Instr[] => [
+  ...vectorData(d, slot),
   get(index),
   ...value,
   { op: "array.set", typeIdx: d.vectorArrayTypeIdx },
@@ -81,15 +82,15 @@ const store = (d: CollectionOperands, field: number, index: number, value: Instr
 const resize = (d: CollectionOperands, delta: number): Instr[] => [
   ...collection(d),
   ...collection(d),
-  { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: COLLECTION_FIELD.size },
+  { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
   i32(delta),
   { op: "i32.add" },
-  { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: COLLECTION_FIELD.size },
+  { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
 ];
 /** Turn the entry at the i32 local `index` into a tombstone that holds no value. */
 const bury = (d: CollectionOperands, index: number): Instr[] => [
-  ...store(d, COLLECTION_FIELD.keys, index, tombstone(d)),
-  ...store(d, COLLECTION_FIELD.values, index, [{ op: "ref.null.extern" }]),
+  ...store(d, COLLECTION_SLOT.keys, index, tombstone(d)),
+  ...store(d, COLLECTION_SLOT.values, index, [{ op: "ref.null.extern" }]),
 ];
 /** `for (; index < used; index++) body`, where `body` may leave the function. */
 const scan = (d: CollectionOperands, index: number, body: Instr[]): Instr[] => [
@@ -132,12 +133,9 @@ const newVector = (d: CollectionOperands): Instr[] => [
  * A new, empty collection whose [[Prototype]] `prototype` pushes (an ordinary object's externref) and whose brand is
  * `brand`, as an externref.
  */
-export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: number): Instr[] {
+export function createRealmCollection(d: CollectionOperands, prototype: readonly Instr[], brand: RealmBrand): Instr[] {
   return [
-    ...prototype,
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    ...ordinaryObjectStorageFields(d.mapTypeIdx, NATIVE_OBJECT_INITIAL_CAPACITY, brand),
+    ...nativeObjectHeader(d.objectTypeIdx, d.mapTypeIdx, prototype, brand),
     ...newVector(d),
     ...newVector(d),
     i32(0),
@@ -219,8 +217,8 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "ref", typeIdx: d.vectorArrayTypeIdx } },
-        then: vectorData(d, COLLECTION_FIELD.values),
-        else: vectorData(d, COLLECTION_FIELD.keys),
+        then: vectorData(d, COLLECTION_SLOT.values),
+        else: vectorData(d, COLLECTION_SLOT.keys),
       },
       get(1),
       { op: "i32.trunc_sat_f64_s" },
@@ -232,8 +230,8 @@ export function buildCollectionEntry(d: CollectionOperands): SourceObjectDefinit
 /** `(collection, index, key, value)`: `value` into the entry `index`, or a new entry of `key` for a negative one. */
 export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinition {
   const INDEX = 4;
-  const append = (field: number, value: number): Instr[] => [
-    ...vector(d, field),
+  const append = (slot: number, value: number): Instr[] => [
+    ...vector(d, slot),
     { op: "extern.convert_any" },
     get(value),
     { op: "call", funcIdx: d.push },
@@ -248,8 +246,8 @@ export function buildCollectionPut(d: CollectionOperands): SourceObjectDefinitio
       {
         op: "if",
         blockType: EMPTY,
-        then: [...append(COLLECTION_FIELD.keys, 2), ...append(COLLECTION_FIELD.values, 3), ...resize(d, 1)],
-        else: store(d, COLLECTION_FIELD.values, INDEX, [get(3)]),
+        then: [...append(COLLECTION_SLOT.keys, 2), ...append(COLLECTION_SLOT.values, 3), ...resize(d, 1)],
+        else: store(d, COLLECTION_SLOT.values, INDEX, [get(3)]),
       },
     ],
   };
@@ -270,7 +268,7 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
       ...scan(d, INDEX, bury(d, INDEX)),
       ...collection(d),
       i32(0),
-      { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: COLLECTION_FIELD.size },
+      { op: "struct.set", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
     ],
   };
 }
@@ -280,29 +278,24 @@ export function buildCollectionClear(d: CollectionOperands): SourceObjectDefinit
  * live entries; `incompatible` for any other receiver.
  */
 export function buildCollectionSize(
-  d: Pick<CollectionOperands, "collectionTypeIdx">,
-  brand: number,
+  d: Pick<CollectionOperands, "collectionTypeIdx" | "firstSlot">,
+  brand: RealmBrand,
   boxNumber: FuncHandle,
   incompatible: readonly Instr[],
 ): SourceObjectDefinition {
   const typed: Instr[] = [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.collectionTypeIdx }];
-  const branded: Instr[] = [
-    ...typed,
-    { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags },
-    i32(brand),
-    { op: "i32.and" },
-  ];
+  const flags: Instr[] = [...typed, { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: OBJECT_FIELD.flags }];
   return {
     locals: [],
     body: [
       get(0),
       { op: "any.convert_extern" },
       { op: "ref.test", typeIdx: d.collectionTypeIdx },
-      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: branded, else: [i32(0)] },
+      { op: "if", blockType: { kind: "val", type: { kind: "i32" } }, then: testBrand(flags, brand), else: [i32(0)] },
       { op: "i32.eqz" },
       { op: "if", blockType: EMPTY, then: [...incompatible] },
       ...typed,
-      { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: COLLECTION_FIELD.size },
+      { op: "struct.get", typeIdx: d.collectionTypeIdx, fieldIdx: d.firstSlot + COLLECTION_SLOT.size },
       { op: "f64.convert_i32_s" },
       { op: "call", funcIdx: boxNumber },
     ],

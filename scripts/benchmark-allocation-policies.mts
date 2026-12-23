@@ -12,9 +12,9 @@ import {
   planLinearMemory,
   type LinearAllocatorPolicy,
 } from "../src/ir/analysis/linear-memory-plan.js";
-import { PORFFOR_IR_COMMIT, porfforRendererOutputText } from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+import { PORFFOR_IR_COMMIT, porfforRendererOutputText } from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 
 const WARMUP_ROUNDS = 5;
 const MEASURED_ROUNDS = 21;

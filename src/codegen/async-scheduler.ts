@@ -28,7 +28,7 @@ import type { FieldDef, Instr, LocalDef, ValType } from "../ir/types.js";
 import { type ClosureInfo, type CodegenContext, type FunctionContext } from "./context/types.js";
 import { allocLocal } from "./context/locals.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
-import { addUnionImportsViaRegistry, ensureLateImport, flushLateImportShifts } from "./shared.js";
+import { addUnionImportsViaRegistry, ensureLateImport } from "./shared.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3) stable-regime minting
 import { exportPromiseHandlerBoundary } from "./registry/promise-handler-boundary.js";
 import { exportOneMicrotaskDrain } from "./registry/microtask-drain-boundary.js";
@@ -808,7 +808,7 @@ export interface PromiseExecutorClosures {
    * builtin-function metadata subtype (`{name: "", length: 1}`) both settle
    * closures carry, so `resolve`/`reject` escape as real function objects.
    */
-  capMetaTypeIdx: number;
+  capMetadataId: number;
   /** `$Promise` struct typeIdx. */
   promiseTypeIdx: number;
   /** `__promise_reject(promise, reason) -> reason` funcIdx (used by the executor-throw catch). */
@@ -923,7 +923,7 @@ export function ensurePromiseExecutorClosures(ctx: CodegenContext): PromiseExecu
     buildPromiseSettleClosureBody(
       {
         capTypeIdx,
-        capMetaTypeIdx,
+        capMetadataId: capMetaTypeIdx,
         capPromiseFieldIdx,
         guardTypeIdx,
         rejectionDispatchFuncIdx: promiseRejectionDispatcher(ctx),
@@ -956,7 +956,7 @@ export function ensurePromiseExecutorClosures(ctx: CodegenContext): PromiseExecu
     capTypeIdx,
     capPromiseFieldIdx,
     guardTypeIdx,
-    capMetaTypeIdx,
+    capMetadataId: capMetaTypeIdx,
     promiseTypeIdx,
     rejectFuncIdx,
   };
@@ -1660,20 +1660,6 @@ export function exportDrainMicrotasksIfRegistered(ctx: CodegenContext): void {
   state.drainExported = true;
 }
 
-/** Register the two settlement notifications used only by the JS value edge. */
-export function ensureNativePromiseBoundaryBridge(ctx: CodegenContext): void {
-  if (
-    ctx.targetProfile.environment !== "javascript" ||
-    ctx.targetProfile.hostValueInterop === "off" ||
-    ctx.strictNoHostImports
-  ) {
-    return;
-  }
-  ensureLateImport(ctx, "__boundary_promise_resolve", [{ kind: "i32" }, { kind: "externref" }], []);
-  ensureLateImport(ctx, "__boundary_promise_reject", [{ kind: "i32" }, { kind: "externref" }], []);
-  flushLateImportShifts(ctx, null);
-}
-
 /**
  * Export the minimal read-only `$Promise` view needed by the JavaScript value
  * boundary. Promise state and reactions remain Wasm-owned; the host uses these
@@ -1736,121 +1722,6 @@ export function exportPromiseBoundaryIfRegistered(ctx: CodegenContext): void {
     exported: true,
   });
   ctx.mod.exports.push({ name: "__promise_boundary_value", desc: { kind: "func", index: valueFuncIdx } });
-
-  const resolveImportIdx = ctx.funcMap.get("__boundary_promise_resolve");
-  const rejectImportIdx = ctx.funcMap.get("__boundary_promise_reject");
-  if (resolveImportIdx === undefined || rejectImportIdx === undefined) return;
-
-  ensureMicrotaskQueue(ctx);
-  const callbackTypeIdx = getOrRegisterPromiseCallbackType(ctx);
-  const capsTypeIdx = ctx.mod.types.length;
-  ctx.mod.types.push({
-    kind: "struct",
-    name: "$__promise_boundary_caps",
-    fields: [{ name: "id", type: { kind: "i32" }, mutable: false }],
-  });
-
-  const makeNotificationWrapper = (name: string, importIdx: number): number => {
-    const funcIdx = mintDefinedFunc(ctx);
-    pushDefinedFunc(ctx, funcIdx, {
-      name,
-      typeIdx: state.microtaskFuncTypeIdx,
-      locals: [],
-      body: [
-        { op: "local.get", index: 0 },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: capsTypeIdx },
-        { op: "struct.get", typeIdx: capsTypeIdx, fieldIdx: 0 },
-        { op: "local.get", index: 1 },
-        { op: "call", funcIdx: importIdx },
-        { op: "ref.null.extern" },
-      ],
-      exported: false,
-    });
-    return funcIdx;
-  };
-  const resolveWrapperIdx = makeNotificationWrapper("__promise_boundary_resolve_task", resolveImportIdx);
-  const rejectWrapperIdx = makeNotificationWrapper("__promise_boundary_reject_task", rejectImportIdx);
-
-  const observeFuncIdx = mintDefinedFunc(ctx);
-  pushDefinedFunc(ctx, observeFuncIdx, {
-    name: "__promise_boundary_observe",
-    typeIdx: addFuncType(
-      ctx,
-      [{ kind: "externref" }, { kind: "i32" }],
-      [{ kind: "i32" }],
-      "$__promise_boundary_observe_type",
-    ),
-    locals: [
-      { name: "$promise", type: { kind: "ref", typeIdx: promiseTypeIdx } },
-      { name: "$caps", type: { kind: "externref" } },
-    ],
-    body: [
-      { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.test", typeIdx: promiseTypeIdx },
-      { op: "i32.eqz" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [{ op: "i32.const", value: 0 }, { op: "return" }],
-      },
-      { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: promiseTypeIdx },
-      { op: "local.set", index: 2 },
-      ...buildPromiseReactionHandled(promiseRejectionDispatcher(ctx), promiseTypeIdx, 2),
-      { op: "local.get", index: 1 },
-      { op: "struct.new", typeIdx: capsTypeIdx },
-      { op: "extern.convert_any" },
-      { op: "local.set", index: 3 },
-      { op: "local.get", index: 2 },
-      { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
-      { op: "i32.const", value: PROMISE_STATE_FULFILLED },
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 1 },
-          { op: "local.get", index: 2 },
-          { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
-          { op: "call", funcIdx: resolveImportIdx },
-          { op: "i32.const", value: 1 },
-          { op: "return" },
-        ],
-      },
-      { op: "local.get", index: 2 },
-      { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
-      { op: "i32.const", value: PROMISE_STATE_REJECTED },
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          { op: "local.get", index: 1 },
-          { op: "local.get", index: 2 },
-          { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
-          { op: "call", funcIdx: rejectImportIdx },
-          { op: "i32.const", value: 1 },
-          { op: "return" },
-        ],
-      },
-      { op: "local.get", index: 2 },
-      { op: "ref.func", funcIdx: resolveWrapperIdx },
-      { op: "local.get", index: 3 },
-      { op: "ref.func", funcIdx: rejectWrapperIdx },
-      { op: "local.get", index: 3 },
-      { op: "local.get", index: 2 },
-      { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 2 },
-      { op: "struct.new", typeIdx: callbackTypeIdx },
-      { op: "extern.convert_any" },
-      { op: "struct.set", typeIdx: promiseTypeIdx, fieldIdx: 2 },
-      { op: "i32.const", value: 1 },
-    ],
-    exported: true,
-  });
-  ctx.mod.exports.push({ name: "__promise_boundary_observe", desc: { kind: "func", index: observeFuncIdx } });
 }
 
 /**

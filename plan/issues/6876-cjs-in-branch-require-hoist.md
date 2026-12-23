@@ -88,3 +88,9 @@ dedup): **#6877**. That is the first time react's own code reached the
 compiler through this harness; the host lane's old "measured" row was the
 driver running without react (see #6749). The react acceptance box stays
 open until #6877.
+
+## Note (2026-12-16): generator lanes removed in #8054
+
+`scripts/generate-npm-compat-report.mjs` no longer accepts `--lane js-host` or `js-host-native`: the JS-host lane ended
+and #8054 slice 3 moved the npm-compat perf lanes to the Prepared path. The open react box above is now measured with
+`--only react --perf-only --lane standalone-static` / `standalone-dynamic`.

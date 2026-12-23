@@ -1,20 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { irBackendCapabilityQuery } from "../ir/backend/legality.js";
 import type { IrHostVoidCallbackLoweringPlan, IrImportedCallLoweringPlan } from "../ir/ast-lowering-plans.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { IrInvariantError, type IrPreparationFailure } from "../ir/outcomes.js";
-import type { IrPromiseDelayLoweringPlans } from "../ir/promise-delay-lowering.js";
+import type { IrPromiseDelayLoweringPlans } from "../ir/async/promise-delay-lowering.js";
 import type {
   IrRuntimeEvalCrossing,
   IrRuntimeEvalFunctionAnswers,
   IrRuntimeEvalSite,
-} from "../ir/runtime-eval-boundary-plan.js";
-import type { IrSelection } from "../ir/select.js";
+} from "../ir/eval/runtime-eval-boundary-plan.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isBindingReferencePosition } from "../checker/binder.js";
 import type { CodegenContext } from "./context/types.js";
-import { prepareIrAmbientClassCallLowering, recordIrOverlayPreparationFailure } from "./ir-imported-call-planning.js";
+import { recordIrOverlayPreparationFailure } from "./ir-imported-call-planning.js";
 import { prepareIrCompilerTimerShimCallLowering } from "./ir-timer-shim-planning.js";
 import * as irOverlayIdentity from "./ir-overlay-identity.js";
 import {
@@ -289,8 +288,7 @@ export function prepareHostDateSnapshotPreflight(
     ({ ownerUnitId }) =>
       plan.identityPlan.safeFunctionUnitIds.has(ownerUnitId) || ownerUnitId === retainedModuleInitUnitId,
   );
-  const supported =
-    irBackendCapabilityQuery(ctx)("host-date-snapshot") || ctx.requiresStandaloneClockCapability === true;
+  const supported = ctx.requiresStandaloneClockCapability === true;
   const retention = prepareHostDateSnapshotLoweringByIdentity(
     ctx,
     sourceFile,
@@ -332,7 +330,7 @@ export function finalizePreparedIrSelection(
   let finalized = prepareIrCompilerTimerShimCallLowering(ctx, sourceFile, plan, plan.safeSelection);
   finalized = applyIrFinalContextFunctionUnitIds(
     plan,
-    prepareIrAmbientClassCallLowering(ctx, plan, finalized),
+    finalized,
     prepareHostVoidCallbackLoweringByIdentity(
       ctx,
       sourceFile,

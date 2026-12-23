@@ -27,7 +27,7 @@ import {
   ProgramAbiInvariantError,
   type ProgramAbiDerivedUnitRecord,
   type ProgramAbiInvariantCode,
-} from "../src/ir/program-abi.js";
+} from "../src/ir/prepared-program/program-abi.js";
 import {
   createEmptyModule,
   type GlobalDef,

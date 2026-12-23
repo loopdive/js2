@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("WeakRef basic operations", () => {
   it("WeakRef.deref returns the original object's field while alive", async () => {

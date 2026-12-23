@@ -3,8 +3,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { BytecodeEmitter, BytecodeSink, OP } from "../src/ir/backend/bytecode-emitter.js";
-import { type FuncEntry, type Program, runProgram, runSink } from "../src/ir/backend/bytecode-vm.js";
+import { BytecodeEmitter, BytecodeSink, OP } from "../src/experimental/bytecode/bytecode-emitter.js";
+import { type FuncEntry, type Program, runProgram, runSink } from "../src/experimental/bytecode/bytecode-vm.js";
 import type { BlockType } from "../src/ir/types.js";
 import { buildImports } from "../src/runtime.js";
 
@@ -21,7 +21,7 @@ import { buildImports } from "../src/runtime.js";
 //     (runSink)       (compile(bytecode-vm.ts))  (compile(src))          (eval)
 //
 // Critically — per the contract's slice-(b) acceptance test #2 — the Wasm-GC VM
-// arm compiles **the actual `src/ir/backend/bytecode-vm.ts` file**, not a hand-
+// arm compiles **the actual `src/experimental/bytecode/bytecode-vm.ts` file**, not a hand-
 // kept copy. `compileVmModule()` reads that file at test time and applies only
 // the minimal mechanical transforms a "compile the dispatch loop itself" step
 // needs (drop the host `import`, inline the `OP.*` numbers, drop the
@@ -61,7 +61,7 @@ function emitNumberConst(value: number, out: BytecodeSink): void {
 }
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VM_FILE = resolve(__dirname, "../src/ir/backend/bytecode-vm.ts");
+const VM_FILE = resolve(__dirname, "../src/experimental/bytecode/bytecode-vm.ts");
 
 /**
  * Read the real `bytecode-vm.ts` and turn it into a self-contained module that

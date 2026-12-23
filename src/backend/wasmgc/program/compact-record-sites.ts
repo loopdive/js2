@@ -44,11 +44,11 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   let fn = mod.functions[index]!;
   if (target(mod, fn.body[1]) !== slots.receiver) {
     const call = fn.body.findIndex((op) => op.op === "call");
-    if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return false;
+    if (call < 1 || !fn.body.slice(0, call).every((op) => op.op === "local.get")) return;
     fn = mod.functions[target(mod, fn.body[call])!]!;
   }
   const [arg, receiver, save] = fn.body;
-  if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return false;
+  if (arg?.op !== "local.get" || target(mod, receiver) !== slots.receiver || save?.op !== "local.set") return;
   const keys: Instr[] = [];
   const definition = inspect(fn.body, (op, ops, i) => {
     if (target(mod, op) !== source.set) return;
@@ -65,11 +65,11 @@ function smallConstructor(mod: PhysicalModuleStorage, slots: NativeReceiverSlots
   const distinct = new Set<number>();
   for (const input of keys) {
     const key = input.op === "global.get" ? input : resolve(definition(input));
-    if (key?.op !== "global.get") return false;
-    if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return false;
+    if (key?.op !== "global.get") return;
+    if (!literalPropertyKey(mod.globals[key.index], slots.hashedString)) return;
     distinct.add(key.index);
   }
-  return distinct.size >= 3 && distinct.size <= RECORD_WIDTH;
+  if (distinct.size >= 3 && distinct.size <= RECORD_WIDTH) return [...distinct];
 }
 
 // Collect the source closure registrations and allocations together. A closure
@@ -79,10 +79,12 @@ export function specializeRecordAllocations(
   slots: NativeReceiverSlots,
   source: RecordSlots,
   getter: number,
+  fused: number,
   functions: WasmFunction[],
   creator: WasmFunction,
   children: Children,
-): boolean {
+) {
+  const readers = new Set<number>();
   const constructors = new Map<number, number | null>();
   const candidates = new Map<number, Array<{ site: Site; binding: number }>>();
   for (const [index, fn] of mod.functions.entries()) {
@@ -91,6 +93,10 @@ export function specializeRecordAllocations(
     const definition = inspect(fn.body, (op, ops, i) => {
       if (op.op === "global.set") writes.push([ops, i]);
       if (target(mod, op) === source.create) allocations.push([ops, i]);
+      if (op.op === "call" && op.funcIdx === fused) {
+        const previous = ops[i - 5];
+        if (previous?.op === "call" && previous.funcIdx === fused) readers.add(index);
+      }
     });
     for (const [ops, i] of writes) {
       const write = ops[i]!,
@@ -105,8 +111,12 @@ export function specializeRecordAllocations(
       // The allocation knows its lifted entry regardless of capture count,
       // receiver storage or an extra private tag emitted for direct calls.
       const closure = origin?.op === "struct.new" && origin.sourceClosure;
+      const initializer = target(mod, ops[i - 2]);
       const entry =
-        closure && !constructors.has(write.index) && target(mod, ops[i - 2]) === source.initFunction
+        closure &&
+        !constructors.has(write.index) &&
+        initializer !== undefined &&
+        source.initFunctions.includes(initializer)
           ? physicalFunctionIndex(mod, closure.target)
           : null;
       constructors.set(write.index, entry);
@@ -135,8 +145,8 @@ export function specializeRecordAllocations(
     }
   }
   const factory = functions.length;
-  const eligible = new Map<number, boolean>();
-  let used = false;
+  const eligible = new Map<number, number[] | undefined>();
+  const callers = new Set<number>();
   for (const [index, sites] of candidates) {
     const selected = new WeakMap<Instr[], Set<number>>();
     let matched = false;
@@ -166,8 +176,9 @@ export function specializeRecordAllocations(
     }
     const fn = functions[index]!;
     functions[index] = { ...fn, body: redirect(fn.body) };
-    used = true;
+    callers.add(index);
   }
-  if (used) functions.push({ ...creator, name: "__create_compact_record", exported: false });
-  return used;
+  if (!callers.size) return;
+  functions.push({ ...creator, name: "__create_compact_record", exported: false });
+  return { readers, callers, eligible, factory, layouts: [...eligible.values()].filter((keys) => keys !== undefined) };
 }

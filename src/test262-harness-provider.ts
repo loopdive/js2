@@ -50,6 +50,7 @@ import { compileMulti, compileProject } from "./index.js";
 import { getDefaultEnvironment } from "./env.js";
 import { RUNTIME_RECGROUP_ABI_VERSION } from "./emit/canonical-recgroup.js";
 import { PROVIDER_COMPILER_ABI_VERSION, PROVIDER_LINKER_ABI_VERSION } from "./provider-manifest.js";
+import { requestedCompileTarget } from "./target-profile.js";
 
 /** npm package name the harness prefix is presented to the linker under. */
 export const HARNESS_PACKAGE_NAME = "test262-harness";
@@ -113,12 +114,11 @@ function fingerprint(parts: readonly string[]): string {
 
 function providerOptionFingerprint(options: CompileOptions | undefined): string {
   return JSON.stringify({
-    target: options?.target ?? "gc",
+    target: requestedCompileTarget(options),
     fast: options?.fast === true,
     nativeStrings: options?.nativeStrings === true,
     utf8Storage: options?.utf8Storage === true,
     hostBridge: options?.hostBridge ?? "auto",
-    ...(options?.hostAccelerators?.length ? { hostAccelerators: [...options.hostAccelerators].sort() } : {}),
     platform: options?.platform ?? "web",
   });
 }

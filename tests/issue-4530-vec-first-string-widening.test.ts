@@ -8,8 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compile } from "../src/index.js";
-import { wrapExports } from "../src/runtime.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 describe("#4530 vec-first heterogeneous literal", () => {
   it("keeps a string element intact next to a nested array", async () => {
@@ -22,10 +21,8 @@ describe("#4530 vec-first heterogeneous literal", () => {
       { testRuntime: true, fileName: "issue-4530-vecfirst.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
-    const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};
-    const { instance } = await WebAssembly.instantiate(result.binary!, importObject);
-    (importObject as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exp = wrapExports(instance, { signatures: (result as { exportSignatures?: unknown }).exportSignatures }) as {
+    const instance = await instantiateWithRuntime(result);
+    const exp = instance.exports as Record<string, any> as {
       t: () => string;
     };
     expect(exp.t()).toBe("world:1");
@@ -40,10 +37,8 @@ describe("#4530 vec-first heterogeneous literal", () => {
       { testRuntime: true, fileName: "issue-4530-homog.ts", skipSemanticDiagnostics: true },
     );
     expect(result.success).toBe(true);
-    const importObject = (result as { importObject?: WebAssembly.Imports }).importObject ?? {};
-    const { instance } = await WebAssembly.instantiate(result.binary!, importObject);
-    (importObject as { __setInstance?: (i: WebAssembly.Instance) => void }).__setInstance?.(instance);
-    const exp = wrapExports(instance, { signatures: (result as { exportSignatures?: unknown }).exportSignatures }) as {
+    const instance = await instantiateWithRuntime(result);
+    const exp = instance.exports as Record<string, any> as {
       t: () => number;
     };
     expect(exp.t()).toBe(5);

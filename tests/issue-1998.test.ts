@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #1998: Array.prototype.join over non-numeric / any-typed element vecs trapped
 // "illegal cast" because the raw element flowed straight into wasm:js-string

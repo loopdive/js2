@@ -22,9 +22,7 @@
  * compiler gaps.
  */
 import { describe, expect, it } from "vitest";
-
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 const CORPUS_OPTIONS = {
   fileName: "issue-4644.js",
@@ -45,24 +43,9 @@ async function compileAndValidate(source: string): Promise<Uint8Array> {
 
 async function runLogged(source: string): Promise<string[]> {
   const result = await compile(source, CORPUS_OPTIONS);
-  const logged: string[] = [];
-  const imports = buildImports(result.imports, undefined, result.stringPool) as Record<string, any>;
-  const env = imports.env as Record<string, any>;
-  // Wrap EVERY console_log_* variant: which one a call site picks depends on
-  // the static type it inferred, and pinning the list to three names silently
-  // recorded nothing when the value arrived boxed.
-  for (const key of Object.keys(env)) {
-    if (!key.startsWith("console_log")) continue;
-    const original = env[key];
-    if (typeof original !== "function") continue;
-    env[key] = (...args: unknown[]) => {
-      logged.push(String(args[0]));
-      return original(...args);
-    };
-  }
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports as unknown as WebAssembly.Imports);
-  (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
-  return logged;
+  const { instance } = await WebAssembly.instantiate(result.binary!, {});
+  (instance.exports as Record<string, () => void>).__module_init?.();
+  return readStandaloneStdout(instance);
 }
 
 describe("#4644 call thunks push one operand fewer than the callee's arity", () => {
@@ -135,19 +118,6 @@ describe("#4644 call thunks push one operand fewer than the callee's arity", () 
       }
       console.log(new N() + 1);
     `);
-  });
-
-  it("imports the host `undefined` when the padded valueOf is the module's ONLY use of it", async () => {
-    // `new N() + 1` is the whole program: nothing else pulls `__get_undefined`
-    // in, so the pad silently degraded to `ref.null.extern` and the method saw
-    // JS `null`. 8, not 42, was the answer before this was fixed.
-    const logged = await runLogged(`
-      class N {
-        valueOf(hint) { return hint === undefined ? 41 : 7; }
-      }
-      console.log(new N() + 1);
-    `);
-    expect(logged).toEqual(["42"]);
   });
 
   /**

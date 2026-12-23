@@ -30,7 +30,7 @@
  * never materialises a `$BoxedNumber`" is therefore at the BOXING site. A
  * finalize pass rather than an emitter hook because the boxing calls come from
  * **two** front ends — legacy `coerceType` and the IR lowering's `emitBox`
- * (`ir/integration.ts`) — and on this workload the IR is the one that matters:
+ * (`legacy/ir-bridge/integration.ts`) — and on this workload the IR is the one that matters:
  * hooking only `coerceType` reached 2 sites in a probe module. One pass over
  * the finished bodies covers both, exactly as `const-box-hoist.ts` does for
  * constant boxes.

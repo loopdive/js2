@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compileAndRunHost as compileAndRun } from "./helpers/compile.js";
+import { compileToWasm as compileAndRun } from "./equivalence/standalone-helpers.js";
 
 /**
  * #2756 — array-pattern element with an object-literal / class-expression default

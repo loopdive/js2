@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("generator yield* delegation", () => {
   it("yield* delegates to another generator and main yields surround it", async () => {

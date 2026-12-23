@@ -138,13 +138,9 @@ export function stringJoinElement(
  * `string[]`). Peel those layers and probe what remains, unless it is itself
  * closure-producing (`map` changes the element type: keep the skip).
  */
-export function nativeJoinProbeExpr(
-  nativeStrings: boolean | undefined,
-  methodName: string,
-  receiver: ts.Expression,
-): ts.Expression | undefined {
+export function nativeJoinProbeExpr(methodName: string, receiver: ts.Expression): ts.Expression | undefined {
   const isJoin = methodName === "join" || methodName === "toString" || methodName === "toLocaleString";
-  if (!nativeStrings || !isJoin) return receiver;
+  if (!isJoin) return receiver;
   let e = receiver;
   while (closureArrayMethodOf(e) === "sort" || closureArrayMethodOf(e) === "filter") {
     e = ((e as ts.CallExpression).expression as ts.PropertyAccessExpression).expression;

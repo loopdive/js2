@@ -2,7 +2,7 @@
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId, IrUnitInventory } from "../ir/identity.js";
 import { PreparedProgramAbiCommitError } from "../ir/outcomes.js";
-import { ProgramAbiInvariantError, type ProgramAbiDerivedUnitRecord } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError, type ProgramAbiDerivedUnitRecord } from "../ir/prepared-program/program-abi.js";
 import type { TypeDef, ValType, WasmModule } from "../ir/types.js";
 import {
   assertPreparedProgramAbiStagedBindingClosure,

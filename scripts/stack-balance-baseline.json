@@ -1,11 +1,11 @@
 {
-  "generated": "2026-10-18",
+  "generated": "2026-12-16",
   "fixups": {
-    "drop-excess": 11,
-    "default-value-lossy": 57,
+    "drop-excess": 12,
+    "default-value-lossy": 3,
     "branch-type-coerce": 0,
     "branch-type-cast": 0,
-    "call-arg-coerce": 1248,
+    "call-arg-coerce": 1244,
     "struct-field-coerce": 0,
     "local-set-coerce": 0,
     "branch-type-unfixable": 0

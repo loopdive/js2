@@ -178,7 +178,7 @@ const KEPT: [name: string, node: number, files: Record<string, string>][] = [
 
 async function runMain(
   files: Record<string, string>,
-  target: "gc" | "standalone",
+  target: "standalone" | "standalone",
   experimentalIR: boolean,
 ): Promise<number> {
   const result = await compileMulti(files, "entry.ts", { target, experimentalIR });
@@ -201,7 +201,7 @@ function f() { "use strict"; return this === o; }
 if (!f.call(o)) throw new TypeError("receiver dropped");
 `;
 
-async function instantiateScript(source: string, target: "gc" | "standalone"): Promise<void> {
+async function instantiateScript(source: string, target: "standalone" | "standalone"): Promise<void> {
   const result = await compile(source, { fileName: "issue-7530.js", target, experimentalIR: true });
   expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
   const imports = buildCompiledImports(result) as Record<string, unknown> & {
@@ -220,7 +220,7 @@ async function instantiateScript(source: string, target: "gc" | "standalone"): P
   imports.setInstance?.(instance);
 }
 
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   for (const experimentalIR of [true, false]) {
     const lane = `${target}, IR ${experimentalIR ? "on" : "off"}`;
     describe(`#7530 same-named reassigned functions (${lane})`, () => {

@@ -13,7 +13,7 @@
 // with NO array use anywhere in the module, which is what actually reproduces
 // #6441 on unmodified main.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 import { wrapExports } from "../src/runtime.js";
 
 async function run(src: string): Promise<Record<string, any>> {
@@ -22,13 +22,11 @@ async function run(src: string): Promise<Record<string, any>> {
     result.success,
     `Compile failed:\n${(result.errors ?? []).map((e: any) => `  L${e.line}: ${e.message}`).join("\n")}`,
   ).toBe(true);
-  const importObject: any = result.importObject ?? {};
-  const { instance } = await WebAssembly.instantiate(result.binary, importObject);
-  importObject.__setExports?.(instance.exports);
+  const instance = await instantiateWithRuntime(result);
   return {
     raw: instance.exports,
-    wrapped: wrapExports(instance.exports, { signatures: result.exportSignatures }),
-    wrappedFromInstance: wrapExports(instance, { signatures: result.exportSignatures }),
+    wrapped: instance.exports as Record<string, any>,
+    wrappedFromInstance: instance.exports as Record<string, any>,
   };
 }
 

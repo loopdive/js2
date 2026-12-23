@@ -76,7 +76,7 @@ import type { CodegenContext } from "./context/types.js";
 import { definedFuncAt } from "./func-space.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { ANY_TO_STRING_HELPER, EXTERN_TO_STRING_HELPER } from "./native-strings.js";
-import { NATIVE_FUNCTION_SOURCE } from "./callable-to-string.js";
+import { NATIVE_FUNCTION_SOURCE } from "../shared/contracts/native-function-source.js";
 import { buildOrdinaryToPrimitiveProbe, resolveOrdinaryToPrimitiveProbeDeps } from "./ordinary-to-primitive-probe.js";
 
 /**
@@ -135,7 +135,6 @@ function buildProxyCallableToStringArm(ctx: CodegenContext, receiverLocal: numbe
  * an already-armed helper would double the arm, so callers must not repeat it.
  */
 export function fillCallableAnyToStringArm(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   if (ctx.anyStrTypeIdx < 0) return;
   const helperIdx = ctx.nativeStrHelpers.get(ANY_TO_STRING_HELPER);
   if (helperIdx === undefined) return;
@@ -256,7 +255,6 @@ export function fillCallableAnyToStringArm(ctx: CodegenContext): void {
  * {@link fillCallableAnyToStringArm}.
  */
 export function fillCallableExternToStringArm(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   if (ctx.anyStrTypeIdx < 0) return;
   const anyToStringIdx = ctx.nativeStrHelpers.get(ANY_TO_STRING_HELPER);
   if (anyToStringIdx === undefined) return;

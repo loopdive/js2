@@ -109,7 +109,7 @@ const SHADOWED_OBJECT = `
 `;
 
 describe("#1472 ES5 Object.getPrototypeOf intrinsic and value-flow semantics", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`${target}: resolves ES5 intrinsic constructor, namespace, and primitive prototype identities`, async () => {
       const result = await run(INTRINSIC_RELATIONS, target);
       expect(result.value).toBe(20);

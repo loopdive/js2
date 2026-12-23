@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { irFirstBodyIsProvenLowerable } from "../src/codegen/ir-first-gate.js";
 import { compile } from "../src/index.js";
 import { additiveOperandsProvable, type AdditiveLane } from "../src/ir/analysis/operand-admissibility.js";
-import { patternLeafReadsElement } from "../src/ir/literal-pattern-plan.js";
+import { patternLeafReadsElement } from "../src/ir/bindings/literal-pattern-plan.js";
 
 type Value = number | boolean | string;
 
@@ -92,7 +92,7 @@ function checkSource(c: Case): string {
   return `${c.source}\nexport function c(): number { return ${checks.join(" + ")}; }`;
 }
 
-async function compileOn(source: string, target: "gc" | "standalone" | "wasi" | "linear") {
+async function compileOn(source: string, target: "standalone" | "standalone" | "wasi" | "linear") {
   return compile(source, {
     fileName: "issue-7066.ts",
     trackIrOutcomes: true,
@@ -102,7 +102,7 @@ async function compileOn(source: string, target: "gc" | "standalone" | "wasi" | 
 
 describe("#7066 mixed string `+` lowers through the IR", () => {
   for (const c of CASES) {
-    for (const target of ["gc", "standalone", "wasi"] as const) {
+    for (const target of ["standalone", "wasi"] as const) {
       it(`${c.name}: claimed with no post-claim demote on ${target}`, async () => {
         const result = await compileOn(checkSource(c), target);
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -172,7 +172,7 @@ const MIXED: readonly (readonly [string, string, string])[] = [
 
 describe("#7066 a mixed-primitive conditional beside a string stays a string", () => {
   for (const [name, fn, check] of MIXED) {
-    for (const target of ["gc", "standalone", "wasi"] as const) {
+    for (const target of ["standalone", "wasi"] as const) {
       it(`${name}: lowers without a caller on ${target}`, async () => {
         const result = await compileOn(fn, target);
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -238,7 +238,7 @@ describe("#7066 an element read past the end converts as `undefined`", () => {
     ["template", "`v${a[i]}`", "vundefined", "template-substitution-unsupported"],
     ["String", "String(a[i])", "undefined", "operand-coercion-unsupported"],
   ] as const) {
-    for (const target of ["gc", "standalone", "wasi"] as const) {
+    for (const target of ["standalone", "wasi"] as const) {
       it(`refuses a Boolean element ${name} before the claim on ${target}`, async () => {
         const result = await compileOn(
           `export function f(a: boolean[], i: number): string { return ${expression}; }\n` +
@@ -272,7 +272,7 @@ describe("#7066 an element read past the end converts as `undefined`", () => {
     const check = calls.map(([a, i]) => `(f([${a}], ${i}) === ${JSON.stringify(node([...a], i))} ? 1 : 0)`).join(" + ");
 
     it(`${name}: answers as node does, with no post-claim demote`, async () => {
-      for (const target of ["gc", "standalone", "wasi"] as const) {
+      for (const target of ["standalone", "wasi"] as const) {
         const result = await compileOn(`${fn}\nexport function c(): number { return ${check}; }`, target);
         expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
         expect(result.irPostClaimErrors ?? []).toEqual([]);

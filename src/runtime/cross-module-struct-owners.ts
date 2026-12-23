@@ -131,8 +131,8 @@ export function createCrossModuleStructOwners(canBeWeakKey: (value: unknown) => 
 
     /**
      * Add a module to `root`'s project (or the newest one). A module already in
-     * a project stays where it is — `wrapLinkedProviderValue` re-registers its
-     * provider on every crossing, possibly long after a newer project opened.
+     * a project stays where it is, so a repeated registration of the same
+     * exports cannot move it into a project opened later.
      */
     registerModule(exports: Record<string, Function> | undefined, root?: object): void {
       if (exports === undefined || !canBeWeakKey(exports) || projectOf.has(exports)) return;

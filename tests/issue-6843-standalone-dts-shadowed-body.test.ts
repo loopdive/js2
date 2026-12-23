@@ -130,12 +130,4 @@ describe("#6843 — package declaration files never become standalone host impor
     expect(imports).toEqual([]);
     expect(result.errors.some((e) => e.message.includes("#6843"))).toBe(false);
   });
-
-  it("the JS-host target keeps its existing env imports (anti-vacuity control)", async () => {
-    const shadowed = await compileFiles({ ...SHADOWED_BODY_PKG, "main.js": MAIN_WITH_CLASS }, "gc");
-    expect(shadowed.imports).toContain("env.isDynamicPattern");
-    expect(shadowed.imports.some((name) => name.startsWith("env.Matcher"))).toBe(true);
-    const declOnly = await compileFiles({ ...DECLARATION_ONLY_PKG, "main.js": main("declonly") }, "gc");
-    expect(declOnly.imports).toContain("env.isDynamicPattern");
-  });
 });

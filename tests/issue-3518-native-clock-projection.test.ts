@@ -10,9 +10,9 @@ import {
   collectNativeAsyncCallableDemands,
   NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS,
 } from "../src/ir/runtime/native-async-callables.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import type { TypedIrProgramInput } from "../src/ir/program/input-contracts.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";

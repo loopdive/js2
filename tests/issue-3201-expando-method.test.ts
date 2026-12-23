@@ -27,7 +27,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 describe("#3201 — expando methods on native receivers (JS-host lane)", () => {
   it("Sputnik classifier idiom on a splice result: [object Array]", async () => {

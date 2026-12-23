@@ -16,39 +16,30 @@ import { installCompiledClosureToStringArm } from "./coercion-engine.js";
 import { unshiftCarrierToPrimitiveArms, unshiftDateToStringArm } from "./carrier-to-primitive.js";
 import { unshiftAnyToStringBigIntArm } from "./bigint-primitive-to-string.js"; // (#6642 S62)
 import { stringConstantExternrefInstrs } from "./native-strings.js";
-import { definedIdxs, standaloneLinkBoundaryPeerIndex } from "./standalone-link-boundary.js"; // (#5383 S2f R12)
+import { standaloneLinkBoundaryPeerIndex } from "./standalone-link-boundary.js"; // (#5383 S2f R12)
 
 /**
- * (#6882) The callable-kind bits of param 0, OR-ed over every terminal this
- * module has, or undefined when it has none. (#5383 S2f R12) The JS boundary's
- * `__boundary_object_callable_kind` answers for a host object this instance
- * admitted; its standalone wasm→wasm twin answers for a value a linked PROVIDER
- * owns (without it `typeof Temporal.PlainDate` answered "object"). A
- * native-regime module in a JavaScript environment has BOTH, so it asks both,
- * peer first; `boundary ?? peer` asked only the boundary, and `typeof` on a
- * provider class answered "object" there. One family emits its one call. A
- * factory, because every arm needs its own instruction objects.
+ * (#5383 S2f R12) The callable-kind bits of param 0 from the linked peer, which
+ * answers for a value a standalone PROVIDER owns (without it
+ * `typeof Temporal.PlainDate` answered "object"), or undefined when this
+ * module is not a consumer. A factory, because every arm needs its own
+ * instruction objects.
  */
 function callableKindBitsInstrs(ctx: CodegenContext): (() => Instr[]) | undefined {
-  const idxs = definedIdxs(
-    standaloneLinkBoundaryPeerIndex(ctx, "callableKind"),
-    ctx.funcMap.get("__boundary_object_callable_kind"),
-  );
-  if (idxs.length === 0) return undefined;
-  return () =>
-    idxs.flatMap((funcIdx, i): Instr[] => [
-      { op: "local.get", index: 0 },
-      { op: "call", funcIdx },
-      ...(i > 0 ? ([{ op: "i32.or" }] satisfies Instr[]) : []),
-    ]);
+  const funcIdx = standaloneLinkBoundaryPeerIndex(ctx, "callableKind");
+  if (funcIdx === undefined) return undefined;
+  return () => [
+    { op: "local.get", index: 0 },
+    { op: "call", funcIdx },
+  ];
 }
 
 /**
  * (#3505 harness / #6882) `__typeof_object`'s `$Symbol` exclusion (local 1 =
  * the anyref param). It must run BEFORE the callable-kind terminal: appended
- * after it, the arm was unreachable in every module with a JS boundary or a
- * linked peer, so a Symbol answered "object" there — and the Temporal
- * polyfill's IsObject accepted a Symbol-valued `options` instead of throwing.
+ * after it, the arm was unreachable in every module with a linked peer, so a
+ * Symbol answered "object" there — and the Temporal polyfill's IsObject
+ * accepted a Symbol-valued `options` instead of throwing.
  */
 function symbolExclusionArm(symbolTypeIdx: number | undefined): Instr[] {
   if (symbolTypeIdx === undefined) return [];
@@ -98,7 +89,6 @@ function symbolExclusionArm(symbolTypeIdx: number | undefined): Instr[] {
  * closure base wrapper was registered.
  */
 export function fillStandaloneTypeofClosureArms(ctx: CodegenContext): void {
-  if (!ctx.nativeStrings) return;
   // #4564: the Date half must not depend on any of the callable latches below.
   // Both splices self-gate on their own finalized carrier types/helpers, so run
   // them before the typeof-only early return.

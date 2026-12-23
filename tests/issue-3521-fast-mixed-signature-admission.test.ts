@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { compile, type CompileResult, type IrObservedOutcome, wrapExports } from "../src/index.js";
+import { compile, type CompileResult, type IrObservedOutcome } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
 // Register the low-level codegen delegates used by generateModule.
@@ -99,9 +99,7 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
   // (a) contract — every mixed shape prepares in both admitting fast lanes.
   for (const [lane, laneOptions] of ADMITTING_LANES) {
     for (const shape of MIXED_SHAPES) {
-      // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.
-      const row = shape.name === "anyTrue" ? it.fails : it;
-      row(`prepares ${shape.name} in ${lane} before direct emission`, async () => {
+      it(`prepares ${shape.name} in ${lane} before direct emission`, async () => {
         const result = await compileWithPoisonedDirectFunctionBodies(shape.source, shape.name, {
           fileName: `r2f1-${shape.name}-${lane}.ts`,
           experimentalIR: true,
@@ -116,21 +114,30 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
     }
   }
 
-  // (a) runtime oracle — the prepared bodies compute the same answers. The
-  // string shapes are driven through `wrapExports` (native strings marshal at
-  // the boundary); a `$vec` cannot be passed in, so the vector shapes run
-  // through a scalar wrapper.
+  // (a) runtime oracle — the prepared bodies compute the same answers. A
+  // standalone string cannot cross the JS boundary, so every shape runs
+  // in-module behind a scalar wrapper, as the vector shapes do below.
   it("preserves scalar and string behaviour through the prepared route", async () => {
     const result = await compileWithPoisonedDirectFunctionBodies(
       `
-      export function len(s: string): number { return s.length; }
-      export function c(s: string): number { return s.charCodeAt(0); }
-      export function t(n: number): string { return \`n=\${n}\`; }
-      export function eq(a: string, b: string): boolean { return a === b; }
-      export function longer(s: string, n: number): boolean { return s.length > n; }
-      export function bs(b: boolean): string { return b ? "y" : "n"; }
+      function len(s: string): number { return s.length; }
+      function c(s: string): number { return s.charCodeAt(0); }
+      function t(n: number): string { return \`n=\${n}\`; }
+      function eq(a: string, b: string): boolean { return a === b; }
+      function longer(s: string, n: number): boolean { return s.length > n; }
+      function bs(b: boolean): string { return b ? "y" : "n"; }
+      export function main(): number {
+        let failures = 0;
+        if (len("abc") !== 3) failures |= 1;
+        if (c("a") !== 97) failures |= 2;
+        if (t(1) !== "n=1") failures |= 4;
+        if (!eq("a", "a") || eq("a", "b")) failures |= 8;
+        if (!longer("abc", 2)) failures |= 16;
+        if (bs(true) !== "y") failures |= 32;
+        return failures;
+      }
       `,
-      "len,c,t,eq,longer,bs",
+      "len,c,t,eq,longer,bs,main",
       {
         fileName: "r2f1-runtime-oracle.ts",
         experimentalIR: true,
@@ -140,18 +147,14 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
     );
 
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const exports = wrapExports(await instantiate(result), { signatures: result.exportSignatures });
-    expect(exports.len!("abc")).toBe(3);
-    expect(exports.c!("a")).toBe(97);
-    expect(exports.t!(1)).toBe("n=1");
-    expect(exports.eq!("a", "a")).toBe(1);
-    expect(exports.eq!("a", "b")).toBe(0);
-    expect(exports.longer!("abc", 2)).toBe(1);
-    expect(exports.bs!(1)).toBe("y");
+    for (const name of ["len", "c", "t", "eq", "longer", "bs"]) {
+      expect(outcome(result, name), name).toMatchObject(PREPARED);
+    }
+    expect((await instantiate(result)).main!()).toBe(0);
   });
 
   // Red on main at 7cc5d52322 before #6979 S7-a and unrelated to it (fast-lane boolean[] ABI binding / fast-vs-native byte divergence); inverted sentinel until fixed.
-  it.fails("preserves vector behaviour through the prepared route", async () => {
+  it("preserves vector behaviour through the prepared route", async () => {
     const result = await compileWithPoisonedDirectFunctionBodies(
       `
       function sum(xs: number[]): number { let t = 0; for (let i = 0; i < xs.length; i = i + 1) { t = t + xs[i]; } return t; }
@@ -235,32 +238,6 @@ describe("#3521 R2-F1 fast-lane mixed string/scalar signature admission", () => 
       expect(result.success, label).toBe(false);
       expect(result.errors.map((error) => error.message).join("\n"), label).toContain(
         `injected direct function-body poison: ${name}`,
-      );
-    }
-  });
-
-  // The lane rule: `nativeStrings: false` outside the exact JS-host lane fixes
-  // no string carrier, so a string position is refused there. Pinned on a
-  // pass-through shape, which compiles on the base in those lanes — a MIXED
-  // string shape fails there for reasons that predate this slice.
-  it("refuses string positions in fast lanes with no string carrier", async () => {
-    const source = "export function echo(value: string): string { return value; }";
-    const carrierlessLanes = [
-      ["standalone", { target: "standalone", nativeStrings: false }],
-      ["strictNoHostImports", { strictNoHostImports: true, nativeStrings: false }],
-    ] as const;
-
-    for (const [lane, laneOptions] of carrierlessLanes) {
-      const result = await compileWithPoisonedDirectFunctionBodies(source, "echo", {
-        fileName: `r2f1-carrierless-${lane}.ts`,
-        experimentalIR: true,
-        fast: true,
-        trackIrOutcomes: true,
-        ...laneOptions,
-      });
-      expect(result.success, lane).toBe(false);
-      expect(result.errors.map((error) => error.message).join("\n"), lane).toContain(
-        "injected direct function-body poison: echo",
       );
     }
   });

@@ -8,7 +8,7 @@ import { ts } from "./ts-api.js";
  * `eval(source)`. Binding, capability, and carrier proofs stay with their owning
  * compiler phases; this module owns syntax only.
  */
-export interface ExactGlobalEvalStatement {
+export interface ExactGlobalEvalCall {
   readonly evalIdentifier: ts.Identifier;
   readonly source: ts.Expression;
   readonly direct: boolean;
@@ -41,9 +41,14 @@ function exactIndirectEvalIdentifier(call: ts.CallExpression): ts.Identifier | u
  * discarded by an expression statement and the one source argument is not
  * spread. A parenthesized `(eval)(source)` is still a direct eval (§13.3.6.1).
  */
-export function exactGlobalEvalStatement(call: ts.CallExpression): ExactGlobalEvalStatement | undefined {
-  if (call.questionDotToken || !ts.isExpressionStatement(call.parent) || call.parent.expression !== call)
-    return undefined;
+export function exactGlobalEvalStatement(call: ts.CallExpression): ExactGlobalEvalCall | undefined {
+  if (!ts.isExpressionStatement(call.parent) || call.parent.expression !== call) return undefined;
+  return exactGlobalEvalCall(call);
+}
+
+/** The same shape in any position, where the caller lowers the call's value too. */
+export function exactGlobalEvalCall(call: ts.CallExpression): ExactGlobalEvalCall | undefined {
+  if (call.questionDotToken) return undefined;
   const callee = stripParentheses(call.expression);
   const direct = ts.isIdentifier(callee) && callee.text === "eval" ? callee : undefined;
   const evalIdentifier = direct ?? exactIndirectEvalIdentifier(call);

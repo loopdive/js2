@@ -351,7 +351,6 @@ export function compileCollectionGetOrInsert(
   weakKeys: boolean,
   brand?: ReceiverBrandSpec,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   ensureGetOrInsertKernels(ctx);
   if (ctx.mapTypeIdx < 0) return undefined;
   const goiIdx = ctx.mapHelpers.get("__map_get_or_insert");

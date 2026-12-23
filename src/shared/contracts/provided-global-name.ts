@@ -95,6 +95,43 @@ const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Names the language or host can provide even when the checker has no declaration. */
+export const PROVIDED_GLOBAL_NAMES: ReadonlySet<string> = new Set([...GLOBAL_VALUE_NAMES, ...HOST_GLOBAL_NAMES]);
+
 export function isProvidedGlobalName(name: string): boolean {
-  return GLOBAL_VALUE_NAMES.has(name) || HOST_GLOBAL_NAMES.has(name);
+  return PROVIDED_GLOBAL_NAMES.has(name);
+}
+
+/**
+ * (#8045) The provided names only a host defines (a test262 runner's `print` and `$262`, a browser's `window`), and
+ * `Temporal`, of a later edition: a standalone realm's global object lives inside the module, where no embedder adds
+ * a property, so it has none of them, whatever the lib declares.
+ */
+export const STANDALONE_ABSENT_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "$262",
+  "print",
+  "self",
+  "window",
+  "global",
+  "Temporal",
+]);
+
+/**
+ * (#8718) A property of the global object that a declaration makes enumerable or creates. `stored`: a binding lives
+ * there, `undefined` at the start; `declared`: the object's storage lacks it; `undetermined`: the compiler does not
+ * know whether the property exists (a source that could be a Script or a Module).
+ */
+export interface DeclaredGlobalKey {
+  readonly name: string;
+  readonly state: "stored" | "declared" | "undetermined";
+}
+
+/** (#8718) The own string keys of a standalone program's global object at the start; a write can only add to them. */
+export interface GlobalObjectKeys {
+  /** The program's, in creation order. */
+  readonly declared: readonly DeclaredGlobalKey[];
+  /**
+   * The realm's (provided and realm globals), non-enumerable: the same for every program. Absent where no code can
+   * look for a key that storage lacks.
+   */
+  readonly realm?: readonly string[];
 }

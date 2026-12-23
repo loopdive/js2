@@ -6,16 +6,6 @@ import type { CodegenContext } from "./context/types.js";
 import { absoluteGlobalIdx } from "./module-bindings/global-space.js";
 import { sourceModuleBindings } from "./module-bindings/module-binding-table.js";
 
-/** Keep exported global descriptors aligned when late imports shift defined globals. */
-export function shiftModuleGlobalExportIndices(ctx: CodegenContext, threshold: number, delta: number): void {
-  const shifted = new WeakSet<object>();
-  for (const entry of ctx.mod.exports) {
-    if (entry.desc.kind !== "global" || shifted.has(entry.desc) || entry.desc.index < threshold) continue;
-    shifted.add(entry.desc);
-    entry.desc.index += delta;
-  }
-}
-
 /**
  * Export `entryFile`'s deferred `export default <variable>` (#1108) and default-expression snapshots. Runs after
  * every body compiled: a string-constant import added there shifts every defined-global index.

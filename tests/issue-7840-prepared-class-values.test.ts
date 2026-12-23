@@ -5,9 +5,10 @@
 // expression is evaluated). Methods, constructors and implicit constructors compile through `lowerFunctionAstToIr` and
 // run as node runs them. What the step does not take is refused at select, by name: nesting, TDZ reads and the inner
 // name (#7842). (#7844) A call without `new` throws. (#7961) Accessors, static members and literal computed keys are
-// defined: tests/issue-7961-prepared-class-elements.test.ts.
+// defined: tests/issue-7961-prepared-class-elements.test.ts. (#8167) An `extends` clause is evaluated:
+// tests/issue-8167-ir-class-extends.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import * as directCalls from "../src/ir/program-source-direct-calls.js";
+import * as directCalls from "../src/ir/prepared-program/program-source-direct-calls.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -179,22 +180,13 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["a generator method", "class C { *g() {} }\nnew C();", "has a generator method"],
+    // (#8124) A sync generator method is defined; an async generator method is an async method.
+    ["an async generator method", "class C { async *g() {} }\nnew C();", "has an async method"],
     ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],
     ["a private method", "class C { #m() {} }\nnew C();", "has a private name"],
-    [
-      "a class inside a function",
-      "function f() { class C { m() {} } return new C(); }\nf();",
-      "is declared inside a block or function",
-    ],
     ["a read before the class statement", "var c = new C();\nclass C { m() {} }", "is read before its definition"],
     ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
-    [
-      "a class expression's inner name",
-      "var D = class C { m() { return C.name; } };\nnew D().m();",
-      "reads its inner name binding (`C.name`)",
-    ],
   ])(
     "refuses %s at select",
     async (_label, source, detail) => {
@@ -204,7 +196,11 @@ if (r === 7) throw 1;
   );
 
   it.each([
-    ["an extends clause", "class C extends Object { m() {} }\nnew C();", "evaluates its extends clause"],
+    [
+      "a dynamic-code heritage (#8167, #8441)",
+      "class C extends Function { m() {} }\nnew C();",
+      "extends the realm global `Function`",
+    ],
     ["an exported class", "export class C { m() {} }", "is exported"],
   ])(
     "keeps refusing %s",

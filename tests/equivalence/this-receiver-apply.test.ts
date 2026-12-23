@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 /**
  * (#3983) `fn.apply(thisArg[, argsArray])` on a stable named FunctionDeclaration

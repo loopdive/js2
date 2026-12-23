@@ -2,7 +2,7 @@
 
 import { irSupportFuncRef } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrSourceId } from "../ir/identity.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { FuncHandle, FuncTypeDef, Import, WasmFunction } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 import { definedFuncAt, definedFuncHandleOf } from "./func-space.js";

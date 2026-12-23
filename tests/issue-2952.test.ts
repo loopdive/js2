@@ -8,7 +8,7 @@
 // emission order flips (body → cond-check). No new instr kind, so every IR
 // pass treats a do-while exactly as a while.
 //
-//   - selector:  src/ir/select.ts::isPhase1DoStatement
+//   - selector:  src/legacy/ir-bridge/selection/select.ts::isPhase1DoStatement
 //   - lowering:  src/ir/from-ast.ts::lowerDoStatement (postCond while.loop)
 //   - emission:  src/ir/lower.ts::case "while.loop" (postCond branch)
 //
@@ -24,7 +24,7 @@ import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 
 async function runIr(src: string): Promise<unknown> {
   const r = await compile(src, { fileName: "test.ts", experimentalIR: true });

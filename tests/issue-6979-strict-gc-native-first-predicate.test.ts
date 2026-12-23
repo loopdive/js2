@@ -2,7 +2,7 @@
 /**
  * #6979 S7-a review — the native-first provider predicate is not the host axis.
  *
- * `{target:"gc", strictNoHostImports:true, nativeStrings:true}` resolves
+ * `{target: "standalone", strictNoHostImports:true, nativeStrings:true}` resolves
  * `semanticProviders: "native-first"` while `ctx.standalone` and `ctx.wasi` are
  * both false. The `+` operand with a `toString`-only struct and the relational
  * numeric shortcut must keep their pre-S7 native-first shape on that profile
@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-const strictGc = { target: "gc", strictNoHostImports: true, nativeStrings: true } as const;
+const strictGc = { target: "standalone", strictNoHostImports: true, nativeStrings: true } as const;
 
 describe("#6979 strict-gc profile keeps the native-first provider arms", () => {
   it("`+` with a toString-closure object dispatches the closure in-module", async () => {

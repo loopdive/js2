@@ -5,7 +5,7 @@ import { parameterHasDynamicExternrefAbi } from "../src/codegen/declarations/ir-
 import type { CodegenContext } from "../src/codegen/context/types.js";
 import type { ValType } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
-import { jsDocParamIsExternrefCandidate } from "../src/ir/select.js";
+import { jsDocParamIsExternrefCandidate } from "../src/legacy/ir-bridge/selection/select.js";
 
 async function build(source: string, experimentalIR: boolean, target: "standalone" | "wasi") {
   const result = await compile(source, {
@@ -197,19 +197,16 @@ describe("#7135 dynamic parameter physical ABI proof", () => {
     true,
   );
   const parameter = (source.statements[0] as ts.FunctionDeclaration).parameters[0]!;
-  for (const [name, environment, fast, slot, registered, expected] of [
-    ["standalone externref", "none", false, { kind: "externref" }, true, true],
-    ["WASI externref", "wasi", false, { kind: "externref" }, true, true],
-    ["fast carrier", "none", true, { kind: "externref" }, true, false],
-    ["JS host", "javascript", false, { kind: "externref" }, true, false],
-    ["missing registration", "none", false, { kind: "externref" }, false, false],
-    ["refined struct", "none", false, { kind: "ref_null", typeIdx: 1 }, true, false],
-    ["numeric slot", "none", false, { kind: "f64" }, true, false],
+  for (const [name, fast, slot, registered, expected] of [
+    ["externref", false, { kind: "externref" }, true, true],
+    ["fast carrier", true, { kind: "externref" }, true, false],
+    ["missing registration", false, { kind: "externref" }, false, false],
+    ["refined struct", false, { kind: "ref_null", typeIdx: 1 }, true, false],
+    ["numeric slot", false, { kind: "f64" }, true, false],
   ] as const) {
     it(name, () => {
       const ctx = {
         fast,
-        targetProfile: { environment },
         numImportFuncs: 0,
         funcMap: new Map(registered ? [["f", 0]] : []),
         mod: {

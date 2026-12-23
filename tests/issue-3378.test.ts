@@ -47,7 +47,7 @@ describe("#3378 deepEqual.js — spurious property-name capture / stale local in
       const body = stub + rd("deepEqual.js") + '\nconsole.log("x");\n';
       const src = `export function test() {\n${body}\n}`;
       const r = await compile(src, {
-        target: "gc",
+        target: "standalone",
         fileName: "test.ts",
         skipSemanticDiagnostics: true,
         emitWat: false,

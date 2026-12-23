@@ -3,7 +3,8 @@
  * Control flow statement lowering: return, if, switch, break, continue, labeled.
  */
 import { ts } from "../../ts-api.js";
-import { conditionRequiresDocumentPresence } from "../../ir/dom-capability.js";
+import { evaluateConstantCondition } from "../../shared/constant-condition.js";
+import { conditionRequiresDocumentPresence } from "../../ir/dom/dom-certification.js";
 import { isBooleanType, isNumberType, isStringType } from "../../checker/type-mapper.js";
 import type { TypeFact } from "../../checker/oracle.js";
 import type { Instr, ValType } from "../../ir/types.js";
@@ -15,7 +16,6 @@ import { emitToBoolean, emitToNumber } from "../coercion-engine.js";
 import { retUnboxAbiEnabled } from "../ret-unbox-abi.js"; // (#4406) JS2WASM_RET_UNBOX_ABI
 import { emitThrowTypeError } from "../expressions/helpers.js";
 import {
-  addStringImports,
   addUnionImports,
   ensureI32Condition,
   ensureNativeStringHelpers,
@@ -1055,15 +1055,13 @@ export function compileIfStatement(ctx: CodegenContext, fctx: FunctionContext, s
     // (#1712) Park the completed then-branch buffer in savedBodies for the
     // whole else-compilation window. The raw `fctx.body = []` swap below
     // would otherwise leave `thenInstrs` reachable only through this local
-    // variable — invisible to every late-import index shifter
-    // (addStringImports / addUnionImports / fixupModuleGlobalIndices). A
-    // string constant first registered inside the else branch (e.g. a
-    // property null-throw message) then shifts all module-global indices
-    // while the then-branch's already-emitted `global.get`s stay stale by
-    // one. Compiling acorn hit exactly this: `FUNC_STATEMENT |
-    // FUNC_NULLABLE_ID` inside a then branch read the neighbouring
-    // (ref-typed) global and produced invalid Wasm. Mirrors the #779d fix
-    // for destructuring branch buffers.
+    // variable — invisible to the late-import func-index shifters
+    // (`shiftLateImportIndices` / addUnionImports). The original defect was a
+    // late host string-constant global (removed by #8170) leaving the
+    // then-branch's `global.get`s stale by one: compiling acorn,
+    // `FUNC_STATEMENT | FUNC_NULLABLE_ID` read the neighbouring (ref-typed)
+    // global and produced invalid Wasm. Mirrors the #779d fix for
+    // destructuring branch buffers.
     fctx.savedBodies.push(thenInstrs);
     fctx.body = [];
 
@@ -1311,7 +1309,7 @@ function emitSwitchStrictEq(ctx: CodegenContext, fctx: FunctionContext, lTmp: nu
     { op: "local.set", index: rAny },
   ];
   let stringArmEmitted = false;
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     ensureNativeStringHelpers(ctx);
     const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
     const strEqIdx = ctx.nativeStrHelpers.get("__str_equals");
@@ -1482,7 +1480,7 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
   // For string switch: use the appropriate string type and comparison
   let strEqFuncIdx: number | undefined;
   if (switchIsString) {
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       // Fast mode: native string comparison
       ensureNativeStringHelpers(ctx);
       const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
@@ -1491,7 +1489,6 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
       wasmType = { kind: "ref", typeIdx: ctx.anyStrTypeIdx };
     } else {
       // Non-fast mode: externref string comparison via wasm:js-string equals
-      addStringImports(ctx);
       strEqFuncIdx = ctx.jsStringImports.get("equals");
       wasmType = { kind: "externref" };
     }
@@ -1596,12 +1593,12 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
       }
     } else {
       fctx.body.push({ op: "local.get", index: tmpLocalIdx });
-      if (switchIsString && ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (switchIsString && ctx.nativeStrTypeIdx >= 0) {
         const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten")!;
         fctx.body.push({ op: "call", funcIdx: flattenIdx });
       }
       compileExpression(ctx, fctx, caseClause.expression, wasmType);
-      if (switchIsString && ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (switchIsString && ctx.nativeStrTypeIdx >= 0) {
         const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten")!;
         fctx.body.push({ op: "call", funcIdx: flattenIdx });
       }
@@ -1882,66 +1879,4 @@ export function compileContinueStatement(
   }
 
   fctx.body.push({ op: "br", depth });
-}
-
-/**
- * Evaluate a condition expression at compile time if possible.
- * Returns true/false for constant conditions, undefined if not constant.
- *
- * Handles:
- * - `"x" === "y"`, `"x" !== "y"` (string literal comparisons)
- * - `true`, `false` literals
- * - `!<constant>` (prefix logical not)
- * - `"x" == "y"`, `"x" != "y"` (loose equality on string literals)
- * - `&&` and `||` with constant operands
- */
-export function evaluateConstantCondition(expr: ts.Expression): boolean | undefined {
-  // Unwrap parentheses
-  let e = expr;
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-
-  // Boolean literals: true, false
-  if (e.kind === ts.SyntaxKind.TrueKeyword) return true;
-  if (e.kind === ts.SyntaxKind.FalseKeyword) return false;
-
-  // Prefix !: negate a constant sub-expression
-  if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = evaluateConstantCondition(e.operand);
-    return inner !== undefined ? !inner : undefined;
-  }
-
-  // Binary comparison of two string literals
-  if (ts.isBinaryExpression(e)) {
-    const left = unwrapParens(e.left);
-    const right = unwrapParens(e.right);
-    if (ts.isStringLiteral(left) && ts.isStringLiteral(right)) {
-      const eq = left.text === right.text;
-      switch (e.operatorToken.kind) {
-        case ts.SyntaxKind.EqualsEqualsEqualsToken:
-        case ts.SyntaxKind.EqualsEqualsToken:
-          return eq;
-        case ts.SyntaxKind.ExclamationEqualsEqualsToken:
-        case ts.SyntaxKind.ExclamationEqualsToken:
-          return !eq;
-      }
-    }
-    // Logical && and || with constant operands
-    if (e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      const l = evaluateConstantCondition(e.left);
-      if (l === false) return false;
-      if (l === true) return evaluateConstantCondition(e.right);
-    }
-    if (e.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
-      const l = evaluateConstantCondition(e.left);
-      if (l === true) return true;
-      if (l === false) return evaluateConstantCondition(e.right);
-    }
-  }
-
-  return undefined;
-}
-
-function unwrapParens(e: ts.Expression): ts.Expression {
-  while (ts.isParenthesizedExpression(e)) e = e.expression;
-  return e;
 }

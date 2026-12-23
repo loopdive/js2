@@ -24,8 +24,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compile, type CompileOptions } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { type CompileOptions } from "../../src/index.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const REPO_ROOT = resolve(__dirname, "../..");
 
@@ -94,7 +94,6 @@ const KNOWN_BYTE_DIVERGENCE: ReadonlyMap<string, string> = new Map();
 
 const TARGETS: { name: string; options: CompileOptions }[] = [
   { name: "standalone", options: { target: "standalone" } },
-  { name: "gc", options: {} },
 ];
 
 describe("#7002 trackIrOutcomes is observation-only", () => {

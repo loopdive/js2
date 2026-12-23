@@ -25,7 +25,7 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
-async function run(src: string, target: "gc" | "standalone"): Promise<any> {
+async function run(src: string, target: "standalone" | "standalone"): Promise<any> {
   const result: any = await compile(src, {
     fileName: "test.ts",
     target,
@@ -43,7 +43,7 @@ async function run(src: string, target: "gc" | "standalone"): Promise<any> {
 // unmodified main (the gc widened-struct delete writes the same sentinel and
 // hits the same const-fold) — that gc residual is pre-existing and out of this
 // standalone-gated slice; those two cases run standalone-only.
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   describe(`#2992 S4 — delete on widened {} receiver (${target})`, () => {
     (target === "standalone" ? it : it.skip)(
       "top-level all-prop-access {}: delete then read observes undefined (headline repro)",

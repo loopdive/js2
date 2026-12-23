@@ -131,7 +131,7 @@ const SOURCE = `
   }
 `;
 
-for (const target of ["gc", "standalone"] as const) {
+for (const target of ["standalone"] as const) {
   describe(`#6648 ${target} dynamic capture numeric-string probes`, () => {
     let ex: Record<string, () => number>;
 

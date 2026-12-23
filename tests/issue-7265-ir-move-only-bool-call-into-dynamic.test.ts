@@ -110,7 +110,7 @@ describe("#7265 boolean call result into a dynamic var, dynamic computed key", (
     });
   }
 
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`boxes annotated and inferred Boolean call results as JS Booleans on ${target}`, async () => {
       const result = await compile(BOOL_CALLS, { fileName: "issue-7265-bool.ts", target, trackIrOutcomes: true });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

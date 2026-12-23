@@ -100,49 +100,6 @@ function measuredResult(sampleOp, placement, inputMode, iterations, wasmSamplesU
 }
 
 /**
- * The JavaScript host owns both repeated-call loops. Each closure performs one
- * package operation and consumes its result.
- */
-export function measureJsHostPerf(sampleOp, wasmOperation, nodeOperation, options = {}) {
-  const config = timingConfig(options);
-  for (let index = 0; index < config.prewarmIterations; index++) {
-    wasmOperation();
-    nodeOperation();
-  }
-  const iterations = Math.min(
-    calibrate(wasmOperation, config.calibrationMs, config.targetMs),
-    calibrate(nodeOperation, config.calibrationMs, config.targetMs),
-  );
-  for (let round = 0; round < config.warmupRounds; round++) {
-    measurePair(
-      round,
-      () => timeIt(wasmOperation, iterations),
-      () => timeIt(nodeOperation, iterations),
-    );
-  }
-  const wasmSamplesUs = [];
-  const nodeSamplesUs = [];
-  for (let round = 0; round < config.measuredRounds; round++) {
-    const sample = measurePair(
-      round,
-      () => (timeIt(wasmOperation, iterations) / iterations) * 1000,
-      () => (timeIt(nodeOperation, iterations) / iterations) * 1000,
-    );
-    wasmSamplesUs.push(sample.wasm);
-    nodeSamplesUs.push(sample.node);
-  }
-  return measuredResult(
-    sampleOp,
-    "js-host",
-    options.inputMode ?? inputModeForPlacement("js-host"),
-    iterations,
-    wasmSamplesUs,
-    nodeSamplesUs,
-    config,
-  );
-}
-
-/**
  * Wasm and Node each own the same repeated-call loop through their respective
  * batch functions. Both samples are divided by the same operation count. This
  * gives both optimizers the same loop scope; timing Node through `timeIt` would
@@ -220,48 +177,24 @@ export const STANDALONE_PERF_LANES = [
 
 /**
  * (#6660) Resolve the standalone lanes of one package's perf record. The
- * standalone lanes compile their own host-free graph (`--target standalone`),
- * so a JS-host package-entry failure is not evidence about them and its
- * diagnostic is deliberately NOT an input here: a selected lane is always
- * measured — in process normally, or through `inChild(lane)` (a bounded
- * child compile, see the generator) when `hostBlocked`, because a graph that
- * exhausted the host harness must not stall the refresh without a budget.
+ * standalone lanes compile their own host-free graph, so no package-entry
+ * result is an input here: a selected lane is always measured, through
+ * `inChild(lane)` (a bounded child compile, see the generator) when `bounded`,
+ * or in process (the child itself, and the bespoke lanes).
  *
- * @param {{ hostBlocked: boolean, selected: Record<string, boolean>,
+ * @param {{ bounded: boolean, selected: Record<string, boolean>,
  *   inProcess: (lane: string) => Promise<object> | object,
- *   inChild: (lane: string) => Promise<object> | object }} options
+ *   inChild?: (lane: string) => Promise<object> | object }} options
  * @returns {Promise<{ standalone: object, standaloneDynamic: object }>}
  */
-export async function resolveStandalonePerfLanes({ hostBlocked, selected, inProcess, inChild }) {
+export async function resolveStandalonePerfLanes({ bounded, selected, inProcess, inChild }) {
   const lanes = {};
   for (const { lane, key, inputMode } of STANDALONE_PERF_LANES) {
     if (!selected[lane]) lanes[key] = skippedPerfLane("standalone", inputMode);
-    else lanes[key] = hostBlocked ? await inChild(lane) : await inProcess(lane);
+    else lanes[key] = bounded ? await inChild(lane) : await inProcess(lane);
   }
   return lanes;
 }
-
-/**
- * (#6851) The JS-host lane (the native regime) as a bounded-child lane. When the
- * JS-host package-entry gate blocked (it timed out or failed on the package
- * graph), compiling that same graph in the generator's own process has no
- * budget and no memory isolation: for webpack and jsdom it exhausted the
- * generator's ~4 GB heap, the measure job died without a partial report, and
- * the dashboard carried their pre-#6661 rows ("package entry did not produce a
- * runnable Wasm module") forward as stale for weeks.
- */
-export const JS_HOST_PERF_LANE = Object.freeze({
-  lane: "js-host",
-  key: "jsHost",
-  placement: "js-host",
-  inputMode: "runtime-dynamic",
-});
-
-/** Every lane a bounded `--perf-only --lane <lane>` child can measure. */
-export const CHILD_PERF_LANES = Object.freeze([
-  ...STANDALONE_PERF_LANES.map((entry) => ({ ...entry, placement: "standalone" })),
-  JS_HOST_PERF_LANE,
-]);
 
 // V8's fatal-OOM banner. The child's last output lines after it are a native
 // stack trace ("10: 0x1269c4e [node]"), so a "last line" tail names nothing.
@@ -272,7 +205,7 @@ const HEAP_EXHAUSTED_RE = /JavaScript heap out of memory|Reached heap limit|Allo
  * an overrun is `laneBudgetOverrun`'s) without writing a lane record: a heap
  * exhaustion is named as such, anything else quotes the child's last line.
  *
- * @param {string} lane CLI lane name (`standalone-dynamic`, `js-host`, ...)
+ * @param {string} lane CLI lane name (`standalone-static` or `standalone-dynamic`)
  * @param {{ status?: number | null, signal?: string | null, output?: string }} child
  */
 export function childLaneFailureDiagnostic(lane, child) {
@@ -285,71 +218,13 @@ export function childLaneFailureDiagnostic(lane, child) {
   return `${lane} lane child exited ${status ?? signal ?? "abnormally"}: ${tail ?? "no output"}`;
 }
 
-/**
- * (#6851) Resolve the native-first JS-host lane: host-blocked → the bounded
- * child (`inChild`), never the unbudgeted in-process compile that took the
- * whole generator down with it; otherwise in process, as before.
- */
-export async function resolveNativeFirstPerfLane({ hostBlocked, inProcess, inChild }) {
-  return hostBlocked ? await inChild(JS_HOST_PERF_LANE.lane) : await inProcess();
-}
-
 /** The one tolerated O4 deviation (#4586): Flatten cannot read `try_table`. */
 export const O4_TRY_TABLE_FLATTEN_OMISSION =
   "wasm-opt -O4 omitted Binaryen's unsupported flatten pass for standardized try_table output; all remaining O4 passes completed.";
 
-function wasmOptWarnings(result) {
-  return (result?.errors ?? []).filter(
-    (entry) => entry?.severity === "warning" && /\bwasm-opt\b/i.test(String(entry.message ?? "")),
-  );
-}
-
-function isVerifiedO4FlattenOmission(warning, optimizationLevel) {
-  return optimizationLevel === 4 && String(warning.message ?? "") === O4_TRY_TABLE_FLATTEN_OMISSION;
-}
-
-export function npmPerfOptimizationOmittedPasses(result, optimizationLevel) {
-  return wasmOptWarnings(result).some((warning) => isVerifiedO4FlattenOmission(warning, optimizationLevel))
-    ? ["flatten"]
-    : [];
-}
-
-export function npmPerfOptimizationFailure(result, optimizationLevel) {
-  const warning = wasmOptWarnings(result).find(
-    (candidate) => !isVerifiedO4FlattenOmission(candidate, optimizationLevel),
-  );
-  if (!warning) return null;
-  return `wasm-opt -O${optimizationLevel} did not produce the measured artifact: ${String(warning.message)}`;
-}
-
-export function packagePerfRecord(sampleOp, jsHost, standalone, additionalLanes = {}) {
-  const record = {
-    sampleOp,
-    lanes: { jsHost, standalone, ...additionalLanes },
-  };
-  // Transitional aliases keep older npm-compat consumers rendering the
-  // JS-host lane while the committed JSON and website move to `lanes`.
-  if (jsHost?.status === "measured") {
-    for (const key of [
-      "wasmUs",
-      "nodeUs",
-      "wasmStdUs",
-      "nodeStdUs",
-      "ratio",
-      "ratioStd",
-      "ratioSamples",
-      "measurementOrder",
-      "ratioEstimator",
-      "iters",
-      "warmupRounds",
-      "measuredRounds",
-      "wasmSamplesUs",
-      "nodeSamplesUs",
-    ]) {
-      record[key] = jsHost[key];
-    }
-  }
-  return record;
+/** (#8054) One package's perf record: the two standalone lanes, keyed `standalone` and `standaloneDynamic`. */
+export function packagePerfRecord(sampleOp, lanes) {
+  return { sampleOp, lanes };
 }
 
 export function npmPerfRows(packages) {
@@ -357,7 +232,6 @@ export function npmPerfRows(packages) {
   for (const pkg of packages) {
     if (!pkg.perf?.lanes) continue;
     for (const [key, label] of [
-      ["jsHost", "JS host · runtime dynamic"],
       ["standalone", "standalone · compile-time static"],
       ["standaloneDynamic", "standalone · runtime dynamic"],
     ]) {
@@ -380,6 +254,7 @@ export function npmPerfRows(packages) {
         sampleOp: lane.sampleOp,
         harnessPlacement: lane.placement,
         inputMode: lane.inputMode,
+        ...(lane.compilerPath ? { compilerPath: lane.compilerPath } : {}),
       });
     }
   }
@@ -395,9 +270,13 @@ function measuredRatio(lane) {
 /**
  * Reduce one full npm-compat report to the relative-speed values needed by
  * the per-package history charts. Older reports predate `perf.lanes`; their
- * top-level perf record was the JS-host/runtime-dynamic lane.
+ * top-level perf record was the JS-host/runtime-dynamic lane, which the
+ * backfill still reads (the lane ended with #8054). `methodology` is the
+ * report's `performanceMethodology`: its optimization levels and, since #8054,
+ * the compile path of every lane label the point.
  */
-export function npmPerfHistoryPoint(packages, generatedAt, sourceRevision = null, optimizationLevels = null) {
+export function npmPerfHistoryPoint(packages, generatedAt, sourceRevision = null, methodology = null) {
+  const { optimizationLevels, compilerPath } = methodology ?? {};
   const snapshots = {};
   for (const pkg of packages) {
     // A carried-forward package was not measured at this snapshot's time.
@@ -426,6 +305,7 @@ export function npmPerfHistoryPoint(packages, generatedAt, sourceRevision = null
     generatedAt,
     ...(sourceRevision ? { sourceRevision } : {}),
     ...(optimizationLevels ? { optimizationLevels } : {}),
+    ...(compilerPath ? { compilerPath } : {}),
     packages: snapshots,
   };
 }

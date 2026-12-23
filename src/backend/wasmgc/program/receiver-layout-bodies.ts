@@ -29,13 +29,33 @@ export interface NativeReceiverSlots {
   readonly records?: {
     readonly create: number;
     readonly fresh: number;
-    readonly initFunction: number;
+    /** What makes a new closure a source function object. */
+    readonly initFunctions: readonly number[];
     readonly prototypeKey: number;
+    readonly construction?: {
+      readonly constructible: number;
+      readonly closureLayout?: number;
+      readonly isFunction: number;
+      readonly isUndefined: number;
+      readonly primitive: ReadonlySet<number>;
+    };
+    readonly copy?: number;
     readonly replace?: number;
+    readonly fieldRead?: number;
     readonly set: number;
     readonly undefinedGlobal: number;
   };
   readonly recordsOnly?: boolean;
+  readonly cursor?: {
+    readonly functions: readonly number[];
+    readonly methodBag?: number;
+    /** (#8480) The field of the method bag that holds the method's identity. */
+    readonly firstSlot: number;
+    readonly initAscii?: number;
+    readonly initFunctions: readonly number[];
+    readonly sameValue: number;
+  };
+  readonly fieldTest?: { readonly truth: number; readonly boolean: number };
   readonly getter?: { readonly call: number; readonly match: number; readonly source: number };
   readonly createWithPrototype: number;
   readonly findOwn: number;
@@ -226,6 +246,17 @@ function bindLayout(
   };
 }
 
+// The unresolved sentinel, retired slots and accessors have a null payload.
+// Only a non-null result proves data without invoking the binder.
+export function boundFieldValue(slots: NativeReceiverSlots, layout: Instr, index: number): Instr[] {
+  return [
+    layout,
+    n(index),
+    { op: "array.get", typeIdx: slots.propMap },
+    field(slots.propEntry, PROP_ENTRY_FIELD.value),
+  ];
+}
+
 /** Allocate only private resources. The global table stays all misses and never roots a JS receiver. */
 export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
   mod: M,
@@ -353,10 +384,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage>(
       // value before JS can observe the entry. A non-null load thus proves a data hit
       // for this bound read only. A null payload can also be data: resolve its kind.
       return [
-        layout,
-        n(index),
-        { op: "array.get", typeIdx: propMap },
-        field(propEntry, PROP_ENTRY_FIELD.value),
+        ...boundFieldValue(slots, layout, index),
         tee(value),
         { op: "ref.is_null" },
         {

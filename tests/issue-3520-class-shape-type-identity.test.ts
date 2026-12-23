@@ -19,7 +19,7 @@ import {
   type IrType,
   type IrValueId,
 } from "../src/ir/index.js";
-import { irTypeKey } from "../src/ir/integration.js";
+import { irTypeKey } from "../src/legacy/ir-bridge/integration.js";
 import { monomorphize } from "../src/ir/passes/monomorphize.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
 

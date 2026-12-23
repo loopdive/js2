@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-// The reject-arm detail is latched when `src/ir/select.ts` loads.
+// The reject-arm detail is latched when `src/legacy/ir-bridge/selection/select.ts` loads.
 process.env.JS2WASM_IR_SHAPE_DIAG = "1";
 const { measureEntry } = await import("../scripts/measure-legacy-reach.mjs");
 const { blockerLabel, peelBlocker, rankBlockers } = await import("../scripts/legacy-reach-blockers.mjs");

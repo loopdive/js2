@@ -2,9 +2,9 @@
 //
 // (#7923) A sloppy function that binds its receiver makes the realm hold the global object (an identity-only object).
 // Enumerating an identity-only constructor must still answer its keys: the ones its catalog row omits are
-// non-enumerable. The global object's own keys stay unknown, so enumerating it still aborts by its row's name.
-import { expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+// non-enumerable. (#8045) So are the global object's own keys a Script does not declare or create.
+import { it } from "vitest";
+import { agreesWithNode, freshRealmOut, runnerOptions, scriptRealmOut } from "./helpers/prepared-node-agreement.js";
 
 it.each(["Number", "String", "Object"])("for-in over %s beside a sloppy receiver binding", async (name) => {
   await agreesWithNode(
@@ -15,12 +15,11 @@ it.each(["Number", "String", "Object"])("for-in over %s beside a sloppy receiver
   );
 });
 
-it("still aborts a for-in over the global object a sloppy call binds", async () => {
-  const frame = await abortsAtRunTime(
+it("enumerates the global object a sloppy call binds (#8045)", async () => {
+  await agreesWithNode(
     'function f(){return this;}var out="";for(var k in f()){out+=k;}',
+    true,
     runnerOptions(),
-    undefined,
-    freshRealmOut,
+    scriptRealmOut,
   );
-  expect(frame).toMatch(/:builtins:unmodelled:%GlobalObject%$/);
 });

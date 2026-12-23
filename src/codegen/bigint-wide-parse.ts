@@ -58,7 +58,6 @@ function ensureBigIntCtorCarrier(ctx: CodegenContext): number | undefined {
     ctor === undefined ||
     carriers === undefined ||
     flatten === undefined ||
-    !ctx.nativeStrings ||
     ctx.anyStrTypeIdx < 0 ||
     ctx.nativeStrTypeIdx < 0 ||
     ctx.nativeStrDataTypeIdx < 0

@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { makeIrModuleBindingResolver } from "../src/ir/module-bindings.js";
+import { makeIrModuleBindingResolver } from "../src/ir/modules/module-bindings.js";
 import { ts } from "../src/ts-api.js";
 
 /** The resolver's answer for the first top-level `var <name>` of a script, its legacy home `dynamic`. */

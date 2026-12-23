@@ -21,7 +21,8 @@ import "../src/index.js";
 import { createCodegenContext } from "../src/codegen/index.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { getOrRegisterVecType } from "../src/codegen/registry/types.js";
-import { emitSelfHostedFunc, type SelfHostedFuncDef } from "../src/codegen/stdlib-selfhost.js";
+import { emitSelfHostedFunc } from "../src/codegen/stdlib-selfhost.js";
+import type { SelfHostedFuncDef } from "../src/frontend/builtins/contracts.js";
 import { irVal, type IrType } from "../src/ir/nodes.js";
 
 function makeDummyChecker(): ts.TypeChecker {

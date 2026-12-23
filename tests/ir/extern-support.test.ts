@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { type IrAsyncPlan, type IrAsyncState, asAsyncStateId, canonicalPromiseAbi } from "../../src/ir/async-plan.js";
 import { irImportFuncRef } from "../../src/ir/callable-bindings.js";
-import { attachIrExternSupport, irExternCallableProviderRef } from "../../src/ir/extern-support.js";
+import { attachIrExternSupport, irExternCallableProviderRef } from "../../src/legacy/ir-bridge/extern-support.js";
 import {
   type IrFunction,
   type IrInstr,

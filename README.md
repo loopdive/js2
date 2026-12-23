@@ -13,11 +13,11 @@ Conformance is measured on the standalone path and auto-updates on every merge t
 
 <!-- AUTO:conformance-standalone-start -->
 
-**standalone (host-free) test262 conformance**: 42,484 / 48,232 (88.1 %)
+**standalone (host-free) test262 conformance**: 42,488 / 48,232 (88.1 %)
 
 <!-- AUTO:conformance-standalone-end -->
 
-The line above is the **standalone path** (`--target standalone`/`wasi`): pure WasmGC with no JS host, measured host-free. Every environment compiles with this same native semantic core (#6708). A JavaScript environment — the default `gc` target for `web`/`node`/`deno` — adds only the value adapter at the module boundary, explicit platform capabilities (console, timers, DOM, …), and named opt-in accelerators (`--host-accelerator regexp|date|…`). The separate JS-host test262 lane was retired on 2026-10-12 (#6979); its frozen history stays on the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html) trend graph as a background series.
+The line above is the **standalone path** (`--target standalone`/`wasi`): pure WasmGC with no JS host, measured host-free. Every target compiles with this same native semantic core (#6708). The JavaScript-host mode (the `gc` target for `web`/`node`/`deno`, with its value adapter and `--host-accelerator` opt-ins) left main with #8057; it lives on branch [`js-host-mode`](https://github.com/loopdive/js2/tree/js-host-mode), and naming it on main is a compile error. The separate JS-host test262 lane was retired on 2026-10-12 (#6979); its frozen history stays on the [Test262 report](https://js2wasm.loopdive.com/benchmarks/report.html) trend graph as a background series.
 
 <!-- AUTO:conformance-scope-start -->
 
@@ -61,10 +61,9 @@ The structural observation behind the project is that this *combination* of trad
 
 What exists today:
 
-- one native semantic core passing a substantial subset of Test262 (the figure above), the same in standalone Wasm and in a JavaScript environment
+- one native semantic core passing a substantial subset of Test262 (the figure above), standalone (no JS host) and on WASI
 - a public browser [Playground](https://js2wasm.loopdive.com/playground/)
 - continuous conformance and benchmark reporting on every change
-- a JavaScript environment that adds a value adapter, explicit capabilities and named accelerators (`--host-accelerator`) on top of that core
 
 ## Quick start
 
@@ -140,32 +139,7 @@ dependencies.
 
 The imports a module needs depend on the compile target:
 
-- **JavaScript environment** (the default: no `target`, or `target: "gc"`) emits runtime
-  imports — a `string_constants` module plus `env.*` helpers such as
-  `__box_number`, `__extern_get`, and `__throw_reference_error`. These are
-  supplied by the js2wasm JS runtime, so instantiating with an empty `{}`
-  throws `Import #0 "string_constants": module is not an object or function`.
-  Use this mode when you run the output alongside the JS runtime that provides
-  those imports. They are the value adapter and platform capabilities only:
-  ECMAScript semantics run in the same native core as standalone, and a host
-  implementation (RegExp, Date) is used only when you name it with
-  `--host-accelerator`. The result carries a ready-to-pass `result.importObject` that
-  wires those host helpers for you — pass it straight to
-  `WebAssembly.instantiate` with no hand-wiring:
-
-  ```ts
-  const r = await compile(`
-    export function add(a: number, b: number): number { return a + b; }
-  `);
-  const { instance } = await WebAssembly.instantiate(r.binary, r.importObject);
-  (instance.exports as any).add(2, 3); // → 5
-  ```
-
-  Runtime `eval` / `new Function` strings throw `EvalError` by default
-  (`dynamicCode: "deny"`); they can instead use an isolated JS evaluator
-  while the AOT Wasm instance stays in its original host. See
-  [Isolated JS-host eval](docs/js-host-eval-isolation.md).
-- **Standalone mode** (`target: "standalone"`, also `target: "wasi"`) emits a
+- **Standalone mode** (the default: no `target`, or `target: "standalone"`; also `target: "wasi"`) emits a
   pure WasmGC module with Wasm-native intrinsics and **no host imports**, so it
   instantiates with `WebAssembly.instantiate(binary, {})` and runs anywhere
   WasmGC is available. Prefer this for portable, host-independent output — it is
@@ -256,7 +230,7 @@ GC types or carry WasmGC bugs that can cause memory leaks or poor performance.
 
 Other standalone runtimes: WasmGC support in WAMR and WasmEdge is still
 maturing, so compiled output is not guaranteed to run there yet. Browser hosts
-(Chrome 119+, Firefox 120+) and Node.js 22+ run the default `gc` target without extra
+(Chrome 119+, Firefox 120+) and Node.js 22+ run the `gc` target without extra
 flags. `Promise.try` (Node 23+) is polyfilled by the js2wasm JS runtime on older
 engines, so the declared `engines: node >=20` floor holds without a
 `Promise.try` gap (#6440).

@@ -81,7 +81,7 @@ describe("#1173 — no exact-ref encodings in --target wasi output", () => {
       class B extends A { y: number = 0; }
       export function make(): B { return new B(); }
     `;
-    const result = await compile(src, { fileName: "leaf.ts", target: "gc" });
+    const result = await compile(src, { fileName: "leaf.ts", target: "standalone" });
     expect(result.success).toBe(true);
     expect(result.wat).toMatch(/\bsub final\b/);
   });

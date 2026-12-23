@@ -1,9 +1,8 @@
 // #1691 — JS-host lane: `yield*` forwards `.throw()` / `.return()` to the
 // delegate iterator (§14.4.14 step 7) instead of draining it eagerly.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 import { buildImports } from "../src/runtime.js";
-import { jsFacingExports } from "./helpers/compile.js";
 
 async function runHost(source: string): Promise<unknown> {
   const result = await compile(source, { fileName: "test.ts" });

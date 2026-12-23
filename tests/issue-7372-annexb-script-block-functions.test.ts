@@ -6,9 +6,11 @@
 // then the block binding's current value. Every program is run in node too, with a wrong twin that must throw.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { detectEarlyErrors } from "../src/compiler/early-errors/index.js";
+import { ts } from "../src/ts-api.js";
 import { analyzeSource } from "../src/checker/index.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { buildIrModuleInitPlan, verifyIrModuleInitPlan } from "../src/ir/module-init-plan.js";
+import { buildIrModuleInitPlan, verifyIrModuleInitPlan } from "../src/ir/modules/module-init-plan.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
 import { annexBBlockFunctions } from "../src/shared/annexb-block-functions.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
@@ -25,6 +27,33 @@ function nodeVerdict(source: string): "returned" | "threw" {
 
 describe("#7372 2a-2 — Annex B block functions of a script", () => {
   it.each([
+    ["uses a default parameter", "{ function f(a = 1) {return a;} }", "f() !== 1 || f(7) !== 7", "f() === 1"],
+
+    [
+      "uses the last function at block entry",
+      "var r; {r=f(); function f(){return 1} function f(){return 2}}",
+      "r!==2 || f()!==2",
+      "r!==1",
+    ],
+    [
+      "uses the last function even when its clause is skipped",
+      "var r;switch(1){case 1:r=f();function f(){return 1}break;case 2:function f(){return 2}}",
+      "r!==2 || f()!==2",
+      "f()!==1",
+    ],
+    [
+      "copies the current binding after reassignment",
+      "{function f(){return 1} f=7;function f(){return 2}}",
+      "f!==7",
+      "f===7",
+    ],
+    [
+      "keeps same-name declarations in different blocks separate",
+      "var r;{function f(){return 1}function f(){return 2}r=f();}{function f(){return 3}}",
+      "r!==2 || f()!==3",
+      "r===2",
+    ],
+
     [
       "is undefined before its block",
       "var before = f; { function f() { return 2; } }",
@@ -265,9 +294,35 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
       "var g; for (var i = 0; i < 2; i++) { function f() {} g = function() { return f; }; }",
       "is in a loop body",
     ],
-    ["two declarations in one block", "{ function f() {} function f() {} }", "is declared twice in one scope"],
-    ["a typed-default parameter", "{ function f(a = 1) {} }", "is outside the dynamic closure subset"],
   ])("refuses %s", async (_, source, reason) => {
     expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(reason);
+  });
+});
+
+describe("Annex B switch diagnostics", () => {
+  it.each([
+    ["function f(){}", false],
+    ["function* f(){}", true],
+    ["async function f(){}", true],
+    ["class f {}", true],
+    ["let f", true],
+  ] as const)("checks the outer binding for %s", (declaration, warn) => {
+    const text = `switch(1){ case 1: ${declaration} } f;`;
+    const file = ts.createSourceFile("test.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    expect(
+      detectEarlyErrors(file, { scriptGoal: true }).some((e) => e.message.includes("switch-case lexical binding")),
+    ).toBe(warn);
+  });
+  it.each([
+    '"use strict";{function f(){} function f(){}}',
+    '"use strict";switch(1){case 1:function f(){} case 2:function f(){}}',
+    "{function* f(){} function f(){}}",
+  ])("keeps the early error for %s", (text) => {
+    const file = ts.createSourceFile("test.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    expect(
+      detectEarlyErrors(file, { scriptGoal: true }).some(
+        (e) => e.severity === "error" && /Duplicate identifier|Cannot redeclare block-scoped variable/.test(e.message),
+      ),
+    ).toBe(true);
   });
 });

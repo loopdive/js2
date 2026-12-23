@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
+import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
 import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -36,7 +37,7 @@ import {
 import { assertCodegenRegistrationsComplete } from "./codegen/shared.js";
 import { isFatalCodegenDiagnostic } from "./codegen/context/errors.js";
 import type { WasmModule } from "./ir/types.js";
-import type { AbortBodies } from "./ir/abort-bodies.js";
+import type { AbortBodies } from "./ir/control-flow/abort-bodies.js";
 import {
   prepareIrProgramPresentation,
   beginPreparedPresentationFinalization,
@@ -48,8 +49,12 @@ import {
   type IrProgramPresentationGap,
   type PreparedIrPipelinePresentationResult,
 } from "./compiler/ir-program-presentation.js";
-import { freezePreparedIrValue, PreparedIrProgramInvariantError, type PreparedIrBackendOptions } from "./ir/program.js";
-import type { IrWholeProgramPreparationInput } from "./ir/program-preparation.js";
+import {
+  freezePreparedIrValue,
+  PreparedIrProgramInvariantError,
+  type PreparedIrBackendOptions,
+} from "./ir/prepared-program/program.js";
+import type { IrWholeProgramPreparationInput } from "./ir/prepared-program/program-preparation.js";
 import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
 import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
@@ -77,6 +82,7 @@ import {
   generateImportsHelper,
   widenNonDefaultableTypes,
   type FailureTelemetry,
+  type ObjectCompileResult,
 } from "./compiler/output.js";
 import { stampAllocationOwners } from "./wasm/physical/allocation-owner.js";
 import { releaseOwnedFunctions } from "./wasm/physical/owned-function-data.js";
@@ -87,6 +93,7 @@ import {
   withEngineRejectedIrOutcomes,
 } from "./compiler/validation.js";
 import { emitBinary, emitBinaryWithSourceMap } from "./emit/binary.js";
+import { emitObject } from "./emit/object.js";
 import {
   extractRuntimeGroup,
   fingerprintRuntimeGroup,
@@ -99,10 +106,10 @@ import { emitWat } from "./emit/wat.js";
 import { applyDefineSubstitutions, applyDefineSubstitutionsWithMap } from "./compiler/define-substitution.js";
 import { collectGraphNodeBuiltinImports } from "./compiler/node-builtin-import-collector.js";
 import { rewriteCjsRequire, rewriteCjsRequireWithMap } from "./cjs-rewrite.js";
-import { injectTimerShimOnly, preprocessImports } from "./import-resolver.js";
+import { preprocessImports } from "./import-resolver.js";
 import { PositionMap } from "./position-map.js";
 import { profileCount, profilePhase } from "./compile-profile.js";
-import { resolveCompileTargetProfile } from "./target-profile.js";
+import { jsHostModeRemovedError, preparedBackendTarget, resolveCompileTargetProfile } from "./target-profile.js";
 import { injectProcessStdinPrelude } from "./process-stdin-prelude.js";
 import { injectIteratorStaticsPrelude } from "./iterator-statics-prelude.js";
 import { applyIntlListFormatPrelude, applyIntlListFormatPreludeToFiles } from "./intl-listformat-prelude.js";
@@ -118,7 +125,6 @@ import {
   foldGroundExportCallsForCompile as foldGroundCalls,
 } from "./compiler/ground-call-fold.js";
 import { readEnv } from "./env.js";
-export { compileToObjectSource } from "./compiler/output.js";
 export type { ObjectCompileResult } from "./compiler/output.js";
 
 /**
@@ -841,13 +847,10 @@ function buildCodegenOptions(
         `default gc-host lane (vacuous ${key} coverage). Use { target: "${key}" }. (#86)`,
     );
   }
-  if (options.directEval === "reified-host" && options.target !== undefined && options.target !== "gc") {
-    throw new Error(
-      `Compile option directEval: "reified-host" requires the WasmGC JavaScript-host target; ` +
-        `target: "${options.target}" does not use that cell bridge.`,
-    );
-  }
-  if (options.runtimeEvalProvider === false && options.target !== "standalone") {
+  if (options.allowFs) throw jsHostModeRemovedError("Compile option allowFs: true");
+  const targetProfile = resolveCompileTargetProfile(options);
+  if (options.directEval === "reified-host") throw jsHostModeRemovedError('Compile option directEval: "reified-host"');
+  if (options.runtimeEvalProvider === false && targetProfile.target !== "standalone") {
     throw new Error('Compile option runtimeEvalProvider: false requires target: "standalone".');
   }
   if (options.standaloneGlobalThisImport !== undefined) {
@@ -855,7 +858,7 @@ function buildCodegenOptions(
     if ((owns !== undefined || get !== undefined) && (!owns || !get)) {
       throw new Error("standaloneGlobalThisImport.owns and get must be provided together and non-empty.");
     }
-    if (options.target !== "standalone") {
+    if (targetProfile.target !== "standalone") {
       throw new Error('Compile option standaloneGlobalThisImport requires target: "standalone".');
     }
     if (!options.standaloneGlobalThisImport.module || !options.standaloneGlobalThisImport.name) {
@@ -876,14 +879,13 @@ function buildCodegenOptions(
   }
   if (
     options.standaloneAllocationOwnerExport !== undefined &&
-    (options.target !== "standalone" || !options.standaloneAllocationOwnerExport)
+    (targetProfile.target !== "standalone" || !options.standaloneAllocationOwnerExport)
   ) {
     throw new Error("standaloneAllocationOwnerExport requires standalone and a non-empty export name.");
   }
-  const targetProfile = resolveCompileTargetProfile(options);
   if (
     options.standaloneScriptVarBindings &&
-    (options.target !== "standalone" ||
+    (targetProfile.target !== "standalone" ||
       !options.scriptGoal ||
       !options.standaloneGlobalThisImport?.owns ||
       !options.standaloneGlobalThisImport.get ||
@@ -895,7 +897,7 @@ function buildCodegenOptions(
   }
   if (options.standaloneMicrotaskNotifyImport !== undefined) {
     const { module, name } = options.standaloneMicrotaskNotifyImport;
-    if (options.target !== "standalone" || !module || !name || !options.link?.includes(module)) {
+    if (targetProfile.target !== "standalone" || !module || !name || !options.link?.includes(module)) {
       throw new Error(
         "standaloneMicrotaskNotifyImport requires standalone, non-empty module/name, and its namespace in link.",
       );
@@ -908,7 +910,6 @@ function buildCodegenOptions(
     nativeStrings: options.nativeStrings,
     hostBridge: options.hostBridge,
     semanticProviders: options.semanticProviders,
-    hostAccelerators: options.hostAccelerators,
     utf8Storage: options.utf8Storage,
     testRuntime: options.testRuntime,
     wasi: targetProfile.target === "wasi",
@@ -921,7 +922,6 @@ function buildCodegenOptions(
     standalone: targetProfile.target === "standalone",
     standaloneGlobalThisImport: options.standaloneGlobalThisImport,
     standaloneMicrotaskNotifyImport: options.standaloneMicrotaskNotifyImport,
-    directEval: options.directEval,
     runtimeEvalProvider: options.runtimeEvalProvider,
     // (#2141 S1) honest any-boxing regime flag (default off = legacy tag-5 ABI).
     honestAnyBoxing: options.honestAnyBoxing,
@@ -965,7 +965,6 @@ function buildCodegenOptions(
     wasiNodeFsFuncs: prep?.wasiNodeFsFuncs,
     wasiRawImports: prep?.wasiRawImports,
     wasiMemAccessors: prep?.wasiMemAccessors,
-    allowFs: options.allowFs ?? false,
     // (#4238 slice 1) internal provider-build enablers — all default-off, so a
     // compile that does not set them is byte-identical.
     externNativeTypes: options.externNativeTypes === true,
@@ -1010,6 +1009,8 @@ export interface PipelineInput {
    */
   runEarlyErrorsOnAllowJs?: boolean;
   options: CompileOptions;
+  /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
+  relocatableObject?: boolean;
 }
 
 /** Frontend presentation facts only; body generation never consumes this context. */
@@ -1148,12 +1149,17 @@ function runPipeline(input: PipelineInput): CompileResult {
     return failResult(errors, telemetry);
   }
 
-  return finalizePipelineModule(input, mod, telemetry, { targetProfile, emitWatOutput, emitSourceMap });
+  return finalizePipelineModule(input, mod, telemetry, {
+    targetProfile,
+    emitWatOutput,
+    emitSourceMap,
+    relocatableObject: input.relocatableObject === true,
+  });
 }
 
 /**
  * Internal productive checkpoint; public entry points keep their existing route. `unlowerableBodies` switches on the
- * abort-body policy (#7354 U, `ir/abort-bodies.ts`) and records its functions.
+ * abort-body policy (#7354 U, `ir/control-flow/abort-bodies.ts`) and records its functions.
  */
 export function runPreparedIrPipelinePresentation(
   input: PipelineInput & Pick<IrWholeProgramPreparationInput, "literalDynamicCodeSources">,
@@ -1189,8 +1195,11 @@ export function runPreparedIrPipelinePresentation(
   // early error (TS1213, `class let {}`) keeps its certified early rejection.
   if (!multiAst && singleSourceHasHardTypeErrors(entryAst))
     return { kind: "output-failed", errors, artifacts: preparedPipelineArtifacts(failResult(errors)) };
-  const target = options.target === "standalone" ? "standalone" : options.target === "wasi" ? "wasi" : "host";
+  const target = preparedBackendTarget(targetProfile.target);
   const backendOptions: PreparedIrBackendOptions = {
+    ...(options.exceptionKindExport === true && target === "standalone" && targetProfile.backend === "wasmgc"
+      ? { exceptionKindExport: true }
+      : {}),
     backend: targetProfile.backend,
     target,
     sharedExceptionTag: options.sharedExceptionTag === true,
@@ -1234,7 +1243,12 @@ export function runPreparedIrPipelinePresentation(
     { ...prepared.output, preparedStartup: prepared.startup },
     finalization?.token.outputModule ?? prepared.emission.module,
     undefined,
-    { targetProfile, emitWatOutput: options.emitWat !== false, emitSourceMap: options.sourceMap === true },
+    {
+      targetProfile,
+      emitWatOutput: options.emitWat !== false,
+      emitSourceMap: options.sourceMap === true,
+      relocatableObject: false,
+    },
     finalization,
     wit,
   );
@@ -1309,12 +1323,14 @@ function finalizePipelineModule(
     targetProfile: ReturnType<typeof resolveCompileTargetProfile>;
     emitWatOutput: boolean;
     emitSourceMap: boolean;
+    /** `binary` becomes a relocatable object (`compileToObject`, #8082) instead of an executable module. */
+    relocatableObject: boolean;
   },
   finalization?: PreparedMixedFinalization,
   wit?: PreparedWitFinalization,
 ): CompileResult {
   const { errors, options, entryAst, diagnosticAnchor } = input;
-  const { targetProfile, emitWatOutput, emitSourceMap } = output;
+  const { targetProfile, emitWatOutput, emitSourceMap, relocatableObject } = output;
   const targetEnvironment = targetProfile.environment;
   // The steps below rewrite function bodies in place; ledger-owned bodies stay locked.
   const mod = releaseOwnedFunctions(emitted);
@@ -1354,14 +1370,7 @@ function finalizePipelineModule(
   // before binary/WAT/helper emission, so an unsupported construct is a compile
   // diagnostic rather than a module that depends on a retired runtime path.
   const imports = buildImportManifest(mod);
-  // (#6978) Selected host-accelerator families classify as `host-accelerator`.
-  const hostImportInventory = buildHostImportInventory(
-    mod,
-    imports,
-    input.codegenOptions.link,
-    targetEnvironment,
-    targetProfile.accelerators,
-  );
+  const hostImportInventory = buildHostImportInventory(mod, imports, input.codegenOptions.link, targetEnvironment);
   if (targetProfile.backend === "wasmgc") {
     const forbidden = hostImportInventory.filter((entry) => entry.classification === "unknown");
     if (forbidden.length > 0) {
@@ -1400,14 +1409,18 @@ function finalizePipelineModule(
   let encodingModule = mod;
   let sourceMapJson: string | undefined;
   try {
-    if (input.preparedStartup && options.target === "standalone" && targetProfile.backend === "wasmgc") {
+    if (input.preparedStartup && targetProfile.target === "standalone" && targetProfile.backend === "wasmgc") {
       const request = options.propertyReadProfiling;
       encodingModule = finalizeInternalGcProgram(
         mod,
         request && { request, fingerprint: (baseline) => bundleArtifactHash(emitBinary(baseline)) },
       );
+    } else if (input.preparedStartup && targetProfile.backend === "linear") {
+      encodingModule = lowerToLinearMemory(mod);
     }
-    if (emitSourceMap) {
+    if (relocatableObject) {
+      binary = profilePhase("emit-object", () => emitObject(encodingModule));
+    } else if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
       const sourceMap = generateSourceMap(emitResult.sourceMapEntries, input.sourcesContent);
       sourceMapJson = JSON.stringify(sourceMap);
@@ -1687,6 +1700,16 @@ export function compileSourceSync(
   /** Optional persistent language service for incremental compilation */
   languageService?: IncrementalLanguageService,
 ): CompileResult {
+  return compileSingleSource(source, options, languageService, false);
+}
+
+/** `compileSourceSync`'s body; `relocatableObject` is the internal `compileToObject` route (#8082). */
+function compileSingleSource(
+  source: string,
+  options: CompileOptions,
+  languageService: IncrementalLanguageService | undefined,
+  relocatableObject: boolean,
+): CompileResult {
   // Reset compile-expression recursion depth counter for this compilation unit.
   // Without this, the depth accumulates across compilations in the same process
   // (e.g., test262 worker pool), causing false "depth exceeded" errors.
@@ -1766,9 +1789,8 @@ export function compileSourceSync(
   //
   // Before preprocessing strips import declarations, detect node:fs imports
   // for WASI mode (preprocessing replaces them with declare stubs).
-  // #1491 — detect named fs imports for both WASI (#1035 syscall path) and the
-  // new JS-host imports (non-WASI). Detection is identical; the codegen branch
-  // is selected based on `ctx.wasi` + `ctx.allowFs`.
+  // #1491 — detect named fs imports: WASI lowers them to syscalls (#1035);
+  // other targets refuse them at the call site.
   // #1928/#1054 — same-line eval/super rewrites still contribute structural provenance.
   const evalResult = rewriteEvalSuperCallWithMap(cjsRewritten);
   const cjsRewritten2 = evalResult.source;
@@ -1961,8 +1983,18 @@ export function compileSourceSync(
     // relies on it). The multi paths keep the allowJs-dependency skip.
     runEarlyErrorsOnAllowJs: true,
     options,
+    relocatableObject,
   });
   return finalizeSingleSourceIrTelemetry(result, ast.sourceFile, source, positionMap);
+}
+
+/**
+ * Compile to a relocatable Wasm object file (.o): the executable module of the
+ * same pipeline, encoded with relocations (#8082).
+ */
+export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
+  const { success, binary, errors } = compileSingleSource(source, { ...options, emitWat: false }, undefined, true);
+  return { object: success ? binary : new Uint8Array(0), success, errors };
 }
 
 /**
@@ -1990,20 +2022,8 @@ export async function compileMultiSource(
     Object.fromEntries(Object.entries(definedFiles).map(([k, v]) => [k, rewriteCjsRequire(v)])),
   );
   const multiTargetProfile = resolveCompileTargetProfile(options);
-  // Keep the graph's import declarations intact, but give each source the
-  // same callback-aware timer ABI as single-source compilation. Without this
-  // narrow prelude, multi-file `setTimeout` calls resolve to the raw ambient
-  // host function and pass an unwrapped Wasm closure across the boundary.
-  const timerShimmedFiles = profilePhase("timer-shim", () =>
-    Object.fromEntries(
-      Object.entries(rewrittenFiles).map(([k, v]) => [
-        k,
-        injectTimerShimOnly(v, { host: multiTargetProfile.target === "gc" }),
-      ]),
-    ),
-  );
   // #6839 — per-file Wasm-native `Intl.ListFormat` prelude (host-free targets only).
-  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, timerShimmedFiles);
+  const listFormatFiles = applyIntlListFormatPreludeToFiles(multiTargetProfile, rewrittenFiles);
   const processedFiles = profilePhase("ground-call-fold", () =>
     foldGroundCallsInMulti(listFormatFiles, entryFile, options.optimize),
   );

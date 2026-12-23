@@ -58,7 +58,6 @@ import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js
 // `__extern_get_idx` readers the index-based `__extern_slice` copies through.
 import {
   boxVecElementToExternref,
-  ensureBoundaryCallableKind,
   ensureObjectRuntime,
   ensureWrapperStringValueHelper,
   reserveApplyClosure,
@@ -435,10 +434,6 @@ interface ObjCarrierDeps {
   objectTypeIdx: number;
   /** `$Proxy` struct typeIdx — Proxy iterators use the same property path. */
   proxyTypeIdx?: number;
-  /** (#6980) JS value boundary: an admitted caller-owned object (non-null,
-   *  outside every GC heap subhierarchy) also takes the property path —
-   *  `__extern_get` answers it through `__boundary_object_get`. */
-  boundaryHostObjects?: boolean;
   /** `__sget_value(externref) -> externref` — closed-struct `{value,done}` step
    *  results (an object-literal `next()` result often pre-shapes into a closed
    *  struct, which `__extern_get` cannot read). Optional: absent when the
@@ -496,26 +491,6 @@ function objCarrierTest(deps: ObjCarrierDeps, load: () => Instr[]): Instr[] {
     ...(deps.proxyTypeIdx === undefined
       ? []
       : [...load(), { op: "ref.test", typeIdx: deps.proxyTypeIdx } satisfies Instr, { op: "i32.or" } satisfies Instr]),
-    ...(deps.boundaryHostObjects ? boundaryHostObjectTest(load) : []),
-  ];
-}
-
-/** (#6980) `∨ (nonnull ∧ ¬struct ∧ ¬array ∧ ¬i31)` — an admitted host object. */
-function boundaryHostObjectTest(load: () => Instr[]): Instr[] {
-  return [
-    ...load(),
-    { op: "ref.is_null" },
-    ...load(),
-    { op: "ref.test", typeIdx: HEAP_TYPE_STRUCT },
-    { op: "i32.or" },
-    ...load(),
-    { op: "ref.test", typeIdx: HEAP_TYPE_ARRAY },
-    { op: "i32.or" },
-    ...load(),
-    { op: "ref.test", typeIdx: HEAP_TYPE_I31 },
-    { op: "i32.or" },
-    { op: "i32.eqz" },
-    { op: "i32.or" },
   ];
 }
 
@@ -1509,12 +1484,6 @@ export function ensureNativeIteratorRuntime(ctx: CodegenContext): void {
   // read a stable, already-registered funcIdx (no #2043 finalize shift).
   ensureNonIterableThrowDeps(ctx);
   ensureNotAnObjectThrowDeps(ctx);
-  // (#6980) JS environment: an admitted caller-owned iterable (a JS array, a
-  // host `{ [Symbol.iterator]() }`) reaches the OBJ arm, whose `@@iterator` /
-  // `next` calls go through `__apply_closure` — that bridge only routes a JS
-  // function to `__boundary_object_apply` when the callable classifier exists.
-  // No-op outside native-first + JS value boundary (standalone byte-identical).
-  ensureBoundaryCallableKind(ctx);
 
   const types = iterRuntimeTypes(ctx);
   const { iterRecTypeIdx, vecTypeIdx, arrTypeIdx } = types;
@@ -2547,9 +2516,7 @@ export function ensureNativeExternSlice(ctx: CodegenContext): number | undefined
   // registers the string runtime if a string literal hasn't already.
   const strArm: Instr[] = [];
   let charVecGeom: { funcIdx: number; vecTypeIdx: number } | undefined;
-  if (ctx.nativeStrings) {
-    charVecGeom = ensureStrToCharVecHelper(ctx);
-  }
+  charVecGeom = ensureStrToCharVecHelper(ctx);
 
   // Local layout:
   //   0 = src   (externref, param)
@@ -2843,7 +2810,6 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
       boxSymbolIdx,
       objectTypeIdx,
       proxyTypeIdx: ctx.objectRuntimeTypes?.proxyTypeIdx,
-      boundaryHostObjects: ctx.funcMap.has("__boundary_object_get") || undefined,
       isTruthyIdx,
       applyClosureIdx: reserveApplyClosure(ctx),
       sgetValueIdx: ctx.funcMap.get("__sget_value"),
@@ -2967,7 +2933,6 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
   // array, since their local indices differ.
   const buildStringArm = (familyLocal?: number): Instr[] => {
     const arm: Instr[] = [];
-    if (!ctx.nativeStrings) return arm;
     const charVecGeom = ensureStrToCharVecHelper(ctx);
     if (ctx.anyStrTypeIdx < 0) return arm;
     arm.push(
@@ -3093,7 +3058,7 @@ export function fillNativeIteratorLateArms(ctx: CodegenContext): void {
   // bodies. (#6484: the two lanes also differ in their family-slot index, so a
   // clone would carry the wrong `local.set` anyway.)
   const strictStringArm: Instr[] = strictRuntime ? buildStringArm(undefined) : [];
-  if (strictRuntime && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (strictRuntime && ctx.anyStrTypeIdx >= 0) {
     // `new String(…)` is represented by the open `$Object` wrapper, not by a
     // primitive `$AnyString`.  Its intrinsic string slot is nevertheless a
     // valid spread source.  Resolve that slot before the strict OBJ arm so an
@@ -3463,7 +3428,7 @@ export function fillIteratorMethodPresent(ctx: CodegenContext): void {
   // A native string's `@@iterator` lives on %String.prototype%, which the
   // `$Object` HasProperty walk does not reach (`Array.from("ab", fn)` walked
   // as an array-like and answered empty); the ladder's string arm drives it.
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) typeIdxs.add(ctx.anyStrTypeIdx);
+  if (ctx.anyStrTypeIdx >= 0) typeIdxs.add(ctx.anyStrTypeIdx);
   const staticArms: Instr[] = [...typeIdxs]
     .sort((a, b) => a - b)
     .flatMap((t): Instr[] => [

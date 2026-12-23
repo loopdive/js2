@@ -80,7 +80,7 @@ export async function main(): Promise<void> {
 
 describe("#2710 late-bind — async resume machine survives late-import churn", () => {
   it("multi-await host-driven main with early user-fn calls emits VALID Wasm (gc)", async () => {
-    const r = await compile(REPRO, { target: "gc" });
+    const r = await compile(REPRO, { target: "standalone" });
     expect(r.success).toBe(true);
     expect(r.binary).toBeDefined();
     // On pre-fix main this failed: __async_resume_fmain's state-0
@@ -91,7 +91,7 @@ describe("#2710 late-bind — async resume machine survives late-import churn", 
 
   it("the playground async example emits VALID Wasm on every target", async () => {
     const src = readFileSync(join(__dirname, "../website/playground/examples/js/async.ts"), "utf-8");
-    for (const target of ["gc", "standalone", "wasi"] as const) {
+    for (const target of ["standalone", "wasi"] as const) {
       const r = await compile(src, { target });
       expect(r.success, `${target} compile`).toBe(true);
       expect(WebAssembly.validate(r.binary!), `${target} validate`).toBe(true);

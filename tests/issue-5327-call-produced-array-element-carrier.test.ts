@@ -156,7 +156,7 @@ async function instantiate(moduleSource: string, names: readonly string[]): Prom
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     platform: "node",
     deferTopLevelInit: true,
   });

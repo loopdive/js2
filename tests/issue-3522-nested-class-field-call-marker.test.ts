@@ -14,7 +14,7 @@
 // the marker is not minted at all, or the selector refuses it.
 
 import { describe, expect, it } from "vitest";
-import { planIrNestedClassFieldCalls } from "../src/ir/class-field-call-planning.js";
+import { planIrNestedClassFieldCalls } from "../src/legacy/ir-bridge/selection/class-field-call-planning.js";
 import {
   buildIrUnitInventory,
   createIrNestedClassFieldCallAdmission,
@@ -31,10 +31,13 @@ import {
   isNestedOrdinaryClassFieldCallInventoryCandidate,
   nestedOrdinaryClassBodyHasAccessor,
   nestedOrdinaryClassBodyHasNestedExecutable,
-} from "../src/ir/class-accessor-safety.js";
-import { makeIrIdentityImportedFunctionResolver } from "../src/ir/imported-functions.js";
+} from "../src/ir/classes/class-accessor-safety.js";
+import { makeIrIdentityImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { computeIrNestedClassFieldCallAdmission, planIrCompilationByIdentity } from "../src/ir/select-identity.js";
+import {
+  computeIrNestedClassFieldCallAdmission,
+  planIrCompilationByIdentity,
+} from "../src/legacy/ir-bridge/selection/select-identity.js";
 import { IrPlanningIdentityInvariantError } from "../src/ir/planning-identity.js";
 import { ts } from "../src/ts-api.js";
 

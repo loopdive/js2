@@ -28,15 +28,10 @@
  * TypeError. The hint is the explicit string `"default"` (#6774 S19): unlike
  * the null hint, it keeps a Symbol `@@toPrimitive` result, which step 11 then
  * compares instead of rejecting.
- *
- * Host-free lanes only: every lane test here is `hostFreeEnvironment(ctx)`,
- * not the native-regime flag (that one is also on in a JavaScript
- * environment). There the reduction's runtime functions would be new host
- * imports, so the provider keeps its unreduced body and its bytes.
  */
 import type { Instr, ValType, WasmFunction } from "../../ir/types.js";
 import { ensureAnyFromExternHelper, ensureExternStrictEqHelper } from "../any-helpers.js";
-import { type CodegenContext, hostFreeEnvironment } from "../context/types.js";
+import type { CodegenContext } from "../context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
 import { keepBodyOnlyWithObjects } from "./module-object-liveness.js";
 import { runtimeToPrimitiveInstrs } from "../coercion-engine.js";
@@ -191,16 +186,13 @@ function unreducedLooseEqInstrs(ctx: CodegenContext, left: number, right: number
 export function ensureExternLooseEqHelper(ctx: CodegenContext): number | undefined {
   const existing = ctx.funcMap.get(PROVIDER);
   if (existing !== undefined) return existing;
-  const reduces = hostFreeEnvironment(ctx);
-  if (reduces) {
-    ensureLooseEqualityToPrimitive(ctx);
-    ensureExternStrictEqHelper(ctx);
-  }
+  ensureLooseEqualityToPrimitive(ctx);
+  ensureExternStrictEqHelper(ctx);
   ensureAnyFromExternHelper(ctx);
   ensureAnyHelpers(ctx);
 
   const operands: LooseEqualityOperands = { left: 0, right: 1, leftIsObject: 2, rightIsObject: 3 };
-  const prelude = reduces ? objectPreludeInstrs(ctx, operands) : [];
+  const prelude = objectPreludeInstrs(ctx, operands);
   const compare = unreducedLooseEqInstrs(ctx, operands.left, operands.right);
   if (prelude === undefined || compare === undefined) return undefined;
 
@@ -209,33 +201,28 @@ export function ensureExternLooseEqHelper(ctx: CodegenContext): number | undefin
   const fn: WasmFunction = {
     name: PROVIDER,
     typeIdx,
-    locals: reduces ? OBJECT_CLASS_LOCALS.map((name) => ({ name, type: I32 })) : [],
+    locals: OBJECT_CLASS_LOCALS.map((name) => ({ name, type: I32 })),
     body: [...prelude, ...compare],
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, fn);
-  if (reduces) keepBodyOnlyWithObjects(ctx.mod, fn, compare);
+  keepBodyOnlyWithObjects(ctx.mod, fn, compare);
   ctx.funcMap.set(PROVIDER, funcIdx);
   ctx.anyHelpers.set(PROVIDER, funcIdx);
   return funcIdx;
 }
 
 /**
- * Prepare a guest call site's loose equality: the provider on a host-free lane,
- * its two runtime functions in a JavaScript environment. `false` when a
- * provider is unavailable. Flush late-import shifts before emitting.
+ * Prepare a guest call site's loose equality: the provider. `false` when it is
+ * unavailable. Flush late-import shifts before emitting.
  */
 export function prepareExternLooseEq(ctx: CodegenContext): boolean {
-  return hostFreeEnvironment(ctx)
-    ? ensureExternLooseEqHelper(ctx) !== undefined
-    : ensureAnyFromExternHelper(ctx) !== undefined && ctx.funcMap.has("__any_eq");
+  return ensureExternLooseEqHelper(ctx) !== undefined;
 }
 
 /** `left == right` over two externref locals, after `prepareExternLooseEq`. */
 export function externLooseEqInstrs(ctx: CodegenContext, left: number, right: number): Instr[] {
-  const instrs = hostFreeEnvironment(ctx)
-    ? providerCallInstrs(ctx, left, right)
-    : unreducedLooseEqInstrs(ctx, left, right);
+  const instrs = providerCallInstrs(ctx, left, right);
   if (instrs === undefined) throw new Error("loose equality provider was not prepared");
   return instrs;
 }

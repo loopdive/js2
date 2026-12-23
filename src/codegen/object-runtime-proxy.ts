@@ -1455,7 +1455,6 @@ export function ensureProxyRuntime(
     const typeofFunctionIdx = ctx.funcMap.get("__typeof_function")!;
     const typeofObjectIdx = ctx.funcMap.get("__typeof_object")!;
     const typeofSymbolIdx = ctx.funcMap.get("__typeof_symbol");
-    const boundaryCallableKindIdx = ctx.funcMap.get("__boundary_object_callable_kind");
     const notConstructorMsg = "Proxy target is not a constructor";
     const trapNotCallableMsg = "Proxy construct trap is not callable";
     const resultNotObjectMsg = "Proxy construct trap must return an object";
@@ -1470,15 +1469,6 @@ export function ensureProxyRuntime(
     const callableTest = (local: number): Instr[] => [
       { op: "local.get", index: local },
       { op: "call", funcIdx: typeofFunctionIdx },
-      ...(boundaryCallableKindIdx === undefined
-        ? []
-        : ([
-            { op: "local.get", index: local },
-            { op: "call", funcIdx: boundaryCallableKindIdx },
-            { op: "i32.const", value: 1 },
-            { op: "i32.and" },
-            { op: "i32.or" },
-          ] satisfies Instr[])),
     ];
     const objectTest = (local: number): Instr[] => [
       { op: "local.get", index: local },

@@ -55,11 +55,7 @@ import { nativeStringLiteralMaterialization } from "../native-string-literals.js
 import { userErrorCtorCarrierGlobal } from "../error-ctor-carrier.js"; // (#4262) carrier precedence
 import { addFuncType, getOrRegisterErrorStructType } from "./types.js";
 import { addStringConstantGlobal } from "./imports.js";
-import {
-  ensureNativeStringBoundaryBridge,
-  nativeStringLiteralInstrs,
-  stringConstantExternrefInstrs,
-} from "../native-strings.js";
+import { nativeStringLiteralInstrs, stringConstantExternrefInstrs } from "../native-strings.js";
 import { undefinedSingletonActive } from "../any-helpers.js";
 import { CARRIER_BAG_HAS } from "../carrier-bag-visibility.js";
 import { ERROR_PROP_GET } from "../error-props.js";
@@ -160,7 +156,6 @@ export function emitNativeErrorBoundaryBridge(ctx: CodegenContext): void {
     return;
   }
 
-  ensureNativeStringBoundaryBridge(ctx);
   const errorTypeIdx = ctx.errorStructTypeIdx;
   const register = (name: string, result: ValType, body: Instr[]): void => {
     const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [result], `${name}_type`);
@@ -262,7 +257,7 @@ function emitErrorStructConstructor(
   // helper finds the interned global.
   addStringConstantGlobal(ctx, displayName);
   let name: ErrorNameValue;
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+  if (ctx.nativeStrTypeIdx >= 0) {
     const literal = nativeStringLiteralMaterialization(ctx, displayName);
     name =
       literal.kind === "global"

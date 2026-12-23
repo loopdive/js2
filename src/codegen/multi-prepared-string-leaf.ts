@@ -32,12 +32,12 @@ import {
 import {
   requireCurrentIrCountedStringAppendPlanSite,
   requireValidPreparedCountedStringAppendReceipt,
-} from "../ir/counted-string-append-provenance.js";
+} from "../ir/strings/counted-string-append-provenance.js";
 import type { IrSourceId, IrUnitId } from "../ir/identity.js";
-import type { IrIntegrationReport } from "../ir/integration-report.js";
+import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
 import { asVal } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import { IR_STRING_REPEAT_FN } from "../ir/string-runtime.js";
 import { ts } from "../ts-api.js";
 import { hasDeclareModifier, hasExportModifier } from "./ast-modifiers.js";

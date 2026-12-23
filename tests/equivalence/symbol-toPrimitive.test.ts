@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("Symbol.toPrimitive for type coercion (#482)", () => {
   it("class with [Symbol.toPrimitive] used in unary + (number hint)", async () => {

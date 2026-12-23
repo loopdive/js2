@@ -14,7 +14,7 @@ import {
   createIrCountedStringAppendSiteId,
   irCountedStringAppendSiteIdIsCurrent,
   parseIrCountedStringAppendSiteId,
-} from "../src/ir/counted-string-append-provenance.js";
+} from "../src/ir/strings/counted-string-append-provenance.js";
 import type {
   IrCountedStringAppendSiteId,
   IrCountedStringAppendSiteIdentity,
@@ -84,9 +84,9 @@ const moves = [
     moved: ["IrStringEncoding", "IrStringConcatMode"],
   },
   {
-    old: "src/ir/counted-string-append-provenance.ts",
+    old: "src/ir/strings/counted-string-append-provenance.ts",
     canonical: "src/shared/contracts/ir-counted-string-identity.ts",
-    specifier: "../shared/contracts/ir-counted-string-identity.js",
+    specifier: "../../shared/contracts/ir-counted-string-identity.js",
     moved: [
       "irCountedStringAppendSiteIdBrand",
       "IrCountedStringAppendSiteId",

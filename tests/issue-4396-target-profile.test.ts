@@ -2,46 +2,14 @@
 
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
-import { projectIrBackendTargetProfile } from "../src/ir/backend/legality.js";
 import {
   REMOVED_SEMANTIC_PROVIDER_RELEASE,
   resolveCompileTargetProfile,
   type TargetProfileInput,
 } from "../src/target-profile.js";
+import { HOST_STRINGS_REMOVED } from "./helpers/removed-host-strings.js";
 
 const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<typeof resolveCompileTargetProfile>]> = [
-  [
-    // (#6708 S6) native-first is the default in every environment.
-    "default gc (native-first since S6)",
-    {},
-    {
-      target: "gc",
-      backend: "wasmgc",
-      environment: "javascript",
-      capabilityPolicy: "ambient-js",
-      semanticProviders: "native-first",
-      hostValueInterop: "required",
-      strictEnvImportGate: false,
-      nativeRegime: true,
-      nativeStringsRequiredByPolicy: true,
-    },
-  ],
-  [
-    "strict gc host",
-    { strictNoHostImports: true },
-    {
-      target: "gc",
-      backend: "wasmgc",
-      environment: "javascript",
-      capabilityPolicy: "explicit-only",
-      semanticProviders: "native-first",
-      hostValueInterop: "required",
-      strictEnvImportGate: true,
-      // (#6979 S7-b) the strict gc build runs on the native regime too
-      nativeRegime: true,
-      nativeStringsRequiredByPolicy: true,
-    },
-  ],
   [
     "standalone",
     { target: "standalone" },
@@ -88,21 +56,6 @@ const cases: ReadonlyArray<readonly [string, TargetProfileInput, ReturnType<type
     },
   ],
   [
-    "native-first semantics in a JavaScript environment",
-    { semanticProviders: "native-first" },
-    {
-      target: "gc",
-      backend: "wasmgc",
-      environment: "javascript",
-      capabilityPolicy: "ambient-js",
-      semanticProviders: "native-first",
-      hostValueInterop: "required",
-      strictEnvImportGate: false,
-      nativeRegime: true,
-      nativeStringsRequiredByPolicy: true,
-    },
-  ],
-  [
     "legacy linear target",
     { target: "linear" },
     {
@@ -128,20 +81,6 @@ describe("#4396 target policy normalization", () => {
     });
   }
 
-  it("keeps JS value interop independent from semantic host assistance", () => {
-    const strictJs = resolveCompileTargetProfile({ strictNoHostImports: true });
-    expect(strictJs.semanticProviders).toBe("native-first");
-    expect(strictJs.hostValueInterop).toBe("required");
-
-    const noBridge = resolveCompileTargetProfile({ strictNoHostImports: true, hostBridge: "off" });
-    expect(noBridge.semanticProviders).toBe("native-first");
-    expect(noBridge.hostValueInterop).toBe("off");
-
-    const inspectedStandalone = resolveCompileTargetProfile({ target: "standalone", hostBridge: "always" });
-    expect(inspectedStandalone.semanticProviders).toBe("native-first");
-    expect(inspectedStandalone.hostValueInterop).toBe("enabled");
-  });
-
   it("rejects a contradictory native-first string representation override", () => {
     expect(() => resolveCompileTargetProfile({ semanticProviders: "native-first", nativeStrings: false })).toThrow(
       'semanticProviders: "native-first" conflicts with nativeStrings: false',
@@ -154,8 +93,6 @@ describe("#4396 target policy normalization", () => {
   it.each([
     ["host-assisted", { semanticProviders: "host-assisted" }],
     ["auto", { semanticProviders: "auto" }],
-    ["implicit nativeStrings: false", { nativeStrings: false }],
-    ["fast + nativeStrings: false", { fast: true, nativeStrings: false } as TargetProfileInput],
     ["standalone + host-assisted", { target: "standalone", semanticProviders: "host-assisted" }],
   ])("rejects the removed %s spelling with the S7 message", (_name, input) => {
     expect(() => resolveCompileTargetProfile(input as TargetProfileInput)).toThrow(
@@ -163,16 +100,26 @@ describe("#4396 target policy normalization", () => {
     );
   });
 
-  it("keeps nativeStrings: false a no-op where the JS host semantics never applied", () => {
-    for (const input of [
-      { target: "standalone" },
-      { target: "wasi" },
-      { strictNoHostImports: true },
-      { target: "linear" },
-    ] as const) {
-      expect(resolveCompileTargetProfile({ ...input, nativeStrings: false })).toEqual(
-        resolveCompileTargetProfile(input),
-      );
+  // (#8057) Host strings are gone from every WasmGC target, so the rejection names the backend, not a target.
+  it.each([
+    ["implicit nativeStrings: false", { nativeStrings: false }],
+    ["fast + nativeStrings: false", { fast: true, nativeStrings: false } as TargetProfileInput],
+    ["standalone + nativeStrings: false", { target: "standalone", nativeStrings: false } as TargetProfileInput],
+    ["wasi + nativeStrings: false", { target: "wasi", nativeStrings: false } as TargetProfileInput],
+  ])("rejects %s on the WasmGC backend", (_name, input) => {
+    expect(() => resolveCompileTargetProfile(input)).toThrow(HOST_STRINGS_REMOVED);
+  });
+
+  it("keeps nativeStrings: false a no-op on the linear backend, which has its own string lowering", () => {
+    expect(resolveCompileTargetProfile({ target: "linear", nativeStrings: false })).toEqual(
+      resolveCompileTargetProfile({ target: "linear" }),
+    );
+  });
+
+  it("the compiler surfaces the nativeStrings: false rejection on every WasmGC target", async () => {
+    const source = "export function add(a: number, b: number): number { return a + b; }";
+    for (const target of ["standalone", "wasi"] as const) {
+      await expect(compile(source, { target, nativeStrings: false })).rejects.toThrow(HOST_STRINGS_REMOVED);
     }
   });
 
@@ -205,54 +152,10 @@ describe("#4396 target policy normalization", () => {
     );
   });
 
-  it("projects IR capability policy without conflating it with JS value interop", () => {
-    const strictJs = resolveCompileTargetProfile({ strictNoHostImports: true });
-    expect(strictJs.hostValueInterop).toBe("required");
-    // (#6979 S7-b) the strict gc build lowers on the native regime, so the IR
-    // sees standalone provider facts, as for the ambient JS environment.
-    expect(projectIrBackendTargetProfile(strictJs, { fast: true })).toEqual({
-      backend: "wasmgc",
-      target: "standalone",
-      allowHostImports: false,
-      fast: true,
-    });
-
-    const permissiveWasi = resolveCompileTargetProfile({ target: "wasi", strictNoHostImports: false });
-    expect(projectIrBackendTargetProfile(permissiveWasi).allowHostImports).toBe(false);
-
-    // (#5385) native-first in a JS environment lowers with the standalone
-    // semantic regime: the IR sees the same provider facts as a standalone
-    // build, while the profile itself keeps its JS environment and value bridge.
-    // (#5385 S5) The regime is the default for native-first in a JS environment,
-    // and (#6708 S6) native-first is the default policy.
-    expect(resolveCompileTargetProfile()).toEqual(resolveCompileTargetProfile({ semanticProviders: "native-first" }));
-    const nativeFirstJs = resolveCompileTargetProfile({ semanticProviders: "native-first" });
-    expect(nativeFirstJs.environment).toBe("javascript");
-    expect(nativeFirstJs.hostValueInterop).toBe("required");
-    expect(nativeFirstJs.nativeRegime).toBe(true);
-    expect(projectIrBackendTargetProfile(nativeFirstJs)).toEqual({
-      backend: "wasmgc",
-      target: "standalone",
-      allowHostImports: false,
-      fast: undefined,
-      nativeRegimeInJs: true,
-    });
-
-    // (#6979) The S6 kill switch is gone: the environment no longer matters.
-    const previous = process.env.JS2WASM_NATIVE_REGIME_JS;
-    process.env.JS2WASM_NATIVE_REGIME_JS = "0";
-    try {
-      expect(resolveCompileTargetProfile().nativeRegime).toBe(true);
-    } finally {
-      if (previous === undefined) Reflect.deleteProperty(process.env, "JS2WASM_NATIVE_REGIME_JS");
-      else process.env.JS2WASM_NATIVE_REGIME_JS = previous;
-    }
-  });
-
   it("preserves legacy default projections byte-for-byte", async () => {
     const source = "export function add(a: number, b: number): number { return a + b; }";
     const pairs: ReadonlyArray<readonly [TargetProfileInput, TargetProfileInput]> = [
-      [{}, { target: "gc", strictNoHostImports: false }],
+      [{}, { target: "standalone", strictNoHostImports: false }],
       [{ target: "standalone" }, { target: "standalone", strictNoHostImports: false }],
       [{ target: "wasi" }, { target: "wasi", strictNoHostImports: true }],
     ];

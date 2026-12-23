@@ -128,10 +128,8 @@ export interface ObjectPrototypeHelperState {
   proxyTrapsTypeIdx?: number;
   objRefNull: ValType;
   propMapRef: ValType;
-  boundaryObjectGetPrototypeIdx?: number;
-  /** (#6748) A regime module's wasm peer, asked before the JS boundary. */
-  peerGetPrototypeFirstIdx?: number;
-  boundaryObjectSetPrototypeIdx?: number;
+  /** (#6617) The standalone link peer's `getPrototypeOf` terminal. */
+  peerGetPrototypeIdx?: number;
   INITIAL_CAP: number;
   OBJ_FLAG_NONEXTENSIBLE: number;
   /** Distinguishes an explicit null [[Prototype]] from the implicit terminal. */
@@ -348,8 +346,7 @@ function classInstanceProtoLocal(ctx: CodegenContext): { name: string; type: Val
 
 /**
  * `__getPrototypeOf`'s LAST resort, unchanged from before #4643 and extracted
- * verbatim: the dynamic-boundary import when one exists, else the host-free
- * `null`. A FACTORY, like the three in `native-dynamic-instanceof.ts` — a shared
+ * verbatim: the link peer's terminal when one exists, else `null`. A FACTORY, like the three in `native-dynamic-instanceof.ts` — a shared
  * `Instr` object would be double-remapped by the finalize index walks.
  */
 function boundaryGetPrototypeArm(boundaryIdx: number | undefined): Instr[] {
@@ -359,33 +356,6 @@ function boundaryGetPrototypeArm(boundaryIdx: number | undefined): Instr[] {
         { op: "local.get", index: 0 },
         { op: "call", funcIdx: boundaryIdx },
       ];
-}
-
-/**
- * (#6748) A native-regime module in a JS environment asks its wasm PEER first
- * (a struct the provider minted — `Object.getPrototypeOf(new Temporal.PlainTime())`)
- * and returns a non-null answer; null falls through to the JS boundary arm.
- * `[]` for every module that has only one of the two families.
- */
-function peerFirstGetPrototypeArm(peerIdx: number | undefined, scratch: number): Instr[] {
-  if (peerIdx === undefined) return [];
-  return [
-    { op: "local.get", index: 0 },
-    { op: "call", funcIdx: peerIdx },
-    { op: "local.tee", index: scratch },
-    { op: "ref.is_null" },
-    { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "local.get", index: scratch }, { op: "return" }] },
-  ];
-}
-
-/** (#6748) The appended scratch local for {@link peerFirstGetPrototypeArm}: its index and declaration. */
-function peerFirstGetPrototypeScratch(
-  ctx: CodegenContext,
-  peerIdx: number | undefined,
-): [number, { name: string; type: ValType }[]] {
-  const index = 2 + fnctorProtoLocal(ctx).length + arrayProtoLocal(ctx).length;
-  return [index, peerIdx === undefined ? [] : [{ name: "peerProto", type: { kind: "externref" } }]];
 }
 
 /** Register the prototype-chain native helpers. Called once, in place, from `ensureObjectRuntime`. */
@@ -399,9 +369,7 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
     proxyTrapsTypeIdx,
     objRefNull,
     propMapRef,
-    boundaryObjectGetPrototypeIdx,
-    peerGetPrototypeFirstIdx,
-    boundaryObjectSetPrototypeIdx,
+    peerGetPrototypeIdx,
     INITIAL_CAP,
     OBJ_FLAG_NONEXTENSIBLE,
     OBJ_FLAG_NULL_PROTO,
@@ -630,7 +598,6 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
         },
       ];
     };
-    const [peerProtoScratch, peerProtoLocal] = peerFirstGetPrototypeScratch(ctx, peerGetPrototypeFirstIdx); // (#6748)
     const body: Instr[] = [
       { op: "local.get", index: 0 },
       ...(ctx.funcMap.has(NATIVE_GENERATOR_PROTO_VIEW)
@@ -646,8 +613,7 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
         else: [
           ...fnctorGetPrototypeArm(ctx, 2, devirtualizeProtoResult()), // (#4643) scratch local 2
           ...arrayGetPrototypeArm(ctx, 2 + fnctorProtoLocal(ctx).length, arrayProtoSingletonIdx), // (#6651 R1)
-          ...peerFirstGetPrototypeArm(peerGetPrototypeFirstIdx, peerProtoScratch),
-          ...boundaryGetPrototypeArm(boundaryObjectGetPrototypeIdx),
+          ...boundaryGetPrototypeArm(peerGetPrototypeIdx),
         ],
       },
     ];
@@ -655,7 +621,7 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
       "__getPrototypeOf",
       [{ kind: "externref" }],
       [{ kind: "externref" }],
-      [{ name: "any", type: { kind: "anyref" } }, ...fnctorProtoLocal(ctx), ...arrayProtoLocal(ctx), ...peerProtoLocal],
+      [{ name: "any", type: { kind: "anyref" } }, ...fnctorProtoLocal(ctx), ...arrayProtoLocal(ctx)],
       body,
     );
   }
@@ -770,24 +736,7 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
           { op: "ref.cast", typeIdx: objectTypeIdx },
           { op: "local.set", index: 2 },
         ],
-        else: [
-          ...(boundaryObjectSetPrototypeIdx === undefined
-            ? ([{ op: "local.get", index: 0 }, { op: "return" }] satisfies Instr[])
-            : ([
-                { op: "local.get", index: 0 },
-                { op: "local.get", index: 1 },
-                { op: "call", funcIdx: boundaryObjectSetPrototypeIdx },
-                { op: "local.tee", index: 6 },
-                { op: "ref.is_null" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  then: [{ op: "local.get", index: 0 }, { op: "return" }],
-                },
-                { op: "local.get", index: 6 },
-                { op: "return" },
-              ] satisfies Instr[])),
-        ],
+        else: [{ op: "local.get", index: 0 }, { op: "return" }],
       },
       // v = (proto is $Object ? cast : null) — non-$Object/null proto ⇒ null
       // (#4637 A1) …after mapping a CALLABLE `proto` to its `$Object` view, so
@@ -880,9 +829,6 @@ export function buildObjectPrototypeHelpers(ctx: CodegenContext, s: ObjectProtot
         { name: "v", type: objRefNull },
         { name: "p", type: objRefNull },
         { name: "any", type: { kind: "anyref" } },
-        ...(boundaryObjectSetPrototypeIdx !== undefined
-          ? [{ name: "boundaryResult", type: { kind: "externref" } as ValType }]
-          : []),
       ],
       body,
     );

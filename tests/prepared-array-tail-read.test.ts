@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { runInNewContext } from "node:vm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as emitter from "../src/emit/binary.js";
+import type { WasmModule } from "../src/ir/types.js";
+import { counter, instrumentCursorProofs } from "./helpers/prepared-wasm-counter.js";
 import {
   compileMulti,
   requiredPreparedAbortBodies,
@@ -50,6 +53,16 @@ function witness(row) {
 }
 `;
 
+// A displaced slot must recover through the original lookup, not replay the entire expression.
+function observe(mod: WasmModule, displace: boolean) {
+  const tail = mod.functions.find((fn) => fn.name?.endsWith("js.object.try-array-tail-read"));
+  if (!tail) throw new Error("Missing tail helper");
+  instrumentCursorProofs(mod, tail.body, displace);
+  expect(tail.body.at(-1)?.op).toMatch(/^ref\.null/);
+  tail.body.splice(-1, 0, ...counter(mod, "rejected"));
+  return new WebAssembly.Module(Uint8Array.from(emitter.emitBinary(mod)));
+}
+
 it("keeps live array tail reads and replays observable or missing properties", async () => {
   const count = 11;
   const exports = Array.from({ length: count }, (_, i) => "row" + i);
@@ -60,26 +73,49 @@ it("keeps live array tail reads and replays observable or missing properties", a
     exports.join(", ") +
     ' } from "./subject.mjs";\n' +
     exports.map((name, i) => "export function test" + i + "(): number { return +" + name + "(); }").join("\n");
-  const result = await compileMulti({ "subject.mjs": source, "driver.ts": driver }, "driver.ts", {
-    backend: "wasmgc",
-    target: "standalone",
-    deferTopLevelInit: true,
-    optimize: false,
-    allowJs: true,
-    sourceMap: false,
-    skipSemanticDiagnostics: true,
-    wholeProgram: { kind: "prepared-program-required", version: 1 },
-  });
-  if (!result.success) throw new Error(JSON.stringify(result.errors));
-  expect(requiredPreparedEmission(result)?.target).toBe("standalone");
-  expect(requiredPreparedAbortBodies(result)).toEqual([]);
-  expect(Buffer.from(result.binary).includes("js.object.try-array-tail-read")).toBe(true);
-  const module = new WebAssembly.Module(result.binary as BufferSource);
-  expect(WebAssembly.Module.imports(module)).toEqual([]);
-  for (let i = 0; i < count; i++) {
-    const expected = runInNewContext('"use strict";\n' + subject + "\nwitness(" + i + ");");
-    const { exports } = new WebAssembly.Instance(module);
-    (exports.__module_init as () => void)();
-    expect((exports["test" + i] as () => number)(), "variant " + i).toBe(expected);
+  const spy = vi.spyOn(emitter, "emitBinary");
+  try {
+    const result = await compileMulti({ "subject.mjs": source, "driver.ts": driver }, "driver.ts", {
+      backend: "wasmgc",
+      target: "standalone",
+      deferTopLevelInit: true,
+      optimize: false,
+      allowJs: true,
+      sourceMap: false,
+      skipSemanticDiagnostics: true,
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+    });
+    if (!result.success) throw new Error(JSON.stringify(result.errors));
+    expect(requiredPreparedEmission(result)?.target).toBe("standalone");
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    expect(Buffer.from(result.binary).includes("js.object.try-array-tail-read")).toBe(true);
+    const module = new WebAssembly.Module(result.binary as BufferSource);
+    expect(WebAssembly.Module.imports(module)).toEqual([]);
+    const captured = spy.mock.calls.at(-1)![0];
+    const normal = observe(structuredClone(captured), false);
+    const displaced = observe(structuredClone(captured), true);
+    function run(binary: WebAssembly.Module, i: number, expected: number) {
+      const { exports } = new WebAssembly.Instance(binary);
+      (exports.__module_init as () => void)();
+      expect((exports["test" + i] as () => number)(), "variant " + i).toBe(expected);
+      return (key: string) => (exports[key] as WebAssembly.Global).value as number;
+    }
+    for (let i = 0; i < count; i++) {
+      const expected = runInNewContext('"use strict";\n' + subject + "\nwitness(" + i + ");");
+      run(module, i, expected);
+      const forced = run(displaced, i, expected);
+      if (i === 0) {
+        const live = run(normal, i, expected);
+        expect(live("slot")).toBeGreaterThan(0);
+        expect(live("rejected")).toBe(0);
+        expect(forced("slot")).toBe(0);
+        expect(forced("slotMiss")).toBeGreaterThan(live("slotMiss"));
+        expect(forced("rejected")).toBe(0);
+      }
+      // Accessors and an unrepresentable length still require the exact source reads.
+      if (i === 5 || i === 6 || i === 10) expect(forced("rejected"), "variant " + i).toBe(1);
+    }
+  } finally {
+    spy.mockRestore();
   }
 }, 60_000);

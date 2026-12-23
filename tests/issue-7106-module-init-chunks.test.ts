@@ -2,7 +2,7 @@
 //
 // #7106 — a `<module-init>` past the shared chunk budget
 // (`src/shared/module-init-chunk-plan.ts`) is lowered by the IR one planned
-// chunk per private function (`src/ir/module-init-chunk-lowering.ts`) instead
+// chunk per private function (`src/ir/modules/module-init-chunk-lowering.ts`) instead
 // of being withdrawn to legacy.
 import { describe, expect, it } from "vitest";
 
@@ -171,7 +171,7 @@ describe("#7106 chunked <module-init> lowered by the IR", () => {
     { timeout: 180_000 },
     async () => {
       const steps = Array.from({ length: 400 }, (_, i) => i);
-      for (const target of ["gc", "standalone"] as const) {
+      for (const target of ["standalone"] as const) {
         const result = await compilePrepared(
           [
             "let tick: number = 0;",
@@ -202,7 +202,7 @@ describe("#7106 chunked <module-init> lowered by the IR", () => {
   // Review round 1 dropped a void body's trailing `return`; on an empty method that left
   // an empty body, which the prepared-class cutover reads as uninstalled (staging/sm/class/className.js).
   it("compiles a class whose static method is empty", async () => {
-    for (const target of ["gc", "standalone"] as const) {
+    for (const target of ["standalone"] as const) {
       const result = await compile("class C { constructor() {} static m() {} }\nvar x = C;", {
         allowJs: true,
         fileName: "empty-method.js",
@@ -224,7 +224,7 @@ describe("#7106 chunked <module-init> lowered by the IR", () => {
         "if (null) { c = 2; } else { c = c + 1; }",
         "export function probe(): number { return c; }",
       ].join("\n");
-      for (const target of ["gc", "standalone"] as const) {
+      for (const target of ["standalone"] as const) {
         const result = await compile(source, {
           fileName: "null-condition.ts",
           trackIrOutcomes: true,

@@ -1,10 +1,10 @@
 // (#7013) Standalone lane for the npm upstream unit suites.
 //
-// Every upstream suite measures its package in the JS-host lane by default
-// (`target: "gc"`, a host import object, `wrapExports`). Setting
-// `JS2WASM_UPSTREAM_TARGET=standalone` runs the SAME generated test modules with
-// `target: "standalone"` instead: pure WasmGC, instantiated with an EMPTY import
-// object.
+// Every upstream suite measures its package in this lane: the generated test
+// module compiles with `target: "standalone"`, pure WasmGC, instantiated with an
+// EMPTY import object. The JS-host lane (`target: "gc"`, a host import object,
+// `wrapExports`) left main with #8057; `JS2WASM_UPSTREAM_TARGET` accepts only
+// `standalone` (or nothing) and rejects `gc` / `js-host`.
 //
 // Boundary decision (see plan/issues/7013-standalone-upstream-unit-lane.md):
 //
@@ -33,19 +33,20 @@ import { dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { renderHarnessThrownText } from "../../scripts/lib/wasm-exn-render.mjs";
+import { jsHostModeRemovedError } from "../../src/target-profile.ts";
 
 export const UPSTREAM_TARGET_ENV = "JS2WASM_UPSTREAM_TARGET";
 
-/** `"standalone"` when the opt-in lane is selected, `"gc"` (JS host) otherwise. */
-export function upstreamTarget(env = process.env) {
+/**
+ * Rejects a lane request other than standalone before a suite runs, so a stale
+ * `JS2WASM_UPSTREAM_TARGET=gc` fails loudly instead of measuring standalone
+ * under a host label. `gc` / `js-host` name the removed JS host mode.
+ */
+export function assertStandaloneUpstreamLane(env = process.env) {
   const value = String(env[UPSTREAM_TARGET_ENV] ?? "").trim();
-  if (value === "" || value === "gc" || value === "js-host") return "gc";
-  if (value === "standalone") return "standalone";
-  throw new Error(`${UPSTREAM_TARGET_ENV} must be "standalone", "gc" or unset; got ${JSON.stringify(value)}`);
-}
-
-export function isStandaloneUpstreamLane(env = process.env) {
-  return upstreamTarget(env) === "standalone";
+  if (value === "" || value === "standalone") return;
+  if (value === "gc" || value === "js-host") throw jsHostModeRemovedError(`${UPSTREAM_TARGET_ENV}=${value}`);
+  throw new Error(`${UPSTREAM_TARGET_ENV} must be "standalone" or unset; got ${JSON.stringify(value)}`);
 }
 
 /**

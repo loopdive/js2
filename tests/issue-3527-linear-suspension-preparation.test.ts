@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { verifyIrAsyncPlan } from "../src/ir/async-plan.js";
-import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
+import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async/async-linear-prepare.js";
 import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr, type IrValueId } from "../src/ir/nodes.js";
 

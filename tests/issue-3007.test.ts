@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 // #3007 — a computed numeric read `recv[idx]` on an `any`/externref receiver
 // routes through the (#2784 S3) native-vec-aware fast path in

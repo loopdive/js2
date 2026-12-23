@@ -33,7 +33,7 @@ import {
   beginNativeSourceClosureEmission,
   fillPreparedPrimaryUnit,
   requireCompletedNativeSourceClosures,
-} from "../../src/ir/program-native-invocation.js";
+} from "../../src/ir/prepared-program/program-native-invocation.js";
 import { irUnitCallableBindingId } from "../../src/ir/core/callable-bindings.js";
 import {
   getterRequirements,
@@ -41,7 +41,7 @@ import {
   fillGetterInvocationDependencies,
   getterResolver,
 } from "./native-getter-invocation-fixture.js";
-import { WasmGcEmitter } from "../../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../../src/ir/backend/neutral-emitter.js";
 import { emitBinary } from "../../src/emit/binary.js";
 
 export const SUBSTRATE_SOURCE = `export function run(): number {
@@ -76,7 +76,6 @@ export function substrateFoundation(program: PreparedIrProgram, displaced = fals
   const projection = program.runtime[0]!;
   const valuePlan = deriveNativeValueResourcePlan(program, projection, "native-string");
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,
@@ -330,7 +329,7 @@ export function throwingGetterSubstrateRuntime(f: ReturnType<typeof sourceSubstr
     throw Error("throw control requires the actual captured external string");
   const make = tx.reserveFunction("substrate-control:make-throwing-getter", "make", { params: [ext], results: [ext] });
   const run = tx.reserveFunction("substrate-control:throwing-getter", "run", { params: [ext, ext], results: [ext] });
-  const emitter = new WasmGcEmitter(fillSourceFixture(f)),
+  const emitter = new NeutralEmitter(fillSourceFixture(f)),
     body: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, body);
   emitter.emitClosureArityOperand(0, body);
@@ -399,7 +398,7 @@ export function sourceSubstrateRuntime(f: ReturnType<typeof sourceSubstrateFixtu
     results: [ext],
   });
   const thrown = tx.reserveGlobal("substrate-control:thrown", "thrown", ext, true);
-  const emitter = new WasmGcEmitter(fillSourceFixture(f));
+  const emitter = new NeutralEmitter(fillSourceFixture(f));
   for (const [fn, unitId, arity, shapeId] of [
     [makeCall, call.unit.unitId, 2, call.unit.shapeId],
     [makeGetter, getter.liftedUnitId, 0, getter.shapeId],

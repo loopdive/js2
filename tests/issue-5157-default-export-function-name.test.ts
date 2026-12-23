@@ -20,7 +20,7 @@ const FORMS = [
   ["assignment expression", "let bound; export default (bound = function () { return 23; });", "bound"],
 ] as const;
 
-async function run(files: Record<string, string>, target: "gc" | "standalone" | "wasi"): Promise<number> {
+async function run(files: Record<string, string>, target: "standalone" | "standalone" | "wasi"): Promise<number> {
   const compiled = await compileMulti(files, "./entry.js", {
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -246,7 +246,7 @@ describe("#5157 default-export function name metadata", () => {
     });
   }
 
-  for (const target of ["gc", "standalone", "wasi"] as const) {
+  for (const target of ["standalone", "wasi"] as const) {
     it(`preserves imported named class names (${target})`, async () => {
       expect(
         await run(
@@ -278,7 +278,7 @@ describe("#5157 default-export function name metadata", () => {
     });
   }
 
-  for (const target of ["gc", "wasi"] as const) {
+  for (const target of ["wasi"] as const) {
     it(`preserves established non-module name controls (${target})`, async () => {
       expect(
         await run(

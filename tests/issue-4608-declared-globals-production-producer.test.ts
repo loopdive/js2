@@ -8,13 +8,12 @@ import {
   programAbiDeclaredGlobals,
   programAbiModuleDeclarations,
 } from "../src/codegen/program-abi-declared-globals.js";
-import { planProgramAbiStringConstantImport } from "../src/codegen/program-abi-import-planning.js";
 import { planProgramAbiGlobal, PROGRAM_ABI_GLOBAL_ROLE } from "../src/codegen/program-abi-planning.js";
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
-import { irImportGlobalRef, irModuleGlobalRef, irSupportGlobalRef } from "../src/ir/abi-bindings.js";
+import { irModuleGlobalRef, irSupportGlobalRef } from "../src/ir/abi-bindings.js";
 import { irBindingKey, irModuleDeclarations } from "../src/ir/declared-types.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
-import { compileIrPathFunctions } from "../src/ir/integration.js";
+import { compileIrPathFunctions } from "../src/legacy/ir-bridge/integration.js";
 import {
   asBlockId,
   asValueId,
@@ -26,9 +25,9 @@ import {
   type IrType,
 } from "../src/ir/nodes.js";
 import { buildIrLegacyUnitProjection, buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError, type ProgramAbiInvariantCode } from "../src/ir/prepared-program/program-abi.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
-import { createEmptyModule, type GlobalDef, type Import } from "../src/ir/types.js";
+import { createEmptyModule, type GlobalDef } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
 
 const I32 = irVal({ kind: "i32" });
@@ -290,30 +289,6 @@ describe("#4608 Program ABI declared-global production", () => {
     expect(declarations?.get(irBindingKey(first.binding)!)).toEqual(F64);
     expect(declarations?.get(irBindingKey(second.binding)!)).toEqual(I32);
     expect(messages(fn, { functions: [fn], declaredGlobals: declarations })).toEqual([]);
-  });
-
-  it("resolves the exact nth imported-global allocator", () => {
-    const fixture = realSessionFixture();
-    const entrySource = fixture.session.inventory.sources.find((source) => source.kind === "entry");
-    if (!entrySource) throw new Error("missing entry source");
-    const first: Import = {
-      module: "env",
-      name: "same",
-      desc: { kind: "global", type: { kind: "i32" }, mutable: false },
-    };
-    const second: Import = {
-      module: "env",
-      name: "same",
-      desc: { kind: "global", type: { kind: "f64" }, mutable: false },
-    };
-    fixture.wasmModule.imports.push(first, second);
-    planProgramAbiStringConstantImport(fixture.ctx, second, 1);
-    const ref = irImportGlobalRef(entrySource.id, "env", "same", "same", 1);
-    const fn = irFunction(fixture.owner.id, [
-      { kind: "global.get", target: ref, result: asValueId(0), resultType: F64 },
-    ]);
-
-    expect(programAbiDeclaredGlobals(fixture.ctx, { functions: [fn] })?.get(irBindingKey(ref.binding)!)).toEqual(F64);
   });
 
   it("rejects conflicting duplicate declaration carriers", () => {

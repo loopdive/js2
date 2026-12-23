@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
-import { compile } from "../../src/index.js";
+import { compileToWasm, compile } from "./standalone-helpers.js";
 
 // #1371 — IR external-call whitelist for Math.* unary ops.
 //

@@ -17,8 +17,7 @@ export function createNpmCompatCatalogHarness(name) {
     compileOptions: {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      target: "gc",
-      platform: "node",
+      target: "standalone",
       ...(entry.compileOptions ?? {}),
     },
   });

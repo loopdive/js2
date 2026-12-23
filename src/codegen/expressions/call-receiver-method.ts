@@ -48,10 +48,8 @@ import { pushBody } from "../context/bodies.js";
 import { allocLocal, allocTempLocal, getLocalType, releaseTempLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { resolveReceiverStruct } from "../fnctor-escape-gate.js";
-import { tryCompileHostStringPredicate } from "../host-string-prefix-suffix.js";
 import { tryCompileStringSymbolProtocolDispatch } from "../string-symbol-protocol.js"; // (#6651 B) §22.1.3 step 2
 import { effectiveLocalCarrier } from "../analysis/mixed-assignment-carrier.js";
-import { staticIntegerRange } from "../../ir/analysis/static-numeric-range.js";
 import {
   buildInt8ArrayCarrierMatch,
   emitArrayBufferResize,
@@ -76,11 +74,9 @@ import { tryCompileNativeGeneratorMethodCall } from "../generators-native.js";
 import { NATIVE_HOF_METHODS } from "../hof-native.js";
 import {
   addStringConstantGlobal,
-  addStringImports,
   addUnionImports,
   ensureExnTag,
   getOrRegisterVecType,
-  hostMapCarrierClassName,
   nativeStringType,
   reserveVecMethodHelper,
   resolveWasmType,
@@ -100,7 +96,6 @@ import {
 } from "../standalone-dynamic-spread-call.js"; // (#6645/#6646)
 import { compilePropertyIntrospection } from "../object-ops.js";
 import {
-  ensureBoundaryCallableKind,
   ensureObjVecBuilders,
   ensureObjectRuntime,
   reserveApplyClosure,
@@ -137,7 +132,6 @@ import {
   isStaticUndefinedArg,
 } from "../string-ops.js";
 import { tryCompileIndexOfHoistedUndefinedSearch } from "../string-indexof-undefined.js";
-import { tryEmitStaticI32Expression } from "../i32-static-range-expr.js";
 import { emitSymbolToString } from "../symbol-native.js";
 import { ensureTaMapFilterHelper } from "../ta-hof-map-filter.js";
 import { ensureUint8ToBase64, ensureUint8ToHex } from "../uint8-codec.js";
@@ -283,6 +277,7 @@ import {
   tryEmitAsyncGenNextDispatch,
   tryEmitAsyncGenReturnThrowDispatch,
 } from "./calls.js";
+import { NATIVE_FUNCTION_SOURCE } from "../../shared/contracts/native-function-source.js";
 import { readEnv } from "../../env.js";
 import { emitSabMethodCall } from "../buffers/shared-array-buffer.js"; // (#7011)
 import { methodReceiverStaticType } from "../declarations/heterogeneous-scalar-var-widening.js"; // (#4495)
@@ -718,77 +713,6 @@ function declinesToOwnOrInheritedSlot(ctx: CodegenContext, receiverType: ts.Type
   return receiverType.getProperty(method) === undefined;
 }
 
-function tryCompileDerivedHostSubstringCharCodeAt(
-  ctx: CodegenContext,
-  fctx: FunctionContext,
-  expr: ts.CallExpression,
-  propAccess: ts.PropertyAccessExpression,
-  method: string,
-): ValType | null {
-  if (ctx.nativeStrings || method !== "charCodeAt" || !ts.isIdentifier(propAccess.expression)) return null;
-  const declaration = ctx.oracle.valueDeclarationOf(propAccess.expression);
-  const substring = declaration ? fctx.derivedSubstringReads?.get(declaration) : undefined;
-  const charCodeAtIdx = ctx.jsStringImports.get("charCodeAt");
-  if (substring?.kind !== "host" || charCodeAtIdx === undefined) return null;
-
-  const arg = expr.arguments[0];
-  const isLengthMinusOne =
-    arg !== undefined &&
-    ts.isBinaryExpression(arg) &&
-    arg.operatorToken.kind === ts.SyntaxKind.MinusToken &&
-    ts.isPropertyAccessExpression(arg.left) &&
-    arg.left.name.text === "length" &&
-    ts.isIdentifier(arg.left.expression) &&
-    ctx.oracle.valueDeclarationOf(arg.left.expression) === declaration &&
-    ts.isNumericLiteral(arg.right) &&
-    Number(arg.right.text) === 1;
-  const indexLocal = allocLocal(fctx, `__host_substring_char_idx_${fctx.locals.length}`, { kind: "i32" });
-  if (isLengthMinusOne) {
-    fctx.body.push({ op: "local.get", index: substring.lenLocal });
-    fctx.body.push({ op: "i32.const", value: 1 });
-    fctx.body.push({ op: "i32.sub" });
-  } else if (arg && tryEmitStaticI32Expression(ctx, fctx, arg)) {
-    // already emitted as i32
-  } else if (arg) {
-    const argType = compileExpression(ctx, fctx, arg, { kind: "i32" });
-    if (argType && argType.kind !== "i32") coerceType(ctx, fctx, argType, { kind: "i32" });
-  } else {
-    fctx.body.push({ op: "i32.const", value: 0 });
-  }
-  fctx.body.push({ op: "local.set", index: indexLocal });
-
-  const range = arg ? staticIntegerRange(ctx, arg) : { min: 0, max: 0 };
-  const provenInBounds =
-    (range !== undefined && range.min >= 0 && range.max < substring.minLen) ||
-    (isLengthMinusOne && substring.minLen > 0);
-  const read: Instr[] = [
-    { op: "local.get", index: substring.receiverLocal },
-    { op: "local.get", index: substring.offLocal },
-    { op: "local.get", index: indexLocal },
-    { op: "i32.add" },
-    { op: "call", funcIdx: charCodeAtIdx },
-    { op: "f64.convert_i32_u" },
-  ];
-  if (provenInBounds) {
-    fctx.body.push(...read);
-  } else {
-    fctx.body.push({ op: "local.get", index: indexLocal });
-    fctx.body.push({ op: "i32.const", value: 0 });
-    fctx.body.push({ op: "i32.lt_s" });
-    fctx.body.push({ op: "local.get", index: indexLocal });
-    fctx.body.push({ op: "local.get", index: substring.lenLocal });
-    fctx.body.push({ op: "i32.ge_s" });
-    fctx.body.push({ op: "i32.or" });
-    fctx.body.push({
-      op: "if",
-      blockType: { kind: "val", type: { kind: "f64" } },
-      then: [{ op: "f64.const", value: NaN }],
-      else: read,
-    });
-  }
-  return { kind: "f64" };
-}
-
 export function compileReceiverMethodCall(
   ctx: CodegenContext,
   fctx: FunctionContext,
@@ -862,69 +786,67 @@ export function compileReceiverMethodCall(
   // TextEncoder/TextDecoder under no-JS-host targets. These are standard
   // Web/Node APIs, but WASI/standalone cannot rely on env.TextEncoder_* host
   // imports. Lower the narrow UTF-8 surface natively.
-  if (ctx.nativeStrings) {
-    const recvSym =
-      receiverType.getSymbol()?.name ??
-      (ts.isNewExpression(propAccess.expression) && ts.isIdentifier(propAccess.expression.expression)
-        ? propAccess.expression.expression.text
-        : undefined);
-    const method = propAccess.name.text;
-    if (recvSym === "TextEncoder" && method === "encode") {
-      const { encodeIdx, vecTypeIdx } = ensureTextEncodingHelpers(ctx);
-      const recvResult = compileExpression(ctx, fctx, propAccess.expression);
-      if (recvResult !== null) fctx.body.push({ op: "drop" });
-      if (expr.arguments.length > 0) {
-        compileExpression(ctx, fctx, expr.arguments[0]!, nativeStringType(ctx));
-      } else {
-        compileStringLiteral(ctx, fctx, "");
-      }
-      for (let i = 1; i < expr.arguments.length; i++) {
-        const extra = compileExpression(ctx, fctx, expr.arguments[i]!);
-        if (extra !== null) fctx.body.push({ op: "drop" });
-      }
-      fctx.body.push({ op: "call", funcIdx: encodeIdx });
-      return { kind: "ref_null", typeIdx: vecTypeIdx };
+  const recvSym =
+    receiverType.getSymbol()?.name ??
+    (ts.isNewExpression(propAccess.expression) && ts.isIdentifier(propAccess.expression.expression)
+      ? propAccess.expression.expression.text
+      : undefined);
+  const method = propAccess.name.text;
+  if (recvSym === "TextEncoder" && method === "encode") {
+    const { encodeIdx, vecTypeIdx } = ensureTextEncodingHelpers(ctx);
+    const recvResult = compileExpression(ctx, fctx, propAccess.expression);
+    if (recvResult !== null) fctx.body.push({ op: "drop" });
+    if (expr.arguments.length > 0) {
+      compileExpression(ctx, fctx, expr.arguments[0]!, nativeStringType(ctx));
+    } else {
+      compileStringLiteral(ctx, fctx, "");
     }
+    for (let i = 1; i < expr.arguments.length; i++) {
+      const extra = compileExpression(ctx, fctx, expr.arguments[i]!);
+      if (extra !== null) fctx.body.push({ op: "drop" });
+    }
+    fctx.body.push({ op: "call", funcIdx: encodeIdx });
+    return { kind: "ref_null", typeIdx: vecTypeIdx };
+  }
 
-    if (recvSym === "TextDecoder" && method === "decode") {
-      const { decodeU8Idx, vecTypeIdx } = ensureTextEncodingHelpers(ctx);
-      const recvResult = compileExpression(ctx, fctx, propAccess.expression);
-      if (recvResult !== null) fctx.body.push({ op: "drop" });
-      if (expr.arguments.length === 0) {
-        compileStringLiteral(ctx, fctx, "");
-        return nativeStringType(ctx);
-      }
-      const expected: ValType = { kind: "ref_null", typeIdx: vecTypeIdx };
-      const argType = compileExpression(ctx, fctx, expr.arguments[0]!, expected);
-      if (argType && !valTypesMatch(argType, expected)) {
-        coerceType(ctx, fctx, argType, expected);
-      }
-      for (let i = 1; i < expr.arguments.length; i++) {
-        const extra = compileExpression(ctx, fctx, expr.arguments[i]!);
-        if (extra !== null) fctx.body.push({ op: "drop" });
-      }
-      fctx.body.push({ op: "call", funcIdx: decodeU8Idx });
+  if (recvSym === "TextDecoder" && method === "decode") {
+    const { decodeU8Idx, vecTypeIdx } = ensureTextEncodingHelpers(ctx);
+    const recvResult = compileExpression(ctx, fctx, propAccess.expression);
+    if (recvResult !== null) fctx.body.push({ op: "drop" });
+    if (expr.arguments.length === 0) {
+      compileStringLiteral(ctx, fctx, "");
       return nativeStringType(ctx);
     }
+    const expected: ValType = { kind: "ref_null", typeIdx: vecTypeIdx };
+    const argType = compileExpression(ctx, fctx, expr.arguments[0]!, expected);
+    if (argType && !valTypesMatch(argType, expected)) {
+      coerceType(ctx, fctx, argType, expected);
+    }
+    for (let i = 1; i < expr.arguments.length; i++) {
+      const extra = compileExpression(ctx, fctx, expr.arguments[i]!);
+      if (extra !== null) fctx.body.push({ op: "drop" });
+    }
+    fctx.body.push({ op: "call", funcIdx: decodeU8Idx });
+    return nativeStringType(ctx);
+  }
 
-    // (#3150) Standalone-native `Uint8Array.prototype.toHex()` / `.toBase64()` —
-    // encode the packed-`i8` Uint8Array vec (the same backing `new Uint8Array` /
-    // `Uint8Array.of` / `fromHex` produce) to a native hex / standard-base64
-    // string. No-argument DEFAULT-options form only: a `.toBase64({...})` call
-    // with an options object carries `arguments.length > 0` and falls through to
-    // the existing dynamic-shape refusal, so no wrong default (base64url /
-    // omitPadding) is silently applied. Standalone-pure (0 host imports).
-    if (recvSym === "Uint8Array" && (method === "toHex" || method === "toBase64") && expr.arguments.length === 0) {
-      const vecTypeIdx = getOrRegisterVecType(ctx, "i8_byte", { kind: "i8" });
-      const expected: ValType = { kind: "ref_null", typeIdx: vecTypeIdx };
-      const recvT = compileExpression(ctx, fctx, propAccess.expression, expected);
-      if (recvT && !valTypesMatch(recvT, expected)) coerceType(ctx, fctx, recvT, expected);
-      else if (recvT === null) fctx.body.push({ op: "ref.null", typeIdx: vecTypeIdx });
-      const encIdx = method === "toHex" ? ensureUint8ToHex(ctx) : ensureUint8ToBase64(ctx);
-      if (encIdx >= 0) {
-        fctx.body.push({ op: "call", funcIdx: encIdx });
-        return nativeStringType(ctx);
-      }
+  // (#3150) Standalone-native `Uint8Array.prototype.toHex()` / `.toBase64()` —
+  // encode the packed-`i8` Uint8Array vec (the same backing `new Uint8Array` /
+  // `Uint8Array.of` / `fromHex` produce) to a native hex / standard-base64
+  // string. No-argument DEFAULT-options form only: a `.toBase64({...})` call
+  // with an options object carries `arguments.length > 0` and falls through to
+  // the existing dynamic-shape refusal, so no wrong default (base64url /
+  // omitPadding) is silently applied. Standalone-pure (0 host imports).
+  if (recvSym === "Uint8Array" && (method === "toHex" || method === "toBase64") && expr.arguments.length === 0) {
+    const vecTypeIdx = getOrRegisterVecType(ctx, "i8_byte", { kind: "i8" });
+    const expected: ValType = { kind: "ref_null", typeIdx: vecTypeIdx };
+    const recvT = compileExpression(ctx, fctx, propAccess.expression, expected);
+    if (recvT && !valTypesMatch(recvT, expected)) coerceType(ctx, fctx, recvT, expected);
+    else if (recvT === null) fctx.body.push({ op: "ref.null", typeIdx: vecTypeIdx });
+    const encIdx = method === "toHex" ? ensureUint8ToHex(ctx) : ensureUint8ToBase64(ctx);
+    if (encIdx >= 0) {
+      fctx.body.push({ op: "call", funcIdx: encIdx });
+      return nativeStringType(ctx);
     }
   }
 
@@ -1053,8 +975,7 @@ export function compileReceiverMethodCall(
 
   if (
     isExternalDeclaredClass(receiverType, ctx.checker) ||
-    hostMapCarrierClassName(ctx, receiverType) !== undefined ||
-    (ctx.nativeStrings && /^Readonly(?:Map|Set)$/.test(receiverType.getSymbol()?.name ?? "")) // (#7058)
+    /^Readonly(?:Map|Set)$/.test(receiverType.getSymbol()?.name ?? "") // (#7058)
   ) {
     const externResult = compileExternMethodCall(ctx, fctx, propAccess, expr);
     // undefined means method not found in extern class hierarchy — fall through to generic handlers
@@ -2738,7 +2659,7 @@ export function compileReceiverMethodCall(
     // notably a JS-host import argument like `parseInt` — silently received an
     // opaque WasmGC struct. The formatter is always native (#3912, #6979), so
     // "are strings native here?" is the whole question.
-    const unwrapToNative = ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0;
+    const unwrapToNative = ctx.nativeStrTypeIdx >= 0;
     if (radixLocalIdx !== undefined) {
       const radixFuncIdx = ctx.funcMap.get("number_toString_radix");
       if (radixFuncIdx !== undefined) {
@@ -2781,7 +2702,7 @@ export function compileReceiverMethodCall(
     const funcIdx = ctx.funcMap.get("number_toString");
     if (funcIdx !== undefined) {
       fctx.body.push({ op: "call", funcIdx });
-      const unwrapToNative = ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0;
+      const unwrapToNative = ctx.nativeStrTypeIdx >= 0;
       if (unwrapToNative) {
         fctx.body.push({ op: "any.convert_extern" });
         fctx.body.push({ op: "ref.cast", typeIdx: ctx.anyStrTypeIdx });
@@ -2866,30 +2787,13 @@ export function compileReceiverMethodCall(
       // Symbol.prototype.valueOf() → the symbol primitive itself (i32 id).
       return compileExpression(ctx, fctx, propAccess.expression, { kind: "i32" });
     }
-    if (method === "toString" && expr.arguments.length === 0 && ctx.nativeStrings) {
+    if (method === "toString" && expr.arguments.length === 0) {
       const recvType = compileExpression(ctx, fctx, propAccess.expression, { kind: "i32" });
       if (recvType && recvType.kind !== "i32") {
         coerceType(ctx, fctx, recvType, { kind: "i32" });
       }
       emitSymbolToString(ctx, fctx);
       return nativeStringType(ctx);
-    }
-    // (#3085) Host mode: box the symbol id to a JS Symbol and route through the
-    // host SymbolDescriptiveString (§20.4.3.3). Without this the generic
-    // `.toString()` fallback drops the id and emits "[object Object]". Mirrors
-    // the `.description` host path (property-access.ts); the native-strings path
-    // above is the standalone fallback.
-    if (method === "toString" && expr.arguments.length === 0 && !ctx.nativeStrings) {
-      const symToStrIdx = ensureLateImport(ctx, "__symbol_to_string", [{ kind: "externref" }], [{ kind: "externref" }]);
-      if (symToStrIdx !== undefined) {
-        const recvType = compileExpression(ctx, fctx, propAccess.expression, { kind: "externref" });
-        if (recvType && recvType.kind !== "externref") {
-          coerceType(ctx, fctx, recvType, { kind: "externref" });
-        }
-        flushLateImportShifts(ctx, fctx);
-        fctx.body.push({ op: "call", funcIdx: symToStrIdx });
-        return { kind: "externref" };
-      }
     }
   }
 
@@ -3156,7 +3060,6 @@ export function compileReceiverMethodCall(
   // acorn's octal-escape reader (`this.input.substr(this.pos - 1, 3)`) got ""
   // and then threw on `.match(/^[0-7]+/)[0]`.
   if (
-    ctx.nativeStrings &&
     ctx.nativeStrTypeIdx >= 0 &&
     (Object.prototype.hasOwnProperty.call(STRING_METHODS, propAccess.name.text) ||
       propAccess.name.text === "charCodeAt" ||
@@ -3187,19 +3090,6 @@ export function compileReceiverMethodCall(
   ) {
     const method = propAccess.name.text;
 
-    const derivedSubstringChar = tryCompileDerivedHostSubstringCharCodeAt(ctx, fctx, expr, propAccess, method);
-    if (derivedSubstringChar) return derivedSubstringChar;
-
-    const hostPrefixSuffix = tryCompileHostStringPredicate(
-      ctx,
-      fctx,
-      expr,
-      propAccess,
-      method,
-      !isStringWrapperType(receiverType) && !sourceHasMethodReassignment(ctx, propAccess.expression, method),
-    );
-    if (hostPrefixSuffix) return hostPrefixSuffix;
-
     // string.toString() and string.valueOf() — identity, just return the string itself.
     // (#1397) Skip the identity short-circuit when the receiver is a String
     // wrapper object (`new String(...)`) AND the source has a reassignment
@@ -3219,7 +3109,7 @@ export function compileReceiverMethodCall(
     }
 
     // Fast mode: native string method dispatch
-    if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+    if (ctx.nativeStrTypeIdx >= 0) {
       // (#2160 wrapper-strmethod) A String WRAPPER receiver (`new String(x)`)
       // reaches here because `isStringType` deliberately also matches the
       // wrapper Object type (for primitive-string method dispatch — see the
@@ -3443,7 +3333,6 @@ export function compileReceiverMethodCall(
       let savedReceiverLocal: number | undefined;
       if (needsLengthDefault) {
         // Ensure wasm:js-string.length is registered so we can compute s.length below.
-        addStringImports(ctx);
         // Compile receiver, save to temp, leave on stack for the call.
         compileExpression(ctx, fctx, propAccess.expression);
         savedReceiverLocal = allocLocal(fctx, `__substr_recv_${fctx.locals.length}`, { kind: "externref" });
@@ -3790,11 +3679,9 @@ export function compileReceiverMethodCall(
       // identifier resolving to a known top-level function declaration.
       // Falls back to the legacy placeholder for arrow functions, method
       // references, or any receiver we can't resolve statically.
-      let toStrStr = "function () { [native code] }";
-      if (ts.isIdentifier(propAccess.expression)) {
-        const captured = ctx.funcSourceText.get(propAccess.expression.text);
-        if (captured) toStrStr = captured;
-      }
+      const callee = propAccess.expression;
+      const captured = ts.isIdentifier(callee) ? ctx.funcSourceText.get(callee.text) : undefined;
+      const toStrStr = captured || NATIVE_FUNCTION_SOURCE;
       // (#2515 S0) sentinel-safe — standalone stores `-1` for the string
       // constant, so materialize inline rather than baking `global.get -1`.
       addStringConstantGlobal(ctx, toStrStr);
@@ -4434,7 +4321,6 @@ export function compileReceiverMethodCall(
  */
 function prepareCapturedCarrierMethodCall(ctx: CodegenContext, receiver: ts.Expression, methodName: string): boolean {
   if (!isBuiltinCarrierExpandoCall(ctx, receiver, methodName)) return false;
-  ensureBoundaryCallableKind(ctx);
   ensureLateImport(ctx, "__extern_get", [{ kind: "externref" }, { kind: "externref" }], [{ kind: "externref" }]);
   ensureLateImport(ctx, "__is_callable", [{ kind: "externref" }], [{ kind: "i32" }]);
   reserveApplyClosure(ctx);

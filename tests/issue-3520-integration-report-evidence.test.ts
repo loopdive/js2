@@ -10,7 +10,7 @@ import {
   IrIntegrationFailureLog,
   type IrIntegrationReport,
   type IrIntegrationTerminalEvidence,
-} from "../src/ir/integration-report.js";
+} from "../src/legacy/ir-bridge/integration-report.js";
 import {
   buildIrLegacyUnitProjection,
   buildIrPlanningIdentityContext,

@@ -152,6 +152,15 @@ test("legacy lines and JSON retain exact regex families, pinned exclusion, exist
     assert.deepEqual(calls(), Array(2).fill(["diff", "--name-only", "--diff-filter=d", "explicit...HEAD"]));
   }));
 
+test("(#7707) the Prepared-agreement pins are excluded: the queue's root-tests lane runs them", () =>
+  fixture(({ create, run }) => {
+    const manifest = JSON.parse(readFileSync(join(repository, "scripts/prepared-agreement-pins.json"), "utf8"));
+    const pin = manifest.files[0].path;
+    const changed = [pin, "tests/issue-z.test.ts"];
+    changed.forEach(create);
+    assert.equal(success(run(["--changed"], changed)), "tests/issue-z.test.ts\n");
+  }));
+
 test("default cap keeps the first 15 sorted paths and explicit cap keeps the same prefix", () =>
   fixture(({ create, run }) => {
     const changed = Array.from({ length: 20 }, (_, i) => `tests/issue-${String(i).padStart(2, "0")}.test.ts`).reverse();
@@ -231,7 +240,9 @@ test("workflow keeps fatal pins, exact per-file flags/heaps, isolated checkout, 
     /pnpm exec vitest run "\$\{FILES\[@\]\}" \\\n\s+--pool=forks --poolOptions\.forks\.singleFork=true --no-file-parallelism/,
   );
   assert.doesNotMatch(fatal, /continue-on-error/);
-  assert.match(select, /fetch-depth: 0/);
+  assert.match(job("changes"), /fetch-depth: 2\n/);
+  assert.match(fatal, /fetch-depth: 1\n/);
+  assert.ok(select.includes("fetch-depth: ${{ github.event_name == 'merge_group' && 2 || 0 }}"));
   assert.match(select, /--changed --strict --json/);
   assert.doesNotMatch(select, /continue-on-error|\|\| true/);
   assert.match(select, /PR_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
@@ -411,3 +422,37 @@ for (const [outcome, status] of [
     if (outcome === "failure") assert.match(result.stdout, /::warning::.*advisory/);
   });
 }
+
+test("queue selection fetches history only for a wider base and stops on unavailable evidence", () => {
+  const block = job("issue-tests-select")
+    .split("      - name: Verify the queue base for issue selection")[1]
+    .split("      - name: Verify issue-test scheduling controls")[0];
+  assert.ok(block.includes("if: github.event_name == 'merge_group'"));
+  const body = block.split("        run: |\n")[1];
+  function check(base, failure = "") {
+    return spawnSync(
+      "bash",
+      [
+        "-c",
+        `
+      git() {
+        echo "$*" >&2
+        if [[ "$1" == "$FAILURE" ]]; then return 1; fi
+        if [[ "$1" == rev-parse ]]; then echo parent; fi
+      }
+      ${body}
+    `,
+      ],
+      { encoding: "utf8", env: { MERGE_GROUP_BASE_SHA: base, GITHUB_SHA: "tip", FAILURE: failure } },
+    );
+  }
+  const direct = check("parent");
+  assert.equal(direct.status, 0);
+  assert.equal(direct.stderr.trim(), "rev-parse --verify HEAD^1");
+  const wider = check("older");
+  assert.equal(wider.status, 0);
+  assert.match(wider.stderr, /fetch --no-tags --unshallow origin tip\nmerge-base older HEAD/);
+  assert.notEqual(check("").status, 0);
+  assert.notEqual(check("older", "fetch").status, 0);
+  assert.notEqual(check("older", "merge-base").status, 0);
+});

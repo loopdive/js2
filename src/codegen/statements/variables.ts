@@ -447,7 +447,7 @@ function tryCompileUniformSplitLengthBinding(
     if (splitType) fctx.body.push({ op: "drop" });
   } else if (!derivedElement) {
     const receiverType = compileExpression(ctx, fctx, receiver);
-    if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+    if (ctx.anyStrTypeIdx >= 0) {
       if (receiverType?.kind === "externref") {
         coerceType(ctx, fctx, receiverType, { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx });
       }
@@ -478,7 +478,7 @@ function tryCompileDerivedSubstringBinding(
   if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) {
     return false;
   }
-  if (ctx.nativeStrings && (ctx.nativeStrTypeIdx < 0 || ctx.nativeStrDataTypeIdx < 0)) return false;
+  if (ctx.nativeStrTypeIdx < 0 || ctx.nativeStrDataTypeIdx < 0) return false;
   if (!ts.isIdentifier(decl.name) || !decl.initializer || !ts.isCallExpression(decl.initializer)) return false;
   const call = decl.initializer;
   if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== "substring") return false;
@@ -538,36 +538,6 @@ function tryCompileDerivedSubstringBinding(
   };
   const startLocal = allocLocal(fctx, `__substring_start_${fctx.locals.length}`, { kind: "i32" });
   const endLocal = allocLocal(fctx, `__substring_end_${fctx.locals.length}`, { kind: "i32" });
-
-  if (!ctx.nativeStrings) {
-    // A host string is opaque to Wasm, but a non-escaping, range-proven
-    // substring can still be represented as (receiver, offset, length). Its
-    // charCodeAt consumers use the wasm:js-string builtin against the original
-    // receiver at offset+index, avoiding substring allocation and length calls.
-    if (!orderedInBounds) return false;
-    const receiverLocal = allocLocal(fctx, `__substring_host_recv_${fctx.locals.length}`, { kind: "externref" });
-    const receiverType = compileExpression(ctx, fctx, receiver, { kind: "externref" });
-    if (receiverType && receiverType.kind !== "externref" && receiverType.kind !== "ref_extern") {
-      coerceType(ctx, fctx, receiverType, { kind: "externref" });
-    }
-    fctx.body.push({ op: "local.set", index: receiverLocal });
-    compileIndex(call.arguments[0]!, startLocal);
-    compileIndex(call.arguments[1]!, endLocal);
-    const lenLocal = allocLocal(fctx, `__substring_len_${fctx.locals.length}`, { kind: "i32" });
-    fctx.body.push({ op: "local.get", index: endLocal });
-    fctx.body.push({ op: "local.get", index: startLocal });
-    fctx.body.push({ op: "i32.sub" });
-    fctx.body.push({ op: "local.set", index: lenLocal });
-    (fctx.derivedSubstringReads ??= new Map()).set(decl, {
-      kind: "host",
-      receiverLocal,
-      offLocal: startLocal,
-      lenLocal,
-      minLen: endRange!.min - startRange!.max,
-    });
-    emitTdzInit(ctx, fctx, decl.name.text);
-    return true;
-  }
 
   ensureNativeStringHelpers(ctx);
   const flatLocal = allocLocal(fctx, `__substring_flat_${fctx.locals.length}`, flatStringType(ctx));
@@ -717,7 +687,7 @@ function tryCompileUniformIndexPresenceBinding(
   if (!signOnly) return false;
 
   const receiverType = compileExpression(ctx, fctx, call.expression.expression);
-  if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (ctx.anyStrTypeIdx >= 0) {
     if (receiverType?.kind === "externref") {
       coerceType(ctx, fctx, receiverType, { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx });
     }
@@ -1068,7 +1038,7 @@ export function inferTaViewType(ctx: CodegenContext, initializer: ts.Expression 
 /** Check if an expression is a string method call that returns a host array (externref). */
 function isStringMethodReturningHostArray(ctx: CodegenContext, expr: ts.Expression): boolean {
   // With native strings, split returns a native string array, not externref
-  if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) return false;
+  if (ctx.nativeStrTypeIdx >= 0) return false;
   if (!ts.isCallExpression(expr)) return false;
   if (!ts.isPropertyAccessExpression(expr.expression)) return false;
   const method = expr.expression.name.text;

@@ -82,7 +82,7 @@ async function runWasm(src: string, target: "standalone" | "gc"): Promise<string
 }
 
 describe("#7149 JSON.stringify of an instance without enumerable fields", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const [name, src] of Object.entries(PROGRAMS)) {
       it(`${target === "gc" ? "gc native-first" : "standalone"}: ${name}`, async () => {
         expect(await runWasm(src, target)).toEqual(runV8(src));

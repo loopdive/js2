@@ -109,7 +109,6 @@ export function prepareCollectionSubclassHeritage(
   parentIsUserClass: boolean,
   ensureMapRuntimeTypes: (ctx: CodegenContext) => void,
 ): string | undefined {
-  if (!ctx.nativeStrings) return undefined;
   if (parentIsUserClass) {
     return isCollectionCarrierClass(ctx, parentClassName)
       ? `Codegen error: 'class ${className} extends ${parentClassName}' is not yet supported in --target standalone ` +
@@ -145,7 +144,6 @@ export function applyCollectionCarrierLayout(
   structDef: StructTypeDef,
   fields: FieldDef[],
 ): void {
-  if (!ctx.nativeStrings) return;
   if (!ctx.classExternrefBackedSet.has(className)) return;
   const builtinParent = ctx.classBuiltinParentMap.get(className);
   if (builtinParent === undefined || !isNativeCollectionBuiltin(builtinParent)) return;

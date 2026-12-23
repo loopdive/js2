@@ -48,7 +48,7 @@ async function runModule(moduleSource: string): Promise<unknown> {
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     platform: "node",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

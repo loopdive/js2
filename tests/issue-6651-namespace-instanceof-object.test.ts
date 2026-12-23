@@ -60,7 +60,7 @@ export function test(): number {
 }
 `;
 
-async function runModule(target: "gc" | "standalone"): Promise<number> {
+async function runModule(target: "standalone"): Promise<number> {
   const result = await compileMulti({ "./self.js": SELF_IMPORT_MODULE }, "./self.js", {
     allowJs: true,
     skipSemanticDiagnostics: true,
@@ -75,7 +75,7 @@ async function runModule(target: "gc" | "standalone"): Promise<number> {
   return (instance.exports.test as () => number)();
 }
 
-async function runProgram(target: "gc" | "standalone"): Promise<number> {
+async function runProgram(target: "standalone"): Promise<number> {
   const result = await compile(NULL_PROTO_PROGRAM, { fileName: "null-proto.ts", target });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const imports = (result.importObject ?? {}) as Record<string, unknown>;
@@ -87,7 +87,7 @@ async function runProgram(target: "gc" | "standalone"): Promise<number> {
 
 describe("#6651 N2 instanceof Object over a null-prototype object", () => {
   it("answers false for a module namespace object on the JS-host lane", async () => {
-    expect(await runModule("gc")).toBe(1 | 2 | 4);
+    expect(await runModule("standalone")).toBe(1 | 2 | 4);
   });
 
   it("answers false for a module namespace object on the standalone lane", async () => {
@@ -95,7 +95,7 @@ describe("#6651 N2 instanceof Object over a null-prototype object", () => {
   });
 
   it("answers false for Object.create(null) and true for {} on the JS-host lane", async () => {
-    expect(await runProgram("gc")).toBe(1 | 2);
+    expect(await runProgram("standalone")).toBe(1 | 2);
   });
 
   it("answers false for Object.create(null) and true for {} on the standalone lane", async () => {

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { collectFreeBindings } from "../src/ir/closure-captures.js";
+import { collectFreeBindings } from "../src/ir/functions/closure-captures.js";
 import { sourcePacket } from "./helpers/typed-program-fixtures.js";
 
 function captures(body: string) {

@@ -397,7 +397,7 @@ const VERDICTS = {
       "by the family, which is the third option.",
     evidence: [
       { file: NODES, quote: "field 0 is the UTF-16 code-unit length" },
-      { file: "src/ir/backend/linear-integration.ts", quote: "__str_length_utf16" },
+      { file: "src/legacy/ir-bridge/linear-integration.ts", quote: "__str_length_utf16" },
       {
         file: "src/ir/core/string-types.ts",
         quote: 'export type IrStringEncoding = "ascii" | "utf8-guaranteed" | "wtf16";',
@@ -655,6 +655,13 @@ const VERDICTS = {
       "reading #4551 records for the backend's emitToExternref/emitFromExternref.",
     evidence: [{ file: NODES, quote: "extern.convert_any" }],
   },
+  "coerce.from_externref": {
+    verdict: "neutral",
+    why:
+      "The inverse conversion, of a cell or closure reference that a native frame holds as its `externref` view. " +
+      "The view is no value of the language, and the instruction is pure and cannot fail.",
+    evidence: [{ file: NODES, quote: "it is no value of the language, so no carrier kind has to admit it" }],
+  },
 
   // ── core: strings, iterated ──────────────────────────────────────────────
   "forof.string": {
@@ -667,7 +674,7 @@ const VERDICTS = {
       "splits one protocol across the boundary.",
     evidence: [
       { file: path.join(DIALECT_DIR, "js.ts"), quote: "Code-point extraction intent" },
-      { file: "src/ir/integration.ts", quote: "__str_charAt_cp" },
+      { file: "src/legacy/ir-bridge/integration.ts", quote: "__str_charAt_cp" },
     ],
   },
 

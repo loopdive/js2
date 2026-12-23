@@ -41,7 +41,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunHost } from "./helpers/compile.js";
+import { compileToWasm as compileAndRunHost } from "./equivalence/standalone-helpers.js";
 
 describe("#5243 — for-of assignment destructuring re-resolves its module-global index", () => {
   it("nested array pattern over a module-scope let", async () => {

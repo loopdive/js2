@@ -12,10 +12,10 @@ import {
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
   emittedSupportFunctionReceipts,
-} from "../src/ir/program-consumer.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { PreparedIrProgramInvariantError, type EmittedPreparedIrProgram } from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program-consumer.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { PreparedIrProgramInvariantError, type EmittedPreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 
 const BACKENDS = ["wasmgc", "linear"] as const;

@@ -395,19 +395,6 @@
   ],
   "profiles": [
     {
-      "id": "gc",
-      "options": {
-        "target": "gc"
-      }
-    },
-    {
-      "id": "gc-fast",
-      "options": {
-        "target": "gc",
-        "fast": true
-      }
-    },
-    {
       "id": "standalone",
       "options": {
         "target": "standalone"
@@ -435,18 +422,6 @@
   ],
   "entries": [
     {
-      "id": "scalar/compile/gc",
-      "fixture": "scalar",
-      "api": "compile",
-      "profile": "gc"
-    },
-    {
-      "id": "scalar/compile/gc-fast",
-      "fixture": "scalar",
-      "api": "compile",
-      "profile": "gc-fast"
-    },
-    {
       "id": "scalar/compile/standalone",
       "fixture": "scalar",
       "api": "compile",
@@ -469,18 +444,6 @@
       "fixture": "scalar",
       "api": "compile",
       "profile": "wasi"
-    },
-    {
-      "id": "scalar/compileSourceSync/gc",
-      "fixture": "scalar",
-      "api": "compileSourceSync",
-      "profile": "gc"
-    },
-    {
-      "id": "scalar/compileSourceSync/gc-fast",
-      "fixture": "scalar",
-      "api": "compileSourceSync",
-      "profile": "gc-fast"
     },
     {
       "id": "scalar/compileSourceSync/standalone",
@@ -507,18 +470,6 @@
       "profile": "wasi"
     },
     {
-      "id": "scalar/compileMulti/gc",
-      "fixture": "scalar",
-      "api": "compileMulti",
-      "profile": "gc"
-    },
-    {
-      "id": "scalar/compileMulti/gc-fast",
-      "fixture": "scalar",
-      "api": "compileMulti",
-      "profile": "gc-fast"
-    },
-    {
       "id": "scalar/compileMulti/standalone",
       "fixture": "scalar",
       "api": "compileMulti",
@@ -541,18 +492,6 @@
       "fixture": "scalar",
       "api": "compileMulti",
       "profile": "wasi"
-    },
-    {
-      "id": "scalar/compileFiles/gc",
-      "fixture": "scalar",
-      "api": "compileFiles",
-      "profile": "gc"
-    },
-    {
-      "id": "scalar/compileFiles/gc-fast",
-      "fixture": "scalar",
-      "api": "compileFiles",
-      "profile": "gc-fast"
     },
     {
       "id": "scalar/compileFiles/standalone",
@@ -579,18 +518,6 @@
       "profile": "wasi"
     },
     {
-      "id": "scalar/compileProject/gc",
-      "fixture": "scalar",
-      "api": "compileProject",
-      "profile": "gc"
-    },
-    {
-      "id": "scalar/compileProject/gc-fast",
-      "fixture": "scalar",
-      "api": "compileProject",
-      "profile": "gc-fast"
-    },
-    {
       "id": "scalar/compileProject/standalone",
       "fixture": "scalar",
       "api": "compileProject",
@@ -613,18 +540,6 @@
       "fixture": "scalar",
       "api": "compileProject",
       "profile": "wasi"
-    },
-    {
-      "id": "scalar/compileToObject/gc",
-      "fixture": "scalar",
-      "api": "compileToObject",
-      "profile": "gc"
-    },
-    {
-      "id": "scalar/compileToObject/gc-fast",
-      "fixture": "scalar",
-      "api": "compileToObject",
-      "profile": "gc-fast"
     },
     {
       "id": "scalar/compileToObject/standalone",
@@ -651,16 +566,10 @@
       "profile": "wasi"
     },
     {
-      "id": "scalar/compileToWat/gc",
+      "id": "scalar/compileToWat/standalone",
       "fixture": "scalar",
       "api": "compileToWat",
-      "profile": "gc"
-    },
-    {
-      "id": "namespace/compile/gc",
-      "fixture": "namespace",
-      "api": "compile",
-      "profile": "gc"
+      "profile": "standalone"
     },
     {
       "id": "namespace/compile/standalone",
@@ -669,22 +578,10 @@
       "profile": "standalone"
     },
     {
-      "id": "class-closure/compile/gc",
-      "fixture": "class-closure",
-      "api": "compile",
-      "profile": "gc"
-    },
-    {
       "id": "class-closure/compile/standalone",
       "fixture": "class-closure",
       "api": "compile",
       "profile": "standalone"
-    },
-    {
-      "id": "dynamic/compile/gc",
-      "fixture": "dynamic",
-      "api": "compile",
-      "profile": "gc"
     },
     {
       "id": "dynamic/compile/standalone",
@@ -693,34 +590,16 @@
       "profile": "standalone"
     },
     {
-      "id": "cjs/compile/gc",
-      "fixture": "cjs",
-      "api": "compile",
-      "profile": "gc"
-    },
-    {
       "id": "cjs/compile/standalone",
       "fixture": "cjs",
       "api": "compile",
       "profile": "standalone"
     },
     {
-      "id": "graph/compileMulti/gc",
-      "fixture": "graph",
-      "api": "compileMulti",
-      "profile": "gc"
-    },
-    {
       "id": "graph/compileMulti/standalone",
       "fixture": "graph",
       "api": "compileMulti",
       "profile": "standalone"
-    },
-    {
-      "id": "async/compileMulti/gc",
-      "fixture": "async",
-      "api": "compileMulti",
-      "profile": "gc"
     },
     {
       "id": "async/compileMulti/standalone",

@@ -16,19 +16,19 @@ import {
   emptyArrayInferenceDiagnostic,
   inferEmptyArrayElementTypes,
   type EmptyArrayInferenceResult,
-} from "../src/ir/array-element-inference.js";
+} from "../src/ir/arrays/array-element-inference.js";
 import { LINEAR_ARRAY_FORWARDING } from "../src/ir/analysis/linear-memory-plan.js";
 import { irIntrinsicFuncRef, irUnitFuncRef } from "../src/ir/callable-bindings.js";
-import { getLastLinearIrReport } from "../src/ir/backend/linear-integration.js";
-import { PorfforModuleAssembler } from "../src/ir/backend/porffor/assembler.js";
+import { getLastLinearIrReport } from "../src/legacy/ir-bridge/linear-integration.js";
+import { PorfforModuleAssembler } from "../src/experimental/porffor/assembler.js";
 import {
   PORFFOR_KIND_NAMES,
   porfforRendererOutputText,
   type PorfforNode,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+} from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { asBlockId, forEachInstrDeep, type IrFunction, type IrInstr } from "../src/ir/nodes.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
@@ -341,7 +341,7 @@ describe("#3501 exact landing array-sum source", () => {
     const inputs = [0, 1, 16, 17, 2000];
     const expected = exactNodeValues(inputs);
 
-    const gc = await compile(source, { target: "gc", experimentalIR: true, fileName: exactSourcePath });
+    const gc = await compile(source, { target: "standalone", experimentalIR: true, fileName: exactSourcePath });
     expect(gc.success, gc.errors.map((error) => error.message).join("\n")).toBe(true);
     const gcImports = buildImports(gc.imports, undefined, gc.stringPool);
     const { instance: gcInstance } = await WebAssembly.instantiate(gc.binary, gcImports as WebAssembly.Imports);

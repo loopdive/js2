@@ -7,7 +7,7 @@
 // `experimentalIR: true` and produce the canonical
 // `block { loop { <cond>; i32.eqz; br_if 1; <body>; <update?>; br 0 } }`
 // Wasm pattern. The selector add-ons live in
-// `src/ir/select.ts::isPhase1WhileStatement` /
+// `src/legacy/ir-bridge/selection/select.ts::isPhase1WhileStatement` /
 // `isPhase1ForStatement`; the lowering is in
 // `src/ir/from-ast.ts::lowerWhileStatement` /
 // `lowerForStatement`; the structured-Wasm emission is in

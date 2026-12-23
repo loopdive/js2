@@ -10,7 +10,7 @@
  *   target, a for-in/for-of head or a `var` re-declaration left the capture
  *   by-value and the closure read a stale snapshot.
  * - (#4495) The slot-widening analyses — module bindings
- *   (`ir/heterogeneous-module-bindings.ts`), function locals
+ *   (`ir/modules/heterogeneous-module-bindings.ts`), function locals
  *   (`codegen/analysis/mixed-assignment-carrier.ts`) and the numeric-local
  *   proof (`codegen/numeric-property-analysis.ts`) — also ask WHAT is stored.
  *   A string-initialised binding written by `[x] = [f()]` kept its native-string
@@ -23,6 +23,7 @@
  * it sits in `src/shared` so `src/ir` and `src/codegen` share it without a
  * codegen<->ir import edge.
  */
+import { withBodyReferenceSymbol } from "./var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 
 /** What one store writes into its target. */
@@ -63,6 +64,11 @@ const LOGICAL_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+/** Whether an assignment stores its right operand itself: `=`, and `&&=`, `||=` and `??=` where they store. */
+export function storesRightOperand(operator: ts.SyntaxKind): boolean {
+  return operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator);
+}
+
 /** Compound assignments whose write-back is always a Number or a BigInt — every one but `+=` and the logical forms. */
 const NUMERIC_COMPOUND_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.MinusEqualsToken,
@@ -78,11 +84,14 @@ const NUMERIC_COMPOUND_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.Synt
   ts.SyntaxKind.CaretEqualsToken,
 ]);
 
-/** The binding an identifier reads. A shorthand property name has its own symbol, distinct from its value's. */
+/**
+ * The binding an identifier reads. A shorthand property name has its own symbol, distinct from its value's. A name in a
+ * `with` body reads it past the object environment.
+ */
 export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Identifier): ts.Symbol | undefined {
   return ts.isShorthandPropertyAssignment(identifier.parent) && identifier.parent.name === identifier
     ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
-    : checker.getSymbolAtLocation(identifier);
+    : (checker.getSymbolAtLocation(identifier) ?? withBodyReferenceSymbol(identifier, checker));
 }
 
 /** True for a compound assignment operator whose write-back is ToNumeric (`-=`, `**=`, `|=`, …). */
@@ -366,7 +375,7 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   const operator = node.operatorToken.kind;
   const left = skipOuterExpressions(node.left);
   if (ts.isIdentifier(left)) {
-    if (operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator)) {
+    if (storesRightOperand(operator)) {
       return [{ kind: "value", expr: node.right, target: left }];
     }
     if (operator === ts.SyntaxKind.PlusEqualsToken) return [{ kind: "value", expr: node, target: left }];
@@ -378,12 +387,34 @@ function assignmentWrites(node: ts.BinaryExpression): readonly IdentifierWrite[]
   return out;
 }
 
-function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
-  if (node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken) {
-    return NO_WRITES;
-  }
+/** The identifier on the left of an assignment, including a parenthesized one (§13.15.1: `(x) = 1` assigns to `x`). */
+export function assignedIdentifier(node: ts.BinaryExpression): ts.Identifier | undefined {
+  const left = skipOuterExpressions(node.left);
+  return ts.isIdentifier(left) ? left : undefined;
+}
+
+/** Binding written by an update, including a parenthesized identifier. */
+export function updatedIdentifier(
+  node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
+): ts.Identifier | undefined {
+  if (node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken)
+    return undefined;
   const operand = skipOuterExpressions(node.operand);
-  return ts.isIdentifier(operand) ? [{ kind: "numeric", target: operand }] : NO_WRITES;
+  return ts.isIdentifier(operand) ? operand : undefined;
+}
+
+/** The identifier an assignment of any operator or an update writes, no pattern's: `x = 1`, `(x) ??= 1`, `x++`. */
+export function directlyWrittenIdentifier(node: ts.Node): ts.Identifier | undefined {
+  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return updatedIdentifier(node);
+  if (!ts.isBinaryExpression(node)) return undefined;
+  const operator = node.operatorToken.kind;
+  const assigns = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+  return assigns ? assignedIdentifier(node) : undefined;
+}
+
+function updateWrites(node: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression): readonly IdentifierWrite[] {
+  const target = updatedIdentifier(node);
+  return target ? [{ kind: "numeric", target }] : NO_WRITES;
 }
 
 /** Each iteration stores a key (for-in) or an element (for-of) into the head's binding(s). */
@@ -483,6 +514,16 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
  */
 export function isStoreTarget(target: ts.Expression): boolean {
   return storingRootOf(target) !== undefined;
+}
+
+/** `target = v`: a plain assignment, not compound, logical or destructuring. */
+export function isPlainAssignmentTarget(target: ts.Expression): boolean {
+  const user = outermostParenthesized(target).parent;
+  return (
+    ts.isBinaryExpression(user) &&
+    user.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    user.left === outermostParenthesized(target)
+  );
 }
 
 /**

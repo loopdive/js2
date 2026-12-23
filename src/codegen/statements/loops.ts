@@ -67,7 +67,6 @@ import { blockLoop, shiftLoopDepths } from "./shared.js";
 import {
   bodyHasMatchingCharRead,
   collectForInHeadClosureCaptures,
-  detectI32LoopVar,
   findAllNamesCapturedByClosuresInLoop,
   findBodyLocalLexicalNames,
   findForInOfHeadNames,
@@ -76,10 +75,12 @@ import {
   forOfDstrNeedsInboundsUndef,
   isIncreasingStep,
   isStaticNullishReceiver,
+  loopBodyKeepsElementRead,
   loopBodyMutatesIndexOrArray,
   loopBodyMutatesStringReadInvariants,
-  varCounterRedeclarationBlocksI32,
 } from "../../ir/analysis/loop-shape.js";
+import { detectI32LoopVar, isConfinedVarCounter } from "../../ir/analysis/loop-counter.js";
+import { compileCheckedCounterLoop } from "./checked-counter-loop.js";
 import {
   emitForAwaitElementUnwrap,
   emitForAwaitMarkHandled,
@@ -280,35 +281,16 @@ function tryStoreBoxedVarHead(
 
 /** Emit the unobserved step of an already-promoted i32 induction variable. */
 function emitPromotedI32Increment(fctx: FunctionContext, stmt: ts.ForStatement): boolean {
-  const loop = detectI32LoopVar(stmt);
-  const incrementor = stmt.incrementor;
-  if (!loop || !incrementor) return false;
+  const loop = detectI32LoopVar(stmt, fctx.checkedBounds);
+  if (!loop) return false;
   const localIdx = fctx.localMap.get(loop.name);
   if (localIdx === undefined || getLocalType(fctx, localIdx)?.kind !== "i32") return false;
-
-  let step: number | undefined;
-  if (ts.isPostfixUnaryExpression(incrementor) || ts.isPrefixUnaryExpression(incrementor)) {
-    step = incrementor.operator === ts.SyntaxKind.PlusPlusToken ? 1 : -1;
-  } else if (ts.isBinaryExpression(incrementor) && ts.isNumericLiteral(incrementor.right)) {
-    const magnitude = Number(incrementor.right.text.replace(/_/g, ""));
-    if (incrementor.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) step = magnitude;
-    if (incrementor.operatorToken.kind === ts.SyntaxKind.MinusEqualsToken) step = -magnitude;
-  } else if (
-    ts.isBinaryExpression(incrementor) &&
-    incrementor.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isBinaryExpression(incrementor.right) &&
-    ts.isNumericLiteral(incrementor.right.right)
-  ) {
-    const magnitude = Number(incrementor.right.right.text.replace(/_/g, ""));
-    step = incrementor.right.operatorToken.kind === ts.SyntaxKind.PlusToken ? magnitude : -magnitude;
-  }
-  if (step === undefined || !Number.isInteger(step)) return false;
 
   // The incrementor's value is discarded by ForBodyEvaluation, so update the
   // proven i32 slot directly instead of round-tripping it through f64 JS-number
   // addition and truncation on every iteration.
   fctx.body.push({ op: "local.get", index: localIdx });
-  fctx.body.push({ op: "i32.const", value: step });
+  fctx.body.push({ op: "i32.const", value: loop.step });
   fctx.body.push({ op: "i32.add" });
   fctx.body.push({ op: "local.set", index: localIdx });
   return true;
@@ -550,13 +532,13 @@ function detectCanonicalCharReadLoop(
   stmt: ts.ForStatement,
 ): HoistedCharRead | null {
   // Native-string mode only.
-  if (!ctx.nativeStrings || ctx.nativeStrTypeIdx < 0 || ctx.nativeStrDataTypeIdx < 0) return null;
+  if (ctx.nativeStrTypeIdx < 0 || ctx.nativeStrDataTypeIdx < 0) return null;
   const flattenIdx = ctx.nativeStrHelpers.get("__str_flatten");
   if (flattenIdx === undefined) return null;
 
   // Induction var: reuse detectI32LoopVar (same shape the i32-promotion uses),
   // then add the strictly-increasing-from-non-negative constraints it lacks.
-  const i32Loop = detectI32LoopVar(stmt);
+  const i32Loop = detectI32LoopVar(stmt, fctx.checkedBounds);
   if (!i32Loop) return null;
   const indexName = i32Loop.name;
   if (i32Loop.initValue < 0) return null; // i must start >= 0
@@ -607,6 +589,7 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
   // (#1004) Counted-append string-loop aggregation: `for (let i=A;i<B;i++) s = s + FRAG`
   // → `s += FRAG.repeat(N)`. Provably-identical fast path; returns true when handled.
   if (tryCompileCountedStringAppend(ctx, fctx, stmt)) return;
+  if (compileCheckedCounterLoop(ctx, fctx, stmt, compileForStatement)) return;
   // Save localMap entries for let/const initializers that shadow outer variables.
   // `for (let x = ...; ...)` creates a block scope that ends after the loop.
   let savedForScope: Map<string, number> | null = null;
@@ -716,10 +699,8 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
             const globalDef = ctx.mod.globals[localGlobalIdx(ctx, moduleGlobalIdx)];
             const wasmType = globalDef?.type ?? resolveWasmType(ctx, ctx.checker.getTypeAtLocation(decl));
             compileExpression(ctx, fctx, decl.initializer, wasmType);
-            // (#5276) Re-read the slot: the initializer can insert an import global (`a[0]` adds the bounds-check
-            // string constant → `fixupModuleGlobalIndices`), which shifts every emitted `global.get/set` and ~20
-            // caches but cannot reach an index in flight in this local — the head wrote `global.set N` while every
-            // other reference read `N+1`. The guard above stays the decision; only the index is refreshed.
+            // (#5276) Re-read the slot: a late host string-constant import global once shifted it under the
+            // initializer. #8170 removed that insertion, so the re-read is inert; #8170 E2 deletes it.
             fctx.body.push({ op: "global.set", index: ctx.moduleGlobals.get(name) ?? moduleGlobalIdx });
           }
           continue;
@@ -743,23 +724,14 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
         const varType = ctx.checker.getTypeAtLocation(decl);
         const resolvedType = resolveWasmType(ctx, varType);
 
-        // Integer loop inference: if this variable is detected as an integer loop
-        // counter (e.g. for (let i = 0; i < n; i++)), use i32 instead of f64.
-        // (#3419) `var` counters share ONE function-scoped local across every
-        // redeclaration — promotion is only sound when every other `var <name>`
-        // in the scope is the same promotable counter shape; otherwise one loop
-        // emits i32 ops and another f64 ops against the same local (invalid
-        // wasm — see varCounterRedeclarationBlocksI32).
-        const i32LoopInfo = detectI32LoopVar(stmt);
-        const i32Candidate =
-          i32LoopInfo !== null &&
-          i32LoopInfo.name === name &&
-          resolvedType.kind === "f64" &&
-          !(isVar && varCounterRedeclarationBlocksI32(stmt, name));
+        // Integer loop inference: a counter proven to stay in int32 (e.g. for
+        // (let i = 0; i < a.length; i++)) uses i32 instead of f64.
+        const i32LoopInfo = detectI32LoopVar(stmt, fctx.checkedBounds);
+        const i32Candidate = i32LoopInfo !== null && i32LoopInfo.name === name && resolvedType.kind === "f64";
         const { index: localIdx, type: wasmType } = forHeadLocal(
           fctx,
           name,
-          isVar,
+          isVar && !isConfinedVarCounter(stmt),
           i32Candidate ? { kind: "i32" } : resolvedType,
         );
         // A hoisted externref slot stays externref, so the counter is not promoted.
@@ -1037,9 +1009,8 @@ export function compileForStatement(ctx: CodegenContext, fctx: FunctionContext, 
     ) {
       const indexVar = indexExpr.text;
       const arrayVar = lengthExpr.expression.text;
-      // Walk the body to confirm `i` and `arr` are not mutated. Only mark the
-      // pair safe when both are stable across every iteration.
-      if (!loopBodyMutatesIndexOrArray(stmt.statement, indexVar, arrayVar)) {
+      // The pair is safe when both names mean the same, unchanged value in every iteration.
+      if (loopBodyKeepsElementRead(stmt.statement, indexVar, arrayVar)) {
         if (!fctx.safeIndexedArrays) {
           fctx.safeIndexedArrays = new Set();
         }
@@ -1245,7 +1216,7 @@ function compileForOfStatementInner(ctx: CodegenContext, fctx: FunctionContext, 
 
   // String iteration: for (const c of "hello") iterates characters
   // In fast mode, use native string struct iteration (pure Wasm)
-  if (isStringType(exprTsType) && ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+  if (isStringType(exprTsType) && ctx.anyStrTypeIdx >= 0) {
     compileForOfString(ctx, fctx, stmt);
     return;
   }
@@ -1270,7 +1241,7 @@ function compileForOfStatementInner(ctx: CodegenContext, fctx: FunctionContext, 
   // the collection natively first: materialize the projection (Map default →
   // `[k, v]` entries, Set default → values; explicit `.keys()/.values()/.entries()`
   // honoured) into a canonical externref $Vec and drive the array loop over it.
-  if (ctx.nativeStrings && compileForOfNativeCollection(ctx, fctx, stmt, exprTsType)) return;
+  if (compileForOfNativeCollection(ctx, fctx, stmt, exprTsType)) return;
 
   const arrayIterRecv = arrayIteratorReceiverForForOf(ctx, fctx, stmt);
   if (arrayIterRecv) {
@@ -1500,7 +1471,6 @@ function compileForOfNativeMapEntries(
   receiver: ts.Expression,
   isSet: boolean,
 ): boolean {
-  if (!ctx.nativeStrings) return false;
   // The `const/let [k, v]` binding form (the dominant Map-entries shape) and
   // (#5144 cluster Map) the single-identifier form `for (var x of map)`, which
   // binds the `[key, value]` PAIR. The latter used to fall through to the eager

@@ -73,7 +73,7 @@ export function ensureDateAnyToStringHelper(ctx: CodegenContext): number | undef
   if (existing !== undefined) return existing;
   const dateTypeIdx = ctx.structMap.get("__Date");
   if (dateTypeIdx === undefined) return undefined;
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return undefined;
+  if (ctx.anyStrTypeIdx < 0) return undefined;
 
   const fmtIdx = ensureDateFormatStringHelper(ctx);
   if (fmtIdx === undefined) return undefined;

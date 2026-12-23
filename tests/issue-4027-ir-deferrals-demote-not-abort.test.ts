@@ -62,7 +62,7 @@ const deferrals: { name: string; source: string; marker: string }[] = [
 describe("#4027 — documented IR deferrals demote to legacy instead of aborting", () => {
   for (const { name, source, marker } of deferrals) {
     it(`compiles a function with a ${name}`, async () => {
-      const result = await compile(source, { target: "gc", experimentalIR: true });
+      const result = await compile(source, { target: "standalone", experimentalIR: true });
 
       // The regression: these produced `severity: "error"` and `success: false`.
       const hard = result.errors.filter((e) => e.severity === "error");
@@ -86,7 +86,7 @@ describe("#4027 — documented IR deferrals demote to legacy instead of aborting
   if (n < 0) { throw 7; }
   return n * 2;
 }`,
-      { target: "gc", experimentalIR: true },
+      { target: "standalone", experimentalIR: true },
     );
     expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
 

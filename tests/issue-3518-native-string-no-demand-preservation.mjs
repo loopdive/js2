@@ -167,22 +167,23 @@ async function child(root, output) {
   register({ tsconfig: join(root, "tsconfig.json") });
   const load = (path) => import(pathToFileURL(join(root, path)).href);
   const { sourceInput, requireProgram, typedOptions } = await load("tests/helpers/typed-program-fixtures.ts");
-  const { prepareWholeIrProgram } = await load("src/ir/program-preparation.ts");
-  const { encodePreparedIrProgram, decodePreparedIrProgram } = await load("src/ir/program-codec.ts");
+  const { prepareWholeIrProgram } = await load("src/ir/prepared-program/program-preparation.ts");
+  const { encodePreparedIrProgram, decodePreparedIrProgram } = await load("src/ir/prepared-program/program-codec.ts");
   const { acceptPreparedIrProgram, acceptedPhysicalSetupPlan, emitAcceptedIrProgram, emittedStartupAdapterIndex } =
-    await load("src/ir/program-consumer.ts");
+    await load("src/ir/prepared-program/program-consumer.ts");
   const { collectNativeStringValueDemands } = await load("src/ir/program/native-string-value-demands.ts");
   const { emitBinary } = await load("src/emit/binary.ts");
   const { emitWat } = await load("src/emit/wat.ts");
   const { buildIrUnitInventory } = await load("src/ir/identity.ts");
   const { buildIrPlanningIdentityContext } = await load("src/ir/planning-identity.ts");
-  const { buildIrModuleInitPlan } = await load("src/ir/module-init-plan.ts");
-  const { buildIrProgramCallableBindingGraph } = await load("src/ir/program-callable-bindings.ts");
-  const { buildNativeFamilyLogicalVectors } = await load("src/ir/program-logical-types.ts");
+  const { buildIrModuleInitPlan } = await load("src/ir/modules/module-init-plan.ts");
+  const { buildIrProgramCallableBindingGraph } = await load("src/ir/prepared-program/program-callable-bindings.ts");
+  const { createModuleExports } = await load("src/ir/modules/module-export-resolution.ts");
+  const { buildNativeFamilyLogicalVectors } = await load("src/ir/prepared-program/program-logical-types.ts");
   const { lowerFunctionAstToIr, typeNodeToIr } = await load("src/ir/from-ast.ts");
   const { AllocSiteRegistry } = await load("src/ir/analysis/alloc-registry.ts");
-  const { captureTypedIrProgramInput } = await load("src/ir/program-source.ts");
-  const { prepareTypedIrProgram } = await load("src/ir/program-prepare-ir.ts");
+  const { captureTypedIrProgramInput } = await load("src/ir/prepared-program/program-source.ts");
+  const { prepareTypedIrProgram } = await load("src/ir/prepared-program/program-prepare-ir.ts");
   const { irUnitCallableBindingId } = await load("src/ir/core/callable-bindings.ts");
   const { forEachInstrDeep } = await load("src/ir/core/nodes.ts");
   const { walkInstructions } = await load("src/wasm/model/instruction-walk.ts");
@@ -208,7 +209,7 @@ async function child(root, output) {
         identityContext: identity,
         target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
         deferTopLevelInit: input.deferTopLevelInit,
-        scriptVarModel: "with-for-in-heads",
+        scriptVarModel: "with-for-in-of-heads",
       }),
     );
     for (const plan of startup) {
@@ -222,6 +223,7 @@ async function child(root, output) {
       checker: input.checker,
       sourceFiles,
       identityContext: identity,
+      moduleExports: createModuleExports(input.checker, sourceFiles),
     });
     assert.deepEqual(graph.uses, []);
     const exported = startup.some((plan) =>

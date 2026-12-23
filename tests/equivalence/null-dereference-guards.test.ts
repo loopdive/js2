@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("null dereference guards (#396)", () => {
   it("property access on null struct returns NaN instead of trapping", async () => {

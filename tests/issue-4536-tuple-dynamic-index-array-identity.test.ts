@@ -21,9 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-
-import { compileProject } from "../src/index.js";
-import { buildCompiledImports, wrapExports } from "../src/runtime.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 // The verbatim upstream shape: CJS export, JSDoc tuple typing, default param.
 const ARRAY_HELPERS_JS = `
@@ -78,24 +76,15 @@ async function compileAndWrap() {
   const result = await compileProject(entry, {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "web",
     experimentalIR: true,
     emitWat: false,
     deferTopLevelInit: true,
   });
   expect(result.success).toBe(true);
-  const imports = buildCompiledImports(result as never, {}) as Record<string, unknown> & {
-    setInstance?: (i: WebAssembly.Instance) => void;
-    __setInstance?: (i: WebAssembly.Instance) => void;
-  };
-  const { instance } = await WebAssembly.instantiate(result.binary!, imports as WebAssembly.Imports);
-  imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
+  const instance = await instantiateWithRuntime(result);
   (instance.exports as { __module_init?: () => void }).__module_init?.();
-  return wrapExports(instance, {
-    signatures: (result as { exportSignatures?: unknown }).exportSignatures,
-  }) as Record<string, (...args: unknown[]) => unknown>;
+  return instance.exports as Record<string, any> as Record<string, (...args: unknown[]) => unknown>;
 }
 
 describe("#4536 JSDoc tuple accumulator behaves as an array (webpack groupBy)", () => {

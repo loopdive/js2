@@ -74,8 +74,7 @@ const options = {
   // Keep the same diagnostic policy for source and published-JS comparisons.
   allowJs: true,
   skipSemanticDiagnostics: true,
-  target: "gc",
-  platform: "node",
+  target: "standalone",
   // This probe accepts the core binary and an executed export. Rendering the
   // same very large instruction graph as diagnostic WAT adds no evidence and
   // can dominate the bounded worker budget.

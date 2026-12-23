@@ -10,6 +10,7 @@ import { argumentVectorEach, argumentVectorElement } from "./argument-vector-bod
 import {
   definePropertyOrThrow,
   descriptorRecordLocals,
+  fromDescriptorRecord,
   fromPropertyDescriptor,
   getField,
   storeDescriptorRecord,
@@ -35,6 +36,30 @@ const set = (index: number): Instr => ({ op: "local.set", index });
 const n = (value: number): Instr => ({ op: "i32.const", value });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
 const EXTERNREF = { kind: "externref" } as const;
+
+/** Only the array length descriptor has a complete non-throwing rejection path.
+ * Preserve exceptions from descriptor getters and both length conversions. */
+export function buildReflectArrayLength(convert: FuncHandle, define: FuncHandle): SourceObjectDefinition {
+  const record = descriptorRecordLocals(3);
+  const [word, value, getter, setter] = record.slots as [number, number, number, number];
+  return {
+    locals: record.locals,
+    body: [
+      get(2),
+      call(convert),
+      ...storeDescriptorRecord(record.slots),
+      get(0),
+      get(1),
+      get(value),
+      get(getter),
+      get(setter),
+      get(word),
+      { op: "f64.convert_i32_u" },
+      n(0),
+      call(define),
+    ],
+  };
+}
 
 /** `js.object.descriptor-define(object, key, attributes)`: ToPropertyDescriptor, then DefinePropertyOrThrow. */
 export function buildDescriptorDefineDefinition(
@@ -122,6 +147,39 @@ export function buildDescriptorsDefineDefinition(
   };
 }
 
+/** CreateDataProperty(the object in `object`, `name`, the value) through the descriptor pack's public define. */
+const dataField =
+  (d: ObjectStaticOperands, defineOwn: FuncHandle, object: number) =>
+  (name: string, fieldValue: Instr[]): Instr[] => [
+    get(object),
+    ...d.key(name),
+    ...fieldValue,
+    { op: "f64.const", value: CREATE_DATA_PROPERTY },
+    call(defineOwn),
+  ];
+
+/**
+ * (#8166) `js.object.descriptor-fields(object, attributes)`: FromPropertyDescriptor(ToPropertyDescriptor(attributes))
+ * onto `object`, with only the fields the descriptor has (a proxy's [[DefineOwnProperty]] passes its trap such an
+ * object).
+ */
+export function buildDescriptorFieldsDefinition(
+  d: ObjectStaticOperands,
+  toPropertyDescriptor: FuncHandle,
+  defineOwn: FuncHandle,
+): SourceObjectDefinition {
+  const record = descriptorRecordLocals(2);
+  return {
+    locals: record.locals,
+    body: [
+      get(1),
+      call(toPropertyDescriptor),
+      ...storeDescriptorRecord(record.slots),
+      ...fromDescriptorRecord(d, dataField(d, defineOwn, 0), record.slots),
+    ],
+  };
+}
+
 /**
  * `js.object.own-descriptor(object, key)`: [[GetOwnProperty]], then FromPropertyDescriptor onto a new ordinary object
  * (`create`, the realm's `create-default`), or `undefined` for an absent key. Each field is CreateDataProperty through
@@ -133,13 +191,6 @@ export function buildOwnDescriptorDefinition(
   defineOwn: FuncHandle,
 ): SourceObjectDefinition {
   const [entryFlags, value, getter, setter, result] = [2, 3, 4, 5, 6];
-  const defineField = (name: string, fieldValue: Instr[]): Instr[] => [
-    get(result),
-    ...d.key(name),
-    ...fieldValue,
-    { op: "f64.const", value: CREATE_DATA_PROPERTY },
-    call(defineOwn),
-  ];
   return {
     locals: [
       { name: "flags", type: { kind: "i32" } },
@@ -157,7 +208,7 @@ export function buildOwnDescriptorDefinition(
       { op: "if", blockType: { kind: "empty" }, then: [...d.undefinedValue, { op: "return" }] },
       ...create,
       set(result),
-      ...fromPropertyDescriptor(d, defineField, [entryFlags, value, getter, setter]),
+      ...fromPropertyDescriptor(d, dataField(d, defineOwn, result), [entryFlags, value, getter, setter]),
       get(result),
     ],
   };

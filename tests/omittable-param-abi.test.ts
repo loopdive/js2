@@ -22,8 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -44,7 +43,6 @@ async function runProject(files: Record<string, string>): Promise<unknown> {
   const result = await compileProject(join(root, "entry.ts"), {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "node",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
@@ -97,9 +95,9 @@ describe("#5290 omittable parameter ABI", () => {
     expect(
       await runProject({
         "mod.js": `/** @param {number=} size */\nconst f = (size) => ${BODY};\nexport default f;\n`,
-        "entry.ts": `import f from "./mod.js";\nexport function test(): any { return [f(5), f(0), f(-1)]; }`,
+        "entry.ts": `import f from "./mod.js";\nexport function test(): any { return [f(5), f(0), f(-1)].join(","); }`,
       }),
-    ).toEqual(["n", "zero", "zero"]);
+    ).toBe("n,zero,zero");
   });
 
   // webpack's own `formatSize`, when its pinned dogfood package is present.

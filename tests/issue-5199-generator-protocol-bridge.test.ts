@@ -84,7 +84,7 @@ describe("#5199 native generator protocol bridge", () => {
     // `__create_generator` import.
     const result = await compile(
       "export function test():number{function* legacy(...values:number[]){yield values[0];return 9;}const iterator:any=legacy(7);const first:any=iterator.next();const done:any=iterator.next();return first.value===7&&!first.done&&done.done&&done.value===9?1:0;}",
-      { fileName: "issue-5199-legacy-producer.ts", target: "gc", skipSemanticDiagnostics: true },
+      { fileName: "issue-5199-legacy-producer.ts", target: "standalone", skipSemanticDiagnostics: true },
     );
     expect(result.success, JSON.stringify(result.errors)).toBe(true);
     expect(WebAssembly.validate(result.binary!)).toBe(true);

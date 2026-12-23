@@ -35,6 +35,12 @@ describe("#7562 — arguments.length", () => {
         " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
     ],
     [
+      "a nested function declaration inside a function with a parameter `arguments`, called as a method",
+      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
+        " var g = p; var out = g(5, 6);",
+    ],
+    ["a getter's arguments (#8464)", "var o = { get x() { return arguments.length; } }; var out = String(o.x);"],
+    [
       "a `var arguments` without initializer",
       "function f(a) { var arguments; return arguments.length; } var g = f; var out = String(g(1, 2));",
     ],
@@ -45,6 +51,19 @@ describe("#7562 — arguments.length", () => {
     [
       "a function expression's `var arguments`",
       "var g = function (a) { var arguments; return arguments.length; }; var out = String(g(1, 2));",
+    ],
+    // (#8269) A `var` or a plain `=` rebinds the object the entry builds.
+    [
+      "a `var arguments` then assigned",
+      "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; var out = '' + g();",
+    ],
+    [
+      "a `var arguments` with initializer in a block, read after it",
+      "function f(a) { if (a) { var arguments = 4; } return arguments.length; } var g = f; var out = '' + g(1, 2) + g(0, 2);",
+    ],
+    [
+      "an assignment to `arguments`",
+      "function f(a) { arguments = 5; return arguments.length; } var g = f; var out = '' + g(1, 2);",
     ],
     [
       "mapped and strict indexed reads after reassignment, including missing and explicit undefined",
@@ -142,19 +161,10 @@ describe("#7562 — arguments.length", () => {
 
   it.each([
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
-    ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
     [
       "an absent index with an inherited property",
       "function f(a) { return arguments[0]; } var g = f; Object.prototype[0] = 42;" +
         " try { g(); } finally { delete Object.prototype[0]; }",
-    ],
-    [
-      "a `var arguments` then assigned",
-      "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; g();",
-    ],
-    [
-      "a `var arguments` with initializer in a block, read after it",
-      "function f(a) { if (a) { var arguments = 4; } return arguments.length; } var g = f; g(1, 2);",
     ],
     [
       "a for-head `var arguments`",
@@ -162,26 +172,17 @@ describe("#7562 — arguments.length", () => {
     ],
     // A non-arrow function's own `arguments` hides every outer binding of that name.
     [
-      "a nested function declaration, called as a method",
-      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
-        " var g = p; g(5, 6);",
-    ],
-    [
       "three levels deep, constructed with `new`",
       "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +
         " return new C(1, 2, 3).n; }; return '' + q(); } var g = p; g(5);",
     ],
-    ["an assignment to `arguments`", "function f(a) { arguments = 5; return arguments.length; } var g = f; g(1, 2);"],
     [
       "a read inside `with`",
       "function f(o) { with (o) { return arguments.length; } } var g = f; g({ arguments: 'abc' });",
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
-  it.each([
-    ["a direct call needing the full arguments object", "function f(a) { return arguments; } var g = f; f(1, 2);"],
-    ["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"],
-  ])(
+  it.each([["an arrow's arguments in a getter", "var o = { get x() { return (() => arguments.length)(); } }; o.x;"]])(
     "%s refuses",
     async (_label, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");
@@ -272,8 +273,6 @@ describe("#7562 — first-class arguments with zero formals", () => {
     "(a){var g=function(){return a;};return arguments;}",
     "(a){function a(){}return arguments;}",
     "(a){(function(){eval('a=5');})();return arguments;}",
-    "(){arguments=1;return arguments;}",
-    "(){var arguments=1;return arguments;}",
     "(){return ()=>arguments;}",
     "(){(eval)('arguments=1');return arguments;}",
     "(){with({}){return arguments;}}",

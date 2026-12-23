@@ -1,10 +1,11 @@
 {
-  "passingFloor": 1740,
-  "fileCount": 223,
+  "passingFloor": 4230,
+  "fileCount": 273,
   "knownFailures": [
     "tests/equivalence/arguments-nested-and-loops.test.ts :: Arguments object in nested functions (#211) for-loop with function declaration in body",
     "tests/equivalence/array-inline-return.test.ts :: array inline methods should not hijack function return find does not hijack return",
-    "tests/equivalence/delete-sentinel.test.ts :: delete operator via sentinel (#1112) delete string property makes it undefined",
+    "tests/equivalence/await-settled-operand-yields.test.ts :: await of a settled operand yields (#6780) `await null` in an async arrow returns to the caller first",
+    "tests/equivalence/await-settled-operand-yields.test.ts :: await of a settled operand yields (#6780) sibling async functions with one `await null` interleave like JS",
     "tests/equivalence/logical-conditional-identity.test.ts :: logical/conditional operators preserve object identity (#435) isNaN(void x) is true (void produces undefined which is NaN as number)",
     "tests/equivalence/logical-conditional-identity.test.ts :: logical/conditional operators preserve object identity (#435) void numeric literal in numeric context produces NaN",
     "tests/equivalence/logical-conditional-identity.test.ts :: logical/conditional operators preserve object identity (#435) void x in numeric context produces NaN (test262 S11.4.2_A4_T3 pattern)",
@@ -16,7 +17,6 @@
     "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) method call on null class instance returns default instead of trapping",
     "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) property access on null struct returns NaN instead of trapping",
     "tests/equivalence/null-dereference-guards.test.ts :: null dereference guards (#396) uninitialized class variable property access returns default",
-    "tests/equivalence/reflect-api.test.ts :: Reflect API compile-time rewrites Reflect.construct creates a new instance",
     "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) TDZ in block scope",
     "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) assignment to let before declaration",
     "tests/equivalence/tdz-reference-error.test.ts :: Temporal Dead Zone (TDZ) detection (#428) const: self-reference in initializer",

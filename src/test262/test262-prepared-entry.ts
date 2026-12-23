@@ -2,7 +2,11 @@
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import {
+  multiFileScriptKind,
+  normalizeMultiFileName,
+  type ProjectModuleResolutions,
+} from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import {
@@ -12,8 +16,8 @@ import {
 } from "../compiler.js";
 import type { PreparedIrPipelinePresentationResult } from "../compiler/ir-program-presentation.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
-import { emittedPhysicalSetupPlan } from "../ir/program-consumer.js";
-import { freezePreparedIrValue } from "../ir/program.js";
+import { emittedPhysicalSetupPlan } from "../ir/prepared-program/program-consumer.js";
+import { freezePreparedIrValue } from "../ir/prepared-program/program.js";
 import {
   type LiteralDynamicCodeSource,
   type LiteralDynamicCodeText,
@@ -21,11 +25,11 @@ import {
   literalFunctionDeclaration,
   pairLiteralDynamicCodeSources,
   usesReservedDynamicFunctionPrefix,
-} from "../ir/literal-dynamic-code.js";
+} from "../ir/eval/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
 import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
-import { resolveCompileTargetProfile } from "../target-profile.js";
-import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/abort-bodies.js";
+import { preparedBackendTarget, requestedCompileTarget, resolveCompileTargetProfile } from "../target-profile.js";
+import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/control-flow/abort-bodies.js";
 
 type DeadBindingElision = typeof elideDeadBindings;
 type UnlowerableBodies = "abort" | "refuse";
@@ -37,6 +41,8 @@ export interface RequiredPreparedRequest {
 export interface Test262CompileOptions extends CompileOptions {
   readonly wholeProgram?: RequiredPreparedRequest;
   readonly backend?: "wasmgc" | "linear";
+  /** (#8054) A Prepared compile of a package graph resolved on disk: the import edges `keyedProjectGraph` found. */
+  readonly projectResolutions?: ProjectModuleResolutions;
 }
 export interface RequiredPreparedEmissionObservation {
   readonly schema: "test262-required-prepared-emission-v1";
@@ -147,6 +153,22 @@ function sourceGraph(files: Record<string, string>, entryFile: string): Record<s
   if (!names.has(normalizeMultiFileName(entryFile))) invalidRequest("entry absent from source graph");
   return copy;
 }
+/** (#8054) Every import edge joins two supplied sources: an importer or target outside the graph is a malformed request. */
+function checkProjectResolutions(resolutions: unknown, files: Record<string, string>): void {
+  if (resolutions === undefined) return;
+  const names = new Set(Object.keys(files).map(normalizeMultiFileName));
+  const supplied = (name: unknown): boolean => typeof name === "string" && names.has(normalizeMultiFileName(name));
+  if (resolutions === null || typeof resolutions !== "object") invalidRequest("projectResolutions must be a record");
+  for (const [importer, targets] of Object.entries(resolutions)) {
+    if (!supplied(importer)) invalidRequest(`projectResolutions importer is not a supplied source: ${importer}`);
+    if (targets === null || typeof targets !== "object")
+      invalidRequest(`projectResolutions of ${importer} must be a record`);
+    for (const [specifier, target] of Object.entries(targets)) {
+      if (!supplied(target))
+        invalidRequest(`projectResolutions target of ${importer} -> ${specifier} is not a supplied source`);
+    }
+  }
+}
 
 /** The frontend must retain EVERY supplied root, including unreachable fixtures. */
 function completeAnalyzedGraph(
@@ -223,21 +245,13 @@ function observeResult(value: object): readonly DataRow[] {
       if (prototype !== byteArrayPrototype || typedArrayTag(item) !== "Uint8Array")
         invalidRequest("unsupported binary prototype or brand");
       const buffer = fixedBinaryBuffer(item);
-      const length = typedArrayLength(item);
-      // A genuine in-bounds typed array has a dense ordered prefix of own data indices with fixed flags.
-      const keys = Reflect.ownKeys(item);
-      if (keys.length < length) invalidRequest("binary index population incomplete");
-      const fields: (readonly [PropertyKey, PropertyDescriptor])[] = [];
-      for (let index = length; index < keys.length; index++) {
-        const key = keys[index]!;
-        if (typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) invalidRequest("binary index population differs");
-        fields.push([key, ownData(item, key)]);
-      }
+      // (#8793) Nothing can add a key to it from here on. Listing its keys, one per byte, took 3 s for a 6 MB module.
+      Object.preventExtensions(item);
       rows.push({
         object: item,
         prototype,
-        extensible: Object.isExtensible(item),
-        fields,
+        extensible: false,
+        fields: [],
         bytes: new Uint8Array(item as Uint8Array),
         buffer,
         byteOffset: typedArrayOffset(item),
@@ -253,25 +267,27 @@ function observeResult(value: object): readonly DataRow[] {
   visit(value);
   return rows;
 }
+function sameBytes(view: Uint8Array, bytes: Uint8Array): boolean {
+  const length = typedArrayLength(bytes);
+  if (typedArrayLength(view) !== length) return false;
+  for (let index = 0; index < length; index++) if (view[index] !== bytes[index]) return false;
+  return true;
+}
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {
     if (Object.getPrototypeOf(row.object) !== row.prototype || Object.isExtensible(row.object) !== row.extensible)
       return false;
-    const length = row.bytes ? typedArrayLength(row.bytes) : 0;
     if (row.bytes) {
       validateTypedArray(row.object);
-      if (
-        typedArrayBuffer(row.object) !== row.buffer ||
-        typedArrayOffset(row.object) !== row.byteOffset ||
-        typedArrayLength(row.object) !== length
-      )
-        return false;
+      if (typedArrayBuffer(row.object) !== row.buffer || typedArrayOffset(row.object) !== row.byteOffset) return false;
+      if (!sameBytes(row.object as Uint8Array, row.bytes)) return false;
+      continue;
     }
     const keys = Reflect.ownKeys(row.object);
-    if (keys.length !== length + row.fields.length) return false;
+    if (keys.length !== row.fields.length) return false;
     for (let index = 0; index < row.fields.length; index++) {
       const [key, previous] = row.fields[index]!;
-      if (keys[length + index] !== key) return false;
+      if (keys[index] !== key) return false;
       const current = Object.getOwnPropertyDescriptor(row.object, key);
       if (
         !current ||
@@ -282,10 +298,6 @@ function unchanged(rows: readonly DataRow[]): boolean {
         current.writable !== previous.writable
       )
         return false;
-    }
-    if (row.bytes) {
-      const view = row.object as Uint8Array;
-      for (let index = 0; index < length; index++) if (view[index] !== row.bytes[index]) return false;
     }
   }
   return true;
@@ -480,6 +492,7 @@ function present(
   unlowerableBodies: UnlowerableBodies = "abort",
 ): CompileResult {
   const exactFiles = sourceGraph(files, entryFile);
+  checkProjectResolutions(options.projectResolutions, exactFiles);
   const profile = resolveCompileTargetProfile(options);
   if (options.backend !== undefined && options.backend !== profile.backend)
     return adapterRefusal(entryFile, "prepared-backend-target-mismatch", "explicit backend contradicts resolved target");
@@ -498,13 +511,21 @@ function present(
       "strict compilation preserves exact source text",
     );
   const analyze = (graph: Record<string, string>) =>
-    analyzeMultiSource(graph, entryFile, undefined, {
-      allowJs: options.allowJs,
-      skipSemanticDiagnostics: options.skipSemanticDiagnostics,
-      // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
-      jsDocIsComment: profile.target === "standalone",
-      ...(options.platform ? { platform: options.platform } : {}),
-    });
+    analyzeMultiSource(
+      graph,
+      entryFile,
+      undefined,
+      {
+        allowJs: options.allowJs,
+        skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+        // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
+        jsDocIsComment: profile.target === "standalone",
+        requireIsOrdinary: profile.target === "standalone",
+        // (#8467) A standalone realm has no host's globals, so its program's checker sees none.
+        platform: options.platform ?? (profile.target === "standalone" ? "none" : undefined),
+      },
+      options.projectResolutions,
+    );
   // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
   const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
   const maskComments =
@@ -544,7 +565,7 @@ function present(
       "prepared-reserved-dynamic-function-prefix",
       "identifier uses the reserved dynamic-function prefix",
     );
-  const request: PresentRequest = { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies };
+  const request: PresentRequest = { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval };
   return withLiteralDynamicCodeSources(analyzedFiles, analyzedAst, codeTexts, analyze, options, (graph, ast, added) =>
     presentAnalyzed(request, graph, ast, added),
   );
@@ -557,6 +578,8 @@ interface PresentRequest {
   readonly singleSource: boolean;
   readonly profile: ReturnType<typeof resolveCompileTargetProfile>;
   readonly unlowerableBodies: UnlowerableBodies;
+  /** The discovery's `allowActivation`: pairing numbers the entry's sites by the same rules. */
+  readonly isolatedEval: boolean;
 }
 /**
  * (#7487) `ast` without TypeScript's TS2300 on a repeated parameter name of a `function` source: sloppy duplicate
@@ -575,7 +598,7 @@ function withoutSloppyDuplicateParameters(ast: MultiTypedAST, rows: readonly Lit
 }
 /** `present`'s compile of one analyzed graph, which holds the scripts of the entry's literal dynamic-code texts `added`. */
 function presentAnalyzed(
-  { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies }: PresentRequest,
+  { exactFiles, entryFile, options, singleSource, profile, unlowerableBodies, isolatedEval }: PresentRequest,
   graph: Record<string, string>,
   analyzed: MultiTypedAST,
   added: readonly LiteralDynamicCodeText[],
@@ -587,7 +610,9 @@ function presentAnalyzed(
       "frontend did not retain the complete supplied name/text graph",
     );
   const literalDynamicCodeSources =
-    added.length === 0 ? [] : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added);
+    added.length === 0
+      ? []
+      : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added, isolatedEval);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
   const ast = withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources);
   // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
@@ -677,10 +702,9 @@ function presentAnalyzed(
   if (!result.success || !result.adapterManifest || !result.targetProfile || !result.hostImportInventory)
     throw new Error("prepared artifacts lack finalized adapter/target metadata");
   const plan = emittedPhysicalSetupPlan(outcome.emission);
-  const requestedTarget = options.target ?? "gc";
-  const preparedTarget = requestedTarget === "gc" || requestedTarget === "linear" ? "host" : requestedTarget;
+  const requestedTarget = requestedCompileTarget(options);
   if (
-    plan.target !== preparedTarget ||
+    plan.target !== preparedBackendTarget(requestedTarget) ||
     plan.backend !== profile.backend ||
     plan.backend !== result.targetProfile.backend ||
     result.targetProfile.target !== requestedTarget

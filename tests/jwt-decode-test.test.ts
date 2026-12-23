@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertEquivalent, compileToWasm } from "./equivalence/helpers.js";
+import { assertEquivalent, compileToWasm } from "./equivalence/standalone-helpers.js";
 
 /**
  * JWT Decode + HS256 Verify Showcase

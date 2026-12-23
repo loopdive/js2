@@ -4,14 +4,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import {
   PORFFOR_KIND_NAMES,
   porfforRendererOutputText,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
+} from "../src/experimental/porffor/compat.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/nodes.js";
 import {
   PORFFOR_DIRECT_AB_FUNCTION,

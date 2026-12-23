@@ -38,11 +38,19 @@ export function heldPrototype(b: Pick<PrimitiveBases, "objects">, kind: CarrierK
 }
 
 /**
- * (#7934) Symbol.prototype's `description` accessor read off a Symbol: the realm holds no getter for it, so where no
- * program can change the prototype the read is the Symbol's description itself (§20.4.3.2).
+ * (#7934) Symbol.prototype's `description` accessor read off a Symbol: the realm holds no getter for it, so where
+ * the program does not reach the prototype ({@link heldPrototype}) the read is the Symbol's description itself
+ * (§20.4.3.2).
  */
-export const isSymbolDescription = (kind: CarrierKind, name: string): boolean =>
-  kind === "symbol" && name === "description";
+const isSymbolDescription = (kind: CarrierKind, name: string): boolean => kind === "symbol" && name === "description";
+
+/**
+ * Whether `primitiveRead` answers `name` off a primitive of `kind` itself, because the program does not hold the
+ * wrapper prototype that has it: a lookup on any other realm object would miss it.
+ */
+export const readsWithoutPrototype = (b: Pick<PrimitiveBases, "objects">, kind: CarrierKind, name: string): boolean =>
+  heldPrototype(b, kind) === undefined &&
+  (primitivePrototypeMethod(kind, name) !== undefined || isSymbolDescription(kind, name));
 
 /**
  * The realm object a primitive of `kind` reads and writes through: its wrapper prototype ({@link heldPrototype}), else
@@ -62,6 +70,21 @@ interface PropertyGet {
   readonly base?: IrValueId;
   /** (#7732) The realm object `base` is, which may own a key the realm lacks itself (`BigInt.prototype`'s). */
   readonly prototype?: string;
+}
+
+/** An own property shadows a root accessor. Only [[Get]] invokes a user-defined getter. */
+export function readOwnBeforeAccessor(
+  b: MemberAccessBuilders,
+  recv: IrValueId,
+  key: IrValueId,
+  result: IrValueId,
+  missing: (s: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const owns = b.fresh();
+  return [
+    ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
+    b.branch(owns, (s) => [realmCall("js.object.get", [recv, key, recv], s)], missing, result, b.carrier),
+  ];
 }
 
 /**
@@ -93,10 +116,10 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
   const { kind, name } = access;
   const prototype = primitiveBase(b, kind);
   const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
-  const own = name === undefined ? undefined : primitivePrototypeMethod(kind, name);
-  if (own !== undefined && heldPrototype(b, kind) === undefined) return b.realmIntrinsic(own, r);
-  if (name !== undefined && isSymbolDescription(kind, name) && heldPrototype(b, kind) === undefined)
-    return symbolDescription(b, instr, access.recv, r);
+  if (name !== undefined && readsWithoutPrototype(b, kind, name)) {
+    const own = primitivePrototypeMethod(kind, name);
+    return own === undefined ? symbolDescription(b, instr, access.recv, r) : b.realmIntrinsic(own, r);
+  }
   if (prototype === undefined)
     return method === undefined
       ? [b.intrinsic(instr, "js.value.undefined", [], r)]

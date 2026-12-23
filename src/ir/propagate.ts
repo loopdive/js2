@@ -94,7 +94,8 @@ import {
 } from "./planning-identity.js";
 import { readEnv } from "../env.js";
 import { phase1PropertyName } from "../shared/property-key-fold.js";
-import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./select.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./functions/function-body-shape.js";
+import { parameterIsWritten } from "./numeric/lattice-param-facts.js";
 
 // ---------------------------------------------------------------------------
 // Public shapes
@@ -626,11 +627,10 @@ function applyDtsEntrypointSeeds(
 }
 
 function seedParamType(param: ts.ParameterDeclaration, checker: ts.TypeChecker | undefined): LatticeType {
-  // Rest / destructured / optional / initializer-holding params are
-  // out of Phase-2 scope. They'll fall to `dynamic` here so the
-  // selector rejects them cleanly.
-  if (param.dotDotDotToken || !ts.isIdentifier(param.name)) return DYNAMIC;
-  if (param.questionToken || param.initializer) return DYNAMIC;
+  // Rest, destructured, optional and defaulted params are out of Phase-2 scope and seed `dynamic`. So does an
+  // unannotated param the body writes: its call sites say nothing about its later reads, so no join may narrow it.
+  if (param.dotDotDotToken || !ts.isIdentifier(param.name) || param.questionToken || param.initializer) return DYNAMIC;
+  if (!param.type && parameterIsWritten(param)) return DYNAMIC;
 
   // Explicit TS type node wins and is authoritative.
   if (param.type) {
@@ -1035,7 +1035,7 @@ function inferExpr(
   // inert — a TS `this` parameter declares a real parameter with that text.)
   // The fnctor-graph satellite binds it to a per-owner instance atom so nested
   // reads (`this.pos - this.lineStart`) and bare-`this` arguments
-  // (`new Token(this)`) carry field facts; see src/ir/fnctor-method-edges.ts.
+  // (`new Token(this)`) carry field facts; see src/legacy/ir-bridge/fnctor-method-edges.ts.
   if (expr.kind === ts.SyntaxKind.ThisKeyword) return scope.get("<this>") ?? DYNAMIC;
   return DYNAMIC;
 }
@@ -1658,7 +1658,7 @@ function inferLegacyExpressionForTests(
 }
 
 // (#743) Shared propagation core for the flag-gated fnctor method-edge
-// satellite (src/ir/fnctor-method-edges.ts). The satellite runs a SECOND,
+// satellite (src/legacy/ir-bridge/fnctor-method-edges.ts). The satellite runs a SECOND,
 // self-contained fixpoint over prototype/static methods and function-expression
 // constructors — a population this module's `collectIndexedFunctionDeclarations`
 // deliberately excludes — and reuses the exact lattice rules so the two

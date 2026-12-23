@@ -7,9 +7,9 @@ const [packetFile, censusFile, mode = "replay"] = process.argv.slice(2);
 if (!packetFile || !censusFile || !["replay", "probe"].includes(mode))
   throw new Error("invalid runtime-support replay arguments");
 const patterns = [
-  /\/src\/(checker|frontend|codegen|codegen-linear|stdlib)\//,
+  /\/src\/(checker|frontend|codegen|codegen-linear|legacy|stdlib)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|async-prepare|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend)\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 const loader = `data:text/javascript,${encodeURIComponent(`
@@ -38,7 +38,8 @@ register(loader, {
 
 const report = { ok: false, decoded: false, batches: 0, calls: 0, literals: 0, error: null };
 try {
-  const { decodePreparedIrProgram, encodePreparedIrProgram } = await import("../../src/ir/program-codec.ts");
+  const { decodePreparedIrProgram, encodePreparedIrProgram } =
+    await import("../../src/ir/prepared-program/program-codec.ts");
   const { assertIrRuntimeSupport } = await import("../../src/ir/program/runtime-support.ts");
   const text = readFileSync(packetFile, "utf8");
   const program = decodePreparedIrProgram(text);

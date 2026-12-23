@@ -3,12 +3,11 @@
 // #7147 — native-first `[1, [2]].join(",")` stringified the nested array
 // element as "[object Object]" instead of through Array.prototype.toString (a
 // recursive join with ",", "" for an array already being joined — the cycle
-// guard). Each row is diffed against native JS on the gc (native-first),
+// guard). Each row is diffed against native JS on the
 // standalone and wasi lanes. #7153 — wasi printed "[object Object]" for every
 // nested element: its `__to_primitive` vec arm never reserved the driver.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 // Standalone returns a native string struct, so every row returns a numeric
 // digest of the string and both lanes compare numbers.
@@ -26,11 +25,9 @@ const NOT_ON_WASI = new Set([
 async function expectSameOnAllLanes(name: string, body: string): Promise<void> {
   const src = `${ENC}function value(): string { ${body} }\nexport function test(): number { return enc(value()); }`;
   const expected = evaluateAsJs(src).test!();
-  const targets = NOT_ON_WASI.has(name)
-    ? ([undefined, "standalone"] as const)
-    : ([undefined, "standalone", "wasi"] as const);
+  const targets = NOT_ON_WASI.has(name) ? (["standalone"] as const) : (["standalone", "wasi"] as const);
   for (const target of targets) {
-    const lane = target ?? "gc";
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

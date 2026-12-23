@@ -5,7 +5,7 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "../src/ir/core/callable-bindings.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
 import type { IrFuncRef } from "../src/ir/core/value-references.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { assertPreparedIrProgram } from "../src/ir/program/validation.js";
 import {
   assertPreparedIrRuntimeCallableDeclaration,

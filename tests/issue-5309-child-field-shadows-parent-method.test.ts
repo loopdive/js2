@@ -43,7 +43,7 @@ async function runLane(source: string, lane: "gc" | "standalone"): Promise<unkno
 
 /** Pin one program's answer on both lanes. */
 function pin(label: string, source: string, expected: unknown): void {
-  for (const lane of ["gc", "standalone"] as const) {
+  for (const lane of ["standalone"] as const) {
     it(`${label} [${lane}]`, async () => {
       expect(await runLane(source, lane)).toBe(expected);
     }, 60_000);

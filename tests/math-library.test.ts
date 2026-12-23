@@ -305,7 +305,7 @@ describe("#7566 Math library agrees with node", () => {
     });
   }
 
-  for (const target of ["wasi", "gc"] as const) {
+  for (const target of ["wasi"] as const) {
     it(`every ported member — ${target}`, async () => {
       const exports = await compileSubjects(target, SUBJECTS);
       for (const subject of SUBJECTS) expectAgreement(subject, exports);

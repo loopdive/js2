@@ -4,7 +4,7 @@
  * both places that ask it: dead-binding elision (`deadcode-elide.ts`), where
  * an unknown dynamic-code position revives the dropped `$262.evalScript` shim
  * and so puts the module in runtime-eval carrier mode, and the runtime-eval
- * boundary plan (`ir/runtime-eval-boundary-plan.ts`), where it is an
+ * boundary plan (`ir/eval/runtime-eval-boundary-plan.ts`), where it is an
  * `intrinsic-value` site.
  *
  * A mention is inert when no value it yields is `%Function%` or

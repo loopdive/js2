@@ -52,15 +52,13 @@
 export type NodeProvider =
   | "wasi-fd" // fd_read / fd_write via the node:fs shim (#2631 ABI) — no filesystem
   | "wasi-fs" // path_open / preopens — a real WASI filesystem (not standalone)
-  | "js-host-fs" // the real `node:fs` under a JS host, gated behind `--allow-fs`
+  | "js-host-fs" // the real `node:fs` under a JS host (fd and std-IO members only)
   | "edge-adapter"; // an `edge.js` host adapter (#1772 Phase 1)
 
 /** The compilation target surface a capability decision depends on. */
 export interface CapabilityTarget {
   /** `--target wasi` (standalone WASI: fd IO yes, filesystem no). */
   wasi: boolean;
-  /** `--allow-fs` — JS-host filesystem access is permitted. */
-  allowFs: boolean;
 }
 
 export interface NodeMemberCapability {
@@ -221,14 +219,10 @@ function buildFsCapability(): NodeModuleCapability {
       // "no provider under --target wasi" error (#2631) when the target can't
       // satisfy them.
       decls: `  export const ${name}: any;`,
-      providersFor: (t) => {
-        const ps: NodeProvider[] = [];
-        if (t.allowFs) ps.push("js-host-fs");
-        // standalone WASI has no filesystem (no path_open / preopens) — no
-        // `wasi-fs` provider exists yet, so path-based members are unsatisfiable
-        // under `--target wasi` without `--allow-fs`.
-        return ps;
-      },
+      // Standalone WASI has no filesystem (no path_open / preopens) and no
+      // `wasi-fs` provider exists yet; the JS-host one (`--allow-fs`) left main
+      // with #8057. So path-based members are unsatisfiable on every target.
+      providersFor: () => [],
     });
   }
   return { module: "node:fs", supportDecls: NODE_FS_SUPPORT_DECLS, members };

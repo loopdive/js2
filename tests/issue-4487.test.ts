@@ -27,7 +27,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // The selector's reject-arm recorder is armed by an env var READ AT MODULE
-// LOAD (`SHAPE_DIAG_ON` in `src/ir/select.ts`), so setting it inside a test is
+// LOAD (`SHAPE_DIAG_ON` in `src/legacy/ir-bridge/selection/select.ts`), so setting it inside a test is
 // too late — a static import would already have evaluated the module and the
 // arm assertions below would all read the undifferentiated
 // `body-shape-rejected` bucket. Arm it first, then pull the compiler in
@@ -37,9 +37,9 @@ import { describe, expect, it } from "vitest";
 const previousShapeDiag = process.env.JS2WASM_IR_SHAPE_DIAG;
 process.env.JS2WASM_IR_SHAPE_DIAG = "1";
 const { compile } = await import("../src/index.js");
-const { planIrCompilation } = await import("../src/ir/select.js");
+const { planIrCompilation } = await import("../src/legacy/ir-bridge/selection/select.js");
 const { buildImports } = await import("../src/runtime.js");
-const { staticSpreadSourceShape } = await import("../src/ir/array-spread-shape.js");
+const { staticSpreadSourceShape } = await import("../src/ir/arrays/array-spread-shape.js");
 // Restored as `""` rather than deleted (`delete` is lint-banned here): the
 // selector tests `=== "1"`, so an empty string disarms it just as an absent
 // var does.

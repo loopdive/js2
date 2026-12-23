@@ -41,6 +41,13 @@ if (args.includes("--ts7")) {
 const { compile, compileProject, entryHasRelativeImports, formatCompileExplanation, validateEmittedBinary } =
   await import("./index.js");
 const { buildDefaultDefines } = await import("./compiler/define-substitution.js");
+const { jsHostModeRemovedError } = await import("./target-profile.js");
+
+/** (#8110) A flag of the JS host mode, which left main with #8057, is a usage error naming its branch. */
+function exitJsHostModeRemoved(flag: string): never {
+  console.error(`Error: ${jsHostModeRemovedError(flag).message}`);
+  process.exit(1);
+}
 
 // #6794 — `-V` (capital, the npm/cargo convention) is the short version flag.
 // `-v` used to mean BOTH version and verbose; this check ran first, so
@@ -60,14 +67,11 @@ Options:
   -o, --out <dir>   Output directory (default: the current working directory).
                     Also accepts --out=<dir>.
   --target <t>      Host/output target — the single host axis (#2736):
-                      web   (default) WasmGC / JS-host browser surface (DOM
-                            ambient globals in scope);
-                      node  a real Node host (Node ambient surface, no DOM);
-                      deno  a real Deno host (Deno ambient surface, no DOM);
-                      wasi  standalone WASI Preview 1 (fd-based host calls).
-                    Also accepts the backend-lowering names gc / linear /
-                    standalone (orthogonal backend choice; gc is the default
-                    backend for web/node/deno).
+                      standalone (default) pure WasmGC, no JS host, no WASI;
+                      wasi  standalone WASI Preview 1 (fd-based host calls);
+                      linear  the linear-memory backend.
+                    The JS host mode (web, node, deno, gc) left main with #8057
+                    and lives on branch js-host-mode; naming it is an error.
   --standalone      Shorthand for --target standalone (pure WasmGC, no JS host,
                     no WASI). Forces nativeStrings: true and refuses to emit
                     wasm:js-string or env JS-host imports.
@@ -77,9 +81,6 @@ Options:
                     aggregate/global escapes fall back, with explicit
                     __arena_reset/__arena_used exports retained). Linear target
                     only.
-  --allow-fs        Allow node:fs JS-host imports (readFileSync, writeFileSync)
-                    for non-WASI targets (#1491). Off by default to prevent
-                    accidental capability leakage.
   --utf8-storage    Dual i8/i16 string storage (#1588): store strings proven
                     UTF-8 (literals, JSON, decoder results, ...) as i8-backed
                     Utf8String for a cheaper Component Model boundary. Implies
@@ -93,11 +94,6 @@ Options:
                     __exn_render_*, __stdout_*, ...) are the calling convention
                     a JS host uses to read WasmGC values — and they are GC
                     roots, so wasm-opt cannot strip what they pin.
-  --host-accelerator <name>
-                    Use the JS host's implementation for one semantic family
-                    instead of the Wasm-native one (#6978, repeatable): js-string,
-                    regexp, date or intl. Needs a JS target; standalone/wasi
-                    builds reject it.
   --explain         Print the compiler-owned provider/capability report and do
                     not write artifacts. Equivalent to the explain subcommand.
   --explain-json    Print that report as stable schema-versioned JSON.
@@ -195,8 +191,6 @@ let watOnly = false;
 let verbose = false;
 // (#4035) Host-bridge export policy; "auto" resolves per target in codegen.
 let hostBridge: "auto" | "always" | "off" = "auto";
-// (#6978) Named host accelerators for the native-first regime (repeatable).
-const hostAccelerators = new Set<"js-string" | "regexp" | "date" | "intl">();
 // #1950 — default-on optimization for the CLI. Binaryen wasm-opt does
 // materially valuable, safe work the in-compiler passes don't (small-function
 // inlining, array.len-into-local, post-inline null-check cleanup, dead
@@ -206,11 +200,10 @@ const hostAccelerators = new Set<"js-string" | "regexp" | "date" | "intl">();
 // API keeps its opt-out default (no surprise behaviour change for library
 // users) — only the CLI flips.
 let optimize: boolean | 1 | 2 | 3 | 4 = 3;
-let target: "gc" | "linear" | "wasi" | "standalone" | undefined;
+let target: "linear" | "wasi" | "standalone" = "standalone";
 let allocator: "bump" | "arena-reset" | "analysis-stack" | undefined;
 let emitWit = false;
 let witPackageName: string | undefined;
-let allowFs = false;
 let quiet = false;
 let utf8Storage = false;
 // #1524 — dual-mode strict gate. `undefined` = let the compiler use its
@@ -231,11 +224,6 @@ let packageCacheDir: string | undefined;
 // `node:` import won't auto-enable over an explicit choice.
 let emulateNode = false;
 let emulateExplicit = false;
-// #2528/#2645/#2736 — the host environment, scoping the AMBIENT global surface
-// (DOM vs node) and node/deno emulation. Driven by the unified `--target
-// {web,node,deno}` axis. `undefined` preserves today's behaviour exactly
-// (DOM ambient surface loaded, byte-neutral).
-let platform: "web" | "node" | "deno" | undefined;
 const defines: Record<string, string> = {};
 // Skip TS semantic diagnostics. The option has always existed on the API
 // (`CompileOptions.skipSemanticDiagnostics`) and every dogfood script that
@@ -249,23 +237,15 @@ for (let i = 0; i < args.length; i++) {
   if (arg === "-o" || arg === "--out" || arg.startsWith("--out=")) {
     outDir = arg.startsWith("--out=") ? arg.slice("--out=".length) : args[++i];
   } else if (arg === "--target" || arg.startsWith("--target=")) {
-    // #2736 — `--target` is the SINGLE host/output axis. It accepts:
-    //   - the host environments: `web` (default), `node`, `deno` — these select
-    //     the ambient global surface (#2528/#2645) and leave the backend at its
-    //     WasmGC/JS-host default;
-    //   - `wasi` — the standalone WASI P1 output ABI (as today);
-    //   - the backend-lowering names `gc` / `linear` / `standalone` (kept for
-    //     back-compat; they are orthogonal backend choices, not host axes).
-    // Host values route to the internal `platform` field; backend values route
-    // to `target`. `--target wasi` keeps today's behaviour (backend + no
-    // platform scoping) and stays byte-identical.
+    // #2736 — `--target` is the single host/output axis. The JS host mode
+    // (`web`, `node`, `deno`, `gc`) left main with #8057 (#8110).
     const t = arg.startsWith("--target=") ? arg.slice("--target=".length) : args[++i];
-    if (t === "gc" || t === "linear" || t === "wasi" || t === "standalone") {
+    if (t === "linear" || t === "wasi" || t === "standalone") {
       target = t;
-    } else if (t === "web" || t === "node" || t === "deno") {
-      platform = t;
+    } else if (t === "gc" || t === "web" || t === "node" || t === "deno") {
+      exitJsHostModeRemoved(`--target ${t}`);
     } else {
-      console.error(`Unknown target: ${t} (expected web, node, deno, wasi, gc, linear, or standalone)`);
+      console.error(`Unknown target: ${t} (expected standalone, wasi or linear)`);
       process.exit(1);
     }
   } else if (arg === "--standalone") {
@@ -305,7 +285,7 @@ for (let i = 0; i < args.length; i++) {
     witPackageName = pkg;
     emitWit = true;
   } else if (arg === "--allow-fs") {
-    allowFs = true;
+    exitJsHostModeRemoved("--allow-fs");
   } else if (arg === "--quiet" || arg === "-q") {
     quiet = true;
   } else if (arg === "--utf8-storage") {
@@ -371,12 +351,7 @@ for (let i = 0; i < args.length; i++) {
     }
     hostBridge = value;
   } else if (arg === "--host-accelerator" || arg.startsWith("--host-accelerator=")) {
-    const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args[++i];
-    if (value !== "js-string" && value !== "regexp" && value !== "date" && value !== "intl") {
-      console.error(`Error: --host-accelerator expects js-string | regexp | date | intl (got ${value ?? "nothing"})`);
-      process.exit(1);
-    }
-    hostAccelerators.add(value);
+    exitJsHostModeRemoved("--host-accelerator");
   } else if (arg === "--explain") {
     explainMode = "text";
   } else if (arg === "--explain-json") {
@@ -437,14 +412,6 @@ if (!inputPath) {
   process.exit(1);
 }
 
-// #1554 — `--standalone` refuses all JS-host imports; `--allow-fs` enables
-// node:fs JS-host imports. Combining them silently violates standalone mode,
-// so reject at parse time.
-if (target === "standalone" && allowFs) {
-  console.error("error: --standalone and --allow-fs are mutually exclusive");
-  process.exit(1);
-}
-
 // #1856 — the bump/arena allocator only exists on the linear backend. The
 // WasmGC targets delegate object lifetime to the host GC, so `--allocator`
 // has nothing to act on there; reject it rather than silently ignore.
@@ -487,37 +454,22 @@ const dir = outDir ? resolve(outDir) : process.cwd();
 
 const compileOptions = {
   ...(optimize ? { optimize } : {}),
-  ...(target ? { target } : {}),
+  target,
   ...(allocator ? { allocator } : {}),
   ...(emitWit ? { wit: witPackageName ? { packageName: witPackageName } : true } : {}),
-  ...(allowFs ? { allowFs: true } : {}),
   ...(utf8Storage ? { utf8Storage: true } : {}),
   // (#4035) Only forward a non-default policy so `--host-bridge auto` stays
   // byte-identical to not passing the flag at all.
   ...(hostBridge !== "auto" ? { hostBridge } : {}),
-  // (#6708) Forward any spelling; the compiler owns the "auto" deprecation warning.
-  ...(hostAccelerators.size ? { hostAccelerators: [...hostAccelerators] } : {}),
   ...(linkedNamespaces.size ? { link: [...linkedNamespaces] } : {}),
   ...(packageLinking !== undefined ? { packageLinking } : {}),
   ...(packageCacheDir ? { packageCacheDir } : {}),
   ...(emulateNode ? { emulateNode: true } : {}),
   ...(skipSemanticDiagnostics ? { skipSemanticDiagnostics: true } : {}),
-  ...(platform ? { platform } : {}),
   fileName: absInput,
   ...(strictNoHostImports !== undefined ? { strictNoHostImports } : {}),
   ...(Object.keys(defines).length > 0 ? { define: defines } : {}),
 };
-
-// (#6978) A misplaced accelerator is a usage error: report it like one.
-if (hostAccelerators.size > 0) {
-  const { resolveCompileTargetProfile } = await import("./target-profile.js");
-  try {
-    resolveCompileTargetProfile(compileOptions);
-  } catch (e) {
-    console.error(`Error: ${e instanceof Error ? e.message : String(e)}`);
-    process.exit(1);
-  }
-}
 
 // #2771 — a single-file `compile()` reads exactly ONE file and strips every
 // import, so an entry that imports a relative `./helper` module leaves those
@@ -668,29 +620,14 @@ if (emitWit && result.wit) {
   console.log(`${witPath}  (${result.wit.length} chars)`);
 }
 
-// Post-compile run hint (#1590). Tells the user how to actually execute the
-// output, which otherwise requires trial-and-error (Wasmtime needs explicit
-// proposal flags; JS-host output needs the generated imports helper). Suppress
-// with --quiet for scripted use.
+// Post-compile run hint (#1590): every target is pure Wasm, runnable directly
+// under Wasmtime with the proposal flags this compiler emits — gc,
+// function-references, tail-call, exceptions (reference-types is on by
+// default). Do NOT recommend `-W all-proposals=y`: it also enables the
+// stack-switching proposal, which wasmtime 44/45 rejects at module load with
+// "the wasm_stack_switching feature is not supported on this compiler
+// configuration" and exits before running anything (#2511). Suppress with
+// --quiet for scripted use.
 if (!quiet && emittedWasmPath) {
-  if (target === "wasi" || target === "standalone" || target === "linear") {
-    // Pure Wasm, no JS host required — runnable directly under Wasmtime.
-    // Use the targeted proposal flags this compiler actually emits — gc,
-    // function-references, tail-call, exceptions (reference-types is on by
-    // default). Do NOT recommend `-W all-proposals=y`: it also enables the
-    // stack-switching proposal, which wasmtime 44/45 rejects at module load
-    // with "the wasm_stack_switching feature is not supported on this compiler
-    // configuration" and exits before running anything (#2511).
-    console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
-  } else {
-    // Default (gc) target emits JS-host imports; needs the generated helper.
-    console.log(
-      `\nThis is a JS-host build (default --target gc) — it needs the generated` +
-        ` ${name}.imports.js helper. To run with Node.js:\n` +
-        `  node --experimental-wasm-imported-strings -e "import('./${name}.imports.js')` +
-        `.then(async ({ createImports }) => { const { instance } = await WebAssembly.instantiate(` +
-        `require('fs').readFileSync('${emittedWasmPath}'), createImports()); /* call instance.exports.* */ })"\n` +
-        `For a pure-Wasm build runnable under Wasmtime, recompile with --standalone.`,
-    );
-  }
+  console.log(`\nTo run: wasmtime -W gc=y,function-references=y,tail-call=y,exceptions=y ${emittedWasmPath}`);
 }

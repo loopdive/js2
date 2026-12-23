@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 /**
  * #4458 — the LEGACY direct front-end mis-compiled type-erased wrapper

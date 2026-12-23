@@ -11,12 +11,12 @@
 // The `f64` step and constants it replaces are left in place and die in the
 // following hygiene round.
 
+import { signedNumberComparison } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { countersOf, definitionsOf, int32Constant, type CounterWrite } from "../analysis/induction.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {
   asValueId,
   mapNestedBuffers,
-  type IrBinop,
   type IrFunction,
   type IrInstr,
   type IrInstrBinary,
@@ -26,15 +26,6 @@ import {
 } from "../nodes.js";
 
 const I32: IrType = { kind: "val", val: { kind: "i32" } };
-
-const I32_COMPARE: Partial<Record<IrBinop, IrBinop>> = {
-  "f64.lt": "i32.lt_s",
-  "f64.le": "i32.le_s",
-  "f64.gt": "i32.gt_s",
-  "f64.ge": "i32.ge_s",
-  "f64.eq": "i32.eq",
-  "f64.ne": "i32.ne",
-};
 
 export function narrowCounters(fn: IrFunction): IrFunction {
   const ssa = slotSsaOf(fn);
@@ -77,7 +68,7 @@ export function narrowCounters(fn: IrFunction): IrFunction {
 
   /** `counter <cmp> integer constant` in either operand order, as an `i32` comparison. */
   const rewriteCompare = (compare: IrInstrBinary): IrInstr[] | undefined => {
-    const op = I32_COMPARE[compare.op];
+    const op = signedNumberComparison(compare.op);
     const lhs = narrowed.get(compare.lhs);
     const rhs = narrowed.get(compare.rhs);
     const other = int32Constant(defs.get(lhs === undefined ? compare.lhs : compare.rhs));

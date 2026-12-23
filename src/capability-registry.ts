@@ -3,12 +3,8 @@
 import type { HostImportInventoryEntry } from "./host-import-policy.js";
 import type { WasmModule, ValType } from "./ir/types.js";
 import type { CompileEnvironment } from "./target-profile.js";
-import {
-  DOM_CAPABILITY_IMPORTS,
-  DOM_CAPABILITY_PERMISSIONS,
-  DOM_INTERACTION_CAPABILITY_IMPORTS,
-  DOM_INTERACTION_CAPABILITY_PERMISSIONS,
-} from "./dom-capability-contract.js";
+import { domCapabilityImportContracts } from "./dom-capability-contract.js";
+import { DOM_CAPABILITY_HEADERS, type DomCapabilityId } from "./shared/contracts/dom-capability-ops.js";
 
 export type CapabilityProviderId = "js-host" | "wasi-preview1" | "node" | "embedder";
 
@@ -104,14 +100,24 @@ const capability = (
   id: string,
   permissions: readonly string[],
   providers: readonly CapabilityProviderDefinition[],
+  abiVersion: PlatformCapabilityDefinition["abiVersion"] = 1,
 ): PlatformCapabilityDefinition =>
   Object.freeze({
     id,
     abiNamespace: `js2wasm:capability/${id}`,
-    abiVersion: 1 as const,
+    abiVersion,
     permissions: Object.freeze([...permissions]),
     providers: Object.freeze([...providers]),
   });
+
+/** A DOM capability's header and closed embedder import contract come from the operation table. */
+const domCapability = (id: DomCapabilityId): PlatformCapabilityDefinition =>
+  capability(
+    id,
+    DOM_CAPABILITY_HEADERS[id].permissions,
+    [provider("embedder", ["none"], "env", domCapabilityImportContracts(id), true)],
+    DOM_CAPABILITY_HEADERS[id].version,
+  );
 
 const TIMER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract[] = Object.freeze([
   Object.freeze({
@@ -150,16 +156,16 @@ const CLOCK_EMBEDDER_PROVIDER_IMPORTS: readonly CapabilityProviderImportContract
 ]);
 
 /**
- * Versioned capability contracts already backed by more than one real target
- * provider. The source program names the standard API; target/provider policy
- * chooses one of these ABIs without changing source semantics.
+ * Versioned capability contracts backed by real target providers. The source
+ * program names the standard API; target/provider policy chooses one of these
+ * ABIs without changing source semantics. (#8057) The JS host providers left
+ * main with the JS host mode.
  */
 export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapabilityDefinition>> = Object.freeze({
   clock: capability(
     "clock",
     ["clock:read"],
     [
-      provider("js-host", ["javascript"], "env", [{ name: "__date_now", kind: "func", params: [], results: ["f64"] }]),
       provider("wasi-preview1", ["wasi"], "wasi_snapshot_preview1", [
         { name: "clock_time_get", kind: "func", params: ["i32", "i64", "i32"], results: ["i32"] },
       ]),
@@ -170,55 +176,18 @@ export const PLATFORM_CAPABILITY_REGISTRY: Readonly<Record<string, PlatformCapab
     "randomness",
     ["random:read"],
     [
-      provider("js-host", ["javascript"], "env", [
-        { name: "Math_random", kind: "func", params: [], results: ["f64"] },
-        // (#6749) Web Crypto entropy; no native fallback (#1503/#6659).
-        { name: "__crypto_get_random_values", kind: "func", params: ["externref"], results: ["externref"] },
-        { name: "__crypto_random_uuid", kind: "func", params: [], results: ["externref"] },
-      ]),
       provider("wasi-preview1", ["wasi", "none"], "wasi_snapshot_preview1", [
         { name: "random_get", kind: "func", params: ["i32", "i32"], results: ["i32"] },
       ]),
     ],
   ),
-  console: capability("console", ["console:write"], [provider("js-host", ["javascript"], "env")]),
   timers: capability(
     "timers",
     ["timers:schedule"],
-    [
-      provider("js-host", ["javascript"], "env", TIMER_PROVIDER_IMPORTS),
-      provider("embedder", ["none", "unknown"], "env", TIMER_PROVIDER_IMPORTS),
-    ],
+    [provider("embedder", ["none", "unknown"], "env", TIMER_PROVIDER_IMPORTS)],
   ),
-  dom: capability("dom", DOM_CAPABILITY_PERMISSIONS, [
-    provider(
-      "embedder",
-      ["none"],
-      "env",
-      DOM_CAPABILITY_IMPORTS.map(({ name, params, results }) => ({
-        name,
-        kind: "func" as const,
-        params,
-        results,
-      })),
-      true,
-    ),
-  ]),
-  "dom-interaction": capability("dom-interaction", DOM_INTERACTION_CAPABILITY_PERMISSIONS, [
-    provider(
-      "embedder",
-      ["none"],
-      "env",
-      DOM_INTERACTION_CAPABILITY_IMPORTS.map(({ name, params, results }) => ({
-        name,
-        kind: "func" as const,
-        params,
-        results,
-      })),
-      true,
-    ),
-  ]),
-  "module-loader": capability("module-loader", ["module:load"], [provider("js-host", ["javascript"], "env")]),
+  dom: domCapability("dom"),
+  "dom-interaction": domCapability("dom-interaction"),
 });
 
 function valTypeName(type: ValType): string {

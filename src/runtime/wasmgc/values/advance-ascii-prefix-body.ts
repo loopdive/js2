@@ -2,6 +2,9 @@
 
 import {
   ASCII_TOKEN_REGION_BITMAP,
+  ASCII_TOKEN_REGION_CONSUME,
+  ASCII_TOKEN_REGION_EXIT,
+  ASCII_TOKEN_REGION_SKIP,
   ASCII_TOKEN_REGION_PARAMETERS,
   ASCII_TOKEN_REGION_PUNCTUATION,
   ASCII_TOKEN_REGION_PUNCTUATION_BITMAP,
@@ -20,8 +23,9 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
 } from "./ordinary-object-descriptor-common.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import { localGet } from "./emit-idioms.js";
 import { buildFlatStringView } from "./string-substring-body.js";
 
 import { buildTriviaOptionGuards, buildTriviaStep } from "./scan-proven-trivia.js";
@@ -366,6 +370,81 @@ function punctuationDispatch(character: number, authenticate: readonly Instr[], 
   };
 }
 
+/** Probe the branch before its first observable read. The inner block
+ * catches every guard miss. Its success edge leaves the if with a checked
+ * ASCII code unit and a native cursor. A displaced key, non-data property,
+ * replaced method or unproved loop step resumes at the source condition.
+ * Nothing writes the user-visible cursor until the exit is certain. */
+function dispatchCursor(
+  frame: ReturnType<typeof cursorLocals>,
+  entry: number,
+  read: readonly Instr[],
+  proof: readonly Instr[],
+  punctuation: Instr,
+): Instr[] {
+  const { position, cursor, start, length, character, destination } = frame;
+  const scan: Instr = {
+    op: "loop",
+    blockType: empty,
+    body: [
+      get(cursor),
+      get(length),
+      { op: "i32.ge_u" },
+      miss(2),
+      ...read,
+      tee(character),
+      n(ASCII_TOKEN_REGION_WORD),
+      { op: "i32.ge_u" },
+      miss(2),
+      ...matchBitmap(character, ASCII_TOKEN_REGION_EXIT),
+      { op: "br_if", depth: 1 },
+      ...matchBitmap(character, ASCII_TOKEN_REGION_CONSUME),
+      { op: "i32.eqz" },
+      miss(2),
+      get(cursor),
+      n(1),
+      { op: "i32.add" },
+      set(cursor),
+      { op: "br", depth: 0 },
+    ],
+  };
+  return [
+    get(ASCII_TOKEN_REGION_SKIP),
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        {
+          op: "block",
+          blockType: empty,
+          body: [
+            ...proof,
+            { op: "block", blockType: empty, body: [scan] },
+            get(cursor),
+            get(start),
+            { op: "i32.ne" },
+            { op: "if", blockType: empty, then: writePosition(entry, position, cursor) },
+            { op: "br", depth: 1 },
+          ],
+        },
+        { op: "br", depth: 1 },
+      ],
+      else: [...read, tee(character), n(ASCII_TOKEN_REGION_WORD), { op: "i32.ge_u" }, miss(1)],
+    },
+    // The punctuation arm may still select the ordinary dispatch for the same character.
+    get(destination),
+    get(position),
+    field(entry, PROP_ENTRY_FIELD.value),
+    { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
+    punctuation,
+    get(character),
+    ...matchBitmap(character, ASCII_TOKEN_REGION_BITMAP),
+    n(ASCII_TOKEN_REGION_WORD_SHIFT),
+    { op: "i32.shl" },
+    { op: "i32.or" },
+  ];
+}
+
 function triviaAtCursor(
   d: CursorOperands,
   mode: Extract<CursorMode, { kind: "trivia" }>,
@@ -490,7 +569,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     miss(),
     get(raw),
     cast(methodBag),
-    field(methodBag, ASCII_METHOD_IDENTITY_FIELD),
+    field(methodBag, k.firstSlot),
     get(source),
     call(k.sameValue),
     { op: "i32.eqz" },
@@ -568,42 +647,34 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           miss(),
         ]
       : [];
-  const punctuation =
-    mode.kind === "dispatch"
-      ? punctuationDispatch(
-          character,
-          [
-            ...checkDescriptor(position, true),
-            ...verifySourceMethod(
-              mode.methodBag,
-              asciiTokenRegionOperand("other"),
-              asciiTokenRegionOperand("otherSource"),
-            ),
-          ],
-          writePosition(entry, position, cursor, [n(1), { op: "i32.add" }]),
-        )
-      : undefined;
-  const dispatch: Instr[] = [
-    ...charAtCursor,
-    tee(character),
-    n(ASCII_TOKEN_REGION_WORD),
-    { op: "i32.ge_u" },
-    miss(),
-    // Commit once the fallback is no longer needed. No property has been written before this point.
-    get(destination),
-    get(position),
-    field(entry, PROP_ENTRY_FIELD.value),
-    { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
-    ...(punctuation ? [punctuation] : []),
-    get(character),
-    ...matchBitmap(character, ASCII_TOKEN_REGION_BITMAP),
-    n(ASCII_TOKEN_REGION_WORD_SHIFT),
-    { op: "i32.shl" },
-    { op: "i32.or" },
-  ];
   const answer: Instr[] =
     mode.kind === "dispatch"
-      ? dispatch
+      ? dispatchCursor(
+          frame,
+          entry,
+          charAtCursor,
+          [
+            ...checkDescriptor(position, true),
+            ...falsy(context, asciiTokenRegionOperand("preserve"), mode.toBoolean),
+            ...verifySourceMethod(
+              mode.methodBag,
+              asciiTokenRegionOperand("skip"),
+              asciiTokenRegionOperand("skipSource"),
+            ),
+          ],
+          punctuationDispatch(
+            character,
+            [
+              ...checkDescriptor(position, true),
+              ...verifySourceMethod(
+                mode.methodBag,
+                asciiTokenRegionOperand("other"),
+                asciiTokenRegionOperand("otherSource"),
+              ),
+            ],
+            writePosition(entry, position, cursor, [n(1), { op: "i32.add" }]),
+          ),
+        )
       : [
           {
             op: "block",
@@ -617,7 +688,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
               ? [
                   ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
                   ...publish,
-                  ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [get(data)]),
+                  ...neutralToGc(buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [localGet(data)])),
                   { op: "extern.convert_any" } as const,
                 ]
               : [],

@@ -55,13 +55,13 @@ describe("#6660 standalone perf lanes are independent of the JS-host gate", () =
     expect(staticCompiles).toBe(0);
   });
 
-  it("a host-blocked package measures BOTH standalone lanes through their own (bounded) compile", async () => {
+  it("a bounded run measures BOTH standalone lanes through their own child compile", async () => {
     const childRuns: string[] = [];
     const lanes = await resolveStandalonePerfLanes({
-      hostBlocked: true,
+      bounded: true,
       selected: ALL_SELECTED,
       inProcess: () => {
-        throw new Error("a host-blocked package must use the bounded child, not the unbounded in-process lane");
+        throw new Error("a bounded run must use the child, not the unbounded in-process lane");
       },
       inChild: (lane: string) => {
         childRuns.push(lane);
@@ -76,17 +76,17 @@ describe("#6660 standalone perf lanes are independent of the JS-host gate", () =
     for (const lane of Object.values(lanes)) expect(lane.diagnostic).not.toBe(HOST_DIAGNOSTIC);
   });
 
-  it("an unblocked package measures in process; unselected lanes are skipped, not compiled", async () => {
+  it("an in-process run measures in process; unselected lanes are skipped, not compiled", async () => {
     const inProcessRuns: string[] = [];
     const lanes = await resolveStandalonePerfLanes({
-      hostBlocked: false,
+      bounded: false,
       selected: { "standalone-static": false, "standalone-dynamic": true },
       inProcess: async (lane: string) => {
         inProcessRuns.push(lane);
         return ownLane(lane);
       },
       inChild: () => {
-        throw new Error("an unblocked package needs no child");
+        throw new Error("an in-process run needs no child");
       },
     });
     expect(inProcessRuns).toEqual(["standalone-dynamic"]);
@@ -99,6 +99,9 @@ describe("#6660 standalone perf lanes are independent of the JS-host gate", () =
     const body = source.slice(source.indexOf("async function perfNpmCompatPackage("));
     const perfFn = body.slice(0, body.indexOf("\n}\n"));
     expect(perfFn).toContain("resolveStandalonePerfLanes(");
+    // (#8054) No package-entry result picks the route: a refresh always bounds a generic lane's Prepared compile.
+    expect(perfFn).toContain("bounded: !perfOnly,");
+    expect(perfFn).not.toMatch(/\breport\b/);
     expect(perfFn).not.toMatch(/blocked\?\.standalone/);
     expect(perfFn).not.toMatch(/blocked\?\.standaloneDynamic/);
   });

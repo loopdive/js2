@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("global isNaN() (#941)", () => {
   it("isNaN(NaN) returns true (1)", async () => {

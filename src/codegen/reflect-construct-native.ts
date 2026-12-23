@@ -316,20 +316,6 @@ export function fillReflectIsConstructor(ctx: CodegenContext): void {
   // provider's class and the consumer's `new NS.C(…)` never asked the module
   // that owns it. No-op in the JS-host lane, which has the class mirror.
   body.push(...classObjectIdentityArms(ctx, 1, [{ op: "i32.const", value: 1 }, { op: "return" }]));
-  // An actual caller-owned JS constructor remains the same admitted object;
-  // the narrow adapter reports only its callable/constructible bits.
-  const boundaryKindIdx = ctx.funcMap.get("__boundary_object_callable_kind");
-  if (boundaryKindIdx !== undefined) {
-    body.push(
-      { op: "local.get", index: 0 },
-      { op: "call", funcIdx: boundaryKindIdx },
-      { op: "i32.const", value: 2 },
-      { op: "i32.and" },
-      { op: "i32.eqz" },
-      { op: "i32.eqz" },
-      { op: "return" },
-    );
-  }
   body.push({ op: "i32.const", value: 0 });
   fn.body = body;
 }

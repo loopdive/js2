@@ -7,7 +7,7 @@ import {
   compile,
   readFileSync,
   resolve,
-} from "./helpers.js";
+} from "./standalone-helpers.js";
 
 describe("New expression with spread arguments (#213)", () => {
   it("spread-sngl-empty: new function(){}(...[])", async () => {

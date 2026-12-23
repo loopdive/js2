@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("Symbol.iterator computed property on classes", () => {
   it("class with [Symbol.iterator] method compiles to @@iterator field", async () => {

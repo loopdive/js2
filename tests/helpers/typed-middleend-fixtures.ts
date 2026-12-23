@@ -3,7 +3,7 @@
 import { asBlockId, asValueId, irVal, type IrFunction, type IrInstr } from "../../src/ir/nodes.js";
 import type { IrSourceId, IrUnitId } from "../../src/shared/contracts/ir-identity.js";
 import type { IrTerminalUnitRecord } from "../../src/ir/identity.js";
-import type { PreparedIrProgramProducerInput } from "../../src/ir/program.js";
+import type { PreparedIrProgramProducerInput } from "../../src/ir/prepared-program/program.js";
 
 export const f64 = irVal({ kind: "f64" });
 export const externref = irVal({ kind: "externref" });

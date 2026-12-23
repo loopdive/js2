@@ -36,7 +36,7 @@ export function tryEmitNativeTrimLength(
 ): ValType | undefined {
   if (!ts.isPropertyAccessExpression(call.expression)) return undefined;
   const callee = call.expression;
-  if (!receiverValues || !ctx.nativeStrings || callee.name.text !== "trim" || call.arguments.length !== 0) {
+  if (!receiverValues || callee.name.text !== "trim" || call.arguments.length !== 0) {
     return undefined;
   }
   const trimLengthIdx = ctx.nativeStrHelpers.get(STR_TRIM_LENGTH_FN);

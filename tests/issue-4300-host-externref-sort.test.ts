@@ -9,7 +9,7 @@ async function run(source: string): Promise<number> {
     fileName: "host-array-sort.js",
     platform: "node",
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);

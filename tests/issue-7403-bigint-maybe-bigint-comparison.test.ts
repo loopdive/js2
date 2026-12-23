@@ -80,7 +80,7 @@ const STATIC_MIXED =
   "export function main(): number { const a: number = 1; const c: bigint = 2n; const d: number = 2.5; const n: number = NaN; " +
   "return (a < c ? 1 : 0) + (c > 1.5 ? 2 : 0) + (d < c ? 4 : 0) + (n < c ? 8 : 0) + (c < n ? 16 : 0) + (c >= 2 ? 32 : 0); }";
 
-describe.each(["gc", "standalone"] as const)("#7403 — comparisons with a maybe-BigInt operand (%s)", (target) => {
+describe.each(["standalone"] as const)("#7403 — comparisons with a maybe-BigInt operand (%s)", (target) => {
   it.each(RELATIONAL_ROWS)("`%s` holding %s against %s: < <= > >= both ways", async (type, value, k) => {
     expect(await runMain(relational(type, value, k), target)).toBe(nodeRelational(value, k));
   });

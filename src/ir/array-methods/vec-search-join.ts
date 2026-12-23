@@ -3,7 +3,7 @@
 /**
  * (#7108) IR lowering of `Array.prototype.indexOf` / `lastIndexOf` /
  * `includes` / `join` on a vec receiver whose element family the selector
- * proved (`number`, `string` or `boolean`, see `./selection.ts`).
+ * proved (`number`, `string` or `boolean`, see `../../legacy/ir-bridge/selection/array-methods-selection.ts`).
  *
  * Every method is a counted scan over the vec built from existing IR
  * primitives (`vec.len`, `vec.get`, slots, `for.loop`, `if.stmt`,
@@ -32,10 +32,10 @@
  */
 
 import { ts } from "../../ts-api.js";
-import { isF64Hole } from "../array-element-lowering.js";
+import { isF64Hole } from "../arrays/array-element-lowering.js";
 import type { IrFunctionBuilder } from "../builder.js";
-import { irBool } from "../boolean-brand.js";
-import { emitF64IsUndefined } from "../f64-undefined-marker.js";
+import { irBool } from "../numeric/boolean-brand.js";
+import { emitF64IsUndefined } from "../numeric/f64-undefined-marker.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { asVal, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";

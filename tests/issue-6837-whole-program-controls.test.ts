@@ -11,22 +11,22 @@ import { analyzeMultiSource } from "../src/checker/index.js";
 import { runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import type { PreparedIrPresentationArtifacts } from "../src/compiler/ir-program-presentation.js";
 import { buildCompiledAdapterImports, instantiateWasm } from "../src/index.js";
-import { captureTypedIrProgramInput, prepareIrProgramSources } from "../src/ir/program-source.js";
-import * as typed from "../src/ir/program-prepare-ir.js";
-import * as middleend from "../src/ir/program-middleend-ir.js";
+import { captureTypedIrProgramInput, prepareIrProgramSources } from "../src/ir/prepared-program/program-source.js";
+import * as typed from "../src/ir/prepared-program/program-prepare-ir.js";
+import * as middleend from "../src/ir/prepared-program/program-middleend-ir.js";
 import * as encoding from "../src/ir/analysis/encoding.js";
 import * as ownership from "../src/ir/analysis/ownership.js";
 import * as escapeAnalysis from "../src/ir/analysis/escape.js";
 import * as legacy from "../src/ir/passes/gvn.js";
 import { createGvnCounters } from "../src/ir/passes/gvn-core.js";
 import type { IrPreparationControls } from "../src/ir/program/controls.js";
-import type { PreparedIrProgram } from "../src/ir/program.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/program-consumer.js";
+import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../src/ir/prepared-program/program-consumer.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 
 type Backend = "wasmgc" | "linear";
 const APPLICATION: Record<string, string> = {
@@ -126,7 +126,7 @@ function input(files: Record<string, string>, backend: Backend) {
     sourcesContent: new Map(ast.sourceFiles.map((source) => [source.fileName, source.text])),
     diagnosticAnchor: ast.entryFile,
     options: {
-      target: backend === "linear" ? ("linear" as const) : ("gc" as const),
+      target: backend === "linear" ? ("linear" as const) : ("standalone" as const),
       sourceMap: false,
       optimize: false,
       moduleName: "whole-program-controls",

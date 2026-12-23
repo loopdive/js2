@@ -18,9 +18,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compileProject, instantiateLinkedProject } from "../src/index.js";
-import { buildCompiledImports, wrapExports } from "../src/runtime.js";
-import { getWebHostConstructors } from "../src/runtime/web-host-constructors.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENTRY = join(HERE, "fixtures", "issue-5356", "entry.js");
@@ -32,7 +30,6 @@ async function loadFixture(): Promise<FixtureExports> {
   const result = await compileProject(ENTRY, {
     allowJs: true,
     skipSemanticDiagnostics: true,
-    target: "gc",
     platform: "web",
     experimentalIR: true,
     emitWat: false,
@@ -42,18 +39,10 @@ async function loadFixture(): Promise<FixtureExports> {
     throw new Error(`compile failed:\n${result.errors.map((error) => error.message).join("\n")}`);
   }
   expect(WebAssembly.validate(result.binary)).toBe(true);
-  const imports = buildCompiledImports(result, getWebHostConstructors()) as unknown as WebAssembly.Imports & {
-    setInstance?: (instance: WebAssembly.Instance) => void;
-    __setInstance?: (instance: WebAssembly.Instance) => void;
-  };
-  const { instance } = result.linkedModules?.length
-    ? await instantiateLinkedProject(result, imports)
-    : await WebAssembly.instantiate(result.binary, imports);
-  imports.setInstance?.(instance);
-  imports.__setInstance?.(instance);
+  const instance = await instantiateWithRuntime(result);
   (instance.exports as Record<string, unknown>).__module_init &&
     ((instance.exports as Record<string, () => void>).__module_init as () => void)();
-  return wrapExports(instance, { signatures: result.exportSignatures }) as FixtureExports;
+  return instance.exports as Record<string, any> as FixtureExports;
 }
 
 function fixture(): Promise<FixtureExports> {

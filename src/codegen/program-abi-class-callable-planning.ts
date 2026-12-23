@@ -8,7 +8,7 @@ import {
 } from "../ir/callable-bindings.js";
 import type { IrBindingId, IrClassId, IrUnitId, IrUnitKind } from "../ir/identity.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { ProgramAbiInvariantError, type ProgramAbiCallableSignature } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError, type ProgramAbiCallableSignature } from "../ir/prepared-program/program-abi.js";
 import type { FuncHandle, FuncTypeDef, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import { classMemberFuncKey } from "./class-member-keys.js";

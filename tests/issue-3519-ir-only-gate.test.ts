@@ -22,7 +22,7 @@ function emitted(name: string, legacyBodyEmitted = false): IrObservedOutcome {
     line: 1,
     column: 1,
     backend: "wasmgc",
-    target: "gc",
+    target: "standalone",
     legacyBodyEmitted,
     irBodyEmitted: true,
     kind: "emitted",

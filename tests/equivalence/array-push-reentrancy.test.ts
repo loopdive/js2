@@ -7,8 +7,7 @@
 // an argument that mutated the same array was evaluated against stale state
 // and its own writes were overwritten. Each row is diffed against native JS.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { assertEquivalent, evaluateAsJs } from "./helpers.js";
+import { compile, assertEquivalent, evaluateAsJs } from "./standalone-helpers.js";
 
 const run = (body: string) => `export function test(): string {\n${body}\n}`;
 

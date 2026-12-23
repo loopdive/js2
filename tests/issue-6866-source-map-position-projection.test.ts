@@ -5,7 +5,7 @@ import { createDerivedIrUnitId } from "../src/shared/contracts/identity-values.j
 import { ts } from "../src/ts-api.js";
 import { buildIrUnitInventory } from "../src/ir/identity.js";
 import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
-import { createPreparedSourceMapProjector } from "../src/ir/program-source.js";
+import { createPreparedSourceMapProjector } from "../src/ir/prepared-program/program-source.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 
 const leaves = import.meta.glob("../src/ir/program/source-map-position.ts", { eager: true });

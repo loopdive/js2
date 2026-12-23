@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-async function run(source: string, target: "gc" | "standalone" = "gc"): Promise<number> {
+async function run(source: string, target: "standalone" | "standalone" = "gc"): Promise<number> {
   const result = await compile(source, {
     fileName: "issue-4717.ts",
     skipSemanticDiagnostics: true,
@@ -20,7 +20,7 @@ async function run(source: string, target: "gc" | "standalone" = "gc"): Promise<
 }
 
 describe("#4717 nested array assignment undefined propagation", () => {
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     describe(target, () => {
       it("uses undefined for a missing nested rest element after null", async () => {
         expect(

@@ -68,7 +68,7 @@ export function createPackageEntryHarness({
   setup,
   issue = null,
   timeoutMs = 120_000,
-  compileOptions = { allowJs: true, skipSemanticDiagnostics: true, target: "gc", platform: "node" },
+  compileOptions = { allowJs: true, skipSemanticDiagnostics: true, target: "standalone" },
 }) {
   return async function runHarness({ quiet = false } = {}) {
     const log = quiet ? () => {} : (...values) => console.log(...values);

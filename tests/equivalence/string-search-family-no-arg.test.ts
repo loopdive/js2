@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #5160 — zero-argument `includes()`, `startsWith()` and `search()`. In the gc
 // (JS-host) lane the absent externref search slot used to be padded with

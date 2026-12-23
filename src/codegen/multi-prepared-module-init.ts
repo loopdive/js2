@@ -2,13 +2,13 @@
 
 import type { MultiTypedAST } from "../checker/index.js";
 import type { IrIntegrationLoweringPlans } from "../ir/ast-lowering-plans.js";
-import type { IrModuleInitParityReport, IrModuleInitPlanningEvidence } from "../ir/module-init-plan.js";
-import { collectModuleInitPopulation } from "../ir/module-init.js";
+import type { IrModuleInitParityReport, IrModuleInitPlanningEvidence } from "../ir/modules/module-init-plan.js";
+import { collectModuleInitPopulation } from "../ir/modules/module-init.js";
 import type { IrSourceId, IrUnitId } from "../ir/identity.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrIntegrationReport } from "../ir/integration.js";
-import type { IrSelection } from "../ir/select.js";
+import type { IrIntegrationReport } from "../legacy/ir-bridge/integration.js";
+import type { IrSelection } from "../legacy/ir-bridge/selection/select.js";
 import type { FuncHandle, Instr, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext, CodegenOptions } from "./context/types.js";

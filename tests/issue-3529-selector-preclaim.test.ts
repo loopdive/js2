@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { compile, type IrObservedOutcome, type IrUnsupportedCode } from "../src/index.js";
 import type { IrClassShape } from "../src/ir/nodes.js";
 import { classifyIrFailure, evaluateIrOutcomePolicy } from "../src/ir/outcomes.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { ts } from "../src/ts-api.js";
 import { createTestIrClassId } from "./helpers/ir-identities.js";
 
@@ -192,9 +192,8 @@ describe("#3529 selector preclaim capability parity", () => {
     const selection = planIrCompilation(sourceFile, {
       experimentalIR: true,
       trackFallbacks: true,
+      // No snapshot resolver: the lane has no clock.
       isAmbientBinding: (node) => node.text === "Date",
-      hostDateSnapshots: (expression) => ({ expression, getterCalls: new Set() }),
-      supportsBackendCapability: () => false,
     });
     expect(selection.fallbacks?.find((fallback) => fallback.name === "test")?.reason).toBe(
       "date-constructor-unsupported",

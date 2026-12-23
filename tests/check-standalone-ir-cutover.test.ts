@@ -381,8 +381,8 @@ describe("standalone IR cutover JSONL collector", () => {
 
   it("requires a real successful standalone record", () => {
     const nonStandalone = cleanIrEnvelope();
-    nonStandalone.audit.target = "gc";
-    for (const entry of nonStandalone.audit.legacyEntries) entry.target = "gc";
+    nonStandalone.audit.target = "wasi";
+    for (const entry of nonStandalone.audit.legacyEntries) entry.target = "wasi";
     const report = evaluateIrCutoverAuditJsonl(jsonl(nonStandalone));
     expect(report.ok).toBe(false);
     expect(report.counts.ignoredNonStandalone).toBe(1);

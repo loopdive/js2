@@ -112,7 +112,7 @@ const CASES: Array<[string, string, string]> = [
 ];
 
 describe("#6673 closures inherit the captures of the declarations they invoke", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const [name, source, expected] of CASES) {
       it(`${target}: ${name}`, async () => {
         expect(await run(source, target)).toBe(expected);

@@ -146,15 +146,4 @@ export function t() { return new Intl.ListFormat().format(["a", "b"]) === "mine"
     expect(imports).toEqual([]);
     expect(exports.t!()).toBe(1);
   });
-
-  // Anti-vacuity control: the JS-host lane still binds the ICU-backed host
-  // constructor — the prelude is host-free-target-only.
-  it("JS-host lane keeps the Intl_ListFormat host bridge", async () => {
-    const result = await compile(
-      `export function t(): string { return new Intl.ListFormat("en").format(["a", "b"]); }`,
-      { fileName: "input.ts" },
-    );
-    expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
-    expect(result.imports.map((i) => i.name)).toContain("Intl_ListFormat_new");
-  });
 });

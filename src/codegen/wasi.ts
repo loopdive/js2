@@ -1577,7 +1577,7 @@ export function ensureWasiStartExnPrinter(ctx: CodegenContext): number {
   const helperName = "__wasi_start_print_exn";
   const existing = ctx.funcMap.get(helperName);
   if (existing !== undefined) return existing;
-  if (!ctx.wasi || ctx.exnTagIdx < 0 || !ctx.nativeStrings) return -1;
+  if (!ctx.wasi || ctx.exnTagIdx < 0) return -1;
   if (!ctx.linkNodeShims && ctx.wasiFdWriteIdx < 0) return -1;
 
   // Ensure dependencies first (append functions / possible late import) so this

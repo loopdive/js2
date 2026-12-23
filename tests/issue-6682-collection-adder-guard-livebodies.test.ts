@@ -92,7 +92,7 @@ export function nullAdderThrows(): number {
 `;
 
 describe("#6682 collection adder guard keeps liveBodies balanced", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     describe(target, () => {
       it("compiles the redactConfig shape and answers the redacted snapshot", async () => {
         const exports = await run(target, REDACT_SHAPE);

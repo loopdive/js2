@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 
 type Target = "standalone" | "gc";
-const TARGETS: readonly Target[] = ["standalone", "gc"];
+const TARGETS: readonly Target[] = ["standalone"];
 
 async function compileFor(source: string, target: Target, js = false) {
   const result = await compile(source, {

@@ -41,6 +41,7 @@ export function nativeGeneratorFrameDependencies(
   tx: PhysicalModuleReservations,
   lane: GeneratorFrameLane,
   errors: NativeErrorReservations,
+  generators: NativeGeneratorFrameDependencies["generators"],
   common: Pick<NativeFrameCommonDependencies, "tag" | "calls" | "assertAccepted">,
 ): NativeGeneratorFrameDependencies {
   const undefinedValue = lane.number?.dynamicValues?.undefinedValue;
@@ -49,6 +50,7 @@ export function nativeGeneratorFrameDependencies(
   const { boxNumber, unboxNumber } = lane.number.values.functions;
   return {
     ...common,
+    generators,
     bridges: new Map([
       ["number.box", boxNumber],
       ["number.unbox", unboxNumber],

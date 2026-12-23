@@ -34,7 +34,7 @@ describe("source-free whole-program runtime demand scans", () => {
   });
 
   it("loads demand and validation leaves in a fresh process whose frontend barrier fires", () => {
-    const loader = `export async function resolve(specifier, context, next) { const value = await next(specifier, context); if (/(?:\\/src\\/ts-api\\.|\\/src\\/checker\\/|\\/src\\/ir\\/(?:from-ast|async-prepare|async-linear-prepare)\\.|\\/node_modules\\/typescript\\/)/.test(value.url)) throw new Error('frontend-barrier:' + value.url); return value; }`;
+    const loader = `export async function resolve(specifier, context, next) { const value = await next(specifier, context); if (/(?:\\/src\\/ts-api\\.|\\/src\\/checker\\/|\\/src\\/ir\\/(?:from-ast|async-prepare|async\\/async-linear-prepare)\\.|\\/node_modules\\/typescript\\/)/.test(value.url)) throw new Error('frontend-barrier:' + value.url); return value; }`;
     const demandUrl = new URL("../src/ir/program-runtime-demands.ts", import.meta.url).href;
     const validatorUrl = new URL("../src/ir/program-validation.ts", import.meta.url).href;
     const frontendUrl = new URL("../src/ts-api.ts", import.meta.url).href;

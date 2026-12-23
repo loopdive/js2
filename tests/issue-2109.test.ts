@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 // #2109 — BigInt mixed loose-equality against a string must use ToNumber
 // (§7.1.4 StringToNumber via `Number()`), NOT `parseFloat`. `parseFloat`

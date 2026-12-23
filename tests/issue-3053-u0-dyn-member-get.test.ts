@@ -84,7 +84,7 @@ async function standaloneExports(): Promise<Record<string, () => number>> {
 }
 
 async function gcExports(): Promise<Record<string, () => number>> {
-  const r = await compileForced(SOURCE); // default target: "gc" (host mode)
+  const r = await compileForced(SOURCE); // default target: "standalone" (host mode)
   expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(r.binary), "gc module must be valid Wasm").toBe(true);
   const imports = buildImports(r.imports, undefined, r.stringPool);

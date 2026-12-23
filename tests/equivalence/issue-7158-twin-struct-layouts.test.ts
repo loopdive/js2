@@ -15,11 +15,9 @@
 // (JSON.stringify, for…in, getOwnPropertyNames, Object.assign, hasOwnProperty,
 // `__extern_get`) the same finalize-time arms as standalone.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const ALL = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

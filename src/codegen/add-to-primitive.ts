@@ -69,7 +69,7 @@ import { stringConstantExternrefInstrs } from "./native-strings.js";
  * in the dispatch), and anything statically numeric or string.
  */
 export function admitsObjectAdd(ctx: CodegenContext, left: ts.Type, right: ts.Type): boolean {
-  if (!ctx.nativeStrings || ctx.anyStrTypeIdx < 0) return false;
+  if (ctx.anyStrTypeIdx < 0) return false;
   if ((left.flags & TO_PRIMITIVE_EXCLUDED_FLAGS) !== 0 || (right.flags & TO_PRIMITIVE_EXCLUDED_FLAGS) !== 0) {
     return false;
   }

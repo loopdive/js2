@@ -58,7 +58,7 @@ async function compileValidate(src: string, target: "standalone" | "wasi" | "gc"
 }
 
 describe("#1916 S1 — late-import-after-bodies programs stay valid through the resolver seam", () => {
-  for (const target of ["standalone", "wasi", "gc"] as const) {
+  for (const target of ["standalone", "wasi"] as const) {
     it(`assignment-form closure late-shift shape [${target}]`, async () => {
       await compileValidate(assignAfterBodies, target);
     });
@@ -96,7 +96,7 @@ describe("#1916 S3a — stable-regime handles (two-regime coexistence)", () => {
       const s: string = hex + fixed;                // native-string helpers churn
       return s.length + g();                        // "ff1.5".length + 2 = 7
     }`;
-    for (const target of ["standalone", "wasi", "gc"] as const) {
+    for (const target of ["standalone", "wasi"] as const) {
       const r = await compile(src, { target });
       expect(r.errors ?? []).toEqual([]);
       await WebAssembly.compile(r.binary);

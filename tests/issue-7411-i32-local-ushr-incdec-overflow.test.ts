@@ -30,7 +30,7 @@ const CASES: readonly (readonly [string, number])[] = [
   ["let x: number = 2147483647; x += 1; return x;", 2147483648],
 ];
 
-describe.each(["gc", "standalone"] as const)("#7411 — i32 locals keep JavaScript's number range (%s)", (target) => {
+describe.each(["standalone"] as const)("#7411 — i32 locals keep JavaScript's number range (%s)", (target) => {
   for (const experimentalIR of [undefined, false] as const) {
     const pipeline = experimentalIR === false ? "legacy" : "default";
     for (const [body, expected] of CASES) {

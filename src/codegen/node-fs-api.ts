@@ -13,6 +13,7 @@ import { isKnownMember, isMemberSatisfiable } from "../checker/node-capability-m
 import { isStringType } from "../checker/type-mapper.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { ts } from "../ts-api.js";
+import { JS_HOST_MODE_BRANCH } from "../target-profile.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { emitDataViewToWriteScratch } from "./dataview-native.js";
@@ -314,9 +315,9 @@ export function tryCompileNodeFsCall(
 
   // #1772 P2-a — deliberate "no provider" compile error. A `node:fs` member that
   // the program imported, is known to the capability map, but is NOT satisfiable
-  // under the active target (e.g. path-based `readFileSync` under standalone WASI
-  // with no `--allow-fs`), must error here at compile time rather than fall
-  // through to a silent link-time failure. The fd-based `readSync`/`writeSync`
+  // under the active target (e.g. path-based `readFileSync` under standalone WASI)
+  // must error here at compile time rather than fall through to a silent
+  // link-time failure. The fd-based `readSync`/`writeSync`
   // stay satisfiable (providersFor → ["wasi-fd"]) so this is a no-op for them.
   if (ts.isIdentifier(expr.expression) && !expr.questionDotToken) {
     const member = expr.expression.text;
@@ -326,20 +327,14 @@ export function tryCompileNodeFsCall(
     const importedFromNodeFs =
       ctx.wasiNodeFsFuncs.has(member) && !fctx.localMap.has(member) && !(fctx.boxedCaptures?.has(member) ?? false);
     if (importedFromNodeFs && isKnownMember("node:fs", member)) {
-      // #2647 — thread the real `--allow-fs` flag (was hardcoded `false` in the
-      // atomic #1772 P2-a slice, PR #2014). With `--allow-fs` under a JS host, a
-      // path-based `node:fs` member (`readFileSync(path)`) resolves through the
-      // `js-host-fs` provider and becomes satisfiable; without it the precise
-      // "no provider under --target wasi" error still fires. fd-based
-      // `readSync`/`writeSync` are satisfiable regardless (providersFor →
-      // ["wasi-fd"]), so this is a no-op for them.
-      const target = { wasi: ctx.wasi, allowFs: ctx.allowFs };
-      if (isMemberSatisfiable("node:fs", member, target) === false) {
+      // fd-based `readSync`/`writeSync` are satisfiable (providersFor →
+      // ["wasi-fd"]); a path-based member (`readFileSync(path)`) is not.
+      if (isMemberSatisfiable("node:fs", member, { wasi: ctx.wasi }) === false) {
         ctx.errors.push({
           message:
             `\`node:fs.${member}\` needs a filesystem provider, unavailable under \`--target wasi\`. ` +
-            "Pass `--allow-fs` for the JS-host filesystem provider, or use the fd-based " +
-            "`readSync`/`writeSync(fd, …)` for standalone WASI (no path_open/preopens).",
+            `The \`--allow-fs\` JS-host provider needs the JS host mode on branch ${JS_HOST_MODE_BRANCH}; ` +
+            "for standalone WASI use the fd-based `readSync`/`writeSync(fd, …)` (no path_open/preopens).",
           line: 1,
           column: 1,
           severity: "error",

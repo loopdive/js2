@@ -372,7 +372,6 @@ export function tryCompileNativeSetAlgebraCall(
   propAccess: ts.PropertyAccessExpression,
   callExpr: ts.CallExpression,
 ): InnerResult | undefined {
-  if (!ctx.nativeStrings) return undefined;
   const methodName = propAccess.name.text;
   const isSetOp = SET_ALGEBRA_SET_OPS.has(methodName);
   const isPredicate = SET_ALGEBRA_PREDICATES.has(methodName);

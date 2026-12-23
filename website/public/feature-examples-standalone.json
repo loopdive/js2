@@ -1098,7 +1098,7 @@
     {
       "name": "Modules (import / export)",
       "testCategories": ["language/module-code", "language/import", "language/export"],
-      "passCount": 439,
+      "passCount": 444,
       "totalCount": 731,
       "editionSpread": [
         {
@@ -1113,7 +1113,7 @@
         },
         {
           "edition": "ES2022",
-          "pass": 192,
+          "pass": 197,
           "total": 261
         },
         {
@@ -1246,7 +1246,7 @@
     {
       "name": "Dynamic import()",
       "testCategories": ["language/expressions/dynamic-import"],
-      "passCount": 242,
+      "passCount": 243,
       "totalCount": 557
     },
     {
@@ -1276,7 +1276,7 @@
     {
       "name": "Top-level await",
       "testCategories": ["language/module-code/top-level-await"],
-      "passCount": 180,
+      "passCount": 185,
       "totalCount": 257
     },
     {
@@ -1564,12 +1564,12 @@
     {
       "name": "Temporal",
       "testCategories": ["built-ins/Temporal"],
-      "passCount": 4490,
+      "passCount": 4488,
       "totalCount": 4603,
       "editionSpread": [
         {
           "edition": "ES2026",
-          "pass": 4490,
+          "pass": 4488,
           "total": 4603
         }
       ]

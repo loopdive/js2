@@ -610,7 +610,7 @@ function ensureCustomCombinatorRuntime(ctx: CodegenContext): CustomCombinatorRun
   ensureObjectRuntime(ctx);
   const vecBuilders = ensureObjVecBuilders(ctx);
   const applyIdx = reserveApplyClosure(ctx);
-  if (ctx.nativeStrings) ensureNativeStringHelpers(ctx);
+  ensureNativeStringHelpers(ctx);
   addStringConstantGlobal(ctx, "then");
   addStringConstantGlobal(ctx, THEN_NOT_CALLABLE_MSG);
   emitWasiErrorConstructor(ctx, "TypeError", 1);

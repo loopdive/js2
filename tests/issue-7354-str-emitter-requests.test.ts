@@ -8,8 +8,8 @@ import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { reserveNativeStringLiteralTypes } from "../src/backend/wasmgc/resources/native-string-literals.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import {
   planNativeStringValuePhysical,
@@ -74,7 +74,7 @@ describe("#7354 Str — string operations through preparedNativeStringResolver",
   it("realises each operation for its own owner", () => {
     expect(s.resolver(eq.owner).emitStringEquals()).toEqual([{ op: "call", funcIdx: s.pack.equality!.equals.handle }]);
     expect(s.resolver(len.owner).emitStringLen()).toEqual([
-      { op: "struct.get", typeIdx: s.pack.strings.layout.anyStrTypeIdx, fieldIdx: 0 },
+      { op: "record.get", type: s.pack.strings.layout.anyStrTypeIdx, field: 0 },
     ]);
     expect(s.resolver(cat.owner).emitStringConcat!()).toEqual([{ op: "call", funcIdx: s.pack.output!.concat.handle }]);
   });

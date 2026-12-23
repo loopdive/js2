@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../src/ts-api.js";
-import { absentProgramGlobal } from "../src/ir/builtin-global-binding.js";
+import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { createContext, runInContext } from "node:vm";
 import { expect, it } from "vitest";
 import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -59,37 +60,49 @@ it("preserves the value and storage of a bound self-assignment", async () => {
   await agreesWithNode('var n = 7; var out = String(n = n) + ":" + n;', true, runnerOptions(), freshRealmOut);
 });
 
+/** node's read of the name in a script after the script `other`, which may throw itself. */
+function readAfter(other: string): unknown {
+  const realm = createContext({});
+  try {
+    runInContext(other, realm);
+  } catch {}
+  return runInContext("missingOperand;", realm);
+}
+
+// `undefined`: a source may bind the name, or write it in a way the sources spell. "global-object" (#8004): code may
+// create it as a property no source spells, so the read asks the global object when it runs.
 it.each([
-  ["", true],
-  ["var missingOperand;", false],
-  ["if (true) { function missingOperand() {} }", false],
-  ["function writer(missingOperand) { missingOperand=1; }", true],
-  ["function owner() { var missingOperand; function writer() { missingOperand=1; } }", true],
-  ["function owner() { { function missingOperand() {} } missingOperand=2; }", true],
-  ["function writer(x=(missingOperand=1)) { var missingOperand; }", false],
-  ["function writer() { class Local { static { var missingOperand; } } missingOperand=2; }", false],
-  ["function owner() { function nested() { var missingOperand; } missingOperand=2; }", false],
-  ["function writer() { globalThis.missingOperand=1; }", false],
-  ["{ let missingOperand = 1; }", true],
-  ["try {throw {}} catch ({missingOperand}) {}", true],
-  ["(function missingOperand() {})", true],
-  ["(class missingOperand {})", true],
-  ["{ let missingOperand; {function missingOperand(){}} }", true],
-  ["{ let missingOperand; {function missingOperand(){}} } {function missingOperand(){}}", false],
-  ["let missingOperand;", false],
-  ["missingOperand = 1;", false],
-  ["missingOperand = missingOperand;", true],
-  ["missingOperand = (missingOperand);", true],
-  ["missingOperand = 1; missingOperand = missingOperand;", false],
-  ["var missingOperand = 1; missingOperand = missingOperand;", false],
-  ["missingOperand = other = missingOperand;", false],
-  ["with ({}) { missingOperand = missingOperand; }", false],
-  ['this["missing" + "Operand"] = 1;', false],
-  ['eval("var missingOperand");', false],
-  ["Object.assign(Object.prototype, { missingOperand: 1 });", false],
-  ['var object = {}; object["constr" + "uctor"];', false],
-  ["var object = {}; var index = 0; index++; object[index];", true],
+  ["", "absent"],
+  ["var missingOperand;", undefined],
+  ["if (true) { function missingOperand() {} }", undefined],
+  ["function writer(missingOperand) { missingOperand=1; }", "absent"],
+  ["function owner() { var missingOperand; function writer() { missingOperand=1; } }", "absent"],
+  ["function owner() { { function missingOperand() {} } missingOperand=2; }", "absent"],
+  ["function writer(x=(missingOperand=1)) { var missingOperand; }", undefined],
+  ["function writer() { class Local { static { var missingOperand; } } missingOperand=2; }", undefined],
+  ["function owner() { function nested() { var missingOperand; } missingOperand=2; }", undefined],
+  ["function writer() { globalThis.missingOperand=1; }", undefined],
+  ["{ let missingOperand = 1; }", "absent"],
+  ["try {throw {}} catch ({missingOperand}) {}", "absent"],
+  ["(function missingOperand() {})", "absent"],
+  ["(class missingOperand {})", "absent"],
+  ["{ let missingOperand; {function missingOperand(){}} }", "absent"],
+  ["{ let missingOperand; {function missingOperand(){}} } {function missingOperand(){}}", undefined],
+  ["let missingOperand;", undefined],
+  ["missingOperand = 1;", undefined],
+  ["missingOperand = missingOperand;", "absent"],
+  ["missingOperand = (missingOperand);", "absent"],
+  ["missingOperand = 1; missingOperand = missingOperand;", undefined],
+  ["var missingOperand = 1; missingOperand = missingOperand;", undefined],
+  ["missingOperand = other = missingOperand;", undefined],
+  ["with ({}) { missingOperand = missingOperand; }", "global-object"],
+  ['this["missing" + "Operand"] = 1;', "global-object"],
+  ['eval("var missingOperand");', "global-object"],
+  ["Object.assign(Object.prototype, { missingOperand: 1 });", "global-object"],
+  ['var object = {}; object["constr" + "uctor"];', "global-object"],
+  ["var object = {}; var index = 0; index++; object[index];", "absent"],
 ] as const)("checks all script files before declaring a name absent (%s)", (other, expected) => {
+  if (expected === "absent") expect(() => readAfter(other)).toThrow("missingOperand is not defined");
   const sources = ["missingOperand;", other].map((text, i) =>
     ts.createSourceFile(`/script${i}.js`, text, ts.ScriptTarget.ES5, true, ts.ScriptKind.JS),
   );
@@ -104,5 +117,5 @@ it.each([
     )
     .getTypeChecker();
   const read = (sources[0]!.statements[0] as ts.ExpressionStatement).expression as ts.Identifier;
-  expect(absentProgramGlobal(checker, sources, new Set())(read)).toBe(expected);
+  expect(unboundProgramGlobal(checker, sources, new Set())(read)).toBe(expected);
 });

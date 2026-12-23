@@ -4,13 +4,12 @@
 // the loop were lost, and frame writes after the loop were invisible to the
 // closures. `for` now keeps the cell function-wide like while/do/for-of (#6960).
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 async function expectSameOnBothLanes(src: string): Promise<void> {
   const expected = evaluateAsJs(src).test!();
-  for (const target of [undefined, "standalone"] as const) {
-    const lane = target ?? "gc";
+  for (const target of ["standalone"] as const) {
+    const lane = target;
     const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
     expect(result.success, `${lane}: ${result.errors.map((e) => e.message).join("\n")}`).toBe(true);
     const instance = await instantiateWithRuntime(result);

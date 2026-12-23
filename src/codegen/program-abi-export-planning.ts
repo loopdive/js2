@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { createIrBindingId, type IrBindingId, type IrSourceId } from "../ir/identity.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { GlobalDef, Import, WasmExport, WasmFunction } from "../ir/types.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import type { CodegenContext } from "./context/types.js";

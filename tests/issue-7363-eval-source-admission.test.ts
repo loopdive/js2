@@ -12,8 +12,8 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { literalDynamicCodeFileName, literalDynamicCodeTexts } from "../src/ir/literal-dynamic-code.js";
-import { preparedBindingRewritten } from "../src/ir/module-binding-script-var.js";
+import { literalDynamicCodeFileName, literalDynamicCodeTexts } from "../src/ir/eval/literal-dynamic-code.js";
+import { preparedBindingRewritten } from "../src/ir/modules/module-binding-script-var.js";
 import {
   compile,
   requiredPreparedEmission,

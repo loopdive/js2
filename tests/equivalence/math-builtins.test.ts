@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 describe("Math built-in methods (#936)", () => {
   it("Math.abs(-42) returns 42", async () => {

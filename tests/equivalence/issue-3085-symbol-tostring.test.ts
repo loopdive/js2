@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 // #3085 — Host-mode `Symbol.prototype.toString` (§20.4.3.3 →
 // SymbolDescriptiveString §20.4.3.3.1) and `String(symbol)` (§22.1.1.1 step 1).

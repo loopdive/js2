@@ -15,8 +15,7 @@
 //      via `__box_boolean` when the callback's TS signature returns boolean.
 
 import { describe, it, expect } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 async function run(source: string, fn = "run"): Promise<unknown> {
   const result = await compile(source, { skipSemanticDiagnostics: true });

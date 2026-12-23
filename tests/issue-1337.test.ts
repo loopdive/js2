@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
-import { instantiateWithRuntime } from "./equivalence/helpers.ts";
+import { instantiateWithRuntime, compile } from "./equivalence/standalone-helpers.js";
 
 // #1337 — Function.prototype.bind `.name` / `.length` internals.
 //

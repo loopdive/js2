@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { IrObservedOutcome } from "../src/index.js";
-import { IR_R2_WITHDRAWAL_REASONS, r2WithdrawalDefect } from "../src/ir/r2-withdrawal.js";
+import { IR_R2_WITHDRAWAL_REASONS, r2WithdrawalDefect } from "../src/legacy/ir-bridge/r2-withdrawal.js";
 
 import {
   baselineFrom,
@@ -61,7 +61,7 @@ function row(overrides: Partial<IrObservedOutcome> & Record<string, unknown> = {
     line: 1,
     column: 1,
     backend: "wasmgc",
-    target: "gc",
+    target: "standalone",
     prepareAttempts: 1,
     directBodyEmissions: 1,
     irBodyEmissions: 1,

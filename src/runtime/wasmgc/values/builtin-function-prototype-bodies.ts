@@ -4,21 +4,26 @@ import {
   builtinUndefined,
   ensureBuiltinRealm,
   builtinFailure,
+  derivedConstructorPrototype,
+  isGeneratorFunction,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
 import {
   abortIfUnmodelled,
+  branchIfShape,
   buildBuiltinFunctionEntryGet,
-  createdKeyMiss,
   findInStorage,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
+import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { wherePresentGlobalKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -41,48 +46,76 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 ];
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
- * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
- * (`createdKeyMiss`), so the walk continues to the seeded parent.
+ * initial shape is known. (#8130) An object linked to an entry answers it.
  */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
-  const unmodelled = abortIfUnmodelled(
-    d,
-    object(d, cursor),
-    key === undefined ? [] : createdKeyMiss(d, cursor, key, 0),
-  );
-  return [
-    ...(d.partialObjectShapes.length
-      ? [
-          {
-            op: "block",
-            blockType: empty,
-            body: [
-              ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
-                get(cursor),
-                { op: "global.get", index: singleton },
-                call(d.sameValue),
-                { op: "br_if", depth: 0 },
-              ]),
-              ...unmodelled,
-            ],
-          } satisfies Instr,
-        ]
-      : unmodelled),
+const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
+  ...abortIfUnmodelled(d, object(d, cursor), branchIfShape(d, cursor, d.partialObjectShapes)),
+  ...entryLink(d, cursor, [
     ...object(d, cursor),
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
     { op: "extern.convert_any" },
+  ]),
+];
+/**
+ * (#8130) Whether the link of the object in `cursor` is still the unresolved null it was created with
+ * ({@link entryLinkedObjects}): null without the known-null mark.
+ */
+const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
+  ...object(d, cursor),
+  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
+  { op: "ref.is_null" },
+  ...object(d, cursor),
+  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+  n(flags.nullPrototype),
+  { op: "i32.and" },
+  { op: "i32.eqz" },
+  { op: "i32.and" },
+];
+/** (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, else `link`. */
+export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: Instr[]): Instr[] => {
+  const linked = entryLinkedObjects(d);
+  if (linked.length === 0) return link;
+  return [
+    {
+      op: "block",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      body: [
+        ...linked.flatMap(({ object: linkedObject, entry }): Instr[] => [
+          ...object(d, cursor),
+          { op: "global.get", index: linkedObject },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "ref.eq" },
+          {
+            op: "if",
+            blockType: empty,
+            then: [
+              ...unresolvedLink(d, cursor),
+              {
+                op: "if",
+                blockType: empty,
+                then: [{ op: "global.get", index: entry }, { op: "extern.convert_any" }, { op: "br", depth: 2 }],
+              },
+            ],
+          },
+        ]),
+        ...link,
+      ],
+    },
   ];
 };
+/** (#8138) Whether the object in the global `singleton` is a partial shape the realm seeded whole. */
+const isWholeShape = (d: BuiltinFunctionPrototypeOperands, singleton: number): boolean =>
+  d.partialObjectShapes.some((shape) => shape.whole && shape.singleton === singleton);
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
 export function ordinaryParent(
   d: BuiltinFunctionPrototypeOperands,
   cursor: number,
   next: number,
   gap: Instr[],
-  key?: number,
 ): Instr[] {
   return [
-    ...parentLink(d, cursor, key),
+    ...parentLink(d, cursor),
     { op: "local.tee", index: next },
     { op: "ref.is_null" },
     {
@@ -150,6 +183,52 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
               d.rootTypeIdx,
             ),
+            // (#8167) A derived class's constructor links to its heritage, where the lookup continues.
+            ...(d.derivedConstructorBag === undefined
+              ? []
+              : ([
+                  get(bag),
+                  { op: "any.convert_extern" },
+                  { op: "ref.test", typeIdx: d.derivedConstructorBag },
+                  {
+                    op: "if",
+                    blockType: empty,
+                    then: [
+                      ...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, [
+                        get(bag),
+                        { op: "any.convert_extern" },
+                      ]),
+                      set(cursor),
+                      { op: "br", depth: 3 },
+                    ],
+                  },
+                ] satisfies Instr[])),
+            // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place ((#8138) its
+            // storage alone where the realm seeded its shape whole); while its own link is unresolved, its parent is
+            // Function.prototype, probed next.
+            ...(d.generatorFunctionPrototype === undefined
+              ? []
+              : [
+                  ...isGeneratorFunction(d, [get(cursor)]),
+                  {
+                    op: "if",
+                    blockType: empty,
+                    then: [
+                      { op: "global.get", index: d.generatorFunctionPrototype },
+                      set(cursor),
+                      ...(isWholeShape(d, d.generatorFunctionPrototype)
+                        ? [...object(d, cursor), get(1), call(d.findOrdinary)]
+                        : findInStorage(d, cursor, 1)),
+                      { op: "local.tee", index: entry },
+                      { op: "ref.is_null" },
+                      { op: "i32.eqz" },
+                      { op: "if", blockType: empty, then: structuredClone(present) },
+                      ...unresolvedLink(d, cursor),
+                      { op: "i32.eqz" },
+                      { op: "br_if", depth: 3 },
+                    ],
+                  } satisfies Instr,
+                ]),
             ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
             { op: "global.get", index: sourcePrototype.singleton },
             { op: "struct.get", typeIdx: sourcePrototype.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
@@ -196,7 +275,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },
-              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2), 1) },
+              { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
             ],
             else: [
               get(2),
@@ -265,60 +344,19 @@ export function buildBuiltinFunctionGet(
   };
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  return { locals: [], body: [get(0), get(1), call(d.lookup), { op: "drop" }] };
-}
-
-/** Prove a miss over ordinary objects, ending at explicit null or the catalogued Object.prototype.
- * The existing lookup checks live entries first without invoking an accessor. A miss can cross only plain ordinary
- * objects: other realm prototypes may omit members and functions have separate storage and prototype rules.
- */
-export function buildComputedPropertyKnown(
-  d: BuiltinFunctionPrototypeOperands,
-  has: FuncHandle,
-  rootKeys: readonly Instr[][],
-): BuiltinFunctionDefinition {
-  const [cursor, next, status] = [2, 3, 4];
-  const answer = (value: number): Instr[] => [n(value), { op: "return" }];
-  const when = (test: Instr[], then: Instr[]): Instr[] => [...test, { op: "if", blockType: empty, then }];
-  const sameObject = (index: number): Instr[] => [get(cursor), { op: "global.get", index }, call(d.sameValue)];
+  const state = 2;
   return {
-    locals: [
-      { name: "cursor", type: { kind: "externref" } },
-      { name: "next", type: { kind: "externref" } },
-      { name: "status", type: { kind: "i32" } },
-    ],
+    locals: d.globalObject ? [{ name: "state", type: { kind: "i32" } }] : [],
     body: [
+      ...wherePresentGlobalKey(d, state, [n(1), { op: "return" }]),
       get(0),
       get(1),
-      call(has),
-      set(status),
-      ...when([get(status), n(1), { op: "i32.eq" }], answer(1)),
-      ...when([get(status), n(2), { op: "i32.gt_u" }], [{ op: "unreachable" }]),
-      // A new name on this shared ancestor can hide an omitted member on a nearer native prototype.
-      ...when([get(0), { op: "global.get", index: d.objectPrototype }, call(d.sameValue)], answer(0)),
-      get(0),
-      set(cursor),
-      {
-        op: "loop",
-        blockType: empty,
-        body: [
-          ...when([get(cursor), { op: "ref.is_null" }], answer(1)),
-          ...when(sameObject(d.objectPrototype), [
-            ...rootKeys.flatMap((key) => when([get(1), ...key, call(d.sameValue)], answer(0))),
-            ...answer(1),
-          ]),
-          ...d.objects.flatMap(({ global }) => when(sameObject(global), answer(0))),
-          ...when([get(cursor), call(d.match)], answer(0)),
-          ...ordinaryParent(d, cursor, next, answer(0)),
-          get(next),
-          set(cursor),
-          { op: "br", depth: 0 },
-        ],
-      },
-      { op: "unreachable" },
+      call(d.lookup),
+      { op: "drop" },
     ],
   };
 }
+
 /**
  * One [[GetPrototypeOf]] step of a heterogeneous walk into `next`: a function object's link, or an ordinary object's
  * actual link. `unknown` runs for a carrier that is neither; `unresolved` for an ordinary object whose null link is the

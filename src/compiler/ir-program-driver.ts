@@ -1,7 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { acceptPreparedIrProgram, emitAcceptedIrProgram, verifyEmittedLayout } from "../ir/program-consumer.js";
-import { prepareWholeIrProgram, type IrWholeProgramPreparationInput } from "../ir/program-preparation.js";
-import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/program.js";
+import {
+  acceptPreparedIrProgram,
+  emitAcceptedIrProgram,
+  verifyEmittedLayout,
+} from "../ir/prepared-program/program-consumer.js";
+import {
+  prepareWholeIrProgram,
+  type IrWholeProgramPreparationInput,
+} from "../ir/prepared-program/program-preparation.js";
+import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { validatePreparedStage } from "../ir/program/prepared-validator.js";
 import { assertPhysicalModule } from "../wasm/physical/validate-module.js";
 import { IrProgramDriverInvariantError, type IrProgramDriverResult } from "./ir-program-result.js";
@@ -29,6 +36,9 @@ export function runIrProgramDriver(
   const accepted = acceptPreparedIrProgram(prepared.program, backendOptions);
   if (accepted.kind === "invariant") throw new IrProgramDriverInvariantError(accepted);
   if (accepted.kind === "unsupported") {
+    // (#8402) What the plan cannot materialize is the refusal of the functions that hold it, not the program's.
+    if (accepted.intrinsicGaps && input.unlowerableBodies?.adopt(accepted.intrinsicGaps, prepared.program.derivedUnits))
+      return runIrProgramDriver(input, options);
     return Object.freeze({ kind: "unsupported", phase: "acceptance", failure: accepted });
   }
   // C authenticates and consumes this exact token once. Exceptions stay fatal.

@@ -55,19 +55,21 @@ it("reads a constructor's prototype through folded and run-time keys", async () 
   );
 }, 180_000);
 
+// (#8142) Not a wrapper constructor: `String` read as a value is constructible through it, so its prototype and methods
+// are reachable and a call through an unknown callee tests them.
 it("keeps a named constructor alone when a computed descriptor query reads an unrelated object", async () => {
   const issued = vi.spyOn(realm, "deriveNativeRealmRequirements");
   expect(
     await runPrepared(
-      `var ctor = String;
+      `var ctor = Array;
      function pick(obj, key) { return Object.getOwnPropertyDescriptor(obj, key).value; }
      if (pick({a:73}, "a") !== 73) throw 1;`,
       runnerOptions(),
     ),
   ).toBe("returned");
   const held = issued.mock.results.flatMap((r) => (r.type === "return" ? (r.value?.description.intrinsics ?? []) : []));
-  expect(held).toContain("%String%");
-  expect(held).not.toContain("%String.prototype%");
+  expect(held).toContain("%Array%");
+  expect(held).not.toContain("%Array.prototype%");
 }, 180_000);
 
 it("reads replacements independently of the original shared Date function", async () => {
@@ -85,7 +87,7 @@ it("reads replacements independently of the original shared Date function", asyn
 it("aborts an invoked Date algorithm whose function value is held", async () => {
   expect(
     await abortsAtRunTime(
-      "function invoke(f, d) { return f.call(d); } var d = new Date(0); var out = invoke(d.getDay, d);",
+      "function invoke(f, d) { return f.call(d); } var d = new Date(0); var out = invoke(d.toDateString, d);",
       runnerOptions(),
       undefined,
       freshRealmOut,

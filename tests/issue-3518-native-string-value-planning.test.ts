@@ -7,13 +7,25 @@ import {
 import { reserveNativeStringLiteralTypes } from "../src/backend/wasmgc/resources/native-string-literals.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { createEmptyModule } from "../src/ir/types.js";
-import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  type NativeStringValueDemands,
+} from "../src/ir/program/native-string-value-demands.js";
+import type { NativeBooleanSelection } from "../src/backend/wasmgc/program/native-primitive-boundary-abi.js";
 import { planNativeStringValuePhysical } from "../src/backend/wasmgc/program/native-string-values.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { selectNativeValueResources } from "../src/backend/wasmgc/program/native-value-selection.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
+import { REALM_CALL_SOURCE } from "./helpers/native-realm-source-integration.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 const policy = { target: "standalone", backend: "wasmgc", stringConst: { storage: "native" } } as const;
+const operations = {
+  ...policy,
+  stringEq: { eq: "native" },
+  numberBoundary: { box: "native", unbox: "native" },
+  booleanBoundary: { box: "unsupported", unbox: "native" },
+} as const;
 function genuine(replay = false) {
   const { packet } = sourcePacket({ "./entry.ts": 'export function text(): string { return " hello "; }' });
   const program = requireProgram(prepareTypedIrProgram(packet, { ...typedOptions, policy, runtimePolicies: [policy] }));
@@ -101,5 +113,79 @@ describe("descriptive projection planning", () => {
         { representation: "native-string", utf8Storage: false },
       ),
     ).toThrow(/census/);
+  });
+});
+
+describe("(#8682) the value resources a program selects", () => {
+  const nothing = { numbers: false, equality: false, lengths: false, calls: false, generatorFrames: false };
+  const callable = (symbol: string) => ({ kind: "callable", target: { binding: { kind: "runtime", symbol } } });
+  /** Demands of the one instruction in `view`, in a program with `owner` as its function and `table` as its literals. */
+  const demandsOf = (instruction: object, view = "projection", owner: object = {}, table?: object) =>
+    ({
+      program: { runtimeSupport: table },
+      occurrences: [{ bufferIndex: 0, instruction }],
+      buffers: [{ view, ownerUnitId: "unit" }],
+      owners: [{ unitId: "unit", projectedFunction: owner }],
+    }) as unknown as NativeStringValueDemands;
+  const idle = { kind: "const" };
+  const intrinsic = (id: string, provider?: object) => ({ kind: "intrinsic", id, provider });
+  const select = (demands: NativeStringValueDemands, ...rest: [NativeBooleanSelection?, boolean?, NativeRealm?]) =>
+    selectNativeValueResources(demands, rest[0], rest[1] ?? false, rest[2]);
+  type NativeRealm = Parameters<typeof selectNativeValueResources>[3];
+
+  it.each([
+    ["nothing", idle, nothing],
+    ["string equality", { kind: "string.eq" }, { ...nothing, equality: true }],
+    ["a string's length", { kind: "string.len" }, { ...nothing, lengths: true }],
+    ["a reader of numbers", intrinsic("js.number.unbox"), { ...nothing, numbers: true }],
+    ["typeof number", intrinsic("js.value.is_number"), { ...nothing, numbers: true }],
+    ["the shared box", intrinsic("js.number.box", callable("__box_number")), { ...nothing, numbers: true }],
+    ["another box", intrinsic("js.number.box", callable("other")), nothing],
+  ])("selects for %s", (_, instruction, expected) => {
+    expect(select(demandsOf(instruction))).toEqual(expected);
+    expect(select(demandsOf(instruction, "program"))).toEqual(nothing);
+  });
+  it("selects dynamic values and the numbers they imply", () => {
+    const selection = select(demandsOf(intrinsic("js.value.strict_eq")));
+    expect(selection).toMatchObject({ numbers: true, equality: false });
+    expect(selection.dynamicValues).toMatchObject({ strictEq: true, undefinedValue: false, toBoolean: false });
+    const withBigInts = { features: [], intrinsics: ["%BigInt%"] };
+    expect(select(demandsOf(intrinsic("js.value.strict_eq")), undefined, false, withBigInts)).toMatchObject({
+      dynamicValues: { bigInts: true },
+    });
+    const withFlags = { features: [], intrinsics: ["%get RegExp.prototype.flags%"] };
+    expect(select(demandsOf(idle), undefined, false, withFlags)).toMatchObject({
+      dynamicValues: { toBoolean: true },
+    });
+  });
+  it("selects undefined for a generator's frame", () => {
+    expect(select(demandsOf(idle, "projection", { asyncPlan: { kind: "generator" } }))).toMatchObject({
+      generatorFrames: true,
+      dynamicValues: { undefinedValue: true },
+    });
+  });
+  it("takes the table of RegExp literals, or an empty one where only the realm needs the carrier", () => {
+    const realm = { features: ["js.object.is-regexp"], intrinsics: [] } as const;
+    const table = { regexpLiterals: { rows: [{ program: "row" }] } };
+    expect(select(demandsOf(idle, "projection", {}, table), undefined, false, realm).regexpPrograms).toEqual(["row"]);
+    expect(select(demandsOf(idle), undefined, false, realm)).toEqual({ ...nothing, regexpPrograms: [] });
+  });
+  it("selects what the invocation and the Booleans need without a use in the program", () => {
+    expect(select(demandsOf(idle), undefined, true)).toEqual({ ...nothing, numbers: true, calls: true });
+    const booleans = { unbox: true };
+    expect(select(demandsOf(idle), booleans)).toEqual({ ...nothing, numbers: true, booleans });
+  });
+  it("finds the call of a closure in a real program, and selects once for many uses", () => {
+    const real = (entry: string) => {
+      const { packet } = sourcePacket({ "./entry.ts": entry });
+      const options = { ...typedOptions, policy: operations, runtimePolicies: [operations] };
+      const program = requireProgram(prepareTypedIrProgram(packet, options));
+      return collectNativeStringValueDemands(program, program.runtime[0]!);
+    };
+    expect(select(real(REALM_CALL_SOURCE))).toMatchObject({ numbers: true, calls: true });
+    const compare = (test: string) => real(`export function same(a: string, b: string): boolean { return ${test}; }`);
+    const [once, twice] = [compare("a === b"), compare('a === b || b === "x"')];
+    expect(twice.occurrences.length).toBeGreaterThan(once.occurrences.length);
+    expect(select(twice)).toEqual(select(once));
   });
 });

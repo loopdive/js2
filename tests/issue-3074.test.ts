@@ -21,9 +21,9 @@ import { compile } from "../src/index.js";
  *     vacuity sentinel (the runner's real vacuity gate).
  */
 
-async function runBoth(src: string): Promise<Record<string, number | string>> {
+async function runStandalone(src: string): Promise<Record<string, number | string>> {
   const out: Record<string, number | string> = {};
-  for (const target of ["gc", "standalone"] as const) {
+  for (const target of ["standalone"] as const) {
     const r = await compile(src, { fileName: "test.ts", target });
     if (!r.success) {
       out[target] = "CE:" + (r.errors?.map((e) => e.message).join("; ") ?? "");
@@ -37,7 +37,7 @@ async function runBoth(src: string): Promise<Record<string, number | string>> {
   return out;
 }
 
-describe("#3074 harness-wrapper callback dispatches on both lanes", () => {
+describe("#3074 harness-wrapper callback dispatches on the standalone lane", () => {
   it("1-arg wrapper, 1-param nested callback executes (not vacuous)", async () => {
     const src = `
 let __assert_count: number = 1;
@@ -56,8 +56,7 @@ export function test(): number {
   if (__harness_cb_expected > 0 && __assert_count === 1) { return -262; }
   return 1;
 }`;
-    const res = await runBoth(src);
-    expect(res.gc).toBe(1); // EXECUTED (was -262 vacuous before the fix)
+    const res = await runStandalone(src);
     expect(res.standalone).toBe(1);
   });
 
@@ -80,8 +79,7 @@ export function test(): number {
   if (__harness_cb_expected > 0 && __assert_count === 1) { return -262; }
   return 1;
 }`;
-    const res = await runBoth(src);
-    expect(res.gc).toBe(1);
+    const res = await runStandalone(src);
     expect(res.standalone).toBe(1);
   });
 
@@ -104,8 +102,7 @@ export function test(): number {
   if (__harness_cb_expected > 0 && __assert_count === 1) { return -262; }
   return 1;
 }`;
-    const res = await runBoth(src);
-    expect(res.gc).toBe(1);
+    const res = await runStandalone(src);
     expect(res.standalone).toBe(1);
   });
 
@@ -122,8 +119,7 @@ export function test(): number {
   harness(function (v: any) { __hits = __hits + (v as number); });
   return __hits;
 }`;
-    const res = await runBoth(src);
-    expect(res.gc).toBe(100);
+    const res = await runStandalone(src);
     expect(res.standalone).toBe(100);
   });
 });

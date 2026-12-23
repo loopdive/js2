@@ -24,7 +24,7 @@ export function run(): number {
 }
 `;
 
-async function run(target: "gc" | "standalone"): Promise<unknown> {
+async function run(target: "standalone"): Promise<unknown> {
   const result = await compile(SOURCE, { fileName: "t.ts", target });
   expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
   const imports = buildImports(result.imports, undefined, result.stringPool);
@@ -35,7 +35,7 @@ async function run(target: "gc" | "standalone"): Promise<unknown> {
 
 describe("#1058 recursive struct narrowing", () => {
   it("copies every level on the JS host", async () => {
-    expect(await run("gc")).toBe(321);
+    expect(await run("standalone")).toBe(321);
   });
 
   it("copies every level in standalone", async () => {

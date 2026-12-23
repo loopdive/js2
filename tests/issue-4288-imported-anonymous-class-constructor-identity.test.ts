@@ -58,7 +58,7 @@ describe("#4288 imported anonymous-class constructor identity", () => {
         allowJs: true,
         platform: "node",
         skipSemanticDiagnostics: true,
-        target: "gc",
+        target: "standalone",
       },
     );
     const exports = await instantiate(result);

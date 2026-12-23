@@ -96,7 +96,6 @@ function exactFieldDefinition(actual: FieldDef, expected: FieldDef): boolean {
 function semanticTypeMatchesPhysicalInput(ctx: CodegenContext, logical: IrType, physical: ValType): boolean {
   if (logical.kind === "val") return physicalValTypeEqual(logical.val, physical);
   if (logical.kind !== "string") return false;
-  if (!ctx.nativeStrings) return physical.kind === "externref";
   return physical.kind === "ref" && ctx.anyStrTypeIdx >= 0 && physical.typeIdx === ctx.anyStrTypeIdx;
 }
 
@@ -135,7 +134,6 @@ function requireExactFieldMappings(
     if (mapping.refinement === "nullable-native-string") {
       if (
         logicalField.type.kind !== "string" ||
-        !ctx.nativeStrings ||
         ctx.anyStrTypeIdx < 0 ||
         physicalField.type.kind !== "ref_null" ||
         physicalField.type.typeIdx !== ctx.anyStrTypeIdx

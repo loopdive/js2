@@ -2,20 +2,13 @@
 import { ts } from "../ts-api.js";
 import type { TypedAST } from "../checker/index.js";
 import type { JavaScriptAdapterManifestV1 } from "../adapter-manifest.js";
-import { analyzeSource } from "../checker/index.js";
 import type { CabiExportInfo, ParamDef, TsSemanticType } from "../codegen-linear/c-abi.js";
 import { emitCabiWrappers, inferSemantic, mapParamsToCabi, mapResultToCabi } from "../codegen-linear/c-abi.js";
 import { absoluteFuncIndexCached } from "../emit/resolve-layout.js"; // (#1916 S3)
-import { generateModule } from "../codegen/index.js";
-import { isFatalCodegenDiagnostic } from "../codegen/context/errors.js";
 import { extractCHeaderExports, generateCHeader } from "../emit/c-header.js";
-import { emitObject } from "../emit/object.js";
-import { preprocessImports } from "../import-resolver.js";
-import type { CompileError, CompileOptions, CompileResult } from "../index.js";
+import type { CompileError, CompileResult } from "../index.js";
 import type { Instr, ValType, WasmModule } from "../ir/types.js";
-import { resolveCompileTargetProfile } from "../target-profile.js";
-import { DOWNGRADE_DIAG_CODES } from "./import-manifest.js";
-import { hasExportModifier, pushSourceAnchoredDiagnostic } from "./validation.js";
+import { hasExportModifier } from "./validation.js";
 
 export type FailureTelemetry = Pick<
   CompileResult,
@@ -293,148 +286,6 @@ export interface ObjectCompileResult {
 }
 
 /**
- * Compile TypeScript source to a relocatable Wasm object file (.o).
- * Uses the same pipeline as compileSource but emits LLVM-style
- * linking metadata instead of a final executable module.
- */
-export function compileToObjectSource(source: string, options: CompileOptions = {}): ObjectCompileResult {
-  const errors: CompileError[] = [];
-
-  // The relocatable-object path predates the shared target-aware pipeline and
-  // still calls generateModule(ast) without the caller's target/codegen
-  // options. Accepting `target: "standalone"` here therefore lies: it emits a
-  // default GC/JS-host legacy-front-end object, not a standalone artifact.
-  // Fail closed until object allocation consumes the same whole-program
-  // Prepared IR transaction as executable standalone output.
-  if (resolveCompileTargetProfile(options).target === "standalone") {
-    return {
-      object: new Uint8Array(0),
-      success: false,
-      errors: [
-        {
-          message:
-            "compileToObject target 'standalone' is unavailable until relocatable object emission consumes the Prepared IR program",
-          line: 0,
-          column: 0,
-          severity: "error",
-        },
-      ],
-    };
-  }
-
-  const preprocessed = preprocessImports(source);
-  const processedSource = preprocessed.source;
-  const defaultFileName = options.fileName ?? (options.allowJs ? "input.js" : "input.ts");
-  const effectiveFileName = options.moduleName ?? defaultFileName;
-  const ast = analyzeSource(processedSource, effectiveFileName, {
-    allowJs: options.allowJs,
-    emulateNode: options.emulateNode,
-    forceTsGrammar: preprocessed.requiresTsGrammar,
-  });
-
-  for (const diag of ast.diagnostics) {
-    if (diag.category === 1) {
-      const pos = diag.file ? diag.file.getLineAndCharacterOfPosition(diag.start ?? 0) : { line: 0, character: 0 };
-      const severity = DOWNGRADE_DIAG_CODES.has(diag.code) ? "warning" : "error";
-      let message = typeof diag.messageText === "string" ? diag.messageText : diag.messageText.messageText;
-      // #2603: TS2580 ("Cannot find name 'X'. Do you need to install type
-      // definitions for node?") flags a Node global. When node-emulation is
-      // off, point the user at the flag that turns it on (and silences this)
-      // rather than at @types/node.
-      if (!options.emulateNode && diag.code === 2580) {
-        const name = message.match(/Cannot find name '([^']+)'/)?.[1] ?? "process";
-        message = `Cannot find name '${name}'. Add \`--emulate node\` to enable Node API emulation (or install @types/node).`;
-      }
-      errors.push({
-        message,
-        line: pos.line + 1,
-        column: pos.character + 1,
-        severity: severity as "error" | "warning",
-        code: diag.code,
-      });
-    }
-  }
-
-  const TOLERATED_SYNTAX_CODES = new Set([
-    1156, // "'let' declarations can only be declared inside a block"
-    1313, // "The body of an 'if' statement cannot be the empty statement"
-    1344, // "A label is not allowed here"
-    1182, // "A destructuring declaration must have an initializer"
-    1228, // "A type predicate is only allowed in return type position"
-    1163, // "A 'yield' expression is only allowed in a generator body"
-    1206, // "Decorators are not valid here"
-    1207, // "Decorators cannot be applied to multiple get/set accessors"
-    1435, // "Unknown keyword or identifier. Did you mean 'X'?" — yield in nested generator contexts (#521)
-    1436, // "Decorators must precede the name and all keywords of property declarations"
-    1486, // "Decorator used before 'export' here"
-    1497, // "Expression must be enclosed in parentheses to be used as a decorator"
-    1498, // "Invalid syntax in decorator"
-    8038, // "Decorators may not appear after 'export' or 'export default'"
-    1184, // "Modifiers cannot appear here" (#537)
-    1109, // "Expression expected" (#537)
-    1262, // "Identifier expected. 'X' is a reserved word at the top-level of a module" (#537)
-    1503, // "This regular expression flag is only available when targeting 'es2024'" (#654)
-    1232, // "An import declaration can only be used at the top level of a namespace or module" (#654)
-  ]);
-  const hasSyntaxErrors = ast.syntacticDiagnostics.some(
-    (d) => d.category === 1 && d.file === ast.sourceFile && !TOLERATED_SYNTAX_CODES.has(d.code),
-  );
-
-  if (hasSyntaxErrors && errors.length > 0) {
-    return { object: new Uint8Array(0), success: false, errors };
-  }
-
-  let mod;
-  try {
-    const result = generateModule(ast);
-    mod = result.module;
-    // #1921 — surface each diagnostic with its real severity (a deliberate
-    // "degrade" becomes a non-fatal "warning"); gate on severity, not on a
-    // "Codegen error:" message prefix.
-    for (const err of result.errors) {
-      errors.push({
-        message: err.message,
-        line: err.line,
-        column: err.column,
-        severity: isFatalCodegenDiagnostic(err) ? "error" : "warning",
-        ...(err.file ? { file: err.file } : {}),
-      });
-    }
-    if (result.errors.some(isFatalCodegenDiagnostic)) {
-      return { object: new Uint8Array(0), success: false, errors };
-    }
-  } catch (e) {
-    pushSourceAnchoredDiagnostic(
-      errors,
-      ast.sourceFile,
-      `Codegen error: ${e instanceof Error ? e.message : String(e)}`,
-      "error",
-    );
-    return { object: new Uint8Array(0), success: false, errors };
-  }
-
-  return finalizeObjectModule(mod, ast.sourceFile, errors);
-}
-
-/** Preserve the relocatable writer's own index spaces and failure contract. */
-function finalizeObjectModule(mod: WasmModule, sourceFile: ts.SourceFile, errors: CompileError[]): ObjectCompileResult {
-  let object: Uint8Array;
-  try {
-    object = emitObject(mod);
-  } catch (e) {
-    pushSourceAnchoredDiagnostic(
-      errors,
-      sourceFile,
-      `Object emit error: ${e instanceof Error ? e.message : String(e)}`,
-      "error",
-    );
-    return { object: new Uint8Array(0), success: false, errors };
-  }
-
-  return { object, success: true, errors };
-}
-
-/**
  * Post-processing pass: widen all non-defaultable `ref` types to `ref_null`
  * throughout the module. This fixes two classes of Wasm validation errors:
  *
@@ -446,8 +297,11 @@ function finalizeObjectModule(mod: WasmModule, sourceFile: ts.SourceFile, errors
  *    signatures use `ref` but callers/callees produce `ref_null` (or vice versa),
  *    the Wasm validator rejects the type mismatch. Consistently using `ref_null`
  *    in function types, locals, and globals avoids this.
+ *
+ * (#8381) A program its backend lowers itself keeps the types as declared: they say where null cannot occur.
  */
 function widenNonDefaultableTypes(mod: WasmModule): void {
+  if (mod.neutral) return;
   function widenValType(t: ValType): ValType {
     return t.kind === "ref" ? { kind: "ref_null", typeIdx: t.typeIdx } : t;
   }

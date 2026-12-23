@@ -10,8 +10,12 @@ import {
   moduleGuardHolds,
   startupAdapterCalls,
 } from "../src/backend/wasmgc/program/module-boundary.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram, emittedModuleBoundary } from "../src/ir/program-consumer.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import {
+  acceptPreparedIrProgram,
+  emitAcceptedIrProgram,
+  emittedModuleBoundary,
+} from "../src/ir/prepared-program/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { moduleEnforcesStartup, type IrModuleInitInvocationKind } from "../src/ir/program/startup.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { Instr } from "../src/wasm/model/instructions.js";

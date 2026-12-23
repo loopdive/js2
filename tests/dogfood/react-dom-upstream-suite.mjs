@@ -1077,10 +1077,8 @@ async function runServerHarness({
         timeoutMs: compileTimeoutMs,
         workerEnv: {
           DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR,
-          DOGFOOD_INSTALL_JSDOM: "1",
-          DOGFOOD_NAMED_TEST_EXPORTS: "1",
           DOGFOOD_UPSTREAM_TEST_TIMEOUT_MS: String(testTimeoutMs()),
-          ...(fizzPlatform === "node" ? { DOGFOOD_PLATFORM: "node", DOGFOOD_NODE_HOST_DEPS: "1" } : {}),
+          ...(fizzPlatform === "node" ? { DOGFOOD_PLATFORM: "node" } : {}),
         },
       });
     } catch (error) {
@@ -1323,7 +1321,7 @@ async function compileImplementationOnly({ reactSource, sharedSource, clientSour
     entryFile: "entry.ts",
     files: buildProjectFiles({ reactSource, sharedSource, clientSource, tests: [] }),
     timeoutMs,
-    workerEnv: { DOGFOOD_INSTALL_JSDOM: "1", DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR },
+    workerEnv: { DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR },
   });
   const compile = result?.compile;
   if (!compile) return { validates: false, compileMs: 0, error: "compile worker returned no result" };
@@ -1385,8 +1383,6 @@ async function runProjectHarness({
           timeoutMs,
           workerEnv: {
             DOGFOOD_PACKAGE_CACHE_DIR: PROVIDER_CACHE_DIR,
-            DOGFOOD_INSTALL_JSDOM: "1",
-            DOGFOOD_NAMED_TEST_EXPORTS: "1",
             DOGFOOD_UPSTREAM_TEST_TIMEOUT_MS: String(testTimeoutMs()),
             DOGFOOD_REACT_DOM_ACT: "1",
           },

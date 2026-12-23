@@ -5,7 +5,7 @@
 // read-only `caller`, which is `null` here. Where V8 answers a sloppy caller this answers `null`: the value is
 // implementation-defined and §17.1 forbids only a strict function.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emitFunctionObjectInit } from "../src/ir/function-object-lowering.js";
+import { emitFunctionObjectInit } from "../src/ir/functions/function-object-lowering.js";
 import { ts } from "../src/ts-api.js";
 import {
   abortsAtRunTime,

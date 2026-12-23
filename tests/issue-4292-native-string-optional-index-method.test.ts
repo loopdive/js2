@@ -27,7 +27,7 @@ async function run(source: string, experimentalIR = true): Promise<number> {
     fileName: "native-string-optional.js",
     platform: "node",
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
     experimentalIR,
   });
   const exports = await instantiate(result);

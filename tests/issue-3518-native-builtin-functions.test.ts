@@ -30,7 +30,7 @@ import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservat
 import { createEmptyModule } from "../src/ir/types.js";
 import type { NativeBuiltinFunctionRequirements } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
 import { requireNativeStringLiteral } from "../src/backend/wasmgc/resources/native-string-literals.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { sourceInput } from "./helpers/typed-program-fixtures.js";
 import { GETTER_SOURCE } from "./helpers/native-descriptor-fixture.js";
 import * as captureLayouts from "../src/runtime/wasmgc/values/closure-capture-layouts.js";
@@ -125,7 +125,8 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     expect(f.closures.root.object.fields).toHaveLength(3);
     const [first, second] = kernel.entries;
     expect(first!.metadata.type.typeIndex).not.toBe(second!.metadata.type.typeIndex);
-    expect(first!.type.typeIndex).not.toBe(first!.metadata.metadata.id);
+    // (#8703) The same numbers wherever the types before them put the records.
+    expect(kernel.entries.map((entry) => entry.metadata.metadataOrdinal)).toEqual([...kernel.entries.keys()]);
     for (const entry of kernel.entries) {
       expect(entry.type.object.kind).toBe("struct");
       if (entry.type.object.kind !== "struct" || entry.metadata.type.object.kind !== "struct")
@@ -155,7 +156,7 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     expect(r.functionPrototype()).toBe(fp);
     expect(r.match(fp)).toBe(1);
     expect(r.match(r.throwTypeError())).toBe(2);
-    expect(r.header(fp)).toEqual([0, first!.metadata.metadata.id]);
+    expect(r.header(fp)).toEqual([0, first!.metadata.metadataOrdinal]);
     expect(r.arity(fp)).toBe(0);
     expect(r.getPrototypeOf(fp)).toBe(r.objectPrototype());
     expect(r.getPrototypeOf(r.throwTypeError())).toBe(fp);

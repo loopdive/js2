@@ -4406,7 +4406,7 @@ export function compileObjectKeysOrValues(
     // For each enumerable field, create a tuple struct [key, value]
     for (const entry of enumUserFields) {
       // Push key string (field 0 of tuple)
-      if (ctx.nativeStrings && ctx.nativeStrTypeIdx >= 0) {
+      if (ctx.nativeStrTypeIdx >= 0) {
         compileNativeStringLiteral(ctx, fctx, entry.field.name);
         // If tuple expects externref for the key, convert
         if (tupleFields && tupleFields[0]?.type?.kind === "externref") {

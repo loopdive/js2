@@ -79,7 +79,7 @@ async function aggregate(): Promise<Aggregated> {
     const source = readFileSync(filePath, "utf-8");
     let fileCounts: Record<string, Record<string, number>> = {};
     try {
-      const result = await compile(source, { fileName: filePath, trackSilentFallbacks: true });
+      const result = await compile(source, { fileName: filePath, target: "standalone", trackSilentFallbacks: true });
       if (result.fallbackCounts) fileCounts = fallbackCountsToJson(result.fallbackCounts);
     } catch {
       // A corpus file that throws during compile contributes no counts —

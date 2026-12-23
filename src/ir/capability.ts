@@ -48,6 +48,7 @@
 // Anything NOT in a table defaults to "defer" — new syntax is legacy-only
 // until a row (plus a lowering) claims it.
 
+import { assignedIdentifier, updatedIdentifier } from "../shared/binding-writes.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { demoteToLegacy } from "../shared/contracts/ir-preparation-errors.js";
 
@@ -65,10 +66,9 @@ export type IrOpCapability = "claim" | "claim-partial" | "defer";
 //     with same-typed arms; other operand types demote (#1131);
 //   - `%` was the old slice-11 shape-only over-claim and is now claimed by its
 //     #2945 lowering; `in` and `instanceof` remain deferred because their
-//     property/prototype semantics have no IR producer. `**` is the bounded
-//     #4787 exception: its exact numeric, prepared-body selector gate and
-//     `math.pow` lowering are complete, so its row is claimed while unsupported
-//     operand/provider shapes stay typed Unsupported before claim.
+//     property/prototype semantics have no IR producer. `**` is lowered for
+//     every operand `*` is (#8533); the ordinary selector still claims only
+//     its exact numeric shape (#4787).
 const BINARY_OP_CAPABILITY: ReadonlyMap<ts.SyntaxKind, IrOpCapability> = new Map<ts.SyntaxKind, IrOpCapability>([
   // Numeric arithmetic (f64; i32 via propagation rules).
   [ts.SyntaxKind.MinusToken, "claim"],
@@ -109,9 +109,8 @@ const BINARY_OP_CAPABILITY: ReadonlyMap<ts.SyntaxKind, IrOpCapability> = new Map
   // only; i32-typed / string operands demote via the type-resolution lane
   // (legacy's i32 fast mode keeps `emitSafeI32Rem`). Claimed via #2945.
   [ts.SyntaxKind.PercentToken, "claim"],
-  // #4787 — exact checker-proven numeric exponentiation lowers through the
-  // semantic `math.pow` intrinsic. The selector owns the bounded shape and
-  // provider gates; non-exact forms remain pre-claim Unsupported.
+  // `**` — ToNumeric of both operands, then the `math.pow` intrinsic (#8533).
+  // The ordinary selector owns its narrower shape and provider gates (#4787).
   [ts.SyntaxKind.AsteriskAsteriskToken, "claim"],
   // #5164 S1 — the comma operator is `evaluate left, discard, evaluate right`
   // (§13.16.1), which is exactly `lowerDiscardedExpression(left)` followed by
@@ -182,8 +181,7 @@ export function hostExternCapability(jsHost: boolean): IrOpCapability {
 // admit arbitrary ambient globals and every extern-class member. The checker-
 // backed `IrStandaloneDomCapabilityPlan` instead proves one closed member/use
 // set, for which selection and lowering share node identity.
-export function domSurfaceCapability(jsHost: boolean, exactStandaloneProvider: boolean): IrOpCapability {
-  if (jsHost) return "claim-partial";
+export function domSurfaceCapability(exactStandaloneProvider: boolean): IrOpCapability {
   return exactStandaloneProvider ? "claim" : "defer";
 }
 
@@ -212,11 +210,11 @@ export function consoleSurfaceCapability(hostFreeSink: boolean): IrOpCapability 
 // Like the console row above: on a host-free lane `ArrayBuffer` has a native
 // lowering (legacy's own `$__vec_i32_byte` providers, wrapped as externref-ABI
 // adapters), so the plan-certified constructions and members get their own
-// row instead of `hostExternCapability`'s flat `defer`. The second parameter is
-// "can the backend mint the adapters", answered from the backend, never from a
-// target name. A host lane keeps its extern-class arms and never asks.
-export function nativeBufferSurfaceCapability(jsHost: boolean, providersAvailable: boolean): IrOpCapability {
-  return !jsHost && providersAvailable ? "claim" : "defer";
+// row instead of `hostExternCapability`'s flat `defer`. The parameter is "can
+// the backend mint the adapters", answered from the backend, never from a
+// target name.
+export function nativeBufferSurfaceCapability(providersAvailable: boolean): IrOpCapability {
+  return providersAvailable ? "claim" : "defer";
 }
 
 /** Capability of a BinaryExpression operator token. Unknown ops → "defer". */
@@ -358,14 +356,13 @@ export function collectStringLiteralLens(
         op === ts.SyntaxKind.EqualsToken ||
         (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
       ) {
-        if (ts.isIdentifier(node.left)) disqualified.add(node.left.text);
+        const target = assignedIdentifier(node);
+        if (target) disqualified.add(target.text);
       }
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-      const op = node.operator;
-      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) {
-        if (ts.isIdentifier(node.operand)) disqualified.add(node.operand.text);
-      }
+      const target = updatedIdentifier(node);
+      if (target) disqualified.add(target.text);
     }
     forEachChild(node, visit); // deliberately DOES descend into nested functions
   };

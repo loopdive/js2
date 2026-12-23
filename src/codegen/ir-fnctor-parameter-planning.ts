@@ -16,7 +16,7 @@ import {
   retainIrFnctorArgumentProjections,
   type IrFnctorArgumentProjection,
   type IrFnctorArgumentProjectionAuthority,
-} from "../ir/fnctor-argument-projection.js";
+} from "../ir/classes/fnctor-argument-projection.js";
 import { irFnctorShapeEquals, type IrFnctorShape } from "../ir/fnctor-abi.js";
 import type { IrPlanningIdentityContext } from "../ir/planning-identity.js";
 import { irFnctor, irVal, type IrClosureSignature, type IrType } from "../ir/nodes.js";

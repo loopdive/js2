@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 describe("nonempty runtime support replays without source compiler loads", () => {

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
-import { collectLatticeParamFacts, localIsRewritten } from "../src/ir/lattice-param-facts.js";
-import { selectStaticPredicateCall } from "../src/ir/static-predicates/selection.js";
-import { localValueDeclaration } from "../src/ir/module-bindings.js";
+import { collectLatticeParamFacts, localIsRewritten } from "../src/ir/numeric/lattice-param-facts.js";
+import { selectStaticPredicateCall } from "../src/legacy/ir-bridge/selection/static-predicates-selection.js";
+import { localValueDeclaration } from "../src/ir/modules/module-bindings.js";
 import { irVal } from "../src/ir/index.js";
 import { compile } from "../src/index.js";
 

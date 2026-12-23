@@ -63,7 +63,6 @@ type NativeStringRepeatContext = CodegenContext & {
 export function hasExactIrNativeCountedStringRepeatProviderAbi(ctx: CodegenContext, funcIdx: number): boolean {
   const signature = funcSignatureOf(ctx, funcIdx);
   return (
-    ctx.nativeStrings === true &&
     ctx.anyStrTypeIdx >= 0 &&
     nativeStrHelperHandle(ctx, "__str_repeat") === funcIdx &&
     definedFuncAt(ctx, funcIdx)?.name === "__str_repeat" &&
@@ -79,7 +78,6 @@ export function hasExactIrNativeCountedStringRepeatProviderAbi(ctx: CodegenConte
 
 /** Resolve the authenticated counted-repeat provider without creating an adapter. */
 export function ensureIrNativeCountedStringRepeatProvider(ctx: CodegenContext): number {
-  if (!ctx.nativeStrings) throw new Error("counted native IR string.repeat provider requires native strings");
   ensureNativeStringHelpers(ctx);
   const funcIdx = nativeStrHelperHandle(ctx, "__str_repeat");
   if (funcIdx === undefined || !hasExactIrNativeCountedStringRepeatProviderAbi(ctx, funcIdx)) {
@@ -116,7 +114,6 @@ export function ensureIrNativeStringRepeatProvider(ctx: CodegenContext): number 
     if (!hasExactProvider(ctx, saved)) throw new Error("native IR string.repeat provider lost its exact ABI");
     return saved.funcIdx;
   }
-  if (!ctx.nativeStrings) throw new Error("native IR string.repeat provider requires native strings");
   if (
     ctx.funcMap.has(IR_NATIVE_STRING_REPEAT_PROVIDER_FN) ||
     ctx.mod.functions.some((fn) => fn.name === IR_NATIVE_STRING_REPEAT_PROVIDER_FN) ||

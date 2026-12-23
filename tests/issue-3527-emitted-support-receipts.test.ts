@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import {
   acceptedPhysicalSetupPlan,
   acceptPreparedIrProgram,
@@ -11,8 +11,8 @@ import {
   emittedProgramBindingIndex,
   emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
-} from "../src/ir/program-consumer.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+} from "../src/ir/prepared-program/program-consumer.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 
 function emit(deferred = false) {

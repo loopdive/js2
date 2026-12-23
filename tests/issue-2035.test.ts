@@ -16,9 +16,8 @@
 //      kept for-of over an immediate `g()` call leaking. It now defers any
 //      generator carrying a `return <expr>` to the (correct) legacy path.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.ts";
+import { compile, jsFacingExports } from "./equivalence/standalone-helpers.js";
 import { buildImports } from "../src/runtime.ts";
-import { jsFacingExports } from "./helpers/compile.js";
 
 async function run(source: string): Promise<unknown> {
   const result = await compile(source, { fileName: "test.ts" });

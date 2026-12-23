@@ -4,9 +4,10 @@ import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import type { PipelineInput } from "../compiler.js";
 import type { MultiTypedAST } from "../checker/index.js";
 import type { PreparedIrPipelinePresentationResult } from "./ir-program-presentation.js";
-import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/program.js";
+import { freezePreparedIrValue, type PreparedIrBackendOptions } from "../ir/prepared-program/program.js";
 import { detectEarlyErrors, validateSafeMode, validateHardenedMode } from "./validation.js";
 import { failResult } from "./output.js";
+import { preparedBackendTarget, requestedCompileTarget } from "../target-profile.js";
 
 export interface PreparedFrontendRejectionObservation {
   readonly schema: "prepared-frontend-rejection-v1";
@@ -152,10 +153,10 @@ export function checkPreparedPresentationProfile(
   policy: Pick<PreparedIrBackendOptions, "target" | "backend">,
   gap: (field: string, code: string, detail: string) => void,
 ): void {
-  const outputTarget = options.target ?? "gc";
+  const outputTarget = requestedCompileTarget(options);
   if (!["gc", "linear", "standalone", "wasi"].includes(outputTarget))
     gap("options.target", "unknown-target", "prepared presentation requires an explicit known output target");
-  const requestedTarget = outputTarget === "standalone" ? "standalone" : outputTarget === "wasi" ? "wasi" : "host";
+  const requestedTarget = preparedBackendTarget(outputTarget);
   if (
     backend.target !== requestedTarget ||
     policy.target !== backend.target ||

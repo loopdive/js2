@@ -57,7 +57,7 @@ async function runProgram(main: string, target: "standalone" | "gc"): Promise<nu
 }
 
 describe("#6684 — cross-module variable must not shadow a function read", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     it(`${target}: default-exported function is not the foreign null cell at module init`, async () => {
       expect(await runProgram(MAIN_INIT, target)).toBe(30);
     });

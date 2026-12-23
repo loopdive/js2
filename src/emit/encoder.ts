@@ -24,6 +24,7 @@ export class WasmEncoder {
    */
   private buf = new Uint8Array(1024);
   private len = 0;
+  private sections = 0;
 
   private ensure(extra: number): void {
     const need = this.len + extra;
@@ -66,6 +67,15 @@ export class WasmEncoder {
       if (value !== 0) b |= 0x80;
       this.byte(b);
     } while (value !== 0);
+  }
+
+  /** Unsigned LEB128 padded to the fixed 5 bytes a relocation patches in place. */
+  u32Padded(value: number): void {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+      throw new RangeError(`u32 out of range: ${value}`);
+    }
+    for (let i = 0; i < 4; i++) this.byte(((value >>> (7 * i)) & 0x7f) | 0x80);
+    this.byte(value >>> 28);
   }
 
   /** Signed LEB128 */
@@ -131,6 +141,7 @@ export class WasmEncoder {
     const sub = new WasmEncoder();
     content(sub);
     const data = sub.finish();
+    this.sections++;
     this.byte(id);
     this.u32(data.length);
     this.bytes(data);
@@ -140,6 +151,11 @@ export class WasmEncoder {
   vector<T>(items: T[], encode: (item: T, enc: WasmEncoder) => void): void {
     this.u32(items.length);
     for (const item of items) encode(item, this);
+  }
+
+  /** Sections written so far with `section()`. */
+  get sectionCount(): number {
+    return this.sections;
   }
 
   /** Get current buffer length */

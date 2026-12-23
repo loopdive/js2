@@ -7,7 +7,7 @@ import { generateModule } from "../src/codegen/index.js";
 import { canonicalProgramAbiCallableTypeContract } from "../src/codegen/program-abi-signatures.js";
 import { irSupportFuncRef, irUnitCallableBindingId } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, type IrClassId, type IrUnitInventory, type IrUnitKind } from "../src/ir/identity.js";
-import type { ProgramAbiPlanEntry } from "../src/ir/program-abi.js";
+import type { ProgramAbiPlanEntry } from "../src/ir/prepared-program/program-abi.js";
 
 // Register the codegen expression/statement delegates used by generateModule.
 import "../src/codegen/expressions.js";

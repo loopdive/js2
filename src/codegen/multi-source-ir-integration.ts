@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrFnctorParameterPreselectionPlan } from "../ir/ast-lowering-plans.js";
-import type { IrTypeOverrideMap } from "../ir/integration.js";
+import type { IrTypeOverrideMap } from "../legacy/ir-bridge/integration.js";
 import type {
   PreparedComponentPublicationDraft,
   PreparedComponentPublicationToken,
-} from "../ir/prepared-component-publication.js";
+} from "../legacy/ir-bridge/prepared-component-publication.js";
 import { asVal, irVal, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import type { IrLegacyUnitProjection, IrPlanningIdentityContext } from "../ir/planning-identity.js";
-import { isExactDynamicStringReplaceNumberParser } from "../ir/dynamic-string-parser-shape.js";
+import { isExactDynamicStringReplaceNumberParser } from "../ir/strings/dynamic-string-parser-shape.js";
 import { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
 import type { PreparedProgramAbiPendingScope } from "./program-abi-prepared-transaction.js";

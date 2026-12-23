@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 describe("Symbol typeof and uniqueness", () => {
   it("typeof Symbol() returns 'symbol'", async () => {

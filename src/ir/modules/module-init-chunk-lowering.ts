@@ -1,0 +1,142 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7106) `<module-init>` lowering under the shared chunk budget.
+ *
+ * Legacy emits a large module initializer as private `[] -> []` helpers so no
+ * single Wasm body outgrows what an optimizing compiler handles in linear time
+ * (`src/shared/module-init-chunk-plan.ts`, #4376).  The IR lowers the same
+ * plan the same way: every planned chunk becomes one derived IR function and
+ * `<module-init>` calls them through the planner's bounded dispatch tree.
+ *
+ * Splitting at complete top-level statements is sound for the IR because no
+ * value crosses a chunk: integration binds every top-level declaration of a
+ * claimed initializer to a module global (`buildModuleBindingsMap` refuses one
+ * without legacy storage), and a statement's own temporaries stay inside it.
+ */
+import { ts } from "../../ts-api.js";
+import { completesWithUndefined } from "../../frontend/eval/script.js";
+import { throwRealmError } from "../functions/function-object-lowering.js";
+import { IrFunctionBuilder } from "../builder.js";
+import {
+  emitFunctionDeclarationValues,
+  type FunctionDeclarationValue,
+  type FunctionValueHost,
+} from "../functions/function-declaration-values.js";
+import { emitRealmBuiltinCaller } from "../realm/realm-builtin-caller.js";
+import { irRuntimeFuncRef } from "../callable-bindings.js";
+import { REALM_DRAIN_JOBS_HELPER } from "../program/dynamic-realm-calls.js";
+import { liftFunction, type LiftedFunctionHost } from "../functions/lifted-helper-function.js";
+import type { ModuleBindingGlobal } from "../ast-lowering-plans.js";
+import { switchCompletion } from "../eval/switch-completion.js";
+import { irDynamic, type IrFuncRef, type IrValueId } from "../nodes.js";
+import { IrInvariantError } from "../outcomes.js";
+import {
+  MODULE_INIT_CHUNK_FUNCTION_PREFIX,
+  planModuleInitChunkDispatch,
+  planModuleInitChunks,
+} from "../../shared/module-init-chunk-plan.js";
+
+/** The resolver's answers the `<module-init>` lowering reads (`IrFromAstResolver` extends it). */
+export interface ModuleInitResolver {
+  /** Restricted lexical binding that fails GlobalDeclarationInstantiation. */
+  restrictedGlobal?(): string | undefined;
+  /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
+  moduleInitChunkName?(preferred: string): string;
+  /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
+  moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
+  /** (#7557) The realm may hold built-ins the program calls through values: install the realm's caller. */
+  realmBuiltinCaller?(): boolean;
+  /** (#8071) The program may enqueue promise jobs: the initializer ends with their drain. */
+  realmJobs?(): boolean;
+  /** (#8093) The `*default*` home an importer reads an `export default <expression>`'s value from, if one does. */
+  defaultExportHome?(statement: ts.ExportAssignment): ModuleBindingGlobal | undefined;
+}
+
+/** The slice of the `<module-init>` lowering context this module reads and extends. */
+export interface ModuleInitChunkHost extends LiftedFunctionHost {
+  readonly builder: IrFunctionBuilder;
+  /** (#7489) With the function values' code strictness (`FunctionValueHost`). */
+  readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ModuleInitResolver;
+}
+
+/**
+ * Lower the initializer's statements with `lowerStatement`: in place when they
+ * fit one chunk, else one derived function per planned chunk plus the dispatch
+ * calls. (#7354 F1b) The function declarations read as values are made first.
+ */
+export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
+  statements: readonly ts.Statement[],
+  cx: C,
+  lowerStatement: (statement: ts.Statement, cx: C) => void,
+  lowerCompletion?: (expression: ts.Expression, cx: C) => IrValueId,
+): readonly IrValueId[] {
+  // Raise before any Script statement or declaration initializer. Still lower the
+  // unreachable body so every planned closure and chunk keeps its physical owner.
+  const restricted = cx.resolver?.restrictedGlobal?.();
+  if (restricted !== undefined)
+    throwRealmError("%SyntaxError%", "Identifier '" + restricted + "' has already been declared", cx.builder);
+  if (!lowerCompletion) {
+    lowerModuleInitStatements(statements, cx, lowerStatement);
+    if (cx.resolver?.realmJobs?.() === true) cx.builder.emitCall(irRuntimeFuncRef(REALM_DRAIN_JOBS_HELPER), [], null);
+    return [];
+  }
+  const tail = statements.at(-1);
+  if (tail && ts.isExpressionStatement(tail)) {
+    lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
+    return [lowerCompletion(tail.expression, cx)];
+  }
+  const values = switchCompletion(statements);
+  if (values) {
+    const slot = cx.builder.declareSlot("__eval_completion", { kind: "externref" });
+    cx.builder.emitSlotWrite(slot, cx.builder.emitDynUndefined());
+    lowerModuleInitStatements(statements, { ...cx, evalValues: { slot, values } }, lowerStatement);
+    return [cx.builder.emitSlotReadAs(slot, irDynamic())];
+  }
+  if (!completesWithUndefined(statements))
+    throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
+  lowerModuleInitStatements(statements, cx, lowerStatement);
+  return [cx.builder.emitDynUndefined()];
+}
+
+function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
+  statements: readonly ts.Statement[],
+  cx: C,
+  lowerStatement: (statement: ts.Statement, cx: C) => void,
+): void {
+  emitFunctionDeclarationValues(cx, cx.resolver?.moduleInitFunctionValues?.() ?? []);
+  if (cx.resolver?.realmBuiltinCaller?.() === true) emitRealmBuiltinCaller(cx);
+  const chunks = planModuleInitChunks(statements.map((node) => ({ node })));
+  if (chunks.length <= 1) {
+    for (const statement of statements) lowerStatement(statement, cx);
+    return;
+  }
+  const leaves = chunks.map((chunk, index) =>
+    liftChunkFunction(cx, `${MODULE_INIT_CHUNK_FUNCTION_PREFIX}${index}`, (builder) => {
+      const chunkCx = { ...cx, builder };
+      for (const entry of chunk) lowerStatement(entry.node, chunkCx);
+    }),
+  );
+  const roots = planModuleInitChunkDispatch(leaves, (members, level, ordinal) =>
+    liftChunkFunction(cx, `${MODULE_INIT_CHUNK_FUNCTION_PREFIX}dispatch_${level}_${ordinal}`, (builder) =>
+      emitDispatch(builder, members),
+    ),
+  );
+  emitDispatch(cx.builder, roots);
+}
+
+function emitDispatch(builder: IrFunctionBuilder, callees: readonly IrFuncRef[]): void {
+  for (const callee of callees) builder.emitCall(callee, [], null);
+}
+
+/** One private `[] -> []` derived function of the initializer. */
+function liftChunkFunction(
+  cx: ModuleInitChunkHost,
+  preferredName: string,
+  fill: (builder: IrFunctionBuilder) => void,
+): IrFuncRef {
+  const name = cx.resolver?.moduleInitChunkName?.(preferredName) ?? preferredName;
+  return liftFunction(cx, name, [], [], (builder) => {
+    fill(builder);
+    return [];
+  });
+}

@@ -1507,8 +1507,8 @@
   },
   {
     "edition": "ES2020",
-    "pass": 1229,
-    "fail": 695,
+    "pass": 1230,
+    "fail": 694,
     "ce": 93,
     "skip": 18,
     "total": 2035,
@@ -1534,12 +1534,12 @@
       },
       {
         "name": "dynamic-import",
-        "pass": 242,
-        "fail": 265,
+        "pass": 243,
+        "fail": 264,
         "ce": 32,
         "skip": 18,
         "total": 557,
-        "pct": 43
+        "pct": 44
       },
       {
         "name": "Symbol",
@@ -2186,8 +2186,8 @@
   },
   {
     "edition": "ES2022",
-    "pass": 4347,
-    "fail": 1245,
+    "pass": 4352,
+    "fail": 1240,
     "ce": 200,
     "skip": 0,
     "total": 5792,
@@ -2303,12 +2303,12 @@
       },
       {
         "name": "top-level-await",
-        "pass": 180,
-        "fail": 46,
+        "pass": 185,
+        "fail": 41,
         "ce": 31,
         "skip": 0,
         "total": 257,
-        "pct": 70
+        "pct": 72
       },
       {
         "name": "async-functions",
@@ -3571,18 +3571,18 @@
   },
   {
     "edition": "ES2026",
-    "pass": 4592,
+    "pass": 4590,
     "fail": 197,
-    "ce": 132,
+    "ce": 134,
     "skip": 0,
     "total": 4921,
     "pct": 93,
     "features": [
       {
         "name": "Temporal",
-        "pass": 4493,
+        "pass": 4491,
         "fail": 106,
-        "ce": 12,
+        "ce": 14,
         "skip": 0,
         "total": 4611,
         "pct": 97
@@ -4304,8 +4304,8 @@
   },
   {
     "edition": "Unclassified (untagged)",
-    "pass": 4733,
-    "fail": 648,
+    "pass": 4734,
+    "fail": 647,
     "ce": 64,
     "skip": 0,
     "total": 5445,

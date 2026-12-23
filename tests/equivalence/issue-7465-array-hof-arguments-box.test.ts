@@ -5,11 +5,9 @@
 // numeric element were pushed as null and read back as "null". Each row is diffed against native JS on the gc,
 // standalone and wasi lanes; the callback is declared after `test` unless the row says otherwise.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

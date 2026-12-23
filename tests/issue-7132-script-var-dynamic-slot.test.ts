@@ -76,7 +76,7 @@ if (x !== "s") { throw "x"; }`,
 };
 
 describe("#7132 — a heterogeneously assigned script var binds to legacy's externref slot", () => {
-  for (const lane of ["standalone", "gc"] as const) {
+  for (const lane of ["standalone"] as const) {
     for (const [name, source] of Object.entries(CASES)) {
       it(`${name} (${lane}): <module-init> is IR and agrees with node and legacy`, async () => {
         expect(node(source)).toBe("ok");

@@ -13,7 +13,7 @@
 // operands could be BigInts.
 
 import { describe, expect, it } from "vitest";
-import { computeFnctorGraphCtorThisReadFacts } from "../src/ir/fnctor-method-edges.js";
+import { computeFnctorGraphCtorThisReadFacts } from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { ts } from "../src/ts-api.js";
 
 function fixture(source: string): { checker: ts.TypeChecker; file: ts.SourceFile } {

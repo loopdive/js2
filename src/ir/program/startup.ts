@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrBindingId, IrClassId, IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
+import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 
 export type IrModuleInitTarget = "host" | "standalone" | "wasi";
 /** `called`: startup never runs the init; its call site does, once per call (a literal eval's source, #7363). */
@@ -85,17 +86,48 @@ export interface IrModuleInitPlan {
   readonly sourceId: IrSourceId;
   readonly unitId: IrUnitId | null;
   readonly executable: boolean;
+  readonly restrictedGlobalConflict?: true;
   readonly bindings: readonly IrModuleInitBindingIntent[];
   readonly liveSeeds: readonly IrModuleInitLiveSeedIntent[];
   readonly evaluations: readonly IrModuleInitEvaluationEntry[];
   readonly exports: readonly IrModuleInitExportIntent[];
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
+  /** (#8045, #8718) The keys the startup source declares on the global object, in creation order; absent: none. */
+  readonly globalKeys?: readonly DeclaredGlobalKey[];
   /**
-   * (#7372 slice 3) The own properties of the single startup Script realm's global object that only a sloppy write
-   * of an undeclared name creates: absent at instantiation, no ABI global.
+   * (#8143) Code may read a key of the global object that its storage lacks: the object escapes, (#7372 slice 3) a
+   * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
-  readonly createdProperties?: readonly string[];
+  readonly readsUnstoredGlobalKey?: true;
+}
+
+/** The fields `plan` holds: the required ones, then the optional ones it carries. */
+export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
+  ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey"].filter((field) => Object.hasOwn(plan, field)),
+];
+
+/** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
+export function bindsRealm(plan: IrModuleInitPlan): boolean {
+  return (
+    plan.invocation.kind !== "none" ||
+    plan.executable ||
+    plan.bindings.length !== 0 ||
+    plan.liveSeeds.length !== 0 ||
+    plan.evaluations.length !== 0 ||
+    plan.exports.length !== 0 ||
+    plan.globalKeys !== undefined ||
+    plan.readsUnstoredGlobalKey === true
+  );
+}
+
+/**
+ * The Scripts the realm starts with. A called eval binds its names at the call. An empty eval text and a literal
+ * Function body's source, a declaration-only unit (#8143), bind nothing of the realm.
+ */
+export function startupScripts(startup: readonly IrModuleInitPlan[]): readonly IrModuleInitPlan[] {
+  return startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
 }
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
@@ -109,4 +141,11 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
  */
 export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boolean {
   return policy.target !== "host" && (policy.kind === "deferred-export" || policy.kind === "wasi-start-export");
+}
+
+/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+export function hasStartupWork(
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+): boolean {
+  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
 }

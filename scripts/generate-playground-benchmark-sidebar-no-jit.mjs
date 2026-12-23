@@ -16,14 +16,13 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
-import { buildImports, compileMulti, instantiateWasm, optimizeBinaryAsync } from "./compiler-bundle.mjs";
+import { PREPARED_COMPILER_PATH } from "./compiler-bundle.mjs";
+import { PLAYGROUND_WASM_OPTIMIZE_LEVEL, preparePlaygroundArtifacts } from "./lib/playground-benchmark-wasm.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const HELPERS_PATH = resolve(ROOT, "website", "playground", "examples", "benchmarks", "helpers.ts");
 const RESULTS_PATH = resolve(ROOT, "benchmarks", "results", "playground-benchmark-sidebar-no-jit.json");
 const PLAYGROUND_PUBLIC_PATH = resolve(
   ROOT,
@@ -44,10 +43,7 @@ const PUBLIC_PATH = resolve(
 );
 const ARTIFACT_DIR = resolve(ROOT, ".tmp", "no-jit-bench");
 const CHILD_SCRIPT = resolve(import.meta.dirname, "no-jit-bench-child.mjs");
-const COMPILER_BUNDLE_PATH = resolve(import.meta.dirname, "compiler-bundle.mjs");
 const WASM_EXPERIMENTAL_FLAGS = ["--experimental-wasm-stringref", "--experimental-wasm-custom-descriptors"];
-
-const HELPERS_SOURCE = readFileSync(HELPERS_PATH, "utf8");
 
 const BENCHMARKS = [
   { path: "examples/benchmarks/fib.ts", exportName: "bench_fib" },
@@ -68,20 +64,6 @@ const JS_NO_JIT_FLAGS = ["--jitless", "--no-opt", "--no-turbofan", "--no-sparkpl
 // "no-JIT" framing means "no optimizing tier").
 const WASM_NO_JIT_FLAGS = ["--no-wasm-tier-up", "--liftoff"];
 
-function stripImportsAndExports(source) {
-  return source.replace(/^\s*import\s+[^;]+;\s*$/gm, "").replace(/^export\s+/gm, "");
-}
-
-function buildJsFactorySource(source, exportName) {
-  const transpiled = ts.transpileModule(stripImportsAndExports(source), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.None,
-    },
-  }).outputText;
-  return `${transpiled}\nreturn { ${exportName} };`;
-}
-
 function median(values) {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -94,31 +76,6 @@ function stddev(values) {
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
   const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
   return Math.sqrt(variance);
-}
-
-function bytesEqual(a, b) {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-async function optimizeBenchmarkWasm(binary, entryPath) {
-  let optimizedBinary = binary;
-  for (let pass = 0; pass < 4; pass++) {
-    const optResult = await optimizeBinaryAsync(optimizedBinary, { level: 4 });
-    if (!optResult.optimized) {
-      throw new Error(
-        `wasm-opt optimization is required for offline benchmark artifacts (${entryPath}): ${
-          optResult.warning ?? "optimizer returned the original binary"
-        }`,
-      );
-    }
-    if (bytesEqual(optResult.binary, optimizedBinary)) return optimizedBinary;
-    optimizedBinary = optResult.binary;
-  }
-  return optimizedBinary;
 }
 
 function runChild(v8Flags, args) {
@@ -136,75 +93,12 @@ function runChild(v8Flags, args) {
   return JSON.parse(lastLine);
 }
 
-function smokeTestInProcess(fn) {
-  // Sanity-check that the wasm export and JS factory both produce the same
-  // result before paying for child-process measurement. Mirrors the in-process
-  // sidebar generator's implicit equivalence assumption.
-  try {
-    return fn();
-  } catch (err) {
-    throw new Error(`benchmark export threw during smoke test: ${err.message || err}`);
-  }
-}
-
-async function prepareArtifacts(entry) {
-  const absEntryPath = resolve(ROOT, "website", "playground", entry.path);
-  const source = readFileSync(absEntryPath, "utf8");
-
-  const result = await compileMulti(
-    {
-      [entry.path]: source,
-      "examples/benchmarks/helpers.ts": HELPERS_SOURCE,
-    },
-    entry.path,
-    {},
-  );
-  if (!result.success) {
-    throw new Error(`Compilation failed for ${entry.path}:\n${result.errors.map((e) => e.message).join("\n")}`);
-  }
-  const wasmBinary = await optimizeBenchmarkWasm(result.binary, entry.path);
-
-  // Quick in-process smoke test to make sure the wasm + JS factory both produce
-  // a sensible value. This runs under the *normal* (JIT-enabled) parent process
-  // — it's not a measurement, just a sanity gate.
-  const imports = buildImports(result.imports, {}, result.stringPool);
-  const { instance } = await instantiateWasm(wasmBinary, imports.env, imports.string_constants);
-  imports.setInstance?.(instance);
-  const wasmFn = instance.exports[entry.exportName];
-  if (typeof wasmFn !== "function") throw new Error(`Missing wasm export ${entry.exportName}`);
-  smokeTestInProcess(wasmFn);
-
-  const jsFactorySource = buildJsFactorySource(source, entry.exportName);
-  smokeTestInProcess(new Function(jsFactorySource)()[entry.exportName]);
-
-  const slug = entry.path.replace(/[^a-z0-9]+/gi, "_");
-  const wasmPath = resolve(ARTIFACT_DIR, `${slug}.wasm`);
-  const jsSourcePath = resolve(ARTIFACT_DIR, `${slug}.factory.js`);
-  const importsPath = resolve(ARTIFACT_DIR, `${slug}.imports.json`);
-
-  writeFileSync(wasmPath, wasmBinary);
-  writeFileSync(jsSourcePath, jsFactorySource);
-  writeFileSync(
-    importsPath,
-    JSON.stringify({
-      imports: result.imports,
-      stringPool: result.stringPool,
-      runtimeHelpersPath: COMPILER_BUNDLE_PATH,
-    }),
-  );
-
-  return { wasmPath, jsSourcePath, importsPath };
-}
-
 async function measureBenchmark(entry) {
-  const { wasmPath, jsSourcePath, importsPath } = await prepareArtifacts(entry);
+  const { wasmPath, jsSourcePath } = await preparePlaygroundArtifacts(ROOT, entry, ARTIFACT_DIR, {
+    forceOptimizedJs: false,
+  });
 
-  const wasmResult = runChild(WASM_NO_JIT_FLAGS, [
-    `--lane=wasm`,
-    `--wasm=${wasmPath}`,
-    `--imports=${importsPath}`,
-    `--export=${entry.exportName}`,
-  ]);
+  const wasmResult = runChild(WASM_NO_JIT_FLAGS, [`--lane=wasm`, `--wasm=${wasmPath}`, `--export=${entry.exportName}`]);
   const jsResult = runChild(JS_NO_JIT_FLAGS, [
     `--lane=js`,
     `--js-source=${jsSourcePath}`,
@@ -219,8 +113,9 @@ async function measureBenchmark(entry) {
 
   return {
     path: entry.path,
+    compilerPath: PREPARED_COMPILER_PATH,
     wasmOptimized: true,
-    wasmOptimizeLevel: 4,
+    wasmOptimizeLevel: PLAYGROUND_WASM_OPTIMIZE_LEVEL,
     mode: "no-jit",
     jsFlags: JS_NO_JIT_FLAGS,
     wasmFlags: WASM_NO_JIT_FLAGS,

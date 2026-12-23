@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { compileAndRunIRVariant as compileAndRun } from "../helpers/compile.js";
+import { compileAndRunIRVariant as compileAndRun } from "./standalone-helpers.js";
 
 describe("IR slice 4 — class instances behavioural parity (#1169d)", () => {
   it("(a) class with typed fields, constructor, and one method", async () => {

@@ -11,7 +11,7 @@ import {
   verifyIrAsyncPlan,
 } from "../src/ir/analysis/async-plan.js";
 import { generatorAbi } from "../src/ir/analysis/generator-plan-abi.js";
-import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
+import { ASYNC_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async/async-linear-prepare.js";
 import type {
   IrAsyncFunctionPlan,
   IrAsyncState,
@@ -28,10 +28,13 @@ const OWNER = "ir-unit:v1:issue-7850-plan" as IrGeneratorPlan["ownerUnitId"];
 const n = asValueId(0);
 const startSent = asValueId(1);
 const yieldSent = asValueId(2);
+/** The generator's function object, which the start suspend hands out (#8038). */
+const fnObject = asValueId(3);
+const start = { cause: "start", functionObject: fnObject } as const;
 
 function suspend(
   cause:
-    | { readonly cause: "start" }
+    | { readonly cause: "start"; readonly functionObject: typeof n }
     | { readonly cause: "yield"; readonly yielded: typeof n }
     | { readonly awaited: typeof n },
   next: number,
@@ -55,15 +58,19 @@ function generatorPlan(overrides: Partial<IrGeneratorPlan> = {}): IrGeneratorPla
     kind: "generator",
     abi: generatorAbi(null),
     entry: asAsyncStateId(0),
-    params: [{ value: n, type: F64 }],
+    params: [
+      { value: n, type: F64 },
+      { value: fnObject, type: DYN },
+    ],
     values: [
       { value: n, type: F64 },
       { value: startSent, type: DYN },
       { value: yieldSent, type: DYN },
+      { value: fnObject, type: DYN },
     ],
     spills: [{ value: n, type: F64, storage: "ssa" }],
     states: [
-      { id: asAsyncStateId(0), body: [], terminator: suspend({ cause: "start" }, 1, startSent, [n]) },
+      { id: asAsyncStateId(0), body: [], terminator: suspend(start, 1, startSent, [n]) },
       {
         id: asAsyncStateId(1),
         resume: { value: startSent, type: DYN, source: "fulfilled" },
@@ -104,9 +111,10 @@ describe("#7850 generator plan verifier", () => {
     expect(errors(missing)).toEqual([["invalid-suspend", "a generator plan needs exactly one start suspend, found 0"]]);
     // n is no longer read once state 1 starts instead of yielding it, so nothing is live.
     const duplicate = withTerminator(
-      withTerminator(generatorPlan({ spills: [] }), 0, suspend({ cause: "start" }, 1, startSent, [])),
+      withTerminator(generatorPlan({ spills: [] }), 0, suspend(start, 1, startSent, [])),
       1,
-      suspend({ cause: "start" }, 2, yieldSent, []),
+      // State 1's own resume value stands in for the function object, so nothing new is live.
+      suspend({ cause: "start", functionObject: startSent }, 2, yieldSent, []),
     );
     expect(errors(duplicate)).toEqual([
       ["invalid-suspend", "state 1 has a start suspend outside the entry state"],

@@ -3,7 +3,7 @@
  *
  * Every package uses the same shape of workload: a synchronous operation that
  * consumes a string and produces a number.  Keeping the operation numeric
- * makes the host and standalone lanes directly comparable and avoids timing
+ * makes the Wasm lanes and native Node directly comparable and avoids timing
  * result marshalling as part of the package workload.
  */
 
@@ -25,8 +25,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ parse }",
-    bindingPrelude: "const __pkgNs = { parse }; const __pkg = __pkgNs;",
-    operation: '__pkg.parse(input, { ecmaVersion: 2022, sourceType: "module" }).body.length',
+    operation: 'parse(input, { ecmaVersion: 2022, sourceType: "module" }).body.length',
     nativeOperation: (namespace, input) =>
       namespace.parse(input, { ecmaVersion: 2022, sourceType: "module" }).body.length,
   }),
@@ -37,8 +36,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ marked }",
-    bindingPrelude: "const __pkgNs = { marked }; const __pkg = __pkgNs;",
-    operation: "(__pkg.marked ?? __pkg)(input).length",
+    operation: "marked(input).length",
     nativeOperation: (namespace, input) => (namespace.marked ?? valueOf(namespace))(input).length,
   }),
   clsx: SPEC({
@@ -48,8 +46,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
     importClause: "{ clsx }",
-    bindingPrelude: "const __pkgNs = { clsx };",
-    operation: '__pkgNs.clsx(input, "npm").length',
+    operation: 'clsx(input, "npm").length',
     nativeOperation: (namespace, input) => namespace.clsx(input, "npm").length,
   }),
   cookie: SPEC({
@@ -59,8 +56,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: (_staticInput, seed) => `sid=abc${seed % 7}; theme=dark`,
     dynamicSource: '"sid=abc" + (seed % 7) + "; theme=dark"',
     importClause: "{ parse }",
-    bindingPrelude: "const __pkgNs = { parse }; const __pkg = __pkgNs;",
-    operation: "Object.keys(__pkg.parse(input)).length",
+    operation: "Object.keys(parse(input)).length",
     nativeOperation: (namespace, input) => Object.keys(namespace.parse(input)).length,
   }),
   eslint: SPEC({
@@ -70,8 +66,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ Linter }",
-    bindingPrelude: "const __pkgNs = { Linter }; const __pkg = __pkgNs;",
-    operation: '__pkg.Linter ? new __pkg.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0',
+    operation: 'Linter ? new Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0',
     nativeOperation: (namespace, input) =>
       namespace.Linter ? new namespace.Linter().verify(input, { rules: { semi: ["error", "always"] } }).length : 0,
   }),
@@ -82,8 +77,7 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ version }",
-    bindingPrelude: "const __pkgNs = { version }; const __pkg = __pkgNs;",
-    operation: '(String(__pkg.version ?? "").length + input.length)',
+    operation: '(String(version ?? "").length + input.length)',
     nativeOperation: (namespace, input) => String(namespace.version ?? "").length + input.length,
   }),
   react: SPEC({
@@ -93,9 +87,8 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
     importClause: "{ version }",
-    bindingPrelude: "const __pkgNs = { version }; const __pkg = __pkgNs;",
-    operation: "(__pkg ? input.length + 1 : input.length)",
-    nativeOperation: (_namespace, input) => input.length + 1,
+    operation: "(version === undefined ? input.length : input.length + 1)",
+    nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
   }),
   hono: SPEC({
     sampleOp: "register route + path.length",
@@ -104,10 +97,9 @@ export const NPM_COMPAT_PERF_SPECS = Object.freeze({
     dynamicInput: (_staticInput, seed) => `/users/${seed % 7}`,
     dynamicSource: '"/users/" + (seed % 7)',
     importClause: "{ Hono }",
-    bindingPrelude: "const __pkgNs = { Hono }; const __pkg = __pkgNs;",
     helperSource: `
 function __npmCompatPackageOperation(input) {
-  const app = new __pkgNs.Hono();
+  const app = new Hono();
   app.get("/users/:id", () => "ok");
   return app.routes.length + input.length;
 }
@@ -125,8 +117,7 @@ function __npmCompatPackageOperation(input) {
     staticInput: "Hello npm compatibility",
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
-    importClause: "__pkgDefault",
-    bindingPrelude: "const __pkgNs = __pkgDefault; const __pkg = __pkgNs;",
+    importClause: "__pkg",
     operation: "__pkg.words(input).length + __pkg.kebabCase(input).length",
     nativeOperation: (namespace, input) => {
       const lodash = valueOf(namespace);
@@ -140,8 +131,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ words, kebabCase }",
-    bindingPrelude: "const __pkgNs = { words, kebabCase };",
-    operation: "__pkgNs.words(input).length + __pkgNs.kebabCase(input).length",
+    operation: "words(input).length + kebabCase(input).length",
     nativeOperation: (namespace, input) => namespace.words(input).length + namespace.kebabCase(input).length,
   }),
   axios: SPEC({
@@ -151,8 +141,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (staticInput, seed) => `${staticInput}/${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "/" + (seed % 7)',
     importClause: "{ isAxiosError }",
-    bindingPrelude: "const __pkgNs = { isAxiosError }; const __pkg = __pkgNs;",
-    operation: "__pkg.isAxiosError({ config: { url: input } }) ? 1 : 0",
+    operation: "isAxiosError({ config: { url: input } }) ? 1 : 0",
     nativeOperation: (namespace, input) => (namespace.isAxiosError({ config: { url: input } }) ? 1 : 0),
   }),
   "react-dom": SPEC({
@@ -162,9 +151,8 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
     importClause: "{ version }",
-    bindingPrelude: "const __pkgNs = { version }; const __pkg = __pkgNs;",
-    operation: "(__pkg ? input.length + 1 : input.length)",
-    nativeOperation: (_namespace, input) => input.length + 1,
+    operation: "(version === undefined ? input.length : input.length + 1)",
+    nativeOperation: (namespace, input) => (namespace.version === undefined ? input.length : input.length + 1),
   }),
   jsdom: SPEC({
     sampleOp: "JSDOM(html).querySelectorAll('p').length",
@@ -173,10 +161,9 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (_staticInput, seed) => `<!doctype html><body><p>hello-${seed % 7}</p></body>`,
     dynamicSource: '"<!doctype html><body><p>hello-" + (seed % 7) + "</p></body>"',
     importClause: "{ JSDOM }",
-    bindingPrelude: "const __pkgNs = { JSDOM }; const __pkg = __pkgNs;",
     helperSource: `
 function __npmCompatPackageOperation(input) {
-  return new __pkgNs.JSDOM(input).window.document.querySelectorAll("p").length;
+  return new JSDOM(input).window.document.querySelectorAll("p").length;
 }
 `,
     operation: "__npmCompatPackageOperation(input)",
@@ -188,8 +175,7 @@ function __npmCompatPackageOperation(input) {
     staticInput: "webpack",
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
-    importClause: "__pkgDefault",
-    bindingPrelude: "const __pkgNs = __pkgDefault; const __pkg = __pkgNs;",
+    importClause: "__pkg",
     operation: 'typeof __pkg === "function" ? input.length + 1 : input.length',
     nativeOperation: (namespace, input) => (typeof valueOf(namespace) === "function" ? input.length + 1 : input.length),
   }),
@@ -201,8 +187,7 @@ function __npmCompatPackageOperation(input) {
       seed % 2 ? "6ba7b811-9dad-11d1-80b4-00c04fd430c8" : "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
     dynamicSource: '(seed % 2) ? "6ba7b811-9dad-11d1-80b4-00c04fd430c8" : "6ba7b810-9dad-11d1-80b4-00c04fd430c8"',
     importClause: "{ validate, version }",
-    bindingPrelude: "const __pkgNs = { validate, version };",
-    operation: "(__pkgNs.validate(input) ? 1 : 0) + __pkgNs.version(input)",
+    operation: "(validate(input) ? 1 : 0) + version(input)",
     nativeOperation: (namespace, input) => (namespace.validate(input) ? 1 : 0) + namespace.version(input),
   }),
   typescript: SPEC({
@@ -212,9 +197,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ transpileModule, ModuleKind }",
-    bindingPrelude: "const __pkgNs = { transpileModule, ModuleKind }; const __pkg = __pkgNs;",
-    operation:
-      "__pkg.transpileModule(input, { compilerOptions: { module: __pkg.ModuleKind.ESNext } }).outputText.length",
+    operation: "transpileModule(input, { compilerOptions: { module: ModuleKind.ESNext } }).outputText.length",
     nativeOperation: (namespace, input) =>
       namespace.transpileModule(input, { compilerOptions: { module: namespace.ModuleKind.ESNext } }).outputText.length,
   }),
@@ -225,11 +208,10 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (_staticInput, seed) => String((seed % 7) + 1),
     dynamicSource: "String((seed % 7) + 1)",
     importClause: "{ createStore }",
-    bindingPrelude: "const __pkgNs = { createStore }; const __pkg = __pkgNs;",
     helperSource: `
 function __npmCompatPackageOperation(input) {
   const reducer = (state = 0, action) => action.type === "add" ? state + action.amount : state;
-  const store = __pkgNs.createStore(reducer);
+  const store = createStore(reducer);
   store.dispatch({ type: "add", amount: Number(input) });
   return store.getState();
 }
@@ -249,7 +231,6 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
     importClause: "* as __pkgNs",
-    bindingPrelude: "const __pkg = __pkgNs;",
     operation: '((typeof __pkgNs.run === "function" ? 1 : 0) + input.length)',
     nativeOperation: (namespace, input) => (typeof namespace.run === "function" ? 1 : 0) + input.length,
   }),
@@ -260,8 +241,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "{ css }",
-    bindingPrelude: "const __pkgNs = { css }; const __pkg = __pkgNs;",
-    operation: '((typeof __pkgNs.css === "function" ? 1 : 0) + input.length)',
+    operation: '((typeof css === "function" ? 1 : 0) + input.length)',
     nativeOperation: (namespace, input) => (typeof namespace.css === "function" ? 1 : 0) + input.length,
   }),
   moment: SPEC({
@@ -270,8 +250,7 @@ function __npmCompatPackageOperation(input) {
     staticInput: "2020-01-02",
     dynamicInput: (_staticInput, seed) => (seed % 2 ? "2021-02-03" : "2020-01-02"),
     dynamicSource: '(seed % 2) ? "2021-02-03" : "2020-01-02"',
-    importClause: "__pkgDefault",
-    bindingPrelude: "const __pkgNs = __pkgDefault; const __pkg = __pkgNs;",
+    importClause: "__pkg",
     operation: '__pkg(input).format("YYYY-MM-DD").length',
     nativeOperation: (namespace, input) => valueOf(namespace)(input).format("YYYY-MM-DD").length,
   }),
@@ -282,8 +261,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "* as __pkgNs",
-    bindingPrelude: "const __pkg = __pkgNs;",
-    operation: '((typeof __pkg.lint === "function" ? 1 : 0) + input.length)',
+    operation: '((typeof __pkgNs.lint === "function" ? 1 : 0) + input.length)',
     nativeOperation: (namespace, input) => (typeof valueOf(namespace).lint === "function" ? 1 : 0) + input.length,
   }),
   three: SPEC({
@@ -293,8 +271,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (_staticInput, seed) => String((seed % 7) + 1),
     dynamicSource: "String((seed % 7) + 1)",
     importClause: "{ Vector3 }",
-    bindingPrelude: "const __pkgNs = { Vector3 }; const __pkg = __pkgNs;",
-    operation: "new __pkgNs.Vector3(Number(input), 2, 3).length()",
+    operation: "new Vector3(Number(input), 2, 3).length()",
     nativeOperation: (namespace, input) => new namespace.Vector3(Number(input), 2, 3).length(),
   }),
   lit: SPEC({
@@ -304,8 +281,7 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: (staticInput, seed) => `${staticInput}-${seed % 7}`,
     dynamicSource: '__npmCompatStaticInput + "-" + (seed % 7)',
     importClause: "{ when }",
-    bindingPrelude: "const __pkgNs = { when }; const __pkg = __pkgNs;",
-    operation: 'String(__pkgNs.when(input.length > 0, "yes", "no")).length',
+    operation: 'String(when(input.length > 0, "yes", "no")).length',
     nativeOperation: (namespace, input) => String(namespace.when(input.length > 0, "yes", "no")).length,
   }),
   tailwindcss: SPEC({
@@ -315,7 +291,6 @@ function __npmCompatPackageOperation(input) {
     dynamicInput: dynamicComment,
     dynamicSource: DEFAULT_DYNAMIC_SOURCE,
     importClause: "* as __pkgNs",
-    bindingPrelude: "const __pkg = __pkgNs;",
     operation: "Object.keys(__pkgNs).length + input.length",
     nativeOperation: (namespace, input) => Object.keys(namespace).length + input.length,
   }),
@@ -329,59 +304,52 @@ export function getNpmCompatPerfSpec(packageName) {
   return spec;
 }
 
-export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane = "all") {
-  const staticInput = JSON.stringify(spec.staticInput);
-  const includeJsHost = lane === "all" || lane === "js-host";
-  const includeStatic = lane === "all" || lane === "standalone-static";
-  const includeDynamic = lane === "all" || lane === "standalone-dynamic";
-  return `import ${spec.importClause ?? "* as __pkgNs"} from ${JSON.stringify(packageSpecifier)};
+/** The one export a standalone perf driver has; the typed entry re-declares it with number parameters (#8054). */
+export const NPM_COMPAT_PERF_BENCHMARK_EXPORT = "__npmCompatStandaloneBenchmark";
 
-${spec.bindingPrelude ?? "const __pkg = __pkgNs.default ?? __pkgNs;"}
-const __npmCompatStaticInput = ${staticInput};
-${spec.helperSource ?? ""}
+/** The benchmark export's parameters per lane: `(iterations)`, or `(iterations, seed)` with a post-compile seed. */
+export const NPM_COMPAT_PERF_LANE_ARITY = Object.freeze({ "standalone-static": 1, "standalone-dynamic": 2 });
 
-function __npmCompatApply(input) {
-  return Number(${spec.operation});
+/** The default or namespace binding a spec's driver imports (`__pkg`, `__pkgNs`); null for named imports. */
+function driverImportBinding(spec) {
+  return /^(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)$/.exec(spec.importClause.trim())?.[1] ?? null;
 }
 
-${
-  includeJsHost
-    ? `export function __npmCompatPerf(input) {
-  return __npmCompatApply(input);
-}
-`
-    : ""
-}
-
-${
-  includeStatic
-    ? `export function __npmCompatStaticOperation() {
-  return __npmCompatApply(__npmCompatStaticInput);
+/**
+ * A lane refusal the driver's own shape causes, labelled `driver: …` so it does not blame the package: inside the
+ * benchmark function the Prepared path does not yet see the driver's default or namespace import binding (#8093).
+ */
+export function labelDriverShapeRefusal(spec, diagnostic) {
+  const binding = driverImportBinding(spec);
+  return binding && diagnostic.includes(`identifier "${binding}" is not in scope`)
+    ? `driver: ${diagnostic}`
+    : diagnostic;
 }
 
-export function __npmCompatStandaloneBenchmark(iterations) {
+/**
+ * The JS driver one standalone lane compiles on the Prepared path. Everything it keeps lives inside the exported
+ * function: the Prepared path refuses top-level driver state ("module binding … has no exact typed storage"), and the
+ * accumulated value is a `Number(...)` because a dynamic `+=` right-hand side has no numeric carrier. The operation
+ * calls the imported bindings directly: inside a function the Prepared path does not yet see a namespace or default
+ * import binding, or an object built from named ones ("identifier … is not in scope"), so a spec that needs one
+ * records that refusal, labelled by `labelDriverShapeRefusal` (#8054).
+ */
+export function buildNpmCompatPerfDriver(spec, packageSpecifier, lane) {
+  const arity = NPM_COMPAT_PERF_LANE_ARITY[lane];
+  if (!arity) throw new Error(`No npm compatibility performance driver for lane ${lane}`);
+  const params = arity === 2 ? "iterations, seed" : "iterations";
+  const input = arity === 2 ? spec.dynamicSource : "__npmCompatStaticInput";
+  return `import ${spec.importClause} from ${JSON.stringify(packageSpecifier)};
+
+export function ${NPM_COMPAT_PERF_BENCHMARK_EXPORT}(${params}) {
+  const __npmCompatStaticInput = ${JSON.stringify(spec.staticInput)};
+  ${spec.helperSource?.trim() ?? ""}
   let checksum = 0;
   for (let index = 0; index < iterations; index += 1) {
-    checksum += __npmCompatApply(__npmCompatStaticInput);
+    const input = ${input};
+    checksum += Number(${spec.operation});
   }
   return checksum;
-}
-`
-    : ""
-}
-
-${
-  includeDynamic
-    ? `export function __npmCompatStandaloneDynamic(iterations, seed) {
-  let checksum = 0;
-  for (let index = 0; index < iterations; index += 1) {
-    const input = ${spec.dynamicSource ?? DEFAULT_DYNAMIC_SOURCE};
-    checksum += __npmCompatApply(input);
-  }
-  return checksum;
-}
-`
-    : ""
 }
 `;
 }

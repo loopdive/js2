@@ -7,8 +7,7 @@
 // joins as "" (§23.1.3.18). Each row is diffed against native JS on the gc
 // (native-first), standalone and wasi lanes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 
 // Standalone returns a native string struct, so every row returns a numeric
 // digest of its string and all lanes compare numbers.
@@ -16,7 +15,6 @@ const ENC = `function enc(s: string): number { let h = s.length; for (let i = 0;
 const SHOW = `function show(x: string | undefined): string { return x === undefined ? "U" : x; }\n`;
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

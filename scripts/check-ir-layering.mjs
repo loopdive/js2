@@ -24,9 +24,13 @@
 // growth, ratchet toward zero" — which is what actually stops the regrowth
 // while the structural fix waits its turn.
 //
+// STATE SINCE #8178 (2026-12-19). The bridge left `src/ir` for `src/legacy/ir-bridge/` and the count is 0. The
+// ratchet stays as the mechanism: with a baseline of 0, any new edge fails until a reviewed `--update` raises it.
+// `src/legacy/` is counted like `src/codegen/`, so the bridge cannot be imported back into the IR.
+//
 // WHAT IS COUNTED, per file under `src/ir/`:
 //   Every import/export STATEMENT whose module specifier resolves to a path
-//   under `src/codegen/`. That includes:
+//   under `src/codegen/` or `src/legacy/`. That includes:
 //     - `import { x } from "../codegen/y.js"`
 //     - `import type { X } from "../codegen/y.js"`   <- type-only counts too:
 //       the boundary is about the dependency GRAPH, and a type import is a
@@ -37,7 +41,8 @@
 //   load-bearing: `src/codegen-linear/` is a SIBLING directory, so the obvious
 //   `from "../codegen` grep matches `../../codegen-linear/context.js` too and
 //   over-counts. (It over-counted by 4 lines when this gate was written — the
-//   whole of `ir/backend/linear-integration.ts`'s apparent debt but one.)
+//   whole of `ir/backend/linear-integration.ts`'s apparent debt but one; that file is
+//   `src/legacy/ir-bridge/linear-integration.ts` since #8179.)
 //
 // WHAT IS NOT COUNTED:
 //   - `src/codegen-linear/**` — a sibling BACKEND, not the WasmGC codegen
@@ -86,6 +91,7 @@ const BASELINE_PATH = resolve(REPO_ROOT, flagValue("--baseline") ?? "scripts/ir-
 
 const IR_DIR = join(SRC_DIR, "ir");
 const CODEGEN_DIR = join(SRC_DIR, "codegen");
+const LEGACY_DIR = join(SRC_DIR, "legacy");
 
 /** Every `.ts` file under `dir`, recursively, excluding declaration files. */
 function walk(dir) {
@@ -142,7 +148,7 @@ for (const file of walk(IR_DIR)) {
     for (const spec of specifiersOnLine(line)) {
       if (!spec.startsWith(".")) continue; // bare package specifier
       const resolved = resolve(dirname(file), spec);
-      if (isUnder(resolved, CODEGEN_DIR)) {
+      if (isUnder(resolved, CODEGEN_DIR) || isUnder(resolved, LEGACY_DIR)) {
         files[rel] = (files[rel] ?? 0) + 1;
         hits.push({ file: rel, line: i + 1, specifier: spec });
       } else if (isUnder(resolved, `${CODEGEN_DIR}-linear`)) {
@@ -193,7 +199,7 @@ if (failures.length > 0) {
   console.error(
     "\nThe intended layering is emit <- ir <- codegen: the IR consumes nothing above it.\n" +
       "Fix by moving the needed vocabulary BELOW the IR (as #3113 slice 1 did for js-tag.ts),\n" +
-      "or by routing the call through the bridge (src/ir/integration.ts) instead of a new edge.\n" +
+      "or by making the call from the bridge (src/legacy/ir-bridge/) instead of from src/ir.\n" +
       "If the growth is genuinely intended, run `pnpm run check:ir-layering -- --update`\n" +
       "and commit the refreshed baseline so the increase is visible in review.",
   );

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { PreparedAsyncAwaitSite } from "../ir/async-from-ast.js";
-import { isSingleAwaitReturnAsyncCandidate } from "../ir/async-prepare.js";
+import type { PreparedAsyncAwaitSite } from "../ir/async/async-from-ast.js";
+import { isSingleAwaitReturnAsyncCandidate } from "../legacy/ir-bridge/async-prepare.js";
 import {
   IR_ASYNC_CLOCK_SNAPSHOT_FN,
   IR_ASYNC_CONSOLE_LOG_STRING_FN,
@@ -14,12 +14,12 @@ import {
   awaitIsStaticallyResolved,
   staticPromiseResolveSettledExpr,
   unwrapPromiseTypeNode,
-} from "../ir/async-static.js";
+} from "../ir/async/async-static.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../ir/callable-bindings.js";
 import { irVal, irVec } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
-import type { IrPromiseDelayResolver } from "../ir/promise-delay.js";
-import type { IrSelectionOptions } from "../ir/select.js";
+import type { IrPromiseDelayResolver } from "../ir/async/promise-delay.js";
+import type { IrSelectionOptions } from "../ir/selection-options.js";
 import type { ValType } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import type { IrSourceId, IrTerminalUnitRecord, IrUnitId } from "../ir/identity.js";
@@ -798,7 +798,6 @@ function preparedIrAsyncLinearAwaitOperandCanLower(
   ctx: CodegenContext,
   expression: ts.AwaitExpression | ts.Expression,
 ): boolean {
-  if (!ctx.nativeStrings) return true;
   const operand = ts.isAwaitExpression(expression) ? expression.expression : expression;
   const settled = staticPromiseResolveSettledExpr(operand);
   const candidate = settled !== null && settled !== "undefined" ? settled : operand;
@@ -1365,7 +1364,6 @@ export function prepareAsyncCallableAbi(
   const usesPromiseAbi =
     ctx.programAbiSession !== undefined &&
     !ctx.wasi &&
-    ctx.nativeStrings &&
     !fn.typeParameters?.length &&
     ts.isSourceFile(fn.parent) &&
     shape !== null &&
@@ -1408,10 +1406,7 @@ export function prepareIrAsyncSelectionOptions(
     // The exact prepared plans project either through host adapters or the
     // standalone native `$Promise` runtime. WASI remains outside this slice.
     canPrepareSuspendingAsync: (fn) =>
-      !ctx.wasi &&
-      ctx.nativeStrings &&
-      ts.isFunctionDeclaration(fn) &&
-      preparedIrAsyncSourceCanSuspendOnTarget(ctx, fn),
+      !ctx.wasi && ts.isFunctionDeclaration(fn) && preparedIrAsyncSourceCanSuspendOnTarget(ctx, fn),
     preparedAsyncPromiseVectorLocal: (declaration) => isPreparedIrPromiseVectorLocal(ctx, declaration),
     preparedAsyncThenableCall: (call) => isPreparedIrThenableCall(ctx, call),
     preparedAsyncPromiseAllCall: (call) => isPreparedIrPromiseAllCall(ctx, call),
@@ -1436,7 +1431,7 @@ export function preparedIrAsyncFromAstResolver(
   return {
     preparedAsyncPromiseVectorLocal: (declaration) => isPreparedIrPromiseVectorLocal(ctx, declaration),
     preparedAsyncPromiseAllPlan: (call) => {
-      if (!ctx.wasi && ctx.nativeStrings && isPreparedIrPromiseAllCall(ctx, call)) {
+      if (!ctx.wasi && isPreparedIrPromiseAllCall(ctx, call)) {
         return {
           target: irRuntimeFuncRef(IR_ASYNC_PROMISE_ALL_NATIVE_FN),
           argumentType: irVec(irVal({ kind: "externref" }), true),
@@ -1467,7 +1462,7 @@ export function collectPreparedIrAsyncOwners(
 ): ReadonlySet<IrUnitId> {
   assertPreparedIrAsyncPromiseOwnersCurrent(ctx);
   const owners = new Set<IrUnitId>();
-  if (ctx.wasi || !ctx.nativeStrings) return owners;
+  if (ctx.wasi) return owners;
   for (const claim of identityPlan.functionClaims) {
     if (!selectedFunctions.has(claim.legacyName)) continue;
     assertPreparedIrAsyncPromiseOwnerCurrent(ctx, claim.declaration);

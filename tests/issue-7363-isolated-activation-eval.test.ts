@@ -6,7 +6,7 @@ import {
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
   verifyLiteralDynamicCodeSources,
-} from "../src/ir/literal-dynamic-code.js";
+} from "../src/ir/eval/literal-dynamic-code.js";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 
@@ -130,7 +130,7 @@ describe("private activation for one direct sloppy eval", () => {
     const ast = analyzeMultiSource({ "test.js": source, [row!.name]: row!.text }, "test.js", undefined, {
       allowJs: true,
     });
-    const pairs = pairLiteralDynamicCodeSources(ast.entryFile, ast.sourceFiles, [row!]);
+    const pairs = pairLiteralDynamicCodeSources(ast.entryFile, ast.sourceFiles, [row!], true);
     expect(() => verifyLiteralDynamicCodeSources(pairs, ast.sourceFiles, ast.entryFile, true)).toThrow(
       /every closed eval source/,
     );
@@ -163,7 +163,7 @@ describe("private activation for one direct sloppy eval", () => {
       const ast = analyzeMultiSource({ "test.js": entry, [row!.name]: text, ...extra }, "test.js", undefined, {
         allowJs: true,
       });
-      const pairs = pairLiteralDynamicCodeSources(ast.entryFile, ast.sourceFiles, [row!]);
+      const pairs = pairLiteralDynamicCodeSources(ast.entryFile, ast.sourceFiles, [row!], true);
       const run = () => verifyLiteralDynamicCodeSources(pairs, ast.sourceFiles, ast.entryFile, optIn);
       if (valid) {
         expect(run().calledSources.size).toBe(1);

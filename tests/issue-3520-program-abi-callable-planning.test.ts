@@ -19,7 +19,7 @@ import {
   irUnitFuncRef,
 } from "../src/ir/callable-bindings.js";
 import { buildIrUnitInventory, createDerivedIrUnitId } from "../src/ir/identity.js";
-import { ProgramAbiInvariantError } from "../src/ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../src/ir/prepared-program/program-abi.js";
 import { createEmptyModule, type FuncTypeDef, type Import, type TypeDef, type WasmFunction } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
 

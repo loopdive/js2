@@ -56,7 +56,7 @@ function invariant(code: IrInvariantCode, detail: string): IrObservedOutcome {
     line: 1,
     column: 1,
     backend: "wasmgc",
-    target: "gc",
+    target: "standalone",
     legacyBodyEmitted: true,
     irBodyEmitted: false,
     kind: "invariant",

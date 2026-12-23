@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #743 — the SATELLITE bitwise/shift producer rule
-// (src/ir/fnctor-i32-producers.ts + the `InferExtension` hook in
+// (src/legacy/ir-bridge/fnctor-i32-producers.ts + the `InferExtension` hook in
 // src/ir/propagate.ts).
 //
 // Before this slice the fnctor-graph satellite sent every bitwise expression to
@@ -27,7 +27,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { fnctorFieldProvenanceRecords, resetFnctorFieldProvenance } from "../src/codegen/fnctor-field-provenance.js";
-import { computeFnctorGraphCtorParamFacts } from "../src/ir/fnctor-method-edges.js";
+import { computeFnctorGraphCtorParamFacts } from "../src/legacy/ir-bridge/fnctor-method-edges.js";
 import { _internals } from "../src/ir/propagate.js";
 import { ts } from "../src/ts-api.js";
 

@@ -10,7 +10,7 @@ import { reportError } from "../context/errors.js";
 import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, ExternClassInfo, FunctionContext, RestParamInfo } from "../context/types.js";
 import { compileCollectionGetOrInsert } from "../collections-es2025.js";
-import { addUnionImports, getArrTypeIdxFromVec, hostMapCarrierClassName } from "../index.js";
+import { addUnionImports, getArrTypeIdxFromVec } from "../index.js";
 import { tryCompileNativeMapMethodCall } from "../map-runtime.js";
 import { tryCompileNativeDisposableStackMethodCall } from "../disposable-runtime.js";
 import { tryCompileNativeSetMethodCall } from "../set-runtime.js";
@@ -18,7 +18,6 @@ import { tryCompileNativeSetAlgebraCall } from "../set-algebra.js";
 import { tryCompileNativeWeakMethodCall } from "../weak-collections-runtime.js";
 import { tryCompileNativeWeakRefDeref } from "../weakref-runtime.js";
 import { tryEmitStaticOrNativeIsPrototypeOf } from "../native-is-prototype-of.js";
-import { addHostStringConstantGlobal } from "../registry/imports.js";
 import { emitStandaloneClassProtoObject } from "../class-proto-object.js"; // (#3976) standalone proto as a real $Object
 import { classMemberFuncKey, fnctorAncestorOfClass } from "../class-member-keys.js";
 import { emitFuncRefAsClosure } from "../closures.js";
@@ -74,13 +73,13 @@ function compileExternMethodCall(
   const receiverType = NATIVE_COLLECTION_CLASSES.has(presentReceiverType.getSymbol()?.name ?? "")
     ? presentReceiverType
     : declaredReceiverType;
-  const declaredClassName = hostMapCarrierClassName(ctx, receiverType) ?? receiverType.getSymbol()?.name;
+  const declaredClassName = receiverType.getSymbol()?.name;
   // (#7058) `ReadonlyMap` / `ReadonlySet` are type-only VIEWS of the same
   // native `$Map` / `$Set` (JSDoc `@type {ReadonlyMap<…>}` on a `new Map(…)`,
   // stylelint's reference/keywords.mjs). Without this the native dispatch
   // below was skipped and `m.values()` threw "called value is not a function".
   const className =
-    ctx.nativeStrings && (declaredClassName === "ReadonlyMap" || declaredClassName === "ReadonlySet")
+    declaredClassName === "ReadonlyMap" || declaredClassName === "ReadonlySet"
       ? declaredClassName.slice("Readonly".length)
       : declaredClassName;
   const methodName = propAccess.name.text;
@@ -92,7 +91,7 @@ function compileExternMethodCall(
   // (src/codegen/map-runtime.ts) instead. Mirrors the RegExp construction
   // interception in calls.ts. Falls through (undefined) for unsupported
   // methods so the generic extern/host path still applies in JS-host mode.
-  if (className === "Map" && ctx.nativeStrings) {
+  if (className === "Map") {
     // Register box/unbox helpers up front (as native funcs in standalone mode)
     // so the Map dispatch never adds an import mid-body — a late import would
     // retrigger the #1677 native-string finalize-shift and corrupt __str_flatten.
@@ -120,7 +119,7 @@ function compileExternMethodCall(
   // Without this, `s.add(...)` etc. emit `Set_add` host imports the standalone
   // runtime can't satisfy. Route to the WasmGC-native Set runtime (which reuses
   // the Map backing store). Same up-front addUnionImports rationale as Map.
-  if (className === "Set" && ctx.nativeStrings) {
+  if (className === "Set") {
     addUnionImports(ctx);
     // (#2162) ES2025 set-algebra (union/intersection/…/isSubsetOf/…) first — it
     // returns a new Set or a boolean over two Set operands; the plain method
@@ -136,7 +135,7 @@ function compileExternMethodCall(
   // nativeStrings mode. Without this, `wm.set(...)` / `ws.add(...)` etc. emit
   // `WeakMap_*` / `WeakSet_*` host imports the standalone runtime can't satisfy.
   // Route to the native weak-collection runtime (reuses the Map backing store).
-  if ((className === "WeakMap" || className === "WeakSet") && ctx.nativeStrings) {
+  if (className === "WeakMap" || className === "WeakSet") {
     addUnionImports(ctx);
     // (#3172) WeakMap.prototype.getOrInsert(Computed) — same emplace kernels
     // with the §24.5.1 CanBeHeldWeakly key gate.
@@ -161,7 +160,7 @@ function compileExternMethodCall(
   // Without this, `wr.deref()` emits a `WeakRef_deref` host import the standalone
   // runtime can't satisfy. Route to the native `$WeakRef` struct (single anyref
   // target field) — `struct.get 0`. Strong-backed; see weakref-runtime.ts.
-  if (className === "WeakRef" && ctx.nativeStrings && methodName === "deref") {
+  if (className === "WeakRef" && methodName === "deref") {
     const derefResult = tryCompileNativeWeakRefDeref(ctx, fctx, propAccess);
     if (derefResult !== undefined) return derefResult;
   }
@@ -172,7 +171,7 @@ function compileExternMethodCall(
   // DisposableStack runtime — construct / disposed / defer / adopt / move / dispose
   // and (Phase 1b) `use` (dynamic [Symbol.dispose] lookup) are all native.
   // AsyncDisposableStack is Phase 2 — it falls through to the host path.
-  if (className === "DisposableStack" && ctx.nativeStrings) {
+  if (className === "DisposableStack") {
     const dsResult = tryCompileNativeDisposableStackMethodCall(ctx, fctx, propAccess, callExpr);
     if (dsResult !== undefined) return dsResult;
   }
@@ -298,20 +297,6 @@ export function emitLazyProtoGet(ctx: CodegenContext, fctx: FunctionContext, cla
     return true;
   }
 
-  // #1047 — look up the pre-registered __register_prototype host import (added
-  // in generateModule when any class declaration is present). The CSV string
-  // global is registered lazily here so classes whose prototype is never
-  // materialized don't force a `string_constants` namespace import.
-  const registerProtoFuncIdx = ctx.funcMap.get("__register_prototype");
-  let csvGlobalIdx = ctx.classMethodsCsvGlobal.get(className);
-  if (registerProtoFuncIdx !== undefined && csvGlobalIdx === undefined) {
-    const methodNames = ctx.classMethodNames.get(className) ?? [];
-    const methodsCsv = methodNames.join(",");
-    csvGlobalIdx = addHostStringConstantGlobal(ctx, methodsCsv);
-    if (csvGlobalIdx !== undefined) {
-      ctx.classMethodsCsvGlobal.set(className, csvGlobalIdx);
-    }
-  }
   const protoGlobalIdx = ctx.protoGlobals.get(className)!;
 
   // Build the init body: push default values for all fields, struct.new, extern.convert_any, global.set
@@ -350,16 +335,6 @@ export function emitLazyProtoGet(ctx: CodegenContext, fctx: FunctionContext, cla
   initBody.push({ op: "struct.new", typeIdx: structTypeIdx });
   initBody.push({ op: "extern.convert_any" });
   initBody.push({ op: "global.set", index: protoGlobalIdx });
-
-  // #1047 — after the proto is stashed, call `__register_prototype(proto, csv)`
-  // so the host-side Proxy wrapper can present a method-only own-key set and
-  // hide leaking instance fields. Emitted inside `initBody` so it fires once
-  // per class (on first access), not on every prototype read.
-  if (registerProtoFuncIdx !== undefined && csvGlobalIdx !== undefined) {
-    initBody.push({ op: "global.get", index: protoGlobalIdx });
-    initBody.push({ op: "global.get", index: csvGlobalIdx });
-    initBody.push({ op: "call", funcIdx: registerProtoFuncIdx });
-  }
 
   // Emit: if global is null, init it; then get it
   fctx.body.push({ op: "global.get", index: protoGlobalIdx });
@@ -421,21 +396,6 @@ export function emitLazyClassObjectGet(ctx: CodegenContext, fctx: FunctionContex
   const fields = ctx.structFields.get(className);
   if (structTypeIdx === undefined || !fields) return false;
 
-  // Look up the pre-registered `__register_class_object` host import (added
-  // in `generateModule` when any class declaration is present). CSV string
-  // global is registered lazily here so classes whose class object is
-  // never materialized don't force a `string_constants` namespace import.
-  const registerClassFuncIdx = ctx.funcMap.get("__register_class_object");
-  let csvGlobalIdx = ctx.classStaticMethodsCsvGlobal.get(className);
-  if (registerClassFuncIdx !== undefined && csvGlobalIdx === undefined) {
-    const staticMethodNames = ctx.classStaticMethodNames.get(className) ?? [];
-    const staticMethodsCsv = staticMethodNames.join(",");
-    csvGlobalIdx = addHostStringConstantGlobal(ctx, staticMethodsCsv);
-    if (csvGlobalIdx !== undefined) {
-      ctx.classStaticMethodsCsvGlobal.set(className, csvGlobalIdx);
-    }
-  }
-
   // (#4618) The class-object global index MUST be re-read at every push:
   // string-constant interning inserts an IMPORTED global, and the shift
   // repair updates ctx.classObjectGlobals plus every REACHABLE body — a
@@ -486,57 +446,6 @@ export function emitLazyClassObjectGet(ctx: CodegenContext, fctx: FunctionContex
   initBody.push({ op: "struct.new", typeIdx: structTypeIdx });
   initBody.push({ op: "extern.convert_any" });
   initBody.push({ op: "global.set", index: classObjIdx() });
-
-  // Register static methods with the runtime's `_staticMethodNames`
-  // allowlist so `Object.getOwnPropertyDescriptor(C, "m")` returns the
-  // spec descriptor.
-  if (registerClassFuncIdx !== undefined && csvGlobalIdx !== undefined) {
-    initBody.push({ op: "global.get", index: classObjIdx() });
-    initBody.push({ op: "global.get", index: csvGlobalIdx });
-    initBody.push({ op: "call", funcIdx: registerClassFuncIdx });
-  }
-
-  // (#4371) Install the REAL compiled closures behind declared static-method
-  // reads on a dynamically carried class object. The legacy registration above
-  // provides the own-key/descriptor allowlist but its host bridge is only a
-  // throwing placeholder. A descriptor-aware sidecar value preserves the
-  // class object's closed-struct identity (needed by dynamic `new K()`) while
-  // letting the existing host closure wrapper dispatch back into Wasm.
-  //
-  // Build this inside `initBody`: the singleton guard means each closure is
-  // created once, and sidecar reads/reassign/delete all observe that same value.
-  const registerStaticMethodIdx = ctx.funcMap.get("__register_class_static_method");
-  if (registerStaticMethodIdx !== undefined) {
-    const staticMethodNames = ctx.classStaticMethodNames.get(className) ?? [];
-    const savedBody = fctx.body;
-    fctx.body = initBody;
-    ctx.liveBodies.add(savedBody);
-    try {
-      for (const methodName of staticMethodNames) {
-        const fullName = `${className}_${methodName}`;
-        const methodIdx = ctx.funcMap.get(classMemberFuncKey(ctx, fullName, "static"));
-        if (methodIdx === undefined) continue;
-        const methodNameGlobalIdx = addHostStringConstantGlobal(ctx, methodName);
-        if (methodNameGlobalIdx === undefined) continue;
-
-        fctx.body.push({ op: "global.get", index: classObjIdx() });
-        fctx.body.push({ op: "global.get", index: methodNameGlobalIdx });
-        const closureType = emitFuncRefAsClosure(ctx, fctx, fullName, methodIdx);
-        if (closureType === null) {
-          // Leave reflection on the established placeholder path if this
-          // method cannot be represented as a closure. Do not install a wrong
-          // value or change the class-object allowlist.
-          fctx.body.splice(fctx.body.length - 2, 2);
-          continue;
-        }
-        fctx.body.push({ op: "extern.convert_any" });
-        fctx.body.push({ op: "call", funcIdx: registerStaticMethodIdx });
-      }
-    } finally {
-      fctx.body = savedBody;
-      ctx.liveBodies.delete(savedBody);
-    }
-  }
 
   // (#4618) Register the compiled constructor closure + prototype + fnctor
   // parent so the host proxy can present this class object as a CONSTRUCTIBLE
@@ -594,12 +503,7 @@ export function emitLazyClassObjectGet(ctx: CodegenContext, fctx: FunctionContex
           // arg 4 — the class NAME, so the runtime mirror can key the
           // dynamic-parent lookup and stamp `.name` without relying on the
           // (#4616) sidecar stamp having run.
-          const classNameGlobalIdx = addHostStringConstantGlobal(ctx, className);
-          if (classNameGlobalIdx !== undefined) {
-            fctx.body.push({ op: "global.get", index: classNameGlobalIdx });
-          } else {
-            fctx.body.push({ op: "ref.null.extern" });
-          }
+          fctx.body.push({ op: "ref.null.extern" });
           // arg 5 — whether the source has the spec-synthesized derived
           // constructor `constructor(...args) { super(...args); }` and the
           // parent is a runtime value (for example React.Component). The

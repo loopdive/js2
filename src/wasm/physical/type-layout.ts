@@ -69,6 +69,28 @@ export function indexPhysicalTypes(types: readonly TypeDef[]): PhysicalTypeTable
   return { entries, recordRanges, explicitGroups };
 }
 
+/**
+ * The definition at one flattened type index, or undefined outside the index space, without building the whole index.
+ * Reads the live records and does not check them: malformed records are {@link indexPhysicalTypes}'s to refuse.
+ */
+export function physicalTypeDefinition(
+  types: readonly TypeDef[],
+  typeIndex: number,
+): PhysicalTypeEntry["definition"] | undefined {
+  let start = 0;
+  for (const record of types) {
+    if (record.kind !== "rec") {
+      if (start === typeIndex) return record;
+      start++;
+      continue;
+    }
+    const member = record.types[typeIndex - start];
+    if (member) return member as PhysicalTypeEntry["definition"];
+    start += record.types.length;
+  }
+  return undefined;
+}
+
 /** Plan vector entries without changing any flattened reference or explicit identity. */
 export function planPhysicalTypeSection(
   table: PhysicalTypeTable,

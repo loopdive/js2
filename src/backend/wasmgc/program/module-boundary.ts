@@ -15,7 +15,7 @@
 // A start-up that throws or traps leaves STARTED, so from then on every entry and `__module_init` trap. Program code
 // calls units directly and never passes an entry. The writers below are the readers' template: a reader accepts a
 // body only when rebuilding it from the functions it calls gives the same instructions.
-import { walkInstructions } from "../../../wasm/model/instruction-walk.js";
+import { walkInstructionDag, walkInstructions } from "../../../wasm/model/instruction-walk.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import type {
@@ -27,7 +27,7 @@ import type {
   PhysicalModuleStorage,
 } from "../../../wasm/physical/module-reservations.js";
 import { capturePhysicalDataSnapshot, matchesPhysicalDataSnapshot } from "../../../wasm/physical/data-snapshot.js";
-import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
+import { importCount, physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 
 const FRESH = 0;
 const STARTED = 1;
@@ -253,17 +253,13 @@ function guardRefs(
     : undefined;
 }
 
-function importCount(module: PhysicalModuleStorage, kind: "func" | "global"): number {
-  return module.imports.filter((row) => row.desc.kind === kind).length;
-}
-
 function definedFunction(module: PhysicalModuleStorage, index: number): WasmFunction | undefined {
   return module.functions[index - importCount(module, "func")];
 }
 
 function setsGlobal(body: Instr[], index: number): boolean {
   let sets = false;
-  walkInstructions(body, (instruction) => {
+  walkInstructionDag(body, (instruction) => {
     if (instruction.op === "global.set" && instruction.index === index) sets = true;
   });
   return sets;

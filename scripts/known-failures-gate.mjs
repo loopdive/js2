@@ -458,43 +458,61 @@ function pastDeadline(label, waiting) {
   return true;
 }
 
+/** (#7518) The key a bisection run's errors are matched by: the error's first line. */
+const errorKey = (error) => error.split("\n", 1)[0];
+
 /**
- * Run `files` to completion despite crashes and hangs. Files a dead or
- * killed invocation never started are queued again; files it was running go
- * to a SERIAL re-run at a bigger heap; a file that dies even there is red
- * with the reason. `serial: true` skips the parallel pass (confirmation
- * re-runs). Returns Map<rel, {entry} | {crash}>.
+ * (#7707) The first line of vitest's worker RPC timeout: a file held its fork's event loop past birpc's fixed 60 s
+ * (a long synchronous compile), and the progress report it was sending timed out. It names no file.
  */
+const WORKER_RPC_TIMEOUT = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"';
+
+/** (#7707) The assertion verdicts scripts/lib/known-failures-reporter.mjs writes for a test that ran to its end. */
+const FINAL_ASSERTION_STATUSES = new Set(["passed", "failed", "skipped", "todo"]);
+
 /**
  * Unassociated errors cannot be banked as known test failures. An incomplete
  * crashed batch still follows the existing per-file recovery route; an exit
  * after EVERY selected file finished needs an attributable file failure.
+ *
+ * (#7707, owner decision 2026-12-16) Once every selected file has ended, each file's verdict is in, so a worker RPC
+ * timeout is a `warning`, not an error: it is printed, not refused and not bisected, and it accounts for the exit 1
+ * and the `failed` run end it causes. changed-root-tests.sh ignores it the same way
+ * (--dangerouslyIgnoreUnhandledErrors). It stays an error in an incomplete batch, and in one where an ended file
+ * still holds an assertion with no final verdict (pending, or a status the reporter does not name): there the timeout
+ * may have cut a verdict short, so it cannot explain the exit 1. Every other unattributed error stays an error too.
+ * Returns { errors, warnings }.
  */
-export function unaccountedRunErrors(run, files) {
-  const errors = [...(run.runErrors || [])];
+export function classifyRunErrors(run, files) {
+  const reported = run.runErrors || [];
   const complete = files.every((file) => run.ended.has(file));
+  const settled = [...run.ended.values()].every((entry) =>
+    (entry.assertionResults || []).every((assertion) => FINAL_ASSERTION_STATUSES.has(assertion.status)),
+  );
+  const tolerated = (error) => complete && settled && errorKey(error) === WORKER_RPC_TIMEOUT;
+  const warnings = reported.filter(tolerated);
+  const errors = reported.filter((error) => !tolerated(error));
   const fileFailed = [...run.ended.values()].some((entry) => entry.status === "failed");
+  const attributed = fileFailed || warnings.length > 0;
   if (complete) {
-    if (run.code !== 0 && !(run.code === 1 && fileFailed)) {
+    if (run.code !== 0 && !(run.code === 1 && attributed)) {
       errors.push(`vitest exited ${run.code} after all selected files finished without an attributable exit`);
     }
     if (run.timedOut) errors.push("vitest timed out after all selected files finished");
     if (!run.runEnd) errors.push("vitest ended without its run-completion record");
-    else if (run.runEnd === "interrupted" || (run.runEnd === "failed" && !fileFailed)) {
+    else if (run.runEnd === "interrupted" || (run.runEnd === "failed" && !attributed)) {
       errors.push(`vitest run ended ${run.runEnd} without an attributable file verdict`);
     }
   }
-  return errors;
+  return { errors, warnings };
 }
-
-/** (#7518) The key a bisection run's errors are matched by: the error's first line. */
-const errorKey = (error) => error.split("\n", 1)[0];
 
 /**
  * (#7518) Names the file behind each unattributed run error of a parallel-pass batch, by re-running the batch in
  * halves. vitest attaches no file to some run errors: a worker RPC timeout (`Timeout calling "onTaskUpdate"`)
  * rejects inside the runner and reaches the main process bare. A file that blocks its worker past the RPC timeout
- * raises it again when it runs on its own.
+ * raises it again when it runs on its own. (#7707) In a batch whose files all ended it is a warning and is not
+ * bisected.
  *
  * Errors are matched per first line, so two different errors in one batch are traced to their own files. Errors
  * that share a first line share their label, which says so. Skipped: errors the reporter already tagged with a file,
@@ -554,11 +572,9 @@ async function locateErrorFiles(search, files, keys) {
     const t0 = Date.now();
     const r = await runOnce(root, toRel, part, { ...options, timeoutMs: Math.min(options.timeoutMs, remaining) });
     bisection.spentMs += Date.now() - t0;
-    const seen = new Set(
-      unaccountedRunErrors(r, part)
-        .map(errorKey)
-        .filter((key) => keys.has(key)),
-    );
+    // (#7707) Warnings too: a half whose files all ended reclassifies the batch's RPC timeout as one.
+    const { errors, warnings } = classifyRunErrors(r, part);
+    const seen = new Set([...errors, ...warnings].map(errorKey).filter((key) => keys.has(key)));
     console.log(
       `known-failures-gate: ${bisection.label} bisection: ${part.length} file(s), ${seen.size} of ${keys.size} ` +
         `error(s) reproduced${r.timedOut ? " (TIMED OUT)" : ""}, ${Math.round((Date.now() - t0) / 1000)}s`,
@@ -569,7 +585,32 @@ async function locateErrorFiles(search, files, keys) {
   return exhausted;
 }
 
-export async function runFiles(root, toRel, files, { label, serial = false, onRunIntegrity, onProgress }) {
+/**
+ * (#7707) Hands one vitest invocation's run errors to the caller: `onRunIntegrity` gets each error (with its
+ * bisection label, if any), `onRunWarning` each tolerated warning. Without `onRunIntegrity` the caller scores files
+ * only, and nothing is classified.
+ */
+async function reportRunErrors(run, files, { onRunIntegrity, onRunWarning }, bisect) {
+  if (!onRunIntegrity) return;
+  const { errors, warnings } = classifyRunErrors(run, files);
+  const labels = bisect ? await bisect(errors) : new Map();
+  for (const error of errors) onRunIntegrity(labels.get(error) ? `${error}\n    ${labels.get(error)}` : error);
+  for (const warning of warnings) onRunWarning?.(warning);
+}
+
+/**
+ * Run `files` to completion despite crashes and hangs. Files a dead or
+ * killed invocation never started are queued again; files it was running go
+ * to a SERIAL re-run at a bigger heap; a file that dies even there is red
+ * with the reason. `serial: true` skips the parallel pass (confirmation
+ * re-runs). Returns Map<rel, {entry} | {crash}>.
+ */
+export async function runFiles(
+  root,
+  toRel,
+  files,
+  { label, serial = false, onRunIntegrity, onRunWarning, onProgress },
+) {
   const batch = envInt("KNOWN_FAILURES_BATCH", 150);
   const heap = envInt("KNOWN_FAILURES_FORK_HEAP_MB", 2048);
   const rerunHeap = envInt("KNOWN_FAILURES_RERUN_HEAP_MB", 4096);
@@ -597,11 +638,9 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
       ...batchOptions,
       timeoutMs: Math.min(batchOptions.timeoutMs, untilDeadlineMs()),
     });
-    if (onRunIntegrity) {
-      const runErrors = unaccountedRunErrors(r, chunk);
-      const labels = await bisectUntaggedErrors(root, toRel, chunk, runErrors, r, batchOptions, bisection);
-      for (const error of runErrors) onRunIntegrity(labels.get(error) ? `${error}\n    ${labels.get(error)}` : error);
-    }
+    await reportRunErrors(r, chunk, { onRunIntegrity, onRunWarning }, (errors) =>
+      bisectUntaggedErrors(root, toRel, chunk, errors, r, batchOptions, bisection),
+    );
     for (const [rel, entry] of r.ended) if (want.has(rel)) results.set(rel, { entry });
     const inflight = chunk.filter((f) => !results.has(f) && r.started.has(f));
     const unstarted = chunk.filter((f) => !results.has(f) && !r.started.has(f));
@@ -644,7 +683,7 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
       );
       break;
     }
-    if (onRunIntegrity) for (const error of unaccountedRunErrors(r, [file])) onRunIntegrity(error);
+    await reportRunErrors(r, [file], { onRunIntegrity, onRunWarning });
     for (const [rel, entry] of r.ended) if (want.has(rel)) results.set(rel, { entry });
     if (!results.has(file) && r.started.has(file) && !(r.timedOut && untilDeadlineMs() <= 0)) {
       results.set(file, {

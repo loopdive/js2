@@ -6,8 +6,7 @@
 // lexicographic, else numeric) was gated on `anyValueTypeIdx < 0`, which is
 // never true on standalone. Standalone-only: the js-host lane keeps its bytes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs } from "./helpers.js";
+import { compile, evaluateAsJs } from "./standalone-helpers.js";
 
 async function assertStandaloneEquivalent(source: string): Promise<void> {
   const result = await compile(source, { fileName: "issue-6999.ts", target: "standalone" });

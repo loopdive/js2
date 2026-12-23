@@ -347,7 +347,7 @@ export function isHostCallbackArgument(node: ts.Node, ctx: CodegenContext): bool
         // the host `__make_callback`. Route it to the closure-struct path so the
         // dispatcher can find it host-free. `use` isn't native yet (Phase 1b) — its
         // callback keeps the host path. Standalone-gated; js-host lane unchanged.
-        if (ctx.nativeStrings && recName === "DisposableStack" && (methodName === "defer" || methodName === "adopt")) {
+        if (recName === "DisposableStack" && (methodName === "defer" || methodName === "adopt")) {
           return false;
         }
         // Walk base types so inherited user-defined methods are detected

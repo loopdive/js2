@@ -34,7 +34,7 @@ export function run() {
       const result = await compileProject(join(dir, "entry.js"), {
         allowJs: true,
         skipSemanticDiagnostics: true,
-        target: "gc",
+        target: "standalone",
         platform: "node",
       });
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);

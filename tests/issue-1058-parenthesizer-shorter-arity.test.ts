@@ -105,7 +105,7 @@ describe("#1058 TypeScript parenthesizer callable property", () => {
       },
       "./entry.ts",
       {
-        target: "gc",
+        target: "standalone",
         platform: "node",
         skipSemanticDiagnostics: true,
         experimentalIR: true,

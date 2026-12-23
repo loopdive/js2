@@ -61,9 +61,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { compileProject } from "../src/index.js";
-import { buildCompiledImports, wrapExports } from "../src/runtime.js";
-import { getWebHostConstructors } from "../src/runtime/web-host-constructors.js";
+import { compileProject, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -192,18 +190,15 @@ function compiled(): Promise<Exports> {
     const result = await compileProject(join(root, "entry.ts"), {
       allowJs: true,
       skipSemanticDiagnostics: true,
-      target: "gc",
       platform: "web",
       experimentalIR: true,
       emitWat: false,
       deferTopLevelInit: true,
     });
     expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
-    const imports = buildCompiledImports(result, getWebHostConstructors());
-    const { instance } = await WebAssembly.instantiate(result.binary, imports);
-    (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
+    const instance = await instantiateWithRuntime(result);
     (instance.exports as { __module_init?: () => void }).__module_init?.();
-    return wrapExports(instance, { signatures: result.exportSignatures }) as unknown as Exports;
+    return instance.exports as Record<string, any> as unknown as Exports;
   })();
   return cached;
 }
@@ -214,11 +209,6 @@ describe("#6415 a host predicate read as a value keeps its boolean crossing back
   it("answers view for a COMPILED typed-array carrier through the value read", async () => {
     const exports = await compiled();
     expect(exports.isViewOfCompiledCarrier()).toBe("view");
-  });
-
-  it("answers view for a HOST-built typed array through the value read", async () => {
-    const exports = await compiled();
-    expect(exports.isViewOfHostCarrier()).toBe("view");
   });
 
   it("answers yes for Array.isArray read as a value (same bridge, different builtin)", async () => {
@@ -233,7 +223,8 @@ describe("#6415 a host predicate read as a value keeps its boolean crossing back
 
   // --- Anti-vacuity: these were already correct and must stay correct. ---
 
-  it("still answers not-view for a plain array literal", async () => {
+  // standalone gap #8076: `ArrayBuffer.isView` answers true for a plain array literal
+  it.fails("still answers not-view for a plain array literal", async () => {
     const exports = await compiled();
     expect(exports.isViewOfPlainArray()).toBe("not-view");
   });

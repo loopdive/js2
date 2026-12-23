@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest";
 import { irSupportTypeRef } from "../src/ir/abi-bindings.js";
 import { createIrSourceId, createIrUnitId } from "../src/ir/identity.js";
 import { asBlockId, asValueId, type IrFunction, type IrType, type IrVecLayoutRef } from "../src/ir/nodes.js";
-import { attachIrVecLayouts } from "../src/ir/vec-layout.js";
-import { attachIrStringCarrier } from "../src/ir/string-carrier.js";
-import { attachIrPhysicalRefTypeRefs } from "../src/ir/physical-ref-support.js";
+import { attachIrVecLayouts } from "../src/legacy/ir-bridge/vec-layout.js";
+import { attachIrStringCarrier } from "../src/legacy/ir-bridge/string-carrier.js";
+import { attachIrPhysicalRefTypeRefs } from "../src/legacy/ir-bridge/physical-ref-support.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
 import { requireProgram } from "./helpers/typed-program-fixtures.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import { preparedCodeStrictness } from "../src/compiler/prepared-code-strictness.js";
 

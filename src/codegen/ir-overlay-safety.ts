@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrUnitId } from "../ir/identity.js";
-import type { IrIntegrationReport } from "../ir/integration-report.js";
-import { requireValidPreparedCountedStringAppendReceipt } from "../ir/counted-string-append-provenance.js";
+import type { IrIntegrationReport } from "../legacy/ir-bridge/integration-report.js";
+import { requireValidPreparedCountedStringAppendReceipt } from "../ir/strings/counted-string-append-provenance.js";
 import { asVal, type IrType } from "../ir/nodes.js";
 import { IrInvariantError } from "../ir/outcomes.js";
 import {

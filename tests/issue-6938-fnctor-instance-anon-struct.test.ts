@@ -52,7 +52,7 @@ async function runLane(src: string, lane: Lane): Promise<unknown> {
 
 async function expectAllLanes(src: string, expected: unknown): Promise<void> {
   expect(nodeOracle(src)).toBe(expected);
-  for (const lane of ["gc", "standalone"] as const) {
+  for (const lane of ["standalone"] as const) {
     expect(await runLane(src, lane), lane).toBe(expected);
   }
 }

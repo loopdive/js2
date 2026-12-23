@@ -4,7 +4,7 @@ import { reserveNativeRegExpLiteralResources } from "../src/backend/wasmgc/resou
 import { reserveNativeStaticRegExpVm } from "../src/backend/wasmgc/resources/native-regexp-vm.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { forEachInstrDeep } from "../src/ir/core/nodes.js";
-import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import { subscribePreparedIrProgram } from "../src/ir/prepared-program/program-observation.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import {
   assertRegExpLiteralSupport,

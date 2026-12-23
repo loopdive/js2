@@ -19,8 +19,7 @@
 // `.d.ts` seed (#743), because a declared type is a contract about the unseen
 // callers and outranks both heuristics.
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { instantiateWithRuntime } from "./equivalence/helpers.js";
+import { compile, instantiateWithRuntime } from "./equivalence/standalone-helpers.js";
 
 /**
  * The `(param …)` signature string of `func`. A function that escapes as a

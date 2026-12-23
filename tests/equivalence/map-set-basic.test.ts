@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileAndInstantiate } from "../../src/runtime.js";
+import { compileToWasm as compileAndInstantiate } from "./standalone-helpers.js";
 
 async function run(source: string): Promise<number> {
   const exports = await compileAndInstantiate(source);

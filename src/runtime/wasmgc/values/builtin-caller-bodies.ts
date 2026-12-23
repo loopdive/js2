@@ -2,7 +2,7 @@
 /**
  * (#7557) The realm's built-in caller on the runtime side. A built-in function the dispatcher reaches (a closure-root
  * callee that no source closure's arm matched) is run by the program: module-init installs one caller closure
- * (`__builtin_caller`, `src/ir/realm-builtin-caller.ts`), and the dispatcher's built-in arm calls it through method 3
+ * (`__builtin_caller`, `src/ir/realm/realm-builtin-caller.ts`), and the dispatcher's built-in arm calls it through method 3
  * with the built-in, the call's `this` and an argument vector of the call's arguments. The caller reads them back
  * (`argument`, `argument-count`). Before the install, or where the program installs none, the arm is the run-time
  * abort it always was. (#7560) The caller's rungs call through `apply-arguments` (a dispatcher over an argument vector,

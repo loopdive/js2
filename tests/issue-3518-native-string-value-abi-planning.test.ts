@@ -2,9 +2,9 @@
 
 import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/program-codec.js";
+import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/prepared-program/program-source.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
+import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prepared-program/program-codec.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import {
@@ -15,9 +15,9 @@ import {
   planNativeStringValuePhysical,
   type NativeStringValueReservationInput,
 } from "../src/backend/wasmgc/program/native-string-values.js";
-import { planPhysicalSetup, type PhysicalSetupPlan } from "../src/ir/program-physical-plan.js";
+import { planPhysicalSetup, type PhysicalSetupPlan } from "../src/ir/prepared-program/program-physical-plan.js";
 import { ProgramAbiMap, ProgramAbiInvariantError } from "../src/ir/program/abi.js";
-import { preparedIrCallableSignature, preparedIrTypeKey } from "../src/ir/program-abi-contracts.js";
+import { preparedIrCallableSignature, preparedIrTypeKey } from "../src/ir/prepared-program/program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "../src/ir/program-runtime-abi.js";
 import { irSupportGlobalRef, irSourceTypeRef, irGlobalBindingKey, irTypeBindingKey } from "../src/ir/abi-bindings.js";
 import { irSupportFuncRef, irRuntimeFuncRef, irCallableBindingKey } from "../src/ir/core/callable-bindings.js";
@@ -26,7 +26,11 @@ import { NUMBER_BOUNDARY_RUNTIME_PROVIDERS } from "../src/ir/runtime/manifest.js
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime/callable-declarations.js";
 import type { IrFuncRef, IrGlobalRef } from "../src/ir/core/value-references.js";
 import type { IrType, IrTypeRef } from "../src/ir/core/types.js";
-import type { PreparedIrBackendOptions, PreparedIrProgram, PreparedIrAbiEntry } from "../src/ir/program.js";
+import type {
+  PreparedIrBackendOptions,
+  PreparedIrProgram,
+  PreparedIrAbiEntry,
+} from "../src/ir/prepared-program/program.js";
 import type { NativeStringValueDeclaration } from "../src/runtime/wasmgc/values/native-resource-declaration-types.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 

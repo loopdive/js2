@@ -11,7 +11,7 @@ import {
   type IrModuleDeclarations,
   type IrType,
 } from "../ir/nodes.js";
-import { ProgramAbiInvariantError } from "../ir/program-abi.js";
+import { ProgramAbiInvariantError } from "../ir/prepared-program/program-abi.js";
 import type { Import, ValType, WasmModule } from "../ir/types.js";
 import type { CodegenContext } from "./context/types.js";
 

@@ -1,0 +1,64 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { ts } from "../src/ts-api.js";
+import { unboundProgramGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { expect, it } from "vitest";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+it("reads inherited global methods as the same function objects as ordinary inherited methods", async () => {
+  await agreesWithNode(
+    "var o={};var out=typeof hasOwnProperty+','+(o.hasOwnProperty===hasOwnProperty)+','+(o.isPrototypeOf===isPrototypeOf)+','+(o.propertyIsEnumerable===propertyIsEnumerable);",
+    true,
+    runnerOptions(),
+  );
+}, 60000);
+
+it("calls an inherited global method through its value, with an undefined receiver when called bare", async () => {
+  await agreesWithNode(
+    "var out=String(hasOwnProperty.call({a:1},'a'));try{hasOwnProperty('a');out+=',returned'}catch(e){out+=','+(e instanceof TypeError)}",
+    true,
+    runnerOptions(),
+  );
+}, 60000);
+
+it("resolves a shadowing parameter first", async () => {
+  await agreesWithNode("function f(hasOwnProperty){return typeof hasOwnProperty;}var out=f(1);", true, runnerOptions());
+}, 60000);
+
+it.each(["valueOf", "constructor", "toLocaleString", "$262"])(
+  "keeps the realm or host name %s distinct from an absent name",
+  async (name) => {
+    expect(await refusal("if(typeof " + name + "!=='function')throw 1;", runnerOptions())).toContain(
+      'identifier "' + name + '" is not in scope',
+    );
+  },
+);
+
+it.each([
+  "var o={};if(typeof hasOwnProperty==='function')o.hasOwnProperty=1;",
+  "var out=typeof hasOwnProperty;function patch(){Object.prototype.hasOwnProperty=1;}",
+])("leaves an inherited name unresolved when the program might write its key: %s", async (source) => {
+  expect(await refusal(source, runnerOptions())).toContain('identifier "hasOwnProperty" is not in scope');
+});
+
+it("still evaluates typeof of a genuinely missing name", async () => {
+  await agreesWithNode("var out=typeof nameMissingFromThisRealm;", true, runnerOptions());
+}, 60000);
+
+it.each([
+  ["", "hasOwnProperty", "object-prototype"],
+  ["var o={};o.other=7;", "hasOwnProperty", "object-prototype"],
+  ["Object.prototype.hasOwnProperty=1;", "hasOwnProperty", undefined],
+  ["this.hasOwnProperty=1;", "hasOwnProperty", undefined],
+  ["Object.defineProperty(Object.prototype,'hasOwnProperty',{value:1});", "hasOwnProperty", undefined],
+  ["function install(key){this[key]=1;}", "hasOwnProperty", undefined],
+  ["function f(){hasOwnProperty+='x';}", "hasOwnProperty", undefined],
+  ["function f(){isPrototypeOf++;}", "hasOwnProperty", "object-prototype"],
+  ["", "foo", "absent"],
+  ["Object.prototype.foo=1;", "foo", "global-object"],
+])("classifies an unbound read after %j of %s", (setup, name, expected) => {
+  const ast = analyzeMultiSource({ "./entry.js": setup + name + ";" }, "./entry.js", undefined, { allowJs: true });
+  const stmt = ast.entryFile.statements.at(-1)!;
+  if (!ts.isExpressionStatement(stmt) || !ts.isIdentifier(stmt.expression)) throw new Error("expected a name probe");
+  expect(unboundProgramGlobal(ast.checker, ast.sourceFiles, new Set())(stmt.expression)).toBe(expected);
+});

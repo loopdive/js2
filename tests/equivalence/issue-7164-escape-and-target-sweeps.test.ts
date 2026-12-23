@@ -6,7 +6,7 @@
 // parallel).
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { evaluateAsJs } from "./helpers.js";
+import { evaluateAsJs } from "./standalone-helpers.js";
 import { FULL_SWEEP, headSummary, LANES, type Lane, pinLane, readSummary } from "./issue-7164-harness.js";
 import { callbackRows, callbackSource, TARGET_FORMS, targetSource } from "./issue-7164-length-update-sweep-cases.js";
 

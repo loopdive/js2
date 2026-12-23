@@ -6,7 +6,7 @@ import {
   takePendingPreparedProgramComponentReceipt,
   type PendingPreparedProgramComponentReceipt,
   type PreparedComponentPublicationToken,
-} from "../ir/prepared-component-publication.js";
+} from "../legacy/ir-bridge/prepared-component-publication.js";
 import type { ts } from "../ts-api.js";
 import type { CodegenContext } from "./context/types.js";
 import type { IrDirectFunctionBodyReceiptAudit } from "./legacy-body-audit.js";

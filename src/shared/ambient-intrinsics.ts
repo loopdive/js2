@@ -80,8 +80,8 @@ export function isAmbientIntrinsicValueUse(
  * declares the name: a script's top-level `function Error() {}` is reported by
  * the checker as the lib declarations alone. (#7274) Also the native
  * ArrayBuffer surface's constructor identity, (#7276) the `Object.create`
- * admission (`ir/object-create-call.ts`), and the #7253 / #7267 ambient-call
- * admission (`ir/ambient-global-function-call.ts`).
+ * admission (`ir/objects/object-create-call.ts`), and the #7253 / #7267 ambient-call
+ * admission (`ir/functions/ambient-global-function-call.ts`).
  */
 export function isUnshadowedLibBinding(
   node: ts.Identifier,

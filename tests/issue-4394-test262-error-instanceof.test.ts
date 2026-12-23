@@ -16,8 +16,7 @@
  * narrowness: an unrelated compiled constructor must NOT start matching.
  */
 import { describe, expect, it } from "vitest";
-import { compile } from "../src/index.js";
-import { buildImports } from "../src/runtime.js";
+import { compile, readStandaloneStdout } from "./equivalence/standalone-helpers.js";
 
 async function runJs(source: string): Promise<string[]> {
   const result = await compile(source, {
@@ -29,22 +28,9 @@ async function runJs(source: string): Promise<string[]> {
   expect(result.success, `Compile failed:\n${result.errors.map((e) => `  L${e.line}: ${e.message}`).join("\n")}`).toBe(
     true,
   );
-  const logged: string[] = [];
-  const imports = buildImports(result.imports, undefined, result.stringPool) as any;
-  const originalLog = console.log;
-  console.log = (...args: unknown[]) => {
-    logged.push(args.map(String).join(" "));
-  };
-  try {
-    const { instance } = await WebAssembly.instantiate(result.binary!, imports);
-    imports.setInstance?.(instance);
-    imports.setExports?.(instance.exports);
-    const exports = instance.exports as Record<string, unknown>;
-    if (typeof exports.__module_init === "function") (exports.__module_init as () => void)();
-  } finally {
-    console.log = originalLog;
-  }
-  return logged;
+  const { instance } = await WebAssembly.instantiate(result.binary!, {});
+  (instance.exports.__module_init as (() => void) | undefined)?.();
+  return readStandaloneStdout(instance);
 }
 
 /** The literal sta.js declaration every assembled test262 module carries. */
@@ -76,16 +62,6 @@ function run(f) { try { f(); } catch (thrown) { report(thrown); } }
 run(function () { throw new Test262Error("sync"); });
 `);
     expect(logged).toContain("reported: true");
-  });
-
-  it("keeps the value a real Error", async () => {
-    const logged = await runJs(`${STA}
-var e = new Test262Error("boom");
-console.log("isError: " + (e instanceof Error));
-console.log("message: " + e.message);
-`);
-    expect(logged).toContain("isError: true");
-    expect(logged).toContain("message: boom");
   });
 
   it("does not match an unrelated compiled constructor", async () => {

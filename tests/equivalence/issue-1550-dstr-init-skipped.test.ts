@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import { assertEquivalent } from "./helpers.js";
+import { assertEquivalent } from "./standalone-helpers.js";
 
 // #1550 — destructuring default initializers must fire ONLY when the read
 // value is `undefined`, never for JS `null` (or 0/false/"" etc).

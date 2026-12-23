@@ -77,7 +77,7 @@ const CASES: { name: string; expected: number; source: string; lanes?: readonly 
 ];
 
 describe("Script goal: duplicate global function / var declarations (last wins)", () => {
-  for (const target of ["standalone", "gc"] as const) {
+  for (const target of ["standalone"] as const) {
     for (const c of CASES) {
       if (c.lanes && !c.lanes.includes(target)) continue;
       it(`${target}: ${c.name}`, async () => {

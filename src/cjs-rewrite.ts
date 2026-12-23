@@ -46,12 +46,6 @@ export function rewriteCjsRequire(source: string, opts?: CjsRewriteOptions): str
 export interface CjsRewriteOptions {
   /** Set `false` to force the AST pass even when the source has no CJS token. */
   prefilter?: boolean;
-  /**
-   * #6751 — observe `module.exports` writes made through an alias of `module`
-   * (lodash's `freeModule = … && module; freeModule.exports = _`). Host-free
-   * targets only: the JS-host output stays byte-identical.
-   */
-  aliasedModuleExports?: boolean;
 }
 
 /**
@@ -155,10 +149,11 @@ export function rewriteCjsRequireWithMap(
   }
 
   // #6751 — only the literal `module.exports` spelling is rewritten to the
-  // export cell above. A write through an alias of `module` lands on the
-  // `module` object instead, so seed its `exports` slot and adopt the slot when
-  // the body replaced it.
-  const observeAlias = wrapModuleExports && opts?.aliasedModuleExports === true && moduleIsAliased(sf);
+  // export cell above. A write through an alias of `module` (lodash's
+  // `freeModule = … && module; freeModule.exports = _`) lands on the `module`
+  // object instead, so seed its `exports` slot and adopt the slot when the body
+  // replaced it.
+  const observeAlias = wrapModuleExports && moduleIsAliased(sf);
   const modulePrelude =
     hoistedImports +
     (wrapModuleExports

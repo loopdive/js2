@@ -32,7 +32,7 @@ export function go() { return run(function (s) { return s.length; }); }
 `,
       },
       "./main.js",
-      { target: "gc", allowJs: true },
+      { target: "standalone", allowJs: true },
     );
 
     const internal = result.errors.filter((e) => e.message.includes("Internal error compiling expression"));
@@ -56,7 +56,7 @@ const args: number[] = [1, 2];
 export function run(): number { const k = new K(...args); return k.sum(); }`,
       },
       "./main.ts",
-      { target: "gc" },
+      { target: "standalone" },
     );
 
     expect(result.errors.filter((e) => e.message.includes("ObjVecArr")).map((e) => e.message)).toEqual([]);
@@ -102,7 +102,7 @@ describe("#4030 — internal codegen exceptions carry a location", () => {
   it("reports the frame in a real compile diagnostic", async () => {
     // A compile that does NOT crash must carry no internal-error diagnostic at
     // all — this guards the reporting path from firing spuriously.
-    const ok = await compile(`export function f(n: number): number { return n + 1; }`, { target: "gc" });
+    const ok = await compile(`export function f(n: number): number { return n + 1; }`, { target: "standalone" });
     expect(ok.errors.filter((e) => e.message.includes("Internal error"))).toEqual([]);
   });
 });

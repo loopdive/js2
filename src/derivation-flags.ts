@@ -98,10 +98,10 @@ function cachedFlag(name: string): boolean {
  *
  * ON also runs the #4246 satellite passes, which have no gate of their own
  * because they are unreachable without this one: receiver-provenance
- * attribution (`ir/fnctor-receiver-provenance.ts`), function-local bindings
- * (`ir/fnctor-local-bindings.ts`) and the string substrate
- * (`ir/fnctor-string-producers.ts`), all composed into the satellite evaluator
- * by `ir/fnctor-eval-extensions.ts`. That is the compile-time cost this flip
+ * attribution (`legacy/ir-bridge/fnctor-receiver-provenance.ts`), function-local bindings
+ * (`legacy/ir-bridge/fnctor-local-bindings.ts`) and the string substrate
+ * (`legacy/ir-bridge/fnctor-string-producers.ts`), all composed into the satellite evaluator
+ * by `legacy/ir-bridge/fnctor-eval-extensions.ts`. That is the compile-time cost this flip
  * had to price: the satellite fixpoint now runs on every standalone compile.
  */
 export function fnctorCtorParamTypesFlagEnabled(): boolean {
@@ -147,7 +147,7 @@ export function fnctorCtorParamTypesFlagEnabled(): boolean {
  * ## What unblocked it (#4250, 2026-08-09)
  *
  * The whole-program per-field WRITE-KIND VERDICT
- * (`computeFnctorGraphFieldVerdicts`, `src/ir/fnctor-method-edges.ts`): the
+ * (`computeFnctorGraphFieldVerdicts`, `src/legacy/ir-bridge/fnctor-method-edges.ts`): the
  * join over every write the satellite can enumerate as reaching
  * `Owner.<field>`, with every cannot-see path — escaped owner, replaced
  * prototype, computed-key writes, `delete`, reflection — answering DYNAMIC.

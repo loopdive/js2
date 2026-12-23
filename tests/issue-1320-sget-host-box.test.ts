@@ -15,7 +15,7 @@
  * getter funcIdx is computed, whenever a field bucket would emit a box call.
  */
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./equivalence/helpers.js";
+import { compileToWasm } from "./equivalence/standalone-helpers.js";
 
 async function run(src: string): Promise<unknown> {
   const exports = await compileToWasm(src);

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
-import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
+import { prepareTypedIrProgram } from "../src/ir/prepared-program/program-prepare-ir.js";
 import type { PreparedIrProgram, PreparedIrAbiEntry } from "../src/ir/program/prepared-contracts.js";
 import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";
 import { irIntrinsicFuncRef, irCallableBindingKey } from "../src/ir/core/callable-bindings.js";

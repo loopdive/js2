@@ -8,7 +8,7 @@
 import { expect } from "vitest";
 
 import { compile } from "../../src/index.js";
-import { makeIrAmbientBindingPredicate } from "../../src/ir/module-bindings.js";
+import { makeIrAmbientBindingPredicate } from "../../src/ir/modules/module-bindings.js";
 import { isAmbientIntrinsicValueUse } from "../../src/shared/ambient-intrinsics.js";
 import { buildImports } from "../../src/runtime.js";
 import { ts } from "../../src/ts-api.js";

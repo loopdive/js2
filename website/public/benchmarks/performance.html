@@ -547,6 +547,37 @@
         "linear-memory": "#d29922",
       };
 
+      /** (#8054) The compile path of a strategy's rows in one history point; points before the switch omit it. */
+      function compilerPathAt(point, strat) {
+        return point.compilerPaths?.[strat] ?? (strat === "js" ? "js" : "ordinary");
+      }
+
+      /** Splits a series into runs of consecutive points on one compile path. */
+      function pathSegments(points) {
+        const segments = [];
+        for (const point of points) {
+          const last = segments.at(-1);
+          if (last && last.at(-1).path === point.path) last.push(point);
+          else segments.push([point]);
+        }
+        return segments;
+      }
+
+      function pathSwitchMarker(svgNS, x, height, path) {
+        const line = document.createElementNS(svgNS, "line");
+        line.setAttribute("x1", x.toFixed(1));
+        line.setAttribute("x2", x.toFixed(1));
+        line.setAttribute("y1", "0");
+        line.setAttribute("y2", String(height));
+        line.setAttribute("stroke", "#8b949e");
+        line.setAttribute("stroke-dasharray", "2 3");
+        line.setAttribute("opacity", "0.6");
+        const title = document.createElementNS(svgNS, "title");
+        title.textContent = "Compile path switched to " + path;
+        line.appendChild(title);
+        return line;
+      }
+
       function renderTrends(history, container) {
         if (!history || history.length < 2) return;
 
@@ -586,7 +617,7 @@
               if (!b) continue;
               for (const [strat, ms] of Object.entries(b)) {
                 if (!stratData[strat]) stratData[strat] = [];
-                stratData[strat].push({ idx: i, ms });
+                stratData[strat].push({ idx: i, ms, path: compilerPathAt(history[i], strat) });
               }
             }
 
@@ -651,21 +682,25 @@
             const yScale = (ms) => PAD + (1 - (ms - globalMin) / (globalMax - globalMin)) * (H - 2 * PAD);
 
             // Draw the GC-native area below every line, then draw GC-native last
-            // so it remains the one visually dominant series.
+            // so it remains the one visually dominant series. Each compile-path segment gets its own area, so the
+            // fill never bridges a switch.
             if (gcPoints?.length >= 2) {
               const gradientId = `gc-fill-${name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
-              let fillD = "";
-              for (let i = 0; i < gcPoints.length; i++) {
-                const x = xScale(gcPoints[i].idx);
-                const y = yScale(gcPoints[i].ms);
-                fillD += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+              for (const segment of pathSegments(gcPoints)) {
+                if (segment.length < 2) continue;
+                let fillD = "";
+                for (let i = 0; i < segment.length; i++) {
+                  const x = xScale(segment[i].idx);
+                  const y = yScale(segment[i].ms);
+                  fillD += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+                }
+                fillD += `L${xScale(segment.at(-1).idx).toFixed(1)},${H - PAD}`;
+                fillD += `L${xScale(segment[0].idx).toFixed(1)},${H - PAD}Z`;
+                const fill = document.createElementNS(svgNS, "path");
+                fill.setAttribute("d", fillD);
+                fill.setAttribute("fill", `url(#${gradientId})`);
+                svg.appendChild(fill);
               }
-              fillD += `L${xScale(gcPoints.at(-1).idx).toFixed(1)},${H - PAD}`;
-              fillD += `L${xScale(gcPoints[0].idx).toFixed(1)},${H - PAD}Z`;
-              const fill = document.createElementNS(svgNS, "path");
-              fill.setAttribute("d", fillD);
-              fill.setAttribute("fill", `url(#${gradientId})`);
-              svg.appendChild(fill);
             }
 
             const strategies = Object.entries(stratData).sort(([left], [right]) => {
@@ -673,15 +708,26 @@
               if (right === "gc-native") return -1;
               return 0;
             });
+            // One marker per point index, however many strategies switch there.
+            const markedSwitches = new Set();
             for (const [strat, pts] of strategies) {
               if (pts.length < 2) continue;
               const color = STRAT_COLORS[strat] || "#888";
 
+              // A change of compile path (#8054) starts a new segment and marks the switch: the series keeps its
+              // name, but the two sides measure different compilers.
               let d = "";
-              for (let i = 0; i < pts.length; i++) {
-                const x = xScale(pts[i].idx);
-                const y = yScale(pts[i].ms);
-                d += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+              for (const [s, segment] of pathSegments(pts).entries()) {
+                for (let i = 0; i < segment.length; i++) {
+                  const x = xScale(segment[i].idx);
+                  const y = yScale(segment[i].ms);
+                  d += (i === 0 ? "M" : "L") + x.toFixed(1) + "," + y.toFixed(1);
+                }
+                const switchIdx = segment[0].idx;
+                if (s > 0 && !markedSwitches.has(switchIdx)) {
+                  markedSwitches.add(switchIdx);
+                  svg.appendChild(pathSwitchMarker(svgNS, xScale(switchIdx), H, segment[0].path));
+                }
               }
 
               const path = document.createElementNS(svgNS, "path");
@@ -700,7 +746,9 @@
 
             // Match the visual hierarchy: GC-native is the primary trend when available.
             const primaryStrat = stratData["gc-native"] ? "gc-native" : stratData["host-call"] ? "host-call" : "js";
-            const pts = stratData[primaryStrat];
+            // The delta compares runs on the latest compile path only; across a switch it would measure the switch.
+            const latestPath = stratData[primaryStrat]?.at(-1)?.path;
+            const pts = stratData[primaryStrat]?.filter((p) => p.path === latestPath);
             if (pts && pts.length >= 2) {
               const first = pts[0].ms;
               const last = pts[pts.length - 1].ms;
@@ -714,7 +762,11 @@
               const deltaClass = delta < -5 ? "improved" : delta > 5 ? "regressed" : "neutral";
               const deltaText = delta > 0 ? "+" + delta.toFixed(0) + "%" : delta.toFixed(0) + "%";
               meta.appendChild(
-                el("span", { className: "trend-delta " + deltaClass }, deltaText + " (" + primaryStrat + ")"),
+                el(
+                  "span",
+                  { className: "trend-delta " + deltaClass },
+                  deltaText + " (" + primaryStrat + (latestPath === "ordinary" ? "" : ", " + latestPath) + ")",
+                ),
               );
 
               card.appendChild(meta);

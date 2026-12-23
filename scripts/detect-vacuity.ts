@@ -55,7 +55,7 @@
 //
 //   --sample N            files to probe (default 20)
 //   --seed S              deterministic sample seed (default 20260725)
-//   --lane gc|standalone  compile lane (default gc)
+//   --lane standalone     compile lane (the default and only lane, #8057)
 //   --files PATH          newline-separated test paths instead of the baseline
 //   --position tail|head  where to inject (default tail; head classifies
 //                         "body never started" vs "body never finished")
@@ -66,12 +66,8 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import {
-  BASELINE_CACHE_PATH,
-  STANDALONE_BASELINE_CACHE_PATH,
-  ensureBaselineJsonl,
-  ensureStandaloneBaselineJsonl,
-} from "./fetch-baseline-jsonl.mjs";
+import { STANDALONE_BASELINE_CACHE_PATH, ensureStandaloneBaselineJsonl } from "./fetch-baseline-jsonl.mjs";
+import { jsHostModeRemovedError } from "../src/target-profile.js";
 import { checkVerifierCoverage } from "./lib/verifier-guard.mjs";
 import { parseMeta, runTest262File } from "../tests/test262-runner.js";
 import { restoreHostBuiltins } from "../tests/test262-restore-builtins.js";
@@ -201,7 +197,7 @@ const CONTROLS: Control[] = [
 
 // ── Runner plumbing ────────────────────────────────────────────────────────
 
-type Lane = "gc" | "standalone";
+type Lane = "standalone";
 
 async function runSource(
   dir: string,
@@ -213,7 +209,7 @@ async function runSource(
   const file = join(dir, `${id.replace(/[^a-z0-9._-]/gi, "_")}.js`);
   writeFileSync(file, source);
   try {
-    const r = await runTest262File(file, "vacuity-probe", timeoutMs, lane === "standalone" ? "standalone" : undefined);
+    const r = await runTest262File(file, "vacuity-probe", timeoutMs, lane);
     return { status: r.status, error: r.error };
   } catch (e) {
     return { status: "runner_threw", error: (e as Error)?.message };
@@ -225,14 +221,12 @@ async function runSource(
 
 // ── Candidate discovery ────────────────────────────────────────────────────
 
-async function baselinePassingFiles(lane: Lane): Promise<string[]> {
-  const standalone = lane === "standalone";
-  const cachePath = standalone ? STANDALONE_BASELINE_CACHE_PATH : BASELINE_CACHE_PATH;
-  // Fetch the LANE'S OWN baseline. Calling the gc fetcher for the standalone
-  // lane leaves the standalone cache absent on a fresh checkout, so the run
-  // dies with "no baseline JSONL" — which on a scheduled canary reads as
+async function baselinePassingFiles(): Promise<string[]> {
+  const cachePath = STANDALONE_BASELINE_CACHE_PATH;
+  // Fetch the standalone lane's own baseline: without it a fresh checkout dies
+  // with "no baseline JSONL", which on a scheduled canary reads as
   // infrastructure noise rather than the missing measurement it is.
-  if (!existsSync(cachePath)) await (standalone ? ensureStandaloneBaselineJsonl() : ensureBaselineJsonl());
+  if (!existsSync(cachePath)) await ensureStandaloneBaselineJsonl();
   if (!existsSync(cachePath)) {
     throw new Error(
       `#3613: no baseline JSONL at ${cachePath}. Run \`node scripts/fetch-baseline-jsonl.mjs\` or pass --files.`,
@@ -287,6 +281,12 @@ export interface VacuityReport {
   controls: { id: string; expect: string; got: string; ok: boolean }[];
 }
 
+function parseLane(lane: string): Lane {
+  if (lane === "gc") throw jsHostModeRemovedError("--lane gc");
+  if (lane !== "standalone") throw new Error("--lane must be standalone");
+  return lane;
+}
+
 function parseArgs(argv: string[]) {
   const get = (flag: string, dflt?: string) => {
     const i = argv.indexOf(flag);
@@ -295,7 +295,7 @@ function parseArgs(argv: string[]) {
   return {
     sample: Number(get("--sample", "20")),
     seed: Number(get("--seed", "20260725")),
-    lane: (get("--lane", "gc") as Lane) ?? "gc",
+    lane: parseLane(get("--lane", "standalone")!),
     files: get("--files"),
     position: (get("--position", "tail") as "tail" | "head") ?? "tail",
     json: get("--json"),
@@ -451,7 +451,7 @@ async function main() {
       .map((s) => s.trim())
       .filter(Boolean);
   } else {
-    candidates = await baselinePassingFiles(args.lane);
+    candidates = await baselinePassingFiles();
   }
   if (candidates.length === 0) {
     console.error("#3613: no candidate passing tests — nothing to probe. Refusing to report a vacuous zero.");

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm, evaluateAsJs } from "./helpers.js";
+import { compileToWasm, evaluateAsJs } from "./standalone-helpers.js";
 
 /**
  * Promise/async tests for equivalence.

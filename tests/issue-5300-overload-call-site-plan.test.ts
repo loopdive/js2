@@ -4,7 +4,7 @@
 // lowering plan.
 //
 // Measured on `origin/main` 4fa179f85f (2026-09-03): `targetForSymbol`
-// (`src/ir/imported-functions.ts`) refused every symbol with more than one
+// (`src/ir/modules/imported-functions.ts`) refused every symbol with more than one
 // `FunctionDeclaration`, so an overload set produced no direct-call target, the
 // call site got no plan, and the ALREADY-CLAIMED caller demoted post-claim with
 // `ir/from-ast: direct call to "overloaded" has no exact AST-site plan` — an
@@ -14,7 +14,7 @@
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { makeIrImportedFunctionResolver } from "../src/ir/imported-functions.js";
+import { makeIrImportedFunctionResolver } from "../src/ir/modules/imported-functions.js";
 import { ts } from "../src/ts-api.js";
 
 /** Resolve the `overloaded`/`f` callee identifier through the real resolver. */
@@ -89,7 +89,7 @@ export function run(value: number): number { return overloaded(value); }
   // Compiling is not the contract — computing the right answer is. The IR emits
   // ONE callable for the set, so this is where an admission that silently picked
   // the wrong declaration, or lost an argument, would show up.
-  it.each(["gc", "standalone"] as const)("runs an admitted overload set correctly on %s", async (target) => {
+  it.each(["standalone"] as const)("runs an admitted overload set correctly on %s", async (target) => {
     const result = await compile(
       `
 function overloaded(value: number): number;

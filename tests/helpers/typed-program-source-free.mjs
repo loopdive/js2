@@ -21,17 +21,17 @@ if (
 const probe = flags.includes("--probe-forbidden-import");
 const admissionOnly = flags.includes("--admission-only");
 const forbidden = [
-  /\/src\/(checker|frontend|codegen|codegen-linear)\//,
+  /\/src\/(checker|frontend|codegen|codegen-linear|legacy)\//,
   /\/src\/(ts-api|compiler|index)\.[cm]?[jt]s$/,
-  /\/src\/ir\/(from-ast|async-from-ast|async-prepare|identity|program-source|program-preparation|program-middleend)\.[cm]?[jt]s$/,
+  /\/src\/ir\/(from-ast|async\/async-from-ast|identity|prepared-program\/program-source|prepared-program\/program-preparation|prepared-program\/program-middleend)\.[cm]?[jt]s$/,
   /\/src\/ir\/passes\/gvn\.[cm]?[jt]s$/,
   /\/node_modules\/(typescript|typescript7)\//,
 ];
 if (admissionOnly)
   forbidden.push(
     /\/src\/compiler\//,
-    /\/src\/ir\/(program|program-input|alloc-registry|program-prepare-ir|program-codec|program-observation|program-validation|program-runtime-validation|verify)\.[cm]?[jt]s$/,
-    /\/src\/ir\/(runtime-[^/]+|async-[^/]+|intrinsic[^/]*|string-runtime|generator-support)\.[cm]?[jt]s$/,
+    /\/src\/ir\/(prepared-program\/program|program-input|alloc-registry|prepared-program\/program-prepare-ir|prepared-program\/program-codec|prepared-program\/program-observation|program-validation|program-runtime-validation|verify)\.[cm]?[jt]s$/,
+    /\/src\/ir\/(runtime-[^/]+|prepared-program\/runtime-[^/]+|eval\/runtime-[^/]+|async\/[^/]+|intrinsic[^/]*|string-runtime)\.[cm]?[jt]s$/,
     /\/src\/runtime\/(?!contracts\/)/,
   );
 const guardLoader = `data:text/javascript,${encodeURIComponent(`
@@ -65,25 +65,6 @@ function registerGuard() {
 registerGuard();
 
 const beforeExit = process.listeners("exit");
-function reachableObjects(value, seen = new Set()) {
-  if (value === null || typeof value !== "object" || seen.has(value)) return seen;
-  seen.add(value);
-  if (value instanceof Map) {
-    for (const [key, item] of value) {
-      reachableObjects(key, seen);
-      reachableObjects(item, seen);
-    }
-  } else if (value instanceof Set) {
-    for (const item of value) reachableObjects(item, seen);
-  } else {
-    const descriptors = Object.getOwnPropertyDescriptors(value);
-    for (const key of Reflect.ownKeys(descriptors)) {
-      const descriptor = descriptors[key];
-      if ("value" in descriptor) reachableObjects(descriptor.value, seen);
-    }
-  }
-  return seen;
-}
 const report = {
   ok: false,
   roundTripBeforePreparation: false,
@@ -110,29 +91,23 @@ try {
   report.roundTripBeforePreparation = encodeTypedPacket({ input, options }) === text;
   if (!report.roundTripBeforePreparation) throw new Error("transport changed packet before preparation");
   if (admissionOnly) {
-    const { ownTypedIrProgramInput, ownTypedIrProgramOptions } = await import("../../src/ir/program/input.ts");
-    const owned = ownTypedIrProgramInput(input);
+    const { admitTypedIrProgramInput, ownTypedIrProgramOptions } = await import("../../src/ir/program/input.ts");
+    const allocations = admitTypedIrProgramInput(input);
     const controls = ownTypedIrProgramOptions(options);
-    report.admissionRoundTrip = encodeTypedPacket({ input: owned.input, options: controls }) === text;
-    if (!report.admissionRoundTrip) throw new Error("admission changed source packet");
-    report.sources = owned.input.inventory.sources.length;
-    report.sourceUnits = owned.input.inventory.terminalUnits.length;
-    report.bodies = owned.input.ir.functions.length;
-    report.globals = owned.input.globals.length;
-    report.allocations = owned.input.allocations.size;
-    const live = owned.input.allocations.entries.filter((entry) => entry.state === "live");
+    report.sources = input.inventory.sources.length;
+    report.sourceUnits = input.inventory.terminalUnits.length;
+    report.bodies = input.ir.functions.length;
+    report.globals = input.globals.length;
+    report.allocations = input.allocations.size;
+    const live = input.allocations.entries.filter((entry) => entry.state === "live");
     report.liveSites = live.length;
-    report.registrySharing = live.every((entry) => owned.allocations.resolve(entry.site.id)?.type === entry.site.type);
-    const originalObjects = reachableObjects(input);
-    const ownedObjects = reachableObjects(owned.input);
-    report.ownedObjectCount = ownedObjects.size;
-    report.registryDetached = [...ownedObjects].every((object) => !originalObjects.has(object));
-    const shallow = { ...input, ir: { ...input.ir } };
-    report.shallowCopyRejected = [...reachableObjects(shallow)].some((object) => originalObjects.has(object));
-    report.registrySnapshot = encodeTypedPacket(owned.allocations.captureSnapshot());
-    if (!live.length || !report.registrySharing || !report.registryDetached)
-      throw new Error("admission did not restore nonempty owned allocation state");
-    report.nextAllocation = owned.allocations.fresh(live[0].site.kind, live[0].site.type);
+    report.registrySharing = live.every((entry) => allocations.resolve(entry.site.id)?.type === entry.site.type);
+    report.registrySnapshot = encodeTypedPacket(allocations.captureSnapshot());
+    if (!live.length || !report.registrySharing) throw new Error("admission did not restore nonempty allocation state");
+    report.nextAllocation = allocations.fresh(live[0].site.kind, live[0].site.type);
+    allocations.retire(live[0].site.id);
+    report.admissionRoundTrip = encodeTypedPacket({ input, options: controls }) === text;
+    if (!report.admissionRoundTrip) throw new Error("admission or its registry changed the source packet");
     if (report.nextAllocation !== report.allocations) throw new Error("restored next allocation ID changed");
     if (probe) await import("../../src/ir/program-input.ts");
     for (const [flag, suffix] of [
@@ -162,13 +137,14 @@ try {
     if (report.newExitListeners) throw new Error("admission installed legacy effects");
     report.ok = true;
   } else {
-    const { subscribePreparedIrProgram } = await import("../../src/ir/program-observation.ts");
+    const { subscribePreparedIrProgram } = await import("../../src/ir/prepared-program/program-observation.ts");
     const unsubscribe = subscribePreparedIrProgram(() => {
       report.observations++;
     });
     try {
-      const { prepareTypedIrProgram } = await import("../../src/ir/program-prepare-ir.ts");
-      const { encodePreparedIrProgram, decodePreparedIrProgram } = await import("../../src/ir/program-codec.ts");
+      const { prepareTypedIrProgram } = await import("../../src/ir/prepared-program/program-prepare-ir.ts");
+      const { encodePreparedIrProgram, decodePreparedIrProgram } =
+        await import("../../src/ir/prepared-program/program-codec.ts");
       const result = prepareTypedIrProgram(input, options);
       if (result.kind !== "prepared") throw new Error(`${result.kind}: ${result.detail}`);
       report.sourceUnits = result.program.inventory.terminalUnits.length;

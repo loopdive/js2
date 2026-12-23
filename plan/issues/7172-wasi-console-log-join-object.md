@@ -36,3 +36,25 @@ Also `console.log(e.message)` in a catch prints `[object]` on wasi (seen while f
 3. Tests: `tests/issue-7172-wasi-console-log-strings.test.ts` with `join()`, `toString()`, `e.message`, template literals and a const-bound control, on wasi vs node.
 
 Acceptance: node output on wasi; other lanes byte-identical; equivalence gate no new regressions.
+
+## More reproducers (review #7936, main `a9df2da8`, 2026-12-09)
+
+Same placeholder, wider than call results: every argument whose static type
+is not a plain string/number/boolean ends in the `[object]` branch of
+`emitWasiValueToStdout` (`src/codegen/expressions/builtins.ts`), including
+`any` values that are numbers or strings at run time.
+
+```ts
+const v: any = JSON.parse(`{"a":1}`); const x = v.a; console.log(x);  // [object]   (node: 1)
+const y = JSON.parse(`[1,{"b":2}]`)[1]; console.log(String(typeof y)); // [object] (node: object)
+console.log("x" + [1, 2]);                                             // [object]   (node: x1,2)
+console.log([3, 1, 2].sort().join(","));                               // [object]   (node: 1,2,3)
+console.log((1.5).toFixed(1));                                         // [object]   (node: 1.5)
+console.log(/a(b)/.exec("xab")![1]);                                   // [object]   (node: b)
+```
+
+`const e = "x" + [1, 2]; console.log(e.length)` prints `4`, so the values are
+right and only printing is wrong. The string branch also asks the raw checker
+(`ctx.checker.getTypeAtLocation`) rather than `ctx.oracle`. A fix should
+route every non-scalar argument through the runtime `ToString` (or the #7136
+output provider) instead of adding more static cases.

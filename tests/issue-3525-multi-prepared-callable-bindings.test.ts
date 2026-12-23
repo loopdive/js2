@@ -15,19 +15,23 @@ import { moduleCallableAliasStructuralReferenceKey } from "../src/codegen/progra
 import { ProgramAbiSession } from "../src/codegen/program-abi-session.js";
 import { compileMulti } from "../src/index.js";
 import { buildIrUnitInventory, type IrUnitId } from "../src/ir/identity.js";
-import type { IrIntegrationReport } from "../src/ir/integration-report.js";
+import type { IrIntegrationReport } from "../src/legacy/ir-bridge/integration-report.js";
 import type { IrObservedOutcome } from "../src/ir/outcomes.js";
-import { compilePreparedProgramComponent, type IrIntegrationLoweringPlans } from "../src/ir/integration.js";
-import type { PendingPreparedProgramComponentReceipt } from "../src/ir/prepared-component-publication.js";
+import {
+  compilePreparedProgramComponent,
+  type IrIntegrationLoweringPlans,
+} from "../src/legacy/ir-bridge/integration.js";
+import type { PendingPreparedProgramComponentReceipt } from "../src/legacy/ir-bridge/prepared-component-publication.js";
 import {
   buildIrProgramCallableBindingGraph,
   IrProgramCallableBindingInvariantError,
-} from "../src/ir/program-callable-bindings.js";
+} from "../src/ir/prepared-program/program-callable-bindings.js";
 import {
   buildIrLegacyUnitProjection,
   buildIrPlanningIdentityContext,
   type IrPlanningIdentityContext,
 } from "../src/ir/planning-identity.js";
+import { createModuleExports } from "../src/ir/modules/module-export-resolution.js";
 import { irVal, type IrClosureSignature } from "../src/ir/nodes.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { ts } from "../src/ts-api.js";
@@ -50,6 +54,7 @@ function makeGraph(files: Record<string, string>, entryFile: string): GraphFixtu
     checker: ast.checker,
     sourceFiles: ast.sourceFiles,
     identityContext: identity,
+    moduleExports: createModuleExports(ast.checker, ast.sourceFiles),
   });
   return { ast, identity, graph };
 }
@@ -1874,6 +1879,7 @@ describe("#3525 whole-program callable binding graph", () => {
       checker: reversedAst.checker,
       sourceFiles: [...reversedAst.sourceFiles].reverse(),
       identityContext: reversedIdentity,
+      moduleExports: createModuleExports(reversedAst.checker, [...reversedAst.sourceFiles].reverse()),
     });
 
     expect(second.sourceIds).toEqual(first.graph.sourceIds);
@@ -1922,6 +1928,7 @@ describe("#3525 whole-program callable binding graph", () => {
         checker: fixture.ast.checker,
         sourceFiles: [foreignSource],
         identityContext: fixture.identity,
+        moduleExports: createModuleExports(fixture.ast.checker, [foreignSource]),
       });
     } catch (error) {
       caught = error;

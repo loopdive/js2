@@ -7,15 +7,13 @@
 // keys.sort()` (and plain `const r = keys`) from the evolved `string[]`, so
 // `r` got a typed vec slot and the store COPIED: `r === keys` was false and
 // `r.push(x)` never reached `keys`. Each row is diffed against native JS on the
-// gc (native-first), standalone and wasi lanes.
+// standalone and wasi lanes.
 import { describe, expect, it } from "vitest";
-import { compile } from "../../src/index.js";
-import { evaluateAsJs, instantiateWithRuntime } from "./helpers.js";
+import { compile, evaluateAsJs, instantiateWithRuntime } from "./standalone-helpers.js";
 import { aliasSweepCases } from "./issue-7166-alias-sweep.js";
 import { SWEEP_SAME_AS_MAIN } from "./issue-7166-alias-sweep-known.js";
 
 const LANES = [
-  { lane: "gc", options: {} },
   { lane: "standalone", options: { target: "standalone" } },
   { lane: "wasi", options: { target: "wasi" } },
 ] as const;

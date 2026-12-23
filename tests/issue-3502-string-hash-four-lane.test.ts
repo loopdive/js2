@@ -10,15 +10,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
-import { getLastLinearIrReport, type LinearIrResult } from "../src/ir/backend/linear-integration.js";
+import { getLastLinearIrReport, type LinearIrResult } from "../src/legacy/ir-bridge/linear-integration.js";
 import {
   PORFFOR_KIND_NAMES,
   porfforRendererOutputText,
   type PorfforNode,
   type PorfforRendererInput,
-} from "../src/ir/backend/porffor/compat.js";
-import { lowerIrModuleToPorffor } from "../src/ir/backend/porffor/integration.js";
-import { loadOptionalPorffor } from "../src/ir/backend/porffor/loader.js";
+} from "../src/experimental/porffor/compat.js";
+import { lowerIrModuleToPorffor } from "../src/experimental/porffor/integration.js";
+import { loadOptionalPorffor } from "../src/experimental/porffor/loader.js";
 import { verifyIrBackendLegality } from "../src/ir/backend/legality.js";
 import { forEachInstrDeep, type IrInstr } from "../src/ir/nodes.js";
 import { verifyIrFunction } from "../src/ir/verify.js";
@@ -77,7 +77,7 @@ beforeAll(async () => {
   ];
 
   const wasmGc = await compile(source, {
-    target: "gc",
+    target: "standalone",
     experimentalIR: true,
     fileName: exactSourcePath,
   });
@@ -106,7 +106,7 @@ beforeAll(async () => {
   linearWasmValues = inputs.map(linearRun);
 
   const methodWasmGc = await compile(methodSource, {
-    target: "gc",
+    target: "standalone",
     experimentalIR: true,
     fileName: "issue-3502-ascii-methods.js",
   });

@@ -54,11 +54,11 @@ const FRONTEND_MODULES = [
   /\/src\/index\./,
   /\/src\/codegen\/index\./,
   /\/src\/codegen-linear\/index\./,
-  /\/src\/ir\/async-from-ast\./,
-  /\/src\/ir\/async-prepare\./,
-  /\/src\/ir\/runtime-program-producers\./,
-  /\/src\/ir\/program-source\./,
-  /\/src\/ir\/program-preparation\./,
+  /\/src\/ir\/async\/async-from-ast\./,
+  /\/src\/legacy\//,
+  /\/src\/ir\/prepared-program\/runtime-program-producers\./,
+  /\/src\/ir\/prepared-program\/program-source\./,
+  /\/src\/ir\/prepared-program\/program-preparation\./,
 ];
 const TYPESCRIPT_MODULES = [/\/node_modules\/typescript\//, /\/node_modules\/typescript7\//, /\/src\/ts-api\./];
 
@@ -181,8 +181,9 @@ if (oracleProblems.length > 0) {
 // --- replay ---
 try {
   const { decodePreparedIrProgram, digestEncodedPreparedIrProgram, encodePreparedIrProgram } =
-    await import("../src/ir/program-codec.ts");
-  const { emittedModuleBoundary, emittedSupportFunctionReceipts } = await import("../src/ir/program-consumer.ts");
+    await import("../src/ir/prepared-program/program-codec.ts");
+  const { emittedModuleBoundary, emittedSupportFunctionReceipts } =
+    await import("../src/ir/prepared-program/program-consumer.ts");
 
   const text = readFileSync(encodedPath, "utf8");
   report.digest = digestEncodedPreparedIrProgram(text);
@@ -268,7 +269,7 @@ report.typescriptModules = loaded
   .filter(({ url }) => TYPESCRIPT_MODULES.some((pattern) => pattern.test(url)))
   .map(chain);
 if (report.loadedModuleCount === 0) fail("module-load census is empty; the hook recorded nothing");
-if (!loaded.some(({ url }) => /\/src\/ir\/program-codec\./.test(url)))
+if (!loaded.some(({ url }) => /\/src\/ir\/prepared-program\/program-codec\./.test(url)))
   fail("module-load census does not contain the codec itself");
 if (report.frontendModules.length > 0)
   fail(`source frontend modules were loaded: ${report.frontendModules.join("; ")}`);

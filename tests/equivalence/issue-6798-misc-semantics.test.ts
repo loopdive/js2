@@ -1,20 +1,23 @@
 // #6798 — six probe-backed semantic divergences, one `it` per slice.
 import { describe, expect, it, vi } from "vitest";
-import { compile } from "../../src/index.js";
-import { assertEquivalent, instantiateWithRuntime } from "./helpers.js";
+import { compile, assertEquivalent, instantiateWithRuntime } from "./standalone-helpers.js";
 
 // resolve-stage-catch: a switch the mocked `irClosureSignatureFromFunctionTypeNode`
-// (called from `resolvePositionType`'s FunctionTypeNode arm) reads to simulate a
-// real bug (`TypeError`) or a designed "not expressible" answer (`null`).
+// reads to simulate a real bug (`TypeError`) or a designed "not expressible" answer
+// (`null`) in `resolvePositionType`'s FunctionTypeNode arm. The selector calls the
+// same function (one shared module since #8179), so the injection is limited to
+// calls made from `resolvePositionType`: the selector must still see the real answer.
 const inject = vi.hoisted(() => ({ mode: "off" as "off" | "type-error" | "null" }));
 
-vi.mock("../../src/ir/select.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../src/ir/select.js")>();
+vi.mock("../../src/ir/functions/closure-signature-from-type-node.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/ir/functions/closure-signature-from-type-node.js")>();
   return {
     ...actual,
     irClosureSignatureFromFunctionTypeNode(...args: Parameters<typeof actual.irClosureSignatureFromFunctionTypeNode>) {
-      if (inject.mode === "type-error") throw new TypeError("injected #6798 resolve-stage bug");
-      if (inject.mode === "null") return null;
+      if (inject.mode !== "off" && new Error().stack?.includes("resolvePositionType")) {
+        if (inject.mode === "type-error") throw new TypeError("injected #6798 resolve-stage bug");
+        return null;
+      }
       return actual.irClosureSignatureFromFunctionTypeNode(...args);
     },
   };
@@ -164,11 +167,11 @@ describe("#6798 misc probe-backed semantic divergences", () => {
         return -1;
       }
     `;
-    for (const target of [undefined, "standalone"] as const) {
+    for (const target of ["standalone"] as const) {
       const result = await compile(src, { fileName: "probe.ts", ...(target ? { target } : {}) });
       expect(result.success, result.errors.map((e) => e.message).join("\n")).toBe(true);
       const instance = await instantiateWithRuntime(result);
-      expect((instance.exports.test as () => number)(), target ?? "gc").toBe(-1);
+      expect((instance.exports.test as () => number)(), target).toBe(-1);
     }
   });
 });

@@ -7,20 +7,21 @@
 // `language/statementList/block-with-statment-regexp-literal-flags.js` once
 // `<module-init>` became claimable) failed the compile with "unknown exact
 // function import env.RegExp_new" — on gc, standalone and WASI alike. The
-// literal now refuses where `host-regexp-constructor` is off, the predicate
-// `new RegExp(…)` and the RegExp methods already share.
+// literal then refused where `host-regexp-constructor` is off, the predicate
+// `new RegExp(…)` and the RegExp methods already share; standalone now lowers
+// it natively. The gc rows left with the JS host mode (#8057).
 import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 
-async function build(source: string, target: "gc" | "standalone", experimentalIR = true) {
+async function build(source: string, experimentalIR = true) {
   return compile(source, {
     fileName: "test.js",
     allowJs: true,
     skipSemanticDiagnostics: true,
     trackIrOutcomes: true,
     deferTopLevelInit: true,
-    ...(target === "standalone" ? { target: "standalone" } : {}),
+    target: "standalone",
     ...(experimentalIR ? {} : { experimentalIR: false }),
   } as Parameters<typeof compile>[1]);
 }
@@ -41,28 +42,19 @@ export function run() { return f(); }`;
 /1/g;
 export function run() { return x.length === 3000 ? 1 : 0; }`;
 
-  for (const target of ["standalone", "gc"] as const) {
-    it(`compiles a literal in a function body without a claim (${target})`, async () => {
-      const result = await build(inFunction, target);
-      const row = (result.irOutcomes ?? []).find((entry) => entry.displayName === "f");
-      expect(row?.irBodyEmitted).toBe(false);
-      expect(result.irPostClaimErrors ?? []).toEqual([]);
-      expect(await run(result)).toBe(1);
-    }, 60_000);
-  }
+  // The standalone native RegExp lowering now claims `f` itself; what this pins is that the literal
+  // never fails the compile after a claim (the #7106 "unknown exact function import" error).
+  it("compiles a literal in a function body with no post-claim error (standalone)", async () => {
+    const result = await build(inFunction);
+    expect(result.irPostClaimErrors ?? []).toEqual([]);
+    expect(await run(result)).toBe(1);
+  }, 60_000);
 
   it("leaves the module initializer with a literal to legacy, with no post-claim error (standalone)", async () => {
-    const result = await build(atTopLevel, "standalone");
+    const result = await build(atTopLevel);
     const init = (result.irOutcomes ?? []).find((entry) => entry.displayName === "<module-init>");
     expect(init?.irBodyEmitted).toBe(false);
     expect(result.irPostClaimErrors ?? []).toEqual([]);
-    expect(await run(result)).toBe(await run(await build(atTopLevel, "standalone", false)));
-  }, 60_000);
-
-  it("keeps gc output byte-identical to the legacy build for the refused function", async () => {
-    const ir = await build(inFunction, "gc");
-    const legacy = await build(inFunction, "gc", false);
-    expect(ir.success && legacy.success).toBe(true);
-    expect(Buffer.from(ir.binary).equals(Buffer.from(legacy.binary))).toBe(true);
+    expect(await run(result)).toBe(await run(await build(atTopLevel, false)));
   }, 60_000);
 });

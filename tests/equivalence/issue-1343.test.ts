@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compileToWasm } from "./helpers.js";
+import { compileToWasm } from "./standalone-helpers.js";
 
 // #1343 — Boolean(...) ToBoolean coercion + new Object() truthiness (slice 1).
 //

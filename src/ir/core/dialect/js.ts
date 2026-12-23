@@ -704,20 +704,29 @@ export interface IrInstrGenSetReturn extends IrInstrBase {
  * *suspendedStart*), so a prologue throw happens at the call and the body runs
  * on the first `next`. The result is the ignored first `next` argument.
  * Exists only between from-ast and the generator producer, which turns it
- * into the plan's start suspend.
+ * into the plan's start suspend. (#8038) `operand` is the generator's own
+ * function object, which the start hands out: the generator object's
+ * [[Prototype]] is its `prototype` (OrdinaryCreateFromConstructor).
  */
 export interface IrInstrGenStart extends IrInstrBase {
   readonly kind: "gen.start";
+  readonly operand: IrValueId;
 }
 
 /**
  * (#7850) `yield operand` in a natively lowered generator. The result is the
  * value the next `next(v)` sends. Exists only between from-ast and the
  * generator producer, which turns it into a yield suspend.
+ *
+ * (#8139) With `delegation`, GeneratorYield(innerResult) of a `yield*` (§15.5.5 step 7.a.vi): `next` answers the
+ * inner iterator's result object `operand` as it is, and the result is not read. How the generator is resumed is
+ * written to two slots: the value `next(v)`, `throw(e)` or `return(v)` sends to `receivedSlot`, and its `RESUME_MODE`
+ * to `modeSlot` (an `i32`), so that a throw or a return is delivered to the inner iterator instead of the generator.
  */
 export interface IrInstrGenYield extends IrInstrBase {
   readonly kind: "gen.yield";
   readonly operand: IrValueId;
+  readonly delegation?: { readonly receivedSlot: number; readonly modeSlot: number };
 }
 
 /**

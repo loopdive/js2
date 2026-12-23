@@ -28,7 +28,7 @@ import type ts2 from "typescript";
 import { ts } from "../src/ts-api.js";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
-import { planIrCompilation } from "../src/ir/select.js";
+import { planIrCompilation } from "../src/legacy/ir-bridge/selection/select.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { peepholeOptimize } from "../src/codegen/peephole.js";
 import { repairStructTypeMismatches } from "../src/codegen/fixups.js";

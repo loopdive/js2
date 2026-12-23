@@ -15,15 +15,20 @@ import {
   type NativeFrameOwner,
 } from "./native-frame-resources.js";
 import { ext } from "../../../shared/contracts/frame-auxiliaries.js";
+import type { NativeRealmGenerators } from "./native-realm-generators.js";
+
+const ANY = { kind: "anyref" } as const;
 
 export type PreparedGeneratorFrameReservations = PreparedFrameReservations<"generator">;
 export interface NativeGeneratorFrameDependencies extends NativeFrameCommonDependencies {
   /** `construct (externref) → externref` builds the re-entrancy TypeError; `message` pushes its message. */
   readonly typeError: { readonly construct: FunctionReservation; readonly message: readonly Instr[] };
+  /** (#8038) The realm's generator objects: their creation over a frame and the step type it takes. */
+  readonly generators: Pick<NativeRealmGenerators, "create" | "stepTypeIdx">;
 }
 const owners = new WeakMap<PreparedGeneratorFrameReservations, NativeFrameOwner<PreparedNativeGeneratorFramePlan>>();
 
-/** Reserve the source-owned generator frame: its struct, its factory entry and its resume. */
+/** Reserve the source-owned generator frame: its struct, its factory entry, its resume and (#8038) its step. */
 export function reservePreparedNativeGeneratorFrame(
   tx: PhysicalModuleReservations,
   input: PreparedNativeFrameInput,
@@ -56,6 +61,12 @@ export function fillPreparedNativeGeneratorFrame(
       construct: bound.bindings.function(d.typeError.construct, [ext], [ext]),
       message: d.typeError.message,
     },
+    createGenerator: bound.bindings.function(
+      d.generators.create,
+      [ext, ANY, { kind: "ref_null", typeIdx: d.generators.stepTypeIdx }],
+      [ext],
+    ),
   });
   bound.publish(output);
+  tx.declareFunctionReference(reserved.step);
 }

@@ -6,9 +6,12 @@ import { irCallableBindingKey, irRuntimeFuncRef } from "../src/ir/callable-bindi
 import { createDerivedIrUnitId } from "../src/ir/identity-values.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan, verifyIrAsyncPlan } from "../src/ir/async-plan.js";
 import { forEachInstrDeep, irVal, type IrFunction, type IrFuncRef } from "../src/ir/nodes.js";
-import { prepareIrProgramAbiEntries, preparedIrCallableSignature } from "../src/ir/program-abi-contracts.js";
-import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
-import { prepareIrProgramSources, type IrProgramSourcePreparation } from "../src/ir/program-source.js";
+import {
+  prepareIrProgramAbiEntries,
+  preparedIrCallableSignature,
+} from "../src/ir/prepared-program/program-abi-contracts.js";
+import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-preparation.js";
+import { prepareIrProgramSources, type IrProgramSourcePreparation } from "../src/ir/prepared-program/program-source.js";
 import { prepareIrProgramRuntimeCallables, preparedIrRuntimeCallableBindingId } from "../src/ir/program-runtime-abi.js";
 import { assertPreparedIrProgram } from "../src/ir/program-validation.js";
 import {
@@ -16,10 +19,13 @@ import {
   preparedIrProgramOwner,
   type PreparedIrAbiEntry,
   type PreparedIrProgram,
-} from "../src/ir/program.js";
+} from "../src/ir/prepared-program/program.js";
 import { irRuntimeCallableDeclaration } from "../src/ir/runtime-callable-declarations.js";
 import type { RuntimeManifestPolicy } from "../src/ir/runtime-manifest.js";
-import { subscribePreparedIrProgram, type PreparedIrProgramObservation } from "../src/ir/program-observation.js";
+import {
+  subscribePreparedIrProgram,
+  type PreparedIrProgramObservation,
+} from "../src/ir/prepared-program/program-observation.js";
 
 // Preserve the approved dependency-order control, including its imported-global initializer.
 const FILES = {

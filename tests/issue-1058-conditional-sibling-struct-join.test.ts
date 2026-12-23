@@ -6,7 +6,7 @@ import { compile, wrapExports } from "../src/index.js";
 
 async function compileAndInstantiate(source: string): Promise<Record<string, Function>> {
   const result = await compile(source, {
-    target: "gc",
+    target: "standalone",
     platform: "node",
     skipSemanticDiagnostics: true,
   });

@@ -8,7 +8,7 @@
 // small `website/playground/examples/` corpus ONLY, so corpus-zero does NOT
 // mean the reason is unreachable on real code. Promoting a reason into
 // `STRICT_IR_REASONS` is a GLOBAL hard error: `planIrCompilation` records EVERY
-// non-claimed unit in `selection.fallbacks` (src/ir/select.ts), and the
+// non-claimed unit in `selection.fallbacks` (src/legacy/ir-bridge/selection/select.ts), and the
 // promotion loop in `src/codegen/index.ts` reports each matching reason via
 // `reportErrorNoNode` — on ALL user code, not just the corpus. So promoting a
 // still-reachable reason turns a legitimate legacy fallback into a hard compile

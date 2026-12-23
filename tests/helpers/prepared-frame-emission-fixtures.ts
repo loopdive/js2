@@ -2,9 +2,9 @@
 
 import { createHash } from "node:crypto";
 import { emitBinary } from "../../src/emit/binary.js";
-import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
-import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../../src/ir/program-consumer.js";
-import type { PreparedIrProgram } from "../../src/ir/program.js";
+import { prepareWholeIrProgram } from "../../src/ir/prepared-program/program-preparation.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../../src/ir/prepared-program/program-consumer.js";
+import type { PreparedIrProgram } from "../../src/ir/prepared-program/program.js";
 import { createEmptyModule, type Import, type StructTypeDef, type WasmFunction } from "../../src/ir/types.js";
 import type { IrBindingId, IrUnitId } from "../../src/ir/identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";

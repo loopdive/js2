@@ -31,7 +31,7 @@ async function run(source: string, experimentalIR: boolean): Promise<number> {
     fileName: "issue-4469.ts",
     platform: "node",
     skipSemanticDiagnostics: true,
-    target: "gc",
+    target: "standalone",
   });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   expect(WebAssembly.validate(result.binary)).toBe(true);

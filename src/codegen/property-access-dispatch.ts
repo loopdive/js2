@@ -27,7 +27,7 @@ import { NATIVE_GENERATOR_FACTORY_PROTO } from "./generators-native-protocol.js"
 
 import { ts } from "../ts-api.js";
 import type { FieldDef, Instr, ValType } from "../ir/types.js";
-import { type CodegenContext, type FunctionContext, hostFreeEnvironment, jsValueBoundary } from "./context/types.js";
+import type { CodegenContext, FunctionContext } from "./context/types.js";
 import {
   isExternalDeclaredClass,
   isIteratorResultType,
@@ -70,7 +70,6 @@ import {
 } from "./expressions/helpers.js";
 import { canonicalUndefinedExternInstrs, nullishExternTestInstrs } from "./any-helpers.js"; // (#4519) §7.3.2 receiver check: null OR the undefined singleton
 import { emitUndefined } from "./expressions/late-imports.js"; // (#5269 B-d) the canonical `undefined` carrier
-import { emitNativeImportMetaUrl } from "./expressions/import-meta-url-native.js"; // (#6982)
 import { receiverIsUndefinedIdentifier } from "./nullish-receiver-coercible.js"; // (#4519) the one decline that guard needs
 import { tracesToTypedArrayIntrinsicProto } from "./expressions/calls.js"; // (#6769 S7a) `%TypedArray%.prototype` receiver
 import { resolvesToAmbientGlobal } from "./expressions/non-constructable.js";
@@ -89,7 +88,7 @@ import { emitLazyNativeProtoGet } from "./native-proto.js";
 import { moduleExtendsSymbolProto } from "./primitive-absent-property.js"; // (#6651 V10a)
 import { buildCaughtErrorPropFallback } from "./caught-error-prop-fallback.js";
 import { emitErrorMessageReadWithProtoFallback } from "./error-message-proto-read.js"; // (#6651 C2) absent-message prototype walk // (#4394) catch-binding non-$Error read
-import { addStringConstantGlobal, localGlobalIdx, registerLateReadStringConstant } from "./registry/imports.js";
+import { addStringConstantGlobal, localGlobalIdx } from "./registry/imports.js";
 import {
   identifierLocalSlotIsExternref,
   undefinedTypedIdentifierGlobalIsExternref,
@@ -144,7 +143,6 @@ import { staticUniformDerivedLength, tryEmitNativeTrimLength } from "./native-st
 import {
   isTupleType,
   addUnionImports,
-  hostMapCarrierClassName,
   resolveWasmType,
   TYPED_ARRAY_NAMES,
   typedArrayVecStorage,
@@ -347,7 +345,7 @@ export function tryDynamicReceiverRuntimeDispatchReads(
   // dispatch: match → the struct's disposed flag; miss → the generic read (a user
   // object's own `.disposed` still resolves). Byte-inert unless a
   // `DisposableStack` extern class is registered; `nativeStrings`-gated.
-  if (propName === "disposed" && ctx.nativeStrings && ctx.externClasses.has("DisposableStack")) {
+  if (propName === "disposed" && ctx.externClasses.has("DisposableStack")) {
     const isDynamicReceiver = (objType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || objType.isUnion();
     if (isDynamicReceiver) {
       const r = tryCompileNativeDisposableStackAnyDisposedGet(ctx, fctx, expr.expression);
@@ -1342,9 +1340,7 @@ export function tryNativeErrorMemberRead(
       // $AnyString)`, and the per-consumer externref→string coercion either
       // misfires or is skipped → invalid Wasm (#1797).
       const resultType: ValType =
-        ctx.nativeStrings && ctx.anyStrTypeIdx >= 0
-          ? { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx }
-          : { kind: "externref" };
+        ctx.anyStrTypeIdx >= 0 ? { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx } : { kind: "externref" };
 
       if (isErrorLhs) {
         // (#6651 cluster C, C2) `message` is the one field that can legitimately
@@ -1463,7 +1459,7 @@ export function tryPrivateIdentifierRead(
         // Capture failure-path instrs by emitting into a saved body buffer.
         // Use pushBody/popBody (not a raw swap): emitThrowTypeError can add a
         // late string-constant import, which shifts every module-global index
-        // and runs fixupModuleGlobalIndices. That fixup walks fctx.savedBodies,
+        // and runs the late import-global shift (removed by #8170). That fixup walks fctx.savedBodies,
         // so the swapped-out real body (which already holds the receiver's
         // `global.get` from `compileExpression(expr.expression)` above when the
         // receiver is a module global, e.g. a closed-over `self`) MUST be
@@ -1529,7 +1525,7 @@ export function tryPrivateIdentifierRead(
         // getter funcIdx keeps the `call` target correct.
         //
         // Use pushBody/popBody so the swapped-out real body is on
-        // fctx.savedBodies for fixupModuleGlobalIndices: the receiver's
+        // fctx.savedBodies for the late import-global shift (removed by #8170): the receiver's
         // `global.get` (emitted by compileExpression above when the receiver
         // is a module global, e.g. a closed-over `self`) must shift with the
         // late string-constant import too, or it reads the wrong global type
@@ -1630,8 +1626,6 @@ export function trySuperAndImportMetaRead(
     expr.expression.name.text === "meta"
   ) {
     if (propName === "url") {
-      const nativeUrl = emitNativeImportMetaUrl(ctx, fctx); // (#6982) native strings + JS embedder
-      if (nativeUrl !== null) return nativeUrl;
       // #1494 — Bind to the host's `import.meta.url` (passed by the generated
       // loader via deps.importMetaUrl). Falls back to undefined when no
       // loader is present.
@@ -1709,7 +1703,7 @@ export function tryGlobalThisAndProcessRead(
       }
       fctx.body.push({ op: "call", funcIdx: gt2 });
     }
-    registerLateReadStringConstant(ctx, propName);
+    addStringConstantGlobal(ctx, propName);
     fctx.body.push(...stringConstantExternrefInstrs(ctx, propName));
     fctx.body.push({ op: "call", funcIdx: getIdx });
     if (ctx.runtimeEvalGlobalFunctionBindings === true) {
@@ -1739,31 +1733,16 @@ export function tryGlobalThisAndProcessRead(
     return { kind: "externref" };
   }
 
-  // (#1490) Non-WASI Node.js host mode: process.argv / process.env / process.platform.
-  // These are JS host imports that read from the live Node process at runtime.
-  // The local `process` identifier must not be shadowed by a local variable.
-  // In WASI mode, `process.env` is handled separately via WASI environ (#1482),
-  // so this path is gated on !ctx.wasi.
+  // (#1490) Non-WASI `process.*` reads. The local `process` identifier must not
+  // be shadowed by a local variable. In WASI mode, `process.env` is handled
+  // separately via WASI environ (#1482), so this path is gated on !ctx.wasi.
   if (!ctx.wasi && ts.isIdentifier(expr.expression) && expr.expression.text === "process") {
     const isShadowed = fctx.localMap.has("process") || (fctx.boxedCaptures?.has("process") ?? false);
     if (!isShadowed) {
-      const procProp = propName;
-      let hostImport: string | undefined;
-      if (procProp === "argv") hostImport = "__get_process_argv";
-      else if (procProp === "env") hostImport = "__get_process_env";
-      else if (procProp === "platform") hostImport = "__get_process_platform";
-      else if (procProp === "arch") hostImport = "__get_process_arch";
-      // The stream handles are ordinary externrefs. Keep the getter separate
-      // from the fd-based `write` lowering so Node-oriented libraries can use
-      // the standard EventEmitter surface (`stdout.on`/`removeListener`) too.
-      else if (procProp === "stdout") hostImport = "__get_process_stdout";
-      else if (procProp === "stderr") hostImport = "__get_process_stderr";
       // A host-free build has no process to read: `process.env` is the empty
       // object the JS-host import answers when no `process` exists (react's
-      // NODE_ENV gate). (#6910) The process is a PLATFORM capability: a JS
-      // environment reads the host's, admitted at the value boundary.
-      const noHostProcess = hostFreeEnvironment(ctx) || !jsValueBoundary(ctx);
-      if (noHostProcess && procProp === "env") {
+      // NODE_ENV gate).
+      if (propName === "env") {
         const idx = ensureLateImport(ctx, "__new_plain_object", [], [{ kind: "externref" }]);
         flushLateImportShifts(ctx, fctx);
         if (idx !== undefined) fctx.body.push({ op: "call", funcIdx: idx });
@@ -1774,17 +1753,6 @@ export function tryGlobalThisAndProcessRead(
       // build may not carry. Fall through to the ordinary unresolvable-global
       // lowering (`process` is undeclared there: ReferenceError on read,
       // `typeof process === "undefined"`), exactly like `process.exit`.
-      if (noHostProcess) return PA_FALLTHROUGH;
-      if (hostImport !== undefined) {
-        const idx = ensureLateImport(ctx, hostImport, [], [{ kind: "externref" }]);
-        flushLateImportShifts(ctx, fctx);
-        if (idx !== undefined) {
-          fctx.body.push({ op: "call", funcIdx: idx });
-        } else {
-          fctx.body.push({ op: "ref.null.extern" });
-        }
-        return { kind: "externref" };
-      }
     }
   }
   return PA_FALLTHROUGH;
@@ -2764,7 +2732,6 @@ export function tryLengthAndNameReads(
   // the string-derived-length dispatcher gets a chance to see the call. If an
   // receiver read/trap and return that count without building a string array.
   if (
-    ctx.nativeStrings &&
     ctx.anyStrTypeIdx >= 0 &&
     propName === "length" &&
     ts.isCallExpression(expr.expression) &&
@@ -3626,7 +3593,7 @@ export function tryStringLengthIteratorAndExternClassReads(
         // Preserve evaluation (including an OOB/null trap) even though the
         // derived result is uniform across every immutable table entry.
         const receiverType = compileExpression(ctx, fctx, callee.expression);
-        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+        if (ctx.anyStrTypeIdx >= 0) {
           if (receiverType?.kind === "externref") {
             coerceType(ctx, fctx, receiverType, { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx });
           }
@@ -3651,17 +3618,12 @@ export function tryStringLengthIteratorAndExternClassReads(
         ts.isStringLiteralLike(call.arguments[1]!) &&
         call.arguments[0]!.text.length === call.arguments[1]!.text.length &&
         !call.arguments[1]!.text.includes("$");
-      const hostLengthIdx = ctx.jsStringImports.get("length");
-      if ((asciiCaseLength || equalLiteralReplaceLength) && (ctx.nativeStrings || hostLengthIdx !== undefined)) {
+      if (asciiCaseLength || equalLiteralReplaceLength) {
         const receiverType = compileExpression(ctx, fctx, callee.expression);
-        if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
-          if (receiverType?.kind === "externref") {
-            coerceType(ctx, fctx, receiverType, { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx });
-          }
-          fctx.body.push({ op: "struct.get", typeIdx: ctx.anyStrTypeIdx, fieldIdx: 0 });
-        } else {
-          fctx.body.push({ op: "call", funcIdx: hostLengthIdx! });
+        if (receiverType?.kind === "externref") {
+          coerceType(ctx, fctx, receiverType, { kind: "ref_null", typeIdx: ctx.anyStrTypeIdx });
         }
+        fctx.body.push({ op: "struct.get", typeIdx: ctx.anyStrTypeIdx, fieldIdx: 0 });
         return { kind: "i32" };
       }
     }
@@ -3707,7 +3669,7 @@ export function tryStringLengthIteratorAndExternClassReads(
       }
     }
     const recvType = compileExpression(ctx, fctx, expr.expression);
-    if (ctx.nativeStrings && ctx.anyStrTypeIdx >= 0) {
+    if (ctx.anyStrTypeIdx >= 0) {
       // The receiver must be a `$AnyString` ref before reading its `len`
       // field. Some string producers (e.g. the native Error `.name`/`.message`
       // reader, #1104/#1797) hand back an `externref`; coerce it to the GC
@@ -3780,7 +3742,7 @@ export function tryStringLengthIteratorAndExternClassReads(
   }
 
   // Handle externref property access
-  if (isExternalDeclaredClass(objType, ctx.checker) || hostMapCarrierClassName(ctx, objType) !== undefined) {
+  if (isExternalDeclaredClass(objType, ctx.checker)) {
     const externResult = compileExternPropertyGet(ctx, fctx, expr, objType, propName);
     if (externResult !== null) return externResult;
     // Fall through to dynamic fallback if import is missing
@@ -3918,7 +3880,7 @@ export function finalizeStructAndDynamicMemberGet(
         const receiver = compileExpression(ctx, fctx, expr.expression);
         if (!receiver) return null;
         if (receiver.kind !== "externref") coerceType(ctx, fctx, receiver, { kind: "externref" });
-        registerLateReadStringConstant(ctx, propName);
+        addStringConstantGlobal(ctx, propName);
         fctx.body.push(...stringConstantExternrefInstrs(ctx, propName));
         fctx.body.push({ op: "call", funcIdx: getIdx });
         const expected = resolveWasmType(ctx, ctx.checker.getTypeAtLocation(expr));
@@ -4262,7 +4224,7 @@ export function finalizeStructAndDynamicMemberGet(
           });
 
           // If proto is non-null, call __extern_get(proto, propName)
-          registerLateReadStringConstant(ctx, propName);
+          addStringConstantGlobal(ctx, propName);
 
           fctx.body.push({ op: "local.get", index: protoLocal });
           fctx.body.push({ op: "ref.is_null" });
@@ -4309,7 +4271,7 @@ export function finalizeStructAndDynamicMemberGet(
           if (recvType && recvType.kind !== "externref") {
             coerceType(ctx, fctx, recvType, { kind: "externref" });
           }
-          registerLateReadStringConstant(ctx, propName);
+          addStringConstantGlobal(ctx, propName);
           fctx.body.push(...stringConstantExternrefInstrs(ctx, propName));
           fctx.body.push({ op: "call", funcIdx: getIdx });
           if (ctx.runtimeEvalGlobalFunctionBindings === true) {
@@ -4788,7 +4750,7 @@ export function finalizeStructAndDynamicMemberGet(
 
           // Build the __extern_get fallback instructions
           const externGetFallback: Instr[] = [{ op: "local.get", index: objTmp }];
-          registerLateReadStringConstant(ctx, propName);
+          addStringConstantGlobal(ctx, propName);
           externGetFallback.push(...stringConstantExternrefInstrs(ctx, propName));
           externGetFallback.push({ op: "call", funcIdx: getIdx });
           if (ctx.runtimeEvalGlobalFunctionBindings === true) {
@@ -5057,7 +5019,7 @@ export function finalizeStructAndDynamicMemberGet(
         if (structExprType && (structExprType.kind === "ref" || structExprType.kind === "ref_null")) {
           fctx.body.push({ op: "extern.convert_any" });
         }
-        registerLateReadStringConstant(ctx, propName);
+        addStringConstantGlobal(ctx, propName);
         fctx.body.push(...staticHostPropertyKeyInstrs(ctx, propName));
         fctx.body.push({ op: "call", funcIdx: getIdx856 });
         if (ctx.runtimeEvalGlobalFunctionBindings === true) {

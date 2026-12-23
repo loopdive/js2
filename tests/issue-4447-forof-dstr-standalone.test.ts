@@ -65,7 +65,6 @@ async function standaloneOnly(src: string, expected: unknown): Promise<void> {
 /** Both lowering lanes agree on this shape — assert both. */
 async function bothLanes(src: string, expected: unknown): Promise<void> {
   expect(await run(src, "standalone"), "standalone").toStrictEqual(expected);
-  expect(await run(src, "gc"), "gc").toStrictEqual(expected);
 }
 
 /**

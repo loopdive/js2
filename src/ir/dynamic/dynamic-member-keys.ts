@@ -1,0 +1,178 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#7773) The receiver and key of a dynamic member access as the AST producer lowers them onto the carrier: a raw
+// externref or a closure receiver boxed, a module vec as the carrier's object, and the proven `Symbol.iterator` key
+// in its native Symbol representation (`isolatedSymbolBinding`).
+
+import { outermostParenthesized, stripParens } from "../../shared/binding-writes.js";
+import type { IrFunctionBuilder } from "../builder.js";
+import type { OperandFamily } from "../analysis/operand-admissibility.js";
+import { irOperandFamily } from "../analysis/ir-operand-family.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import { heldType } from "../functions/closure-captures.js";
+import { isFunctionObjectValue, onPreparedDynamicLane } from "../functions/prepared-lane.js";
+import { irTypeIsBoolean } from "../core/types.js";
+import type { CarrierReference } from "../lowering/object-environment.js";
+import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
+import { REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";
+import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
+import { ts } from "../../ts-api.js";
+
+/** Only a direct property-key use keeps the native Symbol out of the general JS value carrier. */
+export const iteratorKeyReceiver = (key: ts.Expression): ts.Identifier | undefined =>
+  symbolMemberReceiver(key, (name) => name === "iterator");
+
+/** The `Symbol` of a key `Symbol.<name>` whose name `holds`. */
+function symbolMemberReceiver(key: ts.Expression, holds: (name: string) => boolean): ts.Identifier | undefined {
+  const access = stripParens(key);
+  if (!ts.isPropertyAccessExpression(access) || access.questionDotToken || !holds(access.name.text)) return undefined;
+  const receiver = stripParens(access.expression);
+  return ts.isIdentifier(receiver) && receiver.text === "Symbol" ? receiver : undefined;
+}
+
+/** Uses of the primordial constructor that cannot expose any other Symbol protocol. */
+export function isIteratorKeyOrTypeof(receiver: ts.Identifier): boolean {
+  const use = outermostParenthesized(receiver);
+  if (ts.isTypeOfExpression(use.parent)) return use.parent.expression === use;
+  if (!ts.isPropertyAccessExpression(use.parent) || use.parent.expression !== use) return false;
+  const key = outermostParenthesized(use.parent);
+  const access = key.parent;
+  if (!ts.isElementAccessExpression(access) || access.questionDotToken || access.argumentExpression !== key)
+    return false;
+  return iteratorKeyReceiver(key) === receiver;
+}
+
+interface MemberKeyContext {
+  readonly builder: IrFunctionBuilder;
+  readonly scope: ReadonlyMap<string, ScopeBinding>;
+  readonly resolver?: Pick<
+    IrFromAstResolver,
+    "isolatedSymbolBinding" | "stringIsExternref" | "createsFunctionObjects" | "resolveModuleBinding"
+  >;
+}
+
+/** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
+export function isRawExternrefReceiver(recvType: IrType, cx: MemberKeyContext): boolean {
+  return asVal(recvType)?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true;
+}
+
+/** (#8778) A number, Boolean or string on the Prepared dynamic lane, where boxing it gives the dynamic value. */
+function isLanePrimitive(type: IrType, cx: Pick<MemberKeyContext, "resolver">): boolean {
+  return (
+    onPreparedDynamicLane(cx.resolver) &&
+    (type.kind === "string" || asVal(type)?.kind === "f64" || irTypeIsBoolean(type))
+  );
+}
+
+/** (#8778) Whether `callee` names a binding that holds a primitive: calling or constructing it is a TypeError. */
+export function bindingHoldsPrimitive(callee: ts.Identifier, cx: MemberKeyContext): boolean {
+  const binding = cx.scope.get(callee.text);
+  const type =
+    binding === undefined
+      ? cx.resolver?.resolveModuleBinding?.(callee)?.type
+      : binding.kind === "moduleGlobal"
+        ? binding.type
+        : heldType(binding);
+  return type !== undefined && isLanePrimitive(type, cx);
+}
+
+/** A receiver an access boxes: a raw externref, (#8344) a function object, a primitive ({@link isLanePrimitive}). */
+export function isBoxedReceiver(type: IrType, cx: MemberKeyContext): boolean {
+  return isRawExternrefReceiver(type, cx) || isFunctionObjectValue(type, cx.resolver) || isLanePrimitive(type, cx);
+}
+
+/** A member access's receiver on the dynamic carrier where it is a raw externref ({@link isRawExternrefReceiver}). */
+export function carrierReceiver(recv: IrValueId, cx: MemberKeyContext): IrValueId {
+  return isRawExternrefReceiver(cx.builder.typeOf(recv), cx) ? cx.builder.emitBox(recv, irDynamic()) : recv;
+}
+
+/** (#7839, #7928) `recv[index]` through the dynamic reader, the f64 index boxed as a Number key. */
+export function dynamicIndexRead(builder: IrFunctionBuilder, recv: IrValueId, index: IrValueId): IrValueId {
+  return builder.emitDynMemberGet(recv, builder.emitBox(index, irDynamic(JS_TAG_IDS.NumberF64)));
+}
+
+const PRIMITIVE_KEYS: readonly OperandFamily[] = ["number", "int32", "boolean", "string", "undefined"];
+
+/**
+ * (#8577) Whether ToPropertyKey of an element's `key`, lowered as `type`, may run the program's code: not for a
+ * primitive, nor for a well-known symbol, whose access needs the key's own definition.
+ */
+export const keyMayRunCode = (key: ts.Expression, type: IrType): boolean =>
+  !PRIMITIVE_KEYS.includes(irOperandFamily(type, key)) &&
+  symbolMemberReceiver(key, (name) => wellKnownSymbolId(name) !== undefined) === undefined;
+
+/** The `dyn.member_get` / `dyn.member_set` operands of a member. */
+export interface DynamicMember {
+  readonly target: IrValueId;
+  readonly key: IrValueId;
+  /** A failed `[[Set]]` is ignored rather than a TypeError. */
+  readonly sloppy: boolean;
+  /** (#8577) A reference to the member converts its key, once for the read and the write. */
+  readonly convertsKey?: boolean;
+}
+
+/** A dynamic member as a {@link CarrierReference}: its `[[Get]]` and its `[[Set]]`. */
+export function memberReference(builder: IrFunctionBuilder, member: DynamicMember): CarrierReference {
+  const { target, sloppy } = member;
+  const key = member.convertsKey
+    ? builder.emitCall(irRuntimeFuncRef(REFERENCE_KEY_HELPER), [target, member.key], irDynamic())!
+    : member.key;
+  return {
+    read: () => builder.emitDynMemberGet(target, key),
+    write: (value) => builder.emitDynMemberSet(target, key, value, sloppy),
+  };
+}
+
+/** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
+export function dynamicNamedPropertyRead(
+  recv: IrValueId,
+  propName: string,
+  { builder }: Pick<MemberKeyContext, "builder">,
+): IrValueId {
+  const key = builder.emitBox(builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
+  return builder.emitDynMemberGet(recv, key);
+}
+
+function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean {
+  const symbol = iteratorKeyReceiver(expr);
+  return symbol !== undefined && !cx.scope.has(symbol.text) && cx.resolver?.isolatedSymbolBinding?.(symbol) === true;
+}
+
+/**
+ * An element access's receiver that takes the dynamic member path: a dynamic value, one that is boxed
+ * ({@link isBoxedReceiver}), or a closure whose key is the proven `Symbol.iterator`.
+ */
+export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
+  return (
+    type.kind === "dynamic" || isBoxedReceiver(type, cx) || (type.kind === "closure" && preparedIteratorKey(key, cx))
+  );
+}
+
+/** The proven iterator key reaches the object kernel in its native Symbol representation. */
+export function emitIteratorKey(expr: ts.Expression, cx: MemberKeyContext): IrValueId | undefined {
+  return preparedIteratorKey(expr, cx)
+    ? cx.builder.emitCall(
+        irIntrinsicFuncRef("js.object.well-known-symbol"),
+        [cx.builder.emitConst({ kind: "i32", value: WELL_KNOWN_SYMBOL_IDS.iterator }, irVal({ kind: "i32" }))],
+        irDynamic(),
+      )!
+    : undefined;
+}
+
+/**
+ * (#7292) A vec read from its script-var module slot: its uses are certified
+ * (`module-binding-vec.ts`), so its expando and element reads take the
+ * dynamic carrier. A function-local vec keeps the vec-only paths.
+ */
+export function isScriptVarVec(receiver: ts.Expression, cx: MemberKeyContext): boolean {
+  const root = stripParens(receiver);
+  const binding = ts.isIdentifier(root) ? cx.scope.get(root.text) : undefined;
+  return binding?.kind === "moduleGlobal" && binding.type.kind === "vec";
+}
+
+/** (#7292) A vec as the dynamic carrier's object: the array legacy reads through the same carrier. */
+export function boxVecToDynamic(recv: IrValueId, cx: MemberKeyContext): IrValueId {
+  return cx.builder.emitBox(recv, irDynamic(JS_TAG_IDS.Object));
+}
