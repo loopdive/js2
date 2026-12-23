@@ -38,6 +38,7 @@ import {
   type IrType,
   type IrUnop,
   type IrValueId,
+  mapArray,
   mapNestedBuffers,
 } from "../nodes.js";
 import type { AllocSiteRegistry } from "../alloc-registry.js";
@@ -74,41 +75,24 @@ export function constantFold(fn: IrFunction, registry?: AllocSiteRegistry): IrFu
   // Fold a buffer in order. A const defined inside is visible to the later instrs of the buffer and of its nested
   // buffers, but must NOT leak to siblings after it: a `const` inside a loop/if body does not dominate the code that
   // follows. Undoing the buffer's own records costs what it defines, where a copy of the enclosing scope per buffer
-  // cost every constant of the function. Returns the same array reference when nothing inside changed (so
-  // mapNestedBuffers can preserve instr identity up the chain).
+  // cost every constant of the function.
   const foldBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] => {
     const enclosing = recorded.length;
-    const out = buffer.map(foldInstr);
+    const folded = mapArray(buffer, foldInstr);
     while (recorded.length > enclosing) {
       const value = recorded.pop()!;
       constDefs.delete(value);
       stringDefs.delete(value);
     }
-    return out.some((instr, index) => instr !== buffer[index]) ? out : buffer;
+    return folded;
   };
 
-  const newBlocks: IrBlock[] = fn.blocks.map((block) => {
-    const newInstrs = block.instrs.map(foldInstr);
-    const blockChanged = newInstrs.some((instr, index) => instr !== block.instrs[index]);
-    const newTerm = tryFoldTerminator(block.terminator, constDefs);
-    if (!blockChanged && newTerm === block.terminator) {
-      // Nothing changed in this block.
-      return block;
-    }
-    return {
-      id: block.id,
-      blockArgs: block.blockArgs,
-      blockArgTypes: block.blockArgTypes,
-      instrs: blockChanged ? newInstrs : block.instrs,
-      terminator: newTerm,
-    };
+  const blocks = mapArray(fn.blocks, (block): IrBlock => {
+    const instrs = mapArray(block.instrs, foldInstr);
+    const terminator = tryFoldTerminator(block.terminator, constDefs);
+    return instrs === block.instrs && terminator === block.terminator ? block : { ...block, instrs, terminator };
   });
-
-  if (newBlocks.every((block, index) => block === fn.blocks[index])) return fn;
-  return {
-    ...fn,
-    blocks: newBlocks,
-  };
+  return blocks === fn.blocks ? fn : { ...fn, blocks };
 }
 
 // ---------------------------------------------------------------------------
@@ -123,13 +107,6 @@ function tryFoldInstr(
   if (instr.kind === "binary") return tryFoldBinary(instr, constDefs);
   if (instr.kind === "unary") return tryFoldUnary(instr, constDefs);
   if (instr.kind === "string.concat") return tryFoldStringConcat(instr, stringDefs);
-  // (#1392) `if` is value-producing but its arms are sequences of IR
-  // instrs, not constants. We DON'T fold the arms themselves here (the
-  // arm buffers hold their own instrs that constant-fold can be re-run
-  // on as a follow-up pass). However, when the cond is a known const,
-  // we COULD collapse to one branch — left as a future optimization.
-  // Leaving the if-instr unmodified preserves correctness; we miss the
-  // dead-arm DCE opportunity but the lowerer still emits valid Wasm.
   return instr;
 }
 

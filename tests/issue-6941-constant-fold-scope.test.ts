@@ -29,6 +29,14 @@ const constant = (id: number, value: number): IrInstr => ({
   result: asValueId(id),
   resultType: F64,
 });
+const sum = (id: number, lhs: number, rhs: number): IrInstr => ({
+  kind: "binary",
+  op: "f64.add",
+  lhs: asValueId(lhs),
+  rhs: asValueId(rhs),
+  result: asValueId(id),
+  resultType: F64,
+});
 const concat = (id: number, lhs: number, rhs: number): IrInstr => ({
   kind: "string.concat",
   lhs: asValueId(lhs),
@@ -94,17 +102,30 @@ it("writes each constant once, however many buffers follow it", () => {
   expect(mapWrites(pairs(400))).toBe(800);
 });
 
-it("forgets a buffer's strings at its end, and keeps the enclosing ones", () => {
-  // const a = "a"; if (c) { const b = "b"; if (c) { a + b } } else { a + b(of the other arm) }
-  const inner = concat(3, 1, 2);
-  const sibling = concat(4, 1, 2);
-  const fn = functionOf([text(1, "a"), branch([text(2, "b"), branch([inner])], [sibling])], 5);
-  const [, outer] = constantFold(fn).blocks[0]!.instrs as [IrInstr, Extract<IrInstr, { kind: "if" }>];
-  const nested = outer.then[1] as Extract<IrInstr, { kind: "if" }>;
-  expect(nested.then[0]).toMatchObject({
-    kind: "string.const",
-    value: "ab",
-    result: 3,
-  });
-  expect(outer.else[0]).toBe(sibling);
-});
+it.each([
+  {
+    of: "strings",
+    outer: text(1, "a"),
+    own: text(2, "b"),
+    join: concat,
+    folded: { kind: "string.const", value: "ab", result: 3 },
+  },
+  {
+    of: "numbers",
+    outer: constant(1, 40),
+    own: constant(2, 2),
+    join: sum,
+    folded: { kind: "const", value: { kind: "f64", value: 42 }, result: 3 },
+  },
+])(
+  "forgets the constants of a buffer at its end, and keeps the enclosing ones: $of",
+  ({ outer, own, join, folded }) => {
+    // const a = …; if (c) { const b = …; if (c) { a + b } } else { a + b(of the other arm) }
+    const sibling = join(4, 1, 2);
+    const fn = functionOf([outer, branch([own, branch([join(3, 1, 2)])], [sibling])], 5);
+    const [, arms] = constantFold(fn).blocks[0]!.instrs as [IrInstr, Extract<IrInstr, { kind: "if" }>];
+    const nested = arms.then[1] as Extract<IrInstr, { kind: "if" }>;
+    expect(nested.then[0]).toMatchObject(folded);
+    expect(arms.else[0]).toBe(sibling);
+  },
+);

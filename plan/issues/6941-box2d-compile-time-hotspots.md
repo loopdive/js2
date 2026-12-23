@@ -160,7 +160,8 @@ Steps 1 to 4 above are the direct-AST path. The Prepared whole-program path has 
 ### Implementation Plan (constant folding, this change)
 
 - **Structure:** all in `constant-fold.ts`. One pair of maps for the walk and a list of the values recorded; a buffer
-  removes its own records when the walk leaves it. No copy, no new module.
+  removes its own records when the walk leaves it. No copy, no new module. The one helper, `mapArray` (maps a list and
+  keeps its identity when nothing changed), stands next to `mapNestedBuffers` in `core/nodes.ts`.
 - **Removes:** the three places that recorded a constant (seed, existing, folded) become one, and the two flags that
   tracked a change are read from the block identities instead.
 - **Correctness:** emitted bytes stay identical; a buffer's constants do not reach the code after it (#1925).
@@ -172,6 +173,17 @@ Steps 1 to 4 above are the direct-AST path. The Prepared whole-program path has 
 - box2d: `constantFold` leaves the profile. The module is the same (sha256 `cb621caf717dc9f4`...). The gain in total
   time is within the noise of a shared box (load 7 to 10): 83.2 and 89.5 s CPU before, 82.0 and 75.0 s after.
 - The programs of `scripts/prepared-byte-identity.mts` give the same bytes or the same refusal.
+
+### Review (2026-12-23)
+
+| finding | outcome |
+| --- | --- |
+| B1: the pass writes out by hand, three times, the "same array when nothing changed" mapping | fixed: `mapArray` is exported next to `mapNestedBuffers`; the pass uses it for blocks, instructions and buffers, `mapNestedBuffers` itself uses it, and the private copies in `runtime/generator-support.ts` and `runtime/intrinsic-preparation.ts` are gone. The copies in `src/legacy/ir-bridge/` stay with the frozen path |
+| B2: the comment in `tryFoldInstr` says arms are not folded, which is false since #1925 | deleted |
+| B3: no test that a number constant stays in its arm | added; it fails when the pass does not remove the numbers of a buffer |
+
+Checked again on main 179b35d1bd: the 805 programs of `scripts/prepared-byte-identity.mts` give the same output (761 the same
+bytes, 43 the same refusal, 1 the same error).
 
 ### Next: `collectOuterWrites`
 
