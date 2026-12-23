@@ -125,8 +125,8 @@ export interface MemberAccessBuilders
     resultType: IrType,
   ) => IrInstr[];
   /**
-   * (#7978) Where the program holds TypedArrays: the [[Set]] of a value that may be no Number, which converts it where
-   * the object is a TypedArray and the key names an element (`typedArrayElementWrite`).
+   * (#7978) Where the program holds TypedArrays: the [[Set]], which converts the value where the object is a TypedArray
+   * and the key names an element (`typedArrayElementWrite`).
    */
   readonly typedArrayWrite?: (
     instr: IrInstr,
@@ -506,10 +506,7 @@ function putValue(
   throwTypeError: ThrowTypeError,
 ): IrInstr[] {
   const ordinary: Arm = (r) => [realmCall("js.object.set", [recv, key, value, recv], r)];
-  const set: Arm = (r) =>
-    b.typedArrayWrite && b.kindsOf(value).some((kind) => kind !== "number")
-      ? b.typedArrayWrite(instr, [recv, key, value], ordinary, r)
-      : ordinary(r);
+  const set: Arm = (r) => (b.typedArrayWrite ? b.typedArrayWrite(instr, [recv, key, value], ordinary, r) : ordinary(r));
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
   if (failure === "answer") return set(result);
   const ok = b.fresh();

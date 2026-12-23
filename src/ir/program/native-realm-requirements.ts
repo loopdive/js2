@@ -21,6 +21,9 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
+  BIGINT_ARRAY_CONTRACTS,
+  BIGINT_ARRAY_IDS,
+  BIGINT_ARRAY_PROTOTYPE_ID,
   SHARED_BUFFER_CREATION,
   SHARED_BUFFER_CONTRACTS,
   TYPED_ARRAY_CONTRACTS,
@@ -497,6 +500,22 @@ const FUNCTION_FAMILY: HeldFamily = {
   // %GeneratorFunction% needs its parent even when reached only through a prototype.
   implied: ownsGenerator,
 };
+// (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
+// their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
+// Uint8Array's and its prototype's own functions as the program reads them.
+const TYPED_ARRAY_FAMILY: HeldFamily = {
+  members: TYPED_ARRAY_ROW_IDS,
+  contracts: new Set(TYPED_ARRAY_CONTRACTS),
+  base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
+  // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
+  pinned: (uses) => {
+    const methods = pinDataMethods(uses);
+    return [
+      ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
+      ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
+    ];
+  },
+};
 const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
@@ -618,21 +637,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: familyIntrinsics(["BigInt"]),
     throws: ["%SyntaxError%"],
   },
-  // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers
-  // their views are on; (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and (#8332)
-  // Uint8Array's and its prototype's own functions as the program reads them.
+  TYPED_ARRAY_FAMILY,
+  // (#8653) The BigInt arrays: the two constructors and their prototypes come whole, with the TypedArrays and BigInt.
   {
-    members: TYPED_ARRAY_ROW_IDS,
-    contracts: new Set(TYPED_ARRAY_CONTRACTS),
-    base: [...BUFFER_FAMILY.base, ...TYPED_ARRAY_BASE_IDS],
-    // Uint8Array's own six also where a query of all its keys can reach their owner, whose row lists them.
-    pinned: (uses) => {
-      const methods = pinDataMethods(uses);
-      return [
-        ...[TYPED_ARRAY_ID, TYPED_ARRAY_PROTOTYPE_ID].flatMap((id) => methods(id, "computed")),
-        ...["%Uint8Array%", "%Uint8Array.prototype%"].flatMap((id) => methods(id, "static")),
-      ];
-    },
+    ...TYPED_ARRAY_FAMILY,
+    members: BIGINT_ARRAY_IDS,
+    contracts: new Set(BIGINT_ARRAY_CONTRACTS),
+    base: [...TYPED_ARRAY_FAMILY.base, ...BIGINT_ARRAY_IDS, ...familyIntrinsics(["BigInt"])],
   },
   // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
   // methods as pinned, with the prototype's `size` getter.
@@ -984,7 +995,7 @@ function calculate(
     declared &&
     held.has(GLOBAL_OBJECT_ID) &&
     (readsNames || script?.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
-      ? globalObjectEnumeration(declared, readsNames)
+      ? globalObjectEnumeration(declared, { names: readsNames, bigintArrays: held.has(BIGINT_ARRAY_PROTOTYPE_ID) })
       : undefined;
   if (
     !selectedSource &&

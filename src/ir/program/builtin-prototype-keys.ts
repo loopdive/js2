@@ -44,12 +44,14 @@ import {
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
+  BIGINT_ARRAY_CONSTRUCTORS,
   TYPED_ARRAY_CONSTRUCTORS,
   TYPED_ARRAY_GETTER_IDS,
   TYPED_ARRAY_METHODS,
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
   UNHELD_TYPED_ARRAY_CONSTRUCTORS,
+  realmArrayElements,
   UINT8_ARRAY_METHODS,
   UINT8_ARRAY_STATICS,
   DATA_VIEW_METHODS,
@@ -89,6 +91,7 @@ import {
   intrinsicId,
   type BufferConstructor,
   type SharedBufferConstructor,
+  type BigIntArrayConstructor,
   type TypedArrayConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
@@ -209,6 +212,8 @@ interface RealmFamilyNames {
   readonly buffer: BufferConstructor;
   readonly sharedBuffer: SharedBufferConstructor;
   readonly typedArray: TypedArrayConstructor;
+  /** (#8653) The BigInt arrays, held with the TypedArrays and BigInt. */
+  readonly bigintArray: BigIntArrayConstructor;
   readonly symbol: "Symbol";
   readonly proxy: "Proxy";
   readonly promise: "Promise";
@@ -320,6 +325,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
   ...constructors("sharedBuffer", SHARED_BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
+  ...constructors("bigintArray", BIGINT_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
   ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
@@ -454,6 +460,11 @@ export { BUFFER_CONSTRUCTORS, BUFFER_CREATION, SHARED_BUFFER_CONSTRUCTORS, SHARE
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
+/** (#8653) The constructors of the TypedArrays whose elements are BigInts, and the element types a realm holds. */
+export { BIGINT_ARRAY_CONSTRUCTORS, realmArrayElements, type BigIntArrayConstructor };
+/** (#8653) Whether `family` is of TypedArray constructors, of either content type. */
+export const isTypedArrayFamily = (family: RealmFamily | undefined): family is "typedArray" | "bigintArray" =>
+  family === "typedArray" || family === "bigintArray";
 /** (#8083) %TypedArray.prototype%, whose default `@@iterator` the realm omits. */
 export { TYPED_ARRAY_PROTOTYPE_ID };
 /** (#8098) %TypedArray%, whose [[Construct]] always throws. */
@@ -613,17 +624,21 @@ const UNMODELLED_GLOBAL_NAMES = [
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
- * of its globals, whose existing property the declaration binds without making it enumerable. (#8551) `holdsNames`: its
- * storage holds {@link GLOBAL_NAME_PROPERTIES}.
+ * of its globals, whose existing property the declaration binds without making it enumerable. `holds` says what the
+ * realm holds: (#8551) the global object's built-ins by name ({@link GLOBAL_NAME_PROPERTIES}), and (#8653) the BigInt
+ * arrays, whose names are hidden only then: a program that names neither carries no text of theirs.
  */
 export function globalObjectEnumeration(
   declared: readonly string[],
-  holdsNames: boolean,
+  holds: { readonly names: boolean; readonly bigintArrays: boolean },
 ): GlobalObjectEnumeration | undefined {
-  const unmodelled = holdsNames ? UNMODELLED_GLOBAL_NAMES.filter((name) => !declared.includes(name)) : undefined;
-  return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
-    ? undefined
-    : { declared, hidden: STANDALONE_GLOBAL_NAMES, ...(unmodelled && { unmodelled }) };
+  if (declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))) return undefined;
+  const unnamed: ReadonlySet<string> = new Set(holds.bigintArrays ? [] : BIGINT_ARRAY_CONSTRUCTORS);
+  return {
+    declared,
+    hidden: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.has(name)),
+    ...(holds.names && { unmodelled: UNMODELLED_GLOBAL_NAMES.filter((name) => !declared.includes(name)) }),
+  };
 }
 
 /**

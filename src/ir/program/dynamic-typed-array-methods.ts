@@ -28,14 +28,14 @@ import { typedArraySort } from "./dynamic-array-sort.js";
 import { DOWN, indexLoop, UP } from "./dynamic-index-loop.js";
 import { relativeEnd, relativeIndex } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { elementConversion } from "./dynamic-typed-array-content.js";
 import { typedArrayFilter, typedArrayMap, typedArraySlice, typedArraySubarray } from "./dynamic-typed-array-copies.js";
 import { typedArrayCopyWithin, typedArraySet } from "./dynamic-typed-array-set.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { carried, numberConst } from "./dynamic-value-types.js";
+import { carried } from "./dynamic-value-types.js";
 
 /**
- * %TypedArray.prototype%.fill (§23.2.3.9): ToNumber of the value once, the relative start and end, (#8168) the
+ * %TypedArray.prototype%.fill (§23.2.3.9): the conversion of the value once, the relative start and end, (#8168) the
  * TypeError where they left the receiver out of bounds, then each element between them written; the receiver is the
  * answer.
  */
@@ -46,17 +46,17 @@ const fill = (b: ObjectStaticBuilders, call: BuiltinCall): Arm => {
     args: [value, start, end],
   } = call;
   return (r) => {
-    const [length, number, from] = [b.fresh(), b.fresh(), b.fresh()];
+    const length = b.fresh();
+    const element = elementConversion(b, instr, receiver, value);
+    const from = b.fresh();
     const to = relativeEnd(b, instr, end, length);
     return [
       arrayLength(receiver, length),
-      ...(value === undefined ? [numberConst(NaN, number)] : b.toNumber(instr, value, number)),
+      ...element.instrs,
       ...relativeIndex(b, instr, start, length, from),
       ...to.instrs,
       ...requireInBounds(b, receiver),
-      ...indexLoop(b, "fill index", from, to.end, (index) => [
-        realmCall("js.object.typed-array-set", [receiver, index, number]),
-      ]),
+      ...indexLoop(b, "fill index", from, to.end, (index) => [element.write(index)]),
       carried(receiver, r),
     ];
   };

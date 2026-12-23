@@ -8,6 +8,7 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
+  BIGINT_ARRAY_PROTOTYPE_ID,
   SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
@@ -586,7 +587,7 @@ function reserveKernelLayouts(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
   { holds, features, wrapperKinds, extendsObject, holdsArrays, holdsWrappers, holdsDate, holdsBuffers }: HeldFamilies,
-  { symbols }: KernelValues,
+  { symbols, bigints }: KernelValues,
 ) {
   const { key } = pack.requirements.description,
     strings = pack.strings.strings;
@@ -608,6 +609,7 @@ function reserveKernelLayouts(
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
         typedArrays: holds(TYPED_ARRAY_PROTOTYPE_ID),
         uint8ArrayText: holds(...UINT8_ARRAY_FUNCTION_IDS),
+        ...(holds(BIGINT_ARRAY_PROTOTYPE_ID) && { bigints }),
         sharedBuffers: holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID),
       })
     : undefined;

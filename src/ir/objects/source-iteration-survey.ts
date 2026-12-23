@@ -6,6 +6,7 @@ import {
   COLLECTION_DEFAULT_ITERATION,
   COLLECTION_ITERATOR_KINDS,
   ITERATION_KINDS,
+  isTypedArrayFamily,
   realmConstructorId,
   type RealmConstructor,
   type RealmFamily,
@@ -21,7 +22,7 @@ function iteratesArgument(node: ts.Node): boolean {
   const byNew = ts.isNewExpression(node) && node.arguments?.length ? node.expression : undefined;
   const ctor = ts.isClassLike(node) ? classHeritage(node) : byNew;
   const family = ctor && constructorFamily(ctor);
-  return family === "collection" || family === "typedArray";
+  return family === "collection" || isTypedArrayFamily(family);
 }
 
 /**
@@ -42,8 +43,10 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
-    return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
+      ts.isPropertyAccessExpression(callee) && callee.name.text === "from"
+        ? constructorFamily(callee.expression)
+        : undefined;
+    return family === "array" || isTypedArrayFamily(family) ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
     ? node.expression

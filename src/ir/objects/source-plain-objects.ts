@@ -152,6 +152,7 @@ const listsOwnProperties = (name: string | undefined): boolean =>
 
 /** The families whose objects an operation of another family reads or makes; a row may imply a later one. */
 const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: RealmFamily[]])[] = [
+  ["bigintArray", "typedArray", "bigint"], // its elements
   ["atomics", "typedArray"], // every function validates one
   ["sharedBuffer", "buffer"],
   ["typedArray", "buffer", "array"],

@@ -67,6 +67,8 @@ export interface RealmBufferOperands {
   /** (#8480) The index of the carrier's first private slot. */
   readonly firstSlot: number;
   readonly bytesTypeIdx: number;
+  /** (#8653) The log2 size of each element type the realm's TypedArrays have ({@link packedElementSizes}). */
+  readonly elementSizes: number;
   /** The realm's initializer, and the global holding each constructor's prototype once it has run. */
   readonly initializer: FuncHandle;
   readonly prototypes: {
@@ -83,8 +85,8 @@ const empty = { kind: "empty" } as const;
 const value = (type: ValType): BlockType => ({ kind: "val", type });
 const I64: ValType = { kind: "i64" };
 
-/** What an access to the carrier's slots needs: its type and where they start. */
-export type CarrierOperands = Pick<RealmBufferOperands, "bufferTypeIdx" | "firstSlot">;
+/** What an access to the carrier's slots needs: its type, where they start and the size of what `element` names. */
+export type CarrierOperands = Pick<RealmBufferOperands, "bufferTypeIdx" | "firstSlot" | "elementSizes">;
 
 /** The carrier the externref in `local` is, as a non-null reference. */
 export const carrierOf = (d: CarrierOperands, local: number): Instr[] => [
@@ -410,39 +412,33 @@ const ELEMENT_LAYOUTS: Readonly<Record<TypedArrayElement, ElementLayout>> = {
   Uint8Clamped: uint8Clamped,
 };
 
-/**
- * One arm per element type of `elements`, chosen by the selector `selector` pushes (its position in the list); the
- * arm is given the type's layout and name.
- */
-export function byElement(
+/** One arm per element type of `elements`, chosen by the selector `selector` pushes (its position in the list). */
+export const bySelector = <T extends string>(
   selector: Instr[],
   blockType: BlockType,
-  elements: readonly TypedArrayElement[] = DATA_VIEW_ELEMENTS,
-) {
-  return (arm: (layout: ElementLayout, element: TypedArrayElement) => Instr[]): Instr[] =>
-    elements.reduceRight(
-      (otherwise: Instr[], element, index): Instr[] =>
-        index === elements.length - 1
-          ? arm(ELEMENT_LAYOUTS[element], element)
-          : [
-              ...selector,
-              i32(index),
-              { op: "i32.eq" },
-              { op: "if", blockType, then: arm(ELEMENT_LAYOUTS[element], element), else: otherwise },
-            ],
-      [],
-    );
-}
+  elements: readonly T[],
+  arm: (element: T) => Instr[],
+): Instr[] =>
+  elements.reduceRight(
+    (otherwise: Instr[], element, index): Instr[] =>
+      index === elements.length - 1
+        ? arm(element)
+        : [...selector, i32(index), { op: "i32.eq" }, { op: "if", blockType, then: arm(element), else: otherwise }],
+    [],
+  );
+/** {@link bySelector} over element types of Numbers, whose arm is given the type's layout. */
+export const byElement =
+  (selector: Instr[], blockType: BlockType, elements: readonly TypedArrayElement[] = DATA_VIEW_ELEMENTS) =>
+  (arm: (layout: ElementLayout) => Instr[]): Instr[] =>
+    bySelector(selector, blockType, elements, (element) => arm(ELEMENT_LAYOUTS[element]));
 
-/** Each element type's log2 size, two bits per selector. */
-const LOG2_SIZES = Object.values(ELEMENT_SIZE).reduce(
-  (packed, size, selector) => packed | (Math.log2(size) << (2 * selector)),
-  0,
-);
+/** The log2 size of each element type of `elements`, two bits per selector. */
+export const packedElementSizes = (elements: readonly (keyof typeof ELEMENT_SIZE)[]): number =>
+  elements.reduce((packed, element, selector) => packed | (Math.log2(ELEMENT_SIZE[element]) << (2 * selector)), 0);
 /** The element size in bytes (an i32) of the TypedArray element type `selector` pushes: `1 << log2size`. */
-export const elementSize = (selector: Instr[]): Instr[] => [
+export const elementSize = (d: CarrierOperands, selector: Instr[]): Instr[] => [
   i32(1),
-  i32(LOG2_SIZES),
+  i32(d.elementSizes),
   ...selector,
   i32(1),
   { op: "i32.shl" },
@@ -456,7 +452,7 @@ export const elementSize = (selector: Instr[]): Instr[] => [
 export const elementCount = (d: CarrierOperands, view: Instr[]): Instr[] => [
   ...view,
   slotOf(d, "byteLength"),
-  ...elementSize([...view, slotOf(d, "element")]),
+  ...elementSize(d, [...view, slotOf(d, "element")]),
   { op: "i32.div_u" },
 ];
 

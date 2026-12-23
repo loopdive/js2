@@ -12,14 +12,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { radixToString, type RadixArgument } from "./number-to-string-radix.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The reasons of the BigInt run-time aborts. */
 export const BIGINT_ABORT = {
@@ -39,22 +38,19 @@ export function bigintText(b: ChainBuilders, instr: IrInstr, value: IrValueId, r
   return [numberConst(10, ten), format(value, ten, text), b.intrinsic(instr, "js.value.as_string", [text], result)];
 }
 
+/** V8's message where ToBigInt refuses the string or Number `value` (`textOf`: its text). */
+const refused =
+  (b: RealmConstructionBuilders, textOf: Arm): Arm =>
+  (message) => {
+    const text = b.fresh();
+    return [...textOf(text), ...b.framed("Cannot convert ", text, " to a BigInt", message)];
+  };
+
 /** StringToBigInt of the string `value`: the realm's exact carrier, or the SyntaxError V8 throws. */
 function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const [parsed, invalid] = [b.fresh(), b.fresh()];
-  const syntaxError: Arm = (r) =>
-    syntaxErrorAnswer(
-      b,
-      instr,
-      (message) => {
-        const text = b.fresh();
-        return [
-          b.intrinsic(instr, "js.value.as_string", [value], text),
-          ...b.framed("Cannot convert ", text, " to a BigInt", message),
-        ];
-      },
-      r,
-    );
+  const text: Arm = (r) => [b.intrinsic(instr, "js.value.as_string", [value], r)];
+  const syntaxError: Arm = (r) => syntaxErrorAnswer(b, instr, refused(b, text), r);
   return [
     realmCall("js.object.bigint-from-string", [value], parsed),
     { kind: "unary", op: "ref.is_null", rand: parsed, result: invalid, resultType: BOOLEAN },
@@ -148,15 +144,47 @@ export function bigintOf(
 ): IrInstr[] {
   if (value === undefined) return typeErrorAnswer(b, instr, "Cannot convert undefined to a BigInt", result);
   b.kinds.learn(result, ["bigint"]);
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind === "string") return fromString(b, instr, value, r);
-    if (kind === "number" || kind === "boolean") return fromNumber(b, instr, value, kind, r);
-    if (kind === "bigint") return [carried(value, r)];
-    if (MEMBER_ACCESS_ARM[kind] === "type-error")
-      return typeErrorAnswer(b, instr, `Cannot convert ${kind} to a BigInt`, r);
-    return b.abort(instr, BIGINT_ABORT.object, r);
-  };
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    kind === "number" ? fromNumber(b, instr, value, kind, r) : primitiveToBigInt(b, instr, value, kind, r);
   return b.kindChain(instr, value, result, arm, b.kinds.kindsOf(value), CARRIER);
+}
+
+/** ToBigInt's step 2 (§7.1.13) of `value`, no Number, of `kind`: an object, not converted before, is the abort. */
+function primitiveToBigInt(
+  b: RealmConstructionBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  kind: CarrierKind,
+  result: IrValueId,
+): IrInstr[] {
+  if (kind === "string") return fromString(b, instr, value, result);
+  if (kind === "boolean") return fromNumber(b, instr, value, kind, result);
+  if (kind === "bigint") return [carried(value, result)];
+  if (kind === "symbol" || MEMBER_ACCESS_ARM[kind] === "type-error")
+    return typeErrorAnswer(b, instr, `Cannot convert ${kind} to a BigInt`, result);
+  return b.abort(instr, BIGINT_ABORT.object, result);
+}
+
+/** (#8653) ToBigInt (§7.1.13) of `value` (absent: `undefined`) into `result`: a Number is the TypeError. */
+export function toBigInt(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  if (value === undefined) return typeErrorAnswer(b, instr, "Cannot convert undefined to a BigInt", result);
+  const { instrs, values } = b.primitivesOf(instr, [value], "number");
+  const primitive = values[0]!;
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    kind === "number"
+      ? typeErrorAnswer(
+          b,
+          instr,
+          refused(b, (text) => b.stringOf(instr, primitive, text, [kind])),
+          r,
+        )
+      : primitiveToBigInt(b, instr, primitive, kind, r);
+  return [...instrs, ...b.kindChain(instr, primitive, result, arm, b.kinds.kindsOf(primitive), CARRIER)];
 }
 
 /**

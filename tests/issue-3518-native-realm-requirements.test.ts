@@ -487,6 +487,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.sub%",
       "%Atomics.wait%",
       "%Atomics.xor%",
+      // (#8653) the arrays of BigInt elements
+      "%BigInt64Array%",
+      "%BigUint64Array%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

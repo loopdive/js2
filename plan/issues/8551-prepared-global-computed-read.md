@@ -150,7 +150,7 @@ of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `
 
 ### Still open
 
-- Abort by name: `BigInt64Array`, `BigUint64Array`, `Float16Array`, `WeakRef`, `FinalizationRegistry`,
+- Abort by name: `Float16Array`, `WeakRef`, `FinalizationRegistry`,
   `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `decodeURI`,
   `eval`, …), the hosts' names (`setTimeout`, `process`, …), and `console` unless the source names a member it models.
 - Other host names (`URL`, `Buffer`, `fetch`) miss, as `typeof URL` answers "undefined": a standalone realm has none.

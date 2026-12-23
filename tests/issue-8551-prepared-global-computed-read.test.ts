@@ -23,6 +23,7 @@ const MODELLED = [
   "SuppressedError",
   ...["Map", "Set", "WeakMap", "WeakSet", "Promise", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array"],
   ...["Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"],
+  ...["BigInt64Array", "BigUint64Array"],
   ...["SharedArrayBuffer", "Math", "JSON", "Reflect", "Intl", "Atomics", "globalThis"],
 ];
 
@@ -64,7 +65,7 @@ describe("#8551 a computed read of the global object", () => {
     async () => {
       const misses = ["map", "Mapp", " Map", "", "0", "foo"];
       const inherited = ["constructor", "hasOwnProperty", "toString"];
-      const unmodelled = ["WeakRef", "BigInt64Array", "parseInt", "eval", "queueMicrotask", "Iterator"];
+      const unmodelled = ["WeakRef", "Float16Array", "parseInt", "eval", "queueMicrotask", "Iterator"];
       const names = [...MODELLED, ...misses, ...inherited, ...unmodelled, "DisposableStack"];
       const run = await moduleRunner(`const first = globalThis["Ma" + "p"];
 const values = [${MODELLED.join()}];
