@@ -1,7 +1,8 @@
 ---
 id: 8690
 title: "IR path: Array.from and Array.of define their elements on a proxy by its trap"
-status: in-progress
+status: done
+completed: 2026-12-23
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
@@ -51,3 +52,16 @@ name as `proxy.length = 1` does.
 - No test262 file of `built-ins/Array/{from,of}` is lost.
 - Quality: one place defines a data property on an object that may be a proxy (`defineIndex` stays for objects known to
   be none, the result of a species included, which stops by name); no abort for a proxy in `Array.from`.
+
+## Result (2026-12-23)
+
+Gained: `Array/of/return-abrupt-from-data-property-using-proxy.js`.
+
+
+Measured with issues 8684, 8687 and 8690 together against a5d2dd89b0 (PR 8584), standalone, Prepared path:
+
+- The 805 proving programs give the same bytes.
+- 1,505 test262 files (`Promise`, `Proxy`, `Array/{from,of}`, `TypedArrayConstructors/{from,of}`, `ArrayBuffer/slice`,
+  `RegExp/Symbol.split`, `Map`, `Set`, `for-of` without its folders), one run per side: 1,039 → 1,046 pass. Four files are
+  gained by these issues, none is lost. The other differences are files at the time limit, 60 before and 54 after; the
+  three that passed only before pass on both sides when run alone.
