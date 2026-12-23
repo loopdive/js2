@@ -11,7 +11,9 @@ import { promisify } from "node:util";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { decodeLibrary, type CompiledLibrary } from "../src/compiler/program-library.js";
 import { setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
-import { compileOnLibrary } from "./helpers/program-on-library.js";
+import { SECTION } from "../src/emit/opcodes.js";
+import { readSections, readU32 } from "../src/emit/wasm-sections.js";
+import { compileLibrary, compileOnLibrary } from "./helpers/program-on-library.js";
 
 /** In a process of its own, because the whole runtime needs more memory than a test worker has. */
 async function storedLibrary(source: string): Promise<Uint8Array> {
@@ -50,6 +52,7 @@ async function outcome(source: string, library?: CompiledLibrary): Promise<"pass
 /** A script variable of the library is not a property of the program's global object yet (#8718), so `Math` has it. */
 const LIBRARY = `
   class Bad extends RangeError {}
+  Math.max = () => 5;
   Math.L = {
     call: (f, ...args) => f(...args),
     caught(f) { try { return f() } catch (e) { return "caught " + e.message } },
@@ -77,43 +80,18 @@ const CASES: readonly (readonly [string, string])[] = [
   ["L.record()['b c'].map((x) => x * 2).join()", "'2,4'"],
   ["(() => { const a = [1, 2, 3]; a.length = { valueOf() { return 1 } }; return a.length })()", "1"],
   ["new Map([[L.symbol, 4]]).get(L.symbol)", "4"],
+  ["Math.max(1, 2) + Math.min(1, 2)", "6"],
 ];
 
 const program = (body: string) => `(function (L) { ${body} })(Math.L);`;
 /** Throws unless each case gives what is expected. */
-const RIGHT = program(
-  CASES.map(([value, expected], i) => `if (${value} !== ${expected}) throw new Error("${i}");`).join("\n"),
-);
-/** Passes only if each case fails for a wrong expectation. */
-const WRONG = program(
-  `let failed = 0;
-  ${CASES.map(([value]) => `try { if (${value} !== "wrong") throw new Error() } catch (e) { failed++ }`).join("\n")}
-  if (failed !== ${CASES.length}) throw new Error("a wrong expectation passed");`,
-);
+const expecting = (cases: typeof CASES) =>
+  program(cases.map(([value, expected], i) => `if (${value} !== ${expected}) throw new Error("${i}");`).join("\n"));
+const RIGHT = expecting(CASES);
+const WRONG = expecting(CASES.map(([value, expected], i) => [value, i < CASES.length - 1 ? expected : "7"]));
 
-/** The entries of each section, without their count. Custom sections, which a linked module does not take over, are left out. */
-function sections(module: Uint8Array): Map<number, Uint8Array> {
-  const result = new Map<number, Uint8Array>();
-  let position = 8;
-  const u32 = () => {
-    let value = 0;
-    for (let shift = 0; ; shift += 7) {
-      const byte = module[position++]!;
-      value += (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return value;
-    }
-  };
-  while (position < module.length) {
-    const id = module[position++]!;
-    const end = u32() + position;
-    if (id !== 0) {
-      u32();
-      result.set(id, module.slice(position, end));
-    }
-    position = end;
-  }
-  return result;
-}
+/** The entries of a section, without their count. */
+const entries = (section: Uint8Array) => section.subarray(readU32(section, 0, "vector").next);
 
 describe("a program on a stored library", { timeout: 300_000 }, () => {
   let stored: Uint8Array;
@@ -131,8 +109,8 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     expect(await outcome(RIGHT, library)).toBe("passes");
   });
 
-  it("fails where the expectation is wrong", async () => {
-    expect(await outcome(WRONG, library)).toBe("passes");
+  it("fails where one expectation is wrong", async () => {
+    expect(await outcome(WRONG, library)).toBe("throws");
   });
 
   it("carries a program without a statement, a value or a use of the library", async () => {
@@ -141,9 +119,14 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
   });
 
   it("starts with the library's entries, byte for byte", async () => {
-    const [held, linked] = [sections(library.module), sections(await moduleOf("Math.L.seven;", library))];
-    for (const [id, entries] of held)
-      expect(Buffer.compare(entries, linked.get(id)!.subarray(0, entries.length)), `section ${id}`).toBe(0);
+    const linked = readSections(await moduleOf("Math.L.seven;", library), "the linked module");
+    for (const { id, content } of readSections(library.module, "the library").filter(
+      ({ id }) => id !== SECTION.custom,
+    )) {
+      const held = entries(content);
+      const joined = entries(linked.find((section) => section.id === id)!.content);
+      expect(Buffer.compare(held, joined.subarray(0, held.length)), `section ${id}`).toBe(0);
+    }
   });
 
   it("keeps the numbers of the library's functions and starts it first, also with the self-checks", async () => {
@@ -162,13 +145,14 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     await expect(
       moduleOf(`var held = [function (${parameters}) { return p16 }]; held[0](1);`, library),
     ).rejects.toThrow(/image (lacks|holds another body of) native-source-closures:invocation/);
-    // (#8718) The realm's functions hold the names of the script's variables.
-    await expect(moduleOf("var x = 1; for (var k in this) k;", library)).rejects.toThrow(
-      /image holds another body of native-realm:builtins/,
-    );
+    // (#8718) The realm's functions hold the names a script gives the global object.
+    for (const source of ["var x = 1; for (var k in this) k;", "created;"])
+      await expect(moduleOf(source, library), source).rejects.toThrow(
+        /image holds another body of native-realm:builtins/,
+      );
   });
 
-  it("refuses a prefix that is no library's, and to defer the start", async () => {
+  it("refuses a prefix that is no library's, to defer the start, and to print the module", async () => {
     const resources = library.prefix.resources.filter(({ key }) => key !== "physical:library-startup");
     await expect(moduleOf("1;", { ...library, prefix: { ...library.prefix, resources } })).rejects.toThrow(
       "image lacks physical:library-startup",
@@ -176,17 +160,21 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     await expect(compileOnLibrary("1;", library, { deferTopLevelInit: true })).rejects.toThrow(
       "cannot defer its start",
     );
+    await expect(compileOnLibrary("1;", library, { emitWat: true })).rejects.toThrow("has no text form");
+  });
+
+  it("refuses a library that binds one of the realm's globals", async () => {
+    await expect(compileLibrary("Array = function () {};")).rejects.toThrow("binds the realm's global 'Array'");
   });
 
   it("refuses a file that is no library, has another format or is damaged", () => {
     expect(() => decodeLibrary(library.module)).toThrow("not a compiled library");
     const text = new TextDecoder("latin1").decode(stored);
-    const at = text.lastIndexOf('{"format":1');
-    const other = stored.slice();
-    other[at + '{"format":'.length] = "9".charCodeAt(0);
-    expect(() => decodeLibrary(other)).toThrow("has format 9");
-    const damaged = stored.slice();
-    damaged[library.module.length >> 1]! ^= 1;
-    expect(() => decodeLibrary(damaged)).toThrow("damaged");
+    const record = text.lastIndexOf("js2.library") + "js2.library".length;
+    const changed = (at: number, byte = stored[at]! ^ 1) => stored.with(at, byte);
+    expect(() => decodeLibrary(changed(record, "9".charCodeAt(0)))).toThrow("has format 9");
+    expect(() => decodeLibrary(changed(library.module.length >> 1))).toThrow("damaged");
+    expect(() => decodeLibrary(changed(text.indexOf('"internedSignatures"', record) + 25))).toThrow("damaged");
+    expect(() => decodeLibrary(stored.slice(0, -1))).toThrow("malformed Wasm section length");
   });
 });

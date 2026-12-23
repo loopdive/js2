@@ -42,6 +42,7 @@ import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.j
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
 import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { additionBuilder } from "./dynamic-addition.js";
 import { comparisonBuilders, relationalOfHelper } from "./dynamic-comparisons.js";
 import {
   IR_DYN_DELETE_SLOPPY_HELPER,
@@ -85,6 +86,7 @@ import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
   JSON_SERIALIZE_HELPER,
+  SHARED_ADDITION_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -145,7 +147,6 @@ import { drainJobs } from "./dynamic-promise-jobs.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
-  additionBuilder,
   chainBuilders,
   type ChainBuilders,
   conversionBuilders,
@@ -163,7 +164,7 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { containsDynamic, inCarrierForm, inCarrierTypes, needsDynamicLegalization } from "./dynamic-carrier-types.js";
+import { containsDynamic, inCarrierForm, inCarrierTypes, mentionsDynamicDialect } from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -357,7 +358,8 @@ const carrierEntry =
   };
 
 /** (#8635) A program on a library may drain the job queue without a dynamic value of its own. */
-const callsHelperAlgorithm = (fn: IrFunction): boolean =>
+const needsDynamicLegalization = (fn: IrFunction): boolean =>
+  mentionsDynamicDialect(fn) ||
   fn.blocks.some(({ instrs }) =>
     instrs.some(
       (instr) =>
@@ -378,7 +380,7 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!needsDynamicLegalization(fn) && !callsHelperAlgorithm(fn)) return fn;
+  if (!needsDynamicLegalization(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
@@ -389,7 +391,7 @@ export function legalizeDynamicValues(
   // The conversions' built-in methods are written with the whole function's builders (`objectStatics`, below).
   const conversions = conversionBuilders(builders, program, (): ObjectStaticBuilders => objectStatics);
   const { stringOf, keyTextOf, toNumber } = conversions;
-  const addition = additionBuilder(builders, conversions);
+  const addition = additionBuilder(builders, conversions, program);
   const boxedNumber = (value: IrValueId): IrValueId | undefined => {
     const box = definitions.get(value);
     if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
@@ -564,9 +566,9 @@ export function legalizeDynamicValues(
       // `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
-        if (instr.target.binding.kind === "runtime" && instr.target.binding.symbol === IR_DYN_ADD_FN)
-          return addition(instr, instr.args, instr.result!);
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
+        if (symbol === IR_DYN_ADD_FN) return addition.site(instr);
+        if (symbol === SHARED_ADDITION_HELPER) return addition.shared(instr);
         const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
         if (relational !== undefined)
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);

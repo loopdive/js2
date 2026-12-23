@@ -12,6 +12,7 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { IrUnsupportedError } from "../outcomes.js";
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
@@ -303,6 +304,7 @@ interface BuiltinGlobalFacts {
   readonly unboundGlobal: (
     closedSites: ReadonlySet<ts.Node>,
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
+    onLibrary?: boolean,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
@@ -355,7 +357,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const facts: BuiltinGlobalFacts = {
     pristine,
     mayWriteKey,
-    unboundGlobal: (closedSites, lexicalEvalSources) => {
+    unboundGlobal: (closedSites, lexicalEvalSources, onLibrary) => {
       // A discarded eval certified to bind names only lexically cannot publish any of its
       // declarations. Its stores and property writes still participate in the whole-program proof.
       const visible = new Set(stores);
@@ -375,6 +377,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
           sourceFiles.includes(file);
         if (!unbound) return undefined;
         const unwritten =
+          !onLibrary &&
           writtenKeys?.has("__proto__") === false &&
           !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
           !mayWriteKey(name, closedSites);
@@ -410,8 +413,10 @@ export function unboundProgramGlobal(
   sourceFiles: readonly ts.SourceFile[],
   closedSites: ReadonlySet<ts.Node>,
   lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
+  /** (#8635) A library runs before the program, and may create any name. */
+  onLibrary?: boolean,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
-  return builtinGlobalFacts(checker, sourceFiles).unboundGlobal(closedSites, lexicalEvalSources);
+  return builtinGlobalFacts(checker, sourceFiles).unboundGlobal(closedSites, lexicalEvalSources, onLibrary);
 }
 
 /**
@@ -488,6 +493,18 @@ export function foldsBuiltinMember(
   sourceFiles: readonly ts.SourceFile[],
 ): (identifier: ts.Identifier) => boolean {
   return builtinGlobalFacts(checker, sourceFiles).foldsBuiltinMember;
+}
+
+/** (#8635) A program on a library reads the realm's globals by their names, so a library cannot bind one of them. */
+export function refuseReplacedGlobal(sourceFiles: readonly ts.SourceFile[]): void {
+  const { stores, declarations } = bindingFacts(sourceFiles);
+  const name = [stores, ...declarations.values()].flatMap((names) => [...names]).find(realmGlobalMayHold);
+  if (name !== undefined)
+    throw new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      `a library binds the realm's global '${name}'`,
+    );
 }
 
 /**

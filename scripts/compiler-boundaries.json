@@ -2502,6 +2502,11 @@
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
     },
     {
+      "path": "src/ir/program/dynamic-addition.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/function-value-dependency.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -3367,6 +3372,11 @@
     },
     {
       "path": "src/ir/program/errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/shared-operator-site.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -12520,6 +12530,11 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/wasm-sections.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit"
+    },
+    {
       "path": "src/emit/binary.ts",
       "state": "unmigrated",
       "layer": "wasm-emit"
@@ -19484,6 +19499,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-shift.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-splice.ts",
       "state": "clean",
       "layer": "ir-program"
     },
