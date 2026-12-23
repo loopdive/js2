@@ -13,6 +13,8 @@ export type CollectionMethod =
   | "delete"
   | "forEach"
   | "get"
+  | "getOrInsert"
+  | "getOrInsertComputed"
   | "has"
   | "set"
   | CollectionIterationKind
@@ -76,7 +78,19 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ...KEYED, ["keys", 0]],
-    native: ["clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values"],
+    native: [
+      "clear",
+      "delete",
+      "entries",
+      "forEach",
+      "get",
+      "getOrInsert",
+      "getOrInsertComputed",
+      "has",
+      "keys",
+      "set",
+      "values",
+    ],
   },
   {
     name: "Set",
@@ -91,7 +105,7 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: true,
     weak: true,
     members: [...LOOKUPS, ...KEYED],
-    native: ["delete", "get", "has", "set"],
+    native: ["delete", "get", "getOrInsert", "getOrInsertComputed", "has", "set"],
   },
   { name: "WeakSet", keyed: false, weak: true, members: [...LOOKUPS, ["add", 1]], native: ["add", "delete", "has"] },
 ]);

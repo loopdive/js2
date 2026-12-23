@@ -5,6 +5,7 @@
  * cancels only the exact sibling run instead of spending the rest of its shard
  * wave. These workflow-contract assertions keep the cancellation fail-safe.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -41,4 +42,41 @@ describe("quality-failure Test262 cancellation", () => {
     expect(job).not.toContain("sleep ");
     expect(job).not.toContain("for attempt in");
   });
+});
+
+it("cancels only dead or replaced queue commits, including after a snapshot race", () => {
+  const sweeper = readFileSync(resolve(ROOT, ".github/workflows/merge-group-sweeper.yml"), "utf8");
+  const script = sweeper.split("        run: |\n")[1]!.replace(/^ {10}/gm, "");
+  const sha = "a".repeat(40);
+  const next = "b".repeat(40);
+  const mock = `
+    gh() {
+      if [[ "$*" == *"POST"* ]]; then echo "$*" >&2; return; fi
+      [[ "$*" == *"status=queued"* ]] || return 0
+      for n in 1 2 3 4 5 6; do
+        printf '%s\\tgh-readonly-queue/main/pr-%s\\t%s\\tCI\\n' "$n" "$n" "${sha}"
+      done
+    }
+    git() {
+      case "$3" in
+        *'/*') printf '%s\\trefs/heads/gh-readonly-queue/main/pr-1\\n' '${sha}' ;;
+        *) case "$4" in
+          *-2) return 2 ;;
+          *-3) printf '%s\\t%s\\n' '${next}' "$4" ;;
+          *-4) return 128 ;;
+          *-5) printf '%s\\t%s\\n' '${sha}' "$4" ;;
+          *-6) echo malformed ;;
+          *) return 99 ;;
+        esac ;;
+      esac
+    }
+  `;
+  const result = spawnSync("bash", ["-c", mock + script], {
+    encoding: "utf8",
+    env: { GITHUB_REPOSITORY: "example/repo", PATH: "/usr/bin:/bin" },
+  });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr.trim().split("\n")).toEqual(
+    [2, 3].map((id) => "api -X POST repos/example/repo/actions/runs/" + id + "/cancel"),
+  );
 });

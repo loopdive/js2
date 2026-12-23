@@ -19,9 +19,9 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { i32Const } from "./dynamic-value-chains.js";
+import { holdsObject, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
-import { carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -52,11 +52,17 @@ export function unlessUndefined(
   return [...b.anyKind(instr, ["undefined"], value, test), statementIf(test, absent, present())];
 }
 
-/** `new ArrayBuffer(length)`: a resizable buffer's options argument is not modelled. */
+/** `new ArrayBuffer(length, options)`: an options object may ask for a resizable buffer, which is not modelled. */
 function arrayBuffer(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], result: IrValueId) {
-  if (args.length > 1) return b.abort(instr, "ArrayBuffer options (a resizable buffer)", result);
-  const length = b.fresh();
-  return [...toIndex(b, instr, args[0], length), realmCall("js.object.create-array-buffer", [length], result)];
+  const [byteLength, options] = args;
+  const create: Arm = (r) => {
+    const length = b.fresh();
+    return [...toIndex(b, instr, byteLength, length), realmCall("js.object.create-array-buffer", [length], r)];
+  };
+  const object = options === undefined ? undefined : holdsObject(b, instr, options);
+  if (object === undefined || object.known === false) return create(result);
+  const resizable: Arm = (r) => b.abort(instr, "ArrayBuffer options (a resizable buffer)", r);
+  return [...object.instrs, b.branch(object.cond, resizable, create, result, CARRIER)];
 }
 
 /**

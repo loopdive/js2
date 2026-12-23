@@ -16,8 +16,9 @@ export const ARRAY_BUFFER_IS_VIEW = "isView";
 
 /**
  * Each element type's size in bytes (§23.2, Table 70): a TypedArray's `BYTES_PER_ELEMENT`, and the bytes a DataView
- * accessor and an element read and write. An element type's position is the selector the realm's bodies read:
- * DataView's eight first, then `Uint8Clamped`, which only a TypedArray has.
+ * accessor and an element read and write. `Uint8Clamped` is a TypedArray's only, and (#8419) `Float16` a DataView's
+ * only (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`). The selector the realm's bodies read is a type's position in the list of
+ * its kind of view.
  */
 export const ELEMENT_SIZE = Object.freeze({
   Int8: 1,
@@ -29,14 +30,18 @@ export const ELEMENT_SIZE = Object.freeze({
   Float32: 4,
   Float64: 8,
   Uint8Clamped: 1,
+  Float16: 2,
 } as const);
-export type TypedArrayElement = keyof typeof ELEMENT_SIZE;
-export const TYPED_ARRAY_ELEMENTS = Object.freeze(Object.keys(ELEMENT_SIZE) as TypedArrayElement[]);
-export const DATA_VIEW_ELEMENTS = Object.freeze(
-  TYPED_ARRAY_ELEMENTS.filter(
-    (element): element is Exclude<TypedArrayElement, "Uint8Clamped"> => element !== "Uint8Clamped",
-  ),
-);
+export type ViewElement = keyof typeof ELEMENT_SIZE;
+const elementsBut = <T extends ViewElement>(other: T) =>
+  Object.freeze(
+    (Object.keys(ELEMENT_SIZE) as ViewElement[]).filter(
+      (element): element is Exclude<ViewElement, T> => element !== other,
+    ),
+  );
+export const TYPED_ARRAY_ELEMENTS = elementsBut("Float16");
+export type TypedArrayElement = (typeof TYPED_ARRAY_ELEMENTS)[number];
+export const DATA_VIEW_ELEMENTS = elementsBut("Uint8Clamped");
 export type DataViewElement = (typeof DATA_VIEW_ELEMENTS)[number];
 
 /** A DataView accessor is `get` or `set` of one element type. */
@@ -100,11 +105,23 @@ export const TYPED_ARRAY_ID = "%TypedArray%";
 /** A realm holds the TypedArrays whole: where it holds this prototype, it holds every TypedArray row. */
 export const TYPED_ARRAY_PROTOTYPE_ID = "%TypedArray.prototype%";
 /**
+ * (#8332) The contracts of a Uint8Array's text forms (`uint8-array-text.ts`): FromBase64 and FromHex (§23.3.4, §23.3.6)
+ * as two answers of one decoding, the length of its [[Bytes]] under a maximum length (-1 where its [[Error]] is a
+ * SyntaxError) and, writing them into a Uint8Array of that maximum length, its [[Read]]; and the encoding of a
+ * Uint8Array's bytes.
+ */
+export const UINT8_ARRAY_TEXT_CONTRACTS = [
+  "js.object.uint8-array-decoded-length",
+  "js.object.uint8-array-decode",
+  "js.object.uint8-array-encode",
+] as const;
+/**
  * The realm contracts the TypedArrays' functions serve: construction, a view's window, the write of a converted
  * element, the element index a key names on an object (`typed-array-key`, the integer-indexed exotic object's
  * CanonicalNumericIndexString), a TypedArray's builtinTag, (#8070) its [[ArrayLength]] (`typed-array-count`), the
  * slots a new TypedArray on the same buffer reads ((#8098) its element type, its [[ViewedArrayBuffer]] and the byte
- * offset of an element) and (#8168) IsTypedArrayOutOfBounds.
+ * offset of an element), (#8168) IsTypedArrayOutOfBounds and (#8332) a Uint8Array's text forms
+ * ({@link UINT8_ARRAY_TEXT_CONTRACTS}).
  */
 export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.create-typed-array",
@@ -118,6 +135,7 @@ export const TYPED_ARRAY_CONTRACTS = Object.freeze([
   "js.object.typed-array-buffer",
   "js.object.typed-array-byte-offset",
   "js.object.typed-array-out-of-bounds",
+  ...UINT8_ARRAY_TEXT_CONTRACTS,
 ] as const);
 export type TypedArrayContract = (typeof TYPED_ARRAY_CONTRACTS)[number];
 export const BUFFER_FAMILY_CONTRACTS = Object.freeze([...BUFFER_CONTRACTS, ...TYPED_ARRAY_CONTRACTS]);
@@ -141,7 +159,7 @@ export const bufferGetterId = (owner: BufferAccessorOwner, name: string) => `%ge
  */
 export const BUFFER_UNMODELLED: Readonly<Record<BufferAccessorOwner, readonly string[]>> = {
   ArrayBuffer: ["transfer", "transferToFixedLength", "detached", "maxByteLength", "resizable"],
-  DataView: ["getBigInt64", "getBigUint64", "getFloat16", "setBigInt64", "setBigUint64", "setFloat16"],
+  DataView: ["getBigInt64", "getBigUint64", "setBigInt64", "setBigUint64"],
   TypedArray: [],
 };
 /**
@@ -160,6 +178,21 @@ export const TYPED_ARRAY_METHODS = Object.freeze(Object.keys(TYPED_ARRAY_METHOD_
 export const TYPED_ARRAY_STATIC_LENGTHS = Object.freeze({ from: 1, of: 0 } as const);
 export type TypedArrayStatic = keyof typeof TYPED_ARRAY_STATIC_LENGTHS;
 export const TYPED_ARRAY_STATICS = Object.freeze(Object.keys(TYPED_ARRAY_STATIC_LENGTHS) as TypedArrayStatic[]);
+/**
+ * (#8332) Uint8Array's own statics and its prototype's own methods (ES2026, §23.3) and their `length`: no other
+ * TypedArray constructor has them.
+ */
+export const UINT8_ARRAY_STATIC_LENGTHS = Object.freeze({ fromBase64: 1, fromHex: 1 } as const);
+export type Uint8ArrayStatic = keyof typeof UINT8_ARRAY_STATIC_LENGTHS;
+export const UINT8_ARRAY_STATICS = Object.freeze(Object.keys(UINT8_ARRAY_STATIC_LENGTHS) as Uint8ArrayStatic[]);
+export const UINT8_ARRAY_METHOD_LENGTHS = Object.freeze({
+  setFromBase64: 1,
+  setFromHex: 1,
+  toBase64: 0,
+  toHex: 0,
+} as const);
+export type Uint8ArrayMethod = keyof typeof UINT8_ARRAY_METHOD_LENGTHS;
+export const UINT8_ARRAY_METHODS = Object.freeze(Object.keys(UINT8_ARRAY_METHOD_LENGTHS) as Uint8ArrayMethod[]);
 const bufferGetterIds = (owners: readonly BufferAccessorOwner[]): readonly string[] =>
   owners.flatMap((owner) => BUFFER_ACCESSORS[owner].map((name) => bufferGetterId(owner, name)));
 export const BUFFER_GETTER_IDS = bufferGetterIds(BUFFER_CONSTRUCTORS);
@@ -170,12 +203,18 @@ export const TYPED_ARRAY_BASE_IDS: readonly string[] = Object.freeze([
   ...["TypedArray", ...TYPED_ARRAY_CONSTRUCTORS].flatMap((name) => [`%${name}%`, `%${name}.prototype%`]),
   ...TYPED_ARRAY_GETTER_IDS,
 ]);
+/** (#8332) Uint8Array's own functions: a realm holds each as the program reads it, and their bodies with any of them. */
+export const UINT8_ARRAY_FUNCTION_IDS: readonly string[] = Object.freeze([
+  ...UINT8_ARRAY_STATICS.map((name) => `%Uint8Array.${name}%`),
+  ...UINT8_ARRAY_METHODS.map((name) => `%Uint8Array.prototype.${name}%`),
+]);
 /**
- * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods and (#8098) %TypedArray%'s statics,
- * held as the program reads them.
+ * Every row of the TypedArrays: the base, (#8070) %TypedArray.prototype%'s methods, (#8098) %TypedArray%'s statics and
+ * (#8332) Uint8Array's own, held as the program reads them.
  */
 export const TYPED_ARRAY_ROW_IDS: readonly string[] = Object.freeze([
   ...TYPED_ARRAY_BASE_IDS,
   ...TYPED_ARRAY_STATICS.map((name) => `%TypedArray.${name}%`),
   ...TYPED_ARRAY_METHODS.map((name) => `%TypedArray.prototype.${name}%`),
+  ...UINT8_ARRAY_FUNCTION_IDS,
 ]);

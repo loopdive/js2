@@ -114,9 +114,8 @@ export function ownTypedIrProgramInput(input: TypedIrProgramInput): {
     assertIrRuntimeSupport(captured, captured.runtimeSupport);
   }
   assertPreparedSourceMap(captured);
-  // Joint restoration retains sharing between IR, sites, and metadata values.
-  const restored = AllocSiteRegistry.restorePreparationData(captured.allocations, captured);
-  return { input: restored.data, allocations: restored.allocations };
+  // `captured` is already this function's own joint copy, so IR, sites and metadata values stay shared.
+  return { input: captured, allocations: AllocSiteRegistry.fromOwnedSnapshot(captured.allocations) };
 }
 
 export function ownTypedIrProgramOptions(options: TypedIrProgramOptions): TypedIrProgramOptions {
