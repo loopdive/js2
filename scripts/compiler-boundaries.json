@@ -2334,6 +2334,14 @@
       "nextBoundary": "Frontend identifier-read resolution order (scope, module binding, global constants, host and ambient globals), shared by from-ast's read and its typeof fold; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/bindings/call-assignment-target.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "8346",
+      "nextBoundary": "Source-shape predicate and ReferenceError lowering for a call in assignment-target position (#8346); takes its expression lowering from the host, so it splits with from-ast's lowering seams."
+    },
+    {
       "path": "src/ir/functions/this-binding.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15281,6 +15289,14 @@
       "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/realm/valueless-global-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7672",
+      "nextBoundary": "Source predicate of the Script vars that repeat a realm global and bind nothing (#7672); moves with script-var-properties.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm/script-property-reference.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19509,6 +19525,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-legacy-accessors.ts",
       "state": "clean",
       "layer": "ir-program"
     },

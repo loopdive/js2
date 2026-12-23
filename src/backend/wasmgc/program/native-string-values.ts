@@ -311,7 +311,7 @@ export function planNativeStringValuePhysical(
     Object.freeze({ emptyIdentity: options.stringConcatEmptyIdentity ?? true }),
   );
   if ("kind" in outputRequirements) return outputRequirements;
-  const { numbers, booleans, dynamicValues, equality, calls, generatorFrames, regexpPrograms } =
+  const { numbers, booleans, dynamicValues, equality, lengths, calls, generatorFrames, regexpPrograms } =
     selectNativeValueResources(
       demands,
       boolean.selection,
@@ -365,7 +365,9 @@ export function planNativeStringValuePhysical(
     matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
-  if (!numbers && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
+  // What `preparedNativeStringResolver` lowers onto the plan's resources.
+  const usesStrings = uses.length > 0 || outputRequirements.binaryConcat || equality || lengths;
+  if (!numbers && !realmLiterals && !usesStrings) return { kind: "none" };
   const key = "native-string-values:v1";
   const output = outputRequirements.binaryConcat
     ? planNativeStringOutputResources(outputRequirements, {
