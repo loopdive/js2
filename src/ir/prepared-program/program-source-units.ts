@@ -41,7 +41,7 @@ import {
 } from "../modules/module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "../ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "../runtime/contracts/prepared.js";
-import { irDynamic, type IrType } from "../core/types.js";
+import { irDynamic, irVal, type IrType } from "../core/types.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { irUnitFuncRef } from "../core/callable-bindings.js";
 import type { AbortBodies } from "../control-flow/abort-bodies.js";
@@ -298,10 +298,10 @@ function lowerUnitOnce(
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const resultType = checkerScalar(input.checker, awaitExpression);
-      const operandType = checkerScalar(input.checker, awaitExpression.expression) ?? {
-        kind: "val" as const,
-        val: { kind: "externref" as const },
-      };
+      const operand = awaitExpression.expression;
+      const operandType = dynamicContracts.lowersDynamic(operand)
+        ? irDynamic()
+        : (checkerScalar(input.checker, operand) ?? irVal({ kind: "externref" }));
       return resultType ? { resultType, operandType } : null;
     },
     ...family?.resolver,
@@ -385,7 +385,7 @@ function lowerUnitOnce(
           resolver.preparedNumberCall,
           resolver.preparedBooleanCall,
         ].some((plan) => plan?.(call) === true) ||
-          resolver.preparedParseCall?.(call) !== undefined ||
+          resolver.preparedStringFunctionCall?.(call) !== undefined ||
           (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true))),
   );
   return { lowered, functions };

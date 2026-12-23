@@ -31,7 +31,7 @@ import { requireCompilerTimerShimPlan } from "./async/timer-shim-lowering.js";
 import type { StringMethodPlan } from "./strings/string-method-surface.js";
 import type { LiteralDynamicCodeResolver } from "./eval/literal-dynamic-code-lowering.js";
 import type { SourceClosureInvocationPlan } from "./functions/source-closure-invocation.js";
-import type { RealmParseName } from "./realm/realm-static-call.js";
+import type { RealmStringFunctionName } from "../shared/contracts/realm-string-functions.js";
 import type { RegExpBuildCapability } from "./regexp/regexp-literal-admission.js";
 import type { RegExpCarrierMethod } from "../shared/regexp-static.js";
 import type { ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
@@ -994,8 +994,8 @@ export interface IrFromAstResolver
   preparedIsFiniteCall?(call: ts.CallExpression): boolean;
   /** (#7350 B3a) Exact source-bound `Boolean` call: ToBoolean of the first argument. */
   preparedBooleanCall?(call: ts.CallExpression): boolean;
-  /** (#7697) Exact source-bound `parseInt` / `parseFloat` call: ToString of the first argument, then the parse. */
-  preparedParseCall?(call: ts.CallExpression): RealmParseName | undefined;
+  /** (#7697, #8400) Exact source-bound `parseInt` / `parseFloat` / `escape` / `unescape` call: ToString, then it. */
+  preparedStringFunctionCall?(call: ts.CallExpression): RealmStringFunctionName | undefined;
   /** Exact current ambient Object.create(null) source call; symbolic provider only. */
   preparedObjectCreateCall?(call: ts.CallExpression): "null" | undefined;
   /** Source-owned ordinary descriptor read; actual allocation provenance is revalidated downstream. */
