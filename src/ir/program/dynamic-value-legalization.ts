@@ -114,6 +114,7 @@ import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue, typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
+import { bigintLiteral } from "./dynamic-bigint.js";
 import { constructHeldThroughValue } from "./dynamic-held-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
@@ -121,6 +122,7 @@ import { classHeritageAlgorithm, derivedResult, superConstruct } from "./dynamic
 import { argumentArrayCall } from "./dynamic-array-like.js";
 import {
   ARGUMENT_ARRAY_HELPER,
+  BIGINT_LITERAL_HELPER,
   CLASS_HERITAGE_HELPER,
   LITERAL_PROTOTYPE_HELPER,
   DERIVED_RESULT_HELPER,
@@ -132,12 +134,13 @@ import {
   SUPER_CONSTRUCT_HELPER,
   REALM_BUILTIN_CALL_HELPER,
   REALM_DRAIN_JOBS_HELPER,
+  builtinOfHelper,
   isArrayLiteralCall,
   realmConstructorOf,
   sourceRealmSelector,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
-import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
+import { dynamicBuiltinCall, dynamicBuiltinFunction, heldNonConstructors } from "./dynamic-builtin-call.js";
 import type { FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { drainJobs } from "./dynamic-promise-jobs.js";
@@ -248,6 +251,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [COPY_SOURCE_HELPER, dynamicCopySource],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
   [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
+  [BIGINT_LITERAL_HELPER, bigintLiteral],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
@@ -562,6 +566,8 @@ export function legalizeDynamicValues(
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const helper = symbol === undefined ? undefined : HELPER_ALGORITHMS.get(symbol);
         if (helper !== undefined) return helper(objectStatics, instr);
+        const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
+        if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const conversion = symbol === undefined ? undefined : conversions.sharedConversion(instr, symbol);
