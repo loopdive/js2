@@ -84,7 +84,7 @@ The code this change touches, in a commit of its own (five files, 23 lines fewer
 - `dynamic-typed-array-species.ts`: `unlessAbstract` lost two parameters both callers passed alike, and
   `typedArrayCreate` its three tests of one argument's shape (`ofLength` is the length form's check).
 - `dynamic-typed-array.ts`: the link to a `newTarget`'s prototype is a function of its own, `linkedToNewTarget`.
-- `native-realm.ts`, `native-realm-literals.ts`: ten scans of the held rows for an id are one set of ids.
+- `native-realm.ts`, `native-realm-literals.ts`: eleven scans of the held rows for an id are one set of ids.
 - `dynamic-bigint.ts` and `dynamic-typed-array.ts` import the `Arm` type instead of declaring it again.
 
 ## Limits
