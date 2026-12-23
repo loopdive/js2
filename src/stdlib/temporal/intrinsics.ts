@@ -5,7 +5,9 @@
 
 const apply = Reflect.apply;
 const dateGetTime = Date.prototype.getTime;
+const rangeErrorClass = RangeError;
 const stringSlice = String.prototype.slice;
+const typeErrorClass = TypeError;
 const weakMapGet = WeakMap.prototype.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakMapSet = WeakMap.prototype.set;
@@ -32,6 +34,13 @@ export function getSlots<Slots>(map: SlotMap<Slots>, object: object): Slots | un
   return apply(weakMapGet, map, [object]);
 }
 
+/** RequireInternalSlot: the slots of `object`, or a TypeError where it is not a Temporal object of the type `name`. */
+export function requireSlots<Slots>(map: SlotMap<Slots>, object: object, name: string): Slots {
+  const slots = getSlots(map, object);
+  if (slots === undefined) throw typeError(`receiver is not a Temporal.${name}`);
+  return slots;
+}
+
 export function hasSlots<Slots>(map: SlotMap<Slots>, object: object): boolean {
   return apply(weakMapHas, map, [object]);
 }
@@ -53,14 +62,10 @@ export const datePrototype: object = Date.prototype;
 export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const TO_STRING_TAG: typeof Symbol.toStringTag = Symbol.toStringTag;
 
-/**
- * The errors of the library. The two functions name the constructor when they are called: before #8663 the Prepared path
- * could not construct them through a value.
- */
 export function rangeError(message: string): RangeError {
-  return new RangeError(message);
+  return new rangeErrorClass(message);
 }
 
 export function typeError(message: string): TypeError {
-  return new TypeError(message);
+  return new typeErrorClass(message);
 }

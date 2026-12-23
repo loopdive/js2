@@ -30,7 +30,7 @@ import { realmConstructorId, type RealmConstructor } from "./builtin-prototype-k
 import { createDataElement, emptyArray } from "./dynamic-array-like.js";
 import { forEachIterated } from "./dynamic-for-of.js";
 import { hasProperty, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getOfObject } from "./dynamic-proxy.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
@@ -90,7 +90,10 @@ function installErrorCause(
       carried(options, target),
       ...instrs,
       ...hasProperty(b, instr, target, key, has, "cause"),
-      statementIf(has, [...getOfObject(b, instr, target, key, cause), ...defineHidden(b, error, key, cause)]),
+      statementIf(has, [
+        objectOperation(b, "get", [target, key, target], cause),
+        ...defineHidden(b, error, key, cause),
+      ]),
     ]),
   ];
 }

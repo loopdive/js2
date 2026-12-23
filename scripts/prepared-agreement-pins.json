@@ -9,9 +9,12 @@
     "tests/helpers/prepared-compile-after-rpc.ts",
     "tests/helpers/function-expression-cases.ts",
     "tests/equivalence/helpers.ts",
+    "tests/fixtures/ir-text/",
+    "scripts/annotate-ir.mts",
     "scripts/prepared-agreement-pins.json"
   ],
   "files": [
+    { "path": "tests/issue-8838-annotated-ir.test.ts", "seconds": 5 },
     { "path": "tests/issue-7354-f1-function-expressions.test.ts", "seconds": 23 },
     { "path": "tests/issue-7354-f1b-function-objects.test.ts", "seconds": 29 },
     { "path": "tests/issue-7354-f2-calls-through-values.test.ts", "seconds": 33 },

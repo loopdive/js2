@@ -21,7 +21,8 @@ import {
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
+import type { ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import { eachStoredGlobalKey, type GlobalObjectOperands, type TableWalkLocals } from "./global-key-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 /**
@@ -83,11 +84,6 @@ export interface RealmFamilyOperands {
     readonly guarded?: true;
     /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
-    readonly scriptProperties?: readonly string[];
-    /** (#7372 slice 3) With the global object: keys no realm property answers, until a write creates one. */
-    readonly createdProperties?: readonly string[];
-    /** (#8045, #8143) With the global object, where its own keys are known: those beyond the ones stored on it. */
-    readonly globalEnumeration?: GlobalObjectEnumeration;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
@@ -164,10 +160,12 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   });
 }
 
-type RealmSeedOperands = RealmFamilyOperands & {
-  readonly undefinedGlobal: number;
-  readonly boxedBooleanTypeIdx: TypeHandle;
-};
+type RealmSeedOperands = RealmFamilyOperands &
+  ArgumentVectorTypes & {
+    readonly undefinedGlobal: number;
+    readonly boxedBooleanTypeIdx: TypeHandle;
+    readonly globalObject?: GlobalObjectOperands;
+  };
 
 /**
  * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
@@ -223,12 +221,13 @@ function define(d: RealmSeedOperands, target: readonly Instr[], property: RealmF
 }
 
 /**
- * The members' own properties (on their bags), then the objects', then (#7574) the root's; last, once nothing more is
+ * The members' own properties (on their bags), then the objects', (#8718) the program's bindings on the global object
+ * (`walk`: free locals), then (#7574) the root's; last, once nothing more is
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
  * identity-only object, (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object, and
  * (#8150) the guard mark on each guarded object.
  */
-export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
+export function realmFamilySeed(d: RealmSeedOperands, walk: TableWalkLocals): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
     global(entry.singleton),
     { op: "ref.as_non_null" },
@@ -244,17 +243,17 @@ export function realmFamilySeed(d: RealmSeedOperands): Instr[] {
   ];
   return [
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
-    ...d.objects.flatMap((object) => [
-      ...object.properties.flatMap((property) => define(d, [global(object.global)], property)),
-      ...(object.scriptProperties ?? []).flatMap((key): Instr[] => [
-        global(object.global),
-        ...d.text(key),
-        global(d.undefinedGlobal),
-        { op: "extern.convert_any" },
-        { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
-        { op: "call", funcIdx: d.defineDataBody },
-        { op: "drop" },
-      ]),
+    ...d.objects.flatMap((object) =>
+      object.properties.flatMap((property) => define(d, [global(object.global)], property)),
+    ),
+    ...eachStoredGlobalKey(d, walk, (name) => [
+      global(d.globalObject!.object),
+      ...name,
+      global(d.undefinedGlobal),
+      { op: "extern.convert_any" },
+      { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
+      { op: "call", funcIdx: d.defineDataBody },
+      { op: "drop" },
     ]),
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
     ...d.entries.flatMap((entry) => marks(bag(entry), entry)),
