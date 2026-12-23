@@ -25,8 +25,8 @@ realm held no `Object.prototype` and the read stopped at a named abort.
 
 Two defects appear once more realms hold the root:
 
-- `Symbol("foo").description` answered `undefined` in any program that holds `Object.prototype`. This is wrong on main
-  today (`var p = Object.prototype;` is enough).
+- `Symbol("foo").description` answered `undefined` in any program that holds `Object.prototype`. #8659 fixed the same
+  defect on main first; this branch takes that fix and keeps only its test.
 - A store such as `sym.toString = 0` aborted whenever the primitive's prototype chain held the key.
 
 ## Implementation Plan
@@ -34,14 +34,13 @@ Two defects appear once more realms hold the root:
 1. **Which programs hold the root** (`src/ir/objects/source-plain-objects.ts`): `readsRootMember` asks of each member
    access the source scan already visits whether it reads a key of `OBJECT_FAMILY_ROOT_KEYS`. Such a read adds the
    `object` family. A store reads nothing and adds nothing.
-2. **Symbol `description`** (`dynamic-member-access.ts`): the shortcut that answers every receiver kind with one Get
-   skips it, as it already skips a string's own keys.
-3. **Stores on a primitive**: a contract `js.object.set-on-primitive` beside `js.object.set`. OrdinarySet with a
+2. **Stores on a primitive**: a contract `js.object.set-on-primitive` beside `js.object.set`. OrdinarySet with a
    primitive receiver calls a setter it finds and otherwise answers `false`. Both bodies share the chain lookup and the
    test of the found property (`lookupWritable`, `writableOrAnswer`), taken out of the existing Set body. The abort
    and its separate `has` probe go away.
 
-**Reuse and removal:** no new source scan, no second copy of the Set rules, one abort removed.
+**Reuse and removal:** no new source scan, no second copy of the Set rules, one abort removed. Three contract rows
+of `native-source-objects.ts` that differed only in signature and builder become one helper (`createRow`).
 
 **Acceptance**
 
@@ -52,7 +51,7 @@ A computed key on a primitive (`"s"[k] = v`) keeps its abort.
 
 ## Results
 
-Test262 on the IR path (`TEST262_COMPILER_PATH=ir`, standalone), 2026-12-23, this branch before its last merge of main:
+Test262 on the IR path (`TEST262_COMPILER_PATH=ir`, standalone), 2026-12-23, this branch before it merged main 2026-12-23:
 
 | Set | Result |
 |---|---|
@@ -63,7 +62,7 @@ The six: `String/prototype/constructor/S15.5.4.1_A1_T2`, `String/prototype/S15.5
 `Number/prototype/S15.7.3.1_A2_T1`, `Number/prototype/S15.7.4_A1`, `language/types/object/S8.6.2_A3`.
 
 A first version made every mention of a root name, a store included, hold the root. It lost three Symbol files of the
-420, which led to parts 2 and 3.
+420, which led to part 2 and to the rule that a store adds nothing.
 
 **Still a named abort:** a member read as a value off a boolean whose prototype the realm does not hold
 (`var t = true; typeof t.toString` in strict code).

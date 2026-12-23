@@ -190,7 +190,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
-import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
+import { PROXY_ROWS, proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -351,6 +351,7 @@ function objectStaticOperands(
   return {
     objectTypeIdx: layouts.object.typeIndex,
     errorTypeIdx: errors.type.typeIndex,
+    ...proxyOperand(tx, dependencies),
     anyValueTypeIdx: values.types.anyValue.typeIndex,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
     match: k.match.handle,
@@ -534,7 +535,11 @@ const STRING_INDEX_OF = {
 const BUFFER_ROWS = Object.fromEntries(
   BUFFER_FAMILY_CONTRACTS.map((name) => [name, { binds: ({ buffers }) => buffers!.contracts[name]! } satisfies Row]),
 ) as Record<BufferFamilyContract, Extract<Row, { binds: unknown }>>;
-/** The contracts the realm serves. A new realm-served contract is one row. */
+/** A row whose body needs only the operands of an object creation, and whose parameters are all externref. */
+function createRow(arity: number, results: ValType[], build: typeof buildSourceObjectCreateDefinition) {
+  const params = Array.from({ length: arity }, () => EXTERNREF);
+  return { signature: { params, results }, body: (d: NativeSourceObjectDependencies) => build(createOperands(d)) };
+}
 function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { body: Body }> {
   return {
     signature: {
@@ -555,6 +560,7 @@ function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { bod
   };
 }
 
+/** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
   "js.object.create-regexp": {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
@@ -997,18 +1003,9 @@ const ROWS = {
       });
     },
   },
-  "js.object.create-default": {
-    signature: { params: [], results: [EXTERNREF] },
-    body: (dependencies) => buildSourceObjectCreateDefinition(createOperands(dependencies)),
-  },
-  "js.object.create-with-prototype": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies) => buildSourceObjectCreateWithPrototypeDefinition(createOperands(dependencies)),
-  },
-  "js.object.set-prototype-link": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
-    body: (dependencies) => buildSourceObjectSetPrototypeLinkDefinition(createOperands(dependencies)),
-  },
+  "js.object.create-default": createRow(0, [EXTERNREF], buildSourceObjectCreateDefinition),
+  "js.object.create-with-prototype": createRow(1, [EXTERNREF], buildSourceObjectCreateWithPrototypeDefinition),
+  "js.object.set-prototype-link": createRow(2, [], buildSourceObjectSetPrototypeLinkDefinition),
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
@@ -1058,12 +1055,11 @@ const ROWS = {
   "js.object.global-binding-object": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => {
-      const object = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID);
-      if (!object) fail("global binding requires a held global object");
-      return {
-        locals: [],
-        body: readBuiltinRealmGlobal(nativeBuiltinFunctionOperands(tx, kernel), tx.physicalIndex(object.global)),
-      };
+      const { global } =
+        kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID) ??
+        fail("global binding requires a held global object");
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      return { locals: [], body: readBuiltinRealmGlobal(operands, tx.physicalIndex(global)) };
     },
   },
   "js.object.computed-known": {
@@ -1341,6 +1337,7 @@ const ROWS = {
   },
   "js.object.own-names": ownKeyListRow("js.object.own-names"),
   "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
+  "js.object.own-symbols": ownKeyListRow("js.object.own-symbols"),
   "js.object.own-keys": ownKeyListRow("js.object.own-keys"),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
