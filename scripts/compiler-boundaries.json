@@ -543,6 +543,7 @@
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
         "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+        "src/runtime/wasmgc/values/module-namespace-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -14626,6 +14627,14 @@
       "nextBoundary": "Pure TypeScript-AST export-graph resolver (ResolveExport over the program's source files, #8093/#8164); depends only on ts-api. Move with the frontend inventory when it is split from ir-core."
     },
     {
+      "path": "src/ir/modules/module-namespace-objects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8162",
+      "nextBoundary": "Emits a module's namespace object in its module-init from the export-graph resolver's names (#8162). Move with module-init-chunk-lowering.ts and module-export-resolution.ts when the frontend is split from ir-core."
+    },
+    {
       "path": "src/ir/modules/prepared-import-refusals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17125,6 +17134,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/module-namespace-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

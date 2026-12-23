@@ -579,7 +579,6 @@ export function programDynamicContracts(
         checker,
         startupSources,
         sourceFiles,
-        input.inventoryOptions?.resolvedDependencies,
         moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -653,6 +652,7 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      moduleNamespaces: declarationValues.some(ts.isSourceFile),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -691,7 +691,7 @@ export function programDynamicContracts(
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
-    input.inventoryOptions?.resolvedDependencies,
+    moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,

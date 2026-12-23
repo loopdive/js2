@@ -32,6 +32,7 @@ import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.j
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
+import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
 import type {
   IrModuleBindingDeclaration,
@@ -78,7 +79,7 @@ export function sourceDynamicProvenance(
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  moduleExports: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
@@ -132,7 +133,7 @@ export function sourceDynamicProvenance(
   const classify = irOwnedScriptVarHome(
     checker,
     startupSources,
-    resolvedDependencies,
+    moduleExports,
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
   );

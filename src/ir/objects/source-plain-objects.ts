@@ -255,6 +255,7 @@ interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly moduleNamespaces?: boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -356,7 +357,9 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
- * (#8588) whether the checker resolves a member name to a property only the program declares.
+ * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.moduleNamespaces`:
+ * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key, neither of
+ * which the source spells.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -365,7 +368,13 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  {
+    codeStrictness,
+    generatorObjects = false,
+    stringTyped = () => false,
+    declaresMember,
+    moduleNamespaces = false,
+  }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -391,6 +400,8 @@ export function programObjects(
   let argumentLists = false;
   let replacesWithFunction = false;
   let listsOwnKeys = false;
+  // (#8162, #8582) A module namespace object and the groups of `Object.groupBy` have no prototype.
+  let rootless = moduleNamespaces;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -496,8 +507,7 @@ export function programObjects(
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
     if (makesRealmArray(objectStatic)) realmFamilies.add("array");
-    // (#8582) The groups have no prototype. With the root held, their conversion walks that chain and throws.
-    if (objectStatic === "groupBy") realmFamilies.add("object");
+    rootless ||= objectStatic === "groupBy";
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
@@ -545,6 +555,9 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  // With the root held, a conversion of an object without a prototype walks its chain and throws.
+  if (rootless) realmFamilies.add("object");
+  if (moduleNamespaces) realmFamilies.add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray") || realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
   if (realmFamilies.has("typedArray") || realmFamilies.has("proxy")) realmFamilies.add("array"); // proxy trap arguments

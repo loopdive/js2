@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
+import { importedNames } from "../analysis/ast-scope.js";
 
 /**
  * (#7113) Does the module declare `name` at top level — as a function only,
@@ -14,13 +15,10 @@ export function moduleDeclares(file: ts.SourceFile, name: string, functionsOnly:
     if (ts.isVariableStatement(statement)) {
       return statement.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name);
     }
-    const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-    if (clause === undefined) return false;
-    if (clause.name?.text === name) return true;
-    const bindings = clause.namedBindings;
-    if (bindings === undefined) return false;
-    return ts.isNamespaceImport(bindings)
-      ? bindings.name.text === name
-      : bindings.elements.some((element) => element.name.text === name);
+    return importsName(statement, name);
   });
 }
+
+/** Whether `statement` is an import declaration that binds `name`. */
+export const importsName = (statement: ts.Statement, name: string): boolean =>
+  ts.isImportDeclaration(statement) && importedNames(statement).includes(name);

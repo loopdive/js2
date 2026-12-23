@@ -373,13 +373,14 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
       // `export { name }` of one is refused at the export join, whose witness must have a slot.
-      const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+      // (#8162) Another source's export is internal linkage, as a function's is.
+      const modified = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
         // A Boolean global keeps its own `i32` storage, which no global export presents.
         const kind = primitiveKind(input.checker.getTypeAtLocation(declaration));
         const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
-        if (exported && !slot)
+        if (modified && exportLeavesProgram(declaration, input) && !slot)
           gap(
             "declaration",
             "non-numeric-boundary",
@@ -579,7 +580,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
