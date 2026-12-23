@@ -76,7 +76,6 @@ const compile = method("RegExp.prototype")(["compile", 2, ["RegExpInitialize"]])
 const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%Array%": [method("Array")(["fromAsync", 1, ["GetIterator", "Await"]])],
   "%Array.prototype%": [unscopables],
-  "%ArrayBuffer.prototype%": [method("ArrayBuffer.prototype")(["resize", 1, ["ToIndex", "HostResizeArrayBuffer"]])],
   "%DataView.prototype%": ["BigInt64", "BigUint64", "Float16"].flatMap((element) => [
     dataView([`get${element}`, 1, ["GetViewValue"]]),
     dataView([`set${element}`, 2, ["SetViewValue"]]),
