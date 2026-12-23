@@ -53,9 +53,11 @@ On main one generator frame is planned nine times (counted): in the setup, at it
 
 ## Limit of the check
 
-The shared mechanism trusts that a frozen record holds only frozen parts. The self-checks, which tests and CI switch on,
-verify that and refuse to plan such an input. A production compile does not verify it, as everywhere else on
-this path (#7380).
+The shared mechanism trusts that a frozen record holds only frozen parts. The self-checks verify that and refuse to plan
+such an input. They are on in vitest, but off in a production compile and in the test262 workers
+(`scripts/compiler-pool.ts`). There a frozen record around a part that can still change would count as settled, and a later
+change of that part would go unnoticed. The review found no real program that reaches this. The rule is the one of #7380 for
+the whole path.
 
 ## Result
 
@@ -78,4 +80,6 @@ five Promise files and three small generator and TypedArray programs on main, an
 PR 8459.
 
 `tests/issue-3527-native-frame-execution.test.ts` has three cases for the check: a list changed after the reservation, a
-frozen record around an open list, and the input of a real program, which is planned once.
+frozen record around an open list, and a compile of a real generator program, which plans its frame once. The last one
+fails when the input record is not frozen in `async-frame-setup.ts` (two plans instead of one: the finished
+setup is frozen as a whole with its input, so not all nine come back).
