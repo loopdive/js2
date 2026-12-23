@@ -15,7 +15,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { indexKey, setLength } from "./dynamic-array-like.js";
+import { INDEX, readSlot, writeSlot, successor } from "./dynamic-index-loop.js";
+import { forEachIterated } from "./dynamic-for-of.js";
+import { namedKey, realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -79,5 +83,50 @@ function arrayOf(
       const [instrs, key] = keyOf(index);
       return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
     }),
+  ];
+}
+
+type LiteralCall = Extract<IrInstr, { kind: "call" }>;
+
+/** ArrayAccumulation on a fresh array. Define data properties without invoking inherited setters. */
+function append(
+  b: ObjectStaticBuilders,
+  array: IrValueId,
+  index: IrValueId,
+  value: IrValueId,
+  next: IrValueId,
+): IrInstr[] {
+  const key = b.fresh(),
+    word = b.fresh();
+  return [
+    ...indexKey(b, index, key),
+    numberConst(FULL_DATA_DESCRIPTOR, word),
+    realmCall("js.object.define-data", [array, key, value, word]),
+    ...successor(b, index, next),
+  ];
+}
+
+export function appendArrayElement(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+  const [array, index, value] = instr.args as [IrValueId, IrValueId, IrValueId?];
+  if (value !== undefined) return append(b, array, index, value, instr.result!);
+  const length = namedKey(b, "length");
+  return [
+    ...successor(b, index, instr.result!),
+    ...length.instrs,
+    ...setLength(b, instr, "array literal", array, length.key, instr.result!),
+  ];
+}
+
+export function spreadArrayElements(b: ObjectStaticBuilders, instr: LiteralCall): IrInstr[] {
+  const [array, index, iterable] = instr.args as [IrValueId, IrValueId, IrValueId];
+  const slot = b.slot("array spread index", INDEX);
+  return [
+    writeSlot(slot, index),
+    ...forEachIterated(b, instr, iterable, "array spread", (value) => {
+      const current = b.fresh(),
+        next = b.fresh();
+      return [readSlot(slot, current), ...append(b, array, current, value, next), writeSlot(slot, next)];
+    }),
+    readSlot(slot, instr.result!),
   ];
 }
