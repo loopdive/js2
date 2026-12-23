@@ -118,3 +118,7 @@ Left open, the same on main:
   3. A wrong sentence in the comment at `Question` ("the dynamic value, which every use of them accepts"): gone with the
      question.
   4. Two mechanisms, `converts` and the walk: listed above.
+- **Third review** (the merge with main d80713a39e), about 1,300 programs on each side: no wrong answer, and one program that main
+  runs and this change does not. A function that nothing calls holds `x.foo` for a number `x` and the hash loop of #8787. On main
+  the abort for `x.foo` hid the crash of that loop; now the program is refused, as it is on main without the `x.foo`. It goes with
+  #8787.

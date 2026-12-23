@@ -900,7 +900,7 @@ export function callNativeMemberWithValues(
   );
 }
 
-function nativeClosureWithValues(
+export function nativeClosureWithValues(
   builder: IrFunctionBuilder,
   callee: IrValueId,
   receiver: IrValueId,

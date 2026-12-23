@@ -339,6 +339,11 @@ export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
