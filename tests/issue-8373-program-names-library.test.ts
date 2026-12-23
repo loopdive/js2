@@ -169,6 +169,23 @@ it(
 );
 
 it(
+  "may export its bindings, as a program of its own may",
+  async () => {
+    const exported = `const extra = { n: 1 }; var total = 2; let count = 3; function mine() { return 4; }
+Toolbox.sum = () => { total += 1; count++; return extra.n + total + count + [mine][0](); };`;
+    const text = `${BODY}${exported}export { extra, total, count, mine };\n`;
+    await yieldToRpc();
+    await agreesWithNode(
+      `${HEAD}add(Toolbox.sum()); add(Toolbox.sum());`,
+      true,
+      { ...options, realmLibraries: [{ ...supply, text }] },
+      (body) => inNode(body, BODY + exported),
+    );
+  },
+  TIMEOUT,
+);
+
+it(
   "is found by every way to spell its key",
   async () => {
     await yieldToRpc();
