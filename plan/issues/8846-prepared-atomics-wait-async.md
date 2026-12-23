@@ -65,7 +65,7 @@ timeout. `Date.now()` shows none of it, as with `Atomics.wait` since #8540.
 | --- | --- |
 | `dynamic-agent-waiters.ts` (new, beside `dynamic-promise-jobs.ts`) | the waiter list: add, notify, time out; the drain with timeouts around `drainJobs` |
 | `dynamic-atomics.ts` | `wait` becomes DoWait with a mode, `blocking` or `promised`; `notify` reads its count and wakes; `pause`, which takes no parameter, is `undefined` |
-| `dynamic-value-types.ts` | `nullCarrier`, for the head and `dynamic-error-constructors.ts` alike |
+| `dynamic-error-constructors.ts` | takes `nullConst` of `dynamic-value-types.ts`, as the waiter list does |
 | `atomics-methods.ts` | the two rows; the list of unmodelled keys goes |
 | `source-plain-objects.ts` | a program that spells `waitAsync` holds the Promise family |
 | `js.object.agent-waiters` | one contract, the root of the list: a global of `native-realm-promises.ts`, reserved where used |
@@ -129,12 +129,14 @@ A fresh reader's findings of 2026-12-23 on head 792c083710, and the answers:
 | Finding | Answer |
 | --- | --- |
 | `pause` threw for a count that is no integral Number. The specification's `Atomics.pause ( )` (tc39/ecma262 main, `sec-atomics.pause`, read 2026-12-23) has no parameter and returns `undefined` | fixed: `pause` is the undefined intrinsic; two tests replace the old one: `undefined` for 1.5, `"1"`, `{}`, `Infinity` and five more, and agreement with node on the rest. The split of `dynamic-number-predicates.ts`, made for `pause` alone, is taken back: the file is main's |
-| `noWaiter` repeated `noMessage` of `dynamic-error-constructors.ts` | fixed: one `nullCarrier` in `dynamic-value-types.ts`, which both use |
+| `noWaiter` repeated `noMessage` of `dynamic-error-constructors.ts` | fixed: both use `nullConst` of `dynamic-value-types.ts`, the shared helper main brought meanwhile |
 | `dynamic-promise-statics.ts` exported a second, different `numberOf` | fixed: it is `numberElement` |
 | `notifyWaiters` never used the time that `agentHead` always read | fixed: `readNow` reads it where it is used; the end of a timeout reads it only if a waiter expires |
 
-The null carrier is still written out in twelve other places, left for a clean-up of their own: `regexp-global-match.ts`,
-`dynamic-function-methods.ts`, `dynamic-string-split.ts`, `dynamic-iterator-objects.ts`, `dynamic-async-generator-queue.ts`,
-`dynamic-symbol.ts`, `dynamic-promise-statics.ts` (`tryCall`), `dynamic-realm-calls.ts`, `dynamic-function-operations.ts`,
-`dynamic-raw-json.ts`, `dynamic-value-legalization.ts` and `builtin-method-algorithms.ts`.
+The null carrier is still written out in ten other places, left for a clean-up of their own: `regexp-global-match.ts`,
+`dynamic-function-methods.ts`, `dynamic-string-split.ts`, `dynamic-async-generator-queue.ts`, `dynamic-promise-statics.ts`
+(`tryCall`), `dynamic-realm-calls.ts`, `dynamic-function-operations.ts`, `dynamic-raw-json.ts`,
+`dynamic-value-legalization.ts` and `builtin-method-algorithms.ts`.
 
+After the fixes, on the merge with main 5bbb7fae62 (2026-12-23): `waitAsync` 29 of 32, `pause` 5 of 5 and `notify` 25 of
+29 pass, as before.

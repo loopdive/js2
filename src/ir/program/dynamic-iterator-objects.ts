@@ -24,7 +24,7 @@ import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
-import { CARRIER, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, booleanConst, booleanOf, nullConst, numberConst } from "./dynamic-value-types.js";
 
 const [NEXT] = ITERATOR_OBJECT_METHODS;
 
@@ -117,8 +117,12 @@ function stepValue(
   };
 }
 
+/** The object and the index slot of the iterator object `receiver` written. */
+export const advanceIterator = (receiver: IrValueId, object: IrValueId, index: IrValueId): IrInstr =>
+  realmCall("js.object.iterator-advance", [receiver, object, index]);
+
 /** CreateIterResultObject(`undefined`, true) into `result`. */
-function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
+export function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
   const value = b.fresh();
   return [b.intrinsic(instr, "js.value.undefined", [], value), ...doneResult(b, instr, value, result)];
 }
@@ -135,8 +139,6 @@ export function iteratorObjectNext(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver } = call;
-  const advance = (object: IrValueId, index: IrValueId): IrInstr =>
-    realmCall("js.object.iterator-advance", [receiver, object, index]);
   const step =
     (object: IrValueId): Arm =>
     (r) => {
@@ -147,17 +149,13 @@ export function iteratorObjectNext(
           next.end === undefined ? [following, successor(b, next.position, following)] : [next.end, []];
         return [
           ...past,
-          advance(object, end),
+          advanceIterator(receiver, object, end),
           ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
           booleanConst(false, done),
           ...iterResult(b, instr, value, done, s),
         ];
       };
-      const ended: Arm = (s) => [
-        { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-        advance(none, index),
-        ...exhausted(b, instr, s),
-      ];
+      const ended: Arm = (s) => [nullConst(none), advanceIterator(receiver, none, index), ...exhausted(b, instr, s)];
       return [
         realmCall("js.object.iterator-index", [receiver], index),
         ...next.instrs,

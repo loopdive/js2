@@ -78,9 +78,11 @@ import {
   dynamicMemberWrite,
   type MemberAccessBuilders,
 } from "./dynamic-member-access.js";
+import { propertyErrorOfHelper, propertyErrorValue } from "./dynamic-property-errors.js";
 import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
-import { argumentsCount, dynamicCurrentThis, dynamicInstanceOf } from "./dynamic-function-operations.js";
+import { argumentsCount, dynamicInstanceOf } from "./dynamic-function-operations.js";
+import { dynamicCurrentThis, sloppyThis } from "./dynamic-this-binding.js";
 import {
   dynamicEvaluatedKey,
   dynamicHasProperty,
@@ -98,6 +100,7 @@ import { dynamicJsonStringify, sharedJsonSerialize } from "./dynamic-json-string
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
+  BIND_THIS_HELPER,
   JSON_FORMAT_HELPER,
   JSON_SERIALIZE_HELPER,
   ARRAY_FROM_HELPER,
@@ -314,6 +317,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [JSON_FORMAT_HELPER, sharedJsonSerialize],
   [ARRAY_FROM_HELPER, sharedArrayFrom],
   [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
+  [BIND_THIS_HELPER, (b, call) => sloppyThis(b.functionOperations, call, call.args[0]!, call.result!)],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
   ...OBJECT_OPERATION_ALGORITHMS,
 ]);
@@ -419,6 +423,7 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     propertyReadBase: readBase.target,
+    sharedPropertyErrors: program.sharedToPrimitive === true,
     errors,
     objects: program.objects,
     stringOf,
@@ -576,6 +581,9 @@ export function legalizeDynamicValues(
         if (helper !== undefined) return helper(objectStatics, instr);
         const builtin = symbol === undefined ? undefined : builtinOfHelper(symbol);
         if (builtin !== undefined) return dynamicBuiltinFunction(objectStatics, instr, builtin);
+        const sentence = symbol === undefined ? undefined : propertyErrorOfHelper(symbol);
+        if (sentence !== undefined)
+          return propertyErrorValue(memberAccess, instr, sentence, instr.args[0]!, instr.result!);
         if (symbol !== undefined && isConstructHelper(symbol)) return constructFunction(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);

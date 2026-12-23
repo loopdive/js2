@@ -5,10 +5,10 @@
 
 import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
-import { addBumpAllocator, type BumpAllocator } from "./bump-allocator.js";
-import type { CallMemory } from "./call-memory.js";
+import type { BumpAllocator } from "./bump-allocator.js";
 import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, i64, loop, op, set, tee, trapIf } from "./emit.js";
+import type { MemoryRegions } from "./memory-regions.js";
 import type { ModuleSink } from "./module-sink.js";
 import {
   checkRange,
@@ -28,25 +28,25 @@ export class Heap {
   readonly #sink: ModuleSink;
   readonly #types: DeclaredTypes;
   readonly #layouts: Layouts;
-  readonly #calls: CallMemory;
-  readonly #firstFree: number;
-  #allocator: BumpAllocator | undefined;
+  readonly #regions: MemoryRegions;
+  readonly #allocator: BumpAllocator;
 
-  constructor(sink: ModuleSink, types: DeclaredTypes, layouts: Layouts, calls: CallMemory, firstFree: number) {
+  constructor(
+    sink: ModuleSink,
+    types: DeclaredTypes,
+    layouts: Layouts,
+    regions: MemoryRegions,
+    allocator: BumpAllocator,
+  ) {
     this.#sink = sink;
     this.#types = types;
     this.#layouts = layouts;
-    this.#calls = calls;
-    this.#firstFree = firstFree;
+    this.#regions = regions;
+    this.#allocator = allocator;
   }
 
-  /** Undefined as long as nothing allocates. */
-  get allocator(): BumpAllocator | undefined {
-    return this.#allocator;
-  }
   /** `[payload bytes] -> []`: a new block of `type` in `address`, its header written but for the length of a sequence. */
   #block(type: number, address: number): Instr[] {
-    this.#allocator ??= addBumpAllocator(this.#sink, this.#firstFree);
     return [
       call(this.#allocator.allocate),
       set(address),
@@ -132,7 +132,7 @@ export class Heap {
     const [sequence, start, value, count, at, end] = [0, 1, 2, 3, 4, 5];
     return this.#sink.helper(`__fill_${type}`, [I32, I32, this.#element(type), I32], [], [I32, I32], () => [
       ...checkNonNullRange(sequence, start, count, layout),
-      ...this.#calls.written(sequence, value, this.#types.sequence(type).element),
+      ...this.#regions.written(sequence, value, this.#types.sequence(type).element),
       ...elementAddress(sequence, start, layout),
       tee(at),
       get(count),
@@ -166,7 +166,9 @@ export class Heap {
       ...checkNonNullRange(target, targetStart, count, layouts.to),
       ...checkNonNullRange(source, sourceStart, count, layouts.from),
       // What an older source refers to is older, too, or has been noticed when it was written there.
-      ...(this.#calls.holdsReferences(from) ? this.#calls.written(target, source, { kind: "ref", typeIdx: from }) : []),
+      ...(this.#regions.holdsReferences(from)
+        ? this.#regions.written(target, source, { kind: "ref", typeIdx: from })
+        : []),
       ...elementAddress(target, targetStart, layouts.to),
       ...elementAddress(source, sourceStart, layouts.from),
       get(count),

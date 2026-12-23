@@ -30,6 +30,10 @@ export interface Block<Op extends "block" | "loop", I> {
   blockType: BlockType;
   body: I[];
 }
+/** (#8531) `ofProgram`: a loop of the compiled program, not of a runtime body. Its passes may be many and allocate much. */
+export interface Loop<I> extends Block<"loop", I> {
+  ofProgram?: true;
+}
 export interface Conditional<I> {
   op: "if";
   blockType: BlockType;
@@ -44,7 +48,7 @@ export interface TryTable<I> {
 }
 export type NestedInstr =
   | Block<"block", NeutralInstr>
-  | Block<"loop", NeutralInstr>
+  | Loop<NeutralInstr>
   | Conditional<NeutralInstr>
   | TryTable<NeutralInstr>;
 
@@ -124,7 +128,7 @@ export type LoweredInstr =
   | Instr
   | ObjectOperation
   | Block<"block", LoweredInstr>
-  | Block<"loop", LoweredInstr>
+  | Loop<LoweredInstr>
   | Conditional<LoweredInstr>
   | TryTable<LoweredInstr>;
 

@@ -34,7 +34,7 @@ import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
-import { nullCarrier, numberConst, statementIf } from "./dynamic-value-types.js";
+import { nullConst, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
 /** (#8459) SuppressedError's operands before `message`, each its own property of that name. */
@@ -94,7 +94,7 @@ function installErrorCause(
 export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrValueId): IrInstr[] {
   const absent = b.fresh();
   return [
-    nullCarrier(absent),
+    nullConst(absent),
     ...createError(b, AGGREGATE_ERROR, absent, result),
     ...defineOwn(b, result, "errors", errors),
   ];
@@ -110,7 +110,7 @@ function errorWithMessage(
 ): IrInstr[] {
   const none = (r: IrValueId): IrInstr[] => {
     const absent = b.fresh();
-    return [nullCarrier(absent), ...createError(b, ctor, absent, r)];
+    return [nullConst(absent), ...createError(b, ctor, absent, r)];
   };
   const converted =
     (held: IrValueId) =>

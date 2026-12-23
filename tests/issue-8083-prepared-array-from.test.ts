@@ -70,18 +70,6 @@ var out = r1.args + r1[0] + r1[1] + r1.length + (r1 instanceof C) + "|" + r2.arg
   SLOW,
 );
 
-it(
-  "an iterable the realm does not iterate is refused by name",
-  async () => {
-    await abortsAtRunTime(
-      `function T() { return new Proxy({}, {}); } Array.of.call(T, 1);`,
-      runnerOptions(),
-      "Array.from or Array.of constructing a Proxy",
-    );
-  },
-  SLOW,
-);
-
 // IteratorClose on an abrupt mapper: a `return` the default array iterator inherits cannot be called without the
 // iterator object, so it is refused by name; an array-like has no iterator to close. node runs each in a fresh realm:
 // they write Object.prototype or %IteratorPrototype%.

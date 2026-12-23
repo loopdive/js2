@@ -352,6 +352,7 @@
         "src/backend/wasmgc/program/number-regions.ts",
         "src/backend/wasmgc/program/inline-own-data-read.ts",
         "src/backend/wasmgc/program/module-field-reads.ts",
+        "src/backend/wasmgc/program/module-boundary.ts",
         "src/backend/wasmgc/program/property-read-profile.ts",
         "src/backend/wasmgc/program/inherited-layout-pair.ts",
         "src/backend/wasmgc/program/internal-gc-carriers.ts",
@@ -2773,6 +2774,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/module-field-reads.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/module-boundary.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -14991,6 +14997,30 @@
       "nextBoundary": "Frontend source-shape classifier that refuses unsupported import-binding shapes at select for the Prepared path (#8093); move with the other source-admission helpers when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/ir/modules/module-evaluation-order.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8828",
+      "nextBoundary": "Module evaluation order over the requests of the program's source files (#8828), pure apart from the TypeScript statement kinds; moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/module-requests.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8828",
+      "nextBoundary": "Which import and re-export statements request a module once TypeScript's types are erased (#8828); needs the checker, and moves with the inventory builder (src/ir/identity.ts) when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/modules/early-module-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8828",
+      "nextBoundary": "Frontend source-shape refusal of reads that may run before their module on an import cycle (#8828); goes when the var and function homes are filled at link time (#8616), else moves with the other source-admission helpers."
+    },
+    {
       "path": "src/shared/var-declaration-lists.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20232,6 +20262,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-this-binding.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-operations.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20383,6 +20418,21 @@
     },
     {
       "path": "src/ir/program/dynamic-iterator-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-iterator-helper-object.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-lazy-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -20839,6 +20889,11 @@
     },
     {
       "path": "src/ir/program/builtin-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-property-errors.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -21722,6 +21777,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-revocable.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-proxy-tag.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -21843,12 +21903,12 @@
       "nextBoundary": "The front end's BigInt literal lowering (#8335): the TypeScript literal node's digits, then one helper call on the dynamic carrier; the TypeScript half moves with from-ast's frontend half."
     },
     {
-      "path": "src/backend/linear/bump-allocator.ts",
+      "path": "src/backend/linear/allocating-code.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
     {
-      "path": "src/backend/linear/call-memory.ts",
+      "path": "src/backend/linear/bump-allocator.ts",
       "state": "clean",
       "layer": "backend-linear"
     },
@@ -21878,7 +21938,17 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/live-variables.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/memory-regions.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

@@ -26,7 +26,7 @@ import {
   booleanConst,
   booleanOf,
   carried,
-  nullCarrier,
+  nullConst,
   numberConst,
   statementIf,
   sum,
@@ -66,7 +66,7 @@ const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, v
 function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
   const [none, zero, start, initial] = Array.from({ length: 4 }, b.fresh);
   return [
-    nullCarrier(none!),
+    nullConst(none!),
     numberConst(0, zero!),
     b.intrinsic(instr, "js.number.box", [zero!], start!),
     ...vectorOf(b, [none!, start!], initial!),
@@ -188,7 +188,7 @@ export function addWaiter(
     b.intrinsic(instr, "js.number.box", [position], boxedPosition),
     b.intrinsic(instr, "js.number.box", [deadline!], boxedDeadline),
     realmCall("js.object.create-promise", [], promise),
-    nullCarrier(none!),
+    nullConst(none!),
     ...vectorOf(b, [none!, buffer, boxedPosition, boxedDeadline, promise], waiter!),
     ...walkWaiters(b, head!, () => ({ instrs: [] }), last!),
     ...setElement(b, last!, WAITER.next, waiter!),
