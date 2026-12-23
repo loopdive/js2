@@ -68,8 +68,9 @@ Measured 2026-12-23 against the merge train 91639884a5.
 ## Left open
 
 - regexp does not run yet. `runBlock11` holds 417 `sum +=` statements, and each `s.replace(re, "")` on a dynamic receiver
-  is written in place, about 5 KB: the function gets 62,794 locals, over the engine's limit of 50,000. PR 8712 (#8757)
-  shares slots between locals; whether it is enough is not measured. The compile takes three minutes.
+  is written in place, about 5 KB: the function gets 62,794 locals, over the engine's limit of 50,000. With PR 8712
+  (#8757, locals share slots) merged in locally, regexp's setup, one run and teardown complete. The compile still takes
+  almost three minutes.
 - `n = s.charCodeAt(0)` with an annotated `s: string` is still refused by name: some lowerings answer it typed
   (`matchProvenCharRead`), so widening would box a number.
 - `n = num(1)` with an imported `num` whose result is a number is still refused by the flow rule: `callCarries` takes every
