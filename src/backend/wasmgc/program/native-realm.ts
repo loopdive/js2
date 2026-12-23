@@ -8,6 +8,7 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
+  SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
   DATE_PROTOTYPE_ID,
@@ -589,6 +590,7 @@ function reserveKernelResources(
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
         typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
         uint8ArrayText: heldRows.some(({ id }) => UINT8_ARRAY_FUNCTION_IDS.includes(id)),
+        sharedBuffers: heldRows.some(({ id }) => id === SHARED_ARRAY_BUFFER_PROTOTYPE_ID),
       })
     : undefined;
   const regexpUses = {
