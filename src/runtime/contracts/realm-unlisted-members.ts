@@ -104,10 +104,7 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%RegExp.prototype%": [
     { ...compile, properties: compile.properties.map(legacyProperty) },
-    regexpSymbol("match", 1, ["RegExpExec"]),
     regexpSymbol("matchAll", 1, ["SpeciesConstructor", "CreateRegExpStringIterator"]),
-    regexpSymbol("replace", 2, ["RegExpExec", "GetSubstitution"]),
-    regexpSymbol("search", 1, ["RegExpExec"]),
   ],
   "%Symbol.prototype%": [symbolMethod("Symbol.prototype", false)("toPrimitive", 1, ["ThisSymbolValue"])],
 };

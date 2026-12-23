@@ -19072,6 +19072,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/runtime/contracts/regexp-symbol-methods.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-well-known-symbols.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -19613,6 +19618,21 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/regexp-symbol-replace.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/get-substitution.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-symbol-protocol.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/regexp-search-result.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19902,6 +19922,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-html.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-statics.ts",
       "state": "clean",
       "layer": "ir-program"
     },

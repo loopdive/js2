@@ -55,6 +55,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
   isHeritageConstructor,
+  isNativeStringStatic,
   realmConstructorId,
   VALUE_CONSTRUCTORS,
   type RealmConstructor,
@@ -62,11 +63,13 @@ import {
   familiesOfMethodValue,
   type FamilyPrimitive,
   type HeritageConstructor,
+  type NativeStringStatic,
   type RealmFamily,
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
+import { REGEXP_SYMBOL_METHODS } from "../../runtime/contracts/regexp-symbol-methods.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -74,7 +77,6 @@ import {
   isStringHtmlMethod,
   REGEXP_EXEC_METHOD,
   STRING_MATCH_METHOD,
-  STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
@@ -431,7 +433,7 @@ export function programObjects(
   let iterates = false;
   let iteratesString = false;
   let readsString = false;
-  let namesFromCharCode = false;
+  const namedStringStatics = new Set<NativeStringStatic>();
   let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   let readsNumberFormat = false;
@@ -568,7 +570,7 @@ export function programObjects(
     ) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
         prototypeMethodNames.add(node.text);
-      namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
+      if (isNativeStringStatic(node.text)) namedStringStatics.add(node.text);
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
@@ -614,7 +616,7 @@ export function programObjects(
   // A program that names `Symbol` without holding the realm's refuses ToPrimitive of an object, which a detached
   // concat's body needs. A read of the property alone still returns the builtin.
   if (namesUnheldSymbol({ namesSymbol, realmFamilies })) methodValues.delete("concat");
-  if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
+  if (readsString) namedStringStatics.forEach((name) => methodValues.add(name));
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   // Indirect Object(value) takes an arbitrary primitive too.
   if ((methodValues.has("valueOf") || methodValues.has("Object")) && realmFamilies.has("object"))
@@ -650,6 +652,7 @@ export function programObjects(
     LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
       ? { readsDescriptors: true as const }
       : {}),
+    ...(namesSymbol ? { regexpSymbolMethods: regexpSymbolMethods(sourceFiles) } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),
@@ -671,6 +674,50 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/** The statics that answer an object's symbol keys, so that no program need spell one. */
+const SYMBOL_KEY_STATICS: ReadonlySet<string> = new Set([
+  "getOwnPropertySymbols",
+  "getOwnPropertyDescriptors",
+  "ownKeys",
+]);
+
+/** The name a member access spells: the `m` of `x.m` or `x["m"]`. */
+const memberName = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined => {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text;
+  return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : undefined;
+};
+
+/** The member of the identifier `Symbol` that `node` reads by its name. */
+const symbolMember = (node: ts.Node): string | undefined => {
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return undefined;
+  const owner = skipOuterExpressions(node.expression);
+  return ts.isIdentifier(owner) && owner.text === "Symbol" ? memberName(node) : undefined;
+};
+
+/**
+ * (#8389) `ProgramObjects.regexpSymbolMethods` of a program that names `Symbol`. Any use of `Symbol` but a call or a
+ * member spelled by its name hands it on, and so does `Symbol.prototype`, whose `constructor` it is. The remaining
+ * ways to it (a symbol's own `constructor`, `globalThis.Symbol`) stop by name or at run time.
+ */
+function regexpSymbolMethods(sourceFiles: readonly ts.SourceFile[]): ReadonlySet<string> {
+  const names = new Set<string>(REGEXP_SYMBOL_METHODS.map(({ name }) => name));
+  const spelled = new Set<string>();
+  let handedOn = false;
+  const visit = (node: ts.Node): void => {
+    const member = symbolMember(node);
+    if (member !== undefined && names.has(member)) spelled.add(member);
+    // @@split constructs by %RegExp%'s @@species, which this symbol can replace.
+    if (member === "species") spelled.add("split");
+    handedOn ||=
+      member === "prototype" ||
+      ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && SYMBOL_KEY_STATICS.has(node.text)) ||
+      (ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node) && !isInertIntrinsicUse(node));
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  return handedOn ? names : spelled;
 }
 
 function reserveArrayWrappers(
