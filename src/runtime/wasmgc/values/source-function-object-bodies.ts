@@ -24,7 +24,7 @@ import {
   type SourceObjectDefinition,
 } from "./source-object-bodies.js";
 
-/** Anyref keeps this layout structurally distinct from the externref ASCII authorization slot. */
+/** (#8327) Whether a function has a source text (`check`), or the text. */
 export function sourceTextBody(
   k: BuiltinFunctionPrototypeOperands,
   bag: number,
@@ -54,12 +54,7 @@ export function sourceTextBody(
     };
   return {
     locals: [],
-    body: [
-      ...object,
-      { op: "ref.cast", typeIdx: bag },
-      { op: "struct.get", typeIdx: bag, fieldIdx: k.firstSlot },
-      { op: "extern.convert_any" },
-    ],
+    body: [...object, { op: "ref.cast", typeIdx: bag }, { op: "struct.get", typeIdx: bag, fieldIdx: k.firstSlot }],
   };
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -110,7 +105,6 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly prototypeKey: readonly Instr[];
   readonly constructorKey: readonly Instr[];
   readonly callerKey: readonly Instr[];
-  readonly sourceText?: boolean;
   readonly methodBagType?: number;
   /** (#8038) Where the realm holds generator functions: the global of %GeneratorPrototype%. */
   readonly generatorPrototype?: number;
@@ -129,7 +123,6 @@ export function buildSourceFunctionInitDefinition(d: {
             ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype,
           ),
           get(5),
-          ...(d.sourceText ? [{ op: "any.convert_extern" } as Instr] : []),
           { op: "struct.new", typeIdx: methodBagType },
           { op: "extern.convert_any" },
         ];
