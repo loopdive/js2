@@ -151,6 +151,14 @@ it.each([
        for (var i = 0; i < names.length; i++) if (names[i].length === 6 && names[i][0] === "v") return [][names[i]]();
      })()`,
   ],
+  [
+    "a listed symbol",
+    `(function () {
+       var keys = Reflect.ownKeys(Array.prototype);
+       for (var i = 0; i < keys.length; i++)
+         if (typeof keys[i] === "symbol" && typeof [][keys[i]] === "function") return [][keys[i]]();
+     })()`,
+  ],
   ["a descriptor", `Object.getOwnPropertyDescriptor(Array.prototype, "val" + "ues").value.call([])`],
   ["Reflect.get", `Reflect.get([], "val" + "ues").call([])`],
 ])(

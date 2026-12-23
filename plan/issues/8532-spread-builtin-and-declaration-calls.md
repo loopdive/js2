@@ -102,6 +102,8 @@ Measured 2026-12-22.
   code, which installs no built-in caller.
 - A literal in a pattern ignores a replaced array iterator, and a spread literal does where another file of the program
   replaces it: #8604. A replacement by code run from text is not seen.
+- An iterator replaced through `getOwnPropertySymbols(Array.prototype)`, a `Proxy` trap or a parameter named `Object`
+  traps at run time, on d36e99f1e4 as well.
 - A file that writes a member of `Array.prototype` and also assigns a member under a symbol key
   (`C.prototype[Symbol.iterator] = f`) counts its spread literals at run time.
 - `f(...[k, 1])` with a dynamic `k` that holds a string and a typed `function f(a: number, b: number)` takes the element
