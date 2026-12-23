@@ -111,13 +111,13 @@ export function reserveNativeRealmRegExpResources(
   inputs: {
     readonly object: TypeReservation;
     readonly propMap: TypeReservation;
-    readonly matcher: TypeReservation;
-    readonly createMatcher: FunctionReservation;
+    readonly literals: ReturnType<typeof reserveNativeRegExpLiteralResources>;
     /** (#7699) Where the program constructs a RegExp from strings: the run-time pattern compiler. */
     readonly compiler?: NativeRegExpPatternCompiler;
   },
 ) {
-  const { object, propMap, matcher, createMatcher, compiler } = inputs;
+  const { object, propMap, compiler } = inputs;
+  const { carrier: matcher, matcher: createMatcher } = inputs.literals;
   const carrier = reserveSlotCarrier(tx, key + ":object", "$RegExpObject", object, [
     { name: "[[RegExpMatcher]]", type: { kind: "ref", typeIdx: matcher.typeIndex }, mutable: false },
   ]);

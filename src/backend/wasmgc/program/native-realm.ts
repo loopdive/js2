@@ -611,8 +611,7 @@ function reserveKernelResources(
     ? reserveNativeRealmRegExpResources(tx, key + ":regexp", {
         object: layouts.object,
         propMap: layouts.propMap,
-        matcher: regexpLiterals.carrier,
-        createMatcher: regexpLiterals.matcher,
+        literals: regexpLiterals,
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
       })
     : undefined;
