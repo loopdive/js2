@@ -115,7 +115,7 @@ export function collectFunctionOwnLocals(
   out: Set<string>,
   stopsAt: (node: ts.Node) => boolean = isFunctionScopeBoundary,
 ): void {
-  if (!isFunctionScopeBoundary(funcLike)) return;
+  if (!isFunctionScopeBoundary(funcLike) && !stopsAt(funcLike)) return;
   const decl = funcLike as ts.SignatureDeclaration;
   // Params (including destructuring binding identifiers)
   for (const p of decl.parameters ?? []) addBindingNames(p.name, out);
@@ -483,10 +483,13 @@ export function resolvesInFunctionVarEnvironment(identifier: ts.Identifier): boo
   return false;
 }
 
-/** Whether `scope` is a function whose variable environment binds `name` for the code in `child`, which must be its body. */
+/**
+ * Whether `scope` is a function, or (#8660) a class static block, whose variable environment binds `name` for the code
+ * in `child`, which must be its body.
+ */
 export function functionBodyBinds(scope: ts.Node, child: ts.Node, name: string): boolean {
   const fn = scope as ts.FunctionLikeDeclaration;
-  return isFunctionScopeBoundary(scope) && fn.body === child && functionVarEnvironment(fn).has(name);
+  return opensVarScope(scope) && fn.body === child && functionVarEnvironment(fn).has(name);
 }
 
 /**
