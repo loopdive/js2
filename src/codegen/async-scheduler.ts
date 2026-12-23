@@ -820,7 +820,7 @@ export interface PromiseExecutorClosures {
    * builtin-function metadata subtype (`{name: "", length: 1}`) both settle
    * closures carry, so `resolve`/`reject` escape as real function objects.
    */
-  capMetaTypeIdx: number;
+  capMetadataId: number;
   /** `$Promise` struct typeIdx. */
   promiseTypeIdx: number;
   /** `__promise_reject(promise, reason) -> reason` funcIdx (used by the executor-throw catch). */
@@ -938,7 +938,7 @@ export function ensurePromiseExecutorClosures(ctx: CodegenContext): PromiseExecu
       buildPromiseSettleClosureBody(
         {
           capTypeIdx,
-          capMetaTypeIdx,
+          capMetadataId: capMetaTypeIdx,
           capPromiseFieldIdx,
           guardTypeIdx,
           rejectionDispatchFuncIdx: promiseRejectionDispatcher(ctx),
@@ -972,7 +972,7 @@ export function ensurePromiseExecutorClosures(ctx: CodegenContext): PromiseExecu
     capTypeIdx,
     capPromiseFieldIdx,
     guardTypeIdx,
-    capMetaTypeIdx,
+    capMetadataId: capMetaTypeIdx,
     promiseTypeIdx,
     rejectFuncIdx,
   };

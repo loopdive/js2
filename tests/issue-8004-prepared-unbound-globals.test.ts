@@ -4,14 +4,12 @@
 // global object when the read runs (§9.1.1.2.1 HasBinding is HasProperty), wherever the closed-world proof that no
 // code creates it fails (here: the program reads a prototype and hands the global object on). `typeof` of a missing
 // one is "undefined", any other read throws a ReferenceError, and a property code creates on Object.prototype is
-// found; a write of a key the global object does not model still aborts by name, as before. The names the realm does
-// not hold include the later TypedArray constructors and the hosts' globals (`structuredClone`), as the test262
-// harness's feature tests expect. Node's answers come from a fresh realm, which has no host's globals; it drops
-// Float16Array, which this realm does not hold but Node 24+ ships (CI runs Node 25), so the oracle models this realm.
+// found, as one it creates on the global object under a key no source spells. The names the realm does not hold include
+// the later TypedArray constructors and the hosts' globals (`structuredClone`), as the test262 harness's feature tests
+// expect. Node's answers come from a fresh realm, which has no host's globals; it drops Float16Array, which this realm
+// does not hold but Node 24+ ships (CI runs Node 25), so the oracle models this realm.
 import { afterEach, expect, it, vi } from "vitest";
-import { runInNewContext } from "node:vm";
 import {
-  abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
   refusal,
@@ -75,16 +73,11 @@ var out = b.detached + "|" + shoutName("a") + "|" + threw;`),
 );
 
 it(
-  "a write of an unmodelled key of the global object aborts by name before any read of it",
-  async () => {
-    const frame = await abortsAtRunTime(
-      `${OPEN_WORLD}\nvar key = "created" + "Later"; g[key] = 4; var seen = typeof createdLater;`,
-      runnerOptions(),
-      undefined,
-      (body) => runInNewContext(body, {}),
-    );
-    expect(frame).toContain("unmodelled:%GlobalObject%");
-  },
+  "a write of the global object under a computed key creates the binding, a delete removes it",
+  async () =>
+    agrees(`${OPEN_WORLD}
+var key = "created" + "Later", before = typeof createdLater; g[key] = 4;
+var out = before + typeof createdLater + createdLater + (key in g) + delete g[key] + typeof createdLater;`),
   SLOW,
 );
 
