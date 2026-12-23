@@ -7,11 +7,8 @@ import type { IrBackendKind } from "./legality.js";
 import type { BackendEmitter } from "./emitter.js";
 import type { TypeConverter } from "./contract.js";
 import type { IrLowerResolver, IrLowerResult, IrLoweredValue, IrLoweredSignature } from "./lower-contracts.js";
-import {
-  lowerIrFunctionBody,
-  lowerIrTypeToValType,
-  projectIrFunctionSignatureWithConverter,
-} from "../lower-generic.js";
+import { lowerIrFunctionBody, projectIrFunctionSignatureWithConverter } from "../lower-generic.js";
+import { lowerIrTypeToValType } from "../lowering/value-types.js";
 import { NeutralEmitter } from "./neutral-emitter.js";
 import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 

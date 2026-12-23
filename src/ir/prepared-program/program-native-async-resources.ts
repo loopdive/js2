@@ -70,15 +70,7 @@ export function planNativePromiseResources(
       "native Promise resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native Promise resources: missing entry-source anchor",
-    );
-  }
   return deriveNativePromiseResourcePlan({
-    anchor: entry.id,
     functions: program.ir.functions,
     selectedFunctions: projection.prepared.functions,
     derivedUnits: program.derivedUnits,
@@ -281,10 +273,8 @@ export function planPreparedNativeDelayCombinatorResources(
       : Object.hasOwn(requests, "delaySignatureRequestId")
   )
     delayCombinatorInvalid("delay signature request must match selected delay demand");
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) delayCombinatorInvalid("missing entry-source anchor");
   return Object.freeze({
-    key: `native-delay-combinator:v1:${JSON.stringify(entry.id)}`,
+    key: "native-delay-combinator:v1",
     demands,
     promiseRequirements,
     requests: Object.freeze({

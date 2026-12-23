@@ -165,7 +165,6 @@ export function realmSourceFixture(displaced = false, decoded = false) {
   if (!requirements || requirements.units.length !== 2 || requirements.gaps.length)
     throw new Error("lost genuine source control population");
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: deriveNativeValueResourcePlan(program, projection, "native-string").anchor,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

@@ -8,18 +8,16 @@
  */
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
-export const ITERATOR_FIELD = Object.freeze({
-  object: OBJECT_FIELD.nextSeq + 1,
-  index: OBJECT_FIELD.nextSeq + 2,
-  kind: OBJECT_FIELD.nextSeq + 3,
-} as const);
+/** The private slots in field order, as offsets from the carrier's first. */
+export const ITERATOR_SLOT = Object.freeze({ object: 0, index: 1, kind: 2 } as const);
 
 export interface IteratorOperands {
   readonly iteratorTypeIdx: number;
+  /** (#8480) The index of the carrier's first private slot. */
+  readonly firstSlot: number;
 }
 export interface IteratorCreateOperands extends IteratorOperands {
   readonly objectTypeIdx: number;
@@ -55,13 +53,10 @@ export function buildIteratorCreate(d: IteratorCreateOperands): SourceObjectDefi
   };
 }
 
-/** `(iterator) -> slot`: the private slot `field` of the iterator. */
-export const buildIteratorField = (
-  d: IteratorOperands,
-  field: keyof typeof ITERATOR_FIELD,
-): SourceObjectDefinition => ({
+/** `(iterator) -> slot`: the private slot `slot` of the iterator. */
+export const buildIteratorField = (d: IteratorOperands, slot: keyof typeof ITERATOR_SLOT): SourceObjectDefinition => ({
   locals: [],
-  body: [...iterator(d), { op: "record.get", type: d.iteratorTypeIdx, field: ITERATOR_FIELD[field] }],
+  body: [...iterator(d), { op: "record.get", type: d.iteratorTypeIdx, field: d.firstSlot + ITERATOR_SLOT[slot] }],
 });
 
 /** `(iterator, object, index)`: the iterator's [[IteratedObject]] and next index written. */
@@ -71,10 +66,10 @@ export function buildIteratorAdvance(d: IteratorOperands): SourceObjectDefinitio
     body: [
       ...iterator(d),
       get(1),
-      { op: "record.set", type: d.iteratorTypeIdx, field: ITERATOR_FIELD.object },
+      { op: "record.set", type: d.iteratorTypeIdx, field: d.firstSlot + ITERATOR_SLOT.object },
       ...iterator(d),
       get(2),
-      { op: "record.set", type: d.iteratorTypeIdx, field: ITERATOR_FIELD.index },
+      { op: "record.set", type: d.iteratorTypeIdx, field: d.firstSlot + ITERATOR_SLOT.index },
     ],
   };
 }
