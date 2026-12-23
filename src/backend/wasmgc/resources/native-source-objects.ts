@@ -5,10 +5,10 @@
  * here, whose signature is the contract's and whose algorithm is the realm's own. A row either
  *   - adapts the realm (`create-default`, `get`, (#7354 O3) `set`, (#7354 O2b) `has`, (#7354 F1b) `init-function`,
  *     (#7354 C2) `create-with-prototype`, `inherits`, (#7377) `for-in-keys` and its list's `key-list-length`,
- *     `key-list-get`, (#7697) `parse-int`, `parse-float`, (#8400) `escape`, `unescape`):
+ *     `key-list-get`, (#7697) `parse-int`, `parse-float`, (#8400) `escape`, `unescape`, (#8572) `encode-uri`, …):
  *     a function this module reserves, with the contract's signature and a body (`source-object-bodies.ts`,
  *     `source-function-object-bodies.ts`, `own-key-walk-bodies.ts`, `argument-vector-bodies.ts`,
- *     `parse-number-bodies.ts`, `escape-bodies.ts`) over the realm's storage, kernel, descriptor and string-number
+ *     `parse-number-bodies.ts`, `escape-bodies.ts`, `uri-bodies.ts`) over the realm's storage, kernel, descriptor and string-number
  *     packs; or
  *   - binds a realm function as it is (`define-data`, (#7354 O2) `define-accessor`: the descriptor pack's public
  *     defines; (#7354 O4)
@@ -18,6 +18,7 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import { descriptorReaders } from "./native-descriptor-readers.js";
+import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
 import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
@@ -58,7 +59,7 @@ import {
   buildBigIntToStringDefinition,
 } from "../../../runtime/wasmgc/values/bigint-realm-bodies.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
-import type { BigIntCarrierTypes } from "../../../runtime/wasmgc/values/bigint-carrier-body.js";
+import { BIGINT_OPERATOR_ROWS, bigIntCarriers } from "./native-bigint-operator-rows.js";
 import {
   buildDateCivilFromDays,
   buildDateDaysFromCivil,
@@ -123,6 +124,11 @@ import { buildStringAffixDefinition, type StringAffix } from "../../../runtime/w
 import { buildStringRepeatDefinition } from "../../../runtime/wasmgc/values/string-repeat-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
+import {
+  skipLeadingWhitespace,
+  skipTrailingWhitespace,
+  trimStringBounds,
+} from "../../../runtime/wasmgc/values/string-whitespace.js";
 import { buildStringEscapeQuoteDefinition } from "../../../runtime/wasmgc/values/string-html-escape-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
@@ -130,6 +136,11 @@ import {
   buildParseIntDefinition,
 } from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { buildEscapeDefinition, buildUnescapeDefinition } from "../../../runtime/wasmgc/values/escape-bodies.js";
+import {
+  buildUriDecodeDefinition,
+  buildUriEncodeDefinition,
+  URI_MALFORMED,
+} from "../../../runtime/wasmgc/values/uri-bodies.js";
 import {
   builtinTypeError,
   hasSourceClosureLayout,
@@ -174,6 +185,7 @@ import {
   nativeRealmOwnKeyListDefinition,
   type NativeRealmArrays,
 } from "./native-realm-arrays.js";
+import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
@@ -247,12 +259,6 @@ const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 const I64 = { kind: "i64" } as const;
 const ANYREF = { kind: "anyref" } as const;
-/** (#7732) The realm's BigInt carrier types. */
-const bigIntCarriers = ({ type, wide, limbs }: NativeBigIntReservations): BigIntCarrierTypes => ({
-  narrow: type.typeIndex,
-  wide: wide.typeIndex,
-  limbs: limbs.typeIndex,
-});
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -516,6 +522,31 @@ const stringCaseRow: Row = {
     ],
   }),
 };
+/** (#8697) §22.1.3.32 TrimString of the ends `narrow` moves. */
+const stringTrimRow = (narrow: typeof trimStringBounds): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, flatten }, tx) =>
+    buildStringTrimDefinition(
+      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+      flatten.flatten.handle,
+      narrow,
+    ),
+});
+/** (#8572) A URI function's row: Encode or Decode (`build`) of param 0, `component` or not. */
+const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  literals: [URI_MALFORMED],
+  body: (dependencies, tx) => {
+    const { kernel } = dependencies;
+    const malformed = realmErrorThrow("URIError")(nativeBuiltinFunctionOperands(tx, kernel), kernel);
+    return build({
+      ...flatStringBindings(dependencies, tx),
+      params: 1,
+      keepsReserved: () => [{ op: "i32.const", value: component ? 0 : 1 }],
+      malformed: () => malformed(URI_MALFORMED),
+    });
+  },
+});
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF = {
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
@@ -717,6 +748,7 @@ const ROWS = {
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...BIGINT_OPERATOR_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
     signature: {
@@ -892,14 +924,9 @@ const ROWS = {
   },
   "js.object.string-to-upper": stringCaseRow,
   "js.object.string-to-lower": stringCaseRow,
-  "js.object.string-trim": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringTrimDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
-  },
+  "js.object.string-trim": stringTrimRow(trimStringBounds),
+  "js.object.string-trim-start": stringTrimRow(skipLeadingWhitespace),
+  "js.object.string-trim-end": stringTrimRow(skipTrailingWhitespace),
   "js.object.string-escape-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
@@ -952,6 +979,18 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: (dependencies, tx) => buildUnescapeDefinition(flatStringBindings(dependencies, tx)),
   },
+  // (#8402) Math.random: its one helper is the generator's step (`reserveMathRandom`), bound at reservation.
+  "js.object.math-random": {
+    signature: { params: [], results: [F64] },
+    body: (_dependencies, _tx, _helpers, [next]): SourceObjectDefinition => ({
+      locals: [],
+      body: [{ op: "call", funcIdx: next! }],
+    }),
+  },
+  "js.object.encode-uri": uriRow(buildUriEncodeDefinition, false),
+  "js.object.encode-uri-component": uriRow(buildUriEncodeDefinition, true),
+  "js.object.decode-uri": uriRow(buildUriDecodeDefinition, false),
+  "js.object.decode-uri-component": uriRow(buildUriDecodeDefinition, true),
   "js.object.bind-argument": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, layouts }, tx) =>
@@ -1416,6 +1455,8 @@ interface Owner {
   /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
   readonly json?: ReturnType<typeof reserveJsonParser>;
   readonly casing?: ReturnType<typeof reserveStringCase>;
+  /** (#8402) The Math.random generator and its state, when the program calls `js.object.math-random`. */
+  readonly random?: MathRandomReservations;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -1479,6 +1520,8 @@ export function reserveNativeSourceObjectResources(
   if (json) own.set("js.object.json-parse", [{ token: json.reviver.f.parse, filled: false }]);
   const casing = reserveStringCase(tx, realmKey, dependencies, features);
   for (const { feature, fn } of casing?.mappings ?? []) own.set(feature, [{ token: fn, filled: false }]);
+  const random = features.includes("js.object.math-random") ? reserveMathRandom(tx, realmKey) : undefined;
+  if (random) own.set("js.object.math-random", [{ token: random.next, filled: false }]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
@@ -1486,6 +1529,7 @@ export function reserveNativeSourceObjectResources(
     own,
     json,
     casing,
+    random,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -1493,12 +1537,17 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
-/** The own helpers this pack reserved and fills (a served row's function is the row's). */
-const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
-  [...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : []));
-/** (#7771) The JSON parser pack's functions, which this pack inventories whole (`fillJsonParser` fills them). */
-const jsonFunctions = ({ json }: Owner): readonly FunctionReservation[] =>
-  json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : [];
+/**
+ * The helpers this pack reserved and fills beside its served rows: the rows' own (a served row's function is the
+ * row's), the whole of each requested sub-pack, and ToPropertyDescriptor.
+ */
+const ownedHelpers = ({ own, json, casing, random, toPropertyDescriptor }: Owner): readonly FunctionReservation[] => [
+  ...[...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : [])),
+  ...(json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : []),
+  ...(casing?.functions ?? []),
+  ...(random ? [random.next] : []),
+  ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
+];
 /** Physical types allocated only by the requested JSON and String algorithms. */
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json, casing } = requireOwner(tx, pack);
@@ -1506,7 +1555,8 @@ export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: Na
 }
 
 export function nativeSourceObjectGlobals(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
-  return requireOwner(tx, pack).casing?.globals.map(({ token }) => token) ?? [];
+  const { casing, random } = requireOwner(tx, pack);
+  return [...(casing?.globals.map(({ token }) => token) ?? []), ...(random ? [random.state] : [])];
 }
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
@@ -1515,13 +1565,7 @@ export function nativeSourceObjectReservationInventory(
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
   const owner = requireOwner(tx, pack);
-  return [
-    ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...filledOwn(owner),
-    ...jsonFunctions(owner),
-    ...(owner.casing?.functions ?? []),
-    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
-  ];
+  return [...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token), ...ownedHelpers(owner)];
 }
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
@@ -1542,6 +1586,7 @@ export function fillNativeSourceObjectResources(
     );
   if (owner.casing) fillStringCase(tx, owner.casing, owner.dependencies);
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
+  if (owner.random) fillMathRandom(tx, owner.random);
   for (const [feature, reserved] of owner.own)
     reserved.forEach(({ token, filled }, index) => {
       if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
@@ -1568,13 +1613,7 @@ export function requireCompletedNativeSourceObjects(
   if (!owner.filled) fail("missing canonical fill");
   for (const type of nativeSourceObjectTypes(tx, pack)) tx.physicalIndex(type);
   for (const token of nativeSourceObjectGlobals(tx, pack)) tx.assertCompletedReservation(token);
-  for (const token of [
-    ...pack.served.map((row) => row.token),
-    ...filledOwn(owner),
-    ...jsonFunctions(owner),
-    ...(owner.casing?.functions ?? []),
-    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
-  ])
+  for (const token of [...pack.served.map((row) => row.token), ...ownedHelpers(owner)])
     tx.assertCompletedReservation(token);
   return pack;
 }

@@ -16,6 +16,10 @@ import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
 
+/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
+export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
+  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
+
 /** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
 export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
   const slot = b.slot("proxy base", VALUE);
@@ -88,7 +92,7 @@ function forwardedConstruct(
 }
 
 /** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
-const whereBaseConstructs =
+export const whereBaseConstructs =
   (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, then: Arm, otherwise: Arm): Arm =>
   (r) => {
     const { base, instrs } = proxyBase(b, instr, value);

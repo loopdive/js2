@@ -12,9 +12,14 @@ import {
   BUILTIN_FUNCTION_PROTOTYPE_FIELD,
   BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
 } from "./builtin-function-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  asOrdinaryObject,
+  markObjectFlag,
+  testBrand,
+} from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
-import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
+import { REALM_BRAND, realmMethodId } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
@@ -116,6 +121,7 @@ const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
 export const BUILTIN_REALM_INITIALIZED = 2;
+const OBJECT_VALUE_OF_ID = realmMethodId("Object.prototype", "valueOf");
 
 /** Reentry and a previous initialization failure must still go through the initializer. */
 export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): Instr[] {
@@ -135,6 +141,16 @@ export function readBuiltinRealmGlobal(
 }
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
+}
+/** ToObject of parameter 0 where it is an ordinary object; any other value is the run-time abort. */
+function ordinaryObjectItself(d: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">): Instr[] {
+  return [
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
+    { op: "unreachable" },
+  ];
 }
 /** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
 export function builtinThrow(
@@ -169,14 +185,8 @@ export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
   closure: readonly Instr[],
 ): Instr[] {
-  return [
-    ...closure,
-    ...closureBag(d),
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    flagsOf(d),
-    { op: "i32.const", value: REALM_BRAND.generatorFunction },
-    { op: "i32.and" },
-  ];
+  const bagFlags = [...closure, ...closureBag(d), { op: "ref.cast", typeIdx: d.objectTypeIdx } as const, flagsOf(d)];
+  return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
  * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
@@ -330,23 +340,7 @@ export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
   bag: readonly Instr[],
 ): Instr[] {
-  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
-}
-
-/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
-export function markBagFlag(
-  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly Instr[],
-  flag: number,
-): Instr[] {
-  return [
-    ...bagObject(kernel, structuredClone(bag)),
-    ...bagObject(kernel, structuredClone(bag)),
-    flagsOf(kernel),
-    { op: "i32.const", value: flag },
-    { op: "i32.or" },
-    { op: "struct.set", typeIdx: kernel.objectTypeIdx, fieldIdx: OBJECT_FLAGS_FIELD },
-  ];
+  return markObjectFlag(kernel.objectTypeIdx, bag, NOT_CONSTRUCTOR);
 }
 
 /** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */
@@ -538,11 +532,12 @@ export function buildBuiltinFunctionLiftedDefinition(
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
  * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
- * (#7739) its family supplies the algorithm, which takes the receiver alone.
+ * (#7739) its family supplies the algorithm, which takes the receiver alone. (#8758) %Object.prototype.valueOf% answers
+ * an ordinary object with itself: the realm's own ToPrimitive (an array's length) calls it on one.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
+  { id, behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "id" | "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: Instr[] =
     supplied !== undefined
@@ -551,7 +546,9 @@ export function buildBuiltinFunctionAlgorithmDefinition(
         ? builtinUndefined(d)
         : behavior === "throw-type-error"
           ? builtinFailure(d, 2)
-          : [{ op: "unreachable" }];
+          : id === OBJECT_VALUE_OF_ID
+            ? ordinaryObjectItself(d)
+            : [{ op: "unreachable" }];
   return { locals: [], body };
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {

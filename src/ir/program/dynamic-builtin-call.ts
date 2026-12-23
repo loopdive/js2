@@ -10,22 +10,21 @@
  * (#8455) The ladder answers a value's built-in by a call of that built-in's shared function
  * ({@link dynamicBuiltinFunction}, the algorithm a method call writes at its site). One body holding every algorithm
  * grew with the built-ins a program holds until an engine took seconds and gigabytes to compile it. In place stay
- * the function methods, which pass the argument vector on, and `String.fromCharCode`, a loop over the whole vector that
- * is no rung of the held built-ins.
+ * the function methods, which pass the argument vector on, and String's statics ({@link stringStaticTests}), loops over
+ * the whole vector that are no rungs of the held built-ins.
  */
-import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
-import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { argumentCount, argumentOf, builtinFunctionHelper, realmCall } from "./dynamic-realm-calls.js";
+import { argumentOf, builtinFunctionHelper } from "./dynamic-realm-calls.js";
 import { proxyCall } from "./dynamic-proxy-invocation.js";
+import { heldStringStaticIds, stringStaticTests } from "./dynamic-string-statics.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { forEachArgument } from "./dynamic-index-loop.js";
-import { BOOLEAN, CARRIER, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
 
 /** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, (#8540) `Atomics.wait`'s four. */
 const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(program, "atomics") ? 4 : 3);
@@ -33,9 +32,6 @@ const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(
 /** The rungs of the built-ins a value of `program` may be. */
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
-
-const holdsFromCharCode = (program: LegalizationProgram): boolean =>
-  program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(STRING_FROM_CHAR_CODE);
 
 /**
  * The built-in functions a value of `program` may be that the caller answers: Function.prototype's methods the source
@@ -47,7 +43,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
     ...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)),
     ...valueRungs(program).filter((rung) => rung.constructible !== true),
   ].flatMap((rung) => rung.ids),
-  ...(holdsFromCharCode(program) ? [STRING_FROM_CHAR_CODE_ID] : []),
+  ...heldStringStaticIds(program),
 ];
 
 /** The call a caller's operands describe, and the reads that define its arguments. */
@@ -102,12 +98,10 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
       CARRIER,
     )(r),
   ];
-  // The callees that read the whole vector: (#8602) a proxy, whose [[Call]] this is, and String.fromCharCode.
+  // The callees that read the whole vector: (#8602) a proxy, whose [[Call]] this is, and String's statics.
   const variadic = [
     ...(b.admitted.includes("proxy") ? [() => proxyTest(b, instr, callee, receiver, vector)] : []),
-    ...(holdsFromCharCode(b.program)
-      ? [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))]
-      : []),
+    ...stringStaticTests(b, instr, callee, vector),
   ];
   return builtinMethodChain(b, variadic, fixed, CARRIER)(instr.result!);
 }
@@ -123,22 +117,4 @@ function proxyTest(
   const cond = b.fresh();
   const instrs = b.kindTest(instr, "proxy", callee, cond, BOOLEAN);
   return { instrs, cond, answer: proxyCall(b, instr, callee, receiver, vector) };
-}
-
-/** Convert the argument vector left to right into one preallocated UTF-16 array. */
-function fromCharCode(b: FunctionMethodBuilders, instr: Call, vector: IrValueId, result: IrValueId): IrInstr[] {
-  const [count, buffer, zero] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    argumentCount(vector, count),
-    realmCall("js.object.string-buffer", [count], buffer),
-    numberConst(0, zero),
-    ...forEachArgument(b, "fromCharCode index", vector, zero, count, (argument, index) => {
-      const numeric = b.fresh();
-      return [
-        ...b.toNumber(instr, argument, numeric),
-        realmCall("js.object.string-buffer-put", [buffer, index, numeric]),
-      ];
-    }),
-    carried(buffer, result),
-  ];
 }

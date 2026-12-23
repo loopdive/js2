@@ -4,7 +4,7 @@ title: "IR path: a proxy of a function is callable wherever a built-in takes or 
 status: done
 sprint: current
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 completed: 2026-12-22
 priority: high
 horizon: m
@@ -16,7 +16,7 @@ goal: ir-full-coverage
 parent: 7354
 assignee: ttraenkler/session-f
 depends_on: [8541]
-related: [7557, 8039, 8158, 8254, 8578]
+related: [7557, 8039, 8158, 8254, 8398, 8578]
 # 2026-12-22 (#8602): +2 lines. The one fill of ToPropertyDescriptor names the realm's callable test for proxies.
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-source-objects.ts

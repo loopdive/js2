@@ -11,7 +11,8 @@ import {
   type FunctionValueHost,
   type SourceCallableUnit,
 } from "../functions/function-declaration-values.js";
-import type { IrFromAstResolver } from "../from-ast.js";
+import type { LocalEvalVar } from "./local-eval-var.js";
+import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import type { IrFunctionBuilder } from "../builder.js";
@@ -28,6 +29,7 @@ import {
 
 export interface LiteralDynamicCodeResolver {
   guardFunctionCall?(site: ts.CallExpression): boolean;
+  literalLocalEvalVar?(call: ts.CallExpression): LocalEvalVar | undefined;
   /** The authenticated eval entry for the live bindings read from this caller. */
   literalCallerEval?(
     call: ts.CallExpression,
@@ -59,9 +61,11 @@ export interface LiteralDynamicCodeResolver {
 
 /** The slice of the lowering context a site is lowered in. */
 export interface LiteralDynamicCodeHost extends FunctionValueHost {
+  readonly scope: Map<string, ScopeBinding>;
   readonly resolver?: Pick<
     IrFromAstResolver,
     | "guardFunctionCall"
+    | "literalLocalEvalVar"
     | "literalCallerEval"
     | "literalEvalCalledInit"
     | "literalEvalTypeError"
@@ -95,6 +99,18 @@ export function lowerLiteralDynamicCodeSite(
   if (syntaxError !== undefined) return throwRealmError("%SyntaxError%", syntaxError, cx.builder);
   if (ts.isCallExpression(site) && cx.resolver?.literalEvalTypeError?.(site))
     return throwRealmError("%TypeError%", "Cannot declare global function", cx.builder);
+  const fresh = ts.isCallExpression(site) ? cx.resolver?.literalLocalEvalVar?.(site) : undefined;
+  if (fresh) {
+    const type = irDynamic();
+    const undef = cx.builder.emitDynUndefined();
+    const v =
+      fresh.initial === undefined
+        ? undef
+        : cx.builder.emitBox(cx.builder.emitConst({ kind: "f64", value: fresh.initial }, irVal({ kind: "f64" })), type);
+    const cell = cx.builder.emitRefCellNew(v, type);
+    cx.scope.set(fresh.name, { kind: "local", value: cell, type: { kind: "boxed", inner: type } });
+    return undef;
+  }
   const evaluationSite = ts.isCallExpression(site) ? cx.resolver?.literalEvalCalledInit?.(site) : undefined;
   // (#7363 A4) The eval's text, a called script of the program; `null` when the text runs nothing.
   if (evaluationSite) {

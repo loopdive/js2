@@ -15,6 +15,8 @@ import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
   clearObjectFlag,
+  brandNumber,
+  markBrand,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
@@ -156,7 +158,7 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
     return [
       ...created,
       { op: "global.set", index: object.global },
-      ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
+      ...(object.array ? markBrand(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
       ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
@@ -293,7 +295,7 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
           ],
         },
       ]),
-      ...markObjectFlag(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
+      ...markBrand(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
       { op: "local.get", index: 0 },
       { op: "ref.is_null" },
       {
@@ -315,18 +317,22 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
 }
 
 /**
- * `js.object.has-brand(object, brand) -> i32`: whether the realm brand `brand` (`REALM_BRAND`, its flag bit) is set in
- * an ordinary object's flags (the caller tests the kind).
+ * `js.object.has-brand(object, brand) -> i32`: whether an ordinary object (the caller tests the kind) has the realm
+ * brand `brand` (`REALM_BRAND`, or `anyBrand` of several): `testBrand` for a brand known only here.
  */
 export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): { locals: LocalDef[]; body: Instr[] } {
+  const brand: Instr = { op: "local.get", index: 1 };
+  const flags = objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]);
   return {
     locals: [],
     body: [
-      ...objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]),
-      { op: "local.get", index: 1 },
-      { op: "i32.and" },
-      { op: "i32.const", value: 0 },
-      { op: "i32.ne" },
+      ...brandNumber([brand]),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: [...brandNumber(flags), brand, { op: "i32.eq" }],
+        else: [...structuredClone(flags), brand, { op: "i32.and" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }],
+      },
     ],
   };
 }
