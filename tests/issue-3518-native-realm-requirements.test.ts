@@ -227,6 +227,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.setYear%",
       "%Math.max%",
       "%Math.min%",
+      "%Math.trunc%",
       "%Math.pow%",
       "%Math.atan2%",
       // (#8359) Math.sumPrecise
@@ -434,6 +435,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Float32Array%",
       "%Float64Array%",
       "%Uint8ClampedArray%",
+      // (#8572) the URI functions
+      "%decodeURI%",
+      "%decodeURIComponent%",
+      "%encodeURI%",
+      "%encodeURIComponent%",
       // (#8108) the constructors' `get [Symbol.species]`
       "%get Array[@@species]%",
       "%get ArrayBuffer[@@species]%",
@@ -442,11 +448,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
-      // (#8572) the URI functions
-      "%decodeURI%",
-      "%decodeURIComponent%",
-      "%encodeURI%",
-      "%encodeURIComponent%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
