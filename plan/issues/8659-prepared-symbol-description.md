@@ -67,3 +67,5 @@ descriptor or a function `f => f.prototype` and changed it still read the unchan
 - 103 test262 files of `Symbol` and `.description`, `TEST262_COMPILER_PATH=ir`, standalone, both runs with the same
   runner: 64 pass on main `85432353`, 64 with this change, no file changes its verdict. test262 has no file that shows
   the wrong answer.
+- After the review's fix (the prototype held where the constructor is a value), on main `ce774dd1`: 242 test262 files of
+  `Symbol`, `BigInt`, `typeof` and their users; 122 pass, and none of the other 120 passes on main.
