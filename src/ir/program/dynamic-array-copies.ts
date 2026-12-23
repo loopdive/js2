@@ -75,9 +75,9 @@ export const arrayToSpliced = copying(
       "toSpliced",
       call,
       length,
-      ({ start, skip, items, end, firstItem, given }) =>
+      ({ start, skip, items, end, firstPosition, given }) =>
         (array) => {
-          const [zero, afterItems] = [b.fresh(), b.fresh()];
+          const [zero, firstItem, afterItems] = [b.fresh(), b.fresh(), b.fresh()];
           const item = (value: IrValueId, position: IrValueId): IrInstr[] => {
             const index = b.fresh();
             return [sum(firstItem, position, index), ...createDataElement(b, array, index, value)];
@@ -99,6 +99,7 @@ export const arrayToSpliced = copying(
               start,
               (index) => (value) => elementAt(b, object, index, value),
             ),
+            difference(start, firstPosition, firstItem),
             ...given.each(item),
             sum(start, items, afterItems),
             ...defineEach(b, "toSpliced index behind", array, afterItems, end, behind),

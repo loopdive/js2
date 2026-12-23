@@ -44,7 +44,7 @@ All four answer an ArrayCreate'd copy that owns every index; none reads the spec
 - Correctness: agrees with node in `tests/issue-8580.test.ts`; no pass lost; programs without the names keep their bytes.
 - Quality: no second sort, no second argument reading of splice, one loop for the defining of elements.
 
-Not here: the same methods of %TypedArray.prototype%, and a String receiver that needs its String object.
+Not here: the same methods of %TypedArray.prototype%, and a String receiver (see the limit below).
 
 ## Result
 
@@ -55,5 +55,7 @@ full run of main e5731fa4c2 of the same day.
   `toSorted/comparefn-not-a-function.js`, holds a BigInt literal the front end refuses.
 - Control, every third file of `sort` and `splice` (45): no pass is lost.
 - `tests/issue-8580.test.ts` agrees with node.
-- Bytes: seven programs without the four names (among them `sort`, `splice`, methods held as values and a TypedArray) are
-  identical to the base.
+- Bytes: ten programs without the four names (among them `sort`, `splice` with and without items, methods held as values
+  and a TypedArray) are identical to the base.
+- Limit: a String receiver aborts by name: a string whose String object is not held, and a `new String(…)`, whose
+  characters are own properties the shared element read does not answer.

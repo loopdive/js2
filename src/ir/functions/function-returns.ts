@@ -43,10 +43,12 @@ function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.Variable
 /**
  * Prepared tails that already use the ordinary statement emitter before their implicit return. A `var` tail only in a
  * regular function; a `let`/`const` tail in any; a resource (`using`) tail in none: its disposal is not lowered.
+ * (#8329) A class tail is a statement as a block function's is.
  */
 export function isPreparedFallthroughTail(stmt: ts.Statement, unselected: boolean, regular: boolean): boolean {
   return (
     ts.isFunctionDeclaration(stmt) ||
+    ts.isClassDeclaration(stmt) ||
     (unselected &&
       (ts.isForInStatement(stmt) ||
         ts.isForOfStatement(stmt) ||

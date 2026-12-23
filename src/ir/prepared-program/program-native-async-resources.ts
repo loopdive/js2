@@ -11,6 +11,7 @@ import {
   type NativeStringValueDemands,
 } from "../program/native-string-value-demands.js";
 import { assertPreparedIrProgram } from "../program-validation.js";
+import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import {
   PreparedIrProgramInvariantError,
   type PreparedIrProgram,
@@ -70,15 +71,7 @@ export function planNativePromiseResources(
       "native Promise resources: selected projection does not belong to the requested program/backend/target",
     );
   }
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) {
-    throw new PreparedIrProgramInvariantError(
-      "invalid-prepared-data",
-      "native Promise resources: missing entry-source anchor",
-    );
-  }
   return deriveNativePromiseResourcePlan({
-    anchor: entry.id,
     functions: program.ir.functions,
     selectedFunctions: projection.prepared.functions,
     derivedUnits: program.derivedUnits,
@@ -121,9 +114,8 @@ export function planNativePromiseInventoryPreflight(
     );
   }
   const source = collectNativePromiseSourceCensus(program, projection, options);
-  // Descriptive census checks do not authenticate the whole prepared program.
-  // This live coordinator must authenticate even the no-demand return path.
-  assertPreparedIrProgram(program);
+  // Self-check (#7380): the census does not validate the whole program. Before the early return, so both paths run it.
+  if (preparedValidationEnabled()) assertPreparedIrProgram(program);
   if (!source.required) return { kind: "not-required" };
   const observations = nativeStrings ? [observeNativeStringValueProducer(source, nativeStrings)] : [];
   const obligations: NativePromiseInventoryObligation[] = [];
@@ -282,10 +274,8 @@ export function planPreparedNativeDelayCombinatorResources(
       : Object.hasOwn(requests, "delaySignatureRequestId")
   )
     delayCombinatorInvalid("delay signature request must match selected delay demand");
-  const entry = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!entry) delayCombinatorInvalid("missing entry-source anchor");
   return Object.freeze({
-    key: `native-delay-combinator:v1:${JSON.stringify(entry.id)}`,
+    key: "native-delay-combinator:v1",
     demands,
     promiseRequirements,
     requests: Object.freeze({

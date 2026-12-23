@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
-import { NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
+import { NATIVE_INTRINSIC_SELECTORS, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import {
   deriveNativeRealmRequirements,
   assertNativeRealmRequirementsIssued,
@@ -75,6 +75,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.freeze%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
       "%Object.hasOwn%",
       "%Object.is%",
@@ -97,6 +98,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
+      // (#8353) Error.isError
+      "%Error.isError%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
@@ -105,6 +108,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%URIError%",
       // (#8096) AggregateError, Promise.any's rejection
       "%AggregateError%",
+      // (#8459) SuppressedError
+      "%SuppressedError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
@@ -132,10 +137,29 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
+      // (#8588) the Annex B HTML methods, CreateHTML each
+      "%String.prototype.anchor%",
+      "%String.prototype.big%",
+      "%String.prototype.blink%",
+      "%String.prototype.bold%",
+      "%String.prototype.fixed%",
+      "%String.prototype.fontcolor%",
+      "%String.prototype.fontsize%",
+      "%String.prototype.italics%",
+      "%String.prototype.link%",
+      "%String.prototype.small%",
+      "%String.prototype.strike%",
+      "%String.prototype.sub%",
+      "%String.prototype.sup%",
       // (#8129) String.prototype[@@iterator], which creates a String iterator
       "%String.prototype[@@iterator]%",
       "%Number%",
-      // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
+      "%Number.isFinite%",
+      "%Number.isInteger%",
+      "%Number.isNaN%",
+      "%Number.isSafeInteger%",
+      // (#7007, #8588) the decimal formats precede thisNumberValue's two in §21.1.3 order
+      "%Number.prototype.toExponential%",
       "%Number.prototype.toFixed%",
       "%Number.prototype.toPrecision%",
       "%Number.prototype.toString%",
@@ -162,6 +186,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Array.prototype.findIndex%",
       "%Array.prototype.findLast%",
       "%Array.prototype.findLastIndex%",
+      "%Array.prototype.flat%",
+      "%Array.prototype.flatMap%",
       "%Array.prototype.forEach%",
       // (#8122) Array.prototype.includes
       "%Array.prototype.includes%",
@@ -214,10 +240,27 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCSeconds%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
+      "%Math.abs%",
+      "%Math.sqrt%",
+      "%Math.floor%",
+      "%Math.fround%",
+      "%Math.ceil%",
+      "%Math.clz32%",
+      "%Math.imul%",
       "%Math.max%",
       "%Math.min%",
+      "%Math.trunc%",
+      "%Math.asin%",
+      "%Math.acos%",
+      "%Math.atan%",
+      "%Math.round%",
+      "%Math.sign%",
+      "%Math.exp%",
+      "%Math.log%",
       "%Math.pow%",
       "%Math.atan2%",
+      // (#8359) Math.sumPrecise
+      "%Math.sumPrecise%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -297,6 +340,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Map.prototype.forEach%",
       "%Map.prototype.values%",
       "%Map.prototype.get%",
+      // (#8331) getOrInsert and getOrInsertComputed, of Map and WeakMap
+      "%Map.prototype.getOrInsert%",
+      "%Map.prototype.getOrInsertComputed%",
       "%Map.prototype.set%",
       "%Map.prototype.keys%",
       "%get Map.prototype.size%",
@@ -313,6 +359,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakMap.prototype.delete%",
       "%WeakMap.prototype.has%",
       "%WeakMap.prototype.get%",
+      "%WeakMap.prototype.getOrInsert%",
+      "%WeakMap.prototype.getOrInsertComputed%",
       "%WeakMap.prototype.set%",
       "%WeakSet%",
       "%WeakSet.prototype.delete%",
@@ -424,6 +472,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%get RegExp[@@species]%",
       "%get Set[@@species]%",
       "%get TypedArray[@@species]%",
+      // (#8365) SharedArrayBuffer's species, itself, and its prototype's getter and slice
+      "%get SharedArrayBuffer[@@species]%",
+      "%SharedArrayBuffer%",
+      "%get SharedArrayBuffer.prototype.byteLength%",
+      "%SharedArrayBuffer.prototype.slice%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
@@ -498,22 +551,29 @@ describe("semantic native realm catalog and real selected demands", () => {
     expect(r.projection).toBe(projection);
     expect(r.source!.units).toHaveLength(1);
     expect(r.description.sourceUnits).toEqual(r.source!.units.map((row) => row.unitId));
-    expect(r.description.sourceAllocationOccurrences.length).toBeGreaterThan(0);
     // The source closure is a function object (F1a), so its creation is the one object use.
-    expect(r.description.objectUses.map((row) => row.feature)).toEqual(["js.object.init-function"]);
-    expect(r.access.uses).toEqual(r.description.objectUses);
+    expect(r.access.uses.map((row) => row.feature)).toEqual(["js.object.init-function"]);
+    expect(r.description.features).toEqual(["js.object.init-function"]);
     expect(r.description.catalog).toEqual(NATIVE_REALM_CATALOG);
     expect(r.description.completionScope).toBe("native-realm-bootstrap");
     expect(r.description.unavailable.length).toBeGreaterThan(40);
     expect(() => assertNativeRealmRequirementsIssued(r)).not.toThrow();
+  });
+  it("(#8670) describes a realm by what it provides, not by how often the program uses it", () => {
+    const [math, object] = ["%Math%", "%Object%"].map((id) => NATIVE_INTRINSIC_SELECTORS.indexOf(id));
+    const { access, description } = realmInput(
+      prepareBackendRealmProgram([object!, "js.object.create-null", math!, object!, "js.object.create-null"]),
+    ).requirements;
+    expect(access.uses).toHaveLength(5);
+    expect(description.features).toEqual(["js.object.intrinsic", "js.object.create-null"]);
+    expect(description.intrinsicSelectors).toEqual([object, math]);
   });
   it("selects a constructed typed-IR no-source object demand through genuine preparation", () => {
     const program = prepareBackendRealmProgram();
     const { requirements: r, input } = realmInput(program);
     expect(r.source).toBeUndefined();
     expect(r.description.sourceUnits).toEqual([]);
-    expect(r.description.objectUses.map((row) => row.feature)).toEqual(["js.object.create-null"]);
-    expect(r.description.numberUses).toEqual([]);
+    expect(r.description.features).toEqual(["js.object.create-null"]);
     for (const functions of [program.ir.functions, r.projection.prepared.functions]) {
       const calls = functions
         .flatMap((fn) => fn.blocks.flatMap((block) => block.instrs))
@@ -680,7 +740,6 @@ describe("authenticated supplemental literals and reservation input", () => {
     const program = prepareGetterProgram("export function run(): number { return 2; }", false, "./foreign.ts");
     const projection = program.runtime[0]!;
     const foreign = deriveNativeVectorResourcePlan({
-      anchor: program.inventory.sources.find((row) => row.kind === "entry")!.id,
       functions: program.ir.functions,
       abiEntries: program.abi.entries,
       policy: projection.prepared.manifest.policy,

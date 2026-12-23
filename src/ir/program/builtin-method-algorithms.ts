@@ -2,11 +2,11 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`,
- * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, Math's
+ * numeric methods and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
-import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { NUMERIC_MATH_METHODS, type FixedMathMethod } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
@@ -14,7 +14,16 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { TO_OBJECT, argumentCount, callbackCall, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { forEachIterated } from "./dynamic-for-of.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  callbackCall,
+  namedKey,
+  operand,
+  realmCall,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -43,17 +52,16 @@ export interface BuiltinCall {
 /** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
-/** Convert only the required operands in order, after all argument effects. */
+/** Convert only the method's parameters in order, after all argument effects; a missing one is `undefined` (NaN). */
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  name: "pow" | "log" | "atan2",
+  name: FixedMathMethod,
   result: IrValueId,
 ): IrInstr[] {
   const { arity, intrinsic } = NUMERIC_MATH_METHODS[name];
-  const operands = arity === 2 ? [args[0], args[1]] : [args[0]];
-  const numbers = operands.map((value) => {
-    const id = b.fresh();
+  const numbers = Array.from({ length: arity }, (_, index) => {
+    const [value, id] = [args[index], b.fresh()];
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
   });
@@ -111,6 +119,34 @@ export function mathExtrema(
     }),
     readSlot(accumulator, answer),
     box(answer),
+  ];
+}
+
+/**
+ * (#8359) §21.3.2.34 Math.sumPrecise: each value `items` yields must be a Number (no conversion: a TypeError, after
+ * `forEachIterated` closes the iterator), and is added to the call's exact sum (`sum-precise-bodies.ts`), which
+ * answers once the iteration ends. A missing `items` is `undefined`, which has no iterator.
+ */
+export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const items = operand(b, instr, args[0]);
+  const [state, sum] = [b.fresh(), b.fresh()];
+  const add = (value: IrValueId): IrInstr[] => {
+    const number = b.holds(instr, value, ["number"]);
+    const unboxed = b.fresh();
+    const added: Arm = (r) => [
+      b.intrinsic(instr, "js.number.unbox", [value], unboxed),
+      realmCall("js.object.sum-precise-add", [state, unboxed]),
+      carried(value, r),
+    ];
+    const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Math.sumPrecise takes only Numbers", r);
+    return [...number.instrs, b.branch(number.cond, added, invalid, b.fresh(), CARRIER)];
+  };
+  return [
+    ...items.instrs,
+    realmCall("js.object.sum-precise-new", [], state),
+    ...forEachIterated(b, instr, items.value, "Math.sumPrecise", add),
+    realmCall("js.object.sum-precise-result", [state], sum),
+    b.intrinsic(instr, "js.number.box", [sum], result),
   ];
 }
 
@@ -240,6 +276,9 @@ const argumentBranded =
 
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export const isArray = argumentBranded(REALM_BRAND.array);
+
+/** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
+export const isError = argumentBranded(REALM_BRAND.error);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
 export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);

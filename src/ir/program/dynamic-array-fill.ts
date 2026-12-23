@@ -5,11 +5,11 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayLikeReceiver, indexKey, lengthOfArrayLike, setOrThrow, unlessStringWrite } from "./dynamic-array-like.js";
 import { moveElement } from "./dynamic-array-shift.js";
 import { DOWN, descending, indexLoop } from "./dynamic-index-loop.js";
-import { relativeIndex, relativeRange } from "./dynamic-number-steps.js";
+import { relativeMove, relativeRange } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { operand } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { booleanOf, carried, difference, numberConst, statementIf, sum } from "./dynamic-value-types.js";
+import { booleanOf, carried, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 
 /** The writes of a method: the instructions that find them, their number, and their steps. */
 interface Writes {
@@ -65,34 +65,27 @@ export const arrayFill = overwriting("fill", (b, call, object, length) => {
  * fit, from the last one down where the target lies inside the range, so that none is overwritten before it is read.
  */
 export const arrayCopyWithin = overwriting("copyWithin", (b, call, object, length) => {
-  const [target, start, end] = call.args;
-  const [to, room, count, zero, behind, copied, inside, overlaps] = Array.from({ length: 8 }, b.fresh);
-  const range = relativeRange(b, call.instr, start, end, length);
-  const last = descending(b, count);
+  const { to, from, count, last, instrs } = relativeMove(b, call.instr, call.args, length);
+  const [zero, behind, inside, overlaps] = Array.from({ length: 4 }, b.fresh);
+  const down = descending(b, count);
   const move = (offset: IrValueId): IrInstr[] => {
     const [source, destination] = [b.fresh(), b.fresh()];
     return [
-      sum(range.from, offset, source),
+      sum(from, offset, source),
       sum(to, offset, destination),
       ...moveElement(b, "copyWithin", object, source, destination),
     ];
   };
   return {
     count,
-    instrs: [
-      ...relativeIndex(b, call.instr, target, length, to),
-      ...range.instrs,
-      difference(length, to, room),
-      b.intrinsic(call.instr, "math.min", [range.count, room], count),
-    ],
+    instrs,
     steps: [
-      sum(range.from, count, copied),
-      booleanOf("f64.lt", range.from, to, behind),
-      booleanOf("f64.lt", to, copied, inside),
+      booleanOf("f64.lt", from, to, behind),
+      booleanOf("f64.lt", to, last, inside),
       booleanOf("i32.and", behind, inside, overlaps),
       statementIf(
         overlaps,
-        [...last.instrs, ...indexLoop(b, "copyWithin index down", last.first, last.end, move, DOWN)],
+        [...down.instrs, ...indexLoop(b, "copyWithin index down", down.first, down.end, move, DOWN)],
         [numberConst(0, zero), ...indexLoop(b, "copyWithin index", zero, count, move)],
       ),
     ],

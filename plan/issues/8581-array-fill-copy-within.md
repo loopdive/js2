@@ -4,7 +4,7 @@ title: "Array.prototype.fill and copyWithin on the Prepared path"
 status: done
 completed: 2026-12-22
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 feasibility: easy
 reasoning_effort: medium
@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 language_feature: array-methods
 goal: ir-full-coverage
-related: [8512, 8518]
+related: [8512, 8518, 8723]
 depends_on: [8580]
 # 2026-12-22: two names in NATIVE_ARRAY_PROTOTYPE_ALGORITHMS (#8581), with those of #8512, #8518, #8562 and #8580 this
 # branch stands on. The catalog is the list itself; there is nothing to split. The row of `try-array-shift` (#8512)
@@ -56,3 +56,7 @@ full run of main e5731fa4c2 of the same day.
 - Control, `reverse` and every sixth file of `splice` (32): no pass is lost.
 - `tests/issue-8581.test.ts` agrees with node.
 - Bytes: seven programs without the two names are identical to the base.
+- 2026-12-23, after the review: `copyWithin` of an array and of a TypedArray share the arithmetic of the move
+  (`relativeMove`). Twelve control programs, one of them a TypedArray `copyWithin`, keep their bytes.
+- Limit: `Array.prototype.fill.call(typedArray, "7")` aborts by name, as `splice` and `unshift` do when they write a
+  String into a TypedArray: #8723.

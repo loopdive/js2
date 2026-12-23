@@ -183,3 +183,30 @@ export function relativeRange(
     ] satisfies IrInstr[],
   };
 }
+
+/**
+ * (#8581) The move of a copyWithin over `length` elements: the {@link relativeIndex} of `target` (`to`), and of the
+ * {@link relativeRange} of `start` and `end` as many elements as fit behind it (`count`, from `from` up to `last`).
+ */
+export function relativeMove(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic" | "holds">,
+  instr: IrInstr,
+  [target, start, end]: readonly IrValueId[],
+  length: IrValueId,
+) {
+  const [to, room, count, last] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const range = relativeRange(b, instr, start, end, length);
+  return {
+    to,
+    from: range.from,
+    count,
+    last,
+    instrs: [
+      ...relativeIndex(b, instr, target, length, to),
+      ...range.instrs,
+      { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },
+      b.intrinsic(instr, "math.min", [range.count, room], count),
+      { kind: "binary", op: "f64.add", lhs: range.from, rhs: count, result: last, resultType: F64 },
+    ] satisfies IrInstr[],
+  };
+}

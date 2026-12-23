@@ -50,6 +50,10 @@ Measured 2026-12-22 against main 8e571d10f4, so the figures hold #8512 as well.
 - Of the 19 others 7 need a species constructor the realm does not run, 3 the call of a Proxy, 3 a built-in the realm
   cannot call through a value, 2 a second realm, and 4 do not compile for reasons outside `splice`.
 
+Measured again 2026-12-23 after merging main c4b60d2dd7, which runs species constructors (#8441), on the 98 files
+outside `Temporal` that call `.splice(`: 79 pass, none of main's passes is lost. Of the seven that needed a foreign species one is
+left, `property-traps-order-with-species.js`, whose constructor answers a Proxy.
+
 ### Cost
 
 Each call visits every element behind the first removed one, in the array's property table: about 0.2 microseconds an
@@ -66,8 +70,7 @@ element is quadratic; dense storage (#8409) is the cure here as for `shift`.
 
 ### Not covered
 
-- A species constructor other than Array aborts by name, as in `slice` and `concat`.
-  A species that is no constructor (`Symbol.species` set to 5) aborts too, where node throws a TypeError, and so does a
-  redefined `Array[Symbol.species]`.
+- A species constructor that answers a Proxy and a redefined `Array[Symbol.species]` abort by name. Any other foreign
+  species is answered since #8441 runs species constructors.
 - `splice` on a String or a Proxy aborts by name.
 - `a.splice(1, 1, ...xs)` is refused at compile time, as every spread in a call through a value (#8316).

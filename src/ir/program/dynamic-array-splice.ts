@@ -25,9 +25,9 @@ export interface Splicing {
   readonly tail: IrValueId;
   /** The length afterwards. */
   readonly end: IrValueId;
-  /** The visit of the items, by their position in the call; `firstItem` plus it is an item's index. */
+  /** The visit of the items, by their position in the call, and the position of the first. */
   readonly given: ReturnType<typeof callArguments>;
-  readonly firstItem: IrValueId;
+  readonly firstPosition: IrValueId;
 }
 
 /**
@@ -43,23 +43,22 @@ export function splicing(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, args } = call;
-  const [start, skip, count, two, extra, items, tail, end, max, fits, firstItem] = Array.from({ length: 11 }, b.fresh);
+  const [start, skip, count, firstPosition, extra, items, tail, end, max, fits] = Array.from({ length: 10 }, b.fresh);
   const given = callArguments(b, `${method} item`, call, count, FIRST_ITEM);
   return [
     ...relativeIndex(b, instr, args[0], length, start),
     ...skipCount(b, call, start, length, skip),
     given.count,
-    numberConst(FIRST_ITEM, two),
-    difference(count, two, extra),
+    numberConst(FIRST_ITEM, firstPosition),
+    difference(count, firstPosition, extra),
     ...nonNegative(b, extra, items),
     difference(length, skip, tail),
     sum(tail, items, end),
-    difference(start, two, firstItem),
     numberConst(Number.MAX_SAFE_INTEGER, max),
     booleanOf("f64.le", end, max, fits),
     b.branch(
       fits,
-      spliced({ start, skip, items, tail, end, given, firstItem }),
+      spliced({ start, skip, items, tail, end, given, firstPosition }),
       (r) => typeErrorAnswer(b, instr, `Array.prototype.${method} would make the length exceed 2^53 - 1`, r),
       result,
       CARRIER,
@@ -82,13 +81,14 @@ export function arraySplice(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       const replace =
         (s: Splicing): Arm =>
         (removed) => {
-          const afterRemoved = b.fresh();
+          const [afterRemoved, firstItem] = [b.fresh(), b.fresh()];
           const range = { from: s.start, to: afterRemoved, count: s.skip };
           return [
             sum(s.start, s.skip, afterRemoved),
             ...copyRange(b, instr, METHOD, object, range, read.key, removed),
             ...moveTail(b, object, length, s),
-            ...setArguments(b, METHOD, object, s.firstItem, s.given),
+            difference(s.start, s.firstPosition, firstItem),
+            ...setArguments(b, METHOD, object, firstItem, s.given),
             ...setLength(b, instr, METHOD, object, read.key, s.end),
           ];
         };
