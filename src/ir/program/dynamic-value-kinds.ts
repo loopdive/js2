@@ -331,6 +331,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("function") ||
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
+  objects.realmFamilies.has("disposableStack") ||
   objects.realmFamilies.has("intl");
 
 /** Whether `families` hold iterator objects of any kind. */
@@ -443,6 +444,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "collection") ||
         holdsFamily(program, "generator") ||
         holdsFamily(program, "promise") ||
+        holdsFamily(program, "disposableStack") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
