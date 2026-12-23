@@ -63,7 +63,7 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly functionMethod?: (callee: IrValueId, key: IrValueId, held: Arm, absent: Arm) => Arm;
   /**
    * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
-   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`): Object.prototype.toString of
+   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`, `setsPrototypeOf`): Object.prototype.toString of
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];

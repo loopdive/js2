@@ -431,6 +431,12 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
   return makesArray ? "array" : undefined;
 }
 
+/** The well-known symbol `node` reads off the name `Symbol`. */
+const wellKnownSymbolRead = (node: ts.Node): WellKnownSymbolName | undefined =>
+  ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Symbol"
+    ? wellKnownSymbolNamed(node.name.text)
+    : undefined;
+
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
@@ -469,6 +475,7 @@ export function programObjects(
   let argumentsObjects = false;
   let deletes = false;
   let createsFromPrototype = false;
+  let setsPrototypeOf = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesRegExpStringMethod = false;
   let needsMatchArray = false;
@@ -594,13 +601,11 @@ export function programObjects(
     deletes ||= ts.isDeleteExpression(node);
     if (deletesRootConversion(node)) realmFamilies.add("object");
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
+    setsPrototypeOf ||= (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "setPrototypeOf";
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
       mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
-    const symbolKey =
-      ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Symbol"
-        ? wellKnownSymbolNamed(node.name.text)
-        : undefined;
+    const symbolKey = wellKnownSymbolRead(node);
     if (symbolKey !== undefined) symbolKeys.add(symbolKey);
     iteratorKey ||= symbolKey === "iterator";
     namesSymbol ||=
@@ -734,6 +739,8 @@ export function programObjects(
     staticValues: heldStatics,
     deletes,
     createsFromPrototype,
+    // A key built at run time names it too, where an object that has it can be read by one.
+    setsPrototypeOf: setsPrototypeOf || (computedRead && (escapes || realmFamilies.has("reflect"))),
     regexpUnbuiltMatchParts,
   };
 }

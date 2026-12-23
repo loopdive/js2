@@ -51,7 +51,7 @@ import {
 import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
 import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../../wasm/physical/function-types.js";
-import { fillF64Leaves } from "./program-f64-leaves.js";
+import { fillF64Leaves, reserveF64LeafStorage } from "./program-f64-leaves.js";
 import {
   reserveNativeStringValueResources,
   nativeStringValueReservationInventory,
@@ -874,7 +874,7 @@ function reserveF64Leaves(
   plan: PhysicalSetupPlan,
   context: NativeReconciliationContext,
   supportFunctions: Map<WasmFunction, FunctionReservation>,
-): void {
+): ReturnType<typeof reserveF64LeafStorage> {
   const { reservations, functionsByKey, resourcesByBinding } = context;
   for (const resource of plan.f64Leaves) {
     const token = reservations.reserveFunction(resource.entry.id, resource.symbol, {
@@ -887,6 +887,7 @@ function reserveF64Leaves(
     resourcesByBinding.set(resource.entry.id, token);
     supportFunctions.set(token.object, token);
   }
+  return reserveF64LeafStorage(plan.f64Leaves, reservations);
 }
 
 function bindPhysicalAbi(
@@ -1077,17 +1078,22 @@ function publishPhysicalExports(
 }
 
 /** Fill the reserved globals only after the physical index space is frozen. */
-function fillPhysicalScalarResources(plan: PhysicalSetupPlan, context: NativeReconciliationContext): void {
+function fillPhysicalScalarResources(
+  plan: PhysicalSetupPlan,
+  context: NativeReconciliationContext,
+  leafStorage: ReturnType<typeof reserveF64LeafStorage>,
+): void {
   const { reservations, globalsByKey } = context;
   for (const global of plan.definedGlobals) {
     const reserved = globalsByKey.get(global.referenceKey);
     if (!reserved || reserved.kind !== "global") emissionFailed(`global ${global.name} has no defined reservation`);
     reservations.fillGlobal(reserved, defaultInit(global.type));
   }
-  fillF64Leaves(plan.f64Leaves, reservations, (leaf) => {
+  const reservedLeaf = (leaf: (typeof plan.f64Leaves)[number]): FunctionReservation => {
     const token = context.resourcesByBinding.get(leaf.entry.id);
     return token?.kind === "function" ? token : emissionFailed("f64 leaf reservation vanished before fill");
-  });
+  };
+  fillF64Leaves(plan.f64Leaves, reservations, reservedLeaf, leafStorage);
 }
 
 /**
@@ -1275,7 +1281,7 @@ function materializePhysicalProgram(
     functionsByKey.set(helper.plan.referenceKey, helper.function);
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
-  reserveF64Leaves(plan, reconciliation, supportFunctions);
+  const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
   const startAdapter =
     plan.startup.units.length > 0
       ? reservations.reserveFunction("physical:startup-adapter", "__module_init", { params: [], results: [] })
@@ -1285,7 +1291,7 @@ function materializePhysicalProgram(
   reservations.freezeReservations();
   if (sourceClosures) bindNativeSourceClosureUnits(reservations, sourceClosures, slots);
   const exnTagIdx = exceptionTag === undefined ? undefined : reservations.physicalIndex(exceptionTag);
-  fillPhysicalScalarResources(plan, reconciliation);
+  fillPhysicalScalarResources(plan, reconciliation, leafStorage);
 
   // 3. A's authoritative ABI over the program's entries, bound to the reserved indices.
   if (!abi) {

@@ -363,7 +363,7 @@ function capture(f: ReplaceFrame): NeutralInstr[] {
  * `__realm_regexp_global(regexp) -> i32`: whether the RegExp is global, read from its matcher, where its only own
  * property is `lastIndex` (which it is created with and cannot lose). Any other own property may be a `flags`,
  * `global` or `unicode` that Get(R, "flags") would see instead, so the answer is `shadowed`. The caller has excluded a
- * RegExp that inherits from another prototype. (#8150) With `guard` (the
+ * RegExp that inherits from another prototype (`unlessSubclassMade`). (#8150) With `guard` (the
  * global holding %RegExp.prototype%), so is any RegExp once a write has changed that object (cleared its guard mark),
  * and %RegExp.prototype% itself, whose `flags` is `""`, answers not global while it is unchanged.
  */
