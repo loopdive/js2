@@ -4,7 +4,7 @@ import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
-import { SEARCH_AND_PUSH_METHODS, type VectorMethodCall } from "./vector-methods.js";
+import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
 
 type ConcreteElementKind =
   | "number"
@@ -322,15 +322,11 @@ export function inferEmptyArrayElementTypes(
       }
     }
 
-    if (
-      !inNested &&
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "push"
-    ) {
-      const group = groupForExpression(node.expression.expression);
+    const called = inNested ? undefined : vectorMethodCall(node);
+    if (called?.method.effect === "appends") {
+      const group = groupForExpression(called.receiver);
       if (group) {
-        for (const argument of node.arguments) {
+        for (const argument of called.call.arguments) {
           if (ts.isSpreadElement(argument)) {
             group.invalidJoin = true;
             group.int32Stores = false;
@@ -653,7 +649,7 @@ function isSafeAliasUse(expression: ts.Expression, methodOf: ProvenVectorUses["m
       return (
         ts.isCallExpression(call) &&
         call.expression === parent &&
-        (SEARCH_AND_PUSH_METHODS.has(parent.name.text) || methodOf(call) !== undefined)
+        (ANY_VECTOR_METHODS.has(parent.name.text) || methodOf(call) !== undefined)
       );
     }
     // (#8537) A call for its effect alone: `a.reverse();`.

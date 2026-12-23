@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8537) The IR of the array methods of a number vector (`vector-methods.ts`). `indexOf` and `includes` keep the
- * lowering every vector has (`array-methods/vec-search-join.ts`).
+ * (#8537) The IR of the array methods of a number vector (`vector-methods.ts`). The searches by value keep the lowering
+ * every vector has (`array-methods/vec-search-join.ts`).
  *
  * The proof of the vector (`dynamic/source-number-vectors.ts`) says what these rely on: every element was stored, and
  * no callback changes the array.
@@ -28,6 +28,7 @@ import { type IrVectorOperation, irVecElemSetSymbol, irVecOperationSymbol } from
 import { canonicalCountedPushPlanForCall, emitPushInRoom } from "./array-element-lowering.js";
 import { declarePlace, I32, i32, placeLoop, when } from "./place-loops.js";
 import { emitMergeSort } from "./vector-merge-sort.js";
+import type { VectorMethodName } from "./vector-methods.js";
 
 /** The resolver's number vectors, on the lane that has them. */
 export interface VectorMethodResolver {
@@ -192,21 +193,26 @@ const lowerSort: Lowering = (call) => {
   return vector;
 };
 
-const LOWERINGS: ReadonlyMap<string, Lowering> = new Map([
-  ["push", lowerPush],
-  ["pop", lowerPop],
-  ["slice", lowerSlice],
-  ["fill", lowerFill],
-  ["reverse", lowerReverse],
-  ["forEach", lowerForEach],
-  ["map", lowerMap],
-  ["filter", lowerFilter],
-  ["find", lowerFind],
-  ["some", lowerSome],
-  ["every", lowerEvery],
-  ["reduce", lowerReduce],
-  ["sort", lowerSort],
-]);
+/** The methods a sibling lowers on every vector. */
+type SharedMethod = "indexOf" | "lastIndexOf" | "includes";
+
+const LOWERINGS: ReadonlyMap<string, Lowering> = new Map(
+  Object.entries({
+    push: lowerPush,
+    pop: lowerPop,
+    slice: lowerSlice,
+    fill: lowerFill,
+    reverse: lowerReverse,
+    forEach: lowerForEach,
+    map: lowerMap,
+    filter: lowerFilter,
+    find: lowerFind,
+    some: lowerSome,
+    every: lowerEvery,
+    reduce: lowerReduce,
+    sort: lowerSort,
+  } satisfies Record<Exclude<VectorMethodName, SharedMethod>, Lowering>),
+);
 
 /**
  * Runs `body` on each element from `start` on, with its index as a number and as its place. The loop's label and the

@@ -2,13 +2,13 @@
 /**
  * (#8369) How long a local array is at least when a node is evaluated, and (#8666) how many elements it will surely get.
  *
- * The caller proves that only `push` and element stores change the array (so it never shrinks) and that no function
- * captures it. What ran before the node is then read off the blocks around it: a statement before it in one of them
+ * The caller proves that nothing takes an element away and that no function captures the array. What ran before the node is then read off the blocks around it: a statement before it in one of them
  * ended normally, and each of its unconditional pushes added an element.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { leastIterations, type StaticIntegerRangeContext } from "../analysis/static-numeric-range.js";
+import { vectorMethodCall } from "./vector-methods.js";
 
 export interface LocalArray {
   /** The declaration whose initializer allocates the array, empty. */
@@ -60,19 +60,14 @@ function leastPushes(ctx: StaticIntegerRangeContext, array: LocalArray, statemen
 }
 
 function isPush({ isReceiver }: LocalArray, expression: ts.Expression): boolean {
-  const receiver = pushReceiver(expression);
-  return receiver !== undefined && isReceiver(receiver);
-}
-
-function pushReceiver(node: ts.Node): ts.Expression | undefined {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
-  return node.expression.name.text === "push" ? node.expression.expression : undefined;
+  const called = vectorMethodCall(expression);
+  return called?.method.effect === "appends" && isReceiver(called.receiver);
 }
 
 /** What stands behind `node` may not run: `node` leaves the block, calls what may throw, or reads what may be missing. */
 function mayLeave(oracle: Pick<TypeOracle, "staticJsTypeOf">, node: ts.Node): boolean {
   if (ts.isBreakOrContinueStatement(node) || ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
-  if (ts.isCallLikeExpression(node) && pushReceiver(node) === undefined) return true;
+  if (ts.isCallLikeExpression(node) && vectorMethodCall(node)?.method.effect !== "appends") return true;
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
     const type = oracle.staticJsTypeOf(node.expression);
     if (type === "mixed" || type === "undefined") return true;
