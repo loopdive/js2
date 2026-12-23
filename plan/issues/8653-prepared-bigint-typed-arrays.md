@@ -75,7 +75,7 @@ Also changed, beside the arrays:
 
 Bytes: twenty programs that name no BigInt array (ES5, for-in over the global object, TypedArrays with species, `from`
 and `Reflect.construct`, DataView, BigInt, RegExp, Proxy, Symbol, Promise and others) hash the same as on main, measured
-again on 2026-12-23 after the review's fixes.
+again on 2026-12-23 after the review's fixes (main 39e4cc268c).
 
 ## Refactoring
 
@@ -116,4 +116,4 @@ An adversarial review of 1283c727d2 (2026-12-23) found:
 | The element order was declared twice | `ELEMENT_CONSTRUCTORS` is derived from `realmArrayElements`, the list the runtime's bodies use |
 | The rewritten #8004 cases and `BigInt(Symbol())` were not named | Named under Result |
 | `sameContent` was built far from its use | Built where it is used |
-| The test file took 290 s | Its cases are three programs, and the compiler's checks of its own data run on the small programs only: 51 s of tests |
+| The test file took 290 s | Its cases are three programs, and the compiler's checks of its own data run on the small programs only: 46 s of tests, 81 s with loading the compiler |
