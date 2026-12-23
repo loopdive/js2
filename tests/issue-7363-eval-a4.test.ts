@@ -292,10 +292,13 @@ describe("#7363 A4 — the proof's boundary (#7503)", () => {
 describe("#7363 A4 — a failure with the texts falls back to the compile without them", () => {
   // The two-argument spelling is no site: its program is the compile without texts.
   it.each([
-    ["a text that does not lower, never run", 'var x = 1;\ndo { break; eval("new WeakRef(x)"); } while (false);'],
+    [
+      "a text that does not lower, never run",
+      'var x = 1;\ndo { break; eval("new AsyncDisposableStack(x)"); } while (false);',
+    ],
     [
       "a text with an unsupported constructor and an outer lexical binding",
-      'let y = 1;\ndo { break; eval("new WeakRef(y)"); } while (false);\nif (y !== 1) throw 1;',
+      'let y = 1;\ndo { break; eval("new AsyncDisposableStack(y)"); } while (false);\nif (y !== 1) throw 1;',
     ],
   ])("%s", async (_label, source) => {
     presentations.count = 0;

@@ -6,6 +6,7 @@
  * is then the new stack's. `js.object.dispose-capability-*` read and write its resources, a list linked from the last
  * one added (`null` when empty), whose elements only `dynamic-dispose.ts` reads.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
@@ -27,7 +28,7 @@ export interface DisposableCreateOperands extends DisposableOperands {
   /** The realm's initializer and the global holding %DisposableStack.prototype% once it has run. */
   readonly initializer: FuncHandle;
   readonly prototype: number;
-  readonly brand: number;
+  readonly brand: RealmBrand;
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });

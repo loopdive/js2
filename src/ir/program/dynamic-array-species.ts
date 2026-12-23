@@ -4,21 +4,39 @@
  * map, (#8070) slice).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { constructValue, whereSourceClosure } from "./dynamic-function-operations.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { readSpecies, readsSpecies, requireOwnSpecies } from "./dynamic-symbol.js";
-import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { proxyBase } from "./dynamic-proxy-invocation.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { readSpecies, readsSpecies } from "./dynamic-symbol.js";
+import { boxedBoolean, type Arm } from "./dynamic-value-chains.js";
+import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
 
 /** The realm's %Array%, the constructor whose species is ArrayCreate. */
 export const ARRAY_ID = "%Array%";
 
-/** IsArray(`value`) into the Boolean `answer`. */
-export const isArrayValue = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId) =>
-  b.kindChain(instr, value, answer, (kind, r) => arrayBrandOfKind(b, value, kind)(r), b.kinds.kindsOf(value), BOOLEAN);
+/** §7.2.2 IsArray(`value`) into the Boolean `answer`: the realm's array brand, (#8541) of a proxy its last target's. */
+export function isArrayValue(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, answer: IrValueId): IrInstr[] {
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    if (kind !== "proxy") return arrayBrandOfKind(b, value, kind)(r);
+    const { base, instrs } = proxyBase(b, instr, value);
+    return [...instrs, ...isArrayValue(b, instr, base, r)];
+  };
+  return b.answeringProxies.kindChain(instr, value, answer, arm, b.kinds.kindsOf(value), BOOLEAN);
+}
+
+/** (#7352) §23.1.2.2 Array.isArray: IsArray of the call's first argument. */
+export const isArray = (b: ObjectStaticBuilders, { instr, args: [value] }: BuiltinCall, result: IrValueId) =>
+  boxedBoolean(
+    b,
+    instr,
+    (r) => (value === undefined ? [booleanConst(false, r)] : isArrayValue(b, instr, value, r)),
+    result,
+  );
 
 /**
  * The object `made` constructs to define elements on; a Proxy is the run-time abort of `operation`: the realm's define
@@ -59,7 +77,7 @@ export function unlessBuiltinSpecies(
   const operations = b.functionOperations;
   const fn = operations.program.objects.functions ? whereSourceClosure(operations, ctor, ordinary, builtin) : builtin;
   return (r) =>
-    b.splitKinds(
+    b.answeringProxies.splitKinds(
       instr,
       ctor,
       (kind) => kind === "function",
@@ -101,27 +119,21 @@ export function arraySpeciesCreate(
       ];
     };
   const fromSpecies = (ctor: IrValueId): Arm => {
-    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
-    const own: Arm = b.admitted.includes("symbol")
-      ? (r) => [...requireOwnSpecies(b, instr, ctor), ...ordinary(r)]
-      : ordinary;
-    return whereArrayElse(
-      ctor,
-      own,
-      readSpecies(b, instr, ctor, ordinary, (species) =>
-        whereArrayElse(
-          species,
-          ordinary,
-          unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
-        ),
+    const bySpecies = readSpecies(b, instr, ctor, ordinary, (species) =>
+      whereArrayElse(
+        species,
+        ordinary,
+        unlessBuiltinSpecies(b, instr, species, constructed(species), "ArraySpeciesCreate"),
       ),
     );
+    // (#8108) %Array%'s getter answers %Array% unless the program, which then holds Symbols, redefined it.
+    return b.admitted.includes("symbol") ? bySpecies : whereArrayElse(ctor, ordinary, bySpecies);
   };
   const fromConstructor: Arm = (r) => {
     const [ctor, valid] = [b.fresh(), b.fresh()];
-    const read = getNamed(b, receiver, "constructor", ctor);
+    const read = getNamedOf(b, receiver, "constructor", ctor);
     const defined: Arm = (s) =>
-      b.splitKinds(
+      b.answeringProxies.splitKinds(
         instr,
         ctor,
         (kind) => kind === "undefined",
@@ -133,7 +145,7 @@ export function arraySpeciesCreate(
     return [
       ...read.instrs,
       read.get,
-      ...b.anyKind(instr, ["undefined", "object", "function"], ctor, valid),
+      ...b.anyKind(instr, ["undefined", ...objectKinds(b.admitted)], ctor, valid),
       b.branch(
         valid,
         readsSpecies(b) ? defined : ordinary,

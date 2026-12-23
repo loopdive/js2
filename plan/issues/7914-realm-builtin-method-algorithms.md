@@ -149,7 +149,7 @@ conversion), what each needs:
 |---|---|---|
 | `toUpperCase`, `toLocaleUpperCase` | `NativeStringMethod`, `native: "js.object.string-to-upper"` | new feature, case body below |
 | `toLowerCase`, `toLocaleLowerCase` | `NativeStringMethod`, `native: "js.object.string-to-lower"` | new feature, case body below (with Final_Sigma) |
-| `trimStart` | `NativeStringMethod`, `native: "js.object.string-trim-start"` | new feature; `buildStringTrimDefinition` (`src/runtime/wasmgc/values/string-trim-body.ts`) gains a side parameter, so trim and trimStart share one builder |
+| `trimStart` | `NativeStringMethod`, `native: "js.object.string-trim-start"` | new feature; `buildStringTrimDefinition` (`src/runtime/wasmgc/values/string-trim-body.ts`) gains a side parameter, so trim and trimStart share one builder. Done, with `trimEnd`: #8697 |
 | `codePointAt` | `NativeStringMethod`, `native: "js.object.string-code-point-at"`, answer `code-point` (a Number, `undefined` past the end) | new feature and body (§22.1.3.4: CodePointAt over the UTF-16 array) |
 | `concat` | `AlgorithmStringMethod` arm | none new: ToString of each argument left to right, folded with the existing `js.string.concat` |
 | `localeCompare` | `AlgorithmStringMethod` arm | none new: ToString of `that`, then the existing `js.string.compare` (code-unit order; the realm has no Intl collation, which §22.1.3.12 permits) |

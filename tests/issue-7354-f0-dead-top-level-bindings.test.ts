@@ -129,8 +129,6 @@ const KEPT = [
     "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { debugger; } }, b = boom(1);",
     CLOSURE,
   ],
-  // (#7579) An array literal is the realm's array; one with a spread element still refuses.
-  ["its `+` converts an array", `var x = +[...[]]; var r = 1;`, "array literal with a spread element"],
   // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
   // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
   ["its `+` converts a RegExp", `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`, "RegExp literal has no provider"],
@@ -146,6 +144,7 @@ const KEPT = [
 // Kept bindings whose initializer lowers now (`-` of an object or a function value, #7663): the program runs as node's.
 // `-{ valueOf }` calls valueOf, so dropping the binding would leave `n` at 0, or return where node throws.
 const KEPT_RUNS = [
+  ["its `+` converts a spread array", "var n = 0; var x = +[...[++n]]; if (n !== @) throw 1;"],
   [
     "its `-` runs a user valueOf",
     "var n = 0; var x = -({ valueOf: function () { n = 1; return 2; } }); if (n !== @) throw 1;",
@@ -245,12 +244,16 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(await run(KEPT_THROW)).toBe("threw");
   });
 
-  it("keeps the conversion of the Script global and reaches its sealed receiver in Wasm", async () => {
-    const source = COERCE_GLOBAL + " if (x === x) throw 1;";
-    expect(node(source)).toBe("returned");
+  it("keeps the conversion of the Script global, which answers as node", async () => {
     expect(elideDeadTopLevelBindings(COERCE_GLOBAL, ts.ScriptKind.JS).elided).toEqual(["r"]);
-    const frame = await abortsAtRunTime(source, options(), undefined, (body) => vm.runInNewContext(body, {}));
-    expect(frame).toContain("unmodelled:%GlobalObject%");
+    for (const [test, verdict] of [
+      ["x === x", "returned"],
+      ["x !== x", "threw"],
+    ] as const) {
+      const source = `${COERCE_GLOBAL} if (${test}) throw 1;`;
+      expect(node(source)).toBe(verdict);
+      expect(await run(source)).toBe(verdict);
+    }
   });
 
   it("distinguishes an ordinary receiver test from an observable Symbol.hasInstance hook", async () => {
@@ -351,9 +354,11 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     const result = await compile(source, options());
     if (!result.success) return;
     expect(requiredPreparedEmission(result)).toBeDefined();
-    // An empty program has no `__module_init`: it returns, which is the wrong answer.
-    const init = instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined;
-    expect(() => init?.()).toThrow(WebAssembly.Exception);
+    // Top-level code that is no `__module_init` export runs when the module is instantiated. An empty program has
+    // neither: it returns, which is the wrong answer.
+    const run = () =>
+      (instantiatePreparedArtifact(result).instance.exports.__module_init as (() => void) | undefined)?.();
+    expect(run).toThrow(WebAssembly.Exception);
   });
 });
 

@@ -47,7 +47,7 @@ describe("#8539 — facts of a prepared program once per immutable input", () =>
   it("restores the allocation registry as often for many accessor descriptors as for one", () => {
     const restores = (count: number) => {
       const program = programOf(accessors(count));
-      const spy = vi.spyOn(AllocSiteRegistry, "fromSnapshot");
+      const spy = vi.spyOn(AllocSiteRegistry, "overSnapshot");
       try {
         deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
         return spy.mock.calls.length;
@@ -55,6 +55,7 @@ describe("#8539 — facts of a prepared program once per immutable input", () =>
         spy.mockRestore();
       }
     };
-    expect(restores(6)).toBe(restores(1));
+    expect(restores(1)).toBe(1);
+    expect(restores(6)).toBe(1);
   });
 });

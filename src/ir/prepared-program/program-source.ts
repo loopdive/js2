@@ -55,7 +55,7 @@ import type { IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
-import { locatedFailure } from "../program/owner.js";
+import { diagnosedFailure } from "../program/owner.js";
 import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
@@ -901,7 +901,7 @@ function sourceDataField<T extends object, K extends keyof T>(object: T, key: K)
   return descriptor.value;
 }
 
-/** Explicit frontend projection; capture all semantic fields jointly with allocations. */
+/** Explicit frontend projection: the semantic fields themselves, not copies, and a snapshot of their allocation sites. */
 export function captureTypedIrProgramInput(
   source: IrProgramSourcePreparation,
   runtimeSupport?: TypedIrProgramInput["runtimeSupport"],
@@ -946,26 +946,16 @@ export function captureTypedIrProgramInput(
       },
     });
   }
-  const captured = allocations.capturePreparationData({
+  const typed: TypedIrProgramInput = {
     inventory,
     ir,
     derivedUnits,
     startup,
     callables,
     globals,
+    allocations: allocations.snapshot(),
     ...(sourceMap === undefined ? {} : { sourceMap }),
     ...(runtimeSupport === undefined ? {} : { runtimeSupport }),
-  });
-  const typed: TypedIrProgramInput = {
-    inventory: captured.data.inventory,
-    ir: captured.data.ir,
-    derivedUnits: captured.data.derivedUnits,
-    startup: captured.data.startup,
-    callables: captured.data.callables,
-    globals: captured.data.globals,
-    allocations: captured.allocations,
-    ...(captured.data.sourceMap === undefined ? {} : { sourceMap: captured.data.sourceMap }),
-    ...(captured.data.runtimeSupport === undefined ? {} : { runtimeSupport: captured.data.runtimeSupport }),
   };
   if (sourceMap !== undefined) assertPreparedSourceMap(typed);
   return typed;
@@ -1363,7 +1353,7 @@ export function prepareIrProgramSources(
   const diagnostic: IrPlanningDiagnosticOwner = { active: undefined };
   try {
     const types = buildIrUnitTypeMap(sourceFiles, input.checker, identity);
-    const moduleExports = createModuleExports(input.checker, sourceFiles);
+    const moduleExports = createModuleExports(input.checker, sourceFiles, input.inventoryOptions?.resolvedDependencies);
     const callGraph = buildIrProgramCallableBindingGraph({
       checker: input.checker,
       sourceFiles,
@@ -1406,7 +1396,7 @@ export function prepareIrProgramSources(
     );
     const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
-      code.publishingEvalSources.has(node.getSourceFile()) || scriptVarProperties?.owns(node) === true;
+      code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       startup.push(
@@ -1609,12 +1599,6 @@ export function prepareIrProgramSources(
     if (sourceMap !== undefined) assertPreparedSourceMap(prepared);
     return prepared;
   } catch (error) {
-    const failure = classifyIrFailure(error, "build");
-    if (!diagnostic.active)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `source preparation failed without an original owner: ${failure.detail}`,
-      );
-    return locatedFailure({ inventory, derivedUnits }, diagnostic.active, failure);
+    return diagnosedFailure({ inventory, derivedUnits }, diagnostic, classifyIrFailure(error, "build"));
   }
 }

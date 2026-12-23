@@ -3,28 +3,35 @@
  * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`,
  * (#8365) `new SharedArrayBuffer(…)` and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1,
  * §25.2.3.1, §25.3.2.1), and DataView.prototype's accessors by the callee's identity (GetViewValue and SetViewValue,
- * §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry.
+ * §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry; (#8571) ArrayBuffer.prototype's transfers (§25.1.6.7-8).
  *
  * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
  * RangeErrors included (`realm-buffer-bodies.ts`).
  */
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
-  REALM_BRAND,
   SHARED_BUFFER_CREATION,
+  type BufferTransferMethod,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  realmCall,
+  requiresNew,
+  typeErrorAnswer,
+  unlessUndefined as valueUnlessUndefined,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { holdsObject, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
@@ -41,8 +48,10 @@ export const BYTE_BUFFERS = {
 export type ByteBuffer = keyof typeof BYTE_BUFFERS;
 
 /** The brands of the buffers a view of `program` may be on. */
-export const viewedBufferBrands = (program: LegalizationProgram): number =>
-  BYTE_BUFFERS.ArrayBuffer.brand | (holdsFamily(program, "sharedBuffer") ? BYTE_BUFFERS.SharedArrayBuffer.brand : 0);
+export const viewedBufferBrands = (program: LegalizationProgram): RealmBrand =>
+  holdsFamily(program, "sharedBuffer")
+    ? anyBrand(BYTE_BUFFERS.ArrayBuffer.brand, BYTE_BUFFERS.SharedArrayBuffer.brand)
+    : BYTE_BUFFERS.ArrayBuffer.brand;
 
 type Arm = (result: IrValueId) => IrInstr[];
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -133,6 +142,30 @@ export const DETACH_ARRAY_BUFFER_ENTRY = "__js2wasm_detach_array_buffer";
  */
 export const hostDetachArrayBuffer = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   holdsFamily(b.program, "buffer") ? [realmCall("js.object.detach-array-buffer", [instr.args[0]!])] : [];
+
+/**
+ * (#8571) `transfer(newLength)` or `transferToFixedLength(newLength)` on the call's receiver (§25.1.6.7-8): ToIndex of
+ * a given length, then the realm's ArrayBufferCopyAndDetach, whose detachment check follows it. The two differ only
+ * for a resizable buffer, which the realm does not make.
+ */
+export function bufferTransfer(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: BufferTransferMethod,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver, args } = call;
+  const transfer: Arm = (r) => {
+    const byteLength = b.fresh();
+    const ownLength: Arm = (s) => [numberConst(NaN, s)];
+    const given = (): Arm => (s) => toIndex(b, instr, args[0], s);
+    return [
+      ...valueUnlessUndefined(b, instr, args[0], { absent: ownLength, present: given }, byteLength, F64),
+      realmCall("js.object.transfer-array-buffer", [receiver, byteLength], r),
+    ];
+  };
+  return requireReceiverBrand(b, call, BYTE_BUFFERS.ArrayBuffer.brand, "ArrayBuffer", name, transfer, result);
+}
 
 /** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
 export function dynamicBufferConstruction(

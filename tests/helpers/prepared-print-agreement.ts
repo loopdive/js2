@@ -20,7 +20,7 @@ async function nodeLines(body: string): Promise<string[]> {
 }
 
 /** The lines the Prepared program of `body` prints; its initializer drains the jobs. */
-async function preparedLines(body: string): Promise<string[]> {
+export async function preparedLines(body: string): Promise<string[]> {
   const result = await compileAfterRpc(PRINT + body, runnerOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
@@ -30,11 +30,13 @@ async function preparedLines(body: string): Promise<string[]> {
   return lines;
 }
 
-/** `body` prints `expected` on the Prepared path: node's lines, or (#8605) those of a program node may not parse. */
-export async function prints(body: string, expected: readonly string[]): Promise<void> {
+/** `body` prints `lines` on the Prepared path, where node's answer is not the specification's. */
+export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
+  expect(await preparedLines(body)).toEqual(lines);
+
+/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
+export async function printsAsNode(body: string): Promise<void> {
+  const expected = await nodeLines(body);
   expect(expected.length).toBeGreaterThan(1);
   expect(await preparedLines(body)).toEqual(expected);
 }
-
-/** `body` prints more than one line, and the same lines in node and on the Prepared path. */
-export const printsAsNode = async (body: string): Promise<void> => prints(body, await nodeLines(body));

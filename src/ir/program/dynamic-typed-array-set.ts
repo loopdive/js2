@@ -10,10 +10,10 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { arrayLength, arrayLikeObject, lengthOfArrayLike, requireInBounds } from "./dynamic-array-like.js";
 import { branded } from "./dynamic-builtin-methods.js";
-import { nonNegative, relativeIndex, relativeRange, truncatedNumber } from "./dynamic-number-steps.js";
+import { nonNegative, relativeMove, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, typeErrorAnswer, TO_OBJECT } from "./dynamic-realm-calls.js";
-import { copyElements, copyThroughClone } from "./dynamic-typed-array-elements.js";
+import { copyElements, copyThroughClone, whereAny } from "./dynamic-typed-array-elements.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -83,27 +83,19 @@ export const typedArraySet =
 
 /**
  * %TypedArray%.prototype.copyWithin (§23.2.3.6) of the validated receiver: the relative target, start and end in that
- * order, then the elements from start, as many as fit before both the end and the receiver's end, moved to the target;
- * the receiver is the answer.
+ * order, then the elements from start, as many as fit before both the end and the receiver's end, moved to the target,
+ * (#8571) where there are any: only then does a receiver a conversion detached throw. The receiver is the answer.
  */
 export const typedArrayCopyWithin =
   (b: ObjectStaticBuilders, call: BuiltinCall): Arm =>
   (r) => {
-    const {
-      instr,
-      receiver,
-      args: [target, start, end],
-    } = call;
-    const [length, to, room, count, last] = Array.from({ length: 5 }, b.fresh);
-    const range = relativeRange(b, instr, start, end, length);
+    const { instr, receiver, args } = call;
+    const length = b.fresh();
+    const { to, from, count, last, instrs } = relativeMove(b, instr, args, length);
     return [
       arrayLength(receiver, length),
-      ...relativeIndex(b, instr, target, length, to),
-      ...range.instrs,
-      { kind: "binary", op: "f64.sub", lhs: length, rhs: to, result: room, resultType: F64 },
-      b.intrinsic(instr, "math.min", [range.count, room], count),
-      { kind: "binary", op: "f64.add", lhs: range.from, rhs: count, result: last, resultType: F64 },
-      ...copyThroughClone(b, instr, "copyWithin index", receiver, [range.from, last], receiver, to),
+      ...instrs,
+      ...whereAny(b, count, copyThroughClone(b, instr, "copyWithin index", receiver, [from, last], receiver, to)),
       carried(receiver, r),
     ];
   };

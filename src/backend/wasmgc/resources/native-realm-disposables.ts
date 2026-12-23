@@ -48,14 +48,8 @@ const operandsOf = (
   capabilityTypeIdx: tx.physicalIndex(capability),
 });
 
-/** The stack carrier over the extensible ordinary `object`, and the `disposed` getter, where the realm holds stacks. */
-export function reserveNativeRealmDisposables(
-  tx: PhysicalModuleReservations,
-  key: string,
-  object: TypeReservation,
-  intrinsics: readonly string[],
-) {
-  if (!holdsDisposableStacks(intrinsics)) return undefined;
+/** The stack carrier over the extensible ordinary `object`, and the `disposed` getter. */
+export function reserveNativeRealmDisposables(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {
   const types = {
     carrier: reserveSlotCarrier(tx, key, "$RealmDisposableStack", object, [
       { name: "[[DisposableState]]", type: I32, mutable: true },

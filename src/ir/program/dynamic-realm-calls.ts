@@ -8,6 +8,7 @@
  * RangeError's and SyntaxError's siblings), and a realm constructor's call without `new` ({@link requiresNew}), and
  * (#8071) the catch of what a call throws ({@link attempt}).
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   MATH_ID,
@@ -16,7 +17,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./to-primitive-variants.js";
+import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -241,13 +242,21 @@ export function dataObject(
   result: IrValueId,
   create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
+}
+
+/** CreateDataProperty(`object`, name, value) for each of `properties` in order. */
+export function createDataProperties(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+      return [...instrs, realmCall("js.object.define-data", [object, key, value, word])];
     }),
   ];
 }
@@ -261,6 +270,19 @@ export function getNamed(
 ): NamedGet {
   const { key, instrs } = namedKey(b, name);
   return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
+}
+
+/** The Boolean ToBoolean(Get(`descriptor`, `field`)) of a descriptor object into `result`. */
+export function flag(
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  field: string,
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  const read = getNamed(b, descriptor, field, value);
+  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
 }
 
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
@@ -317,6 +339,11 @@ export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
@@ -333,6 +360,11 @@ export const EVALUATED_KEY_HELPER = "__ir_evaluated_key";
 export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
+/**
+ * (#8337) The front end's helper symbol of `new F(…)` with a spread argument (`function-object-lowering.ts`): F's
+ * [[Construct]] over the Array of the collected arguments (`dynamic-reflect.ts`).
+ */
+export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
 /**
  * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
@@ -352,6 +384,12 @@ export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  /** ToPrimitive of each once-evaluated value in turn (`conversionBuilders`). */
+  readonly primitivesOf: (
+    instr: IrInstr,
+    values: readonly IrValueId[],
+    hint?: ToPrimitiveHint,
+  ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 
 /**
@@ -581,6 +619,14 @@ export function accessFunctionArguments(
   ];
 }
 
+/** (#8634) Whether (a boolean) the ordinary object `value` has the realm brand `brand`, into `result`. */
+export const hasBrand = (
+  b: Pick<ChainBuilders, "selectorCall">,
+  value: IrValueId,
+  brand: RealmBrand,
+  result: IrValueId,
+): IrInstr[] => b.selectorCall("js.object.has-brand", [value], brand, result);
+
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
 /**
@@ -650,3 +696,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";
