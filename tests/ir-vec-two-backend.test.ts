@@ -4,7 +4,7 @@
 // This is the proof the seam *abstracts* a real second backend, not just
 // indirection. We assert:
 //
-//   1. WasmGcEmitter and LinearEmitter produce DIFFERENT, each-backend-correct
+//   1. NeutralEmitter and LinearEmitter produce DIFFERENT, each-backend-correct
 //      Instr sequences for the same three vec primitives (emitVecLen,
 //      emitVecDataPtr, emitElemGet) — the divergence proof.
 //   2. The LinearEmitter's emitted ops, executed against a hand-laid-out linear
@@ -15,14 +15,14 @@
 //
 // The WasmGC path's runtime correctness for these same primitives is already
 // covered by the full IR equivalence suite (which routes vec.len/vec.get
-// through WasmGcEmitter via #1713). Together: same IR intent → two backends →
+// through NeutralEmitter via #1713). Together: same IR intent → two backends →
 // matching results.
 
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { analyzeSource } from "../src/checker/index.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { LinearEmitter } from "../src/ir/backend/linear-emitter.js";
 import { collectIrDirectCallLoweringPlans } from "../src/ir/ast-lowering-plans.js";
 import type { IrVecLowering, LinearVecLowering } from "../src/ir/backend/handles.js";
@@ -41,8 +41,9 @@ import {
 } from "../src/ir/index.js";
 import type { BlockType, Instr, ValType, WasmFunction, WasmModule } from "../src/ir/types.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 
-const wasmgc = new WasmGcEmitter();
+const wasmgc = new NeutralEmitter();
 const vectorModule = createEmptyModule();
 addRuntime(vectorModule);
 addArrayRuntime(vectorModule);
@@ -82,11 +83,11 @@ const linVec = linearVec({ kind: "f64" });
 
 describe("#1714 vec primitives diverge per backend (same intent, two emitters)", () => {
   it("emitVecLen: WasmGC struct.get vs linear i32.load@8", () => {
-    const gc: Instr[] = [];
+    const gc: LoweredInstr[] = [];
     wasmgc.emitVecLen(gcVec, gc);
-    expect(gc).toEqual([{ op: "struct.get", typeIdx: 7, fieldIdx: 0 }]);
+    expect(gc).toEqual([{ op: "record.get", type: 7, field: 0 }]);
 
-    const lin: Instr[] = [];
+    const lin: LoweredInstr[] = [];
     linear.emitVecLen(linVec, lin);
     expect(lin).toEqual([
       { op: "call", funcIdx: resolverIndex },
@@ -95,21 +96,21 @@ describe("#1714 vec primitives diverge per backend (same intent, two emitters)",
   });
 
   it("emitVecDataPtr: WasmGC struct.get(data) vs linear base+16", () => {
-    const gc: Instr[] = [];
+    const gc: LoweredInstr[] = [];
     wasmgc.emitVecDataPtr(gcVec, gc);
-    expect(gc).toEqual([{ op: "struct.get", typeIdx: 7, fieldIdx: 1 }]);
+    expect(gc).toEqual([{ op: "record.get", type: 7, field: 1 }]);
 
-    const lin: Instr[] = [];
+    const lin: LoweredInstr[] = [];
     linear.emitVecDataPtr(linVec, lin);
     expect(lin).toEqual([{ op: "call", funcIdx: resolverIndex }, { op: "i32.const", value: 16 }, { op: "i32.add" }]);
   });
 
   it("emitElemGet: WasmGC array.get vs linear index*stride+load (f64)", () => {
-    const gc: Instr[] = [];
+    const gc: LoweredInstr[] = [];
     wasmgc.emitElemGet(gcVec, gc);
-    expect(gc).toEqual([{ op: "array.get", typeIdx: 4 }]);
+    expect(gc).toEqual([{ op: "sequence.get", type: 4 }]);
 
-    const lin: Instr[] = [];
+    const lin: LoweredInstr[] = [];
     linear.emitElemGet(linVec, lin);
     // dataBase + index*8, then f64.load
     expect(lin).toEqual([
@@ -121,7 +122,7 @@ describe("#1714 vec primitives diverge per backend (same intent, two emitters)",
   });
 
   it("emitElemGet stride follows elementValType (i32 → stride 4, i32.load)", () => {
-    const lin: Instr[] = [];
+    const lin: LoweredInstr[] = [];
     linear.emitElemGet(linearVec({ kind: "i32" }), lin);
     expect(lin).toEqual([
       { op: "i32.const", value: 4 },
@@ -188,16 +189,16 @@ describe("#1714 LinearEmitter ops execute correctly against the linear layout", 
 // locals / globals / drop / select / return / unreachable / if / br / br_if /
 // block / loop / direct call. These emit CORE Wasm (both backends share the
 // `Instr` encoding), so — unlike the vec ops — they must be BYTE-IDENTICAL to
-// WasmGcEmitter. This block pins that method-by-method: same call, same
+// NeutralEmitter. This block pins that method-by-method: same call, same
 // `Instr[]`. A future divergence in a core op would be a bug (the linear
 // backend does not get to lower `f64.add` differently), and this catches it.
 // ─────────────────────────────────────────────────────────────────────────────
 describe("#2954 LinearEmitter core-op families are byte-identical to WasmGc", () => {
   const EMPTY: BlockType = { kind: "empty" };
   /** Run the same emitter method on both backends and assert identical Instr[]. */
-  function bothEqual(fn: (e: WasmGcEmitter | LinearEmitter, out: Instr[]) => void): Instr[] {
-    const gc: Instr[] = [];
-    const lin: Instr[] = [];
+  function bothEqual(fn: (e: NeutralEmitter | LinearEmitter, out: LoweredInstr[]) => void): LoweredInstr[] {
+    const gc: LoweredInstr[] = [];
+    const lin: LoweredInstr[] = [];
     fn(wasmgc, gc);
     fn(linear, lin);
     expect(lin).toEqual(gc);
@@ -244,14 +245,14 @@ describe("#2954 LinearEmitter core-op families are byte-identical to WasmGc", ()
   });
 
   it("structured control flow (if / block / loop) + br / br_if — identical", () => {
-    const then: Instr[] = [{ op: "i32.const", value: 1 }];
-    const els: Instr[] = [{ op: "i32.const", value: 0 }];
+    const then: LoweredInstr[] = [{ op: "i32.const", value: 1 }];
+    const els: LoweredInstr[] = [{ op: "i32.const", value: 0 }];
     expect(bothEqual((e, out) => e.emitIf(EMPTY, [...then], [...els], out))).toEqual([
       { op: "if", blockType: EMPTY, then, else: els },
     ]);
     expect(bothEqual((e, out) => e.emitBr(1, out))).toEqual([{ op: "br", depth: 1 }]);
     expect(bothEqual((e, out) => e.emitBrIf(0, out))).toEqual([{ op: "br_if", depth: 0 }]);
-    const body: Instr[] = [{ op: "nop" } as Instr];
+    const body: LoweredInstr[] = [{ op: "nop" } as LoweredInstr];
     expect(bothEqual((e, out) => e.emitBlock(EMPTY, [...body], out))).toEqual([
       { op: "block", blockType: EMPTY, body },
     ]);
@@ -285,7 +286,7 @@ describe("#2954 LinearEmitter core-op families are byte-identical to WasmGc", ()
 // loop/branch function are lowered from real IR (produced by the from-ast
 // frontend) through `LinearEmitter`, assembled into a module that declares a
 // LINEAR MEMORY, instantiated, and executed — with correct results. The SAME IR
-// lowered through `WasmGcEmitter` yields a byte-identical body (the core-op
+// lowered through `NeutralEmitter` yields a byte-identical body (the core-op
 // stream does not diverge), so the WasmGC path — already covered for runtime
 // correctness by the equivalence suite — pins the linear one.
 //
@@ -373,7 +374,7 @@ describe("#2954 whole-function lowering through LinearEmitter runs in linear mem
     const ir = irOf(source, name, calleeTypes);
     const linFn = lowerIrFunctionToWasm(ir, resolver, new LinearEmitter()).func;
     // Same IR through WasmGc must yield a byte-identical body (core ops don't diverge).
-    const gcFn = lowerIrFunctionToWasm(ir, resolver, new WasmGcEmitter()).func;
+    const gcFn = lowerIrFunctionToWasm(ir, resolver, new NeutralEmitter()).func;
     expect(linFn.body).toEqual(gcFn.body);
     const binary = emitBinary(singleFuncModule(linFn, params, results));
     const { instance } = await WebAssembly.instantiate(binary, {});
