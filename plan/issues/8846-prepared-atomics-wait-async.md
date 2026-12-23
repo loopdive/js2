@@ -96,6 +96,10 @@ Census of 2026-12-23, base main 6e143a4f4e against this branch, standalone, real
 | `SharedArrayBuffer` | 104 | 57 | 57 |
 | random ES5 and ES2015 sample | 170 | 149 | 149 |
 
+The same 519 files on the merge with main 120c43a825 (2026-12-23), which brought the neutral object operations
+(#8417): no pass lost, and the same counts but for two more in the sample (151), which are not this branch's work. The
+waiters, `notify`, a timeout and `pause` also end alike in linear memory (`tests/helpers/backend-parity.ts`, five probes).
+
 The run leaves out the `bigint/` files of the first four rows (77) and the files with `$262.agent.start`. What stays
 open in the first four rows, without those:
 
