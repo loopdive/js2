@@ -13,7 +13,7 @@ reasoning_effort: medium
 task_type: performance
 area: ir
 goal: ir-full-coverage
-related: [7354, 7777, 8474, 8829, 8834]
+related: [7354, 7777, 8474, 8829, 8841]
 ---
 
 # #8835: one shared function for `==`
@@ -44,7 +44,7 @@ program.
 ## Result
 
 CPU time per run, node 22.24, 13 interleaved rounds in separate processes, median (minimum) in ms, 2026-12-23. Both sides
-hold #8829 and #8834.
+hold #8829 and #8841.
 
 | Bench | Before | After | Median | Bytes |
 |---|--:|--:|--:|--:|
@@ -55,3 +55,7 @@ hold #8829 and #8834.
 
 `tests/issue-8835-shared-loose-equality.test.ts` has 8 rows; the one that reads the sharing fails on the base, the others
 pin the answers and pass on both. 42 neighbouring test files fail in the same 50 rows with and without the change.
+
+On main `63868a62c8` with #8829 (13 rounds, crypto 7, a less quiet machine): richards 3.95 (3.52) → 3.76 (3.10),
+deltablue 9.10 (7.79) → 7.68 (6.64), crypto 304 (298) → 286 (274), splay no change; bytes 235,995 → 233,763,
+288,585 → 280,253, 621,890 → 613,501 and 210,447 → 209,118.
