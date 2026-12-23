@@ -77,6 +77,7 @@ import {
   type IteratorObjectKind,
 } from "./iterator-objects.js";
 import {
+  accessesBigIntElement,
   BUFFER_ACCESSORS,
   BUFFER_CONSTRUCTORS,
   BUFFER_GETTER_IDS,
@@ -100,6 +101,7 @@ import {
   bufferGetterId,
   ARRAY_BUFFER_IS_VIEW,
   type BufferAccessorOwner,
+  type DataViewMethod,
 } from "./realm-buffer-family.js";
 import {
   ERROR_IS_ERROR,
@@ -990,6 +992,7 @@ const arrayMethods: readonly Method[] = (
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
 
+const dataViewMethodId = (name: DataViewMethod): string => realmMethodId("DataView.prototype", name);
 const originalValueIntrinsics: readonly string[] = [
   ...OBJECT_QUERY_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...ES5_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),
@@ -1039,7 +1042,7 @@ const originalValueIntrinsics: readonly string[] = [
   SYMBOL_DESCRIPTION_GETTER_ID,
   ...BUFFER_CONSTRUCTORS.flatMap((name) => [intrinsicId(name), `%${name}.prototype%`]),
   ...BUFFER_GETTER_IDS,
-  ...DATA_VIEW_METHODS.map((name) => realmMethodId("DataView.prototype", name)),
+  ...DATA_VIEW_METHODS.filter((name) => !accessesBigIntElement(name)).map(dataViewMethodId),
   ...TYPED_ARRAY_ROW_IDS,
   ...plainObjectIds(REFLECT),
   ...GENERATOR_OBJECT_IDS,
@@ -1998,6 +2001,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
   ...sharedBufferRows().map(({ id }) => id),
   speciesGetterId("SharedArrayBuffer"),
+  // (#8734) With the buffer functions: only the selectors up to the second "%Object%" keep their place.
+  ...DATA_VIEW_METHODS.filter(accessesBigIntElement).map(dataViewMethodId),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   // (#8502) Beside the other registry statics.
