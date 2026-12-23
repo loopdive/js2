@@ -71,6 +71,11 @@ probe's fresh `vm` context differs: in node's own realm the answer is `undefined
 aborts write or read the global object under a key the program computes or defines (`Object.defineProperty(this,
 "Math", …)`); the same programs without the `var` abort on main too.
 
+test262 holds four files with such a `var`. The three in `language/types` did not compile in the full run of main
+e5731fa4c2 and pass now; the fourth, in `staging`, still passes. On main d92547eaee merged in,
+`scripts/prepared-byte-identity.mts` gives main's bytes for all 805 programs. `var parseInt; for (var k in this) {}` is
+answered now, where it stopped at an abort.
+
 ## Limits
 
 - `var parseInt; parseInt("7"); parseInt = f;` still reads `undefined` before the assignment (#8729).

@@ -73,7 +73,7 @@ describe("enumerating the standalone Script global object", () => {
     derivedFromGlobal: "var obj=Object.create(this); for(var k in obj) {}",
     // An array index would precede the declared keys, and a global object reached as a prototype is not walked.
     indexOnGlobal: "this[0]=1; for(var k in this) {}",
-    declaredIntrinsic: "var parseInt; for(var k in this) {}",
+    declaredIntrinsic: "var parseInt=1; for(var k in this) {}",
     reconfigure: 'Object.defineProperty(this,"globalThis",{enumerable:true});for(var k in this){}',
   };
   for (const [name, program] of Object.entries(unproved)) {
