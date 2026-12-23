@@ -285,10 +285,10 @@ const foldedTagNameTest =
   };
 
 /**
- * (#8582) The statics that make a realm array without answering an own-key list (`ownKeyListOf`): of a group's values,
- * and `assign` of each source's own keys, as a spread does.
+ * The statics that make a realm array without answering an own-key list (`ownKeyListOf`): (#8582) of a group's values,
+ * and (#8370, #8507) for the walk over an object's own properties (`dynamic-copy-properties.ts`).
  */
-const ARRAY_MAKING_STATICS: ReadonlySet<string | undefined> = new Set(["groupBy", "assign"]);
+const ARRAY_MAKING_STATICS: ReadonlySet<string | undefined> = new Set(["groupBy", "assign", "entries", "values"]);
 /** Whether `Object.<name>` makes a realm array. */
 const makesRealmArray = (name: string | undefined): boolean =>
   ownKeyListOf("Object", name) !== undefined || ARRAY_MAKING_STATICS.has(name);
@@ -317,13 +317,19 @@ const mayReadReflect = (
 ): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
 
 /**
- * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
- * an object rest element lists its source's own keys in one.
+ * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
+ * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
+ * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
  */
-const makesArray = (node: ts.Node): boolean =>
-  ts.isArrayLiteralExpression(node) ||
-  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
-  copiesDataProperties(node);
+function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
+  if (ts.isBigIntLiteral(node)) return "bigint";
+  if (ts.isRegularExpressionLiteral(node)) return "regexp";
+  const makesArray =
+    ts.isArrayLiteralExpression(node) ||
+    (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+    copiesDataProperties(node);
+  return makesArray ? "array" : undefined;
+}
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -452,17 +458,16 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    if (makesArray(node)) realmFamilies.add("array");
+    const written = writtenFamily(node);
+    if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
     const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
-    if (ts.isRegularExpressionLiteral(node)) {
-      realmFamilies.add("regexp");
+    if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
-    }
     if (ctor?.family === "wrapper") {
       const use = wrapperUse(node as ts.Identifier, read?.member);
       if (use !== undefined) wrappers.add(ctor.name);

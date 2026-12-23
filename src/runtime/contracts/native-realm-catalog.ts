@@ -142,7 +142,7 @@ const objectStatics: readonly Method[] = [
  * (#8582) The native `Object` statics that keep the selector their catalog row had before they were native: one among
  * the first selectors would move every later one.
  */
-const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy", "assign"] as const;
+const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy", "assign", "entries", "values"] as const;
 /**
  * (#7354 O1) The `Object` statics whose call form the Prepared path lowers: the realm's descriptor bodies serve them
  * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
@@ -275,6 +275,7 @@ export const REALM_BRAND = {
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
 } as const;
+export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
@@ -474,6 +475,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
  * in, so a prototype listed twice is a compile error (TS1117) instead of a later list silently replacing an earlier.
  */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+  Number: NUMBER_PREDICATES,
   Object: NATIVE_OBJECT_STATICS,
   String: [STRING_FROM_CHAR_CODE],
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
@@ -1031,7 +1033,7 @@ const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly strin
  * (#7350 B3a, B3b-0) §22.1.1-3, §21.1.1-3, §20.3.1-3, in `errorRows`' shape: a wrapper constructor (length 1; its
  * statics, own `prototype` {!w, !e, !c}, and Number's value properties), its prototype object (the primitive data,
  * `constructor` and the methods; [[Prototype]] %Object.prototype%) and one row per static and method. The constructor
- * stays identity-only: a realm models it, Number's eight constants and (#7561) `prototype`, not its statics. (#7561)
+ * stays identity-only: a realm models it, Number's constants and predicates, String.fromCharCode and `prototype`. (#7561)
  * Each row is held on its own (`heldWith` itself), so a realm holds the members its program reaches.
  */
 function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
@@ -1056,6 +1058,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "name",
     ...modelled.map((property) => property.key.value),
     ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "Number" ? NUMBER_PREDICATES : []),
     "prototype",
   ];
   return [
@@ -1922,6 +1925,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
+  // (#8221) Keep every existing selector stable.
+  ...NUMBER_PREDICATES.map((key) => realmMethodId("Number", key)),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

@@ -9,7 +9,13 @@
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  unbuiltObjectStatic,
+} from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -182,7 +188,7 @@ describe("#7574 — a written static is the one a call finds", () => {
     ],
     [
       "a static written on the global",
-      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
+      `Object.${unbuiltObjectStatic()} = function () { return 1; };\nvar out = String(Object.${unbuiltObjectStatic()}({}));`,
     ],
   ])("agrees with node for %s", async (_label, body) => agrees(body), SLOW);
 });
@@ -214,6 +220,11 @@ var out = Object.prototype.toString.call(id({}));`,
       "a computed key the realm lacks, off an alias of Object",
       'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
     ],
-    ["a static the identity row lacks, called", "var out = String(Object.values({ a: 1 }).length);"],
+    ["a static the realm cannot call", `var out = String(Object.${unbuiltObjectStatic()}({}));`],
+    // (#8507) As for every static the realm holds fixed: the direct call reads no member.
+    [
+      "a static the realm can call, written on the global",
+      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
+    ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 });
