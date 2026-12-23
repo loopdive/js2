@@ -31,12 +31,12 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callCapability, capabilityOf, invokeThen, newPromiseCapability } from "./dynamic-promise-capability.js";
 import type { PromiseAlgorithm } from "./dynamic-promise.js";
 import { promiseFunction } from "./dynamic-promise-jobs.js";
+import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   argumentOf,
   attempt,
   callbackCall,
   dataObject,
-  getNamed,
   operand,
   realmCall,
   typeErrorAnswer,
@@ -77,7 +77,7 @@ export function promiseResolve(
   result: IrValueId,
 ): IrInstr[] {
   const [state, none, isPromise, xCtor, same] = Array.from({ length: 5 }, b.fresh);
-  const read = getNamed(b, x, "constructor", xCtor);
+  const read = getNamedOf(b, x, "constructor", xCtor);
   const resolved: Arm = (r) => {
     const capability = b.fresh();
     return [
@@ -250,7 +250,7 @@ function combinator(name: Combinator): Algorithm {
     const iterable = operand(b, instr, args[0]);
     const [capability, promiseResolve, values, one, boxed, remaining] = Array.from({ length: 6 }, b.fresh);
     const collecting = name !== "race";
-    const read = getNamed(b, ctor, "resolve", promiseResolve);
+    const read = getNamedOf(b, ctor, "resolve", promiseResolve);
     const callable = b.callable(instr, promiseResolve);
     const state = { values, capability, remaining };
     const done = (list: IrValueId): IrInstr[] => {
