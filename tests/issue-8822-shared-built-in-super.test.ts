@@ -122,9 +122,11 @@ var out = String(new B(1).v);`;
   SLOW,
 );
 
-it("keeps the refusal of a construction that converts, in a program with a `Symbol` of its own", async () => {
-  const source = `class D extends Date { constructor(v) { super(v); } }
-function own(Symbol) { return Symbol; }
+it("keeps the site's own refusal in a program that reads a `Symbol` of its own", async () => {
+  // As a shared function the construction would refuse as the conversion inside it.
+  const source = `function own(Symbol) { return Symbol; }
+class D extends RegExp { constructor(v) { super(v); } }
+var out = String(new D("a").test("a"));
 own(1);`;
-  expect(await refusal(source)).toMatch(/ToPrimitive of an object in a program that names 'Symbol'/);
+  expect(await refusal(source)).toContain("RegExp construction with a possible Symbol.match override");
 });

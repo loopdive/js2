@@ -56,8 +56,10 @@ The pattern exists (#8575, #8585): a site calls a helper symbol, whose one funct
 
 - `dynamic-builtin-super.ts` stays as it is: PRs 8578, 8690, 8691, 8694 and 8697 change it.
 - The site keeps the parent's test for a source function, so `super(…)` of a source class takes the path it took.
-- A program that names no built-in as a heritage calls nothing new and stays byte-identical. In a program that names a
-  `Symbol` of its own, the site keeps the algorithm, as with #8585 (`sharesConverting`).
+- A program that names no built-in as a heritage calls nothing new and stays byte-identical. In a program that reads a
+  `Symbol` that is not the realm's, the site keeps the algorithm, as with #8585 (`sharesConverting`): the refusal of a
+  construction that converts then stays the site's. A binding named `Symbol` that nothing reads does not count, and
+  shares.
 - A run-time abort inside the construction has the shared function as its frame. The text stays.
 
 Acceptance:
