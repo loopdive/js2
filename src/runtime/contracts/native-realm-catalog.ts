@@ -9,7 +9,7 @@ import {
 } from "../../shared/contracts/iterator-members.js";
 import { DATE_NOW_ID, DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { DATE_COMPONENT_SETTERS, DATE_FIELD_METHODS } from "../../shared/contracts/date-components.js";
+import { DATE_COMPONENT_SETTERS, DATE_METHODS, DATE_TIME_METHODS } from "../../shared/contracts/date-components.js";
 import {
   KEYED_COLLECTIONS,
   collectionSizeGetterId,
@@ -382,7 +382,6 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 ] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
-export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 /** (#8154) `Date.parse`: held as a value, so its descriptor and identity are the realm's; its call is not modelled. */
 const DATE_PARSE_METHOD = "parse";
 const html = (tag: string, attribute?: string) => ({ tag, attribute });
@@ -505,7 +504,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
-  "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
+  "Date.prototype": DATE_METHODS,
   BigInt: BIGINT_STATICS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   Symbol: SYMBOL_STATICS,

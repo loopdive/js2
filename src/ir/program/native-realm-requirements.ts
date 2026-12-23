@@ -11,6 +11,7 @@ import { realmGlobalMayHold, rowsHeldWith, STANDALONE_GLOBAL_NAMES } from "./bui
 import type { IrModuleInitPlan } from "./startup.js";
 import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { DATE_CONTRACTS, DATE_TIME_METHODS, DATE_TO_STRING_METHOD } from "../../shared/contracts/date-components.js";
 import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import { ANNEX_B_STRING_FUNCTION_NAMES, URI_FUNCTION_NAMES } from "../../shared/contracts/realm-string-functions.js";
 import { URI_FUNCTION_CONTRACTS } from "./realm-string-function-contracts.js";
@@ -36,7 +37,6 @@ import {
   BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
-  DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -566,17 +566,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["Date"]),
-    contracts: new Set([
-      "js.object.create-date",
-      "js.object.date-time",
-      "js.object.set-date-time",
-      "js.object.date-utc",
-      "js.object.date-component",
-      "js.object.date-iso-string",
-    ]),
+    contracts: new Set(DATE_CONTRACTS),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([
-      { name: "Date", creates: (use) => use.feature === "js.object.create-date", always: DATE_TIME_METHODS },
+      {
+        name: "Date",
+        creates: (use) => use.feature === "js.object.create-date",
+        always: [...DATE_TIME_METHODS, DATE_TO_STRING_METHOD],
+      },
     ]),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
