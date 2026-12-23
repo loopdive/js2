@@ -30,6 +30,11 @@ import { addStringConstantGlobal, ensureExnTag } from "./registry/imports.js";
 import { emitWasiErrorConstructor } from "./registry/error-types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
+import { hexDigitCodeUnit, hexDigitValue } from "../runtime/wasmgc/values/string-number-grammar.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
+
+/** The uppercase hex digit of the nibble on the stack, from the shared runtime. */
+const hexUnit = (nibble: Instr[]): Instr[] => neutralToGc(hexDigitCodeUnit(gcFragment(nibble)));
 
 /** Helper-name -> mask routed at the call site (calls.ts). */
 export const URI_ENCODE_MASK: Record<string, number> = {
@@ -109,32 +114,11 @@ export function emitNativeUriEncode(ctx: CodegenContext): void {
     set(L_N),
   ];
 
-  // hexDigit(nibble 0..15) -> ASCII uppercase hex code unit, computed purely on
-  // the stack (no scratch local, so it never clobbers L_B): the nibble value `v`
-  // is mapped via `v + (v<10 ? '0' : 'A'-10)` using `select`. Both branch
-  // operands are constants, so no value-stack juggling is needed.
-  //   stack: [v] -> [hexCodeUnit]
-  const hexDigit = (vInstrs: Instr[]): Instr[] => {
-    // result = v + select('0', 'A'-10, v<10).
-    // select pops (cond, val2, val1) and pushes val1 when cond!=0 else val2, so
-    // the stack must be [val1='0', val2='A'-10, cond] at the select.
-    return [
-      ...vInstrs, // [v]              (addend lhs for the final i32.add)
-      c(48 /* '0' */), // [v, 48]
-      c(55 /* 'A'-10 */), // [v, 48, 55]
-      ...vInstrs, // [v, 48, 55, v]
-      c(10),
-      { op: "i32.lt_u" }, // [v, 48, 55, (v<10)]
-      { op: "select" }, // [v, base]
-      { op: "i32.add" }, // [v + base]
-    ];
-  };
-
   // Emit one byte (in L_B) as %XX (uppercase). Consumes nothing; reads L_B.
   const emitPercentByte: Instr[] = [
     ...pushCh([c(37 /* '%' */)]),
-    ...pushCh(hexDigit([get(L_B), c(4), { op: "i32.shr_u" }, c(0xf), { op: "i32.and" }])),
-    ...pushCh(hexDigit([get(L_B), c(0xf), { op: "i32.and" }])),
+    ...pushCh(hexUnit([get(L_B), c(4), { op: "i32.shr_u" }, c(0xf), { op: "i32.and" }])),
+    ...pushCh(hexUnit([get(L_B), c(0xf), { op: "i32.and" }])),
   ];
 
   // isPreserved(c, mask): leaves i32 bool. Reads L_C and P_MASK.
@@ -564,7 +548,7 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
   const L_CP = 11; // reassembled code point
   const L_K = 12; // continuation loop index
   const L_CB = 13; // a continuation byte
-  const L_HI = 14; // scratch (hexVal high nibble)
+  const L_HI = 14; // scratch of the hex digit classifier (`hexDigitValue`)
   const L_OFF0 = 15; // flat.off (capacity base)
   const L_IDX = 16; // continuation-byte index (i + 3*k)
   const L_LO2 = 17; // scratch (parseByteAt low nibble) — never a parse target
@@ -599,65 +583,13 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     set(L_N),
   ];
 
-  // hexVal(codeUnit): i32 — returns 0..15 for a hex digit, or -1 if not hex.
-  //   '0'..'9' (0x30-0x39) -> 0..9 ; 'A'..'F' (0x41-0x46) -> 10..15 ;
-  //   'a'..'f' (0x61-0x66) -> 10..15. Leaves the result on the stack.
-  // Consumes the code unit instrs once into L_HI (scratch), then branches.
-  const hexVal = (cuInstrs: Instr[]): Instr[] => [
-    ...cuInstrs,
-    set(L_HI),
-    // if 0x30..0x39 -> -0x30
-    get(L_HI),
-    c(0x30),
-    { op: "i32.ge_u" },
-    get(L_HI),
-    c(0x39),
-    { op: "i32.le_u" },
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [get(L_HI), c(0x30), { op: "i32.sub" }],
-      else: [
-        // if 0x41..0x46 -> -0x37
-        get(L_HI),
-        c(0x41),
-        { op: "i32.ge_u" },
-        get(L_HI),
-        c(0x46),
-        { op: "i32.le_u" },
-        { op: "i32.and" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: i32 },
-          then: [get(L_HI), c(0x37), { op: "i32.sub" }],
-          else: [
-            // if 0x61..0x66 -> -0x57 else -1
-            get(L_HI),
-            c(0x61),
-            { op: "i32.ge_u" },
-            get(L_HI),
-            c(0x66),
-            { op: "i32.le_u" },
-            { op: "i32.and" },
-            {
-              op: "if",
-              blockType: { kind: "val", type: i32 },
-              then: [get(L_HI), c(0x57), { op: "i32.sub" }],
-              else: [c(-1)],
-            },
-          ],
-        },
-      ],
-    },
-  ];
-
   // parseByteAt(idx): read '%XX' starting at code-unit index `idx`; require
   // data[idx]=='%', and data[idx+1],data[idx+2] hex (idx+2 < len). Leaves the
-  // byte (0..255) on the stack; throws URIError otherwise. Uses L_HI internally
-  // (via hexVal) and a local stack temp — no persistent local needed besides L_HI.
-  // The byte = hi*16 + lo. We compute via: require '%', then hexVal(hi) in [0,15]
-  // and hexVal(lo) in [0,15]; throw if either is -1 or bounds fail.
+  // byte (0..255) on the stack; throws URIError otherwise. (#8400) The hex digit
+  // classifier (0..15, or -1) is the runtime's `hexDigitValue`, shared with
+  // `unescape`, with L_HI as its scratch. The byte = hi*16 + lo: require '%',
+  // then the digit of hi in [0,15] and of lo in [0,15]; throw if either is -1 or
+  // bounds fail.
   const dataAt = (idxInstrs: Instr[]): Instr[] => [
     get(L_DATA),
     ...idxInstrs,
@@ -677,8 +609,8 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     c(37 /* '%' */),
     { op: "i32.ne" },
     { op: "if", blockType: { kind: "empty" }, then: [...throwURIError()] },
-    // hi = hexVal(data[idx+1]); if hi<0 throw
-    ...hexVal(dataAt([get(idxLocal), c(1), { op: "i32.add" }])),
+    // hi = hexDigitValue(data[idx+1]); if hi<0 throw
+    ...neutralToGc(hexDigitValue(gcFragment(dataAt([get(idxLocal), c(1), { op: "i32.add" }])), L_HI)),
     set(targetLocal),
     get(targetLocal),
     c(0),
@@ -689,10 +621,10 @@ export function emitNativeUriDecode(ctx: CodegenContext): void {
     c(4),
     { op: "i32.shl" },
     set(targetLocal),
-    // lo = hexVal(data[idx+2]); if lo<0 throw; byte |= lo
+    // lo = hexDigitValue(data[idx+2]); if lo<0 throw; byte |= lo
     // (L_LO2 is a dedicated scratch — never a parse target — so calling
     //  parseByteAt(idx, L_CB) for the continuation byte does not self-clobber.)
-    ...hexVal(dataAt([get(idxLocal), c(2), { op: "i32.add" }])),
+    ...neutralToGc(hexDigitValue(gcFragment(dataAt([get(idxLocal), c(2), { op: "i32.add" }])), L_HI)),
     set(L_LO2),
     get(L_LO2),
     c(0),

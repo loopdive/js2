@@ -2,6 +2,7 @@
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { NUMBER_FORMAT_MODE } from "../../contracts/native-realm-catalog.js";
 
 const CHUNK_BASE = 10_000;
 // A 53-bit mantissa times 5^1074 has fewer than 768 decimal digits.
@@ -76,7 +77,8 @@ const LOCAL = Object.fromEntries(LOCAL_NAMES.map((name, i) => [name, i + 3])) as
   (typeof LOCAL_NAMES)[number],
   number
 >;
-const [value, digits, significant] = [0, 1, 2];
+// `mode` is a NUMBER_FORMAT_MODE: nonzero where `digits` counts significant digits.
+const [value, digits, mode] = [0, 1, 2];
 const {
   bits,
   mantissa,
@@ -237,9 +239,9 @@ function expandExactDigits(data: number, { getAt, storeAt }: ReturnType<typeof a
 }
 
 /**
- * Format a finite binary64 value as fixed (places 0–100, |value| < 1e21)
- * or significant (precision 1–100). The caller handles NaN, infinity, and
- * the ordinary decimal conversion cases.
+ * Format a finite binary64 value as fixed (places 0–100, |value| < 1e21),
+ * significant (precision 1–100) or exponential (1–101 significant digits).
+ * The caller handles NaN, infinity, and the ordinary decimal conversion cases.
  *
  * The exact value is M × 2^e. For negative e, the integer M × 5^(-e)
  * determines every decimal digit and -e determines the point. Scale that
@@ -285,7 +287,7 @@ export function buildNumberExactDecimalBody({
     },
   ];
   const round: NeutralInstr[] = [
-    ...set(keep, ...select([local(digits)], [local(point), local(digits), { op: "i32.add" }], [local(significant)])),
+    ...set(keep, ...select([local(digits)], [local(point), local(digits), { op: "i32.add" }], [local(mode)])),
     ...set(take, ...select([local(keep)], [i32(0)], [local(keep), i32(0), { op: "i32.ge_s" }])),
     ...set(index, i32(0)),
     ...set(position, i32(1)),
@@ -310,7 +312,7 @@ export function buildNumberExactDecimalBody({
       ],
     ),
     ...set(prefixStart, ...getAt(scratch, i32(CHUNK_CAP)), { op: "i32.eqz" }),
-    ...ifTrue([local(prefixStart), { op: "i32.eqz" }], [...ifTrue([local(significant)], inc(point), inc(take))]),
+    ...ifTrue([local(prefixStart), { op: "i32.eqz" }], [...ifTrue([local(mode)], inc(point), inc(take))]),
   ];
 
   const writePrefixDigit = (i: number): NeutralInstr[] => [
@@ -340,10 +342,7 @@ export function buildNumberExactDecimalBody({
     ...putDigit(local(decimalExponent), i32(10), { op: "i32.rem_u" }),
   ];
   const writeFixed: NeutralInstr[] = [
-    ...set(
-      fraction,
-      ...select([local(digits), local(point), { op: "i32.sub" }], [local(digits)], [local(significant)]),
-    ),
+    ...set(fraction, ...select([local(digits), local(point), { op: "i32.sub" }], [local(digits)], [local(mode)])),
     // The string has at least one digit before the point.
     ...set(pad, local(take), local(fraction), { op: "i32.sub" }, i32(1), { op: "i32.sub" }),
     ...set(index, ...select([local(pad)], [i32(0)], [local(pad), i32(0), { op: "i32.lt_s" }])),
@@ -372,7 +371,12 @@ export function buildNumberExactDecimalBody({
       ...set(decimalExponent, local(point), i32(1), { op: "i32.sub" }),
       ...set(
         scientific,
-        local(significant),
+        local(mode),
+        i32(NUMBER_FORMAT_MODE.toExponential),
+        { op: "i32.eq" },
+        local(mode),
+        i32(NUMBER_FORMAT_MODE.toPrecision),
+        { op: "i32.eq" },
         local(decimalExponent),
         i32(-6),
         { op: "i32.lt_s" },
@@ -381,6 +385,7 @@ export function buildNumberExactDecimalBody({
         { op: "i32.ge_s" },
         { op: "i32.or" },
         { op: "i32.and" },
+        { op: "i32.or" },
       ),
       ...ifTrue([local(scientific)], writeScientific, writeFixed),
       local(written),

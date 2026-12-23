@@ -18,6 +18,7 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { OBJECT_TRAPS, type ObjectTrap } from "../../shared/contracts/proxy.js";
 import {
+  V8_ERROR_KEYS,
   WRAPPER_OF_PRIMITIVE,
   isRealmCatalogKey,
   nativeObjectStatic,
@@ -321,7 +322,10 @@ function ordinaryHasProperty(
   result: IrValueId,
 ): IrInstr[] {
   const resolved = known === "valueOf" && holdsFamily(b.program, "object");
-  const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
+  const safeMiss =
+    known !== undefined &&
+    !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family)) &&
+    !(b.memberAccess.errors && V8_ERROR_KEYS.has(known));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [
     ...toPropertyKey(b, instr, operand, key, known),
@@ -340,19 +344,10 @@ function ordinaryHasProperty(
     ];
   };
   const absent: Arm = (s) => [booleanConst(false, s)];
-  const named: Arm = (s) => {
-    // The ordinary walk must end at null or the known root, without a projected property on the path.
-    const complete = b.fresh();
-    // Also rule out omitted implementation-defined Error properties.
-    const check: Arm = (r) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, r, BOOLEAN);
-    return [
-      realmCall("js.object.computed-known", [receiver, key], complete),
-      b.branch(complete, check, refuse, s, BOOLEAN),
-    ];
-  };
+  // A miss is certain unless a member the realm left out would answer the key, as for a read of it.
+  const named: Arm = (s) => unlessUnpinned(b.memberAccess, receiver, key, "read", absent, refuse, s, BOOLEAN);
   const miss: Arm = (s) => {
-    if (known !== undefined) return refuse(s);
-    if (!b.admitted.includes("symbol")) return named(s);
+    if (known !== undefined || !b.admitted.includes("symbol")) return named(s);
     // ToPropertyKey has run exactly once. A symbol miss can still hide a well-known protocol property.
     const string = b.fresh();
     const symbol: Arm = (r) =>
@@ -714,6 +709,7 @@ function ordinaryObjectStatic(
         result,
       );
     case "getOwnPropertyNames":
+    case "getOwnPropertySymbols":
     case "keys":
       return byConverted(
         first,

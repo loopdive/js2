@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
-import { i32Const, localGet } from "./emit-idioms.js";
+import { i32Const, inRangeInstrs, localGet } from "./emit-idioms.js";
 
 export const C_TAB = 9;
 export const C_LF = 10;
@@ -34,6 +34,7 @@ export const C_UC_Z = 90;
 export const C_LC_A = 97;
 export const C_LC_B = 98;
 export const C_LC_E = 101;
+export const C_LC_F = 102;
 export const C_LC_O = 111;
 export const C_LC_X = 120;
 export const C_LC_Z = 122;
@@ -518,5 +519,53 @@ export function emitDigitValue(L_C: number, L_DIG: number): NeutralInstr[] {
         },
       ],
     },
+  ];
+}
+
+/**
+ * (#8400) The hex digit of the nibble (0–15) that `nibble` leaves, as a code unit: `v + (v < 10 ? '0' : letters)`,
+ * with `letters` the code unit of the digit 10 (`'A'`, the percent-encoding bodies' default; `'a'`, JSON's), on the
+ * stack alone (`nibble` is emitted twice, so it must be a pure read). The runtime's one emitter: `escape-bodies.ts`,
+ * `json-bodies.ts`, `realm-uint8-array-alphabets.ts`; legacy `uri-encoding-native.ts` calls it too.
+ */
+export function hexDigitCodeUnit(nibble: readonly NeutralInstr[], letters: number = C_UC_A): NeutralInstr[] {
+  return [
+    ...nibble,
+    { op: "i32.const", value: C_ZERO },
+    { op: "i32.const", value: letters - 10 },
+    ...nibble,
+    { op: "i32.const", value: 10 },
+    { op: "i32.lt_u" },
+    { op: "select" },
+    { op: "i32.add" },
+  ];
+}
+
+/**
+ * (#8400) The value (0–15) of the hex digit `unit` leaves as a code unit, or -1 when it is none; `scratch` holds the
+ * code unit meanwhile. Two selects on the stack: `'0'..'9'` of the unit, else `'a'..'f'` of the unit with its case
+ * bit set. The decode-side counterpart of {@link hexDigitCodeUnit} and the runtime's one classifier: `escape-bodies.ts`,
+ * `json-parse-string.ts`, `realm-uint8-array-alphabets.ts`; legacy `uri-encoding-native.ts` calls it too.
+ */
+export function hexDigitValue(unit: readonly NeutralInstr[], scratch: number): NeutralInstr[] {
+  const lower: NeutralInstr[] = [
+    { op: "local.get", index: scratch },
+    { op: "i32.const", value: 0x20 },
+    { op: "i32.or" },
+  ];
+  return [
+    ...unit,
+    { op: "local.set", index: scratch },
+    { op: "local.get", index: scratch },
+    { op: "i32.const", value: C_ZERO },
+    { op: "i32.sub" },
+    ...lower,
+    { op: "i32.const", value: C_LC_A - 10 },
+    { op: "i32.sub" },
+    { op: "i32.const", value: -1 },
+    ...inRangeInstrs(lower, C_LC_A, C_LC_F),
+    { op: "select" },
+    ...inRangeInstrs([{ op: "local.get", index: scratch }], C_ZERO, C_NINE),
+    { op: "select" },
   ];
 }

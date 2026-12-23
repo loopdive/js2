@@ -82,6 +82,8 @@ export const NATIVE_OBJECT_DESCRIPTOR_LITERALS = Object.freeze([
 export interface NativeObjectDescriptorDependencies {
   readonly stringOwn?: NativeStringDescriptorSelection;
   readonly access: NativeObjectAccessRequirements;
+  /** Whether an arguments object of the realm can share its elements with the parameters of a sloppy function. */
+  readonly mappedArguments: boolean;
   readonly storage: NativeObjectStorageReservations;
   readonly storageDependencies: NativeObjectStorageDependencies;
   readonly sameValue: NativeObjectSameValueReservations;
@@ -265,7 +267,7 @@ export function fillNativeObjectDescriptorResources(
     messages: messages.map(literal),
   });
   const common = {
-    mappedArguments: d.access.uses.some((use) => use.feature === "js.object.bind-argument"),
+    mappedArguments: d.mappedArguments,
     objectTypeIdx: lookup.layouts.object.typeIndex,
     propEntryTypeIdx: lookup.layouts.propEntry.typeIndex,
     objFindIdx: d.storageDependencies.lookup.findOwn.handle,
