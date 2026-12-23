@@ -23,21 +23,25 @@ export interface Toolchain {
 }
 
 const REQUEST = { kind: "prepared-program-required", version: 1 } as const;
+/** What every measured JavaScript program compiles with on this path, whatever its goal. */
+export const PREPARED_JS_OPTIONS = {
+  wholeProgram: REQUEST,
+  allowJs: true,
+  sourceMap: false,
+  emitWat: false,
+  skipSemanticDiagnostics: true,
+  target: "standalone",
+  deferTopLevelInit: true,
+  hostBridge: "always",
+  trackIrOutcomes: true,
+} as const;
 /** The options scripts/test262-worker.mjs passes for an original-harness row under `TEST262_COMPILER_PATH=ir`. */
 export const options = (meta: Meta) =>
   ({
-    wholeProgram: REQUEST,
-    allowJs: true,
+    ...PREPARED_JS_OPTIONS,
     fileName: "test.js",
-    sourceMap: false,
-    emitWat: false,
-    skipSemanticDiagnostics: true,
-    target: "standalone",
     inferModuleStrictArguments: false,
     scriptGoal: !meta.flags?.includes("module") && !meta.flags?.includes("raw"),
-    deferTopLevelInit: true,
-    hostBridge: "always",
-    trackIrOutcomes: true,
   }) as const;
 
 /** Loads the toolchain of the checkout at `tree`. */
