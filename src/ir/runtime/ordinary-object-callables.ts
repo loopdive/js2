@@ -198,8 +198,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // the write of them with a new one on top, and their removal, which leaves the stack disposed.
   "js.object.create-disposable-stack": declaration("js.object.create-disposable-stack", [EXTERNAL], [EXTERNAL]),
   "js.object.disposable-stack-disposed": declaration("js.object.disposable-stack-disposed", [EXTERNAL], [BOOLEAN]),
-  "js.object.disposable-stack-resources": declaration("js.object.disposable-stack-resources", [EXTERNAL], [EXTERNAL]),
-  "js.object.disposable-stack-push": declaration("js.object.disposable-stack-push", [EXTERNAL, EXTERNAL], []),
+  "js.object.disposable-stack-capability": declaration("js.object.disposable-stack-capability", [EXTERNAL], [EXTERNAL]),
+  "js.object.dispose-capability-resources": declaration(
+    "js.object.dispose-capability-resources",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
+  "js.object.dispose-capability-push": declaration("js.object.dispose-capability-push", [EXTERNAL, EXTERNAL], []),
   "js.object.disposable-stack-take": declaration("js.object.disposable-stack-take", [EXTERNAL], [EXTERNAL]),
   // (#8039) A proxy (§10.5): the carrier test, ProxyCreate(target, handler), and its [[ProxyTarget]] and
   // [[ProxyHandler]].
@@ -253,10 +258,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
   "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),
   "js.object.own-descriptor": declaration("js.object.own-descriptor", [EXTERNAL, EXTERNAL], [EXTERNAL]),
-  // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones; (#8005) or
-  // of every own key, Symbols included.
+  // (#7574, #7710) A fresh realm array of an object's own keys, of the kind `OWN_KEY_LISTS` names.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
+  "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),

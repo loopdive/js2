@@ -84,8 +84,8 @@ function disposeMethodOf(b: ObjectStaticBuilders, instr: IrInstr, value: IrValue
 
 /**
  * AddDisposableResource(`value`, sync-dispose): `add` puts the resource of `value` and its method on the capability;
- * `undefined` and `null` add nothing. The method is read first, and its getter may add or dispose resources, so `add`
- * reads the capability after it.
+ * `undefined` and `null` add nothing. The method is read first, and its getter may add resources too, so `add` reads
+ * those of the capability after it.
  */
 export function addDisposableResource(
   b: ObjectStaticBuilders,

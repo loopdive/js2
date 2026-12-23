@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #8565 — DisposableStack on the Prepared path. The expected answers are written out from the specification, since
-// node 22 has no DisposableStack; node 25 gives the same ones.
+// node 22 has no DisposableStack; node 25 gives the same ones, except where a test says so.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -133,6 +133,23 @@ var made = [s instanceof Stack, s.extra(), s.disposed], moved = s.move();
 moved.dispose();
 var out = made.concat(moved instanceof Stack, moved instanceof DisposableStack, s.disposed, log).join();`,
       "true,1,false,false,true,true,deferred",
+    ),
+  SLOW,
+);
+
+it(
+  "adds to the capability a call began with: a getter that moves the stack leaves it with the new one (node 25 loses it)",
+  async () =>
+    answers(
+      `var log = [], a = new DisposableStack(), b, c = new DisposableStack();
+a.defer(function () { log.push("first"); });
+a.use({ get [Symbol.dispose]() { b = a.move(); b.defer(function () { log.push("second"); }); return function () { log.push("moved"); }; } });
+var states = [a.disposed, b.disposed];
+b.dispose();
+c.use({ get [Symbol.dispose]() { c.dispose(); return function () { log.push("lost"); }; } });
+c.dispose();
+var out = states.concat(log).join();`,
+      "true,false,moved,second,first",
     ),
   SLOW,
 );

@@ -39,7 +39,8 @@ Error` (#8167), 1 at `class extends DisposableStack`, 3 fail at run time.
 ### Target structure
 
 A stack is a realm object with two private slots, the specification's own: [[DisposableState]] and
-[[DisposeCapability]]. The capability is a list linked from its last resource, `null` when empty. A resource is an
+[[DisposeCapability]]. The capability is a record of its own, which `move` hands to the new stack; its resources are a
+list linked from the last one, `null` when empty. A resource is an
 argument vector `[method, this, previous, ...arguments]`, which `use`, `defer` and `adopt` all fill, so disposal is
 one loop without a case per kind.
 
@@ -65,13 +66,17 @@ one loop without a case per kind.
 
 ### Not covered
 
-`class X extends DisposableStack` keeps the refusal of a realm heritage, `$262.createRealm` that of a second realm.
-`%IteratorPrototype%[@@dispose]` is not held: a read that reaches it is a named run-time abort.
+- `$262.createRealm` keeps the refusal of a second realm.
+- `%IteratorPrototype%[@@dispose]` is not held: a read that reaches it is a named run-time abort.
+- `if (!globalThis.DisposableStack)` is a named abort now, where main answered as if the class were missing: the read of
+  a held global through the global object is #8679.
+- A callable proxy as a disposer is a TypeError, as it is on main for `[1, 2].map(proxy)`, `new Promise(proxy)` and
+  `Map.prototype.forEach(proxy)`. PR 8551 brings the shared test for callable values that knows proxies.
 
 ## Result
 
 2026-12-23, `TEST262_COMPILER_PATH=ir` code path (`scripts/ir-census/prepared-census.mts --harness real`), target
-standalone, before: the full run of 2026-12-22 on main `e5731fa4c2`; after: this branch with main `4d55a254a3`.
+standalone, before: the full run of 2026-12-22 on main `e5731fa4c2`; after: this branch with main `277c559c33`.
 
 | Files | Before | After |
 | --- | --- | --- |
@@ -91,3 +96,10 @@ Two gaps in shared code were in the way:
   is in the table now.
 
 The message of a SuppressedError made by a disposal is V8's; the specification leaves it open.
+
+The brand bit `0x20000000` is free on main, but the open PRs 8439, 8440 and 8543 use it too. If one of them lands
+first, the stack takes another bit, or number 15 once PR 8598 numbers the brands.
+
+One answer differs from V8: a `Symbol.dispose` getter that calls `move()` during `use`. The specification passes
+AddDisposableResource the stack's capability before it reads the method, and `move` hands that record on, so the
+resource belongs to the new stack. Node 25 loses it.
