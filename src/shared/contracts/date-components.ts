@@ -47,9 +47,13 @@ export const DATE_LEGACY_YEAR_BASE = 1900;
 /** Annex B's `setYear` (§B.2.3.2). */
 export const DATE_SET_YEAR = "setYear";
 
+/** The text of the time value's fields (§21.4.4.36). */
+export const DATE_TO_ISO_STRING = "toISOString";
+
 /** The Date.prototype methods the Prepared path answers beyond the time value's own (`DATE_TIME_METHODS`). */
 export const DATE_FIELD_METHODS = [
   ...(Object.keys(DATE_COMPONENT_GETTERS) as DateComponentGetter[]),
   DATE_SET_YEAR,
+  DATE_TO_ISO_STRING,
 ] as const;
 export type DateFieldMethod = (typeof DATE_FIELD_METHODS)[number];

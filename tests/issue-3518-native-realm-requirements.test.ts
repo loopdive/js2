@@ -223,6 +223,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.getUTCMinutes%",
       "%Date.prototype.getUTCMonth%",
       "%Date.prototype.getUTCSeconds%",
+      "%Date.prototype.toISOString%",
       "%Date.prototype.getYear%",
       "%Date.prototype.setYear%",
       "%Math.max%",
