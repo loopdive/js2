@@ -34,6 +34,11 @@ describe("#8600 agrees with node", () => {
 var a = { x: 1 }; var out = "" + (read(a) === read({})) + a["toString"]();
 a.toString = 5; out += a.toString;`,
     ],
+    [
+      "a method deleted from in front of it",
+      `var o = { toString() { return "z"; } }; delete o.toString; delete Number.prototype.toString;
+var out = o.toString() + new Number(1).toString();`,
+    ],
   ])("%s", (_name, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
 });
 
@@ -44,6 +49,7 @@ it.each([
   ["an array's own method", "export const v = [1].toString();", false],
   ["a Symbol", 'export const f = (m: any) => (typeof m === "symbol" ? m.toString() : 1);', false],
   ["an untyped receiver", "export const f = (m: any) => m.toString();", true],
+  ["a deleted own method", "export const o: any = { toString() {} }; delete o.toString;", true],
   ["a write", "export const o: any = {}; o.toString = 5;", false],
 ])("holds Object.prototype for %s: %s", (_name, source, held) => expect(holdsObject(source)).toBe(held), SLOW);
 
@@ -51,7 +57,6 @@ it.each([
 // Object.prototype and must end by name: an answer of `undefined` would be wrong.
 const CHANGED = "function change() { m = { a: 1 }; } if (typeof m === 'symbol') { change();";
 it.each([
-  ["a deleted own method", 'var o = { toString() { return "z"; } }; delete o.toString; var out = o.toString();'],
   ["a call on a narrowed name", `var m = Symbol("s"), out = ""; ${CHANGED} out = m.toString(); }`],
   ["a call on a narrowed parameter", `function f(m) { ${CHANGED} return m.toString(); } } var out = f(Symbol("s"));`],
   [

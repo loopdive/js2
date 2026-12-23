@@ -1,9 +1,10 @@
 ---
 id: 8600
 title: "Prepared: a read of `toString` or `in` on a plain object aborts"
-status: in-progress
+status: done
 created: 2026-12-22
 updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: s
 feasibility: medium
@@ -43,7 +44,8 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 **Structure.** One question decides it: is the name a conversion method of Object.prototype (`objectPrototypeConversion`: `toString`, `valueOf`,
 `toLocaleString`)? The four places that spelled `"valueOf"` ask it instead.
 
-- `src/ir/objects/source-plain-objects.ts`: a member read of such a name, or an `in` test of one, holds the `object` family. A plain write does not.
+- `src/ir/objects/source-plain-objects.ts`: a member read of such a name, or an `in` test of one, holds the `object` family. A plain write does not; a
+  `delete` of the name does, since it uncovers the method (`delete Number.prototype.toString`).
 - `src/ir/dynamic/source-dynamic-contracts.ts`: `mayReadRootOf`, beside `declaresMemberOf` and over the same symbol query. The read counts only where
   the checker resolves the name to the lib's `Object`, or to nothing. So a Symbol's or an array's own `toString` and one the program declares hold nothing.
   Without this rule 100 of 118 control programs grew by 5.4 KB (median), because `assert.js` calls `message.toString()` behind `typeof message === "symbol"`.
@@ -64,13 +66,14 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 
 All on 2026-12-23, main `dfa39cd247` against the same with this change.
 
-- **test262:** of the 77 files that ended at one of these reads or tests, 10 pass now. Of the other 67, 66 test the presence of another key and 1 needs an `eval` plan.
-- **Bytes:** `print(({}).toString())` grows from 46,928 to 50,086 bytes: ten more functions with their types, globals and names, once per program.
-  Six such calls instead of one add 634 bytes more than on main, about 127 per call. A literal's own method, own property, a method assigned to it and a class's method: same bytes as main.
+- **test262:** of the 77 files that ended at one of these reads or tests, 10 pass now. The others test the presence of another key, but for one that needs an `eval` plan.
+- **Bytes:** 117 of 118 control programs are the same; `Error/prototype/toString/15.11.4.4-6-1.js`, which reads the method, grows from 106,513 to 112,049.
+  `print(({}).toString())` grows from 46,928 to 50,086 bytes: ten more functions with their types, globals and names, once per program, and about 127 bytes
+  for each further call. A literal's own method, own property, a method assigned to it and a class's method: same bytes as main.
 
 ## Limits
 
-- `var o = { toString() { … } }; delete o.toString; o.toString()` still ends by name: the program declares the member, so the read holds nothing.
+- Where a value is not what its type says (a name narrowed to a Symbol and then changed by a call), the read still ends by name.
 - `x.toString()` where `x` is a number, a string or a boolean at run time ends by name as before, unless the program holds the wrapper's prototype.
-  PR 8358 leaves that out as well; it gets an issue of its own.
+  PR 8358 leaves that out as well; it is #8745.
 - `x.toString()` of a function is PR 8395's.

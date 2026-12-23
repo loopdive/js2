@@ -501,12 +501,12 @@ export function programObjects(
       const member = memberKey.text;
       memberNames.add(member);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
-      // (#8600) An object without the method reads it from Object.prototype.
+      // (#8600) An object without the method reads it from Object.prototype, also one that lost its own by `delete`.
       if (
         objectPrototypeConversion(member) !== undefined &&
         !isFoldedTagName(memberKey) &&
         !isPlainAssignmentTarget(memberRead) &&
-        mayReadRoot(memberKey)
+        (ts.isDeleteExpression(memberRead.parent) || mayReadRoot(memberKey))
       )
         realmFamilies.add("object");
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
