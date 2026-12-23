@@ -177,7 +177,7 @@ export function fillNativeIndexKeys(
   const arrayType = indexCache.type.typeIndex;
   tx.fillGlobal(indexCache.global, [
     ...keys.flat(),
-    { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
+    { op: "sequence.new_fixed", type: arrayType, length: keys.length },
   ]);
   tx.fillFunction(
     indexKey,

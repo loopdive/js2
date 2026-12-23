@@ -27,6 +27,7 @@ import {
 } from "../../../shared/contracts/ascii-token-region.js";
 import { GENERATOR_PROTOTYPE_ID, GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
+import { buildJsonQuoteDefinition } from "../../../runtime/wasmgc/values/json-bodies.js";
 import {
   FRESH_RECORD_OPERANDS,
   SHARED_RECORD_INITIALIZER,
@@ -36,9 +37,11 @@ import {
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
+  PhysicalFunctionDefinition,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { WELL_KNOWN_SYMBOL_DESCRIPTIONS } from "../../../runtime/wasmgc/values/symbol-realm-bodies.js";
 import type { NativeSymbolCarrierReservations } from "./native-symbol-carrier.js";
 import type { reserveNativeRealmSymbols } from "./native-realm-symbols.js";
@@ -190,16 +193,13 @@ import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
-import {
-  REALM_REGEXP_MATCHER_FIELD,
-  type reserveNativeRealmRegExpMatch,
-  type reserveNativeRealmRegExpResources,
-} from "./native-realm-regexp.js";
+import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
 import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../shared/contracts/regexp-line-terminator.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
+import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeSourceObjectDependencies
   extends
@@ -296,7 +296,7 @@ function parseNumberBindings(
   tx: PhysicalModuleReservations,
 ): ParseNumberBindings {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-  const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
+  const flat = neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle));
   return {
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
     nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
@@ -316,7 +316,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   own: readonly FuncHandle[],
-) => SourceObjectDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
+) => PhysicalFunctionDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
@@ -328,7 +328,7 @@ interface OwnHelper {
   readonly body: (
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
-  ) => SourceObjectDefinition;
+  ) => PhysicalFunctionDefinition;
   readonly servedAs?: string;
 }
 /** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
@@ -397,8 +397,8 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayOperation(kind: "read" | "pop" | "push" | "index" | "field"): Row {
-  const params = kind === "pop" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
+function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "field"): Row {
+  const params = kind === "pop" || kind === "shift" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
   const body: Body = ({ kernel, arrays }, tx) => {
     const miss: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
     if (!arrays) return miss;
@@ -596,7 +596,7 @@ const ROWS = {
         flatten: flatten.flatten.handle,
         object: regexp.carrier.typeIndex,
         matcher: regexp.matcher.typeIndex,
-        matcherField: REALM_REGEXP_MATCHER_FIELD,
+        matcherField: regexp.matcherField,
         lastIndex: key("lastIndex"),
         source: key(REGEXP_LINE_TERMINATOR_SOURCE),
         test: singleton(REGEXP_TEST_ID),
@@ -704,16 +704,16 @@ const ROWS = {
   },
   "js.object.date-time": {
     signature: { params: [EXTERNREF], results: [F64] },
-    body: ({ date }, tx) => {
+    body: ({ date, layouts }, tx) => {
       if (!date) fail("missing Date storage");
-      return readRealmDateTime(tx.physicalIndex(date));
+      return readRealmDateTime(tx.physicalIndex(date), firstSlot(layouts.object));
     },
   },
   "js.object.set-date-time": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
-    body: ({ date }, tx) => {
+    body: ({ date, layouts }, tx) => {
       if (!date) fail("missing Date storage");
-      return writeRealmDateTime(tx.physicalIndex(date));
+      return writeRealmDateTime(tx.physicalIndex(date), firstSlot(layouts.object));
     },
   },
   ...COLLECTION_STORAGE_ROWS,
@@ -915,6 +915,14 @@ const ROWS = {
         { op: "call", funcIdx: parser! },
       ],
     }),
+  },
+  "js.object.json-quote": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildJsonQuoteDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
@@ -1128,6 +1136,7 @@ const ROWS = {
   },
   "js.object.try-array-push-one": arrayOperation("push"),
   "js.object.try-array-pop": arrayOperation("pop"),
+  "js.object.try-array-shift": arrayOperation("shift"),
   "js.object.try-array-tail-read": arrayOperation("read"),
   "js.object.try-array-index-read": arrayOperation("index"),
   "js.object.try-element-field-read": arrayOperation("field"),
@@ -1272,11 +1281,7 @@ const ROWS = {
   },
   "js.object.has-own": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ layouts, kernel }) =>
-      buildSourceObjectHasOwnDefinition({
-        entryTypeIdx: layouts.propEntry.typeIndex,
-        findOwn: kernel.functions.findOwn.handle,
-      }),
+    body: ({ kernel }, tx) => buildSourceObjectHasOwnDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   // (#7692) Each key a realm literal, each held object read once the realm is initialized.
   "js.object.unheld": {
@@ -1538,7 +1543,7 @@ export function fillNativeSourceObjectResources(
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
     const { locals, body, intrinsicValues } = adapter.body(owner.dependencies, tx, handles, own);
-    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body }));
+    tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { locals, body: neutralToGc(body) }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;

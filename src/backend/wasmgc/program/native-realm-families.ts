@@ -28,6 +28,7 @@ const SEEDED_SYMBOLS: Partial<Record<string, number>> = {
   "Symbol.species": WELL_KNOWN_SYMBOL_IDS.species,
   "Symbol.iterator": WELL_KNOWN_SYMBOL_IDS.iterator,
   "Symbol.asyncIterator": WELL_KNOWN_SYMBOL_IDS.asyncIterator,
+  "Symbol.split": WELL_KNOWN_SYMBOL_IDS.split,
 };
 const realmStorageKey = (key: NativeRealmPropertyKey) =>
   key.kind === "string" ? key.value : SEEDED_SYMBOLS[key.value];
