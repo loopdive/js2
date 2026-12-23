@@ -164,8 +164,8 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
   it(
     "still refuses an actual omitted own property",
     async () => {
-      expect(await refusal("var out = String.raw;", runnerOptions())).toContain(
-        "String.raw is not reachable on this path yet",
+      expect(await refusal("var out = Number.parseFloat;", runnerOptions())).toContain(
+        "Number.parseFloat is not reachable on this path yet",
       );
     },
     SLOW,
@@ -186,7 +186,7 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
   );
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
-    ["a static's call", "var p = String.raw({ raw: [] });", "String.raw is not reachable on this path yet"],
+    ["a static's call", 'var p = Number.parseFloat("1");', "Number.parseFloat is not reachable on this path yet"],
     // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
     [
       "Object.defineProperty(Number, 'zz', …)",

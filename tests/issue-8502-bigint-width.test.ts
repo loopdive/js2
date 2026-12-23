@@ -145,9 +145,11 @@ out += BigInt(f) + BigInt.asUintN(2, f);`,
     );
   });
 
-  it("the text of the program's own functions is not known: a named abort, no wrong error", async () => {
+  it("the text of the program's own functions is no BigInt, a bound function's is not known", async () => {
+    await agrees(`${ANSWER}var f = function () {};
+answer(function () { return BigInt(f); });
+answer(function () { return BigInt.asUintN(16, f); });`);
     const text = "ordering or ToBigInt of a function: its source text, which the closure does not carry";
-    for (const call of ["BigInt(f)", "BigInt.asUintN(16, f)"])
-      await stops(`var f = function () {}; ${caught(call)}`, text);
+    await stops(`var f = function () {}.bind(); ${caught("BigInt(f)")}`, text);
   });
 });
