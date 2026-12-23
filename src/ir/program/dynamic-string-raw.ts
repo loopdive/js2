@@ -34,7 +34,7 @@ export function stringRaw(b: ObjectStaticBuilders, instr: Call, vector: IrValueI
           ...append(substitution),
         ]),
       ]),
-      getIndex(segments, index, segment),
+      ...getIndex(b, segments, index, segment),
       ...append(segment),
     ];
   };

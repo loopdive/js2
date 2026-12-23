@@ -19,10 +19,11 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
+import { replace } from "./dynamic-string-replace.js";
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpMatchOrSearch, regexpReplace, unlessIsRegExp } from "./dynamic-regexp-test.js";
+import { regexpMatchOrSearch, unlessIsRegExp } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
@@ -108,8 +109,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // §22.1.3.13 through the realm's default @@match (`dynamic-regexp-test.ts`).
   match: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "match", result) },
   search: { algorithm: (b, call, result) => regexpMatchOrSearch(b, call, "search", result) },
-  // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
-  replace: { algorithm: regexpReplace },
+  // §22.1.3.19 (`dynamic-string-replace.ts`).
+  replace: { algorithm: replace },
   // §22.1.3.23 (`dynamic-string-split.ts`).
   split: { algorithm: split },
   // §22.1.3.5 (`dynamic-string-concat.ts`).

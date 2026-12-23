@@ -14,8 +14,9 @@ import {
 } from "./dynamic-array-like.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { callbackCall, namedKey, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
 import {
   ARRAY_TO_LOCALE_STRING_HELPER,
@@ -97,7 +98,7 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
   return [
     ...arrayLikeObject(b, instr, receiver, b.kinds.kindsOf(receiver), "toLocaleString element", undefined, wrapper),
     ...key.instrs,
-    realmCall("js.object.get", [wrapper, key.key, receiver], callee),
+    objectOperation(b, "get", [wrapper, key.key, receiver], callee),
     b.intrinsic(instr, "js.value.is_function", [callee], callable),
     b.branch(
       callable,
@@ -138,7 +139,7 @@ function joinElements(
     return [
       { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
       statementIf(nonfirst, append(separatorText)),
-      getIndex(object, index, element),
+      ...getIndex(b, object, index, element),
       ...absent.instrs,
       statementIf(absent.cond, [], [...convert(element, elementText), ...append(elementText)]),
     ];
@@ -195,7 +196,7 @@ function joinOrTag(
   result: IrValueId,
 ): IrInstr[] {
   const [join, callable] = [b.fresh(), b.fresh()];
-  const read = getNamed(b, object, METHOD, join);
+  const read = getNamedOf(b, object, METHOD, join);
   // The method identity selects the algorithm, even for borrowed or replaced joins.
   const call = { instr, receiver: object, args: [], detached: true };
   const realmJoin = () =>

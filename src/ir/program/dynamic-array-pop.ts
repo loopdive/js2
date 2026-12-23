@@ -38,7 +38,7 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
             return [
               numberConst(1, one),
               { kind: "binary", op: "f64.sub", lhs: length, rhs: one, result: index, resultType: F64 },
-              getIndex(object, index, element),
+              ...getIndex(b, object, index, element),
               ...deleteOrThrow(b, METHOD, object, index),
               ...setLength(b, instr, METHOD, object, read.key, index),
             ];

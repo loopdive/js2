@@ -5,7 +5,7 @@
 // `heap.ts` write the same layouts.
 
 import type { ValType } from "../../wasm/model/instructions.js";
-import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../wasm/model/neutral-instructions.js";
 import {
   BLOCK_HEADER,
   JS_FLOAT64_ADDEND,
@@ -91,6 +91,12 @@ export class StaticImage {
         }
         case "value.to_object":
         case "value.from_object":
+          break;
+        case "integer.box":
+          stack.push({
+            type: { kind: "ref", typeIdx: SMALL_INTEGER },
+            value: jsValue(JS_TAG.INT, take(1)[0]!.value as number),
+          });
           break;
         case "record.new":
           stack.push(this.#record(instr.type, take(this.#types.record(instr.type).fields.length)));

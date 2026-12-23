@@ -373,9 +373,9 @@ function addEntries(
     const object = holdsObject(b, instr, item);
     const fields: Arm = (r) => [
       numberConst(0, zero),
-      getIndex(item, zero, key),
+      ...getIndex(b, item, zero, key),
       numberConst(1, one),
-      getIndex(item, one, value),
+      ...getIndex(b, item, one, value),
       ...add([key, value]),
       carried(item, r),
     ];

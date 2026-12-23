@@ -151,7 +151,7 @@ const readElement = (
   number: IrValueId,
 ): IrInstr[] => {
   b.kinds.learn(value, ["number"]);
-  return [getIndex(typedArray, index, value), ...b.toNumber(instr, value, number)];
+  return [...getIndex(b, typedArray, index, value), ...b.toNumber(instr, value, number)];
 };
 /** Writes the Number `number`, whose conversion to the element type is modulo its width. */
 const writeElement = ({ typedArray, index }: AtomicElement, number: IrValueId): IrInstr =>
@@ -230,7 +230,7 @@ const isLockFree: Algorithm = (b, { instr, args }, result) => {
 /** §25.4.9. */
 const load = onElement("load", (b, element, _, result) => [
   ...requireInBounds(b, element.typedArray),
-  getIndex(element.typedArray, element.index, result),
+  ...getIndex(b, element.typedArray, element.index, result),
 ]);
 
 /** §25.4.11: the answer is ToIntegerOrInfinity of the value, not the element it became. */

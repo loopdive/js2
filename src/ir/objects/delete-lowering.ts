@@ -7,7 +7,7 @@ import { irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IdentifierRead } from "../bindings/identifier-read.js";
 import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
-import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { irDynamic, irVal, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { scriptProperty } from "../realm/script-property-reference.js";
 
@@ -21,7 +21,7 @@ interface DeleteLoweringHost {
   readonly lowerDiscarded: (expression: ts.Expression) => void;
   readonly lowerIndexedArgument: (expression: ts.ElementAccessExpression) => IrValueId | undefined;
   readonly lowerKey: (expression: ts.Expression) => IrValueId;
-  readonly isRawExternrefReceiver: (type: IrType) => boolean;
+  readonly boxReceiver: (receiver: IrValueId, source: ts.Expression) => IrValueId;
   readonly classifyIdentifier: (name: ts.Identifier) => IdentifierRead<{ readonly kind: string }>;
 }
 
@@ -57,9 +57,7 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
   if (symbol === undefined) return null;
   const lowered = cx.lowerExpression(operand.expression);
   const receiver =
-    cx.resolver?.dynamicDeleteBoxesExternref?.() === true && cx.isRawExternrefReceiver(cx.builder.typeOf(lowered))
-      ? cx.builder.emitBox(lowered, irDynamic())
-      : lowered;
+    cx.resolver?.dynamicDeleteBoxesExternref?.() === true ? cx.boxReceiver(lowered, operand.expression) : lowered;
   if (cx.builder.typeOf(receiver).kind !== "dynamic") return null;
   const key =
     keyName !== undefined
@@ -72,11 +70,11 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
  * (#7471) `delete` of an operand that is no property reference (§13.5.1.2), reached only on the Prepared path (the
  * ordinary selector refuses it, `expr-delete-no-ir-lowering`). A name a function or the script declares is a
  * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
- * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
- * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) refuses by name. (#8403) A name
- * nothing binds is `true` (step 3.a, an unresolvable reference); (#7372 slice 3) a name only a write creates, or one
- * code may create unseen, is the global object's DeleteBinding ({@link lowerCreatedGlobalDelete}). Returns null for a
- * property reference.
+ * unevaluated (steps 3–4; strict code rejects the form early), as (#8660) `NaN`, `Infinity` and `undefined` are. Any
+ * other expression is evaluated and answers `true` (step 2). A `with` binding (an object environment's, whose
+ * [[Delete]] can remove it) refuses by name. (#8403) A name nothing binds is `true` (step 3.a, an unresolvable
+ * reference); (#7372 slice 3) a name only a write creates, or one code may create unseen, is the global object's
+ * DeleteBinding ({@link lowerCreatedGlobalDelete}). Returns null for a property reference.
  */
 function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
   const operand = skipOuterExpressions(expr.expression);
@@ -104,6 +102,8 @@ function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringH
     read.kind !== "module-binding" &&
     read.kind !== "script-property" &&
     read.kind !== "top-level-function" &&
+    read.kind !== "global-number" &&
+    read.kind !== "global-undefined" &&
     !ownArguments
   )
     demoteToLegacy(

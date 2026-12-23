@@ -14,6 +14,7 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { byIterableKind, iteratorMethodOf, type ValueLoop } from "./dynamic-for-of.js";
 import { constructOr } from "./dynamic-function-operations.js";
 import { callArguments, indexLoop, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, namedKey, operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -97,7 +98,7 @@ const fromArrayLike =
       numberConst(0, zero),
       ...indexLoop(b, `${FROM} index`, zero, length, (index) => {
         const value = b.fresh();
-        return [getIndex(items, index, value), ...createMapped(b, map, array, index, value)];
+        return [...getIndex(b, items, index, value), ...createMapped(b, map, array, index, value)];
       }),
       ...setLength(b, call.instr, FROM, array, read.key, length),
       carried(array, r),

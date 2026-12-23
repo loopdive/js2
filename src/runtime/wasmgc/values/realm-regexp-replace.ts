@@ -26,6 +26,7 @@ import {
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { objectFlags } from "./ordinary-object-descriptor-common.js";
+import { asEq } from "./prototype-receiver-bodies.js";
 import { BUILTIN_GUARDED_FLAG } from "./builtin-function-layouts.js";
 import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
@@ -382,11 +383,6 @@ export function regExpGlobalBody(d: {
         { op: "i32.ne" },
       ]
     : [];
-  const asEq = (value: NeutralInstr): NeutralInstr[] => [
-    value,
-    { op: "value.to_object" },
-    { op: "object.as", type: COMPARABLE_OBJECT },
-  ];
   const prototype: NeutralInstr[] = d.guard
     ? [
         ...asEq(get(0)),

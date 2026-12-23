@@ -44,6 +44,18 @@ export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValu
   return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
 }
 
+/** IsCallable of the once-evaluated `proxy` (§7.2.3, §10.5.12): `then` where its ultimate target is, else `otherwise`. */
+export function whereCallableProxy(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  proxy: IrValueId,
+  then: Arm,
+  otherwise: Arm,
+): Arm {
+  const { base, instrs } = proxyBase(b, instr, proxy);
+  return (r) => [...instrs, ...whereFunction(b.functionOperations, instr, base, then, otherwise)(r)];
+}
+
 /** §10.5.12–13. Check the target capabilities before collecting a Reflect list
  * or consulting a handler. Only an actual trap receives a fresh arguments array.
  * An absent trap forwards with the original receiver or newTarget. */
@@ -75,7 +87,7 @@ export function proxyInvoke(
         newTarget,
         (p) => (r) => {
           const name = namedKey(b, "prototype");
-          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p, r)];
+          return [...name.instrs, ...proxyGet(b, instr, p, name.key, p)(r)];
         },
         (fn) => (r) => getPrototype(b.functionOperations, fn, r),
         CARRIER,

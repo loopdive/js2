@@ -6,13 +6,12 @@ import {
   deleteOrThrow,
   presentElement,
   setOrThrow,
-  stringMutation,
+  unlessStringWrite,
   type ElementsOf,
 } from "./dynamic-array-like.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { isStringObject } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, carried, numberConst } from "./dynamic-value-types.js";
 import type { Arm } from "./dynamic-value-chains.js";
 
 const METHOD = "reverse";
@@ -72,21 +71,17 @@ export const reverseOf =
 
 /**
  * `swapped` of `object`, except a String object of `length` at least 2: its first Set (step 7.h) fails on a
- * non-writable character, the TypeError ({@link stringMutation}); a shorter one has no pair to swap.
+ * non-writable character, the TypeError ({@link unlessStringWrite}); a shorter one has no pair to swap.
  */
 const unlessLongString: Unswappable = (b, instr, object, length, swapped) => {
-  if (!b.program.objects.mayHoldStringObjects) return swapped;
-  return (r) => {
-    const [two, pairs, long] = [b.fresh(), b.fresh(), b.fresh()];
-    const stringObject = isStringObject(b, instr, object);
+  const pairs = (some: IrValueId): IrInstr[] => {
+    const two = b.fresh();
     return [
-      ...stringObject.instrs,
       numberConst(2, two),
-      { kind: "binary", op: "f64.ge", lhs: length, rhs: two, result: pairs, resultType: BOOLEAN },
-      { kind: "binary", op: "i32.and", lhs: stringObject.string, rhs: pairs, result: long, resultType: BOOLEAN },
-      b.branch(long, stringMutation(b, instr, METHOD), swapped, r, CARRIER),
+      { kind: "binary", op: "f64.ge", lhs: length, rhs: two, result: some, resultType: BOOLEAN },
     ];
   };
+  return unlessStringWrite(b, instr, METHOD, object, pairs, swapped);
 };
 
 /** Array.prototype.reverse over any array-like: a String object's characters cannot be swapped. */

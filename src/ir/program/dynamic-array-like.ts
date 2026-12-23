@@ -13,11 +13,11 @@ import { MEMBER_ACCESS_ARM, OBJECT_TAG, article, type CarrierKind, holdsFamily }
 import { branded, receiverKinds, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { primitiveBase } from "./dynamic-member-reads.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
+import { getNamedOf, objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
   TO_OBJECT,
   argumentCount,
-  getNamed,
   isStringObject,
   realmCall,
   typeError,
@@ -26,7 +26,7 @@ import {
 import { forEachArgument, readSlot, successor, writeSlot } from "./dynamic-index-loop.js";
 import { createIndex, deleteIndex, getIndex, hasIndex, setIndex } from "./dynamic-index-operations.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
 
@@ -39,6 +39,31 @@ export const stringMutation =
   (b: ObjectStaticBuilders, instr: IrInstr, method: string): Arm =>
   (result) =>
     typeErrorAnswer(b, instr, `Array.prototype.${method} cannot change a String's length or characters`, result);
+
+/**
+ * (#8581) `written` of `object`, except a String object where `writes` holds: its first Set or deletion fails, the
+ * TypeError ({@link stringMutation}).
+ */
+export const unlessStringWrite = (
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  writes: (some: IrValueId) => IrInstr[],
+  written: Arm,
+): Arm => {
+  if (!b.program.objects.mayHoldStringObjects) return written;
+  return (r) => {
+    const [some, fails] = [b.fresh(), b.fresh()];
+    const stringObject = isStringObject(b, instr, object);
+    return [
+      ...stringObject.instrs,
+      ...writes(some),
+      booleanOf("i32.and", stringObject.string, some, fails),
+      b.branch(fails, stringMutation(b, instr, method), written, r, CARRIER),
+    ];
+  };
+};
 
 /**
  * The `onString` of a method that reads a String's elements as an array-like (join, forEach, every, filter): a String converts to its String
@@ -86,7 +111,7 @@ export function arrayLikeObject(
   onString: Arm | undefined,
   object: IrValueId,
 ): IrInstr[] {
-  return b.kindChain(
+  return b.answeringProxies.kindChain(
     instr,
     value,
     object,
@@ -201,7 +226,7 @@ export function readArrayLikeLength(
   result: IrValueId,
 ): LengthRead {
   const [value, whole] = [b.fresh(), b.fresh()];
-  const length = getNamed(b, object, "length", value);
+  const length = getNamedOf(b, object, "length", value);
   return {
     key: length.key,
     instrs: [
@@ -260,7 +285,10 @@ export function presentElement(
   absent: IrInstr[] = [],
 ): IrInstr[] {
   const [has, value] = [b.fresh(), b.fresh()];
-  return [hasIndex(object, index, has), statementIf(has, [getIndex(object, index, value), ...present(value)], absent)];
+  return [
+    ...hasIndex(b, object, index, has),
+    statementIf(has, [...getIndex(b, object, index, value), ...present(value)], absent),
+  ];
 }
 
 /**
@@ -365,16 +393,9 @@ export function unlessRemovedByRealm(
   ];
 }
 
-/** `operation`, and where its answer is `false` the TypeError of Array.prototype.<method> (Set's `true`). */
-function orThrow(
-  b: ObjectStaticBuilders,
-  method: string,
-  verb: "set" | "delete",
-  operation: (ok: IrValueId) => IrInstr,
-): IrInstr[] {
-  const ok = b.fresh();
-  const failure = typeError({ ...b, carrier: CARRIER }, `Cannot ${verb} property in Array.prototype.${method}`);
-  return [operation(ok), statementIf(ok, [], failure)];
+/** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
+function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string): IrInstr {
+  return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
 }
 
 /** Set(`object`, `index`, `value`, true) by Array.prototype.<method>. */
@@ -384,15 +405,22 @@ export const setOrThrow = (
   object: IrValueId,
   index: IrValueId,
   value: IrValueId,
-): IrInstr[] => orThrow(b, method, "set", (ok) => setIndex(object, index, value, ok));
+): IrInstr[] => {
+  const ok = b.fresh();
+  return [
+    ...setIndex(b, object, index, value, ok),
+    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
+  ];
+};
 
 /** DeletePropertyOrThrow(`object`, `index`) by Array.prototype.<method>. */
-export const deleteOrThrow = (
-  b: ObjectStaticBuilders,
-  method: string,
-  object: IrValueId,
-  index: IrValueId,
-): IrInstr[] => orThrow(b, method, "delete", (ok) => deleteIndex(object, index, ok));
+export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: IrValueId, index: IrValueId): IrInstr[] {
+  const deleted = b.fresh();
+  return [
+    ...deleteIndex(b, object, index, deleted),
+    requireSuccess(b, deleted, `Cannot delete property in Array.prototype.${method}`),
+  ];
+}
 
 /** Set(`object`, "length", `length`, true) by Array.prototype.<method>, under the "length" key `key`. */
 export function setLength(
@@ -403,10 +431,11 @@ export function setLength(
   key: IrValueId,
   length: IrValueId,
 ): IrInstr[] {
-  const boxed = b.fresh();
+  const [boxed, ok] = [b.fresh(), b.fresh()];
   return [
     b.intrinsic(instr, "js.number.box", [length], boxed),
-    ...orThrow(b, method, "set", (ok) => realmCall("js.object.set", [object, key, boxed, object], ok)),
+    objectOperation(b, "set", [object, key, boxed, object], ok),
+    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
   ];
 }
 
@@ -446,14 +475,14 @@ export const byIndexedFamily = (
  * data element is read without making its key (`js.object.try-array-index-read`, which answers `null` for any other).
  */
 export function elementAt(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] {
-  if (!holdsFamily(b.program, "array")) return [getIndex(object, index, value)];
+  if (!holdsFamily(b.program, "array")) return [...getIndex(b, object, index, value)];
   const [element, missed] = [b.fresh(), b.fresh()];
   return [
     realmCall("js.object.try-array-index-read", [object, index], element),
     { kind: "unary", op: "ref.is_null", rand: element, result: missed, resultType: BOOLEAN },
     b.branch(
       missed,
-      (r) => [getIndex(object, index, r)],
+      (r) => [...getIndex(b, object, index, r)],
       (r) => [carried(element, r)],
       value,
       CARRIER,
