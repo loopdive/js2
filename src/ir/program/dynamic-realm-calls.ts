@@ -356,6 +356,11 @@ export const CLASS_HERITAGE_HELPER = "__ir_class_heritage";
 export const SUPER_CONSTRUCT_HELPER = "__ir_super_construct";
 export const DERIVED_RESULT_HELPER = "__ir_derived_result";
 /**
+ * (#8337) The front end's helper symbol of `new F(…)` with a spread argument (`function-object-lowering.ts`): F's
+ * [[Construct]] over the Array of the collected arguments (`dynamic-reflect.ts`).
+ */
+export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
+/**
  * (#8383) The front end's helper symbol of a rest parameter's value (`arguments-object.ts`): a new Array of an
  * argument vector's arguments from an index on (`dynamic-array-like.ts`).
  */
