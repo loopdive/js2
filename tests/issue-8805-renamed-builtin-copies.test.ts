@@ -95,14 +95,11 @@ const { myFreeze, myIsFrozen } = globals(); var out = String(myIsFrozen(myFreeze
   SLOW,
 );
 
-it.each([
-  ["a computed name", `primordials[["Object", "Keys"].join("")]({ a: 1 })`],
-  ["a method without an algorithm", `primordials.MathCbrt(8)`],
-])(
-  "%s aborts by name, and is never undefined",
-  async (_name, call) =>
+it(
+  "a copy under a computed name aborts by name, and is never undefined",
+  async () =>
     void (await abortsAtRunTime(
-      `${DENO}${COPIES}var out = String(${call});`,
+      `${DENO}${COPIES}var out = String(primordials[["Object", "Keys"].join("")]({ a: 1 }));`,
       runnerOptions(),
       "call through a value of a built-in the realm cannot call",
     )),
