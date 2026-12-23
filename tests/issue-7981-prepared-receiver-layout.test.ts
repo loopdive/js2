@@ -236,8 +236,9 @@ function directReads(
   }
   expect(different).toBe(1);
   if (mode === "bare") {
-    // Keep indices stable but make any remaining dependency on these helpers observable.
-    for (const id of [guard, normalize]) mod.functions[id]!.body = [{ op: "unreachable" }];
+    // Keep indices stable but make any remaining dependency on the normalizer observable. The guard
+    // stays: since #8090 a constant-key store asks it too.
+    mod.functions[normalize]!.body = [{ op: "unreachable" }];
   }
   propertyReads.registerPropertyReadSlots(mod.types, mode === "bare" ? { get, receiverLayout } : slots);
   const result = propertyReads.fusePropertyReads(mod, mod);
