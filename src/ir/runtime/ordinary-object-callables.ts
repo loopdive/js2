@@ -248,10 +248,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8166) FromPropertyDescriptor(ToPropertyDescriptor(attributes)) onto an object: only the fields it has.
   "js.object.descriptor-fields": declaration("js.object.descriptor-fields", [EXTERNAL, EXTERNAL], []),
   "js.object.own-descriptor": declaration("js.object.own-descriptor", [EXTERNAL, EXTERNAL], [EXTERNAL]),
-  // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones; (#8005) or
-  // of every own key, Symbols included.
+  // (#7574, #7710) A fresh realm array of an object's own keys, of the kind `OWN_KEY_LISTS` names.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
+  "js.object.own-symbols": declaration("js.object.own-symbols", [EXTERNAL], [EXTERNAL]),
   "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL], [EXTERNAL]),
   // (#8157) Call(getter, this) of a getter the realm answers natively, through the kernel's own call.
   "js.object.call-getter": declaration("js.object.call-getter", [EXTERNAL, EXTERNAL], [EXTERNAL]),
@@ -371,6 +371,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
+  "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
@@ -409,6 +411,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#8363) QuoteJSONString (§25.5.2.3) of a native string.
   "js.object.json-quote": declaration("js.object.json-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
+  // (#8400) Annex B escape (§B.2.1.1) / unescape (§B.2.1.2) of a string the caller has ToString-converted.
+  "js.object.escape": declaration("js.object.escape", [EXTERNAL], [EXTERNAL]),
+  "js.object.unescape": declaration("js.object.unescape", [EXTERNAL], [EXTERNAL]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
   // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
@@ -421,6 +426,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.symbol-create": declaration("js.object.symbol-create", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-for": declaration("js.object.symbol-for", [EXTERNAL], [EXTERNAL]),
   "js.object.symbol-key-for": declaration("js.object.symbol-key-for", [EXTERNAL], [EXTERNAL]),
+  // (#8359) Math.sumPrecise's exact sum: a new state, a Number added to it, its rounded sum.
+  "js.object.sum-precise-new": declaration("js.object.sum-precise-new", [], [EXTERNAL]),
+  "js.object.sum-precise-add": declaration("js.object.sum-precise-add", [EXTERNAL, FLAGS], []),
+  "js.object.sum-precise-result": declaration("js.object.sum-precise-result", [EXTERNAL], [FLAGS]),
   "js.object.symbol-description": declaration("js.object.symbol-description", [EXTERNAL], [EXTERNAL]),
   "js.object.is-symbol": declaration("js.object.is-symbol", [EXTERNAL], [BOOLEAN]),
 });

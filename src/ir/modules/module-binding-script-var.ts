@@ -7,8 +7,9 @@
  * home's facts hold for an ES module's top-level `var` as for a script's.
  *
  * (#7354 H2) On the Prepared path a script binding (a top-level `var` or function declaration) is written only by
- * the identifier writes and (#7372 2a-3) the Annex B block-function evaluations of its name (§B.3.2.2,
- * `annexBWritesScriptBinding`) that {@link preparedBindingRewritten} sees. The binding is a property of the global
+ * the identifier writes, (#7372 2a-3) the Annex B block-function evaluations of its name (§B.3.2.2,
+ * `annexBWritesScriptBinding`) and (#8300) the initialized `var`s of a function's name (`functionVarStores`) that
+ * {@link preparedBindingRewritten} sees. The binding is a property of the global
  * object (§9.1.1.4, §16.1.7), so other routes reach it too, and on this path each refuses or aborts at its own site:
  *   - the global object as a value: script or sloppy-function `this`, `globalThis`, `Object.defineProperty(this, …)`;
  *   - dynamic code: `eval`, `Function`, `x.constructor(…)`;
@@ -36,6 +37,7 @@ import {
   sourceRunsDynamicCode,
 } from "../../shared/intrinsic-prototype-writes.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
+import { functionVarStores, isRedeclaredScriptFunction } from "./script-function-bindings.js";
 import { isTopLevelStatementDeclaration, isTopLevelVarList } from "../../shared/var-declaration-lists.js";
 
 /**
@@ -66,16 +68,36 @@ export function preparedOtherWrites(
 
 /**
  * (#7354 H2) Whether anything but its own declaration stores into the binding `name` declares (a `var`'s or a
- * function declaration's name), on the Prepared path (module doc). (#7372 2a-3) An Annex B block function of the
- * script writes a script binding of its name when it is evaluated. (#8466) A write to an immutable binding, a `const` or
- * a class's name inside its body, throws and stores nothing.
+ * function declaration's name), on the Prepared path (module doc): an identifier write, or another declaration
+ * ({@link declarationsStoreInto}). (#8466) A write to an immutable binding, a `const` or a class's name inside its
+ * body, throws and stores nothing.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
   const writes = preparedOtherWrites(checker, name);
+  return writes === undefined || writes.some(({ target }) => storesBinding(target)) || declarationsStoreInto(name);
+}
+
+/**
+ * Whether another declaration stores into the script binding `name` declares, which no identifier write shows.
+ * (#7372 2a-3) An Annex B block function of the script writes a script binding of its name when it is evaluated;
+ * (#8300) so does an initialized `var` of a function's name, whose declarator the checker gives a symbol of its own.
+ */
+export function declarationsStoreInto(name: ts.Identifier): boolean {
   return (
-    writes === undefined ||
-    writes.some(({ target }) => storesBinding(target)) ||
-    (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text))
+    (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text)) ||
+    (ts.isFunctionDeclaration(name.parent) && functionVarStores(name.parent).length > 0)
+  );
+}
+
+/**
+ * Whether a call of `declaration` by name reads its binding instead of calling its body directly: (#7354 H2) the
+ * binding is rewritten, which may leave any value in it, or (#8300) a Script's other declaration of the name shares
+ * it, which leaves the last declaration's function in it where the checker types the call by the first's.
+ */
+export function callReadsBinding(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
+  return (
+    (declaration.name !== undefined && preparedBindingRewritten(checker, declaration.name)) ||
+    isRedeclaredScriptFunction(declaration)
   );
 }
 

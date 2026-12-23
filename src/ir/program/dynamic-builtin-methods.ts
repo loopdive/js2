@@ -13,10 +13,12 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { objectToLocaleString, type BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ARRAY_TO_STRING_ID,
+  BUILTIN_RUNG_NAMES,
   ERROR_TO_STRING_ID,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
@@ -45,6 +47,7 @@ import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 import { bigintMethodAnswer } from "./dynamic-bigint.js";
 import { symbolMethodAnswer } from "./dynamic-symbol.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /** (#7732, #7934) A family primitive's `valueOf` / `toString` at a call: thisBigIntValue's, thisSymbolValue's. */
 const FAMILY_METHOD_ANSWERS = { bigint: bigintMethodAnswer, symbol: symbolMethodAnswer } as const;
@@ -88,6 +91,41 @@ export function identityTest(
   });
   return { instrs, cond, answer };
 }
+
+/** A built-in's algorithm at a call: its answer into `result`. */
+export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+
+/** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
+export const identityRung = (
+  id: string | readonly string[],
+  algorithm: Algorithm,
+  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls">,
+): BuiltinRung => ({
+  ...named,
+  ids: typeof id === "string" ? [id] : id,
+  test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
+});
+
+/** A Number.prototype method's rung, which `numberDecimalFormat` answers. */
+export const numberMethodRung = (name: Parameters<typeof numberDecimalFormat>[2]) =>
+  identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), { name });
+
+/**
+ * (#8590) The held toLocaleString built-ins besides Array.prototype's: an Array or TypedArray toLocaleString's element
+ * Invoke tests them in place (`dynamic-array-join.ts`). Not filtered by `prototypeMethodNames`, which never collects
+ * `toLocaleString`: that Invoke reaches them whatever the source spells, and the built-in caller keeps them only where
+ * `heldAsValue`.
+ */
+export const localeStringRungs = (program: LegalizationProgram): BuiltinRung[] => [
+  ...(program.objects.wrappers.has("Number") ? [numberMethodRung(BUILTIN_RUNG_NAMES.localeString)] : []),
+  ...(holdsFamily(program, "object")
+    ? [
+        identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
+          name: BUILTIN_RUNG_NAMES.localeString,
+        }),
+      ]
+    : []),
+];
 
 /**
  * The kinds the `this` of a built-in's call may hold: any for a `detached` call (the built-in caller's); else never
