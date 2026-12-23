@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildPromiseReactionHandled } from "../promise/rejection-event-bodies.js";
 
 export interface NativeAwaitClassificationOptions {
@@ -18,7 +18,7 @@ export interface NativeAwaitClassificationOptions {
   readonly fulfillStepFuncIdx: number;
   readonly rejectStepFuncIdx: number;
   readonly markRejectionHandledFuncIdx: number;
-  readonly setThrowMode: readonly Instr[];
+  readonly setThrowMode: readonly NeutralInstr[];
   /**
    * (#6995) PromiseResolve for a non-`$Promise` operand (§27.7.5.3 Await step
    * 2): mint a pending `$Promise` and resolve it with the operand through the
@@ -33,79 +33,79 @@ export interface NativeAwaitClassificationOptions {
   readonly thenableAdoption?: {
     readonly resolveValueFuncIdx: number;
     /** Pushes a fresh PENDING `(ref $Promise)`, already marked handled. */
-    readonly newPendingPromise: readonly Instr[];
+    readonly newPendingPromise: readonly NeutralInstr[];
   };
 }
 
 /** Build the native Promise/plain-value classification shared by prepared awaits. */
-export function buildNativeAwaitClassification(options: NativeAwaitClassificationOptions): Instr[] {
+export function buildNativeAwaitClassification(options: NativeAwaitClassificationOptions): NeutralInstr[] {
   const { alwaysAsync, awaitedLocal, promiseLocal, frameLocal, suspendedLocal, promiseTypeIdx, stateTypeIdx } = options;
   if (alwaysAsync && (options.enqueueFuncIdx < 0 || options.fulfillStepFuncIdx < 0 || options.rejectStepFuncIdx < 0)) {
     throw new Error("prepared native async await has no complete microtask-step runtime");
   }
-  const settledPromiseValue: Instr[] = [
+  const settledPromiseValue: NeutralInstr[] = [
     { op: "local.get", index: promiseLocal },
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
+    { op: "record.get", type: promiseTypeIdx, field: 1 },
   ];
-  const queueStep = (funcIdx: number, value: readonly Instr[]): Instr[] => [
-    { op: "ref.func", funcIdx },
+  const queueStep = (funcIdx: number, value: readonly NeutralInstr[]): NeutralInstr[] => [
+    { op: "function.value", function: funcIdx },
     { op: "local.get", index: frameLocal },
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
     ...value,
     { op: "call", funcIdx: options.enqueueFuncIdx },
     { op: "i32.const", value: 2 },
     { op: "local.set", index: suspendedLocal },
   ];
-  const deliverFromPromise: Instr[] = alwaysAsync
+  const deliverFromPromise: NeutralInstr[] = alwaysAsync
     ? queueStep(options.fulfillStepFuncIdx, settledPromiseValue)
     : [
         { op: "local.get", index: frameLocal },
         ...settledPromiseValue,
-        { op: "struct.set", typeIdx: stateTypeIdx, fieldIdx: options.sentField },
+        { op: "record.set", type: stateTypeIdx, field: options.sentField },
       ];
-  const rejectFromPromise: Instr[] = [
+  const rejectFromPromise: NeutralInstr[] = [
     ...(options.markRejectionHandledFuncIdx >= 0
       ? [
-          { op: "local.get", index: promiseLocal } as Instr,
-          { op: "call", funcIdx: options.markRejectionHandledFuncIdx } as Instr,
+          { op: "local.get", index: promiseLocal } as NeutralInstr,
+          { op: "call", funcIdx: options.markRejectionHandledFuncIdx } as NeutralInstr,
         ]
       : []),
     ...(alwaysAsync
       ? queueStep(options.rejectStepFuncIdx, settledPromiseValue)
       : [
-          { op: "local.get", index: frameLocal } as Instr,
+          { op: "local.get", index: frameLocal } as NeutralInstr,
           ...settledPromiseValue,
-          { op: "struct.set", typeIdx: stateTypeIdx, fieldIdx: options.errorField } as Instr,
+          { op: "record.set", type: stateTypeIdx, field: options.errorField } as NeutralInstr,
           ...options.setThrowMode,
         ]),
   ];
-  const markPending: Instr[] = [
+  const markPending: NeutralInstr[] = [
     { op: "i32.const", value: 1 },
     { op: "local.set", index: suspendedLocal },
   ];
-  const deliverPlain: Instr[] = alwaysAsync
+  const deliverPlain: NeutralInstr[] = alwaysAsync
     ? queueStep(options.fulfillStepFuncIdx, [{ op: "local.get", index: awaitedLocal }])
     : [
         { op: "local.get", index: frameLocal },
         { op: "local.get", index: awaitedLocal },
-        { op: "struct.set", typeIdx: stateTypeIdx, fieldIdx: options.sentField },
+        { op: "record.set", type: stateTypeIdx, field: options.sentField },
       ];
-  const pendingOrRejected: Instr[] = [
+  const pendingOrRejected: NeutralInstr[] = [
     { op: "local.get", index: promiseLocal },
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: promiseTypeIdx, field: 0 },
     { op: "i32.const", value: 2 },
     { op: "i32.eq" },
     { op: "if", blockType: { kind: "empty" }, then: rejectFromPromise, else: markPending },
   ];
-  const classifyPromiseState: Instr[] = [
+  const classifyPromiseState: NeutralInstr[] = [
     { op: "local.get", index: promiseLocal },
-    { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 0 },
+    { op: "record.get", type: promiseTypeIdx, field: 0 },
     { op: "i32.const", value: 1 },
     { op: "i32.eq" },
     { op: "if", blockType: { kind: "empty" }, then: deliverFromPromise, else: pendingOrRejected },
   ];
   const adopt = options.thenableAdoption;
-  const deliverNonPromise: Instr[] =
+  const deliverNonPromise: NeutralInstr[] =
     adopt === undefined
       ? deliverPlain
       : [
@@ -121,15 +121,15 @@ export function buildNativeAwaitClassification(options: NativeAwaitClassificatio
     { op: "i32.const", value: 0 },
     { op: "local.set", index: suspendedLocal },
     { op: "local.get", index: awaitedLocal },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: promiseTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: promiseTypeIdx },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: awaitedLocal },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: promiseTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.as", type: promiseTypeIdx },
         { op: "local.set", index: promiseLocal },
         ...buildPromiseReactionHandled(options.rejectionDispatchFuncIdx, promiseTypeIdx, promiseLocal),
         ...classifyPromiseState,
@@ -143,9 +143,9 @@ export function buildNativeAwaitClassification(options: NativeAwaitClassificatio
 export function buildNativeAwaitSuspendArm(
   alwaysAsync: boolean,
   suspendedLocal: number,
-  pendingArm: readonly Instr[],
-  queuedArm: readonly Instr[],
-): Instr[] {
+  pendingArm: readonly NeutralInstr[],
+  queuedArm: readonly NeutralInstr[],
+): NeutralInstr[] {
   if (!alwaysAsync) return [...pendingArm];
   return [
     { op: "local.get", index: suspendedLocal },

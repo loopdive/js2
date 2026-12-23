@@ -10,7 +10,7 @@ import type { SelfHostedFuncDef } from "../frontend/builtins/contracts.js";
 import { VEC_ELEM_SET_PREFIX } from "../shared/contracts/vector-store-helper.js";
 import type { LibrarySignature, LibrarySource } from "../stdlib/library-function.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
-import type { WasmFunction } from "../wasm/model/module-records.js";
+import type { NeutralFunction, NeutralInstr } from "../wasm/model/neutral-instructions.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { createDerivedIrUnitId, createIrSourceId, type IrSyntheticUnitRole, type IrUnitId } from "./identity.js";
@@ -323,12 +323,10 @@ export function providerAttachedIr(
  * The body of a library function written as source, for a module that owns its
  * function space itself: `calleeHandle` answers the function of a callee by
  * name. A body reaches nothing else, so every other reference is an invariant
- * failure. A body over numbers alone selects the same providers on every target.
+ * failure. A body over numbers alone selects the same providers on every target
+ * and has no instruction of one backend.
  */
-export function lowerLibraryFunction(
-  fn: LibrarySource,
-  calleeHandle: (name: string) => number,
-): Pick<WasmFunction, "locals" | "body"> {
+export function lowerLibraryFunction(fn: LibrarySource, calleeHandle: (name: string) => number): NeutralFunction {
   const foreign = (what: string) => (): never => {
     throw new IrInvariantError(
       "selection-preparation-mismatch",
@@ -343,5 +341,5 @@ export function lowerLibraryFunction(
     // Only the function's own type, which is dropped here: the module reserved it with the function.
     internFuncType: () => 0,
   }).func;
-  return { locals, body };
+  return { locals, body: body as NeutralInstr[] };
 }

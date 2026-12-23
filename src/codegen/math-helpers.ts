@@ -10,8 +10,14 @@ import { recordStdlibMathHelper } from "./compiler-support-abi.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType, getOrRegisterArrayType } from "./registry/types.js";
 import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
-import { mathLibraryClosure, TRIG_STORAGE_CONTENTS } from "../stdlib/math/index.js";
+import {
+  mathLibraryClosure,
+  TRIG_STORAGE_CONTENTS,
+  type MathLibraryFunction,
+  type MathSourceFunction,
+} from "../stdlib/math/index.js";
 import { MATH_RANDOM_SEED, buildMathRandomBody } from "../wasm/physical/math-random.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { buildTrigGlobal, mapTrigGlobals, type TrigStorage } from "../wasm/physical/trig-storage.js";
 
 // ─── Instruction shorthand helpers ──────────────────────────────────
@@ -53,7 +59,10 @@ function addTrigStorage(ctx: CodegenContext): TrigStorage {
   const arrayType = getOrRegisterArrayType(ctx, "f64");
   return {
     arrayType,
-    ...mapTrigGlobals((role) => addGlobal(ctx, buildTrigGlobal(role, arrayType, TRIG_STORAGE_CONTENTS))),
+    ...mapTrigGlobals((role) => {
+      const global = buildTrigGlobal(role, arrayType, TRIG_STORAGE_CONTENTS);
+      return addGlobal(ctx, { ...global, init: neutralToGc(global.init) });
+    }),
   };
 }
 
@@ -148,6 +157,11 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
 
   // The trig accessors are callees of one function, so a module emits all of them together or has them all.
   let trigStorage: TrigStorage | undefined;
+  const bodyOf = (fn: Exclude<MathLibraryFunction, MathSourceFunction>) => {
+    if ("build" in fn) return fn.build();
+    const { locals, body } = fn.buildOver((trigStorage ??= addTrigStorage(ctx)));
+    return { locals, body: neutralToGc(body) };
+  };
   for (const fn of mathLibraryClosure(needed)) {
     const funcIdx =
       "source" in fn
@@ -157,7 +171,7 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
             name: fn.name,
             params: Array.from({ length: fn.arity }, () => f64Type),
             results: f64Result,
-            ...("build" in fn ? fn.build() : fn.buildOver((trigStorage ??= addTrigStorage(ctx)))),
+            ...bodyOf(fn),
           }));
     addedFuncs.set(fn.name, funcIdx);
   }

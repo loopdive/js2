@@ -5,7 +5,7 @@ import {
   type NativeErrorConstructor,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { nativeBuiltinFunctionOperands, NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 
 /**
@@ -16,7 +16,7 @@ import type { nativeBuiltinFunctionOperands, NativeBuiltinFunctionReservations }
 export const realmErrorThrow =
   (name: NativeErrorConstructor) =>
   (d: ReturnType<typeof nativeBuiltinFunctionOperands>, { errorCreate }: NativeBuiltinFunctionReservations) =>
-  (message: string): Instr[] =>
+  (message: string): NeutralInstr[] =>
     errorCreate
       ? [
           ...d.text(message),

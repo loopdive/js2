@@ -52,6 +52,7 @@ import {
   buildStringToBigIntLocals,
 } from "../../runtime/wasmgc/values/string-to-bigint-body.js"; // (#6642 S61)
 import { boxBooleanBody } from "../interned-boolean-boxes.js"; // (#3780) interned true/false carriers
+import { gcFragment, neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 function stringConstantExternrefInstrs(ctx: CodegenContext, value: string): Instr[] {
   return [...nativeStringLiteralInstrs(ctx, value), { op: "extern.convert_any" }];
@@ -392,7 +393,12 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   // (i31 cannot carry the sign — `1/x` and Object.is would lose it), NaN and
   // infinities (fail the trunc round-trip), and values outside [-2^30, 2^30-1]
   // (fail the shl/shr round-trip).
-  registerNative("__box_number", f64ToExternref, buildBoxNumberBody(boxNumStructIdx), buildBoxNumberLocals());
+  registerNative(
+    "__box_number",
+    f64ToExternref,
+    neutralToGc(buildBoxNumberBody(boxNumStructIdx)),
+    buildBoxNumberLocals(),
+  );
 
   // 4. __unbox_number(externref) -> f64
   //    Local 1 is an anyref temp used to ref.test then ref.cast without
@@ -401,12 +407,14 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   registerNative(
     "__unbox_number",
     externrefToF64,
-    buildUnboxNumberBody(
-      boxNumStructIdx,
-      boxBoolStructIdx,
-      strToNumberIdx !== undefined && ctx.anyStrTypeIdx >= 0
-        ? { kind: "native-string", anyStringTypeIdx: ctx.anyStrTypeIdx, toNumber: strToNumberIdx }
-        : { kind: "absent", evidence: "selected-primitive-only" },
+    neutralToGc(
+      buildUnboxNumberBody(
+        boxNumStructIdx,
+        boxBoolStructIdx,
+        strToNumberIdx !== undefined && ctx.anyStrTypeIdx >= 0
+          ? { kind: "native-string", anyStringTypeIdx: ctx.anyStrTypeIdx, toNumber: strToNumberIdx }
+          : { kind: "absent", evidence: "selected-primitive-only" },
+      ),
     ),
     buildUnboxNumberLocals(),
   );
@@ -417,7 +425,7 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   // #1644 Slice E1 — __box_bigint(i64) -> externref. In no-JS-host mode a
   // bigint-branded i64 needs a WasmGC carrier so it cannot fall through to the
   // number-box path and lose its BigInt identity at the externref frontier.
-  registerNative("__box_bigint", i64ToExternref, buildBoxBigIntBody(bigIntStructIdx));
+  registerNative("__box_bigint", i64ToExternref, neutralToGc(buildBoxBigIntBody(bigIntStructIdx)));
 
   // 6. __unbox_boolean(externref) -> i32
   //    Returns the boxed value if it's a __box_boolean_struct, otherwise
@@ -427,7 +435,12 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
   //    fallback in `helpers.ts` does `v ? 1 : 0` which would say true,
   //    but for unbox-as-typed-call-arg the safe default is false).
   //    Boxed numbers go through __unbox_number first, then truthy-check.
-  registerNative("__unbox_boolean", externrefToI32, buildUnboxBooleanBody(boxBoolStructIdx), buildUnboxBooleanLocals());
+  registerNative(
+    "__unbox_boolean",
+    externrefToI32,
+    neutralToGc(buildUnboxBooleanBody(boxBoolStructIdx)),
+    buildUnboxBooleanLocals(),
+  );
 
   // #1644 Slice E1 — __to_bigint(externref) -> i64. This is the native
   // ToBigInt frontier for values already represented by the standalone
@@ -576,9 +589,9 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
       // one i64, consumed by the `return` that follows. A grammar violation
       // throws SyntaxError from inside the scan.
       ...(strToBigIntLayout !== undefined && strFlattenIdx !== undefined
-        ? ([
+        ? neutralToGc([
             { op: "local.get", index: 1 },
-            { op: "ref.test", typeIdx: strToBigIntLayout.anyStrTypeIdx },
+            { op: "object.is", type: strToBigIntLayout.anyStrTypeIdx },
             {
               op: "if",
               blockType: { kind: "empty" },
@@ -588,12 +601,12 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
                   strFlattenIdx,
                   1,
                   3,
-                  throwNativeError("SyntaxError", "Cannot convert string to a BigInt"),
+                  gcFragment(throwNativeError("SyntaxError", "Cannot convert string to a BigInt")),
                 ),
                 { op: "return" },
               ],
             },
-          ] as Instr[])
+          ])
         : []),
       // Non-string, non-number, non-boolean, non-bigint operands keep the
       // pre-#6642 terminal verbatim.
@@ -615,22 +628,22 @@ export function addUnionImportsAsNativeFuncs(ctx: CodegenContext): void {
     bigIntTypeIdx: bigIntStructIdx,
     anyStringTypeIdx: ctx.anyStrTypeIdx >= 0 ? ctx.anyStrTypeIdx : undefined,
   });
-  registerNative("__is_truthy", externrefToI32, truthy.body, truthy.locals);
+  registerNative("__is_truthy", externrefToI32, neutralToGc(truthy.body), truthy.locals);
 
   // 8. __typeof_number(externref) -> i32 — `ref.test $box_number_struct`.
-  registerNative("__typeof_number", externrefToI32, buildTypeofNumberBody(boxNumStructIdx));
+  registerNative("__typeof_number", externrefToI32, neutralToGc(buildTypeofNumberBody(boxNumStructIdx)));
 
   // 9. __typeof_boolean(externref) -> i32 — `ref.test $box_boolean_struct`.
-  registerNative("__typeof_boolean", externrefToI32, buildTypeofBooleanBody(boxBoolStructIdx));
+  registerNative("__typeof_boolean", externrefToI32, neutralToGc(buildTypeofBooleanBody(boxBoolStructIdx)));
 
   // 10. __typeof_bigint(externref) -> i32 — `ref.test $BigInt`.
-  registerNative("__typeof_bigint", externrefToI32, buildTypeofBigIntBody(bigIntStructIdx));
+  registerNative("__typeof_bigint", externrefToI32, neutralToGc(buildTypeofBigIntBody(bigIntStructIdx)));
 
   // 11. __typeof_string(externref) -> i32. Under nativeStrings (auto-on
   //     for wasi) strings are NativeString structs at `ctx.anyStrTypeIdx`.
   //     If that type isn't registered, return 0 (no string in scope).
   if (ctx.anyStrTypeIdx >= 0) {
-    registerNative("__typeof_string", externrefToI32, buildExternRefTestBody(ctx.anyStrTypeIdx));
+    registerNative("__typeof_string", externrefToI32, neutralToGc(buildExternRefTestBody(ctx.anyStrTypeIdx)));
   } else {
     registerNative("__typeof_string", externrefToI32, [{ op: "i32.const", value: 0 }]);
   }

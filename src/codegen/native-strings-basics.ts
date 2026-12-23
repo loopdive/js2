@@ -26,6 +26,7 @@ import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc, pushNeutralFunc } from "./func-space.js";
 import { lazyStrFlattenEnabled } from "./lazy-str-flatten.js";
 import type { NativeStrShared } from "./native-strings-shared.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * Concatenation: `__str_concat` (builds a ConsString) and the
@@ -51,7 +52,7 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
       name: "__str_concat",
       typeIdx,
       locals: definition.locals,
-      body: definition.body,
+      body: neutralToGc(definition.body),
       exported: false,
     });
   }
