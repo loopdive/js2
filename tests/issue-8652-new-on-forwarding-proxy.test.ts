@@ -51,6 +51,21 @@ it.each([
     "4,true",
   ],
   [
+    "a bound function that is also the new.target, which its target replaces",
+    `${FUNCTION} var B = F.bind(null), o = Reflect.construct(new Proxy(B, {}), [2], B);
+     var out = o.a + "," + (o.t === F) + "," + (o instanceof F);`,
+    "2,true,true",
+  ],
+  [
+    "the arguments, the handler and the prototype, in this order",
+    `var log = ""; function F() {} function f(n) { log += n; return n; }
+     var P = new Proxy(F, {
+       get construct() { log += "C"; return undefined; },
+       get: function (t, k, r) { log += k + (r === P); return t[k]; } });
+     new P(f("x"), f("y")); var out = log;`,
+    "xyCprototypetrue",
+  ],
+  [
     "a call after a construction that threw",
     `${FUNCTION} function T() { throw new RangeError("x"); } function N() { return new.target === undefined; }
      try { new (new Proxy(T, {}))(); } catch (e) {} var out = String(N());`,

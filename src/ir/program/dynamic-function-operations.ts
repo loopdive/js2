@@ -254,7 +254,7 @@ export const whereSourceClosure =
 
 /**
  * [[Construct]] of the source function `callee` (§10.2.2) once it passed IsConstructor: OrdinaryCreateFromConstructor
- * reads `prototype` once off `newTarget` (the callee, but (#7979) for `Reflect.construct`) and links the new object to
+ * reads `prototype` once off `newTarget` (the callee, but for `Reflect.construct` and a proxy that forwards) and links the new object to
  * it, `invoke` runs the body with the new object as `this`, and an object result replaces the new object.
  */
 export function ordinaryConstruct(

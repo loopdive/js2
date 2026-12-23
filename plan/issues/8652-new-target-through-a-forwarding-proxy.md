@@ -13,7 +13,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 parent: 8374
-related: [8374, 8635, 8606, 8167]
+related: [8374, 8635, 8606, 8167, 8661]
 ---
 
 # new on a Proxy without a construct trap in a program with a class or new.target
@@ -61,6 +61,9 @@ reads a caught value.
 | 368 files, every second of the Proxy, Reflect, `new`, `new.target`, subclass and `bind` directories | 219 run to the end | 220, the first of the two above; no other outcome changes |
 | 30 small programs with a Proxy or a bound function as constructor, compared with node | 1 right, 26 abort, 2 wrong or thrown, 1 refused | 21 right, 7 abort, 1 wrong or thrown, 1 refused |
 
-What stays as before: `super(…)` in a program that reads `new.target` is refused (issue 8167), a class that extends a Proxy
-and a Proxy of `Array` abort, so does a bound Proxy, and `Reflect.construct(F, args, P)` with a Proxy only as the third
-argument fails. The last one does not go through this code.
+What stays as before:
+
+- `super(…)` in a program that reads `new.target` is refused (issue 8167).
+- These abort: every built-in tried as the target (`Array`, `Object`, `Error`, `Date`, `Map` and others), a class that extends a
+  Proxy or a bound function, a bound Proxy, a revocable Proxy, a handler that is a Proxy, and a `prototype` that is a function.
+- `Reflect.construct(F, args, P)` with a Proxy only as the third argument throws. It does not go through this code: issue 8661.

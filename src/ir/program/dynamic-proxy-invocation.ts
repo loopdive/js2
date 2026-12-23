@@ -61,7 +61,7 @@ export function proxyCall(
 }
 
 /** Get(`newTarget`, "prototype") where `newTarget` may be a proxy. */
-const readPrototype =
+const prototypeReader =
   (b: ObjectStaticBuilders, instr: IrInstr) =>
   (newTarget: IrValueId): Arm => {
     const throughGet =
@@ -103,10 +103,10 @@ export function proxyConstruct(
           r,
           CARRIER,
         ),
-      // (§10.5.13 step 7) The proxy stays new.target, whatever the target is.
+      // (§10.5.13 step 7) new.target is passed on, not reset to the target.
       forward: (target) =>
         constructList(f, instr, target, vector, newTarget, "a forwarded proxy with a built-in constructor", {
-          readPrototype: readPrototype(b, instr),
+          readPrototype: prototypeReader(b, instr),
         }),
     });
   };
