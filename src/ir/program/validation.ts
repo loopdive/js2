@@ -236,9 +236,8 @@ function assertIntrinsicProviders(projection: PreparedIrProgramRuntimeProjection
 
 const checkedPrograms = settledChecks<PreparedIrProgram>();
 
-/** Backend acceptance and emission both authenticate the same program. Only reuse a successful
- * default check on an immutable typed transaction. Issuance alone does not imply validation:
- * the compiler can skip its optional stage checks. Decoded data and audits always run in full. */
+/** Only reuse a successful default check on an immutable typed transaction. Issuance alone does not imply
+ * validation: a compile runs this only as a self-check (#7380). Decoded data and audits always run in full. */
 export function assertPreparedIrProgram(program: PreparedIrProgram, options?: IrVerificationOptions): void {
   if (
     options !== undefined ||
@@ -478,7 +477,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
-    if (plan.readsUndeclaredKeys !== undefined && (plan.readsUndeclaredKeys !== true || declared === undefined))
+    if (plan.readsUnstoredKeys !== undefined && (plan.readsUnstoredKeys !== true || declared === undefined))
       invalid(`startup source ${source.id} reads undeclared keys of no declared Script`);
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");

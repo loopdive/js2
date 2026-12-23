@@ -184,7 +184,7 @@ function isPatternKey(name: ts.ComputedPropertyName): boolean {
  * it must count as a read; the store arm may count it as a store as well. The target of `||=`, `&&=` or `??=` is a
  * read too: `o[k] ||= v` evaluates to `o[k]` when it holds a value (a writer).
  */
-function computedReadKey(node: ts.Node): ts.Expression | undefined {
+export function computedReadKey(node: ts.Node): ts.Expression | undefined {
   if (ts.isElementAccessExpression(node))
     return isStoreTarget(node) && !isLogicalAssignmentTarget(node) ? undefined : node.argumentExpression;
   return ts.isComputedPropertyName(node) && isPatternKey(node) ? node.expression : undefined;
