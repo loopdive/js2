@@ -70,8 +70,8 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
  * (#7471) `delete` of an operand that is no property reference (§13.5.1.2), reached only on the Prepared path (the
  * ordinary selector refuses it, `expr-delete-no-ir-lowering`). A name a function or the script declares is a
  * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
- * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
- * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) and a name only the global
+ * unevaluated (steps 3–4; strict code rejects the form early), as (#8660) `NaN`, `Infinity` and `undefined` are. Any
+ * other expression is evaluated and answers `true` (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) and a name only the global
  * object holds refuse by name, except (#7372 slice 3) a name only a write creates. Returns null for a property
  * reference.
  */
@@ -96,6 +96,8 @@ function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringH
     read.kind !== "module-binding" &&
     read.kind !== "script-property" &&
     read.kind !== "top-level-function" &&
+    read.kind !== "global-number" &&
+    read.kind !== "global-undefined" &&
     !ownArguments
   )
     demoteToLegacy(

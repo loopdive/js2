@@ -16,7 +16,12 @@ import { blockFunctionBindings, blockFunctionFirstOrdinal } from "../functions/a
 import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
-import { isBareFunctionVar, isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
+import {
+  isBareFunctionVar,
+  isGlobalConstantVar,
+  isModuleInitGlobalDeclaration,
+  moduleBindingDeclarationOrder,
+} from "./module-init-vars.js";
 import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -302,7 +307,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
-        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && isBareFunctionVar(declaration)) {
+        if (
+          scriptVarModel === "with-for-in-of-heads" &&
+          !input.evalVarProperty &&
+          (isBareFunctionVar(declaration) || isGlobalConstantVar(declaration))
+        ) {
           declarationOrdinal++;
           continue;
         }

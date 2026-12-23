@@ -225,7 +225,6 @@ describe("#7471 slice 2 — delete of a name", () => {
       "var x = delete y;",
       'ir/from-ast: delete of "y", which names no binding this lowering resolves',
     ],
-    ["NaN", "var x = delete NaN;", 'ir/from-ast: delete of "NaN", which names no binding this lowering resolves'],
     [
       "arguments at script level",
       "var x = delete arguments;",

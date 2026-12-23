@@ -10,6 +10,7 @@ import type { TypeOracle } from "../../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "../analysis/operand-admissibility.js";
+import { immutableBindingOf } from "./const-binding-writes.js";
 import { readsGlobalThisObject } from "../realm/builtin-global-binding.js";
 import { checkerOracleOf } from "../modules/module-bindings.js";
 import {
@@ -74,7 +75,11 @@ export function isGlobalUndefinedRead(
   cx: Pick<IdentifierReadContext<unknown>, "scope" | "oracle" | "checker">,
 ): boolean {
   const oracle = cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined);
-  return isGlobalUndefinedIdentifier(id, cx.scope, (node) => oracle?.undefinedReadOf(node) ?? "unknown");
+  return (
+    isGlobalUndefinedIdentifier(id, cx.scope, (node) => oracle?.undefinedReadOf(node) ?? "unknown") ||
+    // (#8660) The checker merges a Script's `var undefined` into the global symbol and answers `unknown`.
+    (id.text === "undefined" && !cx.scope.has(id.text) && immutableBindingOf(id) === "global constant")
+  );
 }
 
 export function classifyIdentifierRead<Binding>(
