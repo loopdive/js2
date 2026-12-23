@@ -17,7 +17,7 @@
 import { hasArgumentsFrame, materializesStableArguments } from "../analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof, iteratorKeyReceiver } from "../dynamic/dynamic-member-keys.js";
 import { ts } from "../../ts-api.js";
-import { isSyncGeneratorFunction } from "../async/generator-selection.js";
+import { isAsyncFunction, isSyncGeneratorFunction } from "../async/generator-selection.js";
 import {
   isNonReferenceName,
   isPlainAssignmentTarget,
@@ -63,6 +63,7 @@ import {
   type RealmObject,
 } from "../program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import { ERROR_STACK } from "../../runtime/contracts/realm-error-family.js";
 import { isInertIntrinsicUse, sourceLetsIntrinsicEscape } from "../../shared/intrinsic-prototype-writes.js";
 import {
   OBJECT_STATIC_NAMES,
@@ -72,6 +73,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
@@ -83,6 +85,17 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
+
+/**
+ * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
+ * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
+ */
+const spellsErrorStack = (node: ts.Identifier | ts.StringLiteralLike): boolean =>
+  node.text === ERROR_STACK &&
+  (ts.isStringLiteralLike(node) ||
+    ts.isShorthandPropertyAssignment(node.parent) ||
+    (isNonReferenceName(node) && !ts.isVariableDeclaration(node.parent)) ||
+    ts.findAncestor(node, ts.isWithStatement) !== undefined);
 
 /** A direct member call or definition does not take the method as a value. */
 const isCalledOrDefinedMember = (node: ts.Node): boolean => {
@@ -113,12 +126,13 @@ const mayReplaceWithFunction = (access: ts.PropertyAccessExpression | ts.Element
  * reservation when a computed or reflective read can recover the same method.
  * Defer the decision until all files and their realm families are known.
  */
-function methodValueSurvey() {
+function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
   const reads = new Set<string>();
   const bindings = new Set<string>();
   let reflective = false;
   return {
     note(node: ts.Identifier | ts.StringLiteralLike) {
+      if (spellsErrorStack(node)) reads.add(node.text);
       const { text, parent } = node;
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
@@ -126,7 +140,10 @@ function methodValueSurvey() {
         bindings.add(text);
       else reads.add(text);
     },
-    reserve(values: Set<string>, families: ReadonlySet<RealmFamily>, indirect: boolean) {
+    reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
+      // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
+      if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
+        families.add("error");
       if (indirect || reflective) for (const name of bindings) reads.add(name);
       for (const name of reads) {
         const owners = familiesOfMethodValue(name);
@@ -322,6 +339,14 @@ const mayReadReflect = (
   reaches: (member: string) => boolean,
 ): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
 
+/** The families whose objects an operation of another family reads or makes; a row may imply a later one. */
+const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: RealmFamily[]])[] = [
+  ["atomics", "typedArray"], // every function validates one
+  ["sharedBuffer", "buffer"],
+  ["typedArray", "buffer", "array"],
+  ["proxy", "array"], // [[Call]] and [[Construct]] trap argument lists
+];
+
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
  * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
@@ -367,7 +392,7 @@ export function programObjects(
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const methods = methodValueSurvey();
+  const methods = methodValueSurvey(sourceFiles);
   let computedRead = false;
   let globalObject = false;
   let argumentsObjects = false;
@@ -465,6 +490,9 @@ export function programObjects(
     const written = writtenFamily(node);
     if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
+    // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
+    if (generatorObjects && isAsyncFunction(node))
+      realmFamilies.add("generator").add("function").add("promise").add("asyncFunction");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
@@ -536,8 +564,10 @@ export function programObjects(
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
-  if (realmFamilies.has("typedArray") || realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
-  if (realmFamilies.has("typedArray") || realmFamilies.has("proxy")) realmFamilies.add("array"); // proxy trap arguments
+  for (const { family, modelled } of realmObjects)
+    if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
+  for (const [family, ...implied] of IMPLIED_FAMILIES)
+    if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
   // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
   // @@iterator, which is their `values` read as a value.
   if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
@@ -550,8 +580,6 @@ export function programObjects(
     realmFamilies.add("collectionIterator");
     if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
   }
-  for (const { family, modelled } of realmObjects)
-    if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three
   // arguments through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).

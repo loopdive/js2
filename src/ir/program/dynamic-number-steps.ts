@@ -30,8 +30,8 @@ export function nonNegative(
 
 /**
  * ToNumber(`value`) truncated toward zero, into `result`. It is not ToIntegerOrInfinity (§7.1.5): NaN stays NaN and
- * -0 stays -0, because every caller clamps the result next ({@link nonNegative}, or {@link relativeIndex}) and that clamp
- * answers both.
+ * -0 stays -0. A caller that clamps the result next ({@link nonNegative}, or {@link relativeIndex}) or compares it with
+ * positive integers needs neither changed; {@link integerOrInfinity} changes both.
  */
 export function truncatedNumber(
   b: Pick<ObjectStaticBuilders, "fresh" | "toNumber">,
@@ -43,6 +43,24 @@ export function truncatedNumber(
   return [
     ...b.toNumber(instr, value, converted),
     { kind: "unary", op: "f64.trunc", rand: converted, result, resultType: F64 },
+  ];
+}
+
+/** ToIntegerOrInfinity(`value`) into `result` (§7.1.5): NaN and -0 are 0. */
+export function integerOrInfinity(
+  b: Pick<ObjectStaticBuilders, "fresh" | "toNumber">,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [whole, isNumber, zero, unsigned] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...truncatedNumber(b, instr, value, whole),
+    { kind: "binary", op: "f64.eq", lhs: whole, rhs: whole, result: isNumber, resultType: BOOLEAN },
+    numberConst(0, zero),
+    // -0 + 0 is 0.
+    { kind: "binary", op: "f64.add", lhs: whole, rhs: zero, result: unsigned, resultType: F64 },
+    { kind: "select", condition: isNumber, whenTrue: unsigned, whenFalse: zero, result, resultType: F64 },
   ];
 }
 
