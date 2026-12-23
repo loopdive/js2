@@ -102,7 +102,7 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
     const called: readonly string[] = MATH_METHODS_CALLED_AS_VALUES;
     const without = Object.keys(MATH_METHOD_LENGTHS).filter((name) => !called.includes(name));
     expect(without.sort().join(" ")).toBe(
-      "acosh asinh atanh cbrt cos cosh expm1 f16round hypot log10 log1p log2 sin sinh tan tanh",
+      "acosh asinh atanh cbrt cosh expm1 f16round hypot log10 log1p log2 sinh tanh",
     );
   });
 });
