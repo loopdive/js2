@@ -236,6 +236,7 @@ interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly moduleNamespaces?: boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -319,7 +320,9 @@ const makesArray = (node: ts.Node): boolean =>
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
- * (#8588) whether the checker resolves a member name to a property only the program declares.
+ * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.moduleNamespaces`:
+ * (#8162) whether the program holds a module namespace object, which has no prototype and a well-known symbol key. The
+ * source spells neither, so the realm holds the root, where a conversion looks for what the object lacks, and symbols.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -328,7 +331,13 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  {
+    codeStrictness,
+    generatorObjects = false,
+    stringTyped = () => false,
+    declaresMember,
+    moduleNamespaces = false,
+  }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -508,6 +517,7 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
+  if (moduleNamespaces) realmFamilies.add("object").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists

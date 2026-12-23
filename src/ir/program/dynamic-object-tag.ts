@@ -5,8 +5,8 @@
  * tag per kind `v` may hold (§20.1.3.6). The algorithm alone; which method a call reaches is the method table's
  * (`dynamic-builtin-methods.ts`), which imports this module, so the two stay apart without an import cycle. `undefined` and `null` are named before ToObject (steps 1-2), a primitive
  * answers its wrapper's builtinTag, and an object a wrapper's kind by its primitive data (#7561), "Error" for
- * [[ErrorData]] (G1), else "Object"; its `@@toStringTag` is reachable only by naming `Symbol`: (#7934) where the realm
- * holds `Symbol` an object with one ends at the run-time abort, and any other naming of `Symbol` refuses by name.
+ * [[ErrorData]] (G1), else "Object"; its `@@toStringTag` is read where the realm holds symbols (#7934), and any other
+ * naming of `Symbol` refuses by name.
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
@@ -41,7 +41,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { STRING } from "./dynamic-value-types.js";
-import { readSymbolProperty, unlessSymbolProtocol, wellKnownSymbol } from "./dynamic-symbol.js";
+import { readSymbolProperty, wellKnownSymbol } from "./dynamic-symbol.js";
 
 /**
  * The builtinTag of each realm brand that has one (§20.1.3.6 steps 5-13); (#7932) a buffer's tag is its prototype's
@@ -192,16 +192,8 @@ function objectTag(
       answer: (r) =>
         b.abortText(instr, "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter", r),
     });
-  /**
-   * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
-   * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may
-   * have a tag of its own.
-   */
-  const unlessTagged = (answer: Arm): Arm =>
-    b.admitted.includes("symbol")
-      ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
-      : answer;
-  const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
+  // A tagged object itself is answered before this; its heir, or any other object, may have a tag of its own.
+  const unlessTagged = (answer: Arm): Arm => (symbols ? liveTag(b, instr, value, answer) : answer);
   return tagged.reduceRight(
     (otherwise, { id, inherited, answer }) =>
       (r) => {
@@ -221,11 +213,8 @@ function objectTag(
           b.branch(same, answer, heir, r),
         ];
       },
-    // A collection, buffer or TypedArray tag is a configurable property, not a brand: read it on the receiver.
-    symbols &&
-      (holdsFamily(program, "buffer") || holdsFamily(program, "collection") || holdsFamily(program, "typedArray"))
-      ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
-      : ordinary,
+    // A collection, buffer or TypedArray tag is a configurable property, not a brand: it is read on the receiver too.
+    unlessTagged((r) => ownTag(b, program, instr, value, r)),
   )(result);
 }
 

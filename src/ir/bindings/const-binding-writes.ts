@@ -13,7 +13,12 @@
  */
 import { ts, forEachChild } from "../../ts-api.js";
 import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../../shared/binding-writes.js";
-import { collectPatternBindingNames, functionBodyBinds, isFunctionScopeBoundary } from "../analysis/ast-scope.js";
+import {
+  collectPatternBindingNames,
+  functionBodyBinds,
+  importedNames,
+  isFunctionScopeBoundary,
+} from "../analysis/ast-scope.js";
 
 /**
  * The first identifier in `root` that writes a `const` binding: any assignment,
@@ -36,6 +41,10 @@ export function storesBinding(id: ts.Identifier): boolean {
   return isLexicalBindingWrite(id) && immutableBindingOf(id) === undefined;
 }
 
+type ImmutableBinding = "const" | "import" | "function name";
+/** What declares a name in a block-level scope. */
+type BlockBinding = "mutable" | "const" | "import";
+
 /**
  * (#7014) The kind of immutable binding the write target `id` resolves to, or
  * `undefined` for a mutable binding or none. Syntactic:
@@ -47,13 +56,13 @@ export function storesBinding(id: ts.Identifier): boolean {
  * (§15.7.14 step 3.a), as a `const` is; a function expression's own name is not
  * strict (§15.2.5), so only strict code's write to it throws.
  */
-export function immutableBindingOf(id: ts.Identifier): "const" | "function name" | undefined {
+export function immutableBindingOf(id: ts.Identifier): ImmutableBinding | undefined {
   const binds = (name: ts.BindingName): boolean => [...collectPatternBindingNames(name)].includes(id.text);
   const declares = (list: ts.VariableDeclarationList): boolean => list.declarations.some((d) => binds(d.name));
   for (let child: ts.Node = id, n = child.parent; n; child = n, n = child.parent) {
     if (ts.isBlock(n) || ts.isSourceFile(n) || ts.isModuleBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
-      const declaredConst = blockDeclarations(n).get(id.text);
-      if (declaredConst !== undefined) return declaredConst ? "const" : undefined;
+      const declared = blockDeclarations(n).get(id.text);
+      if (declared !== undefined) return declared === "mutable" ? undefined : declared;
     }
     if ((ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isForStatement(n)) && n.initializer) {
       const init = n.initializer;
@@ -108,7 +117,7 @@ function blockScopeOf(statements: ts.Node): ts.Node {
  * holds own-locals.
  */
 interface ScopeTables {
-  declared?: ReadonlyMap<string, boolean>;
+  declared?: ReadonlyMap<string, BlockBinding>;
   writes?: ScopeWrites;
 }
 
@@ -127,42 +136,34 @@ function tablesOf(scope: ts.Node): ScopeTables {
 }
 
 /**
- * Each name the block-level scope of `statements` declares, mapped to whether
- * its first declaration there is `const`: a `let`/`const`/`var` (pattern leaves
- * included), a function or class, which is mutable, or an import, which is
- * written as a `const` is.
+ * Each name the block-level scope of `statements` declares, mapped to what its
+ * first declaration there is: a `let`/`const`/`var` (pattern leaves included), a
+ * function or class, which is mutable, or an import.
  */
 function blockDeclarations(
   statements: ts.Block | ts.SourceFile | ts.ModuleBlock | ts.CaseOrDefaultClause,
-): ReadonlyMap<string, boolean> {
+): ReadonlyMap<string, BlockBinding> {
   const scope = blockScopeOf(statements);
   return (tablesOf(scope).declared ??= collectBlockDeclarations(
     ts.isCaseBlock(scope) ? scope.clauses.flatMap((clause) => clause.statements) : statements.statements,
   ));
 }
 
-/** The local names an import declaration binds. */
-function importedNames({ importClause }: ts.ImportDeclaration): readonly ts.Identifier[] {
-  const bindings = importClause?.namedBindings;
-  const named = !bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings] : bindings.elements;
-  return [...(importClause?.name ? [importClause.name] : []), ...named.map(({ name }) => name)];
-}
-
-function collectBlockDeclarations(statements: readonly ts.Statement[]): ReadonlyMap<string, boolean> {
-  const table = new Map<string, boolean>();
-  const declare = (name: string, isConst: boolean): void => {
-    if (!table.has(name)) table.set(name, isConst);
+function collectBlockDeclarations(statements: readonly ts.Statement[]): ReadonlyMap<string, BlockBinding> {
+  const table = new Map<string, BlockBinding>();
+  const declare = (name: string, binding: BlockBinding): void => {
+    if (!table.has(name)) table.set(name, binding);
   };
   for (const st of statements) {
     if (ts.isVariableStatement(st)) {
-      const isConst = (st.declarationList.flags & ts.NodeFlags.Const) !== 0;
+      const binding = st.declarationList.flags & ts.NodeFlags.Const ? "const" : "mutable";
       for (const d of st.declarationList.declarations) {
-        for (const name of collectPatternBindingNames(d.name)) declare(name, isConst);
+        for (const name of collectPatternBindingNames(d.name)) declare(name, binding);
       }
     } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name) {
-      declare(st.name.text, false);
+      declare(st.name.text, "mutable");
     } else if (ts.isImportDeclaration(st)) {
-      for (const name of importedNames(st)) declare(name.text, true);
+      for (const name of importedNames(st)) declare(name, "import");
     }
   }
   return table;

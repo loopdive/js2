@@ -69,20 +69,25 @@ export function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | un
   }
 }
 
-/** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
-export function createModuleExports(
-  checker: ts.TypeChecker,
-  sourceFiles: readonly ts.SourceFile[],
-  resolvedDependencies?: ResolvedDependencies,
-): ModuleExports {
+/** The module of `sourceFiles` a specifier names. */
+export function programModuleOf(checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[]): ModuleOf {
   const programSources = new Set(sourceFiles);
-  const moduleOf = (specifier: ts.Expression | undefined): ts.SourceFile | undefined => {
+  return (specifier) => {
     const moduleSymbol = specifier && symbolAt(checker, specifier);
     return [moduleSymbol?.valueDeclaration, ...(moduleSymbol?.declarations ?? [])].find(
       (declaration): declaration is ts.SourceFile =>
         declaration !== undefined && ts.isSourceFile(declaration) && programSources.has(declaration),
     );
   };
+}
+
+/** `resolvedDependencies`: the import edges the driver resolved on disk, which the checker may not know. */
+export function createModuleExports(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  resolvedDependencies?: ResolvedDependencies,
+): ModuleExports {
+  const moduleOf = programModuleOf(checker, sourceFiles);
   const memo = new Map<ts.SourceFile, Map<string, ExportResolution>>();
   const resolve = (module: ts.SourceFile, name: string): ExportResolution => {
     let byName = memo.get(module);

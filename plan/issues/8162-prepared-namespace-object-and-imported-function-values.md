@@ -15,7 +15,7 @@ sprint: current
 goal: ir-full-coverage
 parent: 8046
 depends_on: []
-# 2026-12-22 (#8162): +16 lines, one contract row and the operand of one row, in the table that holds every such row.
+# 2026-12-22 (#8162): +10 lines, one contract row and the operand of one row, in the table that holds every such row.
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-source-objects.ts
 ---
@@ -98,3 +98,16 @@ accessor, and `Reflect.setPrototypeOf` as a value (two files), and a presence te
 
 The literal `Function("return this;")` of `harness/fnGlobalObject.js` is refused in a module (10 of the files): the
 literal dynamic-code lane takes a Script only. That gap was hidden by the census option.
+
+**What a program with such an object holds.** The object is made in lowering, so no syntax tells the realm of it.
+`source-dynamic-contracts.ts` says it once (`ProgramLane.moduleNamespaces`): the realm then holds Object.prototype's
+methods, where a conversion looks for what the object lacks (a TypeError, no `[object Object]`), and symbols, since a
+key of the object is one.
+
+**Simplified in the touched code.** The names an import binds came from four walks and come from one
+(`importedNames`). Object.prototype.toString reads a live `@@toStringTag` the same way for every object, where it
+aborted for a program's own (#7934's test asserts the answer now). `programModuleOf` is what the select refusals need
+of the export resolver.
+
+**Limits.** `Reflect.defineProperty` on the object and `||=`, `&&=`, `??=` as a statement at the top level stay
+refused by name, as for any object and any binding.

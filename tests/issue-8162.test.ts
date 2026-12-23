@@ -78,6 +78,35 @@ describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
     });
   });
 
+  // None of these programs names `Symbol` or `Object.create`: the realm learns of the object from its home alone.
+  it("has no conversion to a primitive, and the tag `Module`", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; ${NAME} var m = {};
+        var out = [() => ns + "", () => \`\${ns}\`, () => String(ns), () => [ns].join(), () => +ns, () => Number(ns),
+          () => ns == "[object Object]", () => m[ns]].map(name).join() + Object.prototype.toString.call(ns);`,
+    });
+  });
+
+  it("has a symbol key, which a spread and a rest pattern leave out", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": "export const a = 1, b = 2;",
+      "entry.mjs": `import * as ns from "./leaf.mjs"; var keys = Reflect.ownKeys(ns); var copy = { ...ns };
+        const { a, ...rest } = ns; var out = keys.length + typeof keys[2] + ns[keys[2]] + a;
+        out += Object.keys(copy).join() + copy.b + Object.keys(rest).join() + rest.b;`,
+    });
+  });
+
+  it("rejects an accessor descriptor of an export, and a write of an import before anything is read", async () => {
+    await modulesAgreeWithNode({
+      "leaf.mjs": LEAF,
+      "entry.mjs": `import * as ns from "./leaf.mjs"; import { late } from "./entry.mjs"; ${NAME}
+        var out = name(() => { Object.defineProperty(ns, "v", { set: undefined }); });
+        out += name(() => { Object.defineProperty(ns, "v", { get: undefined }); });
+        out += name(() => { late = 1; }) + name(() => { late += 1; }); let own = 5; export { own as late };`,
+    });
+  });
+
   it("refuses the object of a module that runs no top-level code", async () => {
     const refusal = await modulesRefusal({
       "leaf.mjs": `export function f() { return 1; }`,

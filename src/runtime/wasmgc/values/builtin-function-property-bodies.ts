@@ -4,6 +4,7 @@ import { detachMappedArgument } from "./mapped-argument-bodies.js";
 import {
   moduleBindingDefineLocals,
   moduleBindingDescriptor,
+  refuseModuleBindingAccessor,
   relaxModuleBindingDefine,
   whereModuleBinding,
 } from "./module-namespace-bodies.js";
@@ -453,14 +454,17 @@ export function buildBuiltinFunctionDefine(
   kind: "data" | "accessor" | "attributes",
 ): BuiltinFunctionDefinition {
   const count = kind === "accessor" ? 5 : kind === "data" ? 4 : 3;
-  const relaxed = d.moduleBindings === true && kind === "data";
-  const [value, word, entry, bits, getter] = [2, 3, 4, 5, 6];
+  const bindings = d.moduleBindings === true && kind !== "attributes";
+  const [value, word, entry, bits, getter] = [2, count - 1, count, count + 1, count + 2];
+  const local = { value, word, entry, bits };
   return {
-    locals: relaxed ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
+    locals: bindings ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
     body: [
-      ...(relaxed
-        ? relaxModuleBindingDefine(d, { value, word, entry, bits }, readModuleBinding(d, 0, entry, getter))
-        : []),
+      ...(!bindings
+        ? []
+        : kind === "accessor"
+          ? refuseModuleBindingAccessor(d, local)
+          : relaxModuleBindingDefine(d, local, readModuleBinding(d, 0, entry, getter))),
       ...beforeEffectiveWrite(d, bag(d)),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as Instr] : []),
       get(0),
