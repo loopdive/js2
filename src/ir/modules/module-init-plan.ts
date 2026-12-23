@@ -17,11 +17,11 @@ import { annexBBlockFunctions, type AnnexBBlockFunction } from "../../shared/ann
 import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./module-bindings.js";
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import {
-  isBareFunctionVar,
   isGlobalConstantVar,
   isModuleInitGlobalDeclaration,
   moduleBindingDeclarationOrder,
 } from "./module-init-vars.js";
+import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
 import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
@@ -204,7 +204,9 @@ function collectReassignedTopLevelFunctions(
     ) {
       const symbol = checker.getSymbolAtLocation(node.left);
       for (const declaration of symbol?.declarations ?? []) {
-        if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration)) reassigned.add(declaration);
+        // (#8300) A Script's redeclared name has one binding, its live declaration's.
+        if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration))
+          reassigned.add(liveFunctionDeclaration(declaration));
       }
     }
     ts.forEachChild(node, visit);
@@ -310,7 +312,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
         if (
           scriptVarModel === "with-for-in-of-heads" &&
           !input.evalVarProperty &&
-          (isBareFunctionVar(declaration) || isGlobalConstantVar(declaration))
+          (sharesFunctionBinding(declaration) || isGlobalConstantVar(declaration))
         ) {
           declarationOrdinal++;
           continue;

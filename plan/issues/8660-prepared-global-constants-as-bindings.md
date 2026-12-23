@@ -54,9 +54,9 @@ changes.
   (§15.7.11); the walk above relies on it.
 - **`src/ir/lowering/immutable-binding.ts`**: such a write does nothing in sloppy code, as the write to a function
   expression's own name does, and throws the read-only property's `TypeError` in strict code.
-- **`src/ir/modules/module-init-vars.ts`**: `isGlobalConstantVar`, next to `isBareFunctionVar`: the `var` that
-  declares nothing. `isModuleInitGlobalDeclaration` asks it under the Prepared model, so the storage, the startup plan
-  and the resolver agree; `module-init-plan.ts` skips it where it skips the bare function `var`.
+- **`src/ir/modules/module-init-vars.ts`**: `isGlobalConstantVar`: the `var` that declares nothing. `isModuleInitGlobalDeclaration` asks it under the Prepared model, so the storage, the startup plan
+  and the resolver agree; `module-init-plan.ts` skips it where it skips the `var` that shares a function's binding
+  (`sharesFunctionBinding`).
 - **`src/ir/from-ast.ts`** (`lowerVariableDeclaration`): the arm that writes a `var` with a binding elsewhere takes it.
 - **`src/ir/bindings/identifier-read.ts`** (`isGlobalUndefinedRead`): the checker merges a Script's `var undefined`
   into the global symbol and answers `unknown`; the read is still of the global.

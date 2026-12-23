@@ -43,8 +43,13 @@ import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "../program/sta
 import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "../planning-identity.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { irTypeIsBoolean } from "../core/types.js";
-import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
-import { annexBDeclaringRange, annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
+import {
+  callReadsBinding,
+  declarationsStoreInto,
+  preparedBindingRewritten,
+} from "../modules/module-binding-script-var.js";
+import { liveFunctionDeclaration } from "../modules/script-function-bindings.js";
+import { annexBDeclaringRange } from "../../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../../shared/class-syntax.js";
 import { functionInstanceName } from "../../shared/named-evaluation.js";
@@ -140,7 +145,8 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
  * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does a leaf's
  * `export default <expression>` that an importer reads. Its home has no TDZ slot: a read that may run before the
- * statement refuses (`prepared-import-refusals.ts`).
+ * statement refuses (`prepared-import-refusals.ts`). (#8300) A Script's name reads its live declaration (the last of
+ * the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
@@ -181,8 +187,10 @@ export function declarationsReadAsValues(
         const withSymbol = withBodyReferenceSymbol(node, checker);
         let symbol = withSymbol ?? identifierValueSymbol(checker, node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        const declaration = symbol?.valueDeclaration;
-        const callee = isCallee(node) && withSymbol === undefined;
+        const value = symbol?.valueDeclaration;
+        const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
+        const declaration = fn ?? value;
+        const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
         if (declaration && callee) calledByName.add(declaration);
         if (declaration && startup) (callee ? called : read).add(declaration);
       }
@@ -196,7 +204,8 @@ export function declarationsReadAsValues(
   };
   // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
   for (const file of modules ? startupSources : sourceFiles) visit(file, startupSources.includes(file));
-  // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
+  // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
+  // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
   // one: a class has no direct call, and its value's [[Call]] throws.
   return owners.flatMap((source) =>
@@ -205,13 +214,14 @@ export function declarationsReadAsValues(
         (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
         (multiple && isModuleInitDefaultExport(statement) && read.has(statement)) ||
         (ts.isFunctionDeclaration(statement) &&
+          liveFunctionDeclaration(statement) === statement &&
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
             (read.has(statement) ||
+              declarationsStoreInto(statement.name) ||
               isSyncGeneratorDeclaration(statement) ||
               buildsArgumentsWithHome(statement) ||
-              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)) ||
-              annexBWritesScriptBinding(source, statement.name.text))) ||
+              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );
@@ -350,10 +360,11 @@ export interface FunctionValueGlobal {
 
 /**
  * Each declaration's home on the startup binding its script's plan holds for it, and a function declaration's value.
- * A function name with a second declaration (whose last-wins and Annex B semantics are not modelled), or a unit whose
- * contract the trampoline cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#7840) A
- * class binding no identifier writes (select refuses a write) holds its function object from its statement on, and
- * (#8093) a `*default*` binding the value of its `export default` expression.
+ * A function name with a second declaration (an ES module's, an early error), or a unit whose contract the trampoline
+ * cannot carry, refuses by name, owned by the declaration's unit (`diagnostic`). (#8300) A Script's redeclared name
+ * has one home, its live declaration's. (#7840) A class binding no identifier writes (select refuses a write) holds
+ * its function object from its statement on, and (#8093) a `*default*` binding the value of its `export default`
+ * expression.
  */
 export function declarationValues(
   checker: ts.TypeChecker,
@@ -399,13 +410,16 @@ export function declarationValues(
  * Another function declaration shares this one's binding, so its home has no single body. A JS symbol also lists the
  * member stores of its function (`f.x = 1`), which declare no binding. (#7372 2a-3) An Annex B block function the
  * checker binds to the file is no second declaration: it has its own block binding and writes this home
- * (`annexb-block-function-values.ts`). (#7833) An anonymous `export default function` is its binding's only
- * declaration, and no identifier writes the binding.
+ * (`annexb-block-function-values.ts`). (#8300) Nor is a Script declaration its live one supersedes. (#7833) An
+ * anonymous `export default function` is its binding's only declaration, and no identifier writes the binding.
  */
 function hasSecondDeclaration(checker: ts.TypeChecker, declaration: ts.FunctionDeclaration): boolean {
   if (!declaration.name) return false;
   const declarations = checker.getSymbolAtLocation(declaration.name)!.declarations!.filter(ts.isFunctionDeclaration);
-  return declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1;
+  return (
+    declarations.filter((other) => annexBDeclaringRange(other) === null && liveFunctionDeclaration(other) === other)
+      .length > 1
+  );
 }
 
 /**
