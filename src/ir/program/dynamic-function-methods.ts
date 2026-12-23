@@ -14,7 +14,7 @@ import { IR_CLOSURE_ARGUMENT_LIST, IR_CLOSURE_BIND } from "../core/closure-invoc
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
 import {
   FUNCTION_PROTOTYPE_ID,
-  GENERATOR_FUNCTION_PROTOTYPE_ID,
+  GENERATOR_FUNCTIONS,
   functionPrototypeMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
@@ -242,7 +242,7 @@ function targetPrototype(
   const prototype = b.fresh();
   const implicit = [
     FUNCTION_PROTOTYPE_ID,
-    ...(holdsFamily(b.program, "generator") ? [GENERATOR_FUNCTION_PROTOTYPE_ID] : []),
+    ...GENERATOR_FUNCTIONS.flatMap(({ family, prototype: id }) => (holdsFamily(b.program, family) ? [id] : [])),
   ];
   const other =
     (bound: IrValueId) =>

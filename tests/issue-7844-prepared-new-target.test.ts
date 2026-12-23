@@ -300,6 +300,15 @@ out += typeof new Outer().inner;`,
     SLOW,
   );
   // A field initializer and a static block run as methods of the class (§15.7.10, §15.7.11): new.target is undefined
-  // there. Fields and static blocks are refused at select today.
-  it.todo("new.target is undefined in a class field initializer and in a static block");
+  // there.
+  it(
+    "new.target is undefined in a class field initializer and in a static block",
+    async () => {
+      const source =
+        "var b = 1; class C { x = new.target; static y = new.target; static { b = new.target; } }\n" +
+        "if (new C().x !== undefined || C.y !== undefined || b !== undefined) throw 1;";
+      expect(await runPrepared(source, options())).toBe("returned");
+    },
+    SLOW,
+  );
 });

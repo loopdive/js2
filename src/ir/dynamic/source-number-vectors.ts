@@ -91,9 +91,9 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
   const groupOf = (expression: ts.Expression): VectorGroup | undefined => {
     const node = skipOuterExpressions(expression);
     if (!ts.isIdentifier(node) && !ts.isArrayLiteralExpression(node)) return undefined;
-    const fn = enclosingFunction(node) as VectorFunction | undefined;
-    // A frame that keeps its locals over a `yield` or an `await` has no slot for a vector.
-    if (!fn?.body || suspends(fn)) return undefined;
+    const fn = enclosingFunction(node);
+    // The inference reads a function. A frame that keeps its locals over a `yield` or an `await` has no vector slot.
+    if (!fn?.body || ts.isClassStaticBlockDeclaration(fn) || suspends(fn)) return undefined;
     const group = inferenceOf(fn).resultForExpression(node);
     if (group?.kind !== "resolved" || group.elementKind !== "number") return undefined;
     owners.set(group, fn);

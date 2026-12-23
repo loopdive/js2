@@ -9,6 +9,8 @@ export interface StringCreateBindings {
   readonly objectTypeIdx: number;
   readonly stringObjectTypeIdx: number;
   readonly propMapTypeIdx: number;
+  /** (#8480) The index of the String carrier's first private slot, [[StringData]]. */
+  readonly firstSlot: number;
   readonly anyStringTypeIdx: number;
   readonly insertIdx: number;
   readonly boxNumberIdx: number;
@@ -60,6 +62,7 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
     "objectTypeIdx",
     "stringObjectTypeIdx",
     "propMapTypeIdx",
+    "firstSlot",
     "anyStringTypeIdx",
     "insertIdx",
     "boxNumberIdx",
@@ -74,6 +77,7 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
   const [objectTypeIdx, stringObjectTypeIdx, propMapTypeIdx, anyStringTypeIdx] = types;
   const insertIdx = coordinate(raw.insertIdx),
     boxNumberIdx = coordinate(raw.boxNumberIdx);
+  const firstSlot = coordinate(raw.firstSlot);
   const initialCapacity = checkedStringCreateCapacity(raw.initialCapacity);
   const key = data(raw.lengthKey, ["kind", "index"]),
     keyIndex = coordinate(key.index);
@@ -111,6 +115,7 @@ export function buildStringCreateDefinition(input: StringCreateBindings): { loca
       ...ordinaryObjectStorageFields(
         propMapTypeIdx!,
         initialCapacity,
+        firstSlot,
         stateType === undefined ? nullPrototypeFlag : nullPrototype,
       ),
       { op: "local.get", index: 1 },
