@@ -80,6 +80,7 @@ export function addDurations(one: DurationRecord, two: DurationRecord): Duration
 /** DateDurationDays: the days of the date part of `duration` from `relativeTo` on. */
 function dateDurationDays(duration: DurationRecord, relativeTo: PlainDateSlots): number {
   const { years, months, weeks, days } = duration;
+  if (years === 0 && months === 0 && weeks === 0) return days;
   const { isoDate, calendar } = relativeTo;
   const later = calendarDateAdd(calendar, isoDate, createDateDuration(years, months, weeks, 0), "constrain");
   return days + isoDateToEpochDays(later) - isoDateToEpochDays(isoDate);

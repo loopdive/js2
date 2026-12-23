@@ -30,6 +30,64 @@ describe("a day that the target month lacks", () => {
     const options = { largestUnit: "year", smallestUnit: "month", roundingMode: "trunc", relativeTo: "2024-02-29" };
     expect(yearAndHour.round(options).toString()).toBe("P1Y");
   });
+
+  it("is a whole month away on the last day of the next month", () => {
+    expect(Duration.from({ days: 28 }).total({ unit: "month", relativeTo: "2021-01-31" })).toBe(1);
+    expect(Duration.from({ days: 29 }).total({ unit: "month", relativeTo: "2020-01-31" })).toBe(1);
+    expect(new PlainDate(2020, 1, 31).until("2020-02-29", { smallestUnit: "month" }).toString()).toBe("P1M");
+    const options = { largestUnit: "month", smallestUnit: "hour", relativeTo: "2020-01-31" };
+    expect(Duration.from({ months: 1 }).round(options).toString()).toBe("P29D");
+  });
+});
+
+describe("weeks", () => {
+  it("do not become a month", () => {
+    const options = { largestUnit: "month", smallestUnit: "week", roundingMode: "ceil" };
+    expect(new PlainDate(2023, 2, 1).until("2023-02-27", options).toString()).toBe("P4W");
+  });
+
+  it("round to the even multiple of 2", () => {
+    const options = { largestUnit: "week", smallestUnit: "week", roundingIncrement: 2, roundingMode: "halfEven" };
+    expect(new PlainDate(2020, 1, 1).until("2020-01-22", options).toString()).toBe("P4W");
+  });
+});
+
+describe("the order of the checks", () => {
+  /** Whether `use` reads the option `overflow` before it throws the RangeError. */
+  function readsOverflow(use: (options: object) => unknown): boolean {
+    let isRead = false;
+    const options = {
+      get overflow() {
+        isRead = true;
+        return "constrain";
+      },
+    };
+    expect(() => use(options)).toThrow(RangeError);
+    return isRead;
+  }
+
+  it("has the options before the range of the date", () => {
+    expect(readsOverflow((options) => new PlainDate(275760, 9, 13).add("P1D", options))).toBe(true);
+    expect(readsOverflow((options) => PlainDate.from("-271821-04-18", options))).toBe(true);
+  });
+
+  it("has the start before the comparison of equal durations", () => {
+    expect(() => Duration.compare("P1D", "P1D", { relativeTo: "-271821-04-18" })).toThrow(RangeError);
+  });
+
+  it("has the type of the calendar before the date", () => {
+    expect(() => new PlainDate(2020, 13, 1, 5)).toThrow(TypeError);
+  });
+
+  it("has the time zone before the time", () => {
+    const item = {
+      timeZone: "?",
+      get plainTime() {
+        throw new TypeError("plainTime was read");
+      },
+    };
+    expect(() => new PlainDate(2020, 1, 1).toZonedDateTime(item)).toThrow(RangeError);
+  });
 });
 
 describe("the calendar", () => {
@@ -78,6 +136,7 @@ var fields = ["era", "eraYear", "year", "month", "monthCode", "day", "dayOfWeek"
 for (var i = 0; i < fields.length; i++) if (attempt(() => gregorian[fields[i]]) === "RangeError") refused++;
 r.push(refused, attempt(() => gregorian.with({ day: 1 })), attempt(() => gregorian.add("P1D")), attempt(() => gregorian.until(new Day(2024, 5, 7, "gregory"))), gregorian.until(gregorian).toString());
 r.push(attempt(() => leap.until(leap.withCalendar("gregory"))), attempt(() => leap.until(gregorian, { largestUnit: Symbol() })), attempt(() => leap.until(leap, { largestUnit: "hour" })), leap.toLocaleString());
+r.push(Span.compare({ days: 1 }, { hours: 23 }, { relativeTo: gregorian }), attempt(() => Span.compare({ weeks: 1 }, { hours: 23 }, { relativeTo: gregorian })));
 var out = r.join();`;
 
 /** The js-temporal polyfill 0.5.1 gives the same, but it knows the calendar gregory and writes toLocaleString its own way. */
@@ -89,7 +148,7 @@ const ANSWER =
   "true,false,TypeError,P1855D,P5Y29D,-P265W,P60M28D,P61M,-P5Y3W,RangeError,RangeError,PT0S,0,2024-02-29," +
   "TypeError,2024-02-29,P1Y4M1DT6H,P1Y4M,RangeError,487.25,16.041666666666668,-52.285714285714285,1.5,-1," +
   "-1,0,RangeError,RangeError,-1,TypeError,15,RangeError,RangeError,RangeError,PT0S,RangeError," +
-  "RangeError,RangeError,2024-02-29";
+  "RangeError,RangeError,2024-02-29,1,RangeError";
 
 describe("with the library in front", () => {
   it("answers as the specification says, in node", () => {

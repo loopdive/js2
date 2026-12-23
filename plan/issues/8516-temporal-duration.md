@@ -27,9 +27,7 @@ components. This step adds the other methods: `compare`, `with`, `negated`, `abs
 `toString`, `toJSON`, `toLocaleString`, `valueOf`, and the getters `sign` and `blank`. As before, a program sees the
 library only when the mechanism of #8373 exists, so no test262 file turns green by this issue.
 
-The option `relativeTo` of `compare`, `round` and `total` needs dates and comes with `Temporal.PlainDate` and
-`Temporal.ZonedDateTime`. Until then a value for it throws an `Error`: neither a `TypeError` nor a `RangeError`, so no
-test that expects one of these passes for the wrong reason.
+The option `relativeTo` of `compare`, `round` and `total` needs dates: #8520 adds it for a date, #8527 for a zoned date-time.
 
 ## Implementation Plan
 

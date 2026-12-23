@@ -142,6 +142,16 @@ No test262 file expects the polyfill's answer. Of the 652 PlainDate and 540 Dura
 `Duration/prototype/round/rounding-window.js` and `Duration/prototype/total/rounding-window.js`. They were written for this
 rule, pass with the library and fail with the polyfill. No other directory has such a file.
 
+**One step of ComputeNudgeWindow does not follow the text.** "If r1 = 0, let startEpochNs be originEpochNs" forgets the larger
+units of the duration: by the letter, ten test262 files `exact-multiple-of-larger-unit*.js` of five types fail (Node,
+2026-12-23). The window starts after the larger units instead.
+
+## Review
+
+2026-12-23, by two sessions with fresh context, on b30f37b3b2. One wrong answer: `Temporal.Duration.compare` asked the calendar
+of `relativeTo` for the length of durations without years, months and weeks, and so refused `gregory`. Corrected. Fifteen
+planted faults went unnoticed; each has a case now, here and in the tests of #8504 and #8576.
+
 ## Forms that the Prepared path refuses
 
 An addition to the table of #8375. Found on 7fc6ff9a0c on 2026-12-22.
