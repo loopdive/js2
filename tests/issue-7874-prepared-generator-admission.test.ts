@@ -65,7 +65,7 @@ numbers();`,
       expect(await abortBodies(`export function* g(a) { var s = typeof a; yield 1; yield s; } g(1);`)).toEqual([
         "g: ir/from-ast: g__generator: its frame cannot hold value 3 of type string",
       ]);
-      const sent = `export function* g() { yield arguments[0]; }`;
+      const sent = `export function* g() { yield arguments[0 + 0]; }`;
       const name = "ir/from-ast: a generator's arguments object (g)";
       expect(await refusal(`${sent} g();`)).toContain(name);
       // A lowering refusal the generator owns leaves it without a frame, as before #7874: the program compiles, a

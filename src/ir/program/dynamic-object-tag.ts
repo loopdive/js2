@@ -13,6 +13,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CONSTRUCTORS,
+  SHARED_BUFFER_CONSTRUCTORS,
   FAMILY_PRIMITIVES,
   type FamilyPrimitive,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
@@ -179,6 +180,7 @@ function objectTag(
   const prototypeTagged = [
     ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
     ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(!symbols && holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
     ...(!symbols && holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
