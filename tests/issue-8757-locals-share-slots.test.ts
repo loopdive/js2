@@ -171,6 +171,30 @@ it.each(cases)("%s", (_name, locals, body, slots) => {
   expect(after.locals).toBe(slots);
 });
 
+it("gives a function the same result alone and among others", () => {
+  const signature = { kind: "func", name: "f", params: [I32], results: [I32] } as const;
+  const module = (bodies: (typeof cases)[number][]) => {
+    const mod = createEmptyModule();
+    mod.types.push({ ...signature, params: [...signature.params], results: [...signature.results] });
+    for (const [name, locals, body] of bodies)
+      mod.functions.push({
+        name,
+        typeIdx: 0,
+        locals: locals.map((type, i) => ({ name: `l${i}`, type })),
+        body,
+        exported: false,
+      });
+    return shareLocals(mod).functions;
+  };
+  // Every row twice: the lists of the second function are the very arrays of the first.
+  const together = module([...cases, ...cases]);
+  for (const [i, row] of cases.entries()) {
+    const [alone] = module([row]);
+    expect(together[i]).toEqual(alone);
+    expect(together[i + cases.length]).toEqual(alone);
+  }
+});
+
 it("makes a function of 50,001 locals acceptable to V8", () => {
   const body = [get(0), ...ints(50_001).flatMap((_type, i) => [set(i + 1), get(i + 1)])];
   expect(() => run(ints(50_001), body, false)).toThrow("local count too large");

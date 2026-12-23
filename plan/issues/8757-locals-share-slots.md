@@ -51,6 +51,13 @@ linear pass.
 
 An instruction list with several parents has one text for all of them, so its locals keep their slots.
 
+### Guarantee
+
+The same input body gives the same output body, whatever else the module holds: the pass reads one function, its parameter
+count and its locals. A library's function can therefore be finished alone, before any program exists (#8635, #8759). "The
+same body" includes which nested lists are one shared array: a copy without that sharing is equally correct but may share
+more slots, so store the result, not the input. Type indices only have to stay distinct, not equal.
+
 ### Reuse
 
 `isLocalAccess`, `walkChildren`, `rewriteChildren` and `walkInstructionDag` from `src/wasm/model/instruction-walk.ts`. An
