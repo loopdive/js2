@@ -1,10 +1,11 @@
 ---
 id: 8505
 title: "Tests: Prepared programs expected to refuse or abort that answer as node by now"
-status: in-review
+status: done
+completed: 2026-12-23
 assignee: ttraenkler/claude-lead
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: medium
 horizon: s
 feasibility: easy
@@ -40,8 +41,9 @@ exports no `__module_init` under those options.
 
 Tests only; no source change.
 
-1. A program that answers as node moves to node agreement, in the file that expected its refusal. The routes to a script
-   binding are one table of admitted routes; every other row still must refuse or abort.
+1. A program that answers as node moves to node agreement, in the file that expected its refusal. The script-binding
+   routes came to main with #8300 in the meantime; its version of that file stands. The abort rows that used
+   `JSON.stringify(v)`, answered since #8363, use dynamic code (`Function(v)`).
 2. The two programs that still stop assert the stop by its present name.
 3. The 28 fixture programs are compiled for `standalone`, the target that replaced `gc`: they are multi-file, source-map and
    closure programs whose outcome with the self-checks off is still worth asking. Rows keep their numbers, since
@@ -51,7 +53,6 @@ Tests only; no source change.
 ### Acceptance criteria
 
 - The six files pass; no program that answers differently from node is moved to anything but a report.
-- One table for the admitted routes, no list of 36 rows.
 
 ## Not done
 

@@ -100,20 +100,8 @@ describe("#7354 H2 — a written function declaration", () => {
     SLOW,
   );
 
-  it.each([
-    [
-      "a second function declaration",
-      "function f(){ return 1; } function f(){ return 2; } var g = f;",
-      "function declaration 'f' read as a value has a second declaration",
-    ],
-    [
-      "a var beside it",
-      "function f(){ return 1; } var f = 2;",
-      "script var f shares its binding with a function declaration",
-    ],
-  ])("refuses %s by name", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
-  });
+  // (#8300) A second function declaration and a `var` of the name share the one binding:
+  // tests/issue-8300-script-function-bindings.test.ts.
 
   // (#7354 L0c) Compound and update writes reach the home too: `f++` is ToNumeric of the function (NaN), and `f += ''`
   // ends at the run-time abort where the function's source text would be its string.
