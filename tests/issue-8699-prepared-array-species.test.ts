@@ -34,4 +34,4 @@ ${species("{}")} out += threw(function () { [1].concat(2); });
 Object.defineProperty(Array, Symbol.species, { get: function () { throw new EvalError("s"); }, configurable: true });
 out += threw(function () { [1].slice(0); });`,
   ],
-])("a species of %%Array%%: %s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), 300_000);
+])("a species of Array: %s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), 300_000);
