@@ -275,3 +275,41 @@ The 33 local node-agreement probes written for the fix give the same verdicts as
 |---|---|---|---|
 | the 76-file set | 72 | 72 | 0 |
 | ES5 98-file subset (vs `w15/s5-base.jsonl`) | 98 | 98 | 0 |
+
+### Second size review (2026-12-23)
+
+Verdict FIX-FIRST: one major finding, no wrong answer in 66 node-agreement probes. Resolved in 937fb02983, then
+measured on the merge with main a1c72ef6b3.
+
+| # | finding | resolution |
+|---|---|---|
+| 1 (major) | a `with` (or a spelled `Symbol.unscopables`) held Array.prototype's @@unscopables object in a program that holds no array: +3,758 B (`with` over a plain object) | `SPELLED_SYMBOL_KEYED_VALUES` keeps owner → value pairs; one owner predicate (`heldSpelledValues`, `dynamic-symbol.ts`) decides both the values `readSpelledValues` names and the owners `unheldSymbolKeyOwners` lists. Pinned in `tests/issue-8589-spelled-symbol-keyed-values.test.ts` |
+| 2 | a Symbol program's `instanceof` is slightly larger than main (+48 B, +126 B) | new behaviour, stated below; one shared InstanceofOperator walk is [#8785](8785-ir-shared-instanceof-operator.md) |
+| 3 | with a complete Function.prototype row and an unspelled key, `instanceof` aborts (main too) | not taken: gating the identity test on `listsOwnKeys` fixes the probe (+16 B) but costs +756 B on `Reflect.ownKeys(Array.prototype)` + `instanceof`; the exact condition is the requirements' (`reachCompleteRows`). Filed in #8785 |
+| 4 | `spelledSymbolKey` copied `wellKnownSymbolNamed` | `wellKnownSymbolNamed` moved to `runtime/contracts/well-known-symbols.ts` (`wellKnownSymbolId` is built on it); the survey's one-user helper is inlined |
+| 5 | `ts.isWithStatement` tested twice | tested once |
+| 6 | `realmsOwn` did not say what it returns | `ordinaryHasInstanceTest`, returning `{ instrs, cond }` like `identityTest` |
+
+Sizes (`sz.mts`, Prepared standalone, unoptimized), main a1c72ef6b3 vs this branch merged with it:
+
+| program | main | this | Δ |
+|---|---|---|---|
+| no Symbol (`for` loop) | 24,797 | 24,709 | -88 |
+| `var k = Symbol.iterator;` | 50,740 | 50,631 | -109 |
+| `var s = Symbol("x"); var t = typeof s;` | 51,448 | 51,353 | -95 |
+| for-of over an array | 52,325 | 52,237 | -88 |
+| `[1, 2][Symbol.iterator]()` + for-of | 82,683 | 82,593 | -90 |
+| `instanceof` without Symbol | 25,478 | 25,390 | -88 |
+| `Symbol("q")` + instanceof | 53,737 | 53,639 | -98 |
+| `var k = "iterator"; var s = Symbol[k]; f[s]` | 58,402 | 58,312 | -90 |
+| `Reflect.ownKeys(Array.prototype)` + @@unscopables descriptor | 109,693 | 109,578 | -115 |
+| `Function.prototype[Symbol.hasInstance]` + call (reads the key) | 57,356 | 58,582 | +1,226 |
+| review d3: `Symbol("q")` + `with` over a plain object | 77,260 | 77,172 | -88 |
+| review a09: `with` over an object with its own @@unscopables | 75,853 | 75,765 | -88 |
+
+New behaviour that costs bytes where main aborted or answered without it: an object's own @@hasInstance is called
+(review a30, 4 `instanceof` in a Symbol program: +48 B; b02, `Reflect.ownKeys` of unknown values: +126 B), a bound
+target's InstanceofOperator (a29: +1,359 B), and programs that spell `Symbol.hasInstance` / `Symbol.unscopables` hold
+the value (+116 B to +1,234 B). The 69 review probes on the merge: 0 wrong answers, 0 correct → abort vs main (24
+abort → correct, 14 correct on both, 31 the same abort or refusal). Census on the merge (`--harness real --jobs 2`):
+the 76-file set 72 pass; ES5 98-file subset 98/98, 0 pass→not-pass vs `w15/s5-base.jsonl`.
