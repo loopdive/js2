@@ -54,7 +54,7 @@ computed key.
 - The identity tests stay in front, so a query of any other object runs as before.
 - A comparison with a list of keys would be wrong: the realm installs `call`, `apply` and `bind` only where the source
   spells them, so the list depends on the program.
-- No shared function and no name is added.
+- No shared function and no name is added. `js.object.unheld` gets a fourth access, `own` (see Review).
 - The scan goes by the name `getPrototypeOf`, not by how the source spells `Object`. A guard in every own-key query would
   need no scan, but it makes each such program hold the root's methods: 5,152 bytes for a program that never reads a
   prototype.
@@ -88,11 +88,11 @@ machine.
 | File | main | #8455 | #8523 |
 |---|---|---|---|
 | `Object/defineProperty/15.2.3.6-4-100.js`, compile CPU, 2 runs | 8.8 / 8.3 s | 9.1 / 8.8 s | 7.5 / 7.6 s |
-| the same, bytes | 303,823 | 304,479 | 282,605 |
+| the same, bytes | 303,823 | 304,479 | 282,613 |
 | `Array/prototype/map/name.js`, 2 runs | 8.7 / 7.6 s | 8.5 / 8.1 s | 7.9 / 7.8 s |
-| the same, bytes | 302,883 | 303,539 | 281,660 |
+| the same, bytes | 302,883 | 303,539 | 281,668 |
 | `TypedArray/prototype/reverse/name.js`, 3 runs | 33.8 / 30.3 / 32.3 s | 32.1 / 31.2 / 34.9 s | 28.5 / 30.8 / 29.9 s |
-| the same, bytes | 1,050,294 | 1,051,947 | 1,015,617 |
+| the same, bytes | 1,050,294 | 1,051,947 | 1,015,625 |
 | the first two files at start: CPU, peak memory | 36 to 51 ms, 67 MB | 27 to 32 ms, 67 MB | 19 to 24 ms, 50 MB |
 
 - Answers: of 93 programs that query or write built-in prototypes, main answers 16 wrongly. Here 14 of them equal node and
@@ -109,6 +109,9 @@ machine.
 | only `Object.getPrototypeOf(Int8Array)` | 64,262 | 64,262 | 64,262 |
 | both of the first two in one program | 87,961 | 87,961 | 94,484 |
 | the loops below (built-ins held as values) | 132,289 | 132,682 | 133,512 |
+
+**Known difference, as on main:** the realm does not hold V8's own `stack` of an error, so `Object.hasOwn(new Error("x"), "stack")`
+is `false` (node: `true`). No standard names that property.
 
 ### Loops: what gets slower, and why that is accepted
 
@@ -132,3 +135,23 @@ Calls through a value, 100,000 calls. Median of 41 runs; `defineProperty`: of 25
   built-in and reads arguments it does not use. Patched by hand in the finished module, the fastest of 7 runs (3 million
   calls) went from 660 to 527 ms and from 785 to 619 ms; the medians, on a loaded machine, from 775 to 694 ms and from 873
   to 880 ms. It is a step of its own after this one.
+
+## Review
+
+A review with fresh context (2026-12-22, `4e03f418be` against 53207c2de5, 201 programs against Node 24.24) found no wrong
+answer and one defect:
+
+```js
+var has = [Object.hasOwn, Object.keys][0]; var e = new Error("x");
+var out = String(has(Object.prototype, "stack")) + e.message; // node and #8455: "falsex"; here: the run-time abort
+```
+
+- **Cause:** the guard asked `js.object.unheld` with the access `delete`, which answers yes for V8's error keys (`stack`,
+  `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`) on any object. No prototype owns one of them.
+- **Fix:** the access `own` skips these keys and stops at the object itself. It costs 8 bytes in each of the three files
+  above. Two programs that aborted before this change too answer as node now: `hasOwnProperty` of Object.prototype with
+  `stack` built at run time, and `getOwnPropertyDescriptor` of a proxy of Object.prototype.
+- The guards take the key as one operand, `{ key, known }`, in place of two parameters.
+- Left as they are: `whereUnheld` and `unheldSymbolKeyTests` both add a key test to an owner test, but the first asks a
+  function only for the owner, and the second compares in line. One helper for both would change the code of every program
+  with symbol keys.

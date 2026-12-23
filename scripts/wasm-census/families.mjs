@@ -10,7 +10,7 @@
 // wins. A name no family matches is the program's when it starts with neither `__` nor `native-realm:`, and
 // `unclassified` otherwise (an unnamed function included).
 
-const NR_PREFIX = /^native-realm:"ir-source:v1:[0-9a-f]+:entry:[^"]+":/;
+const NR_PREFIX = /^native-realm:(?:"ir-source:v1:[0-9a-f]+:entry:[^"]+":)?/;
 const SO = "NR:source-objects:js\\.object\\.";
 const PROGRAM_NAME = /^(?!__|native-realm:)./;
 

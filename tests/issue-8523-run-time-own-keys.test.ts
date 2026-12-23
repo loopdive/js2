@@ -98,6 +98,19 @@ define(s, "foo", { value: 5 }); define(s, Symbol.iterator, { value: 6 }); define
 Object.defineProperty(s, "8", { value: 8 });
 var out = String(s.foo) + s[Symbol.iterator] + s["9"] + s["8"];`,
     ],
+    [
+      "V8's error keys, which no prototype owns",
+      `var has = [Object.hasOwn, Object.keys][0], e = new Error("x");
+var out = [has(Object.prototype, "stack"), has(Object.prototype, "captureStackTrace"), has(Object.prototype, "stackTraceLimit"),
+  typeof get(Object.prototype, "stack"), typeof get(Function.prototype, "stack"),
+  Object.prototype.hasOwnProperty(key("sta", "ck")), e.message].join();`,
+    ],
+    [
+      "a definition of `stack` on Function.prototype, where `catch` binds the only error",
+      `var out = ""; try { null.x; } catch (e) { out = e.name; }
+define(Function.prototype, "stack", { value: 5, configurable: true });
+out += String(Object.hasOwn(Function.prototype, "stack")) + get(Function.prototype, "stack").value;`,
+    ],
   ])("%s", (_name, body) => agreesWithNode(PRELUDE + body, true, runnerOptions(), freshRealmOut), SLOW);
 
   it.each([

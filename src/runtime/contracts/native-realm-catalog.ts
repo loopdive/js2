@@ -74,8 +74,19 @@ import {
   type BufferAccessorOwner,
 } from "./realm-buffer-family.js";
 
-/** (#7932, #7978) The buffer family's names and contracts live beside the catalog, which re-exports them. */
+import {
+  ERROR_IS_ERROR,
+  ES5_ERROR_CONSTRUCTORS,
+  NATIVE_ERROR_CONSTRUCTORS,
+  type NativeErrorConstructor,
+} from "./realm-error-family.js";
+
+/**
+ * (#7932, #7978) The buffer family's and (#8353) the Error family's names and contracts live beside the catalog, which
+ * re-exports them.
+ */
 export * from "./realm-buffer-family.js";
+export * from "./realm-error-family.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -321,29 +332,6 @@ export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CO
 export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7557) The catalog id of every function's [[Prototype]]. */
 export const FUNCTION_PROTOTYPE_ID = functionPrototype;
-/** (#7354 G1) The ES5 Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
-const ES5_ERROR_CONSTRUCTORS = [
-  "Error",
-  "EvalError",
-  "RangeError",
-  "ReferenceError",
-  "SyntaxError",
-  "TypeError",
-  "URIError",
-] as const;
-/**
- * The Error constructors, in `js.object.create-error`'s selector order: (#8096) AggregateError (§20.5.7.1) follows the
- * ES5 ones, so their selectors stay.
- */
-export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([...ES5_ERROR_CONSTRUCTORS, "AggregateError"] as const);
-export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
-/**
- * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
- * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
- */
-export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12, SyntaxError: -13 } as const);
-/** (#7350 B3e, #7699) The errors a realm builds beyond its TypeError, each only where the program can raise it. */
-export type RaisedErrorName = Exclude<keyof typeof NATIVE_ERROR_TAGS, "TypeError">;
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -357,9 +345,9 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (OrdinaryDelete, §10.1.10.1), as (#8523) an own-property query with a computed key.
+ * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
  */
-export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2 } as const;
+export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 /**
  * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
  * catalog data (keys, catalog ids) or as the instructions pushing each.
@@ -430,6 +418,9 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "slice",
   "reverse",
   "sort",
+  "shift",
+  "unshift",
+  "at",
   ...ITERATION_KINDS,
 ] as const;
 export const REGEXP_ID = "%RegExp%";
@@ -584,6 +575,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
   Array: ARRAY_STATICS,
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
+  Error: [ERROR_IS_ERROR],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": [...DATE_TIME_METHODS, ...DATE_FIELD_METHODS],
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -672,6 +664,8 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   legacy: true,
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
+/** (#8353) §20.5.2.1: Error.isError reads only its argument's [[ErrorData]] slot. */
+const isError: readonly Method[] = [[ERROR_IS_ERROR, 1, []]];
 /**
  * A plain object the realm serves under the global `name`: its `methods` as own properties, each row held on its
  * own. `identityOnly`: the members modelled, where the object has more.
@@ -873,11 +867,11 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
     aggregate ? 2 : 1,
     name,
     aggregate ? [...ERROR_REQUIRES, "IterableToList", "CreateArrayFromList"] : ERROR_REQUIRES,
-    [reference("prototype", prototype, false, false)],
+    [reference("prototype", prototype, false, false), ...(base ? methodProperties(name, isError) : [])],
     true,
     "native",
   );
-  return [
+  const family: NativeRealmIntrinsic[] = [
     { ...ctor, aliases: [id, name], ...(base ? {} : { prototype: "%Error%" }) },
     {
       id: prototype,
@@ -896,7 +890,10 @@ function errorRows(name: NativeErrorConstructor): NativeRealmIntrinsic[] {
       ],
     },
     ...(base ? members("Error.prototype", [errorToString]) : []),
-  ].map((row) => ({ ...row, heldWith: id }));
+  ];
+  // (#8353) The static is held on its own: only a program that reaches it holds its function object.
+  const statics = base ? members(name, isError) : [];
+  return [...family.map((row) => ({ ...row, heldWith: id })), ...statics.map((row) => ({ ...row, heldWith: row.id }))];
 }
 /** (#7350 B3a) §21.1.2: the Number value properties the realm models, each {!w, !e, !c}. */
 const NUMBER_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
@@ -2046,6 +2043,8 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
+  // (#8353) Appended, so no earlier selector moves.
+  realmMethodId("Error", ERROR_IS_ERROR),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

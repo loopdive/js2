@@ -23,7 +23,7 @@ import {
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { REALM_REGEXP_MATCHER_FIELD, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import type { reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 
 const EXT = { kind: "externref" } as const;
 const missingToBoolean = (): never => {
@@ -55,7 +55,10 @@ export function reserveNativeRealmRegExpAccessors(
       readonly boxedBoolean: TypeReservation;
       readonly layout: NativeStringLayout;
       /** Where the realm creates RegExp objects: their resources. */
-      readonly regexp?: Pick<ReturnType<typeof reserveNativeRealmRegExpResources>, "carrier" | "matcher">;
+      readonly regexp?: Pick<
+        ReturnType<typeof reserveNativeRealmRegExpResources>,
+        "carrier" | "matcher" | "matcherField"
+      >;
     },
   ): void {
     const { regexp } = d;
@@ -69,7 +72,7 @@ export function reserveNativeRealmRegExpAccessors(
           regexp: {
             carrierTypeIdx: regexp.carrier.typeIndex,
             read: [
-              { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
+              { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: regexp.matcherField },
               { op: "struct.get", typeIdx: regexp.matcher.typeIndex, fieldIdx },
               ...answer,
             ],

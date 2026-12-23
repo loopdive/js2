@@ -4,11 +4,12 @@
  * (`proxy-realm-bodies.ts`); a value of the proxy kind reaches only the sites that answer it (`answeringProxies` of
  * the chains): the member access ([[Get]], [[Set]], [[Delete]]), `in` and Reflect's `get`, `set`, `has` and
  * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
- * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]. Each looks up its trap on the handler (GetMethod),
- * calls it and checks the trap's answer against the target (the invariants of §10.5.1-10.5.10), or, without a trap,
- * runs the internal method on the target, (#8158) through a chain of proxies that forward. Calls and constructions
- * share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort, including handlers that are proxies,
- * invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
+ * [[IsExtensible]], [[PreventExtensions]] and [[GetOwnProperty]]; (#8578) and the sites where only its identity counts
+ * (a collection's key) or that it has no internal slot (a built-in method's receiver), which run no trap. The others
+ * look up the trap on the handler (GetMethod), call it and check its answer against the target (the invariants of
+ * §10.5.1-10.5.10), or, without a trap, run the internal method on the target, (#8158) through a chain of proxies that
+ * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort,
+ * including handlers that are proxies, invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
  * would define the property on the proxy as its Receiver).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -298,7 +299,7 @@ const ownDescriptor =
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
     const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
+    return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
 
 /** Whether a trap's answer violates an invariant, by the target's own property (its descriptor object), into `result`. */
