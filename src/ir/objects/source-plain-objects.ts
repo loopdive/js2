@@ -100,6 +100,26 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
+/** Unlike a normal member call, super passes the resolved value to a different receiver.
+ * A computed key may select any method available on the realm root. */
+function retainSuperMethods(
+  access: ts.Node,
+  member: string | undefined,
+  families: Set<RealmFamily>,
+  names: Set<string>,
+  values: Set<string>,
+): void {
+  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
+  families.add("object");
+  for (const name of member === undefined
+    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
+    : [member]) {
+    if (PROTOTYPE_METHOD_NAMES.has(name)) names.add(name);
+    if (VALUE_BUILTIN_NAMES.has(name)) values.add(name);
+  }
+}
+
 /**
  * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
  * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
@@ -390,14 +410,16 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
 
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
- * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
- * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
+ * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
+ * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
+ * RegExp literal a RegExp.
  */
 function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
   const makesArray =
     ts.isArrayLiteralExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
     (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
     copiesDataProperties(node);
   return makesArray ? "array" : undefined;
@@ -595,6 +617,8 @@ export function programObjects(
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
+    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
+      retainSuperMethods(memberRead, memberKey?.text, realmFamilies, prototypeMethodNames, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
@@ -630,18 +654,10 @@ export function programObjects(
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   for (const [family, ...implied] of IMPLIED_FAMILIES)
     if (realmFamilies.has(family)) implied.forEach((name) => realmFamilies.add(name));
-  // (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an array iterator; (#8119) so does its
-  // @@iterator, which is their `values` read as a value.
-  if ((namesArrayIterationKind || iteratorKey) && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
-    realmFamilies.add("arrayIterator");
-    if (iteratorKey) methodValues.add("values");
-  }
-  // (#8126) A Map or a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values`
-  // read as a value), and by an iteration that may reach a Map or a Set (Array.from included).
-  if (namesIterableCollection && (iterates || namesArrayIterationKind || iteratorKey || memberNames.has("from"))) {
-    realmFamilies.add("collectionIterator");
-    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
-  }
+  reserveIterators(realmFamilies, methodValues, iteratorKey, namesArrayIterationKind || iteratorKey, {
+    held: namesIterableCollection,
+    iterated: iterates || memberNames.has("from"),
+  });
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three
   // arguments through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
@@ -649,11 +665,10 @@ export function programObjects(
     realmFamilies.add("array");
     realmFamilies.add("object");
     methodValues.add("parse");
-    functions = true;
     present = true;
   }
   // (#8565) A stack's disposal calls each resource's method through the dispatcher, the realm's own included.
-  if (realmFamilies.has("disposableStack")) functions = true;
+  functions ||= parsesJson || realmFamilies.has("disposableStack");
   // (#8249) A with call resolves the callee as a value. Object.prototype.constructor
   // can also yield Object without an explicit escape of the global identifier.
   if (realmFamilies.has("object") && (readsObjectValue || memberNames.has("constructor") || withEnvironment))
@@ -676,15 +691,10 @@ export function programObjects(
   // read its @@iterator), needs String.prototype held, but makes no String object.
   if (iteratesString) realmFamilies.add("stringIterator");
   const mayHoldStringObjects = wrappers.has("String");
-  if (callsStringMethods || iteratesString) {
-    wrappers.add("String");
-    realmFamilies.add("wrapper");
-  }
+  if (callsStringMethods || iteratesString) wrappers.add("String");
   // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
-  if (readsNumberFormat) {
-    wrappers.add("Number");
-    realmFamilies.add("wrapper");
-  }
+  if (readsNumberFormat) wrappers.add("Number");
+  if (callsStringMethods || iteratesString || readsNumberFormat) realmFamilies.add("wrapper");
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
@@ -777,6 +787,29 @@ function reserveRegExpFamilies(
 ): void {
   if (mayCallOnString && readsRegExpPattern(names)) realmFamilies.add("regexp");
   if (names.size > 0 && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+}
+
+/**
+ * The iterators the program may create. (#8114) `keys`, `values` and `entries` of an array or a TypedArray create an
+ * array iterator; (#8119) so does its @@iterator, which is their `values` read as a value: `namesKind`. (#8126) A Map or
+ * a Set iterator is created by `entries`, `keys` or `values`, by @@iterator (`entries` or `values` read as a value), and
+ * by an iteration that may reach a Map or a Set (Array.from included).
+ */
+function reserveIterators(
+  realmFamilies: Set<RealmFamily>,
+  methodValues: Set<string>,
+  iteratorKey: boolean,
+  namesKind: boolean,
+  collections: { readonly held: boolean; readonly iterated: boolean },
+): void {
+  if (namesKind && (realmFamilies.has("array") || realmFamilies.has("typedArray"))) {
+    realmFamilies.add("arrayIterator");
+    if (iteratorKey) methodValues.add("values");
+  }
+  if (collections.held && (namesKind || collections.iterated)) {
+    realmFamilies.add("collectionIterator");
+    if (iteratorKey) Object.values(COLLECTION_DEFAULT_ITERATION).forEach((name) => methodValues.add(name));
+  }
 }
 
 function reserveArrayWrappers(
