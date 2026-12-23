@@ -94,6 +94,26 @@ import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
   parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
+/** Unlike a normal member call, super passes the resolved value to a different receiver.
+ * A computed key may select any method available on the realm root. */
+function retainSuperMethods(
+  access: ts.Node,
+  member: string | undefined,
+  families: Set<RealmFamily>,
+  names: Set<string>,
+  values: Set<string>,
+): void {
+  const owner = ts.findAncestor(access, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (!owner || !ts.isObjectLiteralExpression(owner.parent)) return;
+  families.add("object");
+  for (const name of member === undefined
+    ? [...BUILTIN_RUNG_NAMES.methods, ...BUILTIN_RUNG_NAMES.conversions]
+    : [member]) {
+    if (PROTOTYPE_METHOD_NAMES.has(name)) names.add(name);
+    if (VALUE_BUILTIN_NAMES.has(name)) values.add(name);
+  }
+}
+
 /**
  * (#8686) Whether `node` names a `stack` property: a read, a write or a query of an error's reaches Error.prototype's
  * accessor. A variable of that name (`var stack = new DisposableStack()`) does so only in a `with`.
@@ -397,14 +417,16 @@ const IMPLIED_FAMILIES: readonly (readonly [family: RealmFamily, ...implied: Rea
 
 /**
  * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
- * (#8383) a rest parameter; (#8334) an object spread or an object rest element lists its source's own keys in one;
- * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
+ * (#8383) a rest parameter; (#8217) a tagged template hands its tag two; (#8334) an object spread or an object rest
+ * element lists its source's own keys in one; (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a
+ * RegExp literal a RegExp.
  */
 function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
   if (ts.isBigIntLiteral(node)) return "bigint";
   if (ts.isRegularExpressionLiteral(node)) return "regexp";
   const makesArray =
     ts.isArrayLiteralExpression(node) ||
+    ts.isTaggedTemplateExpression(node) ||
     (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
     copiesDataProperties(node);
   return makesArray ? "array" : undefined;
@@ -593,6 +615,8 @@ export function programObjects(
       (ts.isIdentifier(node) && readsScriptProperty(node));
     const memberRead = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node : undefined;
     const memberKey = memberRead && memberKeyOf(memberRead);
+    if (memberRead?.expression.kind === ts.SyntaxKind.SuperKeyword)
+      retainSuperMethods(memberRead, memberKey?.text, realmFamilies, prototypeMethodNames, methodValues);
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);

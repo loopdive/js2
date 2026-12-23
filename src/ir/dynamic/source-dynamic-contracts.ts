@@ -72,9 +72,15 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
+import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
+import {
+  isNonReferenceName,
+  skipOuterExpressions,
+  storesRightOperand,
+  stripParens,
+} from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
@@ -94,11 +100,11 @@ import { scriptBlockFunctions } from "../functions/annexb-block-function-values.
 import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
 import {
+  freshWithStoreSources,
   literalDynamicCodeCallees,
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
-import { forEachOwnScopeUse } from "../../shared/body-references-own-this.js";
 import { planSourceGoal, planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
@@ -299,8 +305,8 @@ function sourceDynamicClosureSignature(
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
   if (!allDynamicClosure(policy, expression)) return undefined;
-  if (isObjectLiteralMethod(expression) && referencesOwnSuper(expression))
-    throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
+  if (unsupportedLiteralSuper(expression))
+    throw new IrUnsupportedError("body-shape-rejected", "build", "unsupported object literal super reference");
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
     params: expression.parameters.map(() => DYNAMIC),
@@ -335,12 +341,6 @@ function staticFunctionValue(
   )
     return false;
   return !preparedBindingRewritten(checker, name);
-}
-
-/** Whether `method`'s own code holds a `super`: (#8329) not one of a class inside it, which has its own home. */
-function referencesOwnSuper(method: ts.MethodDeclaration): boolean {
-  const isSuper = (node: ts.Node) => node.kind === ts.SyntaxKind.SuperKeyword;
-  return forEachOwnScopeUse([...method.parameters, method.body!], isSuper, () => true) === true;
 }
 
 /** The lane has the native dynamic carrier (wasmgc standalone). */
@@ -590,6 +590,7 @@ export function programDynamicContracts(
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
+  const freshStores = freshWithStoreSources(literalCode.evalCalls);
   const globalEvalSources = new Set(literalCode.evalCalls.values());
   const literalFunctions = new Set(literalCode.functionSites.values());
   const entry = startupSources[0];
@@ -640,6 +641,7 @@ export function programDynamicContracts(
           [...(literalCode.publishingEvalSources?.keys() ?? [])].some((file) =>
             file.statements.some(ts.isFunctionDeclaration),
           ))),
+    runsTopLevelCode: identity.moduleInitUnitIdBySourceFile.size > 0,
     topLevelThis,
     resolvesScriptVar: propertyVars?.resolves,
     lane: {
@@ -716,9 +718,8 @@ export function programDynamicContracts(
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           withFallbackIsGlobalProperty: (id, outer) => {
             if (
-              !scriptReceiverWrites ||
+              !((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) ||
               startupSources.length !== 1 ||
-              id.getSourceFile() !== entry ||
               excludedGlobalKey(id.text)
             )
               return false;
@@ -868,6 +869,13 @@ function refuseImplicitDynamicFlows(
   landingReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
+  // (#8696) A number returned under an assertion (`return 2 as any` from a `string` function). from-ast names that
+  // mismatch in a store and an argument, but not in the return of a declaration.
+  const returnsAssertedNumber = (node: ts.Node): node is ts.Expression => {
+    if (!ts.isReturnStatement(node.parent) || !ts.isExpression(node)) return false;
+    const value = skipOuterExpressions(node);
+    return value !== node && (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
+  };
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const { parent } = node;
@@ -882,18 +890,20 @@ function refuseImplicitDynamicFlows(
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
-    if (ts.isExpression(node) && !exempt(node) && carries(node)) {
+    const dynamic = ts.isExpression(node) && !exempt(node) && carries(node);
+    if (dynamic || returnsAssertedNumber(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
         contextual !== any &&
+        (dynamic || (contextual.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)) !== 0) &&
         !landsInCarrier(node, checker, policy, carries, landingReturns)
       )
         throw ownRefusal(
           new IrUnsupportedError(
             "type-resolution-unsupported",
             "build",
-            `a dynamic value flows into ${checker.typeToString(contextual)} without a conversion (${ts.SyntaxKind[node.parent.kind]})`,
+            `a ${dynamic ? "dynamic value" : "number"} flows into ${checker.typeToString(contextual)} without a conversion (${ts.SyntaxKind[node.parent.kind]})`,
           ),
           node,
         );

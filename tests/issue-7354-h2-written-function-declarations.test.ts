@@ -4,7 +4,7 @@
 // its home is mutable and every read and call reads the home; elsewhere the home and the direct call stay. Each
 // accepted program agrees with node and a wrong twin throws; a refusal is asserted by its text.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -103,16 +103,16 @@ describe("#7354 H2 — a written function declaration", () => {
   // (#8300) A second function declaration and a `var` of the name share the one binding:
   // tests/issue-8300-script-function-bindings.test.ts.
 
-  // (#7354 L0c) Compound and update writes reach the home too: `f++` is ToNumeric of the function (NaN), and `f += ''`
-  // ends at the run-time abort where the function's source text would be its string.
+  // (#7354 L0c) Compound and update writes reach the home too: `f++` is ToNumeric of the function (NaN), and (#8327)
+  // `f += ''` is the function's source text.
   it(
     "increments the home as node does",
     () => agreesWithNode("function f(){ return 1; } f++; var out = typeof f + f;"),
     SLOW,
   );
   it(
-    "ends a compound string assignment of the home at the run-time abort",
-    () => abortsAtRunTime("function f(){ return 1; } f += '';"),
+    "stores the function's source text in the home by a compound string assignment",
+    () => agreesWithNode("function f(){ return 1; } f += ''; var out = typeof f + f;"),
     SLOW,
   );
 

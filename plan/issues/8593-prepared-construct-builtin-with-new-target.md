@@ -86,6 +86,9 @@ neither column. What the 38 others wait for:
 | `AggregateError/newtarget-proto-fallback` | the text of `Function(…)` |
 | `AggregateError/newtarget-proto-custom` | a newTarget that is a Proxy |
 
+On the queue train (2026-12-23, base e9ab6587) the 1,241 files again: 724 → 750 pass, none lost. `WeakRef` and
+`FinalizationRegistry`, new with the train, read newTarget's `prototype` after their argument checks.
+
 **Review.** A reviewer without the author's conclusion found no wrong step order. Fixed: a test that took V8's order for a
 TypedArray's length (§23.2.5.1 differs); `Object`'s construction in every program with a `Reflect.construct` (13.5 KB in
 `Reflect.construct(function () {}, [], N)`; the arm is now written only where the program names `Object`); a prototype
