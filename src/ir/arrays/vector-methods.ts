@@ -45,14 +45,13 @@ export interface VectorMethod {
   /** How many of the arguments a call must have. */
   readonly required: number;
   readonly result: VectorResult;
-  readonly effect: "reads" | "writes" | "shrinks";
+  /** `appends`: one element behind the last. */
+  readonly effect: "reads" | "appends" | "writes" | "shrinks";
   /** The method treats a hole, or a stored `undefined`, as no number: the vector must have none. */
   readonly gapless: boolean;
 }
 
-export type VectorMethods = ReadonlyMap<string, VectorMethod>;
-
-const PUSH: VectorMethod = { arguments: ["stored"], required: 1, result: "number", effect: "writes", gapless: false };
+const PUSH: VectorMethod = { arguments: ["stored"], required: 1, result: "number", effect: "appends", gapless: false };
 const INDEX_OF: VectorMethod = {
   arguments: ["exact", "converted"],
   required: 1,
@@ -75,38 +74,43 @@ const REDUCE: VectorMethod = {
   arguments: [{ parameters: ["result", "element", "index"], returns: "number" }, "exact"],
 };
 
-const SORT: VectorMethod = {
-  arguments: [{ parameters: ["element", "element"], returns: "number" }],
-  required: 0,
-  result: "receiver",
-  effect: "writes",
-  gapless: true,
-};
+const METHODS = {
+  push: PUSH,
+  indexOf: INDEX_OF,
+  lastIndexOf: INDEX_OF,
+  includes: INCLUDES,
+  pop: { arguments: [], required: 0, result: "element", effect: "shrinks", gapless: true },
+  slice: { arguments: ["converted", "exact"], required: 0, result: "vector", effect: "reads", gapless: false },
+  reverse: { arguments: [], required: 0, result: "receiver", effect: "writes", gapless: false },
+  fill: {
+    arguments: ["stored", "converted", "exact"],
+    required: 1,
+    result: "receiver",
+    effect: "writes",
+    gapless: false,
+  },
+  forEach: visitor("nothing", "nothing"),
+  map: visitor("number", "vector"),
+  filter: visitor("truth", "vector"),
+  find: visitor("truth", "element"),
+  some: visitor("truth", "boolean"),
+  every: visitor("truth", "boolean"),
+  reduce: REDUCE,
+  sort: {
+    arguments: [{ parameters: ["element", "element"], returns: "number" }],
+    required: 0,
+    result: "receiver",
+    effect: "writes",
+    gapless: true,
+  },
+} satisfies Record<string, VectorMethod>;
 
-export const NUMBER_VECTOR_METHODS: VectorMethods = new Map<string, VectorMethod>([
-  ["push", PUSH],
-  ["indexOf", INDEX_OF],
-  ["lastIndexOf", INDEX_OF],
-  ["includes", INCLUDES],
-  ["pop", { arguments: [], required: 0, result: "element", effect: "shrinks", gapless: true }],
-  ["slice", { arguments: ["converted", "exact"], required: 0, result: "vector", effect: "reads", gapless: false }],
-  ["reverse", { arguments: [], required: 0, result: "receiver", effect: "writes", gapless: false }],
-  [
-    "fill",
-    { arguments: ["stored", "converted", "exact"], required: 1, result: "receiver", effect: "writes", gapless: false },
-  ],
-  ["forEach", visitor("nothing", "nothing")],
-  ["map", visitor("number", "vector")],
-  ["filter", visitor("truth", "vector")],
-  ["find", visitor("truth", "element")],
-  ["some", visitor("truth", "boolean")],
-  ["every", visitor("truth", "boolean")],
-  ["reduce", REDUCE],
-  ["sort", SORT],
-]);
+export type VectorMethodName = keyof typeof METHODS;
 
-/** (#7108) The methods every lane lowers on a vector: `push`, and three that only read the elements. */
-export const SEARCH_AND_PUSH_METHODS: ReadonlySet<string> = new Set(["push", "indexOf", "includes", "join"]);
+const NUMBER_VECTOR_METHODS: ReadonlyMap<string, VectorMethod> = new Map(Object.entries(METHODS));
+
+/** (#7108) What every lane lowers on a vector of any type: `push`, and three methods that only read the elements. */
+export const ANY_VECTOR_METHODS: ReadonlySet<string> = new Set(["push", "indexOf", "includes", "join"]);
 
 export interface VectorMethodCall {
   readonly call: ts.CallExpression;

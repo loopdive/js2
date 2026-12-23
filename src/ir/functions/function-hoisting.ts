@@ -495,8 +495,8 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 
 /**
  * Locals and parameters explicitly assigned within this body, excluding nested functions but (#8537) for those lowered
- * in place. (#7377, #8113) On the
- * Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's target names.
+ * in place. (#7377, #8113) On the Prepared lane also a for-in head's name and a for-of head's or an assignment pattern's
+ * target names.
  */
 export function collectMutatedLetNames(
   body: ts.ConciseBody | undefined,
