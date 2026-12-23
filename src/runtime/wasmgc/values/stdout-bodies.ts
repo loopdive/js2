@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, GlobalHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Resolved physical dependencies; these records do not grant admission. */
 export interface StdoutAppendResources {
@@ -19,16 +20,19 @@ export interface StdoutCharResources {
   readonly dataTypeIdx: TypeHandle;
 }
 
-export function buildStdoutAppendDefinition(resources: StdoutAppendResources): { locals: LocalDef[]; body: Instr[] } {
+export function buildStdoutAppendDefinition(resources: StdoutAppendResources): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const { accGlobalIdx, concatIdx } = resources;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     // if s is null → nothing to append
     { op: "local.get", index: 0 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "return" }] },
     // if acc is null → acc = s (first line), done
     { op: "global.get", index: accGlobalIdx },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -36,43 +40,49 @@ export function buildStdoutAppendDefinition(resources: StdoutAppendResources): {
     },
     // acc = __str_concat(acc, s) — both non-null here
     { op: "global.get", index: accGlobalIdx },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "local.get", index: 0 },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "call", funcIdx: concatIdx },
     { op: "global.set", index: accGlobalIdx },
   ];
   return { locals: [], body };
 }
 
-export function buildStdoutPrepareDefinition(resources: StdoutPrepareResources): { locals: LocalDef[]; body: Instr[] } {
+export function buildStdoutPrepareDefinition(resources: StdoutPrepareResources): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const { accGlobalIdx, flatGlobalIdx, flatTypeIdx, flattenIdx } = resources;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "global.get", index: accGlobalIdx },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [{ op: "i32.const", value: 0 }, { op: "return" }],
     },
     { op: "global.get", index: accGlobalIdx },
-    { op: "ref.as_non_null" },
+    { op: "object.non_null" },
     { op: "call", funcIdx: flattenIdx },
     { op: "global.set", index: flatGlobalIdx },
     { op: "global.get", index: flatGlobalIdx },
-    { op: "struct.get", typeIdx: flatTypeIdx, fieldIdx: 0 }, // len
+    { op: "record.get", type: flatTypeIdx, field: 0 }, // len
   ];
   return { locals: [], body };
 }
 
-export function buildStdoutCharDefinition(resources: StdoutCharResources): { locals: LocalDef[]; body: Instr[] } {
+export function buildStdoutCharDefinition(resources: StdoutCharResources): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const { flatGlobalIdx, flatTypeIdx, dataTypeIdx } = resources;
   const L_I = 0;
   const L_BUF = 1;
-  const body: Instr[] = [
+  const body: NeutralInstr[] = [
     { op: "global.get", index: flatGlobalIdx },
     { op: "local.tee", index: L_BUF },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -84,7 +94,7 @@ export function buildStdoutCharDefinition(resources: StdoutCharResources): { loc
     { op: "i32.lt_s" },
     { op: "local.get", index: L_I },
     { op: "local.get", index: L_BUF },
-    { op: "struct.get", typeIdx: flatTypeIdx, fieldIdx: 0 }, // len
+    { op: "record.get", type: flatTypeIdx, field: 0 }, // len
     { op: "i32.ge_s" },
     { op: "i32.or" },
     {
@@ -94,12 +104,12 @@ export function buildStdoutCharDefinition(resources: StdoutCharResources): { loc
     },
     // data[off + i]
     { op: "local.get", index: L_BUF },
-    { op: "struct.get", typeIdx: flatTypeIdx, fieldIdx: 2 }, // data
+    { op: "record.get", type: flatTypeIdx, field: 2 }, // data
     { op: "local.get", index: L_BUF },
-    { op: "struct.get", typeIdx: flatTypeIdx, fieldIdx: 1 }, // off
+    { op: "record.get", type: flatTypeIdx, field: 1 }, // off
     { op: "local.get", index: L_I },
     { op: "i32.add" },
-    { op: "array.get_u", typeIdx: dataTypeIdx },
+    { op: "sequence.get_unsigned", type: dataTypeIdx },
   ];
   return {
     locals: [{ name: "buf", type: { kind: "ref_null", typeIdx: flatTypeIdx } }],

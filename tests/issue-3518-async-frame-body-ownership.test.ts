@@ -26,21 +26,24 @@ import { prepareIrProgramSources } from "../src/ir/prepared-program/program-sour
 import { prepareSuspendingIrFunction } from "../src/ir/async/async-prepare-ir.js";
 import { prepareIrRuntimeManifest } from "../src/ir/intrinsic-support.js";
 import { lowerPreparedIrAsyncFunction } from "../src/codegen/ir-async-frame.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const canonicalEdges = {
   "src/runtime/wasmgc/async/frame-engine.ts": [
-    ["../../../wasm/model/instructions.js", true, ["FuncHandle", "Instr", "LocalDef"]],
+    ["../../../wasm/model/instructions.js", true, ["FuncHandle", "LocalDef"]],
+    ["../../../wasm/model/neutral-instructions.js", true, ["NeutralInstr"]],
     ["../../../wasm/physical/exception-control.js", false, ["buildTargetTaggedTry"]],
   ],
   // (#6979 S7-f) fix-on-touch: native-await gained the reaction-handled edge
   // upstream (fails the same on 6a20eb9f18 without this pin).
   "src/runtime/wasmgc/async/native-await.ts": [
-    ["../../../wasm/model/instructions.js", true, ["Instr"]],
+    ["../../../wasm/model/neutral-instructions.js", true, ["NeutralInstr"]],
     ["../promise/rejection-event-bodies.js", false, ["buildPromiseReactionHandled"]],
   ],
   "src/wasm/physical/exception-control.ts": [
     ["../model/instructions.js", true, ["BlockType", "Instr", "TryTableCatch", "ValType"]],
+    ["../model/neutral-instructions.js", true, ["LoweredInstr", "NeutralInstr"]],
   ],
 } as const;
 
@@ -175,7 +178,7 @@ describe("resolved async-frame ownership", () => {
         resumeFuncIdx: 2 ** 21 + 17,
       };
       expect(engine.buildStepAdapterLocals(23)).toEqual([{ name: "$frame", type: { kind: "ref", typeIdx: 23 } }]);
-      expect(engine.buildStepAdapterBody(resources, reject)).toEqual([
+      expect(neutralToGc(engine.buildStepAdapterBody(resources, reject))).toEqual([
         { op: "local.get", index: 0 },
         { op: "any.convert_extern" },
         { op: "ref.cast", typeIdx: 23 },
@@ -216,7 +219,7 @@ describe("resolved async-frame ownership", () => {
     for (const state of [...states, completed]) {
       expect(arm.slice(0, 4)).toEqual([
         { op: "local.get", index: 0 },
-        { op: "struct.get", typeIdx: 11, fieldIdx: 0 },
+        { op: "record.get", type: 11, field: 0 },
         { op: "i32.const", value: state.id },
         { op: "i32.eq" },
       ]);

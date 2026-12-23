@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
@@ -13,7 +14,7 @@ interface Operands {
   readonly objectTypeIdx: TypeHandle;
   readonly createNull: FuncHandle;
   readonly defineData: FuncHandle;
-  readonly rawJsonKey: readonly Instr[];
+  readonly rawJsonKey: readonly NeutralInstr[];
 }
 
 const FROZEN_DATA = FULL_DATA_DESCRIPTOR & ~(DESCRIPTOR_WORD.writable | DESCRIPTOR_WORD.configurable);
@@ -24,7 +25,7 @@ const FROZEN = flags.nonExtensible | flags.sealed | flags.frozen;
  * [[IsRawJSON]] and the one property `rawJSON`, the string `text`.
  */
 export function buildRawJsonDefinition(d: Operands): SourceObjectDefinition {
-  const get = (index: number): Instr => ({ op: "local.get", index });
+  const get = (index: number): PlainInstr => ({ op: "local.get", index });
   const [text, object] = [0, 1];
   return {
     locals: [{ name: "raw-json", type: { kind: "externref" } }],

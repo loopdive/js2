@@ -68,7 +68,7 @@ forms refuse (`Math.hasOwnProperty(k)`, `Math.nope()`, a dead `Math.hypot(…)`,
 | Finding | Outcome |
 | --- | --- |
 | F1 calls without a direct form refused or aborted beside a write | Fixed: beside a write only exact Math calls fold, the rest goes through the realm as on main. All reported programs are rows of the test, with `Math.sinh` in a branch that does not run, which broke the same way |
-| F2 class fields are not counted as writes | Fixed for derived classes, whose `this` may be `Math`. A base class's `this` and a static field's class are fresh. Checked on the predicate only: the Prepared path refuses every class with a field today |
+| F2 class fields are not counted as writes | Fixed for derived classes, whose `this` may be `Math`. A base class's `this` and a static field's class are fresh. Since the merge of main's class fields (#8336) a program with one is a row of the test too |
 | Q1 titles say "lets the name escape" for rows that write the key | Fixed: their own table, "writes the key" |
 | Q2, Q3 the issue overstated the change and described a guard nobody built | Fixed: the text is cut to the change; the tests cover JSON, an unlisted member and a spread |
 

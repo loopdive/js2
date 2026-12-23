@@ -13,6 +13,7 @@
  * the name still reads the built-in's.
  */
 import { annexBBlockFunctions, cancelledAnnexBReadHasNoEnclosingBinding } from "../../shared/annexb-block-functions.js";
+import { opensVarScope } from "../../shared/var-scopes.js";
 import { resolvesInFunctionVarEnvironment, resolvesToSourceBinding } from "../analysis/ast-scope.js";
 import { ts } from "../../ts-api.js";
 import {
@@ -144,13 +145,13 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
 }
 
 /** A declared name can still affect value analysis without introducing a global binding. A declaration inside a
- * function never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
+ * function or static block never does; a function declaration's own name is bound in its parent, so the walk starts there. In a
  * Script, a block-scoped declaration has a lexical home in its block, loop head or catch, a function or class
  * expression binds its name only inside itself, and an Annex B block function enters the variable environment only
  * through an effective var copy. */
 export function mayIntroduceGlobal(name: ts.Identifier): boolean {
   const declaration = name.parent;
-  if (ts.findAncestor(declaration.parent, ts.isFunctionLike)) return false;
+  if (ts.findAncestor(declaration.parent, opensVarScope)) return false;
   if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return false;
   if (ts.isFunctionDeclaration(declaration))
     return !annexBBlockFunctions(name.getSourceFile()).some((fn) => fn.declaration === declaration && !fn.writesVar);

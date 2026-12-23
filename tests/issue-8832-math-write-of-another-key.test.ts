@@ -115,6 +115,12 @@ Math.hook = function () { return 11; };\nvar out = Math.floor(1.5);`,
       "delete",
       `${SEEDED}delete Math.floor;\nvar out = 0;\ntry { Math.floor(1.5); } catch (e) { out = e instanceof TypeError ? 3 : 4; }`,
     ],
+    [
+      "a field of a derived class whose parent returns Math",
+      `${SEEDED}class B { constructor() { return Math; } }
+class A extends B { floor = function () { return 12; }; }
+var before = Math.floor(1.5);\nnew A();\nvar out = before + Math.floor(1.5);`,
+    ],
     // Calls the direct forms do not cover: the realm answers them, as it does on the base.
     ["an inherited method", `${SEEDED}var out = Math.hasOwnProperty("floor");`],
     [

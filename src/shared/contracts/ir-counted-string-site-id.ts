@@ -37,6 +37,8 @@ const UNIT_KIND_AUTHORITY: Readonly<Record<IrUnitKind, true>> = {
   "class-instance-field-initializer": true,
   "class-static-field-initializer": true,
   "class-static-block": true,
+  "class-instance-initializer": true,
+  "class-static-initializer": true,
   "object-method": true,
   "object-getter": true,
   "object-setter": true,

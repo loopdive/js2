@@ -19,7 +19,7 @@ import {
   occurrenceIsWriteTarget,
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
-import { hasStaticModifier } from "../classes/class-instance-initializers.js";
+import { isStaticElement } from "../../shared/class-syntax.js";
 import { exactKey, keyValues, union, widen, type KeyValue, type KeyValues } from "../objects/key-values.js";
 
 /** One store or definition: its receiver and its key, each `undefined` where the source does not spell it. */
@@ -133,7 +133,7 @@ const definedKey = (name: ts.PropertyName): string | undefined =>
  */
 function fieldOfAnyObject(node: ts.Node): ts.PropertyName | undefined {
   if (!ts.isPropertyDeclaration(node) || ts.isPrivateIdentifier(node.name)) return undefined;
-  if (hasStaticModifier(node)) return undefined;
+  if (isStaticElement(node)) return undefined;
   const derived = node.parent.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
   return derived ? node.name : undefined;
 }

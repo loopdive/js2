@@ -32,7 +32,6 @@ import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
   MEMBER_ACCESS_ARM,
   holdsFamily,
-  holdsIteratorPrototype,
   isSymbolKind,
   readsSymbolKey,
   type CarrierKind,
@@ -43,7 +42,6 @@ import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
-  ITERATOR_PROTOTYPE_ID,
   SPELLED_SYMBOL_KEYED_VALUES,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
@@ -185,8 +183,6 @@ export function unheldSymbolKeyOwners(
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8121) %IteratorPrototype%'s @@toStringTag accessor.
-  const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -197,7 +193,6 @@ export function unheldSymbolKeyOwners(
   );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["toStringTag", iteratorTag],
     ...unread,
     [
       "toPrimitive",
@@ -418,7 +413,7 @@ export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program
 
 /**
  * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
- * species is the run-time abort: IsConstructor of the callers' constructions takes none.
+ * species is the run-time abort, unless `b` answers proxies: IsConstructor of the other callers' constructions takes none.
  */
 export const readSpecies =
   (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
