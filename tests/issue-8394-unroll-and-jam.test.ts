@@ -8,7 +8,7 @@ import binaryen from "binaryen";
 import { describe, expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
 import { affineForms } from "../src/ir/analysis/affine-index.js";
-import { definitionsOf } from "../src/ir/analysis/induction.js";
+import { definitionsOf } from "../src/ir/analysis/value-ranges.js";
 import { jammableNest } from "../src/ir/analysis/loop-dependence.js";
 import { slotSsaOf } from "../src/ir/analysis/slot-ssa.js";
 import { IrFunctionBuilder, irVal } from "../src/ir/index.js";
