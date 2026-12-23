@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8369) Which indexes of a proven number vector (`source-number-vectors.ts`) name an element, and which surely find
- * one. The caller proves that only `push` and element stores change the array and that no function captures it.
+ * one. The caller proves that only element stores and the methods of `arrays/vector-methods.ts` change the array, and
+ * that no function captures it.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes.js";
@@ -9,6 +10,7 @@ import { forEachChild, ts } from "../../ts-api.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
 import { type LocalArray, leastLengthBefore } from "../arrays/array-length-proof.js";
+import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
 import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
 
 /** The literals and names that may hold one array, as the inference groups them: by the text of a name. */
@@ -28,6 +30,8 @@ export interface VectorElements {
   readonly namesElement: (element: ts.ElementAccessExpression) => boolean;
   /** The read finds an element, and what was stored there is a number itself, not the `undefined` of a missing one. */
   readonly findsElement: (element: ts.ElementAccessExpression) => boolean;
+  /** (#8537) Every element below the length was stored, and with a number itself. */
+  readonly isGapless: (vector: ts.Expression) => boolean;
 }
 
 /**
@@ -38,6 +42,7 @@ const MAX_STORED_INDEX = 2 ** 20;
 
 export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): VectorElements {
   const gapless = new Map<VectorGroup, boolean>();
+  const shrinking = new Map<VectorGroup, boolean>();
 
   /** An upper bound of an index that is an integer and not negative. */
   const greatestIndex = (element: ts.ElementAccessExpression): number => {
@@ -49,12 +54,12 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
    * before it. A name that only shares the text of one (a `catch` binding, a `for-of` head) has none.
    */
   const allocationOf = (vector: ts.Expression): ts.VariableDeclaration | undefined => {
-    let name = skipOuterExpressions(vector);
+    let name = sameVector(vector);
     let end = Infinity;
     for (;;) {
       const declaration = oracle.variableDeclarationOf(name);
       if (declaration?.initializer === undefined || declaration.pos >= end) return undefined;
-      const value = skipOuterExpressions(declaration.initializer);
+      const value = sameVector(declaration.initializer);
       if (!ts.isIdentifier(value)) return declaration;
       name = value;
       end = declaration.pos;
@@ -72,32 +77,79 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
   const isBelowLength = (element: ts.ElementAccessExpression, distance: number): boolean => {
     if (countedLoopProvesElementRead(element)) return true;
     const array = arrayOf(element.expression);
-    return array !== undefined && greatestIndex(element) + distance <= leastLengthBefore({ oracle }, array, element);
+    if (array === undefined) return false;
+    const leastLength = shrinks(groupOf(element.expression)!) ? 0 : leastLengthBefore({ oracle }, array, element);
+    return greatestIndex(element) + distance <= leastLength;
+  };
+  /** (#8537) A method takes elements away, so that what was pushed says nothing about the length. */
+  const shrinks = (group: VectorGroup): boolean => {
+    if (!shrinking.has(group))
+      shrinking.set(
+        group,
+        someVectorUse(groupOf, group, bodyOf(group), { call: ({ method }) => method.effect === "shrinks" }),
+      );
+    return shrinking.get(group)!;
   };
 
   const hasElement = (element: ts.ElementAccessExpression): boolean => isBelowLength(element, 1);
 
-  /** No store goes past the end, and none copies what may be a missing element of an array. */
-  const isGapless = (group: VectorGroup): boolean => {
-    const opensGap = (node: ts.Node): boolean =>
-      (ts.isElementAccessExpression(node) &&
-        groupOf(node.expression) === group &&
-        isStoreTarget(node) &&
-        !(isBelowLength(node, 0) && !isElementRead(storedInto(node)))) ||
-      (ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
-        groupOf(node.expression.expression) === group &&
-        isElementRead(node.arguments[0])) ||
-      forEachChild(node, opensGap) === true;
-    if (!gapless.has(group)) gapless.set(group, !opensGap(bodyOf(group)));
+  /**
+   * No store goes past the end, none copies what may be a missing element of an array, and (#8537) no method makes the
+   * vector out of one with a gap.
+   */
+  const isGapless = (vector: ts.Expression): boolean => {
+    const group = groupOf(vector);
+    if (group === undefined) return false;
+    const storesGap = (element: ts.ElementAccessExpression): boolean =>
+      !isBelowLength(element, 0) || isElementRead(storedInto(element));
+    const opensGap = ({ call, receiver, method }: VectorMethodCall): boolean =>
+      call.arguments.some((argument, index) => method.arguments[index] === "stored" && isElementRead(argument)) ||
+      (method.result === "vector" && groupOf(call) === group && !isGapless(receiver));
+    if (!gapless.has(group)) {
+      // Two groups may each make vectors of the other, in blocks that share their names: neither is answered then.
+      gapless.set(group, false);
+      gapless.set(group, !someVectorUse(groupOf, group, bodyOf(group), { store: storesGap, call: opensGap }));
+    }
     return gapless.get(group)!;
   };
 
   return {
     hasElement,
     namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_STORED_INDEX,
-    findsElement: (element) => isGapless(groupOf(element.expression)!) && hasElement(element),
+    findsElement: (element) => isGapless(element.expression) && hasElement(element),
+    isGapless,
   };
+}
+
+/** (#8537) Whether code in `root` stores into an element of the group's vectors, or calls a method on one, as asked. */
+export function someVectorUse(
+  groupOf: VectorGroups["groupOf"],
+  group: VectorGroup,
+  root: ts.Node,
+  asked: {
+    readonly store?: (element: ts.ElementAccessExpression) => boolean;
+    /** Also for a call that makes a vector of the group out of another one. */
+    readonly call: (call: VectorMethodCall) => boolean;
+  },
+): boolean {
+  const isAsked = (node: ts.Node): boolean => {
+    if (ts.isElementAccessExpression(node)) {
+      if (asked.store && groupOf(node.expression) === group && isStoreTarget(node) && asked.store(node)) return true;
+    } else {
+      const called = vectorMethodCall(node);
+      const ofGroup = called && [called.receiver, called.call].some((vector) => groupOf(vector) === group);
+      if (ofGroup && asked.call(called)) return true;
+    }
+    return forEachChild(node, isAsked) === true;
+  };
+  return isAsked(root);
+}
+
+/** The vector itself: a method that answers its receiver (`a.reverse()`) names no other. */
+function sameVector(vector: ts.Expression): ts.Expression {
+  const node = skipOuterExpressions(vector);
+  const called = vectorMethodCall(node);
+  return called?.method.result === "receiver" ? sameVector(called.receiver) : node;
 }
 
 /** What a plain assignment puts into `target`. An update or a compound assignment stores a number it computed. */
