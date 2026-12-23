@@ -16,7 +16,6 @@
  * (`js.object.promise-claim`) and whose [[RemainingElements]] is the combinator's one counter record, `[count]`
  * (`js.object.promise-record-set`).
  */
-import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import {
   NATIVE_PROMISE_STATICS,
   PROMISE_ABSTRACT_FUNCTIONS,
@@ -36,6 +35,7 @@ import {
   argumentOf,
   attempt,
   callbackCall,
+  dataObject,
   getNamed,
   operand,
   realmCall,
@@ -322,18 +322,18 @@ function settledObject(
   x: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const [word, statusText, statusKey, text, value, keyText, valueKey] = Array.from({ length: 7 }, b.fresh);
+  const [text, value] = [b.fresh(), b.fresh()];
   return [
-    realmCall("js.object.create-default", [], result),
-    numberConst(FULL_DATA_DESCRIPTOR, word),
-    b.text("status", statusText),
-    carried(statusText, statusKey),
     b.text(status, text),
     carried(text, value),
-    realmCall("js.object.define-data", [result, statusKey, value, word]),
-    b.text(key, keyText),
-    carried(keyText, valueKey),
-    realmCall("js.object.define-data", [result, valueKey, x, word]),
+    ...dataObject(
+      b,
+      [
+        ["status", value],
+        [key, x],
+      ],
+      result,
+    ),
   ];
 }
 

@@ -12,7 +12,8 @@ import { arrayIteratorMethod } from "./dynamic-array-iterators.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { arrayCallback, callbackMethod } from "./dynamic-array-callback.js";
 import { arrayIncludes, arrayIndexOf, arrayLastIndexOf } from "./dynamic-array-index-of.js";
-import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayAt } from "./dynamic-array-at.js";
+import { arrayJoin, elementsToLocaleString } from "./dynamic-array-join.js";
 import {
   arrayLength,
   requireInBounds,
@@ -74,6 +75,7 @@ const validated = checked(validateTypedArray);
 const required = checked(requireTypedArray);
 
 const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
+  ["at", arrayAt(typedArrayElements)],
   ["copyWithin", validated("copyWithin", typedArrayCopyWithin)],
   ["every", arrayCallback("every", typedArrayElements)],
   ["fill", validated("fill", fill)],
@@ -94,6 +96,7 @@ const ALGORITHMS: ReadonlyMap<TypedArrayMethod, Algorithm> = new Map([
   ["some", arrayCallback("some", typedArrayElements)],
   ["sort", typedArraySort(typedArrayElements)],
   ["subarray", required("subarray", typedArraySubarray)],
+  ["toLocaleString", elementsToLocaleString(typedArrayElements)],
   ...ITERATION_KINDS.map((kind): [TypedArrayMethod, Algorithm] => [
     kind,
     arrayIteratorMethod(kind, typedArrayElements),

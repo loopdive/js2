@@ -26,8 +26,9 @@ import {
 import {
   buildBoxNumberBody,
   buildBoxNumberLocals,
-  buildUnboxNumberBody,
+  buildUnboxNumberCarriersBody,
   buildUnboxNumberLocals,
+  buildUnboxOtherValueBody,
   buildTypeofNumberBody,
   type NativeNumberStringConversion,
 } from "../../../runtime/wasmgc/values/number-bodies.js";
@@ -44,8 +45,9 @@ import {
   requireNativeDeclaredReservation,
 } from "./native-resource-declarations.js";
 
-export function declareNativeValueResources(anchor: NativeValueResourcePlan["anchor"]): NativeResourceRecipe {
-  const key = (role: string) => "physical:values:" + JSON.stringify(anchor) + ":" + role;
+const key = (role: string): string => "physical:values:" + role;
+
+export function declareNativeValueResources(): NativeResourceRecipe {
   const isNumber: NativeDeclaredSignature = { params: [{ kind: "externref" }], results: [{ kind: "i32" }] };
   const unbox: NativeDeclaredSignature = { params: [{ kind: "externref" }], results: [{ kind: "f64" }] };
   const box: NativeDeclaredSignature = { params: [{ kind: "f64" }], results: [{ kind: "externref" }] };
@@ -91,6 +93,13 @@ export function declareNativeValueResources(anchor: NativeValueResourcePlan["anc
       name: "__typeof_number",
       signature: isNumber,
     },
+    {
+      key: key("unbox-number-rest"),
+      role: ["values", "unbox-number-rest"],
+      space: "function",
+      name: "__unbox_number_rest",
+      signature: unbox,
+    },
   ];
   const reserve = (row: NativeStringValueDeclaration): NativeStringValueReservationStep => ({
     phase: "resources",
@@ -128,6 +137,8 @@ export interface NativeValueReservations {
   readonly functions: {
     readonly boxNumber: FunctionReservation;
     readonly unboxNumber: FunctionReservation;
+    /** ToNumber of a primitive that is no Number, which `unboxNumber` leaves to it. */
+    readonly unboxNumberRest: FunctionReservation;
     readonly isNumber: FunctionReservation;
   };
 }
@@ -171,19 +182,19 @@ export function reserveNativeValueResources(
 ): NativeValueReservations {
   assertNativeValueResourcePlan(requirements);
   const strings = requireDependency(tx, requirements, dependencies);
-  const key = (role: string) => "physical:values:" + JSON.stringify(requirements.anchor) + ":" + role;
-  const records = executeNativeResourceRecipe(tx, declareNativeValueResources(requirements.anchor));
+  const records = executeNativeResourceRecipe(tx, declareNativeValueResources());
   const anyValue = requireNativeDeclaredReservation(records, key("any"), "type");
   const undefinedValue = requireNativeDeclaredReservation(records, key("undefined"), "global");
   const boxedNumber = requireNativeDeclaredReservation(records, key("number"), "type");
   const boxedBoolean = requireNativeDeclaredReservation(records, key("boolean"), "type");
   const boxNumber = requireNativeDeclaredReservation(records, key("box-number"), "function");
   const unboxNumber = requireNativeDeclaredReservation(records, key("unbox-number"), "function");
+  const unboxNumberRest = requireNativeDeclaredReservation(records, key("unbox-number-rest"), "function");
   const isNumber = requireNativeDeclaredReservation(records, key("typeof-number"), "function");
   const result = Object.freeze({
     types: Object.freeze({ anyValue, boxedNumber, boxedBoolean }),
     globals: Object.freeze({ undefined: undefinedValue }),
-    functions: Object.freeze({ boxNumber, unboxNumber, isNumber }),
+    functions: Object.freeze({ boxNumber, unboxNumber, unboxNumberRest, isNumber }),
   });
   owners.set(result, {
     tx,
@@ -279,8 +290,12 @@ export function fillNativeValueResources(
     body: buildBoxNumberBody(boxedNumber.typeIndex),
   });
   tx.fillFunction(reservations.functions.unboxNumber, {
+    locals: [],
+    body: buildUnboxNumberCarriersBody(boxedNumber.typeIndex, reservations.functions.unboxNumberRest.handle),
+  });
+  tx.fillFunction(reservations.functions.unboxNumberRest, {
     locals: buildUnboxNumberLocals(),
-    body: buildUnboxNumberBody(boxedNumber.typeIndex, boxedBoolean.typeIndex, conversion),
+    body: buildUnboxOtherValueBody(boxedBoolean.typeIndex, conversion),
   });
   tx.fillFunction(reservations.functions.isNumber, { locals: [], body: buildTypeofNumberBody(boxedNumber.typeIndex) });
   owner.filled = true;
