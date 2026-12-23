@@ -1175,7 +1175,7 @@ function landsInCarrier(
  */
 function varOfRealmGlobalRefusal(
   startupSources: readonly ts.SourceFile[],
-  goalOf: SourceGoalPlan,
+  goalOf: ReturnType<typeof planSourceGoal>,
   sources: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
 ): (...unit: Parameters<ReturnType<typeof earlyGlobalVarReads>>) => void {
