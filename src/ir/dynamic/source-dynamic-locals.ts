@@ -6,7 +6,7 @@
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
  * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
- * primitive and later stored a value that is known to be, or on some path is, of another type (`var n = 0; n = "s"`,
+ * value of one type and later stored one that is known to be, or on some path is, of another (`var n = 0; n = "s"`,
  * `n = c ? "s" : 1`), and a local a later store of which may be the dynamic value as its function shows (provenance's
  * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
  * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
@@ -59,7 +59,7 @@ export function sourceDynamicLocals(
         (stores?.length !== 0 && slotlessInitializer(checker, declaration)) ||
         // (#8135) A declaration in a `with` body initializes through the object environment, on the carrier.
         isInWithBody(declaration) ||
-        // Created with a primitive, and a store may be of another known type.
+        // Created with a value of one known type, and a store may be of another.
         (initializer !== undefined && stores?.some((write) => storeRetypes(initializer, write)) === true) ||
         (stores ?? []).some(storeCarries))
     );

@@ -34,15 +34,12 @@ import { someReturnedValue } from "../functions/function-returns.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
-import {
-  heterogeneousAssignmentRetypesModuleBinding,
-  storeRetypesPrimitive,
-} from "../modules/heterogeneous-module-bindings.js";
+import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
-import { isModuleInitGlobalDeclaration } from "../modules/module-init-vars.js";
+import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
 import type {
   IrModuleBindingDeclaration,
   IrModuleBindingResolverOptions,
@@ -104,18 +101,18 @@ export function sourceDynamicProvenance(
     isAssignedByPatternOrForOfHead(write.target) ||
     isInWithBody(write.target) ||
     (write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric");
-  // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
-  // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
-  // A later assignment of another JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
-  const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
-    if (
-      heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
-      (ts.isIdentifier(declaration.name) &&
-        annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text))
-    )
-      return true;
-    return scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true;
-  };
+  // Every store after the first value. Fail-closed: without a write list (`with`, direct `eval`) anything may be
+  // stored. (#7372 2a-3) An Annex B block function of the name stores a function object. A later assignment of another
+  // JavaScript type retypes the binding: the resolver's own verdict, asked of its oracle.
+  const laterStoresCarry = (declaration: ts.VariableDeclaration): boolean =>
+    heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
+    (ts.isIdentifier(declaration.name) &&
+      annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text)) ||
+    (scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true);
+  // (#8466) A write to a `const` throws and stores nothing, so its first value is its only store.
+  const storesCarry = (declaration: ts.VariableDeclaration): boolean =>
+    (declaration.initializer !== undefined && walk(declaration.initializer, "may-carry")) ||
+    ((moduleBindingLexicalFlags(declaration) & ts.NodeFlags.Const) === 0 && laterStoresCarry(declaration));
   const classify = irOwnedScriptVarHome(
     checker,
     startupSources,
@@ -130,7 +127,7 @@ export function sourceDynamicProvenance(
     solved,
     (initializer) => walk(initializer, "in-function"),
     (write) => storeCarries(write, "in-function"),
-    (initializer, write) => storeRetypesPrimitive(oracle ?? checker, initializer, write),
+    (initializer, write) => storeRetypes(oracle ?? checker, initializer, write),
   );
   /**
    * What a declaration holds, or a function answers, may be the dynamic value. from-ast is the authority on a local's
@@ -224,10 +221,10 @@ export function sourceDynamicProvenance(
     // operand, even where the checker types an assignment declaration by its left, and a function or class expression
     // is never checker `any`.
     if (yieldsRight(node)) return walk(node.right, question);
-    // (#8492) An object literal is the dynamic value, and yield reaches the may-carry default. Asking TypeScript
+    // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
-    if (ts.isObjectLiteralExpression(node) || (question === "may-carry" && ts.isYieldExpression(node))) return true;
+    if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
     if (ts.isOptionalChain(node)) return true;
@@ -235,7 +232,9 @@ export function sourceDynamicProvenance(
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
     if (answersNumber(node)) return false;
-    if (question === "in-function") return isRealmValue(node) || dispatcherResult(node);
+    // (#8492) An object literal is the dynamic value.
+    if (question === "in-function")
+      return ts.isObjectLiteralExpression(node) || isRealmValue(node) || dispatcherResult(node);
     if (ts.isCallExpression(node)) return callCarries(node);
     switch (node.kind) {
       // Number, Boolean and (#7354 Str) string literals, and the unary operators whose result is a number or a
