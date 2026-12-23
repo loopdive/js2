@@ -1,10 +1,11 @@
 ---
 id: 8667
 title: "Loop counters whose start, step or bound is another counter are stored as integers"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: s
 complexity: M
@@ -64,3 +65,63 @@ start, an i32 addition one.
   loop, and a counter captured by a closure.
 - Random loops against the JavaScript engine on both backends: no difference.
 - No benchmark slower on either backend; Acorn 23/23 files and 2/2 API cases.
+
+## Result (2026-12-23)
+
+Both counters of `mixed/sieve` are i32 on both backends. Its inner loop is one comparison, one store and one addition, without
+f64 and without a conversion. The same holds for a triangle (`j = i + 1; j < n`), a loop from the end and a bound that shrinks
+(`j < n - i - 1`).
+
+Thread CPU time per call in ms, before and after in turns (`.tmp/pair.mjs`, 31 rounds, Node 25.9, 2026-12-23, on a machine with
+a load of 64 to 69, so only the ratios are used). Before against before gave 0.99 to 1.01 for the first table.
+
+| Loops over an array that fits the first cache | WasmGC | WasmGC `-O3` | Linear | Linear `-O3` |
+| --- | --- | --- | --- | --- |
+| Sieve below 2,000 | 0.85 | 0.94 | 0.82 | 0.86 |
+| Only the strides (`j = i * i; j < 2000; j = j + i`) | 0.78 | 0.75 | 0.74 | 0.75 |
+| Triangle of 300 | 0.80 | 0.81 | 0.75 | 0.76 |
+
+**`mixed/sieve` itself is not measurably faster.** Three runs each:
+
+| `mixed/sieve` | WasmGC | WasmGC `-O3` | Linear | Linear `-O3` |
+| --- | --- | --- | --- | --- |
+| After / before | 0.96 to 1.01 | 1.01 to 1.07 | 0.96 to 0.98 | 0.85 to 0.95 |
+| Before / before (the noise) | 0.90 to 0.98 | 0.94 to 1.08 | 0.97 to 1.00 | 0.93 to 1.03 |
+| After / V8 | 1.27 to 1.45 | 0.88 to 1.06 | 1.11 to 1.19 | 0.68 to 0.81 |
+
+Its array takes 800 KB, more than the first cache holds. The likely reason is that the inner loop waits for memory and not for
+the addition; that was not measured on its own. Linear memory without `-O3` is still behind V8.
+
+Of the 96 modules of the benchmark suites (24 programs, two backends, with and without `-O3`) only the four of `mixed/sieve`
+change; they get 39 to 43 bytes smaller.
+
+### Checks
+
+- `tests/issue-8667-counter-ranges.test.ts`: five loop shapes without f64, 64 programs at the edges and 16 random functions,
+  on both backends.
+- Random loops with other seeds against the JS engine, on both backends: 400 functions with the committed code (seeds 10000 to
+  10399) and 800 with earlier states of the proof and the generator, none wrong and none refused. In 400 more, from the first
+  generator, one was wrong, and it was wrong before this change too (see "Found on the way").
+- 18 deliberate mistakes in the proof, the pass and the arithmetic on ranges: the new test fails for each. In the first round of
+  17, neither test file noticed seven. Two of them were conditions on squares that the proof does not need, and they are gone
+  (step 3 of the plan). The other five gave new programs.
+- That the root of a rounded square is its number: 189 million pairs of an int32 and a limit next to its square, none wrong.
+- Acorn: 23/23 files and 2/2 API cases on both backends.
+- Compile time of long functions (800 assignments, branches, loops or counters that depend on each other) is the same as before.
+
+### Known limits
+
+A counter stays f64, and is right, in these cases:
+
+- The bound is not known to be an integer or a constant: `j < n` with a parameter `n`.
+- The condition is behind the body (`do { } while`), or it holds the step (`while ((j = j + 1) < n)`), or it is joined with `&&`.
+- The counter takes two steps one after the other in one round, or the step has the counter on the right (`i = 1 + i`).
+- The step may be 0. That would be right as an i32 too, but the loop does not end then.
+- A square is bounded from below (`i * i > n`).
+- The counter is written in a `try`, a `switch` or a `for-of` inside its loop.
+
+### Found on the way
+
+- In `for (let i = 2147483646; i <= 2147483647; i++)` the counter wraps to -2^31 on both backends, and the loop goes on, before
+  and after this change: the matcher on the source (`detectI32LoopVar`) takes `i` for an int32. #3760 describes it, and
+  PR 8486 replaces the matcher.
