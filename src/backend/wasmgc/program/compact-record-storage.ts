@@ -36,6 +36,8 @@ export interface RecordLayout extends NativeReceiverSlots {
   readonly shape: number;
   readonly emptyShape: number;
   readonly transition: number;
+  /** Whether an inherited data property lets an assignment append (`record-shadowing.ts`). */
+  readonly shadows?: number;
   readonly record: number;
   readonly offset: number;
 }

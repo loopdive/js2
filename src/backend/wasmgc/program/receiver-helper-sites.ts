@@ -24,14 +24,18 @@ interface Helper {
   keys: Map<number, number | null>;
 }
 
+/** Whether `op` binds the receiver of a strict or a sloppy method. */
+export function bindsReceiver(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, op: Instr | undefined) {
+  if (op?.op !== "call") return false;
+  const target = physicalFunctionIndex(mod, op.funcIdx);
+  return target === slots.receiver || target === slots.sloppyReceiver;
+}
+
 // The method prologue normalizes its receiver once. Reads must also prove
 // the local is stable. A write checks the actual receiver at the store.
 export function savedReceiver(mod: PhysicalModuleStorage, slots: NativeReceiverSlots, fn: WasmFunction) {
   const [arg, receiver, save] = fn.body;
-  return arg?.op === "local.get" &&
-    receiver?.op === "call" &&
-    physicalFunctionIndex(mod, receiver.funcIdx) === slots.receiver &&
-    save?.op === "local.set"
+  return arg?.op === "local.get" && bindsReceiver(mod, slots, receiver) && save?.op === "local.set"
     ? save.index
     : undefined;
 }

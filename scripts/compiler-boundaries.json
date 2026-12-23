@@ -366,6 +366,11 @@
         "src/backend/wasmgc/program/compact-record-sites.ts",
         "src/backend/wasmgc/program/compact-record-storage.ts",
         "src/backend/wasmgc/program/compact-records.ts",
+        "src/backend/wasmgc/program/record-site-access.ts",
+        "src/backend/wasmgc/program/record-site-cache.ts",
+        "src/backend/wasmgc/program/record-shadowing.ts",
+        "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
+        "src/backend/wasmgc/program/global-locals.ts",
         "src/backend/wasmgc/program/cursor-guard-proofs.ts",
         "src/backend/wasmgc/program/chained-field-tests.ts",
         "src/backend/wasmgc/program/literal-field-tests.ts",
@@ -2785,6 +2790,31 @@
     },
     {
       "path": "src/backend/wasmgc/program/compact-records.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-access.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-site-cache.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/record-shadowing.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/sloppy-receiver-prologue.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/global-locals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -19801,8 +19831,8 @@
       "destination": "compiler",
       "owner": "8369",
       "nextBoundary": "The native vectors' part of the Prepared provider census (#8369): joins each selected element store to its reserved helper and the vector types to the accepted physical plan; moves with prepared-provider-census.ts at compiler-layer activation."
-      },
-      {
+    },
+    {
       "path": "src/ir/dynamic/source-program-facts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

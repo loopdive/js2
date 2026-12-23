@@ -13,6 +13,7 @@ import { fusePropertyConsumers } from "./fused-property-numbers.js";
 import type { NativeNumberSlots } from "./number-projection.js";
 import { passReceiverArguments } from "./receiver-arguments.js";
 import { specializeReceiverReads } from "./receiver-layout.js";
+import { foldSloppyReceivers } from "./sloppy-receiver-prologue.js";
 import { fuseFieldTests } from "./literal-field-tests.js";
 import { compactRecords } from "./compact-records.js";
 import { specializeCursorGuards } from "./cursor-guard-proofs.js";
@@ -47,15 +48,16 @@ export function copyPropertyReadSlots(original: readonly TypeDef[], copy: readon
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
 export function fusePropertyReads<M extends PhysicalModuleStorage>(
   original: M,
-  closed: M,
+  lifted: M,
   training?: PropertyReadTrainingRequest<M>,
   finalize: (mod: M) => M = (mod) => mod,
 ): M {
+  const slots = slotsByTypes.get(original.types);
+  const { module: closed, sloppyReceiver } = foldSloppyReceivers(lifted, slots);
   const withoutSites = (mod: M = closed) => {
     const complete = finalize(mod);
     return training ? profileOwnDataReads(complete, training) : complete;
   };
-  const slots = slotsByTypes.get(original.types);
   if (!slots || closed.imports.length) return withoutSites();
 
   const entries = indexPhysicalTypes(closed.types).entries;
@@ -222,7 +224,9 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
     return { ...fn, body: rewrite(fn.body) };
   });
   const layout =
-    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object ? slots.receiverLayout : undefined;
+    slots.receiverLayout && objectTest.typeIdx === slots.receiverLayout.object
+      ? { ...slots.receiverLayout, sloppyReceiver }
+      : undefined;
   if (!diagnosticSlots.length) return direct(layout);
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
@@ -290,11 +294,12 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(
   const fused = receivers?.module ?? consumed;
   const result = layout?.records
     ? compactRecords(fused, layout, slots.get, helper, fast, rewriteChildren)
-    : { module: fused, fast };
+    : { module: fused, fast, accessSites: undefined };
   const bound = receivers ? receivers.bindFields(result.module) : result.module;
   const fields =
     receivers && layout?.fieldTest ? fuseFieldTests(bound, layout, layout.fieldTest, helper, rewriteChildren) : bound;
-  const complete = finalize(specializeCursorGuards(fields, layout, rewriteChildren));
+  const accesses = result.accessSites?.(fields) ?? fields;
+  const complete = finalize(specializeCursorGuards(accesses, layout, rewriteChildren));
   const moved = receivers && passReceiverArguments(complete, receivers.argumentsLayout);
   // Training fingerprints the same module as plain emission. Move the
   // original sites off adapters, then cover each actual copy independently.

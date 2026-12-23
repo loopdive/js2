@@ -276,8 +276,8 @@ function checkAllocationSites(mod: WasmModule) {
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    // `make` constructs a value: the shared function allocates for it (#8585).
-    ["__construct:1", false],
+    // `make` constructs a value: the shared function allocates for it (#8585), a record for any constructor (#8857).
+    ["__construct:1", true],
   ] as const) {
     const calls = callsFrom(mod, name);
     expect(calls.has(compact), name).toBe(selected);
@@ -464,8 +464,9 @@ it("preserves ordinary record behavior across aliases, growth, reflection and in
   expect(observed.reads).toBe(1);
   const pair = captured.functions.find((fn) => fn.name === "readPair");
   expect(pair?.locals.filter((local) => local.name === "readGroupOwner")).toHaveLength(1);
-  // Only the two calls on the original layout can read both slots directly.
-  expect(observed.groupedReads).toBe(4);
+  // The two calls on the original layout read both slots as a group. The reordered one misses the group, and each of
+  // its two sites finds the slot (#8857).
+  expect(observed.groupedReads).toBe(6);
   expect(observed.writes).toBeGreaterThanOrEqual(6);
   expect(observed.transitions).toBeGreaterThan(0);
   // All five calls in swap must reach the pair probe. Only the first can
@@ -538,10 +539,10 @@ it("keeps live values and enumeration order through profiled reads and materiali
   const training = await run(body, { mode: "instrument" });
   const profile = collectPropertyReadProfile(training.instance);
   expect(profile.moduleSha256).toBe(regular.digest);
-  // Only mixed has 259 calls. Ordinary data and the materialized record hit;
-  // the inline receiver and the final accessor must take the complete read.
-  const mixed = profile.sites.findIndex(([calls]) => calls === 259);
-  expect(profile.sites[mixed]).toEqual([259, 257]);
+  // Only mixed has 258 calls. Ordinary data and the materialized record hit; the final accessor must take the complete
+  // read. The compact record never reaches the call: the site itself answers (#8857).
+  const mixed = profile.sites.findIndex(([calls]) => calls === 258);
+  expect(profile.sites[mixed]).toEqual([258, 257]);
   expect(hotOwnDataSites(profile, regular.digest).has(mixed)).toBe(true);
   const optimized = await run(body, { mode: "use", profile });
   expect(optimized.digest).not.toBe(regular.digest);

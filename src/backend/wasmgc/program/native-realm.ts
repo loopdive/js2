@@ -1253,6 +1253,7 @@ export function requireCompletedNativeRuntimeSlots(
   const set = sourceObjects.find((row) => row.feature === "js.object.set");
   const fieldRead = sourceObjects.find((row) => row.feature === "js.object.try-element-field-read");
   const copy = sourceObjects.find((row) => row.feature === "js.object.try-copy-own-data");
+  const copyFour = sourceObjects.find((row) => row.feature === "js.object.try-copy-four-own-data");
   const replace = sourceObjects.find((row) => row.feature === "js.object.try-replace-data-pair");
   const constructible = sourceObjects.find((row) => row.feature === "js.object.is-constructor");
   const closureLayout = sourceObjects.find((row) => row.feature === "js.object.has-source-closure-layout");
@@ -1282,8 +1283,15 @@ export function requireCompletedNativeRuntimeSlots(
           fresh: tx.physicalIndex(fresh.token),
           initFunctions,
           construction,
+          closure: k &&
+            sourceTypes?.closures && {
+              root: sourceTypes.closures.root.typeIndex,
+              match: tx.physicalIndex(k.kernel.functions.match),
+              source: sourceClosureOrdinal(k.kernel),
+            },
           prototypeKey: tx.physicalIndex(prototypeKey.global),
           copy: copy && tx.physicalIndex(copy.token),
+          copyFour: copyFour && tx.physicalIndex(copyFour.token),
           replace: replace && tx.physicalIndex(replace.token),
           fieldRead: fieldRead && tx.physicalIndex(fieldRead.token),
           set: tx.physicalIndex(set.token),
