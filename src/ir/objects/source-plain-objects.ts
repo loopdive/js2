@@ -146,14 +146,21 @@ const foldedTagNameTest =
   };
 
 /**
- * (#7579) An array literal makes an array, as `Array(…)` does, (#8383) a rest parameter and (#8316) a call's spread;
- * (#8334) an object spread or an object rest element lists its source's own keys in one.
+/**
+ * The realm family whose value `node`'s syntax makes: (#7579) an array literal makes an array, as `Array(…)` does, and
+ * (#8383) a rest parameter and (#8316) a call's spread; (#8334) an object spread or an object rest element lists its source's own keys in one;
+ * (#8335) a BigInt literal makes a BigInt, as `BigInt(…)` does, and a RegExp literal a RegExp.
  */
-const makesArray = (node: ts.Node): boolean =>
-  ts.isArrayLiteralExpression(node) ||
-  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
-  isCallSpread(node) ||
-  copiesDataProperties(node);
+function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined {
+  if (ts.isBigIntLiteral(node)) return "bigint";
+  if (ts.isRegularExpressionLiteral(node)) return "regexp";
+  const makesArray =
+    ts.isArrayLiteralExpression(node) ||
+    (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+    isCallSpread(node) ||
+    copiesDataProperties(node);
+  return makesArray ? "array" : undefined;
+}
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -237,17 +244,15 @@ export function programObjects(
     withEnvironment ||= ts.isWithStatement(node);
     if (methods.notePresenceTest(node)) realmFamilies.add("object");
     readsString ||= ctor?.name === "String";
-    if (makesArray(node)) realmFamilies.add("array");
+    const written = writtenFamily(node);
+    if (written !== undefined) realmFamilies.add(written);
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     delegatesYield ||= generatorObjects && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
     const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
-    if (ts.isRegularExpressionLiteral(node)) {
-      realmFamilies.add("regexp");
-      regexp.noteLiteral(node);
-    }
+    if (ts.isRegularExpressionLiteral(node)) regexp.noteLiteral(node);
     if (ctor?.family === "wrapper") {
       const use = wrapperUse(node as ts.Identifier, read?.member);
       if (use !== undefined) wrappers.add(ctor.name);
@@ -302,8 +307,8 @@ export function programObjects(
   sourceFiles.forEach(visit);
   if (globalNames) reserveGlobalNames(realmFamilies, wrappers, methodValues);
   const { parsesJson, reflectLists, listsOwnKeys, mathOwnProperties } = realm.reserve(realmFamilies, memberNames);
-  if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
-  if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists
+  if (realmFamilies.has("typedArray") || realmFamilies.has("sharedBuffer")) realmFamilies.add("buffer");
+  if (realmFamilies.has("typedArray") || realmFamilies.has("proxy")) realmFamilies.add("array"); // proxy trap arguments
   const { iteratorKey, iteratesString } = iteration.reserve(realmFamilies, methodValues, memberNames);
   // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
   // the source has no literal or constructor of that family. Its reviver is a function value, called with three

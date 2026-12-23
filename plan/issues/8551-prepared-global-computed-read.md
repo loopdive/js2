@@ -141,6 +141,10 @@ of its own in `src/ir/objects/`, in the shape `methodValueSurvey` already had: `
   checks of `validGlobalKeys` and `validGlobalEnumeration` (`distinctNames`); the realm rows looked up again by id.
 - Proof: 805 of 805 rows of `scripts/prepared-byte-identity.mts` equal before and after, and 53 programs written for the
   moved flags, each with three preludes.
+- One output changes, found in review: a program that iterates a string and names `next` now holds `next` of the String
+  iterator as a value, because the iteration survey reserves its families before the method names are read. So
+  `var n = "ab"[Symbol.iterator]().next; n.call(it)` answers as in Node, where it aborted by name; other programs that spell
+  `next` beside a string iteration grow by 0.4 to 1.2 kB. `iteration.reserve` must stay before `methods.reserve`.
 
 ### Still open
 
