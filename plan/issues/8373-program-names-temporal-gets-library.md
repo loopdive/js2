@@ -204,6 +204,20 @@ refused by name, each with a test:
 - `Temporal.k = v` at the top level did not compile.
 - A literal `eval` stopped once the library was in the program.
 
+A second review (Session K, 109 programs with a library against node, 29 and 805 without one against main) found one
+wrong answer and some gaps:
+
+- Fixed: with a `Function("…")` text in the program, `var Temporal` in a block, a loop head or a pattern was compiled
+  instead of refused, with a second storage. The check looked at the text's source instead of the entry.
+- Fixed: a key that stands in the code as the name of an object literal's property (`for (k in { Temporal: 1 })
+  globalThis[k]`) did not bring the library in.
+- A limit: `Object.getOwnPropertyNames(Date.prototype)` alone does not bring the library in, so the list lacks
+  `toTemporalInstant`.
+- A limit: `eval("…"); var Temporal; typeof Temporal` in a Script stops at compile time with "identifier Temporal is not
+  in scope".
+- A change for programs without a library: a Module's `var x` is no longer read through `globalThis.x`. Main answered the
+  variable's value, which is wrong; the read stops now, because node's `undefined` is not there yet.
+
 ## Merge with #8739 (2026-12-23)
 
 #8739 gave main one count of the Scripts the realm starts with. This change had its own rule for the same question ("one

@@ -26,9 +26,10 @@ export interface RealmLibrary {
 
 /**
  * Whether the code of `entry` or of its literal dynamic-code `texts` names a key of `library`: a global by an
- * identifier the entry declares nowhere but as a Script's `var`, any key as a property's name, a member by its literal,
- * which no other data spells, and a global by its literal where the code holds the global object as a value. A key that
- * is computed at run time (`"Tem" + "poral"`) names nothing: such a program sees a realm without the library.
+ * identifier the entry declares nowhere but as a Script's `var`, any key as the name of a property it accesses, a member
+ * by its literal or as the name of a property it defines, which no other data spells, and a global so where the code
+ * holds the global object as a value. A key that is computed at run time (`"Tem" + "poral"`) names nothing: such a
+ * program sees a realm without the library.
  */
 export function namesLibrary(
   checker: ts.TypeChecker,
@@ -42,14 +43,14 @@ export function namesLibrary(
   const files = [entry, ...texts];
   let holdsGlobal: boolean | undefined;
   const namesKey = (node: ts.Node): boolean => {
-    if (ts.isStringLiteralLike(node))
-      return (
-        keys.has(node.text) &&
-        (members.includes(node.text) || isPropertyKey(node) || (holdsGlobal ??= files.some(holdsGlobalObject)))
-      );
-    if (!ts.isIdentifier(node) || !keys.has(node.text)) return false;
-    return isPropertyKey(node) || (globals.includes(node.text) && readsGlobal(checker, entry, node, scriptGoal));
+    if (!(ts.isStringLiteralLike(node) || ts.isIdentifier(node)) || !keys.has(node.text)) return false;
+    if (isPropertyKey(node)) return true;
+    // Data that code may use as a key.
+    if ((ts.isStringLiteralLike(node) || definesProperty(node)) && mayBeUsedAsKey(node.text)) return true;
+    return ts.isIdentifier(node) && globals.includes(node.text) && readsGlobal(checker, entry, node, scriptGoal);
   };
+  const mayBeUsedAsKey = (key: string): boolean =>
+    members.includes(key) || (holdsGlobal ??= files.some(holdsGlobalObject));
   const visit = (node: ts.Node): boolean => namesKey(node) || ts.forEachChild(node, visit) === true;
   return (
     files.some(({ text }) => text.includes("\\") || [...keys].some((key) => text.includes(key))) && files.some(visit)
@@ -87,6 +88,10 @@ function isPropertyKey(node: ts.Identifier | ts.StringLiteralLike): boolean {
   );
 }
 
+/** `{ k: v }`, `{ k() {} }`, `class { k; }`: enumeration hands the name to code as a string. */
+const definesProperty = (node: ts.Identifier): boolean =>
+  (ts.isObjectLiteralElement(node.parent) || ts.isClassElement(node.parent)) && node.parent.name === node;
+
 function readsGlobal(checker: ts.TypeChecker, entry: ts.SourceFile, node: ts.Identifier, scriptGoal: boolean): boolean {
   if (isNonReferenceName(node)) return false;
   // A text is not in the checker's program yet: any reference of the name there may be to the global.
@@ -113,6 +118,7 @@ const isScriptVar = (script: ts.SourceFile, node: ts.Declaration): boolean =>
 export function libraryConflict(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
+  entry: ts.SourceFile,
   scriptGoal: boolean,
 ): string | undefined {
   const own = ownSources(sources);
@@ -128,7 +134,7 @@ export function libraryConflict(
     const name = declaredByProgram(library);
     if (name !== undefined) return `the program declares ${name}, a global a realm library reads`;
   }
-  const name = scriptGoal ? libraryGlobals(sources).find((global) => declaresUnshared(own[0]!, global)) : undefined;
+  const name = scriptGoal ? libraryGlobals(sources).find((global) => declaresUnshared(entry, global)) : undefined;
   return (
     name && `the program declares ${name}, a realm library's global, in a form that has no storage in the realm yet`
   );

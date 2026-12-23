@@ -638,7 +638,7 @@ function presentAnalyzed(
       "prepared-source-graph-incomplete",
       "frontend did not retain the complete supplied name/text graph",
     );
-  const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, scriptGoal);
+  const conflict = libraryConflict(analyzed.checker, analyzed.sourceFiles, analyzed.entryFile, scriptGoal);
   if (conflict !== undefined) return adapterRefusal(entryFile, "prepared-realm-library-global-redeclared", conflict);
   const literalDynamicCodeSources =
     added.length === 0

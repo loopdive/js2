@@ -472,7 +472,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
         names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
         plan.invocation.target !== "standalone" ||
         plan !== globalOwner);
-    // (#8373) Beside a called eval only a realm library's properties, made before the Script runs, are created ones.
+    // (#8373) Beside a called eval a Script creates none. A realm library's are there before the Script runs; which of
+    // the names are its own the inventory does not say, so with a library none is refused here.
     if (
       invalidRealmKeys(created, scriptProperties) ||
       (created !== undefined && (source.kind !== "entry" || (hasCalledEval && !hasLibrary)))

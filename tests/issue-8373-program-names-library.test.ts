@@ -194,6 +194,8 @@ it(
     await agrees(`var T; ({ Toolbox: T } = globalThis); add(typeof T); ({ "Toolbox": T } = globalThis); add(typeof T);
 var { "Toolbox": U } = globalThis; add(typeof U); var { ["Toolbox"]: V } = globalThis; add(typeof V);`);
     await yieldToRpc();
+    await agrees(`var o = { Toolbox: 1 }; for (var k in o) add(typeof globalThis[k]);`);
+    await yieldToRpc();
     await agrees(`var g = this; add("Toolbox" in g); add(g.hasOwnProperty("Toolbox"));
 function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } add(has(g, "Toolbox"));`);
     await yieldToRpc();
@@ -229,6 +231,7 @@ if (before + typeof globalThis.Toolbox !== "${expected}") throw 1; export {};`,
       `var { Toolbox } = { Toolbox: 5 }; this.Toolbox;`,
       `Toolbox; { function Toolbox() {} }`,
       `function Toolbox() {} new Date(5).toToolbox();`,
+      `var f = Function("return 1"); { var Toolbox = 2; } this.Toolbox;`,
     ])
       expect(await refusal(source), source).toEqual([
         "the program declares Toolbox, a realm library's global, in a form that has no storage in the realm yet",
@@ -236,6 +239,19 @@ if (before + typeof globalThis.Toolbox !== "${expected}") throw 1; export {};`,
   },
   TIMEOUT,
 );
+
+it("does not answer a Module's var as a property of the global object", async () => {
+  await yieldToRpc();
+  const result = await compile(`var x = 1; if (globalThis.x !== 1) throw 1; export {};`, {
+    ...runnerOptions(),
+    fileName: "entry.mjs",
+    scriptGoal: false,
+    inferModuleStrictArguments: true,
+  });
+  expect(result.errors.filter(({ severity }) => severity !== "warning")).toEqual([]);
+  // The read of a key the realm may lack is the run-time abort, not node's `undefined` yet.
+  expect(instantiatePreparedArtifact(result).instance.exports.__module_init).toThrow(WebAssembly.RuntimeError);
+}, 120_000);
 
 it("leaves the global object to the program's Script, which any other source that binds the realm does not", () => {
   const script = { invocation: { kind: "wasm-start" } } as IrModuleInitPlan;
