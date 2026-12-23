@@ -80,4 +80,4 @@ Acceptance:
   read of the global, refuses that read (`pristineBuiltinGlobal`); `Number` and `String` behave the same.
 - earley-boyer's literal list of about 1,900 nested `new sc_Pair(…)` is one expression with 21,373 Wasm locals. V8
   needs about 3.4 GB and 9 s to compile it; the cost grows with the square of the number of `new` expressions.
-- code-load next needs `Math.abs` through a mutable `Math` (PR 8454), then `eval` called through a value.
+- code-load now runs `cacheBust` (`map(parseFloat)`) and stops at `indirectEval(src)`: `eval` called through a value.
