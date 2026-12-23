@@ -4,14 +4,20 @@
  * can be one it left out. The catalog row and `realm-unlisted-members.ts` name every Symbol key an object owns, but for
  * the exceptions here.
  */
-import { GLOBAL_OBJECT_ID, ITERATOR_PROTOTYPE_ID, NATIVE_REALM_CATALOG } from "./native-realm-catalog.js";
+import {
+  ASYNC_ITERATOR_PROTOTYPE_ID,
+  GLOBAL_OBJECT_ID,
+  ITERATOR_PROTOTYPE_ID,
+  NATIVE_REALM_CATALOG,
+} from "./native-realm-catalog.js";
 import { unlistedProperties } from "./realm-unlisted-members.js";
 import { WELL_KNOWN_SYMBOL_IDS, type WellKnownSymbolName } from "./well-known-symbols.js";
 
-/** The global object's tag is the host's; `@@dispose` came with ES2026. */
+/** The global object's tag is the host's; `@@dispose` and `@@asyncDispose` came with ES2026. */
 const NOWHERE_LISTED: ReadonlyMap<string, readonly WellKnownSymbolName[]> = new Map([
   [GLOBAL_OBJECT_ID, ["toStringTag"]],
   [ITERATOR_PROTOTYPE_ID, ["dispose"]],
+  [ASYNC_ITERATOR_PROTOTYPE_ID, ["asyncDispose"]],
 ]);
 
 /** The ids of the well-known Symbols the object of the catalog row `id` does not own initially. */
