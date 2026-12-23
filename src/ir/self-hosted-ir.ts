@@ -321,7 +321,7 @@ export function providerAttachedIr(
  * function space itself: `calleeHandle` answers the function of a callee by
  * name. A body reaches nothing else, so every other reference is an invariant
  * failure. A body over numbers alone selects the same providers on every target
- * and has neutral instructions only.
+ * and has no instruction of one backend.
  */
 export function lowerLibraryFunction(fn: LibrarySource, calleeHandle: (name: string) => number): NeutralFunction {
   const foreign = (what: string) => (): never => {
