@@ -42,20 +42,26 @@ compiles today never comes there, so none can change.
   store adds a type: in `z = y`, `z` holds what `y` turned out to hold. Then it
   asks the checker for the one type at each read and store. If one is not certain,
   that variable is not split, and its store is the type error it was.
-- A read then finds the last store: that store had the read's type, so it went to
-  the same variable. Codegen meets ordinary variables only.
-- It does not start where the checker loses track of a store: in another
-  function, in a `finally`, inside a destructuring pattern, through the global
-  object, in a file with `eval`, `Function` or `with`, or for an exported variable.
-- The checker is wrong in two more places. It takes a named or generator function
-  that is called at once for code that runs there and only there, so a function may
-  read a split variable only after its last store. And it takes a `switch` whose
-  cases cover the operand's type for complete, so the copy it is asked about has an
-  empty `default` in every `switch`.
+- A read then finds the last store, if the checker knows every store that may be
+  the last: that store had the read's type, so it went to the same variable.
+  Codegen meets ordinary variables only.
+- Only stores whose order is plain are allowed: a statement of its own (also
+  `a = b = 1` and `a = 1, b = 2`), a declaration, or the head of a loop. One amid an
+  expression, as in `f(x = 1)` or `case (x = 1)`, leaves the variable whole.
+- So does a store that the checker does not see or loses: in another function, in a
+  `finally`, in a `try` inside another (the outer `catch` misses it), through the
+  global object, in a file with `eval`, `Function` or `with`, or of an exported
+  variable. And so does a read inside a destructuring pattern.
+- The checker takes a named or generator function that is called at once for code
+  that runs there and only there, so a function may read a split variable only after
+  its last store. It takes a `switch` whose cases cover the operand's type for
+  complete, so the copy it is asked about has an empty `default` in every `switch`.
 - An added variable is declared with its type only if every store proves it by its
   syntax (`"a"`, `+b`, `typeof c`). Codegen trusts a declared type, but the checker
-  is wrong for `a[5]`, which may be `undefined`. The others are declared `any`.
-- `any` hides the error of another store that takes the value: `x = undefined; z = x`
+  is wrong for `a[5]`, which may be `undefined`. The others have no type, as
+  `let x2;` has none. (One that holds only `undefined` is `any`: without a type,
+  codegen gives it a number's slot.)
+- A missing type hides the error of another store that takes the value: `x = undefined; z = x`
   for a number `z`. So two splits must pass the gates: one with every type declared,
   and the one that is compiled.
 - `src/checker/js-variable-split.ts` edits the parsed tree, not the text, so that
@@ -86,6 +92,8 @@ and then fails in codegen has codegen's error, as its hand-split form has):
 - A variable that one function declares and another stores, or reads before the
   last store.
 - `x += "a"` for a number `x`.
+- A store amid an expression, or in a `try` inside another.
+- `var { x } = o` for a retyped `x`.
 - `let y = 1; y = id("a")`, where the checker knows nothing about the value.
 - `({ x = 1 } = o)` for a retyped `x`.
 - Retyped properties, elements and default parameters, a variable that also holds

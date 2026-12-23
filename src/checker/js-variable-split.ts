@@ -33,7 +33,8 @@ function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T 
 }
 
 /** A declaration of `name`, with `type`: in a JSDoc comment in a JavaScript file, else in an annotation. */
-function declarationOf(name: string, type: string, isJs: boolean): string {
+function declarationOf(name: string, type: string | undefined, isJs: boolean): string {
+  if (type === undefined) return `var ${name};`;
   return isJs ? `var /** @type {${type}} */ ${name};` : `var ${name}: ${type};`;
 }
 
@@ -91,7 +92,7 @@ export interface Split {
 
 /**
  * Split the variables of the unchecked `file`. Its text stays, for the source of a function and for positions.
- * `declaresUnproven` tells whether an added variable whose type is not proven is declared with it, or as `any`.
+ * `declaresUnproven` tells whether an added variable whose type is not proven is declared with it, or without a type.
  */
 export function splitVariables(file: ts.SourceFile, split: Split, declaresUnproven: boolean): void {
   const isJs = isParsedAsJs(file);
@@ -103,9 +104,11 @@ export function splitVariables(file: ts.SourceFile, split: Split, declaresUnprov
     } else if (ts.isVariableDeclarationList(node)) {
       const parts = node.declarations.flatMap((declaration) => {
         const variables = [...(split.variables.get(declaration.name.end) ?? [])];
-        const added = variables.map(([name, { type, isProven }]) =>
-          parsedDeclaration(declarationOf(name, isProven || declaresUnproven ? type : "any", isJs), isJs),
-        );
+        const added = variables.map(([name, { type, isProven }]) => {
+          // Codegen gives a variable without a type that only holds `undefined` the slot of a number.
+          const unprovenType = type === "undefined" ? "any" : undefined;
+          return parsedDeclaration(declarationOf(name, isProven || declaresUnproven ? type : unprovenType, isJs), isJs);
+        });
         return [declaration, ...added.map((part) => adoptNode(part, declaration.name, node))];
       });
       replaceNodes(node, "declarations", parts);

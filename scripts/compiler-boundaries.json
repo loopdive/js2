@@ -3659,7 +3659,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
-      "nextBoundary": "New #8525 leaf of src/checker/index.ts (decides how a rejected JavaScript file splits its retyped variables); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+      "nextBoundary": "New #8525 module of the type gate in src/compiler.ts (decides how a rejected JavaScript file splits its retyped variables); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/js-variable-split.ts",
@@ -3667,7 +3667,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
-      "nextBoundary": "New #8525 leaf of src/checker/index.ts (splits the retyped variables of a parsed JavaScript file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
+      "nextBoundary": "New #8525 leaf of src/checker/js-retyped-variables.ts (splits the retyped variables of a parsed JavaScript file); it moves with its parent when the checker's TS-wrapper dependencies are separated at frontend closure."
     },
     {
       "path": "src/checker/language-service.ts",

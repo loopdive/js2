@@ -5,8 +5,9 @@
  * The checker takes such a variable's type from its initializer and reports every other store as an error, which
  * rejects the program. The program states no such type. So for a rejected file the types each variable holds are
  * declared as a union, and the checker is asked which one the variable has at each read and store. A variable whose
- * type is certain everywhere is split into one per type (`x`, `x$string`), and a read goes to the one of its type. Codegen so meets ordinary variables of one type only. This module also decides where the
- * checker's answer is not certain, because it does not see a store or takes a path for impossible that is not.
+ * type is certain everywhere is split into one per type (`x`, `x$string`), and a read goes to the one of its type.
+ * Codegen so meets ordinary variables of one type only. This module also decides where the checker's answer is not
+ * certain, because it does not see a store or takes a path for impossible that is not.
  */
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "./index.js";
@@ -94,19 +95,59 @@ function runnerOf(node: ts.Node): ts.Node | undefined {
   );
 }
 
-/** Whether `node` runs where the checker loses track of a store: in a `finally`, or inside a destructuring pattern. */
-function runsUntracked(node: ts.Node): boolean {
+/** Whether the read `node` runs where the checker loses track of stores: in a `finally`, or in a destructuring pattern. */
+function readsUntracked(node: ts.Node): boolean {
   for (let child = node; child.parent; child = child.parent) {
     const parent = child.parent;
     if (ts.isFunctionLike(parent) && !runsInPlace(parent)) return false;
     if (ts.isTryStatement(parent) && parent.finallyBlock === child) return true;
-    if (ts.isBindingElement(parent) && parent.initializer === child) return true;
+    if (ts.isBindingElement(parent) && parent.name !== child) return true;
     const isTarget = ts.isBinaryExpression(parent)
       ? parent.left === child && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
       : (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) && parent.initializer === child;
     if (isTarget && (ts.isArrayLiteralExpression(child) || ts.isObjectLiteralExpression(child))) return true;
   }
   return false;
+}
+
+/** Whether `node` stores as a statement of its own or in the head of a loop, not amid an expression. */
+function storesAsStatement(node: ts.Node): boolean {
+  if (ts.isVariableDeclaration(node) || ts.isIterationStatement(node, false)) return true;
+  let child = node;
+  for (;;) {
+    const { parent } = child;
+    const isLast =
+      ts.isBinaryExpression(parent) &&
+      (parent.operatorToken.kind === ts.SyntaxKind.CommaToken ||
+        (parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === child));
+    if (!isLast && !ts.isParenthesizedExpression(parent)) break;
+    child = parent;
+  }
+  const { parent } = child;
+  if (ts.isForStatement(parent)) return parent.condition !== child;
+  return ts.isExpressionStatement(parent) || (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name));
+}
+
+/**
+ * Whether the checker keeps track of the store `node` into `variable`. It does not in a `finally`, nor for an outer
+ * `catch` when an inner `try` or its `catch` stores, nor does it know the order of all parts of an expression.
+ */
+function isTrackedStore(node: ts.Node, variable: ts.VariableDeclaration): boolean {
+  if (runnerOf(node) !== runnerOf(variable) || !storesAsStatement(node)) return false;
+  let tries = 0;
+  for (let child = node; child.parent && !ts.isFunctionLike(child.parent); child = child.parent) {
+    const { parent } = child;
+    if (!ts.isTryStatement(parent) || isFreshIn(variable, parent)) continue;
+    tries++;
+    if (tries > 1 || parent.finallyBlock === child) return false;
+  }
+  return true;
+}
+
+/** Whether `variable` is visible in `scope` only, and new each time it runs. */
+function isFreshIn(variable: ts.VariableDeclaration, scope: ts.Node): boolean {
+  const isBlockScoped = (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.BlockScoped) !== 0;
+  return isBlockScoped && scope.pos <= variable.pos && variable.end <= scope.end;
 }
 
 /** The variable `identifier` names, if its author gave it a value and no type. */
@@ -170,8 +211,7 @@ function retypedVariables(file: ts.SourceFile, checker: ts.TypeChecker, declared
         const initial = primitivesOf(oracle.typeFactOf(variable.name));
         held.set(variable, initial?.length ? new Set(initial) : undefined);
       }
-      const isTracked = runnerOf(node) === runnerOf(variable) && !runsUntracked(node);
-      const stored = isTracked ? storedPrimitives(oracle, write) : undefined;
+      const stored = isTrackedStore(node, variable) ? storedPrimitives(oracle, write) : undefined;
       if (stored) stored.forEach((primitive) => held.get(variable)?.add(primitive));
       else held.set(variable, undefined);
     }
@@ -181,9 +221,9 @@ function retypedVariables(file: ts.SourceFile, checker: ts.TypeChecker, declared
   const exported = exportedVariables(file, checker);
   const retyped: Declared = new Map();
   for (const [variable, primitives] of held) {
-    const isUnseen = exported.has(variable) || isUsedAsProperty(file, variable);
     const known = declared.get(variable)?.size ?? 1;
-    if (primitives && primitives.size > known && !isUnseen) retyped.set(variable, primitives);
+    if (!primitives || primitives.size <= known || exported.has(variable)) continue;
+    if (!isUsedAsProperty(file, variable)) retyped.set(variable, primitives);
   }
   return retyped;
 }
@@ -197,11 +237,14 @@ function readsTarget(write: IdentifierWrite): boolean {
 
 /** The one type the variable has at its name `node`, which `writes` store into; `undefined` if that is not certain. */
 function typeAt(oracle: TypeOracle, node: ts.Identifier, writes: readonly IdentifierWrite[]): Primitive | undefined {
-  // `{ x = 1 } = o` has no place for another name.
-  if (ts.isShorthandPropertyAssignment(node.parent) && node.parent.objectAssignmentInitializer) return undefined;
+  // `{ x = 1 } = o` and `var { x } = o` have no place for another name.
+  const { parent } = node;
+  if (ts.isShorthandPropertyAssignment(parent) && parent.objectAssignmentInitializer) return undefined;
+  const isElement = ts.isBindingElement(parent) && parent.name === node && !parent.dotDotDotToken;
+  if (isElement && !parent.propertyName && ts.isObjectBindingPattern(parent.parent)) return undefined;
   const types = writes.map((write) => storedPrimitives(oracle, write));
   if (writes.length === 0 || writes.some(readsTarget)) {
-    types.push(runsUntracked(node) ? undefined : primitivesOf(oracle.typeFactOf(node)));
+    types.push(readsUntracked(node) ? undefined : primitivesOf(oracle.typeFactOf(node)));
   }
   const [first] = types[0] ?? [];
   return types.every((type) => type?.length && type.every((part) => part === first)) ? first : undefined;
@@ -209,13 +252,11 @@ function typeAt(oracle: TypeOracle, node: ts.Identifier, writes: readonly Identi
 
 /** Where the last run of `store`, a node that stores into `variable`, has ended: a loop around it repeats it. */
 function endOfStore(store: ts.Node, variable: ts.VariableDeclaration): number {
-  const { parent: list } = variable;
-  const isFresh = (loop: ts.Node): boolean =>
-    (list.flags & ts.NodeFlags.BlockScoped) !== 0 && loop.pos <= variable.pos && variable.end <= loop.end;
   let { end } = store;
   for (let node = store.parent; node && !ts.isFunctionLike(node); node = node.parent) {
     // A loop with the variable in its body makes a new one each time.
-    if (ts.isIterationStatement(node, false) && (node === list.parent || !isFresh(node))) end = node.end;
+    if (ts.isIterationStatement(node, false) && (node === variable.parent.parent || !isFreshIn(variable, node)))
+      end = node.end;
   }
   return end;
 }
@@ -305,9 +346,9 @@ function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: De
         const type = typeAt(oracle, node, writes.get(node) ?? []);
         if (type) types.set(node.end, type);
         else uncertain.set(variable, WITHDRAWN);
+        if (type && writes.get(node)?.some((write) => !isProvenStore(write, type))) unproven.add(node.end);
         const reader = startOfReader(node, variable);
         if (reader !== undefined) readers.push([variable, reader]);
-        if (type && writes.get(node)?.some((write) => !isProvenStore(write, type))) unproven.add(node.end);
         const store = stores.get(node);
         if (store) lastStores.set(variable, Math.max(lastStores.get(variable) ?? 0, endOfStore(store, variable)));
       }
@@ -377,8 +418,8 @@ function programWith(program: ts.Program, file: ts.SourceFile): ts.Program {
 
 /**
  * The rejected `ast`, or, if `isAccepted`, what it is with the retyped variables of its JavaScript file split. Two
- * splits must be accepted. The one with every type declared shows the errors that `any` hides at another store. The
- * one that is compiled declares only proven types, because codegen trusts a declared one.
+ * splits must be accepted. The one with every type declared shows the errors that a missing type hides at another
+ * store. The one that is compiled declares only proven types, because codegen trusts a declared one.
  */
 export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) => boolean): TypedAST {
   const { fileName, text, languageVersion } = ast.sourceFile;
