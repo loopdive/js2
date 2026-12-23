@@ -17,12 +17,7 @@
  *   `arguments`, or calls `eval` directly.
  */
 import { ts } from "../../ts-api.js";
-import {
-  isLogicalAssignmentTarget,
-  isNonReferenceName,
-  isTypePosition,
-  outermostParenthesized,
-} from "../../shared/binding-writes.js";
+import { isNonReferenceName, isTypePosition, outermostParenthesized } from "../../shared/binding-writes.js";
 import { ownArgumentsObjectUse, readsOwnArgumentsEntry } from "../analysis/ast-scope.js";
 import { isDirectEvalCall } from "../../shared/body-references-own-this.js";
 import { isMetaPropertyName, isNewTargetMeta } from "../../shared/new-target-reads.js";
@@ -242,8 +237,7 @@ const declaresResources = (node: ts.Node): boolean =>
 /** What the code of an initializer (`where`) has no lowering for: a `super` property (the home object), a direct `eval`. */
 function initializerRefusal(code: ts.Node, where: string): string | undefined {
   if (anyNode(code, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return `a \`super\` reference in ${where}`;
-  if (anyNode(code, isDirectEvalCall)) return `a direct \`eval\` call in ${where}`;
-  return privateLogicalAssignment(code);
+  return anyNode(code, isDirectEvalCall) ? `a direct \`eval\` call in ${where}` : undefined;
 }
 
 /**
@@ -259,19 +253,8 @@ function bodyRefusal(member: ClassMemberDeclaration): string | undefined {
   const derived = derivedConstructorRefusal(member);
   if (derived) return derived;
   if (ownArgumentsObjectUse(member) !== "none" && !readsOwnArgumentsEntry(member)) return "an `arguments` use";
-  if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
-  return privateLogicalAssignment(member.body!);
+  return holds(member, isDirectEvalCall) ? "a direct `eval` call" : undefined;
 }
-
-/** (#8385) A logical assignment to a private name, which has no lowering, as one to a property has none. */
-const privateLogicalAssignment = (root: ts.Node): string | undefined =>
-  anyNode(
-    root,
-    (node) =>
-      ts.isPropertyAccessExpression(node) && ts.isPrivateIdentifier(node.name) && isLogicalAssignmentTarget(node),
-  )
-    ? "a logical assignment to a private name"
-    : undefined;
 
 /** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
