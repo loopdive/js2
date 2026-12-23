@@ -14,7 +14,7 @@ language_feature: promise
 goal: ir-full-coverage
 sprint: current
 parent: 7557
-related: [7354, 8091, 8333, 8523, 7363, 7672, 8820]
+related: [7354, 8091, 8333, 8523, 8820]
 ---
 
 # Invoke(value, "then") of a primitive
@@ -47,12 +47,6 @@ Acceptance: the red test is green; a primitive with and without a `then` answers
 keep their bytes; quality: one read and one call in place of three answers.
 
 ## Expectations changed
-
-`tests/issue-7363-prepared-eval-refusal.test.ts`, two rows: `var eval; eval("1")` and the same from a function. Since a
-valueless top-level `var` of a standard global is the global's property (#7672), the call is refused as a direct call
-without a plan, no longer as a call of a value that is never a function. The refusal is still right: in Node such a `var`
-keeps the global `eval`, so the call is a direct eval, which this path does not lower there. The old reason would have been
-a TypeError at run time, which Node does not throw.
 
 `tests/issue-7354-fa-function-values.test.ts` (26 red) and `tests/issue-7354-p-parameter-contracts.test.ts` (2 red) asked
 `programDynamicContracts` without `moduleExports` (needed since PR 8553) and `identity` (needed since #8820).

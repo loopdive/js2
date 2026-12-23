@@ -84,12 +84,11 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
 
   // Each `eval` here resolves to a source binding, so it is an ordinary callee and the compile stops at its own first
   // gap. Where that gap is the declaration itself, the call is never lowered: the walk test below pins those forms.
-  // (#8821) A top-level `var eval` without a value keeps the global eval in Node, and refuses here.
   it.each([
     ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', COMPILES],
-    ["a top-level var without a value", 'var eval;\neval("1");', ordinaryCall("<module-init>")],
+    ["a top-level var without a value", 'var eval;\neval("1");', DYNAMIC_CALL],
     ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', ordinaryCall("<module-init>")],
-    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
+    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', DYNAMIC_CALL],
     ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', ordinaryCall("<module-init>")],
     ["an array pattern var", 'eval("1");\nvar [eval] = [1];', ordinaryCall("<module-init>")],
     ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],
