@@ -4,7 +4,7 @@
 // log the specification's steps give, which JavaScriptCore (bun 1.4.4) gives too.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agreesWithNode, preparedOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -111,9 +111,20 @@ c = I.concat([1], [2]); note(c.next().value); note(c.next().value); delete Array
   return [typeof d.value, typeof d.get, typeof d.set, d.writable, d.enumerable, d.configurable].join(":");
 }
 var out = [typeof I, I.name, I.length, I.prototype === IP, g().constructor === I, IP[Symbol.toStringTag], typeof I.from,
+  Object.prototype.toString.call(IP), Object.prototype.toString.call(g()),
   shape(IP, "constructor"), shape(IP, Symbol.toStringTag), shape(I, "prototype"), shape(I, "from")].join();`,
     ],
-    // Apart: with the key @@toStringTag in the program, the tag of a generator object is the run-time abort.
+    ...[
+      ["a value", 'Object.defineProperty(IP, Symbol.toStringTag, { value: "Z" });'],
+      ["a getter", 'Object.defineProperty(IP, Symbol.toStringTag, { get: function () { return "G"; } });'],
+      ["a deletion", "delete IP[Symbol.toStringTag];"],
+    ].map(([change, statement]) => [
+      `Object.prototype.toString follows ${change} of %IteratorPrototype%'s tag`,
+      `var t = Object.prototype.toString;
+${statement}
+var out = [t.call(IP), t.call(Object.create(IP)), t.call(g())].join();`,
+    ]),
+    // Apart: without the key @@toStringTag in the program, the initial tags are answered and no property is read.
     [
       "Object.prototype.toString reads the tag of %IteratorPrototype% through its heirs",
       `var t = Object.prototype.toString;
@@ -121,14 +132,21 @@ var out = [t.call(IP), t.call(Object.create(Object.create(IP))), t.call(g())].jo
     ],
   ])(
     "%s",
+    // Node answers in a realm of its own: some of the programs write %IteratorPrototype%.
     (_, body) =>
-      agreesWithNode(`function* g() { yield 1; }
+      agreesWithNode(
+        `function* g() { yield 1; }
 var IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
 var I = IP.constructor;
-${body}`),
+${body}`,
+        true,
+        preparedOptions(),
+        freshRealmOut,
+      ),
     SLOW,
   );
 
+  const size = async (source: string) => (await compileAfterRpc(source, preparedOptions())).binary.length;
   it.each([
     ["an Array's concat", "[1].concat([2]);", "[1].slice(1);", 2_000],
     ["a String's concat", '"a".concat("b");', '"a".indexOf("b");', 1_000],
@@ -142,8 +160,16 @@ ${body}`),
     "%s brings no lazy iterator into a program that iterates a generator",
     async (_, uses, without, most) => {
       const loop = "function* g() { yield 1; } for (var x of g()) x;";
-      const size = async (body: string) => (await compileAfterRpc(`${loop}\n${body}`, preparedOptions())).binary.length;
-      expect((await size(uses)) - (await size(without))).toBeLessThan(most);
+      expect((await size(`${loop}\n${uses}`)) - (await size(`${loop}\n${without}`))).toBeLessThan(most);
+    },
+    SLOW,
+  );
+
+  it(
+    "no lazy iterator comes with an async function, whose generator frame the source cannot reach",
+    async () => {
+      const calling = (method: string) => `(async function (x) { await x; return x.${method}(1)[0]; })([1]);`;
+      expect((await size(calling("concat"))) - (await size(calling("slice")))).toBeLessThan(4_000);
     },
     SLOW,
   );

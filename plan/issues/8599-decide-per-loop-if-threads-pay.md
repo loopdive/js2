@@ -97,11 +97,13 @@ loop, or the next divided loop is near.
 After #8394 (its proof is the base) and after number loops run on `f64x2` on linear memory (#8495). One thread still
 loses more elsewhere: #8510 names array benchmarks that are 46 to 490 times slower than V8.
 
-## Open decision of the project lead
+## Hosts
 
-Wasm cannot start a thread itself, so the host has to start the pool. A browser needs cross-origin isolation for shared
-memory, and its main thread may not sleep while it waits. Which hosts get a pool is open. Without one the program runs
-as today.
+Project lead, 2026-12-22: "Threads erstmal in Node testen. Oder auch in Wasm-Time, je nachdem." So Node comes first and
+Wasmtime may follow. No other host gets a pool for now, and there the program runs as today.
+
+Wasm cannot start a thread itself, so the host starts the pool. A browser would also need cross-origin isolation for
+shared memory, and its main thread may not sleep while it waits.
 
 ## Acceptance
 

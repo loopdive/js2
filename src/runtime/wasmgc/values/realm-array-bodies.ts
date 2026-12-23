@@ -154,8 +154,9 @@ export function createArrayDataProperty(
 
 /**
  * GetOwnPropertyKeys with type string, returning a fresh realm array (`keys: "strings"`); (#7710) only the keys whose
- * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8005) every own key,
- * Symbols included ([[OwnPropertyKeys]], `"all"`). Each reads the keys by the realm's own-key walk.
+ * own property is enumerable (EnumerableOwnProperties with kind key, `"enumerable-strings"`); (#8644)
+ * GetOwnPropertyKeys with type symbol (`"symbols"`); (#8005) every own key, Symbols included ([[OwnPropertyKeys]],
+ * `"all"`). Each reads the keys by the realm's own-key walk.
  */
 export function buildOwnKeyListDefinition(
   d: OwnKeyWalkOperands & {
@@ -166,7 +167,7 @@ export function buildOwnKeyListDefinition(
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
     readonly partialReceivers: readonly PartialOwnKeyReceiver[];
-    readonly keys: "strings" | "enumerable-strings" | "all";
+    readonly keys: "strings" | "enumerable-strings" | "symbols" | "all";
   },
 ): Definition {
   const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
@@ -208,6 +209,7 @@ export function buildOwnKeyListDefinition(
               get(key),
               { op: "any.convert_extern" },
               { op: "ref.test", typeIdx: d.anyStrTypeIdx },
+              ...(d.keys === "symbols" ? [{ op: "i32.eqz" } as const] : []),
               { op: "if", blockType: empty, then: enumerableOnly ? enumerable : append },
             ],
       ),

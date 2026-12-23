@@ -5,7 +5,8 @@
  */
 import { denseI32SwitchRange } from "../core/switch-table.js";
 import { type IrInstr, asVal } from "../nodes.js";
-import type { BlockType, Instr } from "../types.js";
+import type { BlockType } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 import { bufferHasBrLabel } from "./buffer-walks.js";
 import { lowerIrTypeToValType } from "./value-types.js";
@@ -116,7 +117,7 @@ export function emitSwitchInstr<S>(
   // start of bodies[k]; br n exits the switch entirely.
   const noMatchDepth = defaultIdx >= 0 ? defaultIdx : n;
 
-  const dispatch: Instr[] = [];
+  const dispatch: LoweredInstr[] = [];
   // br_table fast path: i32 disc, every test an int32, dense span.
   const range = discK === "i32" ? denseI32SwitchRange(instr.tests) : null;
   if (range) {
@@ -158,9 +159,9 @@ export function emitSwitchInstr<S>(
   // step so depths derived by resolveBrLabel stay exact.
   ctrlStack.push({ kind: "break", label: instr.breakLabel });
   for (let i = 0; i < n - 1; i++) ctrlStack.push({ kind: "plain" });
-  let cur: Instr[] = dispatch;
+  let cur: LoweredInstr[] = dispatch;
   for (let k = 0; k < n; k++) {
-    const wrapped: Instr[] = [];
+    const wrapped: LoweredInstr[] = [];
     emitter.emitBlock({ kind: "empty" }, cur as unknown as S, wrapped as unknown as S);
     emitBufferAsStatements(instr.bodies[k]!, wrapped as unknown as S);
     if (k < n - 1) ctrlStack.pop(); // close b(k+1)'s plain frame

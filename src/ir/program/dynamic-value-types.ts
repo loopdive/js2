@@ -64,6 +64,26 @@ export const booleanOf = (
   result: IrValueId,
 ): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: BOOLEAN });
 
+/** The f64 `lhs + rhs` into `result`. */
+export const sum = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
+  kind: "binary",
+  op: "f64.add",
+  lhs,
+  rhs,
+  result,
+  resultType: F64,
+});
+
+/** The f64 `lhs - rhs` into `result`. */
+export const difference = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr => ({
+  kind: "binary",
+  op: "f64.sub",
+  lhs,
+  rhs,
+  result,
+  resultType: F64,
+});
+
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   kind: "coerce.to_externref",

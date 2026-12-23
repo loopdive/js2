@@ -1,10 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { loopBodyMutatesIndexOrArray } from "./loop-shape.js";
 
 export interface StaticIntegerRangeContext {
   readonly oracle: Pick<TypeOracle, "variableDeclarationOf">;
+  /** The range of an expression this proof has none for. Its value may be a fraction, and so may one computed from it. */
+  readonly otherRange?: (expression: ts.Expression) => StaticIntegerRange | undefined;
+  /** The answers so far, `null` for no range. Without them `a ^ b ^ c …` and `const b = a + a` ask twice per level. */
+  readonly known?: WeakMap<ts.Expression, StaticIntegerRange | null>;
 }
 
 export interface StaticIntegerRange {
@@ -20,7 +25,30 @@ export function staticIntegerRange(
   return staticIntegerRangeInner(ctx, expression, new Set());
 }
 
+/** How deep a proof goes, through names too: a chain of a thousand constants would use up the stack. */
+const MAX_DEPTH = 500;
+let depth = 0;
+
 function staticIntegerRangeInner(
+  ctx: StaticIntegerRangeContext,
+  expression: ts.Expression,
+  visiting: Set<ts.VariableDeclaration>,
+): StaticIntegerRange | undefined {
+  let range = ctx.known?.get(expression);
+  if (range === undefined) {
+    if (depth === MAX_DEPTH) return undefined;
+    depth++;
+    try {
+      range = provenIntegerRange(ctx, expression, visiting) ?? ctx.otherRange?.(expression) ?? null;
+    } finally {
+      depth--;
+    }
+    ctx.known?.set(expression, range);
+  }
+  return range ?? undefined;
+}
+
+function provenIntegerRange(
   ctx: StaticIntegerRangeContext,
   expression: ts.Expression,
   visiting: Set<ts.VariableDeclaration>,
@@ -83,7 +111,7 @@ function staticIntegerRangeInner(
       }
     case ts.SyntaxKind.PercentToken:
       if (!left || !right || left.min < 0 || right.min !== right.max || right.min <= 0) return undefined;
-      return { min: 0, max: Math.min(left.max, right.min - 1) };
+      return { min: 0, max: Math.min(left.max, ctx.otherRange ? right.min : right.min - 1) };
     default:
       return undefined;
   }
@@ -118,6 +146,8 @@ function countedLoopIdentifierRange(
   const list = declaration.parent;
   const loop = ts.isVariableDeclarationList(list) && ts.isForStatement(list.parent) ? list.parent : undefined;
   if (!loop || loop.initializer !== list || !loop.condition || !loop.incrementor) return undefined;
+  // Elsewhere a `var` counter may be past its last value, or not set yet.
+  if (identifier.pos < loop.statement.pos || identifier.end > loop.statement.end) return undefined;
   const start = staticIntegerRangeInner(ctx, declaration.initializer, visiting);
   if (!start || start.min !== start.max) return undefined;
   if (!ts.isBinaryExpression(loop.condition) || !ts.isIdentifier(loop.condition.left)) return undefined;
@@ -142,15 +172,11 @@ function isIncreasingLoopIncrement(
   expression: ts.Expression,
   declaration: ts.VariableDeclaration,
 ): boolean {
-  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression)) {
-    return (
-      expression.operator === ts.SyntaxKind.PlusPlusToken &&
-      ts.isIdentifier(expression.operand) &&
-      ctx.oracle.variableDeclarationOf(expression.operand) === declaration
-    );
-  }
-  if (!ts.isBinaryExpression(expression) || !ts.isIdentifier(expression.left)) return false;
-  if (ctx.oracle.variableDeclarationOf(expression.left) !== declaration) return false;
+  const written = directlyWrittenIdentifier(expression);
+  if (written === undefined || ctx.oracle.variableDeclarationOf(written) !== declaration) return false;
+  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression))
+    return expression.operator === ts.SyntaxKind.PlusPlusToken;
+  if (!ts.isBinaryExpression(expression)) return false;
   if (expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
     const step = staticIntegerRangeInner(ctx, expression.right, new Set([declaration]));
     return step !== undefined && step.min === step.max && step.min > 0;

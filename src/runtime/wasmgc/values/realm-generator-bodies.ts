@@ -12,6 +12,7 @@ import { STEP_COMPLETION } from "../../../shared/contracts/frame-auxiliaries.js"
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
+import { abortOnProxy, type ProxyOperand } from "./proxy-realm-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
 /** The private slots in field order, as offsets from the carrier's first. */
@@ -23,7 +24,7 @@ export interface GeneratorOperands {
   readonly firstSlot: number;
   readonly stepTypeIdx: number;
 }
-export interface GeneratorCreateOperands extends GeneratorOperands {
+export interface GeneratorCreateOperands extends GeneratorOperands, ProxyOperand {
   readonly objectTypeIdx: number;
   readonly mapTypeIdx: number;
   /** The realm's initializer and the global holding %GeneratorPrototype% once it has run. */
@@ -49,8 +50,8 @@ const generator = (d: GeneratorOperands): Instr[] => [
 /**
  * `(function, frame, step) -> generator`: a new generator object over a suspended frame (§27.5.3.1 step 2,
  * OrdinaryCreateFromConstructor): its [[Prototype]] is the generator function's `prototype` where that is an ordinary
- * object, %GeneratorPrototype% where it is no object; a function `prototype` (no ordinary object) is the run-time
- * abort.
+ * object, %GeneratorPrototype% where it is no object; a function or a proxy as `prototype` (no ordinary object) is
+ * the run-time abort.
  */
 export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDefinition {
   const PROTOTYPE = 3;
@@ -75,6 +76,7 @@ export function buildGeneratorCreate(d: GeneratorCreateOperands): SourceObjectDe
           get(PROTOTYPE),
           { op: "call", funcIdx: d.match },
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+          ...abortOnProxy(d, PROTOTYPE),
           ...object([{ op: "global.get", index: d.prototype }]),
         ],
       },

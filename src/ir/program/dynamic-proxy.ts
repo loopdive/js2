@@ -299,7 +299,7 @@ const ownDescriptor =
   (result: IrValueId): IrInstr[] => {
     const descriptor = b.fresh();
     const read: Arm = (r) => [realmCall("js.object.own-descriptor", [target, key], descriptor), ...then(descriptor)(r)];
-    return unlessUnheldOwnKey(b, instr, b.program, target, undefined, read, key)(result);
+    return unlessUnheldOwnKey(b, instr, b.program, target, { key, known: undefined }, read)(result);
   };
 
 /** Whether a trap's answer violates an invariant, by the target's own property (its descriptor object), into `result`. */
@@ -533,7 +533,10 @@ const unlessFalsish =
     return [...answer(done), b.branch(done, ok, falsish, result, resultType)];
   };
 
-/** §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. */
+/**
+ * §10.5.8 [[Get]](key, receiver) of `proxy` into `result`, a carrier: the member read's and Reflect.get's. `forward`:
+ * the [[Get]] of a target that is no proxy, by default the member read of a key known only at run time.
+ */
 export function proxyGet(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -541,6 +544,8 @@ export function proxyGet(
   key: IrValueId,
   receiver: IrValueId,
   result: IrValueId,
+  forward: (target: IrValueId) => Arm = (target) => (r) =>
+    computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
 ): IrInstr[] {
   return internalMethod(b, instr, proxy, {
     trap: "get",
@@ -558,8 +563,7 @@ export function proxyGet(
       ),
       carried(answer, r),
     ],
-    forward: (target) => (r) =>
-      computedMemberAccess(b.memberAccess, { instr, recv: target, key, mode: { kind: "read", receiver } }, r),
+    forward,
   })(result);
 }
 
@@ -942,15 +946,20 @@ const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   defineProperty,
 };
 
-/** (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. */
+/**
+ * (#8039) What a proxy answers (`MemberAccessBuilders.proxies`), where the program holds proxies. `tag`: `proxyTag`,
+ * whose module reads by this one.
+ */
 export const proxiesOf = (
   program: LegalizationProgram,
   statics: () => ObjectStaticBuilders,
+  tag: (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[],
 ): Pick<MemberAccessBuilders, "proxies"> =>
   holdsFamily(program, "proxy")
     ? {
         proxies: {
           access: (site, result, throwTypeError) => proxyMemberAccess(statics(), site, result, throwTypeError),
+          tag: (instr, proxy, result) => tag(statics(), instr, proxy, result),
           has: (instr, proxy, operand, result) => proxyHas(statics(), instr, proxy, operand, result),
           internal: (instr, trap, proxy, operands, result) => {
             const b = statics();

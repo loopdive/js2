@@ -321,7 +321,7 @@ function fetchJobs(runId) {
   const out = gh([
     "api",
     "--paginate",
-    `repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`,
+    `repos/${REPO}/actions/runs/${runId}/jobs?per_page=30`,
     "--jq",
     ".jobs[] | {id, name, conclusion, html_url, started_at, completed_at, steps: [(.steps // [])[] | {name, conclusion}]}",
   ]);

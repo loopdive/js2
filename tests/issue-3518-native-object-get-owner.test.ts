@@ -10,7 +10,7 @@ import { preparedIrDataMismatch } from "../src/ir/program/data.js";
 import type { Instr, ValType } from "../src/wasm/model/instructions.js";
 import type { IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import type { IrLowerResolver } from "../src/ir/backend/lower-contracts.js";
-import { WasmGcEmitter } from "../src/ir/backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../src/ir/backend/neutral-emitter.js";
 import { irUnitCallableBindingId } from "../src/ir/core/callable-bindings.js";
 import { PhysicalModuleReservations, type FunctionReservation } from "../src/wasm/physical/module-reservations.js";
 import { deriveNativeValueResourcePlan } from "../src/ir/program/native-value-resources.js";
@@ -171,7 +171,6 @@ function fixture(program = original, offset = false) {
   const valueDependencies = { strings: { kind: "native-string" as const, stringPack: strings, scanner } };
   const values = reserveNativeValueResources(tx, valuePlan, valueDependencies);
   const vectorPlan = deriveNativeVectorResourcePlan({
-    anchor: valuePlan.anchor,
     functions: input.projection.prepared.functions,
     abiEntries: program.abi.entries,
     policy: input.projection.prepared.manifest.policy,
@@ -248,6 +247,7 @@ function fixture(program = original, offset = false) {
   const errors = reserveNativeErrorResources(tx, errorRequirements, errorDependencies);
   const descriptorDependencies = {
     access: input.access,
+    mappedArguments: false,
     storage,
     storageDependencies,
     sameValue,
@@ -507,7 +507,7 @@ function runtime(f: Fixture, observers: ReturnType<typeof reserveRuntimeObserver
   const shape = f.sourceOwner.types.shapes.find((row) => row.id === use.shapeId)!;
   const captureTypes = f.source.shapes.find((row) => row.id === use.shapeId)!.captures;
   expect(preparedIrDataMismatch(captureTypes, [{ kind: "val", val: f64 }])).toBeUndefined();
-  const emitter = new WasmGcEmitter(resolver(f)),
+  const emitter = new NeutralEmitter(resolver(f)),
     make: Instr[] = [];
   emitter.emitFuncRef(f.slots.get(use.liftedUnitId)!.handle, make);
   emitter.emitClosureArityOperand(0, make);

@@ -7,7 +7,7 @@
 import type { LazyIteratorMethod } from "../../runtime/contracts/iterator-objects.js";
 import { HELPER_OBJECT_KINDS, type HelperObjectKind } from "../../shared/contracts/iterator-members.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { Algorithm, BuiltinCall } from "./builtin-method-algorithms.js";
 import { LAZY_ITERATOR_OBJECTS, REALM_BRAND } from "./builtin-prototype-keys.js";
 import { requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import { iterResult } from "./dynamic-generators.js";
@@ -215,6 +215,7 @@ function helperReturn(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
 }
 
 /** %IteratorHelperPrototype%'s methods. */
-export const HELPER_METHODS: Readonly<
-  Record<LazyIteratorMethod, (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[]>
-> = { next: helperNext, return: helperReturn };
+export const HELPER_METHODS: Readonly<Record<LazyIteratorMethod, Algorithm>> = {
+  next: helperNext,
+  return: helperReturn,
+};

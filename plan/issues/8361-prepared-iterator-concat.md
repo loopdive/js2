@@ -15,8 +15,8 @@ goal: ir-full-coverage
 sprint: current
 depends_on: [8634]
 related: [8358, 8371, 8397, 8360]
-# 2026-12-23: the rows of %Iterator% and %IteratorHelperPrototype%, their ids and selectors. The catalog is one table whose
-# row builders are private to it; 6 repeated getter rows were folded into one builder on the way.
+# 2026-12-23: the rows of %Iterator% and %IteratorHelperPrototype%, their ids and selectors. The catalog is one table; its
+# row builders are in realm-catalog-rows.ts.
 loc-budget-allow:
   - src/runtime/contracts/native-realm-catalog.ts
 ---
@@ -62,7 +62,8 @@ features. The run on this branch is under "Result".
 
 **When it is held.** A program holds helper objects where it holds iterators and reads a member `concat` that the checker
 does not find declared by another type (an Array's, a String's), and can read a `constructor`: by name, by a computed
-key or from a descriptor. Otherwise every `x.concat(…)` would bring them in. A read of `concat` the source does not
+key or from a descriptor. An async function's frame is of the generator family too, but no iterator the source can hold, so
+it does not count. Otherwise every `x.concat(…)` would bring them in. A read of `concat` the source does not
 spell (`var { concat } = I`, a computed key) aborts by name.
 
 **What #8371 has to add for its helpers.** `map`, `filter`, `take`, `drop` and `flatMap` hold an underlying iterator, which
@@ -77,6 +78,9 @@ protocol steps or the iterator carrier; each new module has one concern; a progr
 more than the getters.
 
 ## Result
+
+With main merged (`97dabd64`, 2026-12-23), **28 of 32** files of `built-ins/Iterator/concat` pass, as
+`scripts/ir-census/prepared-census.mts --harness real` counts them. The numbers below are from before that merge.
 
 **test262**, 1,149 files (`built-ins/Iterator`, the iterator prototypes, `for-of`), `TEST262_COMPILER_PATH=ir`, standalone,
 2026-12-23: 432 pass on the base `07f22762`, **541** on `4f3bf0e0`, none lost.

@@ -13,10 +13,12 @@
 import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { objectToLocaleString, type BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ARRAY_TO_STRING_ID,
+  BUILTIN_RUNG_NAMES,
   ERROR_TO_STRING_ID,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
@@ -39,12 +41,13 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { heldObjectOf } from "./dynamic-object-constructors.js";
-import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { withProxies, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { arrayToString } from "./dynamic-array-join.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 import { bigintMethodAnswer } from "./dynamic-bigint.js";
 import { symbolMethodAnswer } from "./dynamic-symbol.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /** (#7732, #7934) A family primitive's `valueOf` / `toString` at a call: thisBigIntValue's, thisSymbolValue's. */
 const FAMILY_METHOD_ANSWERS = { bigint: bigintMethodAnswer, symbol: symbolMethodAnswer } as const;
@@ -88,6 +91,41 @@ export function identityTest(
   });
   return { instrs, cond, answer };
 }
+
+/** A built-in's algorithm at a call: its answer into `result`. */
+export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+
+/** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
+export const identityRung = (
+  id: string | readonly string[],
+  algorithm: Algorithm,
+  named: Pick<BuiltinRung, "name" | "thisless" | "realmCalls" | "key">,
+): BuiltinRung => ({
+  ...named,
+  ids: typeof id === "string" ? [id] : id,
+  test: (b, call) => identityTest(b, call.instr, id, call.callee, (r) => algorithm(b, call, r)),
+});
+
+/** A Number.prototype method's rung, which `numberDecimalFormat` answers. */
+export const numberMethodRung = (name: Parameters<typeof numberDecimalFormat>[2]) =>
+  identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), { name });
+
+/**
+ * (#8590) The held toLocaleString built-ins besides Array.prototype's: an Array or TypedArray toLocaleString's element
+ * Invoke tests them in place (`dynamic-array-join.ts`). Not filtered by `prototypeMethodNames`, which never collects
+ * `toLocaleString`: that Invoke reaches them whatever the source spells, and the built-in caller keeps them only where
+ * `heldAsValue`.
+ */
+export const localeStringRungs = (program: LegalizationProgram): BuiltinRung[] => [
+  ...(program.objects.wrappers.has("Number") ? [numberMethodRung(BUILTIN_RUNG_NAMES.localeString)] : []),
+  ...(holdsFamily(program, "object")
+    ? [
+        identityRung(objectPrototypeMethodId(BUILTIN_RUNG_NAMES.localeString), objectToLocaleString, {
+          name: BUILTIN_RUNG_NAMES.localeString,
+        }),
+      ]
+    : []),
+];
 
 /**
  * The kinds the `this` of a built-in's call may hold: any for a `detached` call (the built-in caller's); else never
@@ -234,6 +272,25 @@ export const tagAnswer =
     return [...objectTagOf(b, program, instr, receiver, tag, kinds), carried(tag, r)];
   };
 
+/** (#8376) {@link tagAnswer} of a receiver that may be a proxy, which answers it through its internal methods. */
+export const receiverTagAnswer = (
+  b: BuiltinMethodBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  receiver: IrValueId,
+  kinds: readonly CarrierKind[] = b.kinds.kindsOf(receiver),
+): Arm =>
+  kinds.includes("proxy")
+    ? withProxies(
+        b,
+        instr,
+        receiver,
+        (proxies, proxy) => (r) => proxies.tag(instr, proxy, r),
+        (object) => tagAnswer(b, program, instr, object),
+        CARRIER,
+      )
+    : tagAnswer(b, program, instr, receiver, kinds);
+
 /**
  * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
  * `receiver`, the Object constructor's own (`heldObjectOf`): its TypeError for `undefined` and `null`, which only a
@@ -249,7 +306,7 @@ function objectPrototypeMethodTest(
   const { instr, method, receiver } = call;
   const answer: Arm =
     name === "toString"
-      ? tagAnswer(b, program, instr, receiver, thisKinds(b, call))
+      ? receiverTagAnswer(b, program, instr, receiver, thisKinds(b, call))
       : (r) =>
           b.kindChain(
             instr,
@@ -296,6 +353,8 @@ const thisValueKinds = (b: ChainBuilders, call: ConversionCall): readonly Carrie
 /** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
 export interface ConversionMethod {
   readonly ids: readonly string[];
+  /** (#8455) Its name where `ids` varies with the program (`BuiltinRung.key`). */
+  readonly key?: string;
   readonly test: (b: BuiltinMethodBuilders, call: ConversionCall) => BuiltinMethodTest;
 }
 
@@ -323,6 +382,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
       ? [
           {
             ids: wrappers.map((wrapper) => wrapperMethodId(wrapper, name)),
+            key: `wrapper.${name}`,
             test: (b: BuiltinMethodBuilders, { instr, method, receiver, radix }: ConversionCall) =>
               wrapperMethodTest(b, instr, program, name, method, receiver, radix),
           },

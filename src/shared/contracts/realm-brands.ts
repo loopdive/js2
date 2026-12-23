@@ -60,7 +60,7 @@ export const REALM_BRAND = {
   Set: numbered(6),
   WeakMap: numbered(7),
   WeakSet: numbered(8),
-  /** (#8361) An iterator helper object's state, count and kind. */
+  /** (#8361) An iterator helper object's state, count and kind. Issue 8634 reserves 9 and 10 for open changes. */
   iteratorHelper: numbered(11),
 } as const satisfies Readonly<Record<string, RealmBrand>>;
 
