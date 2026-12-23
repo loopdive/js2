@@ -85,9 +85,9 @@ function fromAsync(
   builder.emitSlotWrite(count, builder.emitConst({ kind: "f64", value: 0 }, F64));
   const iteration = openAsyncIteration(builder, items, emitAwait, IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE);
   const arrayLike = builder.collectBodyInstrs(() => {
-    const length = ask(IR_DYN_LENGTH_OF_ARRAY_LIKE, [items], F64);
+    const length = ask(IR_DYN_LENGTH_OF_ARRAY_LIKE, [iteration.opened], F64);
     const below = (): IrValueId => builder.emitBinary("f64.lt", index(), length, irBool());
-    collect([length], below, () => emitAwait(ask(IR_DYN_ARRAY_FROM_GET, [items, index()], DYNAMIC)));
+    collect([length], below, () => emitAwait(ask(IR_DYN_ARRAY_FROM_GET, [iteration.opened, index()], DYNAMIC)));
   });
   const iterated = builder.collectBodyInstrs(() =>
     runAsyncIteration(builder, iteration, ({ step, value }) => collect([], step, value)),

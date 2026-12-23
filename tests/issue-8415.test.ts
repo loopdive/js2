@@ -66,6 +66,22 @@ var fromAsync = Array.fromAsync; list("value", fromAsync([3]));
 Array.fromAsync.call(C, [1]).then(function (c) { say(c instanceof C); });`,
 );
 
+// Without the prelude: a symbol's items abort where a program reads `Symbol` by a computed name, for Array.from too.
+it(
+  "a primitive is the array-like of its object",
+  async () =>
+    printsAsNode(`${TICKS}function size(name, source) { on(name, Array.fromAsync(source).then(function (a) { return a.length; })); }
+size("number", 5); size("boolean", true); size("symbol", Symbol()); size("bigint", 5n);
+Number.prototype.length = 1; Number.prototype[0] = "own"; on("read", Array.fromAsync(5).then(function (a) { return a[0]; })); ticks(9);`),
+  SLOW,
+);
+
+agrees(
+  "the function taken out of Array by a pattern",
+  `var { fromAsync } = Array; list("variable", fromAsync([1, 2]));
+function call({ fromAsync: from }) { return from([3]); } list("parameter", call(Array));`,
+);
+
 agrees(
   "a throw of the mapper, of the mapped promise or of the definition closes the iterator, one before it does not",
   `function thrower() { throw "map"; } function rejecter() { return Promise.reject("mapped"); }

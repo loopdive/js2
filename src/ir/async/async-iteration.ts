@@ -36,6 +36,8 @@ type MethodCall = Pick<DelegatedCall, "mode"> & Partial<DelegatedCall>;
 
 /** The steps of one async iteration, whose answer the frame keeps in slots over its awaits. */
 export interface AsyncIteration {
+  /** The opened value; of an array-like, its object. */
+  readonly opened: IrValueId;
   /** Whether the opened value has no iterator (`IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE`): then no step may run. */
   readonly isArrayLike: () => IrValueId;
   /** Call the method and await its answer, which sets `done` and, unless that is the end, `value`. */
@@ -143,6 +145,7 @@ export function openAsyncIteration(
     parts.either(parts.is(IR_DYN_ASYNC_ITERATION), ofAsync, ofSync);
   const closing: MethodCall = { mode: () => modeOf(builder, "return") };
   return {
+    opened: record,
     isArrayLike: () => parts.is(IR_DYN_ITERATION_ARRAY_LIKE),
     step: (call, readsLastValue) =>
       byKind(

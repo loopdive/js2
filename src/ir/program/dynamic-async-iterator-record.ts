@@ -9,6 +9,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { ASYNC_ITERATOR_PROTOTYPE_ITERATOR_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { arrayLikeItems } from "./dynamic-array-like.js";
 import { asyncGeneratorMethod } from "./dynamic-async-generators.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
@@ -58,7 +59,11 @@ function asyncIteratorOf(b: ObjectStaticBuilders, instr: IrInstr, iterable: IrVa
 }
 
 /** GetIterator(`iterable`, async) (§7.4.4), where an `iterable` with neither method is `lacking`. */
-const openAsyncIterator = (b: ObjectStaticBuilders, instr: Call, lacking: (iterable: IrValueId) => Arm): IrInstr[] =>
+const openAsyncIterator = (
+  b: ObjectStaticBuilders,
+  instr: Call,
+  lacking: (iterable: IrValueId, kind: CarrierKind) => Arm,
+): IrInstr[] =>
   openIteration(b, instr, (iterable, opened) => {
     const slots = slotsOf(b, instr.result!);
     const openAsync =
@@ -77,7 +82,7 @@ const openAsyncIterator = (b: ObjectStaticBuilders, instr: Call, lacking: (itera
     const sync =
       (kind: CarrierKind): Arm =>
       (r) =>
-        iteratorMethodOf(b, instr, iterable, kind, WHAT, opened, lacking(iterable))(r);
+        iteratorMethodOf(b, instr, iterable, kind, WHAT, opened, lacking(iterable, kind))(r);
     return byIterableKind(b, instr, iterable, WHAT, (kind) =>
       symbolMethodOf(b, instr, iterable, kind, WHAT, "asyncIterator", openAsync, sync(kind)),
     )(instr.result!);
@@ -89,9 +94,9 @@ export const dynamicAsyncIteratorOpen = (b: ObjectStaticBuilders, instr: Call): 
 
 /** (#8415) `IR_DYN_ASYNC_ITERATOR_OR_ARRAY_LIKE(items)`: a value with neither method is an array-like. */
 export const dynamicAsyncIteratorOrArrayLike = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
-  openAsyncIterator(b, instr, (items) => (r) => [
+  openAsyncIterator(b, instr, (items, kind) => (r) => [
     ...writeConst(b, slotsOf(b, instr.result!).family, (code) => i32Const(FAMILY_CODES.arrayLike, code)),
-    carried(items, r),
+    ...arrayLikeItems(b, instr, items, kind, WHAT)(r),
   ]);
 
 /** Whether the iteration `instr` asks about has the family `family`. */

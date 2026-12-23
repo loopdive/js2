@@ -87,16 +87,17 @@ lost; programs without `Array.fromAsync` are byte-identical.
 | base `465d6f18e6`, 2026-12-22 | 0 | | |
 | this change alone, `e80128c0c5`, 2026-12-22 | 44 | | |
 | before: PR 8703, `fcdff38dff`, 2026-12-23 | 0 | 45 | 14 |
-| **after: this change merged with it, `d9de93b0cc`, 2026-12-23** | **77** | 45 | 14 |
+| this change merged with it, `d9de93b0cc`, 2026-12-23 | 77 | 45 | 14 |
+| **after: with the two fixes of the review of that merge, on `7daa17c690`, 2026-12-23** | **79** | 45 | 14 |
 
-What stops the other 18 on `d9de93b0cc` (where they stop; the causes were not looked into):
+What stops the other 16 (where they stop; the causes were not looked into):
 
 | Files | Stop |
 | ---: | --- |
 | 6 | a nested async function does not find or cannot capture a name of the function around it: `async-iterable-input`, `async-iterable-input-does-not-await-input`, `sync-iterable-with-rejecting-thenable-closes`, `this-constructor`, `this-constructor-operations`, `returns-promise` |
-| 5 | run-time abort in the property read of the items: `asyncitems-bigint`, `-boolean`, `-number`, `-symbol`, `mapfn-result-awaited-once-per-iteration` |
-| 4 | run-time abort on a value kind the program does not hold: `asyncitems-arraybuffer`, `-arraylike-length-accessor-throws`, `-arraylike-promise`, `thisarg-primitive-sloppy` |
+| 6 | run-time abort on a value kind the program does not hold: `asyncitems-arraybuffer`, `-bigint`, `-symbol`, `-arraylike-length-accessor-throws`, `-arraylike-promise`, `thisarg-primitive-sloppy` |
 | 2 | an awaited value flows into a variable of type any: `this-constructor-with-readonly-elements`, `this-non-constructor` |
+| 1 | run-time abort in a property read: `mapfn-result-awaited-once-per-iteration` |
 | 1 | ToPrimitive of an object in a program that names `Symbol`: `asyncitems-uses-intrinsic-iterator-symbols` |
 
 **Neighbouring files:** 372 files (`Array.from` and `Array.of` in full; samples of `Promise`, `for await` and the async
@@ -107,7 +108,14 @@ caused by this change: a built-in read by a computed name (`Array["from" + "Asyn
 time; an async arrow whose frame would hold a string is refused (#8595); an async iterable whose `next` returns a promise of
 `{ value: Promise, … }` makes the compiler throw before the IR is built.
 
-**Bytes:** `scripts/prepared-byte-identity.mts`, 805 programs, `e80128c0c5` against `1329db0857`: no difference.
+**Review of the merge** (Session O, on `7daa17c690`): release after two fixes, both in. The merge had lost `var { fromAsync } = Array`,
+because the survey of built-ins read as values was asked before it was filled, and a primitive source (`Array.fromAsync(5)`)
+aborted; it takes `arrayLikeItems` now, as `Array.from` does.
+
+**Still open, and older than this change:** `Array.from(Symbol())` aborts at run time in a program that reads `Symbol` by a computed name (`Symbol[kind]`), on `fcdff38dff` without this change too, and so does `Array.fromAsync(Symbol())`.
+
+**Bytes:** `scripts/prepared-byte-identity.mts`, 805 programs: no difference, `e80128c0c5` against `1329db0857`, and on the
+merge, with and without the two fixes, against `fcdff38dff`.
 
 **Node is no reference where an iterator closes.** V8's `Array.fromAsync` calls `return` after a failed step of the
 iterator, which §23.1.2.1 does not, so it settles one job later (node 22.23.5 and 24.22.3), and it does not settle where

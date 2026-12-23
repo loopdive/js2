@@ -153,6 +153,8 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
         bindings.add(text);
       else reads.add(text);
     },
+    /** Whether the source reads `name` as a value; {@link reserve} decides which of these reads may answer a built-in. */
+    reads: (name: string): boolean => reads.has(name),
     reserve(values: Set<string>, families: Set<RealmFamily>, indirect: boolean) {
       // (#8686) An error whose `stack` the source names may be caught, or be the reason of a rejected promise.
       if (reads.has(ERROR_STACK) && (families.has("promise") || sourceFiles.some(readsCatchPayload)))
@@ -610,7 +612,7 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   if (listsOwnKeys) realmFamilies.add("array").add("symbol");
-  if (generatorObjects) reserveFromAsync(realmFamilies, memberNames.has("fromAsync") || methodValues.has("fromAsync"));
+  if (generatorObjects) reserveFromAsync(realmFamilies, memberNames.has("fromAsync") || methods.reads("fromAsync"));
   if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
