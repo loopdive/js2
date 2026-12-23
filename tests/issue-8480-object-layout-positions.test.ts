@@ -17,10 +17,11 @@ import { derivedConstructorPrototype } from "../src/runtime/wasmgc/values/builti
 import { buildPrimitiveWrapperDataDefinition } from "../src/runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { buildLinkConstructorHeritageDefinition } from "../src/runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildStringOwnKeysDefinition } from "../src/runtime/wasmgc/values/string-own-keys-body.js";
-import type { Instr } from "../src/wasm/model/instructions.js";
+import type { LoweredInstr } from "../src/wasm/model/neutral-instructions.js";
 import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
 import type { FieldDef } from "../src/wasm/model/module-records.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const I32: FieldDef = { name: "field", type: { kind: "i32" }, mutable: true };
 
@@ -59,7 +60,7 @@ const operands = <T extends object>(known: Partial<T>): T =>
   new Proxy(known, {
     get: (target, key) => (key in target ? target[key as keyof T] : String(key).startsWith("throw") ? () => [] : 1),
   }) as T;
-type Body = (firstSlot: number) => Instr[];
+type Body = (firstSlot: number) => readonly LoweredInstr[];
 
 const BODIES: Readonly<Record<string, Body>> = {
   "date-time": (slot) => readRealmDateTime(CARRIER, slot).body,
@@ -131,7 +132,7 @@ const BODIES: Readonly<Record<string, Body>> = {
 
 function ofCarrier<T extends { readonly firstSlot: number }>(
   type: keyof T,
-  bodies: Readonly<Record<string, (d: T) => { readonly body: Instr[] }>>,
+  bodies: Readonly<Record<string, (d: T) => { readonly body: LoweredInstr[] }>>,
 ): Record<string, Body> {
   return Object.fromEntries(
     Object.entries(bodies).map(([name, build]) => [
@@ -141,11 +142,11 @@ function ofCarrier<T extends { readonly firstSlot: number }>(
   );
 }
 
-/** The body's instructions in order, with the ordinary fields' end `slot` taken off each slot access. */
-function relative(body: Instr[], slot: number): { instructions: string[]; slots: number } {
+/** The body's WasmGC instructions in order, with the ordinary fields' end `slot` taken off each slot access. */
+function relative(body: readonly LoweredInstr[], slot: number): { instructions: string[]; slots: number } {
   let slots = 0;
   const instructions: string[] = [];
-  walkInstructions(body, (instr) => {
+  walkInstructions(neutralToGc(body), (instr) => {
     const access = (instr.op === "struct.get" || instr.op === "struct.set") && instr.typeIdx === CARRIER;
     const offset = access ? instr.fieldIdx - slot : -1;
     if (offset >= 0) slots++;
@@ -168,7 +169,7 @@ describe("slot accesses follow the ordinary object's field count (#8480)", () =>
       firstSlot: count,
     });
     const copied: number[] = [];
-    walkInstructions(buildLinkConstructorHeritageDefinition(kernel, 901).body, (instr) => {
+    walkInstructions(neutralToGc(buildLinkConstructorHeritageDefinition(kernel, 901).body), (instr) => {
       if (instr.op === "struct.get" && instr.typeIdx === CARRIER) copied.push(instr.fieldIdx);
     });
     expect(copied).toStrictEqual(Array.from({ length: count }, (_, field) => field));
