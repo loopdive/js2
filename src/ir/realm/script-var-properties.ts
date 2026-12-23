@@ -11,7 +11,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
-import { isModuleInitVarList } from "../../shared/var-declaration-lists.js";
+import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -35,6 +35,7 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
+  repeatedGlobals: RepeatedGlobals,
   libraryNames: readonly string[],
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
@@ -175,6 +176,7 @@ export function scriptVarProperties(
         const { name, declaration } = entry;
         const fromLibrary = libraryNames.includes(name.text);
         if ((dynamicScope && !fromLibrary) || !(globalEscapes || observed.has(name.text))) continue;
+        const symbol = checker.getSymbolAtLocation(name);
         if (
           (!fromLibrary &&
             (isProvidedGlobalName(name.text) || REALM_GLOBAL_NAMES.has(name.text) || name.text === "globalThis")) ||
@@ -184,13 +186,9 @@ export function scriptVarProperties(
           declaration.parent.parent.parent !== script ||
           declaration.type ||
           moduleDeclares(script, name.text, true) ||
-          annexBWritesScriptBinding(script, name.text)
+          annexBWritesScriptBinding(script, name.text) ||
+          !symbol?.declarations?.includes(declaration)
         ) {
-          unavailable.add(name.text);
-          continue;
-        }
-        const symbol = checker.getSymbolAtLocation(name);
-        if (!symbol?.declarations?.includes(declaration)) {
           unavailable.add(name.text);
           continue;
         }
@@ -313,17 +311,23 @@ export function scriptVarProperties(
     },
     /**
      * (#8045) The keys GlobalDeclarationInstantiation creates on the global object, in creation order; (#8143) whether
-     * code may read a key of the global object that neither they nor the created keys name.
+     * code may read a key of the global object that neither they nor the created keys name; (#7672) the `var`s that bind
+     * nothing.
      */
     declaredIn: (file: ts.SourceFile) =>
       file === script && scriptGoal
         ? {
-            declaredProperties: scriptGlobalDeclarationKeys(script)?.filter((name) => !libraryNames.includes(name)),
+            declaredProperties: createdDeclarationKeys(script, [...repeatedGlobals.values(), ...libraryNames]),
             readsUnstoredKeys,
+            repeatedGlobals,
           }
         : undefined,
   };
 }
+
+/** {@link scriptGlobalDeclarationKeys} without the names the global object has `existing` properties of (#7672, #8373). */
+const createdDeclarationKeys = (script: ts.SourceFile, existing: readonly string[]): readonly string[] | undefined =>
+  scriptGlobalDeclarationKeys(script)?.filter((name) => !existing.includes(name));
 
 export function excludedGlobalKey(name: string): boolean {
   return (

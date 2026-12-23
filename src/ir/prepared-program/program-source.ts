@@ -1399,7 +1399,7 @@ export function prepareIrProgramSources(
     );
     const { scriptVarProperties, ambientThisMayBeGlobal, blockFunctions } = dynamicContracts;
     const propertyBackedDeclaration = (node: ts.Node) =>
-      code.publishingEvalSources.has(node.getSourceFile()) || scriptVarProperties?.owns(node) === true;
+      code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.declaresGlobalProperty(node);
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       startup.push(

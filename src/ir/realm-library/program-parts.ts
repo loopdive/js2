@@ -45,6 +45,17 @@ export function partOf(sources: Sources, node: ts.Node): Sources {
   return libraries.find((part) => part.includes(file)) ?? own;
 }
 
+/** `answer` of the part of `sources` a node belongs to. */
+export function perPart<N extends ts.Node, T>(
+  sources: Sources,
+  answer: (part: Sources) => (node: N) => T,
+): (node: N) => T {
+  const parts = programParts(sources);
+  if (parts.length === 1) return answer(sources);
+  const answers = new Map(parts.map((part) => [part, answer(part)]));
+  return (node) => answers.get(partOf(sources, node))!(node);
+}
+
 /** `dependencies` in which every source of the program also depends on each library: startup runs those first. */
 export function librariesFirst(
   sources: Sources,

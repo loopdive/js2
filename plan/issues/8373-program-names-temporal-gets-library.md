@@ -228,6 +228,15 @@ a program without one. Both are now `globalObjectOwner` (`src/ir/program/startup
 own that binds the realm. The inventory names a library's source `realm-library`, so the check of the prepared program
 exempts a library and nothing else.
 
+## Merge with the queue train (2026-12-23)
+
+Main split `programDynamicContracts` (#8606); the questions per part moved with it to `source-program-facts.ts`, and
+`perPart` to `program-parts.ts`. #7672's repeated globals (`var Math;`) are looked for in the program's own sources.
+They bind nothing for any reader, so each part is asked with them. They and a library's names stay two inputs of the
+Script's variables: such a `var` leaves the realm's constant, a library's global is a property the Script writes. Only
+the list of keys the Script creates treats them alike. 41 test262 files that name no library key give the same bytes (26)
+or refusal (15) as `e9ab658788`.
+
 ## Found on the way
 
 - A function that returns a top-level string `const` stopped on main: #8769, which this change builds on.
