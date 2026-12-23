@@ -349,8 +349,8 @@ export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperCo
  * of its functions that its site does not answer (`get`, `set`, …) is the caller's named abort, or (#8071) names
  * `Promise`, whose resolving functions the program calls as values, or (#8136) names `Intl`: a call of a service
  * without `new` is the caller's named abort, or (#8347) may build an argument list from an array-like
- * (`argumentLists`), which the dispatcher's list loop reads through the caller, or (#8361) makes a lazy iterator,
- * whose `next` only the caller runs.
+ * (`argumentLists`), which the dispatcher's list loop reads through the caller, (#8361) makes a lazy iterator, whose
+ * `next` only the caller runs, or (#8602) names `Proxy`: the caller runs a proxy's [[Call]].
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
@@ -359,8 +359,9 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
   objects.realmFamilies.has("reflect") ||
   objects.realmFamilies.has("promise") ||
   objects.realmFamilies.has("intl") ||
-  objects.argumentLists === true ||
-  objects.realmFamilies.has("lazyIterator");
+  objects.realmFamilies.has("proxy") ||
+  objects.realmFamilies.has("lazyIterator") ||
+  objects.argumentLists === true;
 
 /** Whether `families` hold generator objects, or iterator objects of any kind. */
 export const holdsIteratorFamily = (families: ReadonlySet<RealmFamily>): boolean =>

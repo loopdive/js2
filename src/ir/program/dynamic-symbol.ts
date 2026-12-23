@@ -455,7 +455,7 @@ export function exoticToPrimitive(
 ): IrInstr[] {
   const [method, absent] = [b.fresh(), b.fresh()];
   const convert: Arm = (r) => {
-    const callable = b.fresh();
+    const callable = b.callable(instr, method);
     const invoke: Arm = (dest) => {
       const text = b.fresh(),
         arg = b.fresh(),
@@ -476,8 +476,8 @@ export function exoticToPrimitive(
       ];
     };
     return [
-      b.intrinsic(instr, "js.value.is_function", [method], callable),
-      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+      ...callable.instrs,
+      b.branch(callable.cond, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
     ];
   };
   return [
