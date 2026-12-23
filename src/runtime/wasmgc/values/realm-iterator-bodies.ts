@@ -6,6 +6,7 @@
  * iteration kind (its selector). A collection iterator's index is that of the next entry of the collection's storage
  * it reads; a String iterator's, the code unit its next code point starts at.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
@@ -24,7 +25,7 @@ export interface IteratorCreateOperands extends IteratorOperands {
   /** The realm's initializer and the global holding the iterator's prototype once it has run. */
   readonly initializer: FuncHandle;
   readonly prototype: number;
-  readonly brand: number;
+  readonly brand: RealmBrand;
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
