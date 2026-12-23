@@ -135,6 +135,14 @@ it.each([
     "an accessor of the first part",
     "let r; for (let i = 0, o = { get v() { return i; } }; i < 3; i++) r = o.v; return r;",
   ],
+  [
+    "the first part, beside one in the body,",
+    "const fs = []; for (let i = 0, g = () => i; i < 3; i++) { fs.push(() => i); fs.push(g); } return fs.map((q) => q()).join();",
+  ],
+  [
+    "the condition, beside one in the body that writes,",
+    "const fs = []; for (let i = 0; fs.push(() => i), i < 3; i++) { fs.push(() => i++); } return fs.map((q) => q()).join();",
+  ],
 ])(
   "refuses a closure in %s of the head by name",
   async (_where, body) => {

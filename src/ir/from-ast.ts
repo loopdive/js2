@@ -79,7 +79,6 @@ import { isPlannedScriptVarClosure } from "./functions/function-member-closure-p
 import {
   updatedIdentifier,
   isCommaExpression,
-  isLexicalBindingWrite,
   isNonReferenceName,
   skipOuterExpressions,
   stripParens as peelParensExpr,
