@@ -71,13 +71,63 @@ var out = [b.byteLength, one(DataView, b).byteLength, two(Proxy, { x: 3 }, {}).x
   );
 });
 
+describe("#8654 the Errors, whose shared arm converts the message once", () => {
+  it(
+    "makes the called Error, with its message, cause and prototype",
+    () =>
+      agrees(`var make = function (C, m, o) { return new C(m, o); }, throwing = { toString: function () { throw 5; } };
+var all = [Error, TypeError, RangeError, SyntaxError, EvalError, URIError, ReferenceError], out = "";
+all.forEach(function (C) {
+  var e = make(C, { toString: function () { return "q"; } }, { cause: 3 });
+  out += [e.name, e.message, e.cause, e instanceof C, Object.getPrototypeOf(e) === C.prototype,
+    make(C).hasOwnProperty("message"), make(C, "m", {}).hasOwnProperty("cause")].join() + "|";
+  try { make(C, throwing); } catch (x) { out += x === 5; }
+});`),
+    SLOW,
+  );
+});
+
+describe("#8654 a program holds the constructions only where it constructs through a value", () => {
+  const held = async (source: string): Promise<boolean> => {
+    const { success, binary } = await compileAfterRpc(source, preparedOptions());
+    expect(success).toBe(true);
+    return Buffer.from(binary).includes("__held_construct");
+  };
+  const program = (code: string) => `var top = [1].length, k = [Map, Error, Array]; ${code}
+export function run() { return top; }`;
+
+  it.each([
+    ["instanceof a parameter", `var is = function (x, C) { return x instanceof C; }; is(k, Map);`],
+    ["a source function", `var F = function () {}, G = class {}; function H() {} new F(); new G(); new H();`],
+    ["a realm constructor by name", `new Map([[1, 2]]); new Error("x");`],
+    ["Reflect.construct of a source function", `Reflect.construct(function () {}, []);`],
+    [
+      "Reflect.construct with a newTarget",
+      `var c = function (f) { Reflect.construct(function () {}, [], f); }; c(Map);`,
+    ],
+  ])("none for %s", async (_, code) => expect(await held(program(code))).toBe(false), SLOW);
+
+  it.each([
+    ["a parameter", `var n = function (C) { return new C(); }; n(Map);`],
+    ["an element", `new k[0]();`],
+    ["a function's name that is written", `function F() {} F = Map; new F();`],
+    [
+      "a name one scope gives a function and another a value",
+      `function F() {} var n = function (F) { new F(); }; n(Map);`,
+    ],
+    ["a loop's binding", `for (var C of k) new C();`],
+    ["Reflect.construct as a value", `var c = Reflect.construct; c(k[0], []);`],
+  ])("one for %s", async (_, code) => expect(await held(program(code))).toBe(true), SLOW);
+});
+
 describe("#8654 a call without `new`, and Reflect.construct", () => {
   it(
     "calls: a TypeError where the constructor needs `new`, a value from Error, Array and RegExp",
     () =>
       agrees(`var call = function (u, a) { return u(a); }, none = function (u) { return u(); }, re = /a/;
+var made = (function (u) { return new u(); })(Map);
 var many = function (u) { return u(1, undefined, 3, 4, 5); }, T = { E: Error, A: Array, M: Map };
-var out = [call(RangeError, "z") instanceof RangeError, call(RangeError, "z").message, none(Error).message, none(Array).length,
+var out = [made.size, call(RangeError, "z") instanceof RangeError, call(RangeError, "z").message, none(Error).message, none(Array).length,
   call(Array, 3).length, many(Array).length, 1 in many(Array), many(Array)[4], call(RegExp, "b").test("abc"),
   call(RegExp, re) === re, ["a", "b"].map(Error)[1].message, T.E("ab").message, T.A(1, 2, 3).length,
   Array.apply(null, [1, 2, 3, 4]).length].join("|");
@@ -85,6 +135,19 @@ var out = [call(RangeError, "z") instanceof RangeError, call(RangeError, "z").me
   try { call(u, []); out += "|no"; } catch (e) { out += "|" + (e instanceof TypeError); }
 });
 try { T.M(); } catch (e) { out += "|" + (e instanceof TypeError); }`),
+    SLOW,
+  );
+
+  it(
+    "calls one by its own call or apply, as an array callback, or by the name given it, in a program without `new` of a value",
+    () =>
+      agrees(`var E = RangeError, A;
+A = Array;
+function Mine(m) { this.message = Error.call(this, m).message; }
+Mine.prototype = Object.create(Error.prototype);
+var out = [new Mine("abc").message, new Mine("d") instanceof Error, Array.apply(null, [1, 2, 3]).length,
+  Array.apply(null, Array(4)).length, ["a", "bb"].map(Error)[1].message, RegExp.call(null, "a+").test("caa"),
+  E("m") instanceof RangeError, A(3).length].join("|");`),
     SLOW,
   );
 
@@ -110,15 +173,26 @@ describe("#8654 what stays an abort by name", () => {
       `var s = Symbol("q"), make = function (u, a) { return new u(a); }; make(RegExp, "a");`,
       "RegExp through a value: dynamic operation RegExp construction with a possible Symbol.match override has no Prepared intrinsic",
     ],
-    [
-      "Date without new",
-      `var call = function (u, a) { return u(a); }; call(Date, 3);`,
-      "Date called as a function needs Date.prototype.toString",
-    ],
+    ["Date without new", `Date.call(null, 3);`, "Date called as a function needs Date.prototype.toString"],
     [
       "another newTarget",
       `var make = function (u, a, n) { return Reflect.construct(u, a, n); }; make(Map, [], function () {});`,
       "Reflect.construct of a built-in target",
+    ],
+    [
+      "the target itself as newTarget",
+      `var make = function (u, a) { return Reflect.construct(u, a, u); }, one = function (u) { return new u(); }; one(Map); make(Map, []);`,
+      "Reflect.construct of a built-in target",
+    ],
+    [
+      "a Date of an object, as by name",
+      `var make = function (u, a) { return new u(a); }; make(Date, { valueOf: function () { return 7; } });`,
+      "Date construction needs string parsing or ToPrimitive",
+    ],
+    [
+      "a call through a parameter where nothing is constructed through a value",
+      `var call = function (u, a) { return u(a); }; call(Error, "m");`,
+      "call through a value of a built-in the realm cannot call",
     ],
     ["a bound constructor", `var B = Map.bind(null), f = function () {}; new B();`, "new on a bound built-in function"],
     [

@@ -530,7 +530,7 @@ export function legalizeDynamicValues(
         const candidate = guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined;
         const ordinary = (r: IrValueId) => dynamicConstruct(functionOperations, { ...instr, result: r }, candidate);
         // (#7978) A TypedArray constructor reached through a value is constructed as one named in the source, (#8142)
-        // and so is a held wrapper constructor.
+        // (#8654) and so is any other held constructor.
         return constructHeldThroughValue(
           objectStatics,
           instr,

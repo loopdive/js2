@@ -311,7 +311,7 @@ export function isValueReference(identifier: ts.Identifier): boolean {
 }
 
 /** The `Array.prototype` methods whose first argument is a callback they only call (§23.1.3). */
-const ARRAY_CALLBACK_METHODS: ReadonlySet<string> = new Set([
+export const ARRAY_CALLBACK_METHODS: ReadonlySet<string> = new Set([
   "every",
   "filter",
   "find",

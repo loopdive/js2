@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8441, #8654) The construction of a realm constructor over an argument list known only at run time: a `super(…)`'s
- * (`dynamic-builtin-super.ts`), and `Reflect.construct`'s or a call's through a value (`dynamic-held-constructors.ts`). It is the family's own construction (`dynamic-realm-construction.ts`) over the
- * arguments it reads.
+ * (`dynamic-builtin-super.ts`), and `Reflect.construct`'s or a call's through a value (`dynamic-held-constructors.ts`).
+ * It is the family's own construction (`dynamic-realm-construction.ts`) over the arguments it reads.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";

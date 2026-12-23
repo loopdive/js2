@@ -3,7 +3,7 @@
  * (#8142) The realm constructors a value of the program may be, called and constructed through that value
  * (`[].map(String)`, `var N = Number; new N(1)`): by the callee's identity with the realm's function object, each is
  * the construction its family writes for the global's own call or `new` (`dynamic-realm-construction.ts`). Held: those of
- * `VALUE_CONSTRUCTORS` the source reads as values (`ProgramObjects.methodValues`, `source-plain-objects.ts`).
+ * `VALUE_CONSTRUCTORS` in `ProgramObjects.methodValues` (`source-held-constructors.ts` says which those are).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
@@ -34,21 +34,21 @@ const heldConstructors = (objects: ProgramObjects): readonly RealmConstructor[] 
 const isShort = ({ family }: RealmConstructor): boolean => family === "wrapper" || family === "object";
 
 /** (#8654) Whether the program holds a constructor whose `new` is the shared function's (`HELD_CONSTRUCT_HELPER`). */
-export const sharesHeldConstruct = (objects: ProgramObjects): boolean =>
+const sharesHeldConstruct = (objects: ProgramObjects): boolean =>
   heldConstructors(objects).some((ctor) => !isShort(ctor));
 
 /**
- * `construct` of the held `ctor`, behind the test of its identity. A program that reaches it with operands the realm has
+ * `construct` of the held constructor `name`, behind the test of its identity. A program that reaches it with operands the realm has
  * no intrinsic for ends there by name; its function is not refused for a callee it may never meet.
  */
 const orAbort =
-  (b: ObjectStaticBuilders, instr: IrInstr, ctor: RealmConstructor, construct: Arm): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, name: string, construct: Arm): Arm =>
   (r) => {
     try {
       return construct(r);
     } catch (error) {
       if (!(error instanceof DynamicValueGap)) throw error;
-      return b.abort(instr, `${ctor.name} through a value: ${error.message}`, r);
+      return b.abort(instr, `${name} through a value: ${error.message}`, r);
     }
   };
 
@@ -79,7 +79,7 @@ function calledThroughValue(
   result: IrValueId,
 ): IrInstr[] {
   const called = (args: readonly IrValueId[]): Arm =>
-    orAbort(b, call.instr, ctor, (r) => dynamicRealmConstruction(b, { ...call.instr, result: r }, ctor, args));
+    orAbort(b, call.instr, ctor.name, (r) => dynamicRealmConstruction(b, { ...call.instr, result: r }, ctor, args));
   // A call of these constructs (§20.5.1.1, §23.1.1.1 step 1).
   if (ctor.family === "error" || ctor.family === "array") return sharedConstruct(b, call, result);
   if (call.argumentVector === undefined) return called(call.args)(result);
@@ -95,7 +95,7 @@ const identityTests = (
   ctors: readonly RealmConstructor[],
   callee: IrValueId,
   construct: (ctor: RealmConstructor) => Arm,
-) => ctors.map((ctor) => () => identityTest(b, instr, ctor.id, callee, orAbort(b, instr, ctor, construct(ctor))));
+) => ctors.map((ctor) => () => identityTest(b, instr, ctor.id, callee, orAbort(b, instr, ctor.name, construct(ctor))));
 
 /** `ask`'s object, or `otherwise` where it is the null carrier. */
 const answeredOr =

@@ -46,7 +46,6 @@ import {
   legalizeDynamicValues,
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
-import { sharesHeldConstruct } from "../program/dynamic-held-constructors.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { programObjects } from "../objects/source-plain-objects.js";
@@ -709,10 +708,7 @@ export function programDynamicContracts(
   // Other such programs still convert in place.
   const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (builtinCaller ||
-    sharesHeldConstruct(objects) ||
-    objects.realmFamilies.has("array") ||
-    objects.realmFamilies.has("json")
+    (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
       ? sharedFunctionFallback
       : undefined);
   let program: LegalizationProgram | undefined;

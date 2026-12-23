@@ -5,7 +5,8 @@
 // - V8's own error keys (`stack`, `captureStackTrace`, `stackTraceLimit`) refuse by name: the realm answers the
 //   specification, the engine beside it V8. (ES2022's `options.cause` is answered: #8108.)
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
-// - The constructor called through another value (a variable) is answered: #8654.
+// - The constructor called through another value (a variable) is answered: #8654, but in a program that
+//   constructs nothing through a value, one that reaches a parameter is the abort.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
 // - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
