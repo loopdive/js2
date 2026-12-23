@@ -63,7 +63,7 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
       [`${name}.k = 1;`, name] as const,
       [`Object.defineProperty(${name}, "k", {value: 1});`, name] as const,
     ]),
-  )("an expando statement keeps the name pristine and lets it escape: %s", (source, name) => {
+  )("an expando statement keeps the name pristine and folds no other member: %s", (source, name) => {
     expect(facts(source, name)).toEqual({ pristine: true, fold: false });
   });
 
@@ -84,6 +84,14 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
     ["an alias", "var N = Number; N.isNaN = 1;"],
     ["a parameter", "function w(x) { x.isNaN = 1; } w(Number);"],
     ["an element write", 'Number["isNaN"] = 1;'],
+    ["a shorthand property", "var o = {Number};"],
+    ["a comparison", "var same = Number === Number;"],
+  ])("lets the name escape: %s", (_label, source) => {
+    expect(facts(source, "Number")).toEqual({ pristine: true, fold: false });
+  });
+
+  // The name stays inside these: the key they write stops the fold.
+  it.each([
     ["a compound write", "Number.isNaN += 1;"],
     ["++", "Number.isNaN++;"],
     ["delete", "delete Number.isNaN;"],
@@ -92,9 +100,7 @@ describe("#7350 slice 1 — the pristine and escape facts", () => {
     ["a for-in target", "for (Number.isNaN in {a: 1});"],
     ["__defineGetter__", 'Number.__defineGetter__("isNaN", function () {});'],
     ["__defineSetter__", 'Number.__defineSetter__("isNaN", function () {});'],
-    ["a shorthand property", "var o = {Number};"],
-    ["a comparison", "var same = Number === Number;"],
-  ])("lets the name escape: %s", (_label, source) => {
+  ])("writes the key: %s", (_label, source) => {
     expect(facts(source, "Number")).toEqual({ pristine: true, fold: false });
   });
 
