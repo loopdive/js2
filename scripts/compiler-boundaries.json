@@ -145,6 +145,7 @@
         "src/ir/analysis/promise-plan-abi.ts",
         "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
+        "src/ir/analysis/least-fixpoint.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
@@ -2315,6 +2316,14 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "The dense-array fill and reduction shapes from-ast lowers without a growing array; pure AST questions that move with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/bindings/global-typeof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "from-ast's half of the constant typeof of a global, by its bare name or as a member of the global object (#8754); moves with identifier-read.ts."
     },
     {
       "path": "src/ir/bindings/identifier-read.ts",
@@ -12836,6 +12845,11 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/least-fixpoint.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/lattice.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -12924,6 +12938,14 @@
       "destination": "ir-core",
       "owner": "7144-ir-shared-operand-admissibility-predicate",
       "nextBoundary": "Key the shared operand / write admissibility predicates on an IR operator enum instead of the TS SyntaxKind so the module leaves the frontend wrapper."
+    },
+    {
+      "path": "src/ir/analysis/condition-position.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7338",
+      "nextBoundary": "TypeScript-AST rule for the positions that ask a value only for its truth, shared by the wrapper constructions and from-ast (#8754); moves with the frontend inventory split."
     },
     {
       "path": "src/ir/analysis/carrier-expression.ts",
@@ -19017,6 +19039,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/body-readers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/runtime-demands.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20384,6 +20411,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-brands.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-species.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20537,6 +20569,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-tag.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20683,6 +20720,16 @@
       "path": "src/wasm/physical/numeric-signatures.ts",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/shared/contracts/atomics-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }

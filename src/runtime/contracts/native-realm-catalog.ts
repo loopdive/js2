@@ -17,6 +17,7 @@ import {
   PROMISE_ABSTRACT_FUNCTIONS,
   PROMISE_FAMILY,
 } from "../../shared/contracts/promise-members.js";
+import { ATOMICS_OBJECT as ATOMICS } from "../../shared/contracts/atomics-methods.js";
 import { REFLECT_OBJECT as REFLECT } from "../../shared/contracts/reflect-methods.js";
 import type { RealmMethod as Method } from "../../shared/contracts/realm-method.js";
 import {
@@ -230,9 +231,9 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (OrdinaryDelete, §10.1.10.1).
+ * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
  */
-export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2 } as const;
+export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
 /**
  * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
  * catalog data (keys, catalog ids) or as the instructions pushing each.
@@ -247,36 +248,7 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
     readonly blocking: number;
   }[];
 }
-/**
- * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
- * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
- */
-export const REALM_BRAND = {
-  error: 0x800,
-  array: 0x1000,
-  arrayBuffer: 0x2000,
-  regexp: 0x4000,
-  date: 0x8000,
-  dataView: 0x10000,
-  typedArray: 0x20000,
-  arguments: 0x40000,
-  /** (#8038) A generator object's [[GeneratorState]] and frame (`realm-generator-bodies.ts`). */
-  generator: 0x80000,
-  /**
-   * (#8038) A generator function, on its bag (`source-function-object-bodies.ts`): (#8130) its [[Prototype]] is
-   * %GeneratorFunction.prototype%.
-   */
-  generatorFunction: 0x100000,
-  /** (#8114) An array iterator's [[IteratedObject]], [[ArrayIteratorNextIndex]] and [[IterationKind]]. */
-  arrayIterator: 0x1000000,
-  /** (#8126) A Map iterator's and a Set iterator's slots, as an array iterator's (`realm-iterator-bodies.ts`). */
-  mapIterator: 0x2000000,
-  setIterator: 0x4000000,
-  /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
-  stringIterator: 0x8000000,
-  /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
-  sharedArrayBuffer: 0x10000000,
-} as const;
+export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
@@ -389,6 +361,8 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "toLocaleLowerCase",
   "toLocaleUpperCase",
   "trim",
+  "trimStart",
+  "trimEnd",
   "indexOf",
   "lastIndexOf",
   STRING_MATCH_METHOD,
@@ -618,10 +592,10 @@ const MATH: PlainObject = {
 const CONSOLE: PlainObject = {
   name: "console",
   methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-  // A host's console has more members (`table`, `createTask`, …), which the realm does not model: a read of any other
-  // key is the run-time abort, never an `undefined` the host would not answer.
+  // A host's console has more members (`table`, …): a read of one is the run-time abort, never a wrong `undefined`.
   identityOnly: CONSOLE_METHODS,
   enumerable: true,
+  tagged: true,
 };
 /**
  * (#7771) §25.5: the JSON object with every method as a function value. The realm answers `parse`
@@ -1814,6 +1788,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
     ...sharedBufferRows(),
+    ...plainObjectRows(ATOMICS),
     ...UNLISTED_MEMBER_ROWS,
   ]);
   return rows.map((row) => ({
@@ -1913,6 +1888,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   ...Object.values(AWAIT_FUNCTIONS).map(({ id }) => id),
   // (#8136) Appended, so no earlier selector moves.
   ...intlRows().map(({ id }) => id),
+  ...plainObjectIds(ATOMICS),
   // (#8150) Appended, so no earlier selector moves.
   ...REGEXP_LEGACY_STATIC_IDS,
   // (#8154) Appended, so no earlier selector moves.

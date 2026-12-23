@@ -138,6 +138,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.toString%",
       "%String.prototype.toUpperCase%",
       "%String.prototype.trim%",
+      "%String.prototype.trimEnd%",
+      "%String.prototype.trimStart%",
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
@@ -474,6 +476,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SharedArrayBuffer%",
       "%get SharedArrayBuffer.prototype.byteLength%",
       "%SharedArrayBuffer.prototype.slice%",
+      // (#8540) the Atomics functions
+      "%Atomics.add%",
+      "%Atomics.and%",
+      "%Atomics.compareExchange%",
+      "%Atomics.exchange%",
+      "%Atomics.isLockFree%",
+      "%Atomics.load%",
+      "%Atomics.notify%",
+      "%Atomics.or%",
+      "%Atomics.store%",
+      "%Atomics.sub%",
+      "%Atomics.wait%",
+      "%Atomics.xor%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

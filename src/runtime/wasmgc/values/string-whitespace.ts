@@ -34,20 +34,31 @@ export function skipLeadingWhitespace(
   });
 }
 
+/** Move `end` back before the trailing whitespace of the UTF-16 range [start, end); `code` is scratch. */
+export function skipTrailingWhitespace(
+  dataType: number,
+  data: number,
+  start: number,
+  end: number,
+  code: number,
+): Instr[] {
+  return whileLoopInstrs([
+    get(end),
+    get(start),
+    { op: "i32.le_s" },
+    { op: "br_if", depth: 1 },
+    ...breakUnlessWhitespace(dataType, data, [get(end), one, { op: "i32.sub" }], code),
+    get(end),
+    one,
+    { op: "i32.sub" },
+    { op: "local.set", index: end },
+  ]);
+}
+
 /** Narrow the UTF-16 range [start, end) in place. Offsets are absolute in the flat string's data. */
 export function trimStringBounds(dataType: number, data: number, start: number, end: number, code: number): Instr[] {
   return [
     ...skipLeadingWhitespace(dataType, data, start, end, code),
-    ...whileLoopInstrs([
-      get(end),
-      get(start),
-      { op: "i32.le_s" },
-      { op: "br_if", depth: 1 },
-      ...breakUnlessWhitespace(dataType, data, [get(end), one, { op: "i32.sub" }], code),
-      get(end),
-      one,
-      { op: "i32.sub" },
-      { op: "local.set", index: end },
-    ]),
+    ...skipTrailingWhitespace(dataType, data, start, end, code),
   ];
 }
