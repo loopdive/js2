@@ -93,7 +93,8 @@ resumed run. A child that dies before it is ready ends the run.
 
 A module is provided when the compiler's resolver finds its source inside the
 Node checkout and, for a `require`, Node's own resolver finds the same file, or
-when a `require` names one of Node's modules that loads on js2's bindings (#8802). A
+when a `require` in a program without ES modules names one of Node's modules that
+loads on js2's bindings (#8802), which `process` never does. A
 `require` inside a function, a branch or a `try` is listed as
 `conditionalModules`. A missing one refuses the file too, after those every load
 needs: the program could catch the abort.

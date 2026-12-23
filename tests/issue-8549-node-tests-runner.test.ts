@@ -51,6 +51,25 @@ function graphOf(files: Record<string, string>) {
   return loadTestGraph(join(root, "main.js"), root, new NodeLibrary(root));
 }
 
+/** Node's `lib/` in a few lines, so that the runner takes these modules for ones it can provide. */
+const LIBRARY = {
+  "lib/internal/per_context/primordials.js": `'use strict';
+const { apply, bind, call } = Function.prototype;
+const uncurryThis = bind.bind(call);
+primordials.uncurryThis = uncurryThis;
+const applyBind = bind.bind(apply);
+primordials.applyBind = applyBind;
+const varargsMethods = [];`,
+  "lib/process.js": "module.exports = process;",
+  "lib/path.js": "exports.sep = '/';",
+  "lib/events.js": "exports.once = async (emitter) => { emitter.once(); };",
+  "lib/timers.js": "exports.later = () => queueMicrotask(() => internalBinding('timers'));",
+  "lib/cluster.js": "module.exports = require(`internal/cluster/${process.env.NODE_UNIQUE_ID}`);",
+  "lib/punycode.js": "process.emitWarning('deprecated');",
+  "lib/wasi.js": "if (process.version !== undefined) exports.WASI = class {};",
+  "lib/util.js": "exports.inspector = () => process.features.inspector;",
+};
+
 const observed = { missingModules: [], conditionalModules: [], unverified: [] };
 
 describe("#8549 modules a test needs", () => {
@@ -103,6 +122,37 @@ describe("#8549 modules a test needs", () => {
   it("names a missing file, and takes no npm package from outside the checkout", () => {
     const { missingModules } = graphOf({ "main.js": "import './gone.js';\nimport 'typescript';\nimport 'assert';" });
     expect(missingModules).toEqual(["./gone.js", "typescript", "assert"]);
+  });
+});
+
+describe("#8802 Node modules a test gets", () => {
+  const graph = (main: string, files: Record<string, string> = {}) =>
+    graphOf({ ...LIBRARY, "x.mjs": "export const a = 1;", ...files, "main.js": main });
+
+  it("gives a script one that loads, and no other", () => {
+    expect(graph("require('path');\nrequire('node:util');").missingModules).toEqual([]);
+    const lacking = ["process", "node:process", "cluster", "punycode", "wasi", "assert"];
+    const { missingModules } = graph(lacking.map((name) => `require('${name}');`).join("\n"));
+    expect(missingModules).toEqual(["process", "cluster", "punycode", "wasi", "assert"]);
+  });
+
+  it("gives an ES module graph none, in evaluation order", () => {
+    const { missingModules, conditionalModules } = graph(
+      "require('path');\nrequire('assert');\nrequire('./x.mjs');\nfunction f() { require('util'); }",
+    );
+    expect(missingModules).toEqual(["path", "assert"]);
+    expect(conditionalModules).toEqual(["util"]);
+  });
+
+  it("keeps a module missing that an import() names beside its require", () => {
+    expect(graph("require('path');\nimport('path');").missingModules).toEqual(["path"]);
+    expect(graph("import('path');\nrequire('path');").missingModules).toEqual(["path"]);
+  });
+
+  it("covers what the library can leave unseen, also a gap in a microtask", () => {
+    expect(graph("require('path');").unverified).toEqual([]);
+    expect(graph("require('events');").unverified.join()).toContain("rejection");
+    expect(graph("require('timers').later();").unverified.join()).toContain("event loop");
   });
 });
 
@@ -170,6 +220,8 @@ describe("#8549 against Node", () => {
   async function compare(name: string, files: Record<string, string>) {
     const root = checkout(files);
     const phases: string[] = [];
+    // A compile never yields to the event loop, on which the test runner's worker reports to its parent.
+    await new Promise((resolve) => setImmediate(resolve));
     const row = (await measureFile(tools, root, name, (phase) => phases.push(phase))) as Row;
     return { row, phases, exitCode: spawnSync(process.execPath, [join(root, "test", name)]).status };
   }
@@ -185,8 +237,19 @@ describe("#8549 against Node", () => {
     ["a script in a module", "w.mjs", "with ({}) {}"],
     ["a guard on a name js2 lacks", "g.js", "if (typeof module === 'object') throw 1;"],
     ["module.exports in a package of ES modules", "p.js", "require('./common/esm/x.js');"],
+    ["an exit status on a required process", "x.js", "const p = require('process'); p.exitCode = 1;"],
+    ["a member of a required process", "v.js", "if (require('process').version !== undefined) throw new Error('x');"],
+    ["arguments and pid", "a.js", "const p = require('node:process'); if (p.argv && p.pid) throw new Error('x');"],
+    [
+      "a method of a required process",
+      "c.js",
+      "const p = require('process'); if (p.setUncaughtExceptionCaptureCallback) throw 1;",
+    ],
+    ["a module beside an ES module", "b.js", "require('./common/a.mjs'); if (require('path').sep) throw 1;"],
+    ["a rejection of a Node module", "r.js", "require('events').once(1);"],
   ])("does not pass what Node fails: %s", { timeout: 120_000 }, async (_what, name, source) => {
     const { row, exitCode } = await compare(name, {
+      ...LIBRARY,
       [`test/${name}`]: source,
       "test/common/index.js": "",
       "test/common/a.mjs": "export const a = 1;",
@@ -206,6 +269,15 @@ describe("#8549 against Node", () => {
     expect(exitCode).toBe(0);
     expect(row.status).toBe("pass");
     expect(phases).toEqual(["compile", "run"]);
+  });
+
+  it("passes a test of a Node module that starts nothing", { timeout: 120_000 }, async () => {
+    const { row, exitCode } = await compare("n.js", {
+      ...LIBRARY,
+      "test/n.js": "if (require('path').sep !== '/') throw new Error('x');",
+    });
+    expect(exitCode).toBe(0);
+    expect(row).toMatchObject({ status: "pass" });
   });
 
   it("says so where it cannot read what was thrown", { timeout: 120_000 }, async () => {

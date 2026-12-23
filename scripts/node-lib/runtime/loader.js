@@ -13,23 +13,31 @@ function missing(library, what) {
   throw new Error(`js2 does not provide ${what}`);
 }
 
+/** Runs `source`, js2's own part of Node named `owner`, which declares what that part of Node has and js2 lacks. */
+function runPart(library, owner, source, module, given) {
+  const absent = (object, members) => {
+    for (const member of members) object[member] = () => missing(library, `${owner}.${member}`);
+  };
+  // For what is no function: reading or assigning it is what fails.
+  const absentValues = (object, members, path = "") => {
+    for (const member of members) {
+      const fail = () => missing(library, `${owner}.${path}${member}`);
+      Object.defineProperty(object, member, { get: fail, set: fail });
+    }
+  };
+  source(module, absent, absentValues, given);
+  return module.exports;
+}
+
 function loadBinding(library, name) {
   const loaded = library.loadedBindings[name];
   if (loaded !== undefined) return loaded.exports;
   const binding = library.bindings[name];
-  if (binding === undefined) missing(library, `internalBinding('${name}')`);
+  const owner = `internalBinding('${name}')`;
+  if (binding === undefined) missing(library, owner);
   const module = { exports: {} };
   library.loadedBindings[name] = module;
-  const absent = (object, members) => {
-    for (const member of members) object[member] = () => missing(library, `internalBinding('${name}').${member}`);
-  };
-  // For what is no function: reading it is what fails.
-  const absentValues = (object, members) => {
-    for (const member of members)
-      Object.defineProperty(object, member, { get: () => missing(library, `internalBinding('${name}').${member}`) });
-  };
-  binding(module, absent, absentValues, library.require);
-  return module.exports;
+  return runPart(library, owner, binding, module, library.require);
 }
 
 function loadBuiltin(library, id) {
@@ -51,6 +59,7 @@ function loadBuiltin(library, id) {
 
 module.exports = function createLoader(library, builtinIds) {
   library.loadedBindings = { __proto__: null };
+  library.process = runPart(library, "process", library.process, { exports: {} }, library.cwd);
   library.modules = { __proto__: null };
   library.internalBinding = (name) => loadBinding(library, name);
   library.require = (id) => loadBuiltin(library, id);

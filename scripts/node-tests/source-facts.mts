@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** What one source of a program names and leaves unproven, read from its syntax. */
 import { ts } from "../../src/ts-api.ts";
+import { COMPUTED_SPECIFIER } from "../node-lib/lib-source.mts";
 import { isEsModule, unverifiedBy } from "./unverified.mts";
-
-/** Stands for the unknown module of `require(name)`, which counts as not provided. */
-export const COMPUTED_SPECIFIER = "(computed specifier)";
 
 export interface ModuleReference {
   readonly specifier: string;

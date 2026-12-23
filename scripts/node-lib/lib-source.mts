@@ -8,6 +8,9 @@ import { join } from "node:path";
 
 import { ts } from "../../src/ts-api.ts";
 
+/** Stands for the unknown module of `require(name)`. */
+export const COMPUTED_SPECIFIER = "(computed specifier)";
+
 export interface LibraryUse {
   /** A module id, a binding name. */
   readonly name: string;
@@ -28,6 +31,8 @@ export interface LibraryFile {
   readonly requires: readonly LibraryUse[];
   readonly bindings: readonly BindingUse[];
   readonly primordials: readonly string[];
+  /** The members of `process` it reads. */
+  readonly process: readonly string[];
   /** The command-line options it asks the value of. */
   readonly options: readonly string[];
 }
@@ -54,9 +59,11 @@ function membersRead(node: ts.Expression): string[] {
   return [];
 }
 
+const isCallOf = (node: ts.Node, callee: string): node is ts.CallExpression =>
+  ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === callee;
+
 function literalArgument(node: ts.Node, callee: string): string | undefined {
-  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== callee) return;
-  const [argument] = node.arguments;
+  const [argument] = isCallOf(node, callee) ? node.arguments : [];
   return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
 }
 
@@ -64,11 +71,13 @@ export function libraryFacts(id: string, text: string): LibraryFile {
   const source = ts.createSourceFile(`${id}.js`, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const requires = new Map<string, boolean>();
   const bindings = new Map<string, { lazy: boolean; members: Set<string> }>();
-  const primordials = new Set<string>();
+  const members = { primordials: new Set<string>(), process: new Set<string>() };
   const options = new Set<string>();
   const visit = (node: ts.Node, lazy: boolean, inBranch: boolean): void => {
-    const required = literalArgument(node, "require");
-    if (required !== undefined) requires.set(required, lazy && requires.get(required) !== false);
+    if (isCallOf(node, "require")) {
+      const required = literalArgument(node, "require") ?? COMPUTED_SPECIFIER;
+      requires.set(required, lazy && requires.get(required) !== false);
+    }
     const binding = literalArgument(node, "internalBinding");
     if (binding !== undefined) {
       const known = bindings.get(binding) ?? { lazy: true, members: new Set<string>() };
@@ -78,8 +87,8 @@ export function libraryFacts(id: string, text: string): LibraryFile {
     }
     const option = literalArgument(node, "getOptionValue");
     if (option !== undefined) options.add(option);
-    if (ts.isIdentifier(node) && node.text === "primordials")
-      for (const member of membersRead(node)) primordials.add(member);
+    if (ts.isIdentifier(node) && (node.text === "primordials" || node.text === "process"))
+      for (const member of membersRead(node)) members[node.text].add(member);
     ts.forEachChild(node, (child) =>
       visit(child, lazy || ts.isFunctionLike(node), inBranch || (ts.isIfStatement(node) && child !== node.expression)),
     );
@@ -91,7 +100,8 @@ export function libraryFacts(id: string, text: string): LibraryFile {
     lines: text.split("\n").length - 1,
     requires: [...requires].map(([name, lazy]) => ({ name, lazy })),
     bindings: [...bindings].map(([name, { lazy, members }]) => ({ name, lazy, members: [...members] })),
-    primordials: [...primordials],
+    primordials: [...members.primordials],
+    process: [...members.process],
     options: [...options],
   };
 }

@@ -1,24 +1,38 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 "use strict";
-/**
- * The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. The other
- * methods those modules call go to `gaps` and throw.
- */
-module.exports = function createProcess(gaps, cwd) {
-  const process = {
-    platform: "linux",
-    arch: "x64",
-    // No `openssl`, `amaro` or `inspector`: js2 has none of them.
-    versions: { node: "24.24.0" },
-    env: {},
-    cwd() {
-      return cwd;
-    },
-  };
-  for (const name of ["binding", "emit", "emitWarning", "exit", "hrtime", "listenerCount", "nextTick", "on"])
-    process[name] = () => {
-      gaps.push(`process.${name}`);
-      throw new Error(`js2 does not provide process.${name}`);
-    };
-  return process;
+// The `process` that Node's own modules see. The build names `cwd`: a js2 program has no working directory. What js2
+// lacks of Node 24's `process` is declared below; a program's own files never get this object.
+module.exports = {
+  platform: "linux",
+  arch: "x64",
+  // js2 has none of the three. Node has no such key then either, but the build asks for a word on each one read.
+  versions: { node: "24.24.0", amaro: undefined, openssl: undefined },
+  features: {},
+  env: {},
+  noDeprecation: undefined,
+  cwd: () => cwd,
 };
+// prettier-ignore
+absentValues(module.exports, [
+  "_eval", "_events", "_eventsCount", "_exiting", "_maxListeners", "_preload_modules", "allowedNodeEnvironmentFlags",
+  "argv", "argv0", "config", "debugPort", "domain", "execArgv", "execPath", "exitCode", "finalization",
+  "moduleLoadList", "pid", "ppid", "release", "report", "sourceMapsEnabled", "stderr", "stdin", "stdout", "title",
+  "version",
+]);
+// prettier-ignore
+absentValues(module.exports.features, [
+  "cached_builtins", "debug", "inspector", "ipv6", "openssl_is_boringssl", "quic", "require_module", "tls", "tls_alpn",
+  "tls_ocsp", "tls_sni", "typescript", "uv",
+], "features.");
+// prettier-ignore
+absent(module.exports, [
+  "_debugEnd", "_debugProcess", "_fatalException", "_getActiveHandles", "_getActiveRequests", "_kill", "_linkedBinding",
+  "_rawDebug", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier", "_tickCallback", "abort", "addListener",
+  "availableMemory", "binding", "chdir", "constrainedMemory", "cpuUsage", "dlopen", "emit", "emitWarning",
+  "eventNames", "execve", "exit", "getActiveResourcesInfo", "getBuiltinModule", "getMaxListeners", "getegid", "geteuid",
+  "getgid", "getgroups", "getuid", "hasUncaughtExceptionCaptureCallback", "hrtime", "initgroups", "kill",
+  "listenerCount", "listeners", "loadEnvFile", "memoryUsage", "nextTick", "off", "on", "once", "openStdin",
+  "prependListener", "prependOnceListener", "rawListeners", "reallyExit", "ref", "removeAllListeners", "removeListener",
+  "resourceUsage", "setMaxListeners", "setSourceMapsEnabled", "setUncaughtExceptionCaptureCallback", "setegid",
+  "seteuid", "setgid", "setgroups", "setuid", "threadCpuUsage", "umask", "unref", "uptime",
+]);

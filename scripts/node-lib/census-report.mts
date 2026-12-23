@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The figures of a census of Node's `lib/` as Markdown: the table of files, and the blockers by how much they hold up. */
+import { gapKind } from "../ir-census/gap-kind.mjs";
 import type { NodeLibrary } from "./lib-source.mts";
 import { TOP_LEVEL, WHOLE } from "./variants.mts";
 
@@ -16,17 +17,6 @@ export interface CensusRow {
   /** The top-level statements with functions of their own. */
   readonly units: number;
   readonly blockers: readonly Blocker[];
-}
-
-/** `detail` without the compiler's own names and with the program's replaced, so that one gap has one text. */
-export function blockerKind(detail: string): string {
-  return detail
-    .replace(/^ir\/from-ast: /, "")
-    .replace(/<module-init>\w*/g, "…")
-    .replace(/"[^"]*"|`[^`]*`|'[^']*'/g, (name) => `${name[0]}x${name[0]}`)
-    .replace(/(class|identifier|function|binding|export) [A-Za-z_$][\w$]*(?= )/g, "$1 x")
-    .replace(/ in …$/, "")
-    .slice(0, 160);
 }
 
 const code = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ");
@@ -60,8 +50,8 @@ function fileTable(rows: readonly CensusRow[]): string[] {
 function ranking(library: NodeLibrary, modules: readonly string[], rows: readonly CensusRow[]): string[] {
   const kinds = new Map<string, { files: Set<string>; units: number; example: string }>();
   for (const { file, blockers } of rows)
-    for (const kind of new Set(blockers.map(({ detail }) => blockerKind(detail)))) {
-      const seen = blockers.filter(({ detail }) => blockerKind(detail) === kind);
+    for (const kind of new Set(blockers.map(({ detail }) => gapKind(detail)))) {
+      const seen = blockers.filter(({ detail }) => gapKind(detail) === kind);
       const known = kinds.get(kind) ?? { files: new Set(), units: 0, example: `\`${file}\`, ${seen.at(-1)!.unit}` };
       known.files.add(file);
       known.units += seen.filter(({ unit }) => unit !== WHOLE).length;

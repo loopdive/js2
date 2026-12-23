@@ -26,10 +26,12 @@ const HIDDEN_PROTOTYPES: Readonly<Record<string, string>> = {
   AsyncGeneratorFunctionPrototype: "Reflect.getPrototypeOf(async function*() {})",
   AsyncIteratorPrototype: "Reflect.getPrototypeOf(Reflect.getPrototypeOf(async function*() {}).prototype)",
   GeneratorFunctionPrototype: "Reflect.getPrototypeOf(function*() {})",
+  IteratorHelperPrototype: "Reflect.getPrototypeOf(Iterator.prototype.drop.call({ __proto__: null }, null))",
   MapIteratorPrototype: "Reflect.getPrototypeOf(new Map()[Symbol.iterator]())",
   RegExpStringIteratorPrototype: "Reflect.getPrototypeOf(RegExp.prototype[Symbol.matchAll]())",
   SetIteratorPrototype: "Reflect.getPrototypeOf(new Set()[Symbol.iterator]())",
   StringIteratorPrototype: "Reflect.getPrototypeOf(String.prototype[Symbol.iterator]())",
+  WrapForValidIteratorPrototype: "Reflect.getPrototypeOf(Iterator.from({ __proto__: null }))",
 };
 
 type Copy = "plain" | "bound" | "uncurried";
@@ -42,8 +44,11 @@ const newKey = (key: string | symbol): string => {
 
 const keyText = (key: string | symbol): string => (typeof key === "symbol" ? key.description! : JSON.stringify(key));
 
-/** Every name `primordials.js` copies from the intrinsics of the running Node, with the expression of its value. */
-export function copiedNames(): ReadonlyMap<string, string> {
+/**
+ * Every name `primordials.js` copies from the intrinsics of the running Node, with the expression of its value.
+ * `varargs` are its `varargsMethods`, which it copies a second time, to take their arguments as a list.
+ */
+export function copiedNames(varargs: ReadonlySet<string>): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   const evaluate = (expression: string): object => new Function(`return ${expression}`)() as object;
   const copy = (expression: string, prefix: string, how: Copy): void => {
@@ -58,12 +63,10 @@ export function copiedNames(): ReadonlyMap<string, string> {
       const member = `${expression}${access}`;
       const isMethod = typeof value === "function";
       const copied = { plain: member, bound: `${member}.bind(${expression})`, uncurried: `uncurryThis(${member})` };
-      names.set(`${prefix}${newKey(key)}`, isMethod ? copied[how] : member);
-      if (isMethod)
-        names.set(
-          `${prefix}${newKey(key)}Apply`,
-          `applyBind(${member}${how === "uncurried" ? "" : `, ${expression}`})`,
-        );
+      const name = `${prefix}${newKey(key)}`;
+      names.set(name, isMethod ? copied[how] : member);
+      if (varargs.has(name))
+        names.set(`${name}Apply`, `applyBind(${member}${how === "uncurried" ? "" : `, ${expression}`})`);
     }
   };
   for (const name of GLOBAL_VALUES) names.set(name, name);
@@ -134,6 +137,13 @@ class HandWritten {
       } else for (const name of declaredNames(statement)) this.declares.set(name, statement);
     }
   }
+
+  /** The strings of the array `const name = […]`. */
+  list(name: string): ReadonlySet<string> {
+    const [declaration] = (this.declares.get(name) as ts.VariableStatement).declarationList.declarations;
+    const { elements } = declaration!.initializer as ts.ArrayLiteralExpression;
+    return new Set(elements.map((element) => (element as ts.StringLiteral).text));
+  }
 }
 
 /** The names of `needed` nothing defines, and the program text that defines the others on `primordials`. */
@@ -142,10 +152,10 @@ export interface PrimordialsText {
   readonly unknown: readonly string[];
 }
 
-/** The body of a function of one parameter `primordials` that puts `needed` on it. `source` is Node's file. */
+/** The body of a function of one parameter `primordials` that puts `needed` on it and freezes it. `source` is Node's file. */
 export function primordialsText(source: string, needed: Iterable<string>): PrimordialsText {
   const hand = new HandWritten(source);
-  const copied = copiedNames();
+  const copied = copiedNames(hand.list("varargsMethods"));
   const kept = new Set<ts.Statement>();
   const copies = new Set<string>();
   const locals = new Set<string>();
@@ -193,9 +203,11 @@ export function primordialsText(source: string, needed: Iterable<string>): Primo
   return {
     // The file's own names (`Map`, `Set`) hide the globals the copies are made from, so it gets a scope of its own.
     text: [
+      '"use strict";',
       ...textOf(hand.statements.filter((statement) => helpers.has(statement))),
       ...[...copies].map((name) => `primordials.${name} = ${copied.get(name)};`),
       `(function () {\n${handWritten}\n})();`,
+      "Object.freeze(primordials);",
     ].join("\n"),
     unknown: [...unknown],
   };

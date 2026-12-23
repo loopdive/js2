@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
-import { blockerKind } from "../scripts/node-lib/census-report.mts";
+import { gapKind } from "../scripts/ir-census/gap-kind.mjs";
 import { commonJsProgram, type RequireTarget } from "../scripts/node-lib/commonjs.mts";
 import { libraryFacts, NodeLibrary } from "../scripts/node-lib/lib-source.mts";
 import { libraryText, missingParts } from "../scripts/node-lib/program.mts";
@@ -39,6 +39,7 @@ const uncurryThis = bind.bind(call);
 primordials.uncurryThis = uncurryThis;
 const applyBind = bind.bind(apply);
 primordials.applyBind = applyBind;
+const varargsMethods = ['ArrayPrototypePush', 'MathMax'];
 [ 'Map', 'String' ].forEach((name) => {});
 const { Map, MapPrototypeGet, ObjectFreeze } = primordials;
 primordials.SafeMap = ObjectFreeze(class SafeMap extends Map {});
@@ -102,6 +103,9 @@ if (internalBinding('config').hasIntl) internalBinding('icu');
     expect(missingParts(lib, "a")).toEqual([]);
     expect(missingParts(lib, "c")).toEqual(["internalBinding('nope')"]);
     expect(missingParts(lib, "d")).toEqual(["d"]);
+    const computed = library({ a: "require(`internal/${x}`);", b: "() => require(x);" });
+    expect(missingParts(computed, "a")).toEqual(["(computed specifier)"]);
+    expect(missingParts(computed, "b")).toEqual([]);
     expect(() => lib.loadClosure(["d"])).toThrow("no module d");
   });
 });
@@ -140,6 +144,25 @@ describe("#8802 generated primordials", () => {
     expect(list).toEqual([1, 2, 3]);
   });
 
+  it("is strict, frozen and without a prototype, as Node's", () => {
+    const { primordials, text } = define(["SafeMap"]);
+    expect(text.startsWith('"use strict";')).toBe(true);
+    expect(Object.isFrozen(primordials)).toBe(true);
+    expect(load({ a: "module.exports = Reflect.getPrototypeOf(primordials);" }, "a").require("a")).toBeNull();
+  });
+
+  it("makes an Apply only for Node's varargsMethods, and knows every hidden prototype", () => {
+    expect(define(["StringPrototypeSliceApply", "MathMinApply"]).unknown).toEqual([
+      "StringPrototypeSliceApply",
+      "MathMinApply",
+    ]);
+    const { primordials, unknown } = define(["IteratorHelperPrototypeNext", "WrapForValidIteratorPrototypeNext"]);
+    expect(unknown).toEqual([]);
+    expect(primordials.IteratorHelperPrototypeNext([7].values().map((x) => x + 1))).toEqual({ value: 8, done: false });
+    const wrapped = Iterator.from({ next: () => ({ value: 7, done: false }) });
+    expect(primordials.WrapForValidIteratorPrototypeNext(wrapped)).toEqual({ value: 7, done: false });
+  });
+
   it("keeps Node's text for what it writes by hand, and only what is asked for", () => {
     const { primordials, text } = define(["SafeMap"]);
     expect(new primordials.SafeMap([[1, 2]]).get(1)).toBe(2);
@@ -176,6 +199,9 @@ describe("#8802 Node's modules behind js2's loader", () => {
     ["a binding js2 lacks", "() => internalBinding('nope')", "internalBinding('nope')"],
     ["a function of a binding", "internalBinding('util').getProxyDetails", "internalBinding('util').getProxyDetails"],
     ["a value of a binding", "() => internalBinding('constants').zlib", "internalBinding('constants').zlib"],
+    ["a value of process", "() => process.version", "process.version"],
+    ["an assignment to process", "() => { process.exitCode = 1; }", "process.exitCode"],
+    ["a feature of process", "() => process.features.inspector", "process.features.inspector"],
     ["a method of process", "() => process.nextTick()", "process.nextTick"],
   ])("throws for %s, and records it", (_what, use, name) => {
     const { require, gaps } = load({ a: `module.exports = ${use};` }, "a");
@@ -192,6 +218,8 @@ describe("#8802 Node's modules behind js2's loader", () => {
     const nested = "const { privateSymbols: { gone } } = internalBinding('util');";
     expect(() => libraryText(library({ a: nested }), ["a"])).toThrow("internalBinding('util').privateSymbols.gone");
     expect(() => libraryText(library({ a: "() => getOptionValue('--gone');" }), ["a"])).toThrow("the option --gone");
+    expect(() => libraryText(library({ a: "() => process.gone;" }), ["a"])).toThrow("a: process.gone");
+    expect(() => libraryText(library({ a: "() => process.env.ANY;" }), ["a"])).not.toThrow();
   });
 });
 
@@ -206,6 +234,19 @@ describe("#8802 js2's bindings", () => {
     expect(types.isMap(new Set())).toBe(false);
     expect(types.isNumberObject(Object(1))).toBe(true);
     expect(types.isNumberObject(1)).toBe(false);
+  });
+
+  it("does not ask what the program put in place of a method", () => {
+    const types = binding("types");
+    const { has } = WeakMap.prototype;
+    WeakMap.prototype.has = () => true;
+    try {
+      expect(types.isWeakMap({})).toBe(false);
+      expect(types.isWeakMap(new WeakMap())).toBe(true);
+      expect(types.isWeakSet(new WeakMap())).toBe(false);
+    } finally {
+      WeakMap.prototype.has = has;
+    }
   });
 
   it("leaves array indices out of own keys", () => {
@@ -316,9 +357,9 @@ describe("#8802 census", () => {
   });
 
   it("counts one refusal under one name", () => {
-    expect(blockerKind('ir/from-ast: identifier "a" is not in scope in <module-init>__closure_1')).toBe(
-      blockerKind('ir/from-ast: identifier "b" is not in scope in <module-init>__closure_2__closure_3'),
+    expect(gapKind('ir/from-ast: identifier "a" is not in scope in <module-init>__closure_1')).toBe(
+      gapKind('ir/from-ast: identifier "b" is not in scope in <module-init>__closure_2__closure_3'),
     );
-    expect(blockerKind('ir/from-ast: unknown class "A" in f')).not.toBe(blockerKind("array literal with a spread"));
+    expect(gapKind('ir/from-ast: unknown class "A" in f')).not.toBe(gapKind("array literal with a spread"));
   });
 });

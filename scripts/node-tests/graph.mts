@@ -10,9 +10,10 @@ import { sep } from "node:path";
 import type { ProjectModuleResolutions } from "../../src/checker/multi-file-paths.ts";
 import { keyedProjectGraph, ModuleResolver, resolveAllImports } from "../../src/resolve.ts";
 import { commonJsProgram, type RequireTarget } from "../node-lib/commonjs.mts";
-import type { NodeLibrary } from "../node-lib/lib-source.mts";
-import { missingParts } from "../node-lib/program.mts";
-import { COMPUTED_SPECIFIER, type ModuleReference, sourceFacts } from "./source-facts.mts";
+import { COMPUTED_SPECIFIER, type NodeLibrary } from "../node-lib/lib-source.mts";
+import { libraryFiles, provides } from "../node-lib/program.mts";
+import { type ModuleReference, sourceFacts } from "./source-facts.mts";
+import { unverifiedInLibrary } from "./unverified.mts";
 
 /** What the compile of a test takes: its sources by key, and what each import of a source names. */
 export interface TestProgram {
@@ -44,6 +45,9 @@ function nodeRequires(specifier: string, file: string, target: string): boolean 
 /** A Node module's name without its scheme; a missing file keeps its specifier. */
 const moduleName = (specifier: string): string => specifier.replace(/^node:/, "");
 
+/** Modules without a source in the checkout; `true` for one that a program without ES modules gets all the same. */
+type Absent = Map<string, boolean>;
+
 /** The files of an ES module graph as the compiler links them itself. */
 function linkedProgram(start: string, root: string, resolver: ModuleResolver): TestProgram {
   const { files, fileKeys, projectResolutions } = keyedProjectGraph(resolveAllImports(start, resolver), root, resolver);
@@ -52,7 +56,7 @@ function linkedProgram(start: string, root: string, resolver: ModuleResolver): T
 
 /**
  * The graph of the test at `entry`. A module is provided when the resolver finds its source inside `checkout`, or when a
- * CommonJS test requires one of Node's own that loads on js2's bindings (`scripts/node-lib`).
+ * program without ES modules requires one of Node's own that loads on js2's bindings (`scripts/node-lib`).
  */
 export function loadTestGraph(entry: string, checkout: string, library: NodeLibrary): TestGraph {
   const root = realpathSync(checkout);
@@ -60,17 +64,16 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   // Without `externals` the resolver would take an npm namesake (`assert`) from js2's own node_modules.
   const externals = builtinModules.flatMap((name) => [name, `node:${name}`]);
   const resolver = new ModuleResolver(root, { allowJs: true, target: "standalone", externals });
-  const missing = new Set<string>();
-  const conditional = new Set<string>();
+  const missing: Absent = new Map();
+  const conditional: Absent = new Map();
   const unverified = new Set<string>();
   /** The files of the graph, each with what its specifiers name. */
   const files = new Map<string, Map<string, RequireTarget>>();
   /** Conditional references, followed only once everything the program always loads is known. */
   const deferred: { readonly reference: ModuleReference; readonly file: string }[] = [];
   let esModules = false;
-  const isProvided = (name: string): boolean =>
-    builtinModules.includes(name) && missingParts(library, name).length === 0;
-  const follow = ({ specifier, required }: ModuleReference, file: string, absent: Set<string>): void => {
+  const builtins = new Set<string>();
+  const follow = ({ specifier, required }: ModuleReference, file: string, absent: Absent): void => {
     const target = specifier === COMPUTED_SPECIFIER ? null : resolver.resolve(specifier, file);
     if (target?.startsWith(root + sep) && (!required || nodeRequires(specifier, file, target))) {
       files.get(file)!.set(specifier, { file: target });
@@ -78,10 +81,15 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
       return;
     }
     const builtin = moduleName(specifier);
-    if (required && isProvided(builtin)) files.get(file)!.set(specifier, { builtin });
-    else absent.add(builtin);
+    const provided =
+      required && (builtins.has(builtin) || (builtinModules.includes(builtin) && provides(library, builtin)));
+    if (provided) {
+      files.get(file)!.set(specifier, { builtin });
+      builtins.add(builtin);
+    }
+    absent.set(builtin, provided && absent.get(builtin) !== false);
   };
-  const visit = (file: string, absent: Set<string>): void => {
+  const visit = (file: string, absent: Absent): void => {
     if (files.has(file)) return;
     files.set(file, new Map());
     if (file.endsWith(".json")) return;
@@ -95,12 +103,18 @@ export function loadTestGraph(entry: string, checkout: string, library: NodeLibr
   };
   visit(start, missing);
   for (const { reference, file } of deferred) follow(reference, file, conditional);
+  const namesOf = (absent: Absent): string[] =>
+    [...absent].flatMap(([name, inScripts]) => (inScripts && !esModules ? [] : [name]));
+  const missingModules = namesOf(missing);
+  if (!esModules)
+    for (const file of libraryFiles(library, [...builtins]))
+      for (const reason of unverifiedInLibrary(file)) unverified.add(reason);
   const script = { files: {} as Record<string, string>, entryKey: "./test.js", projectResolutions: {} };
   if (!esModules) script.files[script.entryKey] = commonJsProgram(library, files, start, root);
   return {
     program: esModules ? linkedProgram(start, root, resolver) : script,
-    missingModules: [...missing],
-    conditionalModules: [...conditional].filter((name) => !missing.has(name)),
+    missingModules,
+    conditionalModules: namesOf(conditional).filter((name) => !missingModules.includes(name)),
     unverified: [...unverified],
     sources: [...files.keys()].filter((file) => !file.endsWith(".json")),
   };

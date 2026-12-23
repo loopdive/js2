@@ -20,7 +20,7 @@ import { type Entry, loadToolchain, PREPARED_JS_OPTIONS } from "../ir-census/pre
 import { CHECKOUT, checkoutProblem, PIN } from "../node-tests/fetch.mjs";
 import { type Blocker, type CensusRow, renderCensus } from "./census-report.mts";
 import { NodeLibrary } from "./lib-source.mts";
-import { libraryFiles, wrapLibraryFile } from "./program.mts";
+import { LIBRARY_PARAMETERS, libraryFiles, wrapLibraryFile } from "./program.mts";
 import { TOP_LEVEL, type Variant, variantsOf, WHOLE } from "./variants.mts";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -29,9 +29,8 @@ const MODULES = ["assert", "path", "util", "events", "url", "querystring", "buff
 
 /** Each function the compile left as an abort, or its one refusal. */
 async function blockersOf(entry: Entry, { unit, text }: Variant): Promise<Blocker[]> {
-  const parameters = "exports, require, module, process, internalBinding, primordials";
   const program = `const compiled = ${wrapLibraryFile(text)};
-export function load(${parameters}) { return compiled(${parameters}); }`;
+export function load(${LIBRARY_PARAMETERS}) { return compiled(${LIBRARY_PARAMETERS}); }`;
   try {
     const result = await entry.compileMulti({ "entry.js": program }, "entry.js", PREPARED_JS_OPTIONS);
     if (!entry.requiredPreparedEmission(result) || !result.success)

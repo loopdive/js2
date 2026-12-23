@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 import type { LibraryFile, NodeLibrary } from "./lib-source.mts";
 import { primordialsText } from "./primordials.mts";
@@ -13,7 +14,7 @@ import { primordialsText } from "./primordials.mts";
 const RUNTIME = fileURLToPath(new URL("runtime/", import.meta.url));
 
 /** The parameters of the function around each file of `lib/` (`BuiltinLoader::LookupAndCompile`). */
-const LIBRARY_PARAMETERS = "exports, require, module, process, internalBinding, primordials";
+export const LIBRARY_PARAMETERS = "exports, require, module, process, internalBinding, primordials";
 
 /** The module that is the loader; `runtime/loader.js` stands for it. */
 const LOADER_ID = "internal/bootstrap/realm";
@@ -23,9 +24,11 @@ export const wrap = (parameters: string, body: string): string => `function (${p
 /** A file of `lib/` as the function Node makes of it. */
 export const wrapLibraryFile = (text: string): string => wrap(LIBRARY_PARAMETERS, text);
 
+const runtimeSource = (name: string): string => readFileSync(join(RUNTIME, `${name}.js`), "utf8");
+
 /** What `runtime/<name>.js` exports, as an expression. */
 export const own = (name: string): string =>
-  `(${wrap("module", `${readFileSync(join(RUNTIME, `${name}.js`), "utf8")}\nreturn module.exports;`)})({ exports: {} })`;
+  `(${wrap("module", `${runtimeSource(name)}\nreturn module.exports;`)})({ exports: {} })`;
 
 export const table = (entries: readonly (readonly [string, string])[]): string =>
   `{\n${entries.map(([key, value]) => `${JSON.stringify(key)}: ${value}`).join(",\n")}\n}`;
@@ -36,15 +39,17 @@ function bindingSource(name: string): string | undefined {
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
-const BINDING_PARAMETERS = "module, absent, absentValues, requireBuiltin";
+const PART_PARAMETERS = "module, absent, absentValues";
+const BINDING_PARAMETERS = `${PART_PARAMETERS}, requireBuiltin`;
+const PROCESS_PARAMETERS = `${PART_PARAMETERS}, cwd`;
 
-/** The members of js2's binding `name`, from running its source here. */
-function bindingMembers(name: string): Record<string, unknown> {
+/** The members of js2's part of Node that `source` makes, from running it here. */
+function membersOf(source: string): Record<string, unknown> {
   const module = { exports: {} as Record<string, unknown> };
   const absent = (object: object, members: readonly string[]): void => {
     for (const member of members) Object.defineProperty(object, member, { value: undefined });
   };
-  new Function(...BINDING_PARAMETERS.split(", "), bindingSource(name)!)(module, absent, absent);
+  new Function(...PART_PARAMETERS.split(", "), source)(module, absent, absent);
   return module.exports;
 }
 
@@ -56,20 +61,26 @@ function answers(object: object, [name, ...rest]: readonly string[]): boolean {
 }
 
 /**
- * Throws where one of `files` reads a member that js2's binding neither has nor declares absent, or an option without a
- * default: at run time it would read `undefined` and go on.
+ * Throws where one of `files` reads a member that js2's binding or `process` neither has nor declares absent, or an
+ * option without a default: at run time it would read `undefined` and go on.
  */
 function checkMembers(files: readonly LibraryFile[]): void {
   const known = new Map<string, Record<string, unknown>>();
-  const defaults = (bindingMembers("options").getCLIOptionsValues as () => object)();
+  const defaults = (membersOf(bindingSource("options")!).getCLIOptionsValues as () => object)();
+  const processMembers = membersOf(runtimeSource("process"));
   const unknown: string[] = [];
-  for (const { id, bindings, options } of files) {
+  for (const { id, bindings, options, process } of files) {
     for (const { name, members } of bindings) {
-      if (bindingSource(name) === undefined) continue;
-      if (!known.has(name)) known.set(name, bindingMembers(name));
+      const source = bindingSource(name);
+      if (source === undefined) continue;
+      if (!known.has(name)) known.set(name, membersOf(source));
       for (const member of members)
         if (!answers(known.get(name)!, member.split("."))) unknown.push(`${id}: internalBinding('${name}').${member}`);
     }
+    for (const member of process)
+      // Any name may be missing from the environment.
+      if (!member.startsWith("env.") && !answers(processMembers, member.split(".")))
+        unknown.push(`${id}: process.${member}`);
     for (const option of options) if (!(option in defaults)) unknown.push(`${id}: the option ${option}`);
   }
   if (unknown.length > 0) throw new Error(`js2's bindings say nothing about ${unknown.join(", ")}`);
@@ -106,14 +117,30 @@ export function libraryText(library: NodeLibrary, ids: readonly string[]): strin
     return source === undefined ? [] : [[name, wrap(BINDING_PARAMETERS, source)] as const];
   });
   return `function (gaps, cwd) {
-const primordials = {};
+const primordials = { __proto__: null };
 (${wrap("primordials", primordials.text)})(primordials);
 return ${own("loader")}({
 gaps,
 primordials,
-process: ${own("process")}(gaps, cwd),
+cwd,
+process: ${wrap(PROCESS_PARAMETERS, runtimeSource("process"))},
 bindings: ${table(bindings)},
 builtins: ${table(files.map(({ id, text }) => [id, wrapLibraryFile(text)]))},
 }, ${JSON.stringify(library.ids())});
 }`;
+}
+
+/**
+ * Whether a program's own files get the module `id` from here: all that it loads is known and there, and it does load.
+ * `process` is not among them. The one here is for Node's own modules and has only what those read.
+ */
+export function provides(library: NodeLibrary, id: string): boolean {
+  if (id === "process" || missingParts(library, id).length > 0) return false;
+  const text = libraryText(library, [id]);
+  try {
+    (runInNewContext(`(${text})`) as (gaps: string[], cwd: string) => (id: string) => unknown)([], "/")(id);
+    return true;
+  } catch {
+    return false;
+  }
 }

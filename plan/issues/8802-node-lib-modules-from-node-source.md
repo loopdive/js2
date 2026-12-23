@@ -61,7 +61,8 @@ resolver and verdicts of `scripts/node-tests`. Nothing of Node's is vendored.
 
 `primordials` is generated from exactly the names that the program's files
 destructure. A name Node makes by copying a property is spelled out
-(`primordials.StringPrototypeSlice = uncurryThis(String.prototype.slice)`); what
+(`primordials.StringPrototypeSlice = uncurryThis(String.prototype.slice)`), an
+`…Apply` only for Node's ten `varargsMethods`; what
 Node writes by hand (`SafeMap`, `makeSafe`) is its own text. It goes away when
 js2 runs `lib/internal/per_context/primordials.js` whole.
 
@@ -70,8 +71,11 @@ js2 runs `lib/internal/per_context/primordials.js` whole.
 - No file of Node is changed, and no module is imitated.
 - **Nothing is missing silently.** A module, binding, binding member or `process`
   method that is not there throws by name, and is recorded, so that a program
-  that catches the error still ends with one. A member or option that js2's
-  bindings do not know at all stops the build.
+  that catches the error still ends with one. A member of a binding or of
+  `process`, or an option, that js2 does not know at all stops the build.
+- A module counts as provided only when everything it loads is known and there,
+  and it does load. `process` never does: the object here serves Node's own
+  modules only.
 - The runner's verdict rules do not change.
 - Quality: no second pool, resolver or wrapper; no change under `src/`.
 
@@ -79,7 +83,9 @@ js2 runs `lib/internal/per_context/primordials.js` whole.
 
 Files that run when the module loads (Node's `internal/bootstrap/realm` left out:
 `runtime/loader.js` stands for it). "js2 lacks" names the bindings without a file
-in `runtime/bindings/`, or counts them above eight.
+in `runtime/bindings/`, or counts them above eight, and says what else keeps a
+module from being provided. Provided are `buffer`, `constants`, `events`, `path`,
+`path/posix`, `path/win32`, `querystring`, `string_decoder` and `util/types`.
 
 | module | files | lines | primordials | bindings | js2 lacks |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -88,7 +94,7 @@ in `runtime/bindings/`, or counts them above eight.
 | `async_hooks` | 9 | 5082 | 86 | 10 | `errors`, `async_wrap`, `task_queue`, `symbols`, `async_context_frame` |
 | `buffer` | 11 | 9667 | 178 | 8 |  |
 | `child_process` | 70 | 40644 | 215 | 32 | 24 |
-| `cluster` | 1 | 29 | 1 | 0 |  |
+| `cluster` | ≥ 1 | ≥ 29 | ≥ 1 | ≥ 0 | closure unknown: it requires a computed name |
 | `console` | 17 | 11529 | 188 | 11 | `trace_events`, `errors`, `diagnostics_channel` |
 | `constants` | 1 | 41 | 2 | 1 |  |
 | `crypto` | 74 | 38142 | 218 | 22 | 14 |
@@ -112,8 +118,8 @@ in `runtime/bindings/`, or counts them above eight.
 | `path/posix` | 9 | 5832 | 87 | 5 |  |
 | `path/win32` | 9 | 5832 | 87 | 5 |  |
 | `perf_hooks` | 38 | 20319 | 195 | 17 | 9 |
-| `process` | 1 | 4 | 0 | 0 |  |
-| `punycode` | 1 | 455 | 0 | 1 |  |
+| `process` | 1 | 4 | 0 | 0 | the `process` of a program: never provided |
+| `punycode` | 1 | 455 | 0 | 1 | throws while it loads: `isInsideNodeModules` of the binding `util` |
 | `querystring` | 13 | 10401 | 180 | 8 |  |
 | `quic` | 95 | 60349 | 237 | 35 | 27 |
 | `readline` | 53 | 32581 | 218 | 26 | 18 |
@@ -128,7 +134,7 @@ in `runtime/bindings/`, or counts them above eight.
 | `stream/web` | 63 | 35679 | 213 | 21 | 13 |
 | `string_decoder` | 12 | 9813 | 178 | 8 |  |
 | `sys` | 16 | 11347 | 182 | 9 | `trace_events` |
-| `test` | 131 | 74865 | 264 | 46 | 38 |
+| `test` | 131 | 74865 | 265 | 46 | 38 |
 | `test/reporters` | 1 | 61 | 2 | 0 |  |
 | `timers` | 15 | 9442 | 168 | 13 | `timers`, `task_queue`, `errors`, `async_wrap`, `symbols`, `trace_events`, `async_context_frame` |
 | `timers/promises` | 16 | 9678 | 171 | 13 | `timers`, `task_queue`, `errors`, `async_wrap`, `symbols`, `trace_events`, `async_context_frame` |
@@ -138,9 +144,9 @@ in `runtime/bindings/`, or counts them above eight.
 | `url` | 23 | 18174 | 200 | 16 | `url_pattern`, `encoding_binding`, `url`, `errors`, `process_methods`, `diagnostics_channel`, `symbols`, `messaging` |
 | `util` | 15 | 11316 | 182 | 9 | `trace_events` |
 | `util/types` | 2 | 123 | 3 | 1 |  |
-| `v8` | 60 | 32586 | 219 | 27 | 19 |
+| `v8` | 60 | 32586 | 220 | 27 | 19 |
 | `vm` | 8 | 4720 | 87 | 7 | `contextify`, `symbols` |
-| `wasi` | 7 | 4239 | 86 | 5 |  |
+| `wasi` | 7 | 4239 | 86 | 5 | throws while it loads: `process.emitWarning` |
 | `worker_threads` | 62 | 32651 | 221 | 23 | 15 |
 | `zlib` | 48 | 25496 | 200 | 18 | 10 |
 | `zlib/iter` | 14 | 10615 | 183 | 9 | `zlib` |
@@ -249,20 +255,23 @@ The census as the script prints it:
 | complete synchronous numeric or Boolean function x are required | 2 / 7 | 3 | 3 | `assert`, top-level code |
 | closure inside … captures non-local binding "x": a slot or nested function x no capture field | 2 / 7 | 2 | 2 | `diagnostics_channel`, function wrapStoreRun |
 | redeclaration of 'x' | 2 / 7 | 1 | 1 | `diagnostics_channel`, function tracingChannelFrom |
-| array literal with a spread element (…) | 1 / 7 | 1 | 1 | `internal/encoding/single-byte`, top-level code |
+| array literal with a spread element | 1 / 7 | 1 | 1 | `internal/encoding/single-byte`, top-level code |
 | class x has a private name, which the Prepared path does not define yet | 1 / 7 | 1 | 0 | `internal/encoding`, whole file |
 
 ## Result
 
-Main `09b167e2e0` plus this branch, Node v24.24.0's `lib/` and tests, 2026-12-23.
+Main `d2e797edd0` plus this branch, Node v24.24.0's `lib/` and tests, 2026-12-23,
+after the review below; the run before it, on main `09b167e2e0`, gave the same
+verdicts.
 
 **The runner's figure is still 0 of 138.** Same sample as #8549
 (`--sample 150 --jobs 2 --timeout-s 180`): 138 refused, 12 out of scope, first
 reason `assert` 123 and `module` 15.
 
-- `path` and `buffer` no longer count as missing: `test/common/index.js` lacks
-  seven modules now (`assert`, `child_process`, `fs`, `net`, `url`, `util`,
-  `worker_threads`), not nine.
+- `path` and `buffer` no longer count as missing in a script program:
+  `test/common/index.js` lacks seven modules now (`assert`, `child_process`, `fs`,
+  `net`, `url`, `util`, `worker_threads`), not nine. In the 16 files whose graph holds
+  an ES module both still count.
 - 109 files now stop at one compiler refusal, cause 5. Before, 107 stopped at
   `module binding module has no exact typed storage`, which was only the missing
   CommonJS loader.
@@ -305,11 +314,17 @@ Checks of js2's own parts against the real ones:
 
 - **ES modules**: `import path from 'node:path'` is not served. An ES module
   graph is still a program of several sources, where a class is refused (#7842),
-  and no ES module with an import can pass the runner. The way there is a
+  and no ES module with an import can pass the runner. A built-in that a
+  CommonJS file of such a graph requires counts as missing too. The way there is a
   generated module per builtin, reached through `projectResolutions`, that
   re-exports what the loader returns.
 - Only files that load with a module are in the program. A `require` inside a
   function of `lib/` throws by name.
+- **No test of a module that loads `internal/util` can pass yet**, which is all of
+  the provided ones but `constants` and `util/types`: that file can start a
+  promise, and the runner does not see an unhandled rejection. The rule goes by
+  file and not by what the test calls, so `path` is held up too. The way out is a
+  report of unhandled rejections from the program.
 - `process` is the platform `linux`, `x64`, without environment variables; the
   build fixes `cwd()`. `config` says: no ICU, inspector or OpenSSL.
 - V8's private symbols are ordinary symbols, so an own-key list shows them.
@@ -327,3 +342,23 @@ The scan of one source (`sourceFacts` and its helpers) moved from `graph.mts` to
 `scripts/node-tests/source-facts.mts`, without a change: `graph.mts` is 63
 lines shorter and holds the graph only. In `measure.mts` the compile takes one
 `TestProgram` in place of the graph's parts.
+
+`gapKind` (`scripts/ir-census/gap-kind.mjs`) replaces `blockerKind` of this census
+and `normalise` of `prepared-analyze.mjs`, which gave a gap two texts.
+
+## Review
+
+An adversarial review of `2abdbf4686` found the following; all of it is fixed.
+
+| finding | resolution |
+| --- | --- |
+| `require('process')` handed tests a reduced object: `p.exitCode = 1`, `version`, `argv`, `pid` and `setUncaughtExceptionCaptureCallback` passed where Node fails | `process` is never provided. Every string-named member that Node 24.24's `process` has and js2 lacks throws by name, also on assignment and for `process.features.*` |
+| `primordials` was sloppy | strict, frozen, without a prototype: `SafeStringPrototypeSearch` with a frozen RegExp throws as in Node |
+| `cluster`, `punycode` and `wasi` counted as provided | a computed `require` makes a closure unknown, and `provides` loads the module once in a bare context |
+| a built-in was called provided inside an ES module graph | it is there for script programs only |
+| an `…Apply` for every method | read from Node's `varargsMethods` |
+| the library's sources were not scanned; a gap in a microtask went unseen | each library file of the program goes through the rules of `unverified.mts`. Only a promise, an `async` function or a scheduling call starts a microtask, and each of these, in the test or the library, bars a pass |
+| two lists of the wrapper's parameters, two normalisers, two hidden prototypes missing, `isWeakMap` read a method at the call | one of each; the types binding reads its methods once |
+
+`Object.setPrototypeOf(primordials, null)`, as Node writes it, aborts on js2 when
+called there, so the object is created without a prototype.
