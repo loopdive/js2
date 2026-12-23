@@ -35,7 +35,7 @@
 //     call's return type comes from `callReturnTypes` (same TypeMap),
 //     with arg types validated against the propagated callee param types.
 
-import { emitBindingReferenceError } from "./realm/throw-reference-error.js";
+import { emitBindingReferenceError, emitInitializedCheck } from "./realm/throw-reference-error.js";
 import {
   coerceIrNumeric,
   coerceIrToNumber,
@@ -611,6 +611,7 @@ import {
 } from "./classes/class-values.js";
 import {
   generatorHome,
+  isAsyncFunction,
   isSyncGeneratorFunction,
   type IrGeneratorLoweringOptions,
 } from "./async/generator-selection.js";
@@ -2302,7 +2303,7 @@ export function lowerFunctionAstToIr(
   // (#8124) A class method receives its function object; a declaration reads its module home.
   if (isGenerator)
     lowerGeneratorClosureStart(
-      stmts,
+      (body) => lowerStatementList(stmts, body),
       undefined,
       functionObject ?? lowerResolvedModuleBindingRead(name, generatorHome(options.ownFunctionObject, name), cx),
       cx,
@@ -4645,11 +4646,7 @@ function storeModuleBinding(
         `${describeIrType(binding.type)} in ${cx.funcName}`,
     );
   }
-  cx.builder.emitGlobalSet(binding.globalRef, value);
-  if (binding.tdzGlobalRef) {
-    const one = cx.builder.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" }));
-    cx.builder.emitGlobalSet(binding.tdzGlobalRef, one);
-  }
+  initializeModuleBinding(binding, value, cx);
   cx.scope.set(name, {
     kind: "moduleGlobal",
     globalRef: binding.globalRef,
@@ -4906,14 +4903,8 @@ function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBinding
   if (binding.type.kind === "extern") {
     assertNotDeferred(domSurfaceCapability(binding.capability === "dom"), `module-scope extern binding "${name}"`, cx);
   }
-  if (binding.tdzGlobalRef && binding.omitTdzReadCheck !== true) {
-    const tdz = cx.builder.emitGlobalGet(binding.tdzGlobalRef, irVal({ kind: "i32" }));
-    const cond = cx.builder.emitUnary("i32.eqz", tdz, irVal({ kind: "i32" }));
-    const thenBody = cx.builder.collectBodyInstrs(() =>
-      emitBindingReferenceError(cx.builder, name, functionObjects.onPreparedDynamicLane(cx.resolver)),
-    );
-    cx.builder.emitIfStmt({ cond, then: thenBody, else: [] });
-  }
+  if (binding.omitTdzReadCheck !== true)
+    emitInitializedCheck(cx.builder, name, binding.tdzGlobalRef, functionObjects.onPreparedDynamicLane(cx.resolver));
 }
 
 /** Emit the legacy module-global TDZ check followed by the symbolic read. */
@@ -5028,6 +5019,8 @@ function checkLogicalVectorConsumption(cx: LowerCtx): void {
 function lowerAwaitExpression(expr: ts.AwaitExpression, cx: LowerCtx, hint: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerAwaitExpression(expr, cx, hint));
+  // (#8333) A generator frame with an `await` is an async function's coroutine: the frame suspends with the value.
+  if (cx.funcKind === "generator") return lowerSuspension(expr.expression, cx);
   if (cx.funcKind !== "async") {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: await outside an async function (${cx.funcName})`);
   }
@@ -9373,16 +9366,16 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   ) {
     return lowerArrayPrototypeBorrowCall(arrayBorrow, cx);
   }
-  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
-  // the operand must already be the dynamic carrier (the selector admits no
-  // statically primitive operand); the classifier runs in the lane's runtime.
+  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`: the operand must already be the dynamic
+  // carrier (the selector admits no statically primitive operand); (#8376) an unselected unit's is boxed onto it.
   const tagReceiver = objectTagCallReceiver(expr);
   if (
     tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
     cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
   ) {
-    const raw = lowerExpr(expr.arguments[0]!, cx, irDynamic());
+    const operand = lowerExpr(expr.arguments[0]!, cx, irDynamic());
+    const raw = cx.unselected ? memberCarrier(operand, expr.arguments[0]!, cx) : operand;
     const rawType = cx.builder.typeOf(raw);
     if (rawType.kind === "dynamic") return cx.builder.emitDynObjectTag(raw);
     demoteToLegacy(
@@ -10696,16 +10689,24 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): IrValueId {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: yield outside generator function in ${cx.funcName}`);
   }
   if (expr.asteriskToken) return lowerYieldStar(expr.expression!, cx);
-  const value = expr.expression
-    ? lowerExpr(expr.expression, cx, irVal({ kind: "externref" }))
+  return lowerSuspension(expr.expression, cx);
+}
+
+/**
+ * Suspend the generator frame with `operand`'s value, or `undefined` without one: a `yield`'s, or (#8333) in a
+ * coroutine an `await`'s. The result is the value the frame is resumed with.
+ */
+function lowerSuspension(operand: ts.Expression | undefined, cx: LowerCtx): IrValueId {
+  const value = operand
+    ? lowerExpr(operand, cx, irVal({ kind: "externref" }))
     : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   const type = cx.builder.typeOf(value);
   const native = asVal(type)?.kind;
   // (#8348) A closure is yielded as its function value: the coercion of the bare closure has no carrier kind.
   const boxed = irTypeIsBoolean(type)
-    ? boxConcreteToDynamic(value, type, expr.expression!, cx)
+    ? boxConcreteToDynamic(value, type, operand!, cx)
     : type.kind === "closure"
-      ? functionObjects.functionObjectDynamicValue(value, expr.expression!, functionObjectLoweringHost(cx))
+      ? functionObjects.functionObjectDynamicValue(value, operand!, functionObjectLoweringHost(cx))
       : null;
   return cx.builder.emitGenYield(
     boxed ?? (native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value)),
@@ -10922,6 +10923,8 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerForOfStatement(stmt, cx));
     return;
   }
+  // (#8333) `for await` iterates by @@asyncIterator and awaits each result, which this sync iteration does not.
+  if (stmt.awaitModifier) demoteToLegacy("body-shape-rejected", `ir/from-ast: for await (${cx.funcName})`);
   // 1. Lower the iterable. Pass an externref hint — the actual IR type
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
@@ -12463,7 +12466,15 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
 function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
   const home = cx.resolver?.defaultExportHome?.(stmt);
   if (!home) throw new IrInvariantError("selection-preparation-mismatch", "build", "export default has no home");
-  cx.builder.emitGlobalSet(home.globalRef, lowerCarrierOperand(stmt.expression, "export default", cx));
+  initializeModuleBinding(home, lowerCarrierOperand(stmt.expression, "export default", cx), cx);
+}
+
+/** InitializeBinding (§9.1.1.1.4): store the value, then end the binding's TDZ, if it has a slot for one. */
+function initializeModuleBinding(binding: ModuleBindingGlobal, value: IrValueId, cx: LowerCtx): void {
+  cx.builder.emitGlobalSet(binding.globalRef, value);
+  if (!binding.tdzGlobalRef) return;
+  const one = cx.builder.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" }));
+  cx.builder.emitGlobalSet(binding.tdzGlobalRef, one);
 }
 
 /**
@@ -13392,7 +13403,7 @@ function lowerCompoundAssignment(
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
-  // An f64 slot is f64 already; (#7375) an admitted boolean or string RHS is read with ToNumber.
+  // An f64 slot is f64 already; (#7375) an admitted boolean, string or dynamic RHS is read with ToNumber.
   const result = emitNumberBinary(binaryOp, lhs, admittedCompoundRhsToF64(rhsValue, rhs, cx), id, rhs, cx);
   write(result);
   return result;
@@ -13935,10 +13946,7 @@ function lowerConditionalBranches(
     whenFalse = lowerArm(expr.whenFalse, elseCx, ttype);
   });
   const ftype = cx.builder.typeOf(whenFalse);
-  const joined =
-    functionObjects.onPreparedDynamicLane(cx.resolver) && joinsOnCarrier(ttype, ftype)
-      ? irDynamic()
-      : resultType(ttype, ftype);
+  const joined = joinsOnCarrier(cx.resolver, ttype, ftype) ? irDynamic() : resultType(ttype, ftype);
   if (joined.kind === "dynamic")
     [whenTrue, whenFalse] = [
       [thenBody, whenTrue, expr.whenTrue, functionObjectLoweringHost(thenCx)] as const,
@@ -16684,7 +16692,14 @@ function liftClosureBody(
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
   }
 
-  if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
+  if (isAsyncFunction(expr)) {
+    generatorClosures.refuseThrowingAsyncEntry(expr.parameters, liftedName);
+    const lowerBody = (unit: LowerCtx): void =>
+      ts.isBlock(body)
+        ? lowerStatementList(body.statements, unit)
+        : terminateImplicitSourceReturn(unit, [coerceReturnValue(lowerExpr(body, unit, irDynamic()), unit, body)]);
+    lowerGeneratorClosureStart(lowerBody, selfV, dynamicFunctionObject(builder, selfV, signature), innerCx, true);
+  } else if (ts.isArrowFunction(expr) && !ts.isBlock(body)) {
     if (signature.returnType === null) {
       if (!allowConciseVoidBody) {
         demoteToLegacy("body-shape-rejected", `ir/from-ast: void host callbacks must be block-bodied (${liftedName})`);
@@ -16715,21 +16730,25 @@ function liftClosureBody(
     }
     if (isSyncGeneratorFunction(expr)) {
       const functionObject = leadingFunctionObject ?? dynamicFunctionObject(builder, selfV, signature);
-      lowerGeneratorClosureStart(body.statements, selfV, functionObject, innerCx);
+      lowerGeneratorClosureStart((unit) => lowerStatementList(body.statements, unit), selfV, functionObject, innerCx);
     } else lowerStatementList(body.statements, innerCx);
   }
 
   return builder.finish(closureSubtype);
 }
 
-/** (#8123, #8124, #8125) `generator-closures.ts`: the entry is bound; the body is the generator unit's. */
+/**
+ * (#8123, #8124, #8125) `generator-closures.ts`: the entry is bound; the body is the generator unit's, (#8333) or with
+ * `coroutine` an async function's.
+ */
 function lowerGeneratorClosureStart(
-  statements: readonly ts.Statement[],
+  lowerBody: (cx: LowerCtx) => void,
   self: IrValueId | undefined,
   functionObject: IrValueId,
   cx: LowerCtx,
+  coroutine = false,
 ): void {
-  generatorClosures.lowerGeneratorClosureStart(statements, self, functionObject, cx, {
+  generatorClosures.lowerGeneratorClosureStart(self, functionObject, cx, {
     bodyContext: (builder, scope, funcName, argumentsFrame): LowerCtx => ({
       ...cx,
       builder,
@@ -16739,7 +16758,8 @@ function lowerGeneratorClosureStart(
       argumentsFrame,
     }),
     storeSlot: (binding, body) => lowerMutableParameterStorage(binding, body, body.funcName, body.scope, body.builder),
-    lowerStatements: lowerStatementList,
+    lowerBody,
+    ...(coroutine ? { async: true as const } : {}),
   });
 }
 

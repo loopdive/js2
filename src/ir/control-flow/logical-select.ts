@@ -10,6 +10,8 @@ import { irDynamic, irTypeEquals, irTypeIsBoolean, irVal, type IrType } from "..
 import { irBool } from "../numeric/boolean-brand.js";
 import { irOperandFamily } from "../analysis/ir-operand-family.js";
 import { nullishLeftDecides } from "../analysis/operand-admissibility.js";
+import { joinsOnCarrier } from "../dynamic/conditional-carrier-join.js";
+import type { LaneResolver } from "../functions/function-object-lowering.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 
 /** A literal can select an arm without introducing a union with an unreachable value. */
@@ -52,10 +54,12 @@ export interface ShortCircuitHost<Cx> {
 
 /**
  * The value of `left op right`, `left` evaluated already; `right.lower` runs only where the result needs it. A common
- * operand representation stays, else both become the dynamic value. In a `booleanPosition` the operands' truth stands
- * for them.
+ * operand representation stays, but for two raw objects ({@link joinsOnCarrier}), else both become the dynamic value. In
+ * a `booleanPosition` the operands' truth stands for them.
  */
-export function selectShortCircuit<Cx extends { readonly builder: IrFunctionBuilder }>(
+export function selectShortCircuit<
+  Cx extends { readonly builder: IrFunctionBuilder; readonly resolver?: LaneResolver },
+>(
   op: ShortCircuitOperator,
   left: { readonly source: ts.Expression; readonly value: IrValueId },
   right: { readonly source: ts.Expression; readonly lower: (arm: Cx) => IrValueId },
@@ -75,8 +79,10 @@ export function selectShortCircuit<Cx extends { readonly builder: IrFunctionBuil
   const rhsBody = host.skippableBody(cx, (arm) => {
     rhs = right.lower(arm);
     const rightType = builder.typeOf(rhs);
+    // Decides off the Prepared lane, and on it for a boolean beside an i32 number, which share a value type.
+    const unlike = !irTypeEquals(leftType, rightType) || irTypeIsBoolean(leftType) !== irTypeIsBoolean(rightType);
     if (booleanPosition) rhs = host.truth(rhs, right.source, opName, arm);
-    else if (!irTypeEquals(leftType, rightType) || irTypeIsBoolean(leftType) !== irTypeIsBoolean(rightType)) {
+    else if (unlike || joinsOnCarrier(cx.resolver, leftType, rightType)) {
       mixed = true;
       rhs = host.carrier(rhs, right.source, "right", opName, arm);
     }

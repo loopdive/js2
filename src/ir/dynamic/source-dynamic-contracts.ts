@@ -171,15 +171,17 @@ const mixesKinds = (type: ts.Type): boolean =>
   );
 
 /**
- * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any` or
- * (#8668) values of several kinds, the body can also run off its end, which returns `undefined`, or (#7354 H) a
- * returned value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not
- * parsed on this lane, so the result is typed from the body.
+ * A value an unannotated body returns that the checker's `result` cannot vouch for: the checker says `any`,
+ * (#8668) values of several kinds, or `never` of a function that only returns its own calls (`function f(n) { if (n > 2)
+ * throw n; return f(n + 1); }`), the body can also run off its end, which returns `undefined`, or (#7354 H) a returned
+ * value may be the dynamic value whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this
+ * lane, so the result is typed from the body.
  */
 function uncheckedResult(checker: ts.TypeChecker, body: ts.Block, result: ts.Type, carries: Carries): boolean {
   return (
     irFunctionBodyReturnsValue(body) &&
     (result === checker.getAnyType() ||
+      result === checker.getNeverType() ||
       mixesKinds(result) ||
       !functionBodyAlwaysTerminates(body) ||
       someReturnedValue(body, carries))
@@ -298,9 +300,8 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
     !(objectClosure && !nativeContractLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration))) &&
     expression.type === undefined &&
     (expression.asteriskToken === undefined ||
-      !ts.isFunctionDeclaration(expression) ||
-      isFunctionLocalDeclaration(expression)) &&
-    !hasModifier(expression, ts.SyntaxKind.AsyncKeyword) &&
+      ((!ts.isFunctionDeclaration(expression) || isFunctionLocalDeclaration(expression)) &&
+        !hasModifier(expression, ts.SyntaxKind.AsyncKeyword))) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
 }
@@ -311,9 +312,9 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. (#7926) A parameter's default is evaluated in the body's
  * entry when its argument is undefined; the first one is the function's `length` (`defaultParamStart`). (#8383) A rest
- * parameter has a slot of its own and ends `length` too (`takeEntry`). An async literal and a top-level generator
- * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) generator method
- * and (#8491) nested generator declaration have it (`generator-closures.ts`).
+ * parameter has a slot of its own and ends `length` too (`takeEntry`). An async generator and a top-level generator
+ * declaration, a unit of its own, have no such contract; (#8123) a sync generator expression, (#8124) a generator
+ * method, (#8491) a nested generator declaration and (#8333) an async function have it (`generator-closures.ts`).
  * (#7354 O2) Object methods and accessors use the realm's receiver-aware dispatcher. They and function expressions in
  * descriptor literals follow the lane of their enclosing declaration. In an exported function they keep the checker's
  * signature ({@link ownedByDescriptorLiteral}).
@@ -591,7 +592,6 @@ export function programDynamicContracts(
         checker,
         startupSources,
         sourceFiles,
-        input.inventoryOptions?.resolvedDependencies,
         moduleExports,
         (fn) =>
           identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
@@ -704,7 +704,7 @@ export function programDynamicContracts(
     startupSources,
     globals,
     nativeDynamicLane(policy),
-    input.inventoryOptions?.resolvedDependencies,
+    moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
