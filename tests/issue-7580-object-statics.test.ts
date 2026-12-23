@@ -13,7 +13,6 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   freshRealmOut,
-  refusal,
   runPrepared,
   runnerOptions,
 } from "./helpers/prepared-node-agreement.js";
@@ -346,11 +345,6 @@ var out = run();`,
       "written through the root's constructor, then called",
       'var C = ({}).constructor; C.defineProperty = function () { return "c"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
     ],
-    // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
-    [
-      "a static written with a literal key on the global",
-      'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
-    ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
   // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag. (#8631) The text has
@@ -369,11 +363,14 @@ var out = String(native.test(String(c))) + String("" + c === String(c));`),
     SLOW,
   );
 
+  // (#8812) The catalog lists every own key of the constructor, and a written member of `Object` is an ordinary one.
   it(
-    "refuses a constant Object.hasOwn key absent from a partial constructor at compile time",
+    "answers a constant Object.hasOwn key a constructor lacks, and a static written with a literal key",
     async () => {
-      const source = 'var out = Object.hasOwn(Boolean, "foo");' + CALLS;
-      expect(await refusal(source, runnerOptions())).toContain("Boolean.foo is not reachable");
+      await agrees('var out = String(Object.hasOwn(Boolean, "foo"));');
+      await agrees(
+        'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+      );
     },
     SLOW,
   );
