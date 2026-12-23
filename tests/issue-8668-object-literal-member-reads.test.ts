@@ -119,6 +119,44 @@ out = [out, retyped(), typed()].join();`,
 );
 
 it(
+  "reads what an accessor literal's property holds after a write, a delete or a redefinition",
+  async () =>
+    agreesWithNode(
+      `function kind(v) { return typeof v + v; }
+function written() { const o = { get x() { return 1; }, y: 2 }; o.y = "s"; let n = 0; n = o.y; return kind(n); }
+function returned() { const o = { get x() { return 1; }, y: 2 }; o.y = "s"; return o.y; }
+function deleted() { const o = { get x() { return 1; }, y: 2 }; delete o.y; let n = 0; n = o.y; return kind(n); }
+function redefined() { const o = { get x() { return 1; } }; Object.defineProperty(o, "x", { value: "s" });
+  let n = 0; n = o.x; return kind(n); }
+function byGetter() { const o = { get x() { this.y = "s"; return 1; }, y: 2 }; o.x; let n = 0; n = o.y; return kind(n); }
+function byItself() { const o = { get x() { Object.defineProperty(this, "x", { value: "s" }); return 1; } };
+  o.x; let n = 0; n = o.x; return kind(n); }
+function untouched() { const o = { get x() { return this.y + 1; }, y: 2 }; let n = 0; n = o.x; return kind(n) + o.y; }
+var out = [written(), kind(returned()), deleted(), redefined(), byGetter(), byItself(), untouched()].join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
+  "reads a property the literal names by a computed key",
+  async () =>
+    agreesWithNode(
+      `var later = 1;
+function kind(v) { return typeof v + v; }
+function stored() { const o = { ["x"]: later }; let n = 0; n = o.x; return kind(n); }
+function returned() { const o = { ["x"]: later }; return o.x; }
+function unknown(key) { let n = 0; n = ({ [key]: 1 }).x; return kind(n); }
+later = "q";
+var out = [stored(), kind(returned()), unknown("x"), unknown("y")].join();`,
+      true,
+      runnerOptions(),
+    ),
+  SLOW,
+);
+
+it(
   "returns a member beside a value of another kind",
   async () =>
     agreesWithNode(

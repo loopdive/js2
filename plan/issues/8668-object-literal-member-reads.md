@@ -14,7 +14,7 @@ task_type: bug
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7354, 7687, 8049, 8391, 8492, 8508, 8544]
+related: [7354, 7687, 8049, 8391, 8492, 8508, 8544, 8633]
 ---
 
 # #8668 — a member of an object literal stored into a typed local aborts its function
@@ -66,7 +66,7 @@ The second fact was known (`prepareOrdinaryObjectAccessResolver` plans that read
 4. The plan asks whether the object's local is widened while another local is being solved, so
    `source-dynamic-locals.ts` keeps its state per solution. A cycle (`o = { x: n }; n = o.x`) counts as dynamic.
 
-Six neighbours belong to it, because without them the fix leaves or makes a wrong row:
+Eight neighbours belong to it, because without them the fix leaves or makes a wrong row:
 
 | Part | Without it |
 |---|---|
@@ -75,6 +75,8 @@ Six neighbours belong to it, because without them the fix leaves or makes a wron
 | `v++` answers a number, as `++v` was known to; a template without a value in it is a string literal | `return i++` beside a literal, right before #8492, still aborts |
 | the check knows that a planned getter read has the function type of its plan | `return object.value;` of a getter that returns a function, right before #8492, still aborts |
 | a read of a getter that may return the dynamic value is not planned as a number or Boolean | `const o = { get x() { return later; } }; n = o.x` is refused now and would answer a number for a string; `typeof o.x` already answers wrong on main |
+| an accessor literal is planned only where its object is just read, as a data literal is: neither a reference nor the `this` of its own code writes, deletes, redefines or passes it on | `const o = { get x() { return 1; }, y: 2 }; o.y = "s"; n = o.y` aborts on main and would answer NaN; `return o.y` already does |
+| the property that answers a key is found by its folded name, and a key with a second or an unknown definition has none | `const o = { ["x"]: later }; n = o.x` aborts on main and would answer NaN; `return o.x` already does |
 | an unannotated result of values of several kinds (`number \| "a"`) is dynamic | `if (c) return "a"; return o.x;` is right on main and would be refused: "has no Prepared result contract" |
 
 **Quality criterion:** what a member read answers is stated in one place, and both sides ask it. No second list of
@@ -104,6 +106,9 @@ number, `h` keeps `picked` a number, and `f` still aborts (below).
 
 ## Left
 
+- A number that goes through a literal and back into the same slot aborts in TypeScript (`x = v.x` with `{ x: x + 1 }`
+  and an annotated result). It was right before #8492: #8633, next.
+- A read of `__proto__` from a literal aborts. From an accessor literal with a `__proto__` member it answered wrong.
 - In JavaScript a function that reads a getter's function through its object (`const o = { get v() { return function () {}; } };
   return o.v;`) aborts, before #8492 too: the read keeps the function's type, and boxing it has no descriptor proof.
 - `sourceDynamicProvenance` takes ten positional parameters. They become one input object in a change of its own.

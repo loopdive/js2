@@ -2,7 +2,7 @@
 import { ts } from "../typescript.js";
 import type { IrType } from "../../ir/core/types.js";
 import { resolveOrdinaryObjectClosureSignature } from "../../ir/objects/ordinary-object-closure-signatures.js";
-import { objectLiteralDataPropertyName } from "../../shared/property-key-fold.js";
+import { objectLiteralDataPropertyName, setsLiteralPrototype } from "../../shared/property-key-fold.js";
 
 export interface PreparedOrdinaryPropertyRead {
   readonly key: string;
@@ -24,15 +24,30 @@ function isDataOnlyLiteral(literal: ts.ObjectLiteralExpression): boolean {
     (property) =>
       (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
       objectLiteralDataPropertyName(property.name) !== null &&
-      !(ts.isPropertyAssignment(property) && objectLiteralDataPropertyName(property.name) === "__proto__"),
+      !setsLiteralPrototype(property),
   );
+}
+
+/**
+ * (#8668) The one property of `literal` that answers a read of `key`. There is none where a spread, an unknown computed
+ * name or a second property may define the key too.
+ */
+function definitionOf(literal: ts.ObjectLiteralExpression, key: string): ts.ObjectLiteralElementLike | undefined {
+  const names = literal.properties.map(({ name }) => (name ? objectLiteralDataPropertyName(name) : null));
+  if (names.includes(null)) return undefined;
+  const named = literal.properties.filter((property, i) => names[i] === key && !setsLiteralPrototype(property));
+  // An accessor pair is one property, and its getter answers.
+  const defining = named.some(ts.isGetAccessorDeclaration)
+    ? named.filter((property) => !ts.isSetAccessorDeclaration(property))
+    : named;
+  return defining.length === 1 ? defining[0] : undefined;
 }
 
 /**
  * A read `o.k` that neither writes, deletes, calls nor otherwise passes on the property or `o`. A member inside an
  * array or object literal is refused outright: that is where a destructuring assignment target hides.
  */
-function isPlainMemberRead(reference: ts.Identifier): boolean {
+function isPlainMemberRead(reference: ts.Node): boolean {
   const access = reference.parent;
   if (!ts.isPropertyAccessExpression(access) || access.expression !== reference || access.questionDotToken)
     return false;
@@ -61,11 +76,20 @@ function isPlainMemberRead(reference: ts.Identifier): boolean {
   );
 }
 
+/** (#8668) The code of `literal`'s members does with `this` and `super` only what {@link isPlainMemberRead} allows. */
+function membersOnlyRead(literal: ts.ObjectLiteralExpression): boolean {
+  const reaches = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword
+      ? !isPlainMemberRead(node)
+      : ts.forEachChild(node, reaches) === true;
+  return !reaches(literal);
+}
+
 /** What the program's lane decides about the values {@link prepareOrdinaryObjectAccessResolver} plans. */
 export interface OrdinaryObjectAccessLane {
   /** Whether `expression` stores the dynamic value (#7354 W). */
   readonly carries: (expression: ts.Expression) => boolean;
-  /** (#8668) Whether `getter` may return the dynamic value. */
+  /** (#8668) Whether `getter` may return the dynamic value. The IR finds it: this file may not import from there. */
   readonly returnsDynamic: (getter: ts.GetAccessorDeclaration) => boolean;
   /** Whether the local `declaration` lives in the dynamic carrier (#7354 L0c). */
   readonly needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
@@ -112,8 +136,8 @@ export function prepareOrdinaryObjectAccessResolver(
   };
   /**
    * The literal behind a receiver whose property values the checker types exactly: an accessor literal bound to a
-   * `const`, or (#7354 O1) a function's data-only literal whose binding is only ever read as `o.k`, so no property is
-   * written after the literal stored it.
+   * `const`, or (#7354 O1) a function's data-only literal. Its binding is only ever read as `o.k`, so no property is
+   * written, deleted or redefined after the literal defined it.
    */
   const ordinaryLiteral = (expression: ts.Expression): ts.ObjectLiteralExpression | undefined => {
     // The literal itself as the receiver: its members are its own initializers.
@@ -132,47 +156,40 @@ export function prepareOrdinaryObjectAccessResolver(
     )
       return undefined;
     const literal = declaration.initializer;
-    if (literal.properties.some(isAccessor)) return declaration.parent.flags & ts.NodeFlags.Const ? literal : undefined;
+    if (!referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference)))
+      return undefined;
+    if (literal.properties.some(isAccessor))
+      return declaration.parent.flags & ts.NodeFlags.Const && membersOnlyRead(literal) ? literal : undefined;
     // (#7354 O2) A binding outside any function is a module binding: a script `var` holds its object in the dynamic
     // home, whose reads are the dynamic member read. (#7354 L0c) So does a local in the dynamic carrier: the cell a
     // `var` shares with its closures, which holds `undefined` until the literal is stored.
     return isDataOnlyLiteral(literal) &&
       ts.findAncestor(declaration, ts.isFunctionLike) !== undefined &&
-      referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference)) &&
       !needsDynamicCarrier(declaration)
       ? literal
       : undefined;
   };
-  // (#7354 W) The checker types a property from the value the literal stores (`{ p: n }` is `number`), but that value
-  // may be the dynamic one (`n` read from its dynamic home before its initializer runs): such a read keeps the
-  // dynamic member read.
-  const storesDynamic = (literal: ts.ObjectLiteralExpression, key: string): boolean =>
-    literal.properties.some(
-      (property) =>
-        (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
-        (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
-        property.name.text === key &&
-        carries(ts.isPropertyAssignment(property) ? property.initializer : property.name),
-    );
-  const resultType = (node: ts.PropertyAccessExpression, literal: ts.ObjectLiteralExpression): IrType | undefined => {
+  // (#7354 W) The checker types a property from the value the literal stores (`{ p: n }` is `number`) or its getter
+  // returns, but that value may be the dynamic one (`n` read from its dynamic home before its initializer runs): such
+  // a read keeps the dynamic member read.
+  const holdsDynamic = (property: ts.ObjectLiteralElementLike): boolean => {
+    if (ts.isPropertyAssignment(property)) return carries(property.initializer);
+    if (ts.isShorthandPropertyAssignment(property)) return carries(property.name);
+    return !ts.isGetAccessorDeclaration(property) || returnsDynamic(property);
+  };
+  const resultType = (node: ts.PropertyAccessExpression, property: ts.ObjectLiteralElementLike): IrType | undefined => {
     const type = checker.getTypeAtLocation(node);
     const parts = type.isUnion() ? type.types : [type];
-    const getters = literal.properties.filter(
-      (property): property is ts.GetAccessorDeclaration =>
-        ts.isGetAccessorDeclaration(property) &&
-        ts.isIdentifier(property.name) &&
-        property.name.text === node.name.text,
-    );
-    // (#8668) A getter the checker types a primitive may return the dynamic value, as a property may store it.
     const isPrimitive = (kind: ts.TypeFlags): boolean =>
-      parts.length > 0 && parts.every((part) => (part.flags & kind) !== 0) && !getters.some(returnsDynamic);
+      parts.length > 0 && parts.every((part) => (part.flags & kind) !== 0) && !holdsDynamic(property);
     // These are logical result intentions. The keyed descriptor/return proof
     // must authenticate them before physical allocation; checker types alone
     // do not grant either the Boolean payload read or callable projection.
     if (isPrimitive(ts.TypeFlags.NumberLike)) return F64;
     if (isPrimitive(ts.TypeFlags.BooleanLike)) return BOOLEAN;
-    const signature = getters.length === 1 ? resolveOrdinaryObjectClosureSignature(checker, getters[0]!) : undefined;
-    return signature?.kind === "supported" && signature.signature.returnType?.kind === "callable"
+    if (!ts.isGetAccessorDeclaration(property)) return undefined;
+    const signature = resolveOrdinaryObjectClosureSignature(checker, property);
+    return signature.kind === "supported" && signature.signature.returnType?.kind === "callable"
       ? signature.signature.returnType
       : undefined;
   };
@@ -182,8 +199,8 @@ export function prepareOrdinaryObjectAccessResolver(
       if (questionDotToken || !ts.isIdentifier(name) || !sourceFiles.includes(expression.getSourceFile()))
         return undefined;
       const literal = ordinaryLiteral(expression.expression);
-      if (literal === undefined || storesDynamic(literal, name.text)) return undefined;
-      const result = resultType(expression, literal);
+      const property = literal && definitionOf(literal, name.text);
+      const result = property && resultType(expression, property);
       return result && Object.freeze({ key: name.text, resultType: result });
     },
     // (#7354 O1, #7579) The Prepared backend has no closed object struct and no vec: every literal it owns is the
