@@ -111,7 +111,24 @@ describe("#7354 L0a — relational operators over the dynamic value", () => {
     );
   });
 
-  it("ends at the run-time abort where a function's source text would be compared", async () => {
-    await abortsAtRunTime('var f = function () {}; var r = f < "g";', runnerOptions());
+  it("compares a function by its source text", async () => {
+    await agrees(`var s = Symbol(), f = function () {};\nvar out = ${flags(['f < "g"', '"g" >= f', "f < f"])};`);
+    await agrees('var f = function () {}; var out = (f < "g") ? "yes" : "no";');
+  });
+
+  it("ends at the run-time abort where a bound function's text would be compared", async () => {
+    await abortsAtRunTime(
+      'var f = function () {}.bind(null); var r = f < "g";',
+      runnerOptions(),
+      "ordering or ToBigInt of a function: its source text, which the closure does not carry",
+    );
+  });
+
+  it("asks a function's own conversions with the hint number", async () => {
+    await agrees(
+      'var h = "", f = function () {}, g = function () {};\nf.valueOf = function () { return 1; };\n' +
+        "g[Symbol.toPrimitive] = function (hint) { h += hint; return 3; };\n" +
+        `var out = ${flags(["f < 2", "g < f", "g >= 3"])} + h;`,
+    );
   });
 });

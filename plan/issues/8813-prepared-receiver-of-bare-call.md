@@ -40,31 +40,60 @@ Octane's navier-stokes checks its sum this way. Two gaps, main 553d6e0f02, 2026-
 
 ## Implementation Plan
 
-Both mechanisms exist; each left a case out.
-
 | Module | Change |
 |---|---|
-| `src/ir/functions/function-declaration-values.ts` | a declaration that reads its own `this` and is called by name is called through its function object in a Module too (#7737 did it for a Script): the dispatcher installs the receiver |
-| `src/ir/realm/global-receiver-keys.ts` (new) | the keys `this.k` names in sloppy functions that a call reaches without a receiver: by a bare name, or at once (`(function () { … })()`) |
-| `src/ir/realm/script-var-properties.ts` | those keys count as spelled on the global object, like the keys of the Script's own `this` |
+| `src/ir/functions/receiverless-calls.ts` (new) | the one census of the declarations a call by name reaches (by checker binding), the functions such a call or a call at once reaches, and the module functions whose `this` is always `undefined` |
+| `src/ir/functions/function-declaration-values.ts` | takes that census instead of collecting its own. In a sloppy module (the runner's added `export`) a declaration that reads `this` and is called by name gets a function object, as in a Script (#7737), so the dispatcher installs the receiver. Only when each such declaration can have one: otherwise the program compiles as before |
+| `src/ir/functions/this-binding.ts` | `this` in a strict module function without a function object is `undefined`, the value it has at the module's top level: only direct calls reach it, so it needs no receiver, no function object and no top-level code |
+| `src/ir/realm/script-var-properties.ts` | the keys named on the `this` of a sloppy function that is called without a receiver (`this.k`, `"k" in this`, `Object.hasOwn(this, "k")`) count as spelled on the global object |
 
-- By name, not by binding: an uncalled function of a called name only adds a key the global object is asked for. The run
-  time still looks at the real receiver.
-- A constructor that is only called with `new`, or a method, adds nothing.
+A constructor only called with `new`, a method, or a function that shares a called function's name adds no key.
 
 Acceptance
 
 - Correctness: the rows of `tests/issue-8813-direct-call-receiver.test.ts` equal Node.
+- No program that main compiles is refused.
 - Size: the proving programs stay byte-identical.
-- Quality: no second dispatch and no new receiver protocol.
+- Quality: one census of calls by name, no second dispatch and no new receiver protocol.
+
+## Not covered
+
+A function that names a key of the global object only through its own `this`, and that is reached without a receiver by
+another route. Measured 2026-12-23 against main 179b35d1bd: each row ends exactly as on main, none gives a wrong value.
+
+| Route | Outcome |
+|---|---|
+| through another variable: `var h = f; h()`, `var m = o.m; m()` | run-time stop |
+| as a callback: `each(function () { this.k = 2; })`, `[1].forEach(…)` | run-time stop |
+| `f.call(null)` | run-time stop |
+| returned or chosen: `make()()`, `var f = c ? function () { … } : null; f()`, `(0, f)()` | run-time stop |
+| stored into an undeclared name: `g = function () { this.k = 2; }; g(); k` | refused: `k` is not in scope |
+| a `var f = function () { … }` beside a `function f() {}` of the same name | refused: `k` is not in scope |
+| a tagged template at top level | refused: the expression kind |
+
+Such a key works when the Script also spells it on the global object (`this.k` at top level, or a `var k` it reads
+there). Covering these routes needs the flow of function values, not this syntactic census.
+
+In a sloppy module, a function that reads `this` and has a typed parameter, or whose module has no top-level code, can
+have no function object. It behaves as on main: it stops when it is called, or the program is refused if it also holds
+function values.
+
+A function read as a value from a module without top-level code is refused, as on main. So is `ns.f()` of a function
+that reads `this`.
+
+## Review findings (2026-12-23)
+
+| Finding | Change |
+|---|---|
+| T1: programs refused that main compiles | the function object is optional in a module (`supportsModuleHome`, for all such declarations or none: one alone would make the program hold function values, which refuses a direct call of the others). Strict module functions need none, and now equal Node where main stopped |
+| T2: keys matched by spelling | matched by the checker's binding |
+| T3: second census of calls by name | one, `declarationsCalledByName` |
+| T4: uncovered cases | assignment, `f?.()`, `in` and `Object.hasOwn` fixed; the rest listed above |
+| T5: second ancestor walk, repeated key logic | `globalFunctionThisBinder` answers both questions with one walk; `spell` adds a key |
 
 ## Result
 
-2026-12-23, on main 553d6e0f02.
+2026-12-23, on main 179b35d1bd.
 
-- navier-stokes compiles and its startup code runs. The first frame stops at `Math.sqrt(x)`, called through its value
-  since the program replaces `Math.random`. PR 8454 (#8402) adds that call. With it merged into a scratch tree,
-  navier-stokes runs and its own checksum (77 after 15 frames) holds.
-
-Open: an imported function that reads `this` in a module without top-level code still stops, as every function value of
-such a module does.
+- `scripts/prepared-byte-identity.mts`: 805 of 805 proving programs byte-identical to main.
+- navier-stokes compiles, initializes, runs a frame and tears down.

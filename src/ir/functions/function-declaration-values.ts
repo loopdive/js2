@@ -66,9 +66,14 @@ export function isFunctionLocalDeclaration(node: ts.Node): node is ts.FunctionDe
   return ts.isFunctionDeclaration(node) && node.body !== undefined && !ts.isSourceFile(node.parent);
 }
 
+/** The function `node` is declared in, if any. */
+export function enclosingFunction(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
+  return ts.findAncestor(node.parent, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined;
+}
+
 /** The body of the function `node` is declared in, if any. */
 export function enclosingFunctionBody(node: ts.Node): ts.Node | undefined {
-  return (ts.findAncestor(node.parent, ts.isFunctionLike) as ts.FunctionLikeDeclaration | undefined)?.body;
+  return enclosingFunction(node)?.body;
 }
 
 /** (#7829) A program's carrier-export projection (`exportCarrierProjection`), of the exports of its entry. */
@@ -139,19 +144,21 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
  * (`declarationValues`), not by its export's join. (#7737) A declaration that reads its own receiver and is called by
- * name, (#8813) in a Module or in a Script and its certified dynamic sources, needs its value too: the dispatcher binds
- * `this` for that call (OrdinaryCallBindThis), which a direct call does not. (#8038) So does a sync generator: each of its
- * calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one whose entry
- * builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does an
- * `export default <expression>` that an importer reads. (#8300) A Script's name reads its live
- * declaration (the last of the name). A call that reads its binding (`callReadsBinding`) reads the home: it has no
- * direct call.
+ * name (`calledByName`), in a Script, its certified dynamic sources or (#8813) a sloppy module, needs its value too:
+ * the dispatcher binds `this` for that call (OrdinaryCallBindThis), which a direct call does not. In a module it is
+ * optional, and each such declaration or none has one: with one the program holds function values, and then a direct
+ * call of another refuses. Strict module code needs none (`hasUndefinedReceiver`). (#8038) So does a sync generator:
+ * each of its calls reads its function object's `prototype` (`ownFunctionObject` in from-ast), and (#8151) so may one
+ * whose entry builds its arguments object, whose `callee` it is. (#8093) In a Module graph, so does an `export default
+ * <expression>` that an importer reads. (#8300) A Script's name reads its live declaration (the last of the name). A
+ * call that reads its binding (`callReadsBinding`) reads the home: it has no direct call.
  */
 export function declarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
-  sourceFiles: readonly ts.SourceFile[],
+  calledByName: ReadonlySet<ts.Node>,
   moduleExports: ModuleExports,
+  isStrict: (declaration: ts.FunctionDeclaration) => boolean,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ValueDeclaration[] {
@@ -168,9 +175,8 @@ export function declarationsReadAsValues(
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
   const called = new Set<ts.Declaration>();
-  const calledByName = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
-  const visit = (node: ts.Node, startup: boolean): void => {
+  const visit = (node: ts.Node): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
       exported.add(node);
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
@@ -187,19 +193,27 @@ export function declarationsReadAsValues(
         const fn = value && ts.isFunctionDeclaration(value) ? liveFunctionDeclaration(value) : undefined;
         const declaration = fn ?? value;
         const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
-        if (declaration && callee) calledByName.add(declaration);
-        if (declaration && startup) (callee ? called : read).add(declaration);
+        if (declaration) (callee ? called : read).add(declaration);
       }
     }
     // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
-    if (modules && startup && ts.isPropertyAccessExpression(node)) {
+    if (modules && ts.isPropertyAccessExpression(node)) {
       const member = moduleExports.namespaceMember(node);
       if (member && isResolvedBinding(member)) (isCallee(node) ? called : read).add(member);
     }
-    ts.forEachChild(node, (child) => visit(child, startup));
+    ts.forEachChild(node, visit);
   };
-  // A Script's certified dynamic sources share its bindings: their calls of a name can need its receiver binding.
-  for (const file of modules ? startupSources : sourceFiles) visit(file, startupSources.includes(file));
+  startupSources.forEach(visit);
+  const bindsReceiver = (node: ts.Node): node is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(node) &&
+    calledByName.has(node) &&
+    readsAmbientThisGlobal(node) &&
+    !(modules && isStrict(node));
+  const bindsReceivers =
+    !modules ||
+    [...calledByName].every(
+      (node) => !bindsReceiver(node) || (owners.includes(node.getSourceFile()) && supportsModuleHome(node)),
+    );
   // (#7372 2a-3, #8300) A declaration that stores into the binding (an Annex B block function, an initialized `var`)
   // needs the home it stores into.
   // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
@@ -217,7 +231,7 @@ export function declarationsReadAsValues(
               declarationsStoreInto(statement.name) ||
               isSyncGeneratorDeclaration(statement) ||
               buildsArgumentsWithHome(statement) ||
-              (calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
+              (bindsReceivers && bindsReceiver(statement)))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
   );

@@ -19,22 +19,22 @@ import { literalFieldName } from "../objects/literal-field-name.js";
 import { OBJECT_PROTOTYPE_KEYS } from "../program/builtin-prototype-keys.js";
 
 /**
- * Whether `node` is a `this` whose sloppy function code may bind the global object: a function or an object literal's
- * method or accessor (an inherited one receives the global object), never a class member or strict code.
+ * The function whose sloppy code may bind the global object as the `this` that `node` is: a function or an object
+ * literal's method or accessor (an inherited one receives the global object), never a class member or strict code.
  */
-export function mayBeGlobalFunctionThis(node: ts.Node): boolean {
-  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+export function globalFunctionThisBinder(node: ts.Node): ts.FunctionLikeDeclaration | undefined {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
   for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
-    if (ts.isClassLike(parent)) return false;
+    if (ts.isClassLike(parent)) return undefined;
     if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent))
-      return (
-        (ts.isFunctionDeclaration(parent) ||
-          ts.isFunctionExpression(parent) ||
-          ts.isObjectLiteralExpression(parent.parent)) &&
+      return (ts.isFunctionDeclaration(parent) ||
+        ts.isFunctionExpression(parent) ||
+        ts.isObjectLiteralExpression(parent.parent)) &&
         !isStrictFunction(parent as ts.FunctionLikeDeclaration, false)
-      );
+        ? (parent as ts.FunctionLikeDeclaration)
+        : undefined;
   }
-  return false;
+  return undefined;
 }
 
 /** The `Object` statics that read only the key their second argument spells (`script-var-properties.ts` observes it). */
