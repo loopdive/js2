@@ -13,7 +13,7 @@ const SLOW = 480_000;
 
 const LIBRARY = linkedTemporalLibrary();
 
-/** The function `answers`. The table itself has no functions, because each one costs compile time. */
+/** The function `answers`. The table has few functions of its own, because each one costs compile time. */
 const TABLE = `var applied = Reflect.apply, constructed = Reflect.construct, results;
 function field(object, name) { try { return String(object[name]); } catch (error) { return error.name; } }
 function answer(object, name, list) {
@@ -99,8 +99,8 @@ describe("on the standalone Prepared path", () => {
 
   it(
     "compiles every body and has the same answers",
-    async () => {
-      const { errors, abortBodies, lines } = await runBundled(PROGRAM);
+    async ({ signal }) => {
+      const { errors, abortBodies, lines } = await runBundled(PROGRAM, signal);
       expect({ errors, abortBodies }).toEqual({ errors: [], abortBodies: [] });
       expect(bothAnswers(lines)).toEqual({ before: EXPECTED, after: EXPECTED });
     },

@@ -7,6 +7,7 @@
 // - the calendar `gregory`, which this library knows by name only, and `toLocaleString`, which uses no Intl here;
 // - `PlainYearMonth.prototype.add` of a day: a RangeError in ES2026, the polyfill drops it;
 // - `january.until(…)`: ES2026 moves the rounding window on to P1M, the polyfill answers PT0S;
+// - an exact time given as a Number object: a TypeError, the polyfill takes it;
 // - `"02-30"` and `"12:30[-03:00]"`: the first is no month and day, the second is a time zone string. The polyfill has it the
 //   other way round;
 // - the tag and the enumerable properties of `Temporal`, and the order of the functions of `Temporal.Now`: the polyfill is a
@@ -183,6 +184,8 @@ export const SUBJECTS: readonly Subject[] = [
       ["new", 'BigInt("8640000000000000000001")', "RangeError"],
       ["fromEpochMilliseconds", "-1", "1969-12-31T23:59:59.999Z"],
       ["fromEpochMilliseconds", "1.5", "RangeError"],
+      ["fromEpochNanoseconds", 'BigInt("-14182916123456789")', "1969-07-20T20:18:03.876543211Z"],
+      ["from", '"19761118T152330.1Z"', "1976-11-18T15:23:30.1Z"],
       ["fromEpochNanoseconds", "instant.epochNanoseconds", "2024-02-29T07:00:15.123456789Z"],
       ["compare", 'instant, "2024-02-29T07Z"', "1"],
       ["from", '"2020-01-01"', "RangeError"],
@@ -313,6 +316,8 @@ export const SUBJECTS: readonly Subject[] = [
       ["from", "{}", "TypeError"],
       ["from", '{ hour: 25 }, { overflow: "reject" }', "RangeError"],
       ["from", '"1214"', "RangeError"],
+      ["from", '{ hour: 25, minute: "3" }', "23:03:00"],
+      ["from", '"2020-01-01 23:59:59,123456789"', "23:59:59.123456789"],
       ["from", '"12:34Z"', "RangeError"],
       ["from", '"2021-12"', "RangeError"],
       ["from", '"12:34:56-00:00"', "12:34:56"],
@@ -607,6 +612,7 @@ export const SUBJECTS: readonly Subject[] = [
         "1970-01-01T00:00:00.000000001+00:00[UTC]",
       ],
       ["new", '{}, "UTC"', "SyntaxError"],
+      ["new", 'new Number(5), "UTC"', "TypeError"],
       [
         "from",
         '{ year: 2019, monthCode: "M01", day: 31, hour: 6, timeZone: "utc", offset: "+00:00" }',

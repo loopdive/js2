@@ -11,6 +11,9 @@ import { REPO_ROOT } from "./repo-paths.js";
 const BUNDLE = "scripts/compiler-bundle.mjs";
 const BUILD = ["run", "-s", "build:compiler-bundle"];
 
+/** The library with a program needs less than 1,024 MB of heap. Without a limit the process grows by another 900 MB. */
+const HEAP = "--max-old-space-size=1536";
+
 /** What is wrong with the bundle, if anything. A deleted source file shows in the time of its directory. */
 function bundleDefect(): string | undefined {
   const built = statSync(join(REPO_ROOT, BUNDLE), { throwIfNoEntry: false })?.mtimeMs;
@@ -44,11 +47,11 @@ export interface BundledRun {
   readonly lines: readonly string[];
 }
 
-/** Compiles and runs `source`. The self-checks of the compiler are on where they are on in this process. */
-export function runBundled(source: string): Promise<BundledRun> {
+/** Compiles and runs `source` until `signal`. The self-checks of the compiler are on where they are on in this process. */
+export function runBundled(source: string, signal: AbortSignal): Promise<BundledRun> {
   const script = fileURLToPath(new URL("./bundled-compiler-run.mjs", import.meta.url));
   return new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, [script], { maxBuffer: 2 ** 26 }, (error, stdout) =>
+    const child = execFile(process.execPath, [HEAP, script], { maxBuffer: 2 ** 26, signal }, (error, stdout) =>
       error ? reject(error) : resolve(JSON.parse(stdout) as BundledRun),
     );
     child.stdin!.end(JSON.stringify({ source, options: runnerOptions() }));
