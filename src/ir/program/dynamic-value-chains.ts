@@ -19,6 +19,7 @@ import {
   toPrimitiveHelper,
   toPrimitiveVariant,
   toPrimitiveVariantOfHelper,
+  type ToPrimitiveHint,
   type ToPrimitiveVariant,
 } from "./to-primitive-variants.js";
 import { isArrayLiteralCall, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
@@ -410,6 +411,7 @@ const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a 
 const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
+  order: "ordering of a function: its source text, which the closure does not carry",
 } as const;
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
@@ -450,7 +452,7 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
+      // ToNumber reads any source text as NaN; ToString, `+` and the relational operators need the text itself.
       sourceText: (r: IrValueId) =>
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
@@ -497,7 +499,16 @@ export function conversionBuilders(
     const ordinary: Arm = (r) => ordinaryToPrimitive(b, value, variant, r);
     // (#7934) §7.1.1 step 1.a: GetMethod(input, @@toPrimitive) first, where the program can name the key.
     return admitted.includes("symbol")
-      ? exoticToPrimitive(builders, program, instr, value, hint, primitives, ordinary, result)
+      ? exoticToPrimitive(
+          builders,
+          program,
+          instr,
+          value,
+          hint === "order" ? "number" : hint,
+          primitives,
+          ordinary,
+          result,
+        )
       : ordinary(result);
   };
   /**
@@ -646,7 +657,7 @@ export function conversionBuilders(
   const primitiveOf = (
     instr: IrInstr,
     value: IrValueId,
-    hint: "number" | "default",
+    hint: ToPrimitiveHint,
   ): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
     const held = kinds.kindsOf(value);
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
@@ -671,9 +682,9 @@ export function conversionBuilders(
   /**
    * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
    * loose equality convert the left operand first): the instructions, then the primitives they answer. `hint` is
-   * "number" for the numeric (§7.1.3) and the relational operators (§7.2.13).
+   * "number" for the numeric operators (§7.1.3) and "order" for the relational ones (§7.2.13).
    */
-  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hint: "number" | "default" = "default") => {
+  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[], hint: ToPrimitiveHint = "default") => {
     const converted = values.map((value) => primitiveOf(instr, value, hint));
     return {
       instrs: converted.flatMap((operand) => operand.instrs),

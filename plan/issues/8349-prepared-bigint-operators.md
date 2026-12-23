@@ -110,3 +110,11 @@ ask with "number". Since fix 2 above, `L[0] >= 2` in a program that names BigInt
 against main (hint "number" at cf1d8e8887, "default" at db7511e9c3). Two untyped operands (`L[0] < L[1]`) got "default" on
 main too. `primitivesOf` now takes the hint; `+` and loose equality keep "default". A program without BigInt that
 relates two untyped values therefore changes its bytes.
+
+## Ordering a function (2026-12-23)
+
+The hint fix above let the relational operators share ToNumber's conversion of a function, which answers NaN for its
+source text. `f < "g"` was then false instead of the named abort main has (node compares the text and answers true for
+`function () {}`). The relational operators now have a variant of their own for a function (`order` in
+`to-primitive-variants.ts`): hint `number` for its own methods, the abort where the text itself is needed. Rows in
+`tests/issue-7354-l0a-relational.test.ts`, with and without a `Symbol` in the program.
