@@ -71,3 +71,13 @@ agrees(
   "a strict store on a primitive runs a setter of its chain and otherwise throws",
   `"use strict"; ${PRIMITIVE_STORES}`,
 );
+
+// The log is a string: a push onto an array would run the setter of "0" itself.
+const INDEX_STORES = `var out = "";
+Object.defineProperty(String.prototype, "1", { set: function (v) { out += "String" + v; }, configurable: true });
+Object.defineProperty(Object.prototype, "0", { set: function (v) { out += "Object" + v; }, configurable: true });
+function store(target, v) { try { target[1] = v; target["0"] = v; } catch (e) { out += e instanceof TypeError; } }
+store("ab", 1); store("a", 2); store("", 3); store(5, 4);`;
+
+agrees("a sloppy store to an index a string owns leaves the chain alone", INDEX_STORES);
+agrees("a strict store to an index a string owns throws", `"use strict"; ${INDEX_STORES}`);

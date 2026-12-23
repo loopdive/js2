@@ -45,11 +45,22 @@ export function stringConstantRead(
     ];
   }
   if (!isArrayIndexKey(name)) return absent(result);
-  const index = (p: Positions, length: IrValueId) => {
-    const at = p.constant(Math.min(Number(name), PAST_THE_END));
-    return { at, isIndex: p.below(at, length) };
-  };
-  return indexRead(b, instr, recv, index, absent, result);
+  return indexRead(b, instr, recv, constantIndex(name), absent, result);
+}
+
+/** (#8681) `owned` where the constant key `name` is an index of the string `recv`; `absent` otherwise. */
+export function onStringIndex(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  name: string,
+  owned: Arm,
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  if (!isArrayIndexKey(name)) return absent(result);
+  const { body, isIndex } = positionOf(b, instr, recv, constantIndex(name));
+  return [...body, b.branch(isIndex, owned, absent, result, b.carrier)];
 }
 
 /**
@@ -76,20 +87,35 @@ export function stringNumberRead(
   return [b.intrinsic(instr, "js.number.unbox", [key], number), ...indexRead(b, instr, recv, index, canonical, result)];
 }
 
+/** A key's position in a string of the length given, and whether it is an index of it. */
+type IndexOf = (p: Positions, length: IrValueId) => { readonly at: IrValueId; readonly isIndex: IrValueId };
+
+const constantIndex =
+  (name: string): IndexOf =>
+  (p, length) => {
+    const at = p.constant(Math.min(Number(name), PAST_THE_END));
+    return { at, isIndex: p.below(at, length) };
+  };
+
+/** The position `index` makes in the string `recv`, after the instructions of `body`. */
+function positionOf(b: MemberAccessBuilders, instr: IrInstr, recv: IrValueId, index: IndexOf) {
+  const [text, ref] = [b.fresh(), b.fresh()];
+  const body: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [recv], text), carried(text, ref)];
+  const p = positions(b.fresh, body);
+  const length = p.length(text);
+  return { body, p, ref, length, ...index(p, length) };
+}
+
 /** The code unit of the string `recv` at the position `index` makes, where that is an index of it; else `absent`. */
 function indexRead(
   b: MemberAccessBuilders,
   instr: IrInstr,
   recv: IrValueId,
-  index: (p: Positions, length: IrValueId) => { readonly at: IrValueId; readonly isIndex: IrValueId },
+  index: IndexOf,
   absent: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [text, ref] = [b.fresh(), b.fresh()];
-  const body: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [recv], text), carried(text, ref)];
-  const p = positions(b.fresh, body);
-  const length = p.length(text);
-  const { at, isIndex } = index(p, length);
+  const { body, p, ref, length, at, isIndex } = positionOf(b, instr, recv, index);
   const end = p.unitEnd(at, length);
   const unit = (r: IrValueId) => [realmCall("js.object.string-substring", [ref, at, end], r)];
   return [...body, b.branch(isIndex, unit, absent, result, b.carrier)];

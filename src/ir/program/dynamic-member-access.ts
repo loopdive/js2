@@ -61,6 +61,7 @@ import { carried } from "./dynamic-value-types.js";
 import type { Arm, ChainBuilders, Conversion, KnownKinds } from "./dynamic-value-chains.js";
 import {
   isStringOwnKey,
+  onStringIndex,
   STRING_OWN_KEYS,
   stringConstantRead,
   stringKeyRead,
@@ -557,19 +558,21 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
         (s) =>
           instr.sloppy === true ? [unread(s)] : throwTypeError(message, s);
       const absent = refused(`Cannot create property '${name}' on ${kind}`);
-      // (#7693) Every string owns a read-only `length`, which shadows String.prototype's. An index key it may not own
-      // (past its length) goes on to the chain.
-      if (kind === "string" && name === "length")
-        return refused(`Cannot assign to read only property 'length' of string`)(r);
+      // (#7693) Every string owns a read-only `length`, and an index below it, which shadow String.prototype's.
+      const owned = refused(`Cannot assign to read only property '${name}' of string`);
+      if (kind === "string" && name === "length") return owned(r);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
       // (#7561) A setter on the held prototype's chain runs; any other property there leaves the write refused.
-      const [base, written] = [b.fresh(), b.fresh()];
-      return [
-        ...b.realmIntrinsic(prototype, base),
-        realmCall("js.object.set-on-primitive", [base, instr.key, site.mode.value, instr.recv], written),
-        b.branch(written, (s) => [unread(s)], absent, r, b.carrier),
-      ];
+      const chain: Arm = (result) => {
+        const [base, written] = [b.fresh(), b.fresh()];
+        return [
+          ...b.realmIntrinsic(prototype, base),
+          realmCall("js.object.set-on-primitive", [base, instr.key, site.mode.value, instr.recv], written),
+          b.branch(written, (s) => [unread(s)], absent, result, b.carrier),
+        ];
+      };
+      return kind === "string" ? onStringIndex(b, instr, instr.recv, name, owned, chain, r) : chain(r);
     },
   };
   const result = b.fresh();

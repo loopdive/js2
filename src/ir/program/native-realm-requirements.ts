@@ -579,6 +579,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.is-bigint",
     ]),
     base: familyIntrinsics(["BigInt"]),
+    // (#8681) `toLocaleString`, which the prototype owns without an algorithm: else a read would find the root's.
+    pinned: (uses) => pinDataMethods(uses)("%BigInt.prototype%", "named"),
     throws: ["%SyntaxError%"],
   },
   // (#7978) The TypedArrays: %TypedArray%, the nine constructors and their prototypes come whole, with the buffers

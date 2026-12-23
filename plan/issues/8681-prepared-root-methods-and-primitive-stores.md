@@ -1,6 +1,6 @@
 ---
 id: 8681
-title: "Methods of Object.prototype wherever a program reads one, and stores on a primitive, on the Prepared path"
+title: "Methods of Object.prototype a member access reads, and stores on a primitive, on the Prepared path"
 status: done
 completed: 2026-12-23
 created: 2026-12-22
@@ -18,7 +18,7 @@ related: [8643, 7561, 7693, 7732]
 assignee: "ttraenkler/claude-es5"
 ---
 
-# Methods of `Object.prototype` wherever a program reads one
+# Methods of `Object.prototype` a member access reads
 
 The Prepared path builds only the built-in families a program names. `new S().toString()` never spells `Object`, so the
 realm held no `Object.prototype` and the read stopped at a named abort.
@@ -47,6 +47,9 @@ of `native-source-objects.ts` that differed only in signature and builder become
 - Correctness: each program agrees with node or stops at a named abort; no file of the sample that passed is lost.
 - Quality: the primitive Set shares the lookup with the ordinary one, and no size budget is raised.
 
+A string owns its `length` and every index below it, both read only, so such a store asks the string first
+(`onStringIndex`, which shares the position test with the read) and never reaches the chain.
+
 A computed key on a primitive (`"s"[k] = v`) keeps its abort.
 
 ## Results
@@ -64,5 +67,16 @@ The six: `String/prototype/constructor/S15.5.4.1_A1_T2`, `String/prototype/S15.5
 A first version made every mention of a root name, a store included, hold the root. It lost three Symbol files of the
 420, which led to part 2 and to the rule that a store adds nothing.
 
-**Still a named abort:** a member read as a value off a boolean whose prototype the realm does not hold
-(`var t = true; typeof t.toString` in strict code).
+**Still a named abort:**
+
+- a member read as a value off a boolean whose prototype the realm does not hold (`var t = true; typeof t.toString` in
+  strict code);
+- a destructured root method (`var { toString } = {}`) and `"toString" in o`: only member accesses make a program hold
+  the root.
+
+**Review** (2026-12-23, a second agent, 126 programs against node and main): one blocking finding, a store to an index
+inside a string ran a setter of the chain. Fixed, with a test.
+
+Found on the way: `BigInt("1").toLocaleString` answered `Object.prototype`'s function where a program holds the root,
+on main too. The BigInt family pins the prototype's own members now, as the other wrapper families do
+(`native-realm-requirements.ts`); a call of it still ends at a named abort.

@@ -90,6 +90,17 @@ var out = Object.keys(o).join(",");`,
     );
   }, 120_000);
 
+  // (#8681) The prototype's own `toLocaleString` has no algorithm yet, but a read must not find Object.prototype's.
+  it("reads a key BigInt.prototype owns off the prototype, not off the root", async () => {
+    await agreesWithNode(
+      `var P = BigInt.prototype, root = Object.prototype;
+function r(v) { return v.toLocaleString; }
+var out = [typeof r(BigInt("1")), r(BigInt("1")) === P.toLocaleString, r(BigInt("1")) === root.toLocaleString].join();`,
+      true,
+      runnerOptions(),
+    );
+  }, 120_000);
+
   it.each([
     ["b + 1", `function op(a, b) { return a + b; }\nout = String(op(BigInt("1"), 1));`, BIGINT_ABORT.sum],
     [
@@ -103,11 +114,6 @@ var out = Object.keys(o).join(",");`,
       "o == 5 where o's valueOf answers a BigInt",
       `function op(a, b) { return a == b; }\nout = String(op({ valueOf: function () { return BigInt("5"); } }, 5));`,
       BIGINT_ABORT.toNumber,
-    ],
-    [
-      "a key BigInt.prototype owns, read where the program holds it",
-      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
-      "member read 'toLocaleString' of a bigint without it: BigInt.prototype's own, which the realm lacks",
     ],
   ])(
     "aborts by name at %s",
