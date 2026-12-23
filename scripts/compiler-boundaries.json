@@ -14934,6 +14934,14 @@
       "nextBoundary": "Number forwarding uses the mixed IR node aliases and the inliner operand walker. Separate their type closure and intrinsic signature checks before moving to ir-passes."
     },
     {
+      "path": "src/ir/passes/forward-int32-words.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8851",
+      "nextBoundary": "The core node and type contracts transitively import wasm/model/instructions.ts. Separate the value type contract before activating this pass in ir-passes."
+    },
+    {
       "path": "src/ir/passes/narrow-bitwise-results.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19732,8 +19740,8 @@
       "destination": "compiler",
       "owner": "8369",
       "nextBoundary": "The native vectors' part of the Prepared provider census (#8369): joins each selected element store to its reserved helper and the vector types to the accepted physical plan; moves with prepared-provider-census.ts at compiler-layer activation."
-      },
-      {
+    },
+    {
       "path": "src/ir/dynamic/source-program-facts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
