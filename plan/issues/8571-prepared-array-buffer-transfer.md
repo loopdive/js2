@@ -80,6 +80,16 @@ a5bd8aaf1f: PR 8529 (ca51a273bb) merged with main 1fe6d49b91, without this chang
   after the five new ones. Repeated at 9e3abb7842, after the selectors moved beside their family. The census ran before
   that move.
 
+Repeated on 2026-12-23 at 02d868f46f, after the private slots of PR 8494 had landed and the buffer bodies read them by
+name. Base: PR 8529 (9693e0d768) merged with main 4d55a254a3.
+
+- The 64 files and 40 others picked at random from the ones that passed before: all 104 pass. The base was not run again
+  in full: 17 of the 64 ran there and failed.
+- The output for the 805 proving programs is the same on base and head, and so are six small programs. The one with a
+  SharedArrayBuffer is now among them, as its selectors stand before these.
+- The later merge of PR 8529 (489f645c82) into the branch got the typecheck, the gates and the changed tests, no new
+  census.
+
 **Left for the next steps**
 
 - 31 files need the `maxByteLength` option of the constructor, and the files of `resize` need the method. The plan: a
