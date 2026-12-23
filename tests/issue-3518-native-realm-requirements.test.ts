@@ -93,6 +93,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.toLocaleString%",
       "%Object.prototype.toString%",
       "%Object.prototype.valueOf%",
+      // (#8725) its legacy accessor methods
+      "%Object.prototype.__defineGetter__%",
+      "%Object.prototype.__defineSetter__%",
+      "%Object.prototype.__lookupGetter__%",
+      "%Object.prototype.__lookupSetter__%",
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
@@ -138,6 +143,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.toString%",
       "%String.prototype.toUpperCase%",
       "%String.prototype.trim%",
+      "%String.prototype.trimEnd%",
+      "%String.prototype.trimStart%",
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",

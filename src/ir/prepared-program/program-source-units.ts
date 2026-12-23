@@ -115,6 +115,7 @@ export interface SourceUnitLowering {
     LiteralDynamicCodeReceipt,
     | "typeErrorEvalSites"
     | "evalCalls"
+    | "localEvalVars"
     | "privateEvalSites"
     | "syntaxErrorEvalSites"
     | "syntaxErrorFunctionSites"
@@ -215,7 +216,7 @@ function lowerUnitOnce(
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },
-    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
@@ -251,6 +252,7 @@ function lowerUnitOnce(
         inputs: evaluation.inputs,
       };
     },
+    literalLocalEvalVar: (call) => lowering.literalCode.localEvalVars.get(call),
     literalEvalCalledInit: (call) => {
       const outcome = lowering.literalCode.privateEvalSites.get(call);
       if (outcome) return { init: null, completion: false, tdz: outcome === "tdz" };
@@ -463,7 +465,7 @@ function prepareSourceBuiltinResolvers(
       input.checker,
       input.sourceFiles,
       roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles),
+      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
     ),
     preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
     preparedRealmLiteral: provenance.preparedRealmLiteral,

@@ -8,12 +8,8 @@ import { outermostParenthesized, stripParens } from "../../shared/binding-writes
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
-import {
-  createsFunctionObjects,
-  isFunctionObjectValue,
-  primitiveReceiverType,
-  primitiveRealmMethodCall,
-} from "../functions/function-object-lowering.js";
+import { primitiveReceiverType, primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
+import { createsFunctionObjects, isFunctionObjectValue } from "../functions/prepared-lane.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
