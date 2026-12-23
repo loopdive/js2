@@ -83,7 +83,8 @@ It holds for functions. Code outside them runs when the library starts, before t
 | **The scan is a help** (`tests/helpers/temporal-built-in-scan.ts`). It reads the source with the type checker | names of built-ins, and syntax that calls one (rule 1, 3 and 5), also in code that never runs | absent fields and elements, members of other types, computed keys, values of type `any` |
 
 The caller of the trace is the table of issue 8712: every public function and getter, 519 answers. It runs in another realm, so
-the trace shows no read of an object of the caller. It may show two lines of the library, the two error classes (see "Limit").
+the trace shows no read of an object of the caller. It shows no line of the library. Before issue 8755 it showed two, the error
+classes.
 
 ### Acceptance
 
@@ -119,12 +120,11 @@ On the library of bb465abf06, 2026-12-23:
 `tests/helpers/temporal-replaced-built-ins.ts` names the 45 built-ins: methods of WeakMap, Array, String, Date, Function, Math,
 Reflect and Object, and the iterators of Array and String.
 
-### Limit
+### Limit, gone with issue 8755
 
-A program that replaces the global `RangeError` or `TypeError` gets its own class from the library. `intrinsics.ts` names the two
-when it creates an error, because the Prepared path refused `const kept = TypeError; new kept()` (compiler of 7dea763bf9).
-[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value) allows it since
-2026-12-23, so `intrinsics.ts` can take the two at the start like the rest. That change is not made here.
+A program that replaced the global `RangeError` or `TypeError` got its own class from the library. The Prepared path refused
+`const kept = TypeError; new kept()` until
+[#8663](https://js2wasm.loopdive.com/dashboard/issue.html?slug=8663-constructor-called-through-a-value).
 
 ### Cost
 
@@ -212,7 +212,7 @@ makes the only write to a built-in: it adds `Date.prototype.toTemporalInstant`. 
 - The list of exported names is `["Temporal"]`. The method on `Date` needs no name.
 - The library must start before the program. `intrinsics.ts` takes the built-ins then.
 - The text is isolated in the sense of issue 8374: after the start the library reads no built-in that a program can replace. The
-  trace of this issue shows it for the code that it runs, 98 % of the library. The exceptions are `RangeError` and `TypeError`, see "Limit".
+  trace of this issue shows it for the code that it runs, 98 % of the library.
 - Not checked: whether the compiler's question "may this text write a built-in" also sees a write through the kept
   `defineProperty`.
 

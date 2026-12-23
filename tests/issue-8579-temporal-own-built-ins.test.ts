@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createContext, runInContext } from "node:vm";
+import { createContext, runInContext, runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { builtInUses } from "./helpers/built-in-trace.js";
 import { ANSWERS_SCRIPT } from "./helpers/temporal-answer-table.js";
@@ -18,12 +18,18 @@ function askTable(Temporal: unknown, library: typeof globalThis): void {
 }
 
 describe("the running library", () => {
-  it("reads no built-in but its two error classes, and no public member of its types", () => {
+  it("reads no built-in and no public member of its types", () => {
     const library = `(() => { ${linkedTemporalLibrary()}\nreturn Temporal; })()`;
-    expect(builtInUses(library, askTable)).toEqual([
-      { line: "return new TypeError(message);", property: "TypeError" },
-      { line: "return new RangeError(message);", property: "RangeError" },
-    ]);
+    expect(builtInUses(library, askTable)).toEqual([]);
+  });
+
+  // In node only: the Prepared path cannot replace a global.
+  it.each([
+    ["RangeError", "Temporal.Duration.from('P1')"],
+    ["TypeError", "Temporal.Duration.from(5)"],
+  ])("throws the first %s after the program replaced it", (name, call) => {
+    const program = `var first = ${name}; ${name} = class {}; try { ${call}; } catch (error) { error instanceof first; }`;
+    expect(runInNewContext(`${linkedTemporalLibrary()}\n${program}`)).toBe(true);
   });
 
   it.each([

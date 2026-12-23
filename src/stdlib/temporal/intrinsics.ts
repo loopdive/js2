@@ -5,7 +5,9 @@
 
 const apply = Reflect.apply;
 const dateGetTime = Date.prototype.getTime;
+const rangeErrorClass = RangeError;
 const stringSlice = String.prototype.slice;
+const typeErrorClass = TypeError;
 const weakMapGet = WeakMap.prototype.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakMapSet = WeakMap.prototype.set;
@@ -60,14 +62,10 @@ export const datePrototype: object = Date.prototype;
 export const TO_PRIMITIVE: typeof Symbol.toPrimitive = Symbol.toPrimitive;
 export const TO_STRING_TAG: typeof Symbol.toStringTag = Symbol.toStringTag;
 
-/**
- * The errors of the library. The two functions name the constructor when they are called: before #8663 the Prepared path
- * could not construct them through a value.
- */
 export function rangeError(message: string): RangeError {
-  return new RangeError(message);
+  return new rangeErrorClass(message);
 }
 
 export function typeError(message: string): TypeError {
-  return new TypeError(message);
+  return new typeErrorClass(message);
 }
