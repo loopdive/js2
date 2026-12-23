@@ -84,11 +84,12 @@ Repeated on 2026-12-23 at 02d868f46f, after the private slots of PR 8494 had lan
 name. Base: PR 8529 (9693e0d768) merged with main 4d55a254a3.
 
 - The 64 files and 40 others picked at random from the ones that passed before: all 104 pass. The base was not run again
-  in full: 17 of the 64 ran there and failed.
+  in full: 18 of the 64 ran there and failed.
 - The output for the 805 proving programs is the same on base and head, and so are six small programs. The one with a
   SharedArrayBuffer is now among them, as its selectors stand before these.
 - The later merge of PR 8529 (489f645c82) into the branch got the typecheck, the gates and the changed tests, no new
-  census.
+  census. That merge brought #8547, which lists the members the catalog leaves out. Five of them are this change's
+  catalog rows, so they left that list. The own keys of ArrayBuffer.prototype agree with node in the test of #8547.
 
 **Left for the next steps**
 
