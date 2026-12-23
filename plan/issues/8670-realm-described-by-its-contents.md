@@ -30,7 +30,8 @@ the decisions spread over nine searches of a list of occurrences, neither can be
 Everything the backend looked for is which operations occur and which built-ins are read by selector. So:
 
 - `src/ir/program/native-realm-requirements.ts`: the description gets `features` and `intrinsicSelectors`, each entry once, next
-  to `intrinsics` and `restrictedFunctionAccessors`. `objectUses` leaves it. The four decide which resources a realm reserves.
+  to `intrinsics` and `restrictedFunctionAccessors`. `objectUses` leaves it, and so do `numberUses`, `sourceSignatureIds` and
+  `sourceAllocationOccurrences`, which nothing reads. The checks of the Number conversions stay.
 - Backend: the searches read those. The two in `native-builtin-functions.ts` and `native-object-descriptors.ts` for mapped
   `arguments` objects become one input, `mappedArguments`.
 - What concerns single occurrences reads `access.uses`, where they come from: the call bindings
@@ -41,13 +42,20 @@ add rows there.
 
 ### Not covered
 
-The value resources (numbers, Booleans, strings, dynamic values) are selected by `planNativeStringValuePhysical` from the
-program's demands, not from the realm's description. Issue 8635 has to say what an image holds of them.
+These decide resources too, but not from the realm's description. Issue 8635 has to say what an image holds of each:
+
+- **Calls of accessors.** `native-invocation-requirements.ts` (`realmAccessors`) asks the object uses for an array and a write
+  of `length` or of an unknown key, and the program for an accessor definition. Without them, `a.length = object` in a realm
+  body is `unreachable`. It is a demand on the dispatchers, which an image reserves for all arities.
+- **The value resources** (numbers, Booleans, strings, dynamic values), selected by `planNativeStringValuePhysical`.
+- **The program's table of regular expressions**, which decides the RegExp carrier and whether objects can have subtypes.
+- **The method dispatcher of arity 3**, which decides whether `JSON.parse` can call a reviver.
+- `scriptProperties`, `createdProperties` and `globalEnumeration`, in the description but data of one program.
 
 ### Acceptance
 
 - Output byte-identical.
-- No reservation reads the list of uses, and none derives the same answer twice. No size grant.
+- No search of the list of uses in `src/backend` decides a reservation. No size grant.
 
 ## Result
 
@@ -55,9 +63,11 @@ program's demands, not from the realm's description. Issue 8635 has to say what 
 
 | Sample | Files |
 |---|---|
-| every 75th file of `language`, `annexB` and `built-ins` without Temporal, before a last change of one helper | 430 |
+| every 75th file of `language`, `annexB` and `built-ins` without Temporal | 430 |
 | every 30th file of the directories that depend on the replaced searches (`arguments`, RegExp, Map, Set, Promise, Math, JSON, `defineProperty`, Function) | 119 |
 | the Temporal library with one of its tests | 1 |
+
+The first sample ran before the last two changes (a helper, and the fields nothing reads), the other two after them.
 
 Test: `tests/issue-3518-native-realm-requirements.test.ts`.
 

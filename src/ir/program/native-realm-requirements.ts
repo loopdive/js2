@@ -103,12 +103,7 @@ export interface NativeRealmDescription {
   readonly key: string;
   readonly catalog: typeof NATIVE_REALM_CATALOG;
   readonly sourceUnits: readonly IrUnitId[];
-  readonly sourceSignatureIds: readonly string[];
-  readonly sourceAllocationOccurrences: readonly number[];
-  /**
-   * (#8670) The object operations the realm provides, once each, in the order of their first use. With the selectors, the
-   * intrinsics and the accessors below it decides which resources a realm reserves; no reservation reads the uses.
-   */
+  /** (#8670) The object operations the realm provides, once each, in the order of their first use. */
   readonly features: readonly Use["feature"][];
   /** (#8670) The selectors `js.object.intrinsic` is called with, once each. */
   readonly intrinsicSelectors: readonly number[];
@@ -133,11 +128,6 @@ export interface NativeRealmDescription {
   readonly createdProperties?: readonly string[];
   /** (#8045) Where a for-in can walk the held global object: its keys beyond those stored on it. */
   readonly globalEnumeration?: GlobalObjectEnumeration;
-  readonly numberUses: readonly {
-    readonly occurrence: number;
-    readonly semanticOccurrence: number;
-    readonly ownerUnitId: IrUnitId;
-  }[];
   readonly unavailable: readonly { readonly id: string; readonly role: string }[];
   readonly completionScope: "native-realm-bootstrap";
 }
@@ -161,29 +151,29 @@ type NumberCall = Extract<
   { kind: "call" }
 >;
 interface NumberCallRow {
-  readonly occurrence: number;
   readonly call: NumberCall;
   readonly declaration: NonNullable<ReturnType<typeof irNumberConversionCallableDeclaration>>;
 }
-function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescription["numberUses"] {
+/** Whether the program calls a Number conversion, each checked against its declaration and across the projection. */
+function convertsNumbers(access: NativeObjectAccessRequirements): boolean {
   const { demands } = access;
   // One pass groups the Number conversion calls by owner and view, so the derivation is linear in the occurrences
   // rather than owners × occurrences.
   const calls = new Map<string, NumberCallRow[]>();
   const callKey = (unitId: IrUnitId, view: string) => JSON.stringify([unitId, view]);
-  demands.occurrences.forEach((row, occurrence) => {
+  demands.occurrences.forEach((row) => {
     const call = row.instruction;
     if (call.kind !== "call") return;
     const declaration = irNumberConversionCallableDeclaration(call.target);
     if (!declaration) return;
     const region = demands.buffers[row.bufferIndex]!;
     const key = callKey(region.ownerUnitId, region.view);
-    const entry = { occurrence, call, declaration };
+    const entry = { call, declaration };
     const rows = calls.get(key);
     if (rows) rows.push(entry);
     else calls.set(key, [entry]);
   });
-  return demands.owners.flatMap((owner) => {
+  for (const owner of demands.owners) {
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
@@ -197,13 +187,13 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const semantic = rows("program"),
       projected = rows("projection");
     if (semantic.length !== projected.length) fail("Number semantic/projection population differs");
-    return projected.map((row, index) => {
+    projected.forEach((row, index) => {
       const original = semantic[index]!;
       same(row.call.target.binding, original.call.target.binding, "Number binding differs across projection");
       same(row.call.site, original.call.site, "Number source site differs across projection");
-      return { occurrence: row.occurrence, semanticOccurrence: original.occurrence, ownerUnitId: owner.unitId };
     });
-  });
+  }
+  return calls.size > 0;
 }
 type Use = NativeObjectAccessRequirements["uses"][number];
 /** The selector of `use`, if it is a call of `js.object.intrinsic`. */
@@ -882,7 +872,7 @@ function calculate(
   const selectedSource =
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
-  const numbers = numberUses(access);
+  const numbers = convertsNumbers(access);
   const families = heldFamilies(access.uses, program);
   const held = new Set([
     ...families,
@@ -917,7 +907,7 @@ function calculate(
   if (
     !selectedSource &&
     !access.uses.length &&
-    !numbers.length &&
+    !numbers &&
     !scriptProperties.length &&
     !createdProperties.length &&
     !ownsGenerator(program)
@@ -927,8 +917,6 @@ function calculate(
     key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
-    sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
-    sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],
     features: [...new Set(access.uses.map(({ feature }) => feature))],
     intrinsicSelectors: [...new Set(access.uses.flatMap((use) => selectorOf(use) ?? []))],
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
@@ -936,7 +924,6 @@ function calculate(
     ...(scriptProperties.length ? { scriptProperties } : {}),
     ...(createdProperties.length ? { createdProperties } : {}),
     ...(globalEnumeration ? { globalEnumeration } : {}),
-    numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
         row.callable?.implementation === "unavailable" ? [{ id: row.id, role: row.callable.algorithm }] : [],
