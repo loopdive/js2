@@ -18,7 +18,12 @@ import {
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
 } from "./realm-catalog-rows.js";
-import { ITERATOR_OBJECT_KINDS, iteratorPrototypeId } from "./iterator-objects.js";
+import {
+  ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_KINDS,
+  iteratorPrototypeId,
+  lazyIteratorPrototypeId,
+} from "./iterator-objects.js";
 import type { WellKnownSymbolName } from "./well-known-symbols.js";
 
 interface UnlistedMembers {
@@ -115,4 +120,5 @@ export const COMPLETE_ROW_IDS: ReadonlySet<string> = new Set([
   ...["%Math%", "%JSON%", "%Reflect%", "%Proxy%", "%Error%"],
   ...["%IteratorPrototype%", "%GeneratorPrototype%", "%GeneratorFunction.prototype%"],
   ...ITERATOR_OBJECT_KINDS.map(iteratorPrototypeId),
+  ...LAZY_ITERATOR_KINDS.map(lazyIteratorPrototypeId),
 ]);

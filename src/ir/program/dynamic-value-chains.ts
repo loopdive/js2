@@ -30,7 +30,17 @@ import {
   typeErrorThen,
   whereInherits,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  STRING,
+  booleanConst,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
@@ -77,6 +87,22 @@ export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   result,
   resultType: I32,
 });
+
+/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
+export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
+
+/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
+export function byCode<K>(
+  cases: readonly (readonly [K, number])[],
+  test: CodeTest,
+  arm: (key: K) => IrInstr[],
+): IrInstr[] {
+  const [last, ...rest] = [...cases].reverse();
+  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
+    const { instrs, is } = test(code);
+    return [...instrs, statementIf(is, arm(key), otherwise)];
+  }, arm(last![0]));
+}
 
 /**
  * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)

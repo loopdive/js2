@@ -430,6 +430,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%IteratorPrototype.reduce%",
       "%IteratorPrototype.some%",
       "%IteratorPrototype.toArray%",
+      // (#8361) Iterator.concat
+      "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
@@ -446,6 +448,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SetIteratorPrototype.next%",
       // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
+      // (#8361) the methods of the iterator helper objects
+      "%IteratorHelperPrototype.next%",
+      "%IteratorHelperPrototype.return%",
       // (#8039) the Proxy constructor, (#8254) `revocable` and the revokers' algorithm
       "%Proxy%",
       "%Proxy.revocable%",

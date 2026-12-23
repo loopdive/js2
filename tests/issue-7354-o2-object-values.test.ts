@@ -201,6 +201,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       prototypeMethodNames: new Set(),
       staticValues: new Set(),
       mayHoldStringObjects: false,
+      lazyIteratorNames: new Set(),
       mathOwnProperties: false,
       mutableObjectStatics: false,
       setsPrototypeOf: false,
