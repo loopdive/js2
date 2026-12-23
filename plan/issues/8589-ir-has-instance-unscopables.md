@@ -279,7 +279,7 @@ The 33 local node-agreement probes written for the fix give the same verdicts as
 ### Second size review (2026-12-23)
 
 Verdict FIX-FIRST: one major finding, no wrong answer in 66 node-agreement probes. Resolved in 937fb02983, then
-measured on the merge with main a1c72ef6b3.
+measured on the merge with main 5e2d1d8225 (312517ab1; a1c72ef6b3 merged before it gave the same verdicts).
 
 | # | finding | resolution |
 |---|---|---|
@@ -290,7 +290,7 @@ measured on the merge with main a1c72ef6b3.
 | 5 | `ts.isWithStatement` tested twice | tested once |
 | 6 | `realmsOwn` did not say what it returns | `ordinaryHasInstanceTest`, returning `{ instrs, cond }` like `identityTest` |
 
-Sizes (`sz.mts`, Prepared standalone, unoptimized), main a1c72ef6b3 vs this branch merged with it:
+Sizes (`sz.mts`, Prepared standalone, unoptimized), main 5e2d1d8225 vs this branch merged with it:
 
 | program | main | this | Δ |
 |---|---|---|---|
@@ -302,7 +302,7 @@ Sizes (`sz.mts`, Prepared standalone, unoptimized), main a1c72ef6b3 vs this bran
 | `instanceof` without Symbol | 25,478 | 25,390 | -88 |
 | `Symbol("q")` + instanceof | 53,737 | 53,639 | -98 |
 | `var k = "iterator"; var s = Symbol[k]; f[s]` | 58,402 | 58,312 | -90 |
-| `Reflect.ownKeys(Array.prototype)` + @@unscopables descriptor | 109,693 | 109,578 | -115 |
+| `Reflect.ownKeys(Array.prototype)` + @@unscopables descriptor | 109,061 | 108,946 | -115 |
 | `Function.prototype[Symbol.hasInstance]` + call (reads the key) | 57,356 | 58,582 | +1,226 |
 | review d3: `Symbol("q")` + `with` over a plain object | 77,260 | 77,172 | -88 |
 | review a09: `with` over an object with its own @@unscopables | 75,853 | 75,765 | -88 |
