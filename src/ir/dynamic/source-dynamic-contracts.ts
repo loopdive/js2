@@ -47,7 +47,7 @@ import {
 } from "../program/dynamic-value-legalization.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
-import { realmObjectOf } from "../program/builtin-prototype-keys.js";
+import { heldGlobalFunction, realmObjectOf } from "../program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "../realm/realm-static-call.js";
 import { isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import {
@@ -75,7 +75,12 @@ import { syntacticAnnotation } from "../functions/effective-type-annotations.js"
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
-import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
+import {
+  isNonReferenceName,
+  skipOuterExpressions,
+  storesRightOperand,
+  stripParens,
+} from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { valuelessGlobalVars } from "../realm/valueless-global-vars.js";
@@ -422,6 +427,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      */
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
+    readonly holdsBigInts?: () => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -674,11 +680,11 @@ export function programDynamicContracts(
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
-  // a lifted call breaks; and the built-in caller, made by every module's initializer, calls shared functions alone.
-  // Other such programs still convert in place.
+  // a lifted call breaks; (#8541) an object operation on a proxy has no in-place form; and the built-in caller, made by
+  // every module's initializer, calls shared functions alone. Other such programs still convert in place.
   const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
+    (builtinCaller || (["array", "proxy", "json"] as const).some((family) => objects.realmFamilies.has(family))
       ? sharedFunctionFallback
       : undefined);
   let program: LegalizationProgram | undefined;
@@ -746,8 +752,10 @@ export function programDynamicContracts(
           isolatedSymbolBinding,
           heldRealmObject: (name) => {
             const object = realmObjectOf(name);
-            return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
+            if (object) return objects.realmFamilies.has(object.family) ? object.id : undefined;
+            return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
           },
+          holdsBigInts: () => objects.realmFamilies.has("bigint"),
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
@@ -861,6 +869,13 @@ function refuseImplicitDynamicFlows(
   landingReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
+  // (#8696) A number returned under an assertion (`return 2 as any` from a `string` function). from-ast names that
+  // mismatch in a store and an argument, but not in the return of a declaration.
+  const returnsAssertedNumber = (node: ts.Node): node is ts.Expression => {
+    if (!ts.isReturnStatement(node.parent) || !ts.isExpression(node)) return false;
+    const value = skipOuterExpressions(node);
+    return value !== node && (checker.getTypeAtLocation(value).flags & ts.TypeFlags.NumberLike) !== 0;
+  };
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const { parent } = node;
@@ -875,18 +890,20 @@ function refuseImplicitDynamicFlows(
       isAssignmentPatternPart(e) ||
       // (#8668) The plan of the read types the function a getter returns.
       (ts.isPropertyAccessExpression(e) && preparedOrdinaryPropertyRead(e)?.resultType.kind === "callable");
-    if (ts.isExpression(node) && !exempt(node) && carries(node)) {
+    const dynamic = ts.isExpression(node) && !exempt(node) && carries(node);
+    if (dynamic || returnsAssertedNumber(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
         contextual !== any &&
+        (dynamic || (contextual.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)) !== 0) &&
         !landsInCarrier(node, checker, policy, carries, landingReturns)
       )
         throw ownRefusal(
           new IrUnsupportedError(
             "type-resolution-unsupported",
             "build",
-            `a dynamic value flows into ${checker.typeToString(contextual)} without a conversion (${ts.SyntaxKind[node.parent.kind]})`,
+            `a ${dynamic ? "dynamic value" : "number"} flows into ${checker.typeToString(contextual)} without a conversion (${ts.SyntaxKind[node.parent.kind]})`,
           ),
           node,
         );

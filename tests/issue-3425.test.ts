@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "..", "..");
 const sharded = readFileSync(resolve(ROOT, ".github/workflows/test262-sharded.yml"), "utf8");
+const legacyShards = readFileSync(resolve(ROOT, ".github/workflows/test262-legacy-shards.yml"), "utf8");
 const refresh = readFileSync(resolve(ROOT, ".github/workflows/refresh-baseline.yml"), "utf8");
 
 function compilerPoolInputBlock(workflow: string): string {
@@ -26,7 +27,8 @@ function compilerPoolInputBlock(workflow: string): string {
 describe("#3425 — merge-group compiler pool reproduces the published Test262 baseline", () => {
   it("uses pool size 4 for the sharded dispatch default and non-dispatch fallback", () => {
     expect(compilerPoolInputBlock(sharded)).toContain('default: "4"');
-    expect(sharded).toContain("COMPILER_POOL_SIZE: ${{ inputs.compiler_pool_size || '4' }}");
+    expect(sharded).toContain("compiler_pool_size: ${{ inputs.compiler_pool_size || '4' }}");
+    expect(legacyShards).toContain("COMPILER_POOL_SIZE: ${{ inputs.compiler_pool_size }}");
     expect(sharded).not.toContain("inputs.compiler_pool_size || '3'");
   });
 
@@ -36,7 +38,7 @@ describe("#3425 — merge-group compiler pool reproduces the published Test262 b
   });
 
   it("documents the two-workflow compatibility contract and audited follow-up path", () => {
-    expect(sharded).toContain("BASELINE-COMPATIBILITY CONTRACT (#3425)");
-    expect(sharded).toContain("change BOTH workflows together");
+    expect(legacyShards).toContain("BASELINE-COMPATIBILITY CONTRACT (#3425)");
+    expect(legacyShards).toContain("change BOTH workflows together");
   });
 });
