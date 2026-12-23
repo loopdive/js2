@@ -39,6 +39,7 @@ import { yieldsRight } from "../analysis/carrier-expression.js";
 import { leastFixpointOfQuestions } from "../analysis/least-fixpoint.js";
 import { stringMemberReadLowerable } from "../capability.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
+import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
 import type {
   IrModuleBindingDeclaration,
@@ -87,7 +88,7 @@ export function sourceDynamicProvenance(
   startupSources: readonly ts.SourceFile[],
   { isPristineGlobal: pristine, foldsBuiltinMember }: RealmGlobals,
   dynamicCarrier: boolean,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  moduleExports: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
@@ -117,7 +118,7 @@ export function sourceDynamicProvenance(
   const classify = irOwnedScriptVarHome(
     checker,
     startupSources,
-    resolvedDependencies,
+    moduleExports,
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
   );
