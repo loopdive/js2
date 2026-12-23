@@ -242,13 +242,21 @@ export function dataObject(
   result: IrValueId,
   create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
+}
+
+/** CreateDataProperty(`object`, name, value) for each of `properties` in order. */
+export function createDataProperties(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+      return [...instrs, realmCall("js.object.define-data", [object, key, value, word])];
     }),
   ];
 }
@@ -262,6 +270,19 @@ export function getNamed(
 ): NamedGet {
   const { key, instrs } = namedKey(b, name);
   return { key, instrs, get: realmCall("js.object.get", [object, key, object], result) };
+}
+
+/** The Boolean ToBoolean(Get(`descriptor`, `field`)) of a descriptor object into `result`. */
+export function flag(
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  descriptor: IrValueId,
+  field: string,
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  const read = getNamed(b, descriptor, field, value);
+  return [...read.instrs, read.get, b.intrinsic(instr, "js.value.to_boolean", [value], result)];
 }
 
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
