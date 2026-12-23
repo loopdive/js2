@@ -119,6 +119,7 @@ import {
   type GlobalImportReservation,
   type TypeReservation,
 } from "../../wasm/physical/module-reservations.js";
+import type { PhysicalModulePrefix } from "../../wasm/physical/module-prefix.js";
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { verifyIrBackendLegality } from "../backend/legality.js";
 import { LinearEmitter } from "../backend/linear-emitter.js";
@@ -136,6 +137,7 @@ import {
   type PhysicalSetupPlan,
   type PhysicalSignatureType,
 } from "./program-physical-plan.js";
+import { fillStartupAdapter, reserveStartupAdapter } from "./program-startup-adapter.js";
 import {
   locatedFailure,
   PreparedIrProgramInvariantError,
@@ -475,7 +477,10 @@ function defaultInit(type: ValType): Instr[] {
  * present in the module. A forged or cloned acceptance, a second emission, or
  * a body that fails after acceptance is an invariant and nothing is returned.
  */
-export function emitAcceptedIrProgram(accepted: AcceptedPreparedIrProgram): EmittedPreparedIrProgram {
+export function emitAcceptedIrProgram(
+  accepted: AcceptedPreparedIrProgram,
+  library?: PhysicalModulePrefix,
+): EmittedPreparedIrProgram {
   const plan = acceptedPhysicalSetupPlan(accepted);
   if (emissions.has(accepted)) programInvariant("invalid-transaction-capability", "acceptance was already emitted");
   emissions.add(accepted);
@@ -484,7 +489,7 @@ export function emitAcceptedIrProgram(accepted: AcceptedPreparedIrProgram): Emit
   observePreparedIrProgram({ phase: "emission-started", program, backend, target: options.target });
   let result: EmittedPreparedIrProgram;
   try {
-    result = materializePhysicalProgram(accepted, plan);
+    result = materializePhysicalProgram(accepted, plan, library);
   } catch (error) {
     if (error instanceof PreparedIrProgramInvariantError) throw error;
     return emissionFailed(
@@ -846,26 +851,6 @@ function fillPrimaryBody(
   }
 }
 
-/** Publish the already reserved startup adapter without allocating a new slot. */
-function fillStartupAdapter(
-  startAdapter: FunctionReservation | undefined,
-  plan: PhysicalSetupPlan,
-  slots: ReadonlyMap<IrUnitId, FunctionReservation>,
-  reservations: PhysicalModuleReservations,
-): void {
-  if (!startAdapter) return;
-  const body = plan.startup.units.map((unitId): Instr => {
-    const target = slots.get(unitId);
-    if (!target) emissionFailed(`startup unit ${unitId} has no reserved slot`);
-    return { op: "call", funcIdx: target.handle };
-  });
-  reservations.fillFunction(startAdapter, { locals: [], body });
-  if (plan.startup.adapter === "wasm-start") reservations.defineStart(startAdapter);
-  else if (plan.startup.adapter === "deferred-export")
-    reservations.defineExport("publication:startup", "__module_init", startAdapter);
-  else emissionFailed(`startup adapter ${plan.startup.adapter} has executable units but no materialization`);
-}
-
 /** Bind the already sealed ABI to the exact reservations of this transaction. */
 function reserveF64Leaves(
   plan: PhysicalSetupPlan,
@@ -1109,15 +1094,18 @@ function reconcileNativeCallBindings(
 function materializePhysicalProgram(
   accepted: AcceptedPreparedIrProgram,
   plan: PhysicalSetupPlan,
+  library: PhysicalModulePrefix | undefined,
 ): EmittedPreparedIrProgram {
   const { program, runtime } = accepted;
   const { record, native, abi: plannedAbi } = prepareNativeEmission(accepted, plan);
+  if (library && !program.wholeRuntime) emissionFailed("a program on a library does not hold the whole runtime");
+  const role = library ? "on-library" : program.wholeRuntime && "library";
   let abi = plannedAbi;
 
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
   const linear = accepted.options.backend === "linear";
-  const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc");
+  const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc", library);
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
   const resourcesByBinding = new Map<IrBindingId, ConsumerReservation>();
@@ -1253,7 +1241,8 @@ function materializePhysicalProgram(
   }
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
   const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
-  for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
+  for (const token of [...reservations.libraryFunctions(), ...invocationFunctions, ...realmFunctions])
+    supportFunctions.set(token.object, token);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
@@ -1265,13 +1254,7 @@ function materializePhysicalProgram(
     emissionFailed("planned vector helper was not reserved");
   }
   reserveF64Leaves(plan, reconciliation, supportFunctions);
-  let startAdapter: FunctionReservation | undefined;
-  if (plan.startup.units.length > 0) {
-    startAdapter = reservations.reserveFunction("physical:startup-adapter", "__module_init", {
-      params: [],
-      results: [],
-    });
-  }
+  const startup = reserveStartupAdapter(reservations, plan, role);
 
   // 2. Freeze the index space: nothing below may add an import or a slot.
   reservations.freezeReservations();
@@ -1354,10 +1337,11 @@ function materializePhysicalProgram(
   }
 
   // 5. Startup adapter and ABI export aliases (by their planned index space).
-  fillStartupAdapter(startAdapter, plan, slots, reservations);
-  publishPhysicalExports(plan, abi, reconciliation);
-
-  if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
+  fillStartupAdapter(startup, plan, slots, reservations, role);
+  if (role !== "library") {
+    publishPhysicalExports(plan, abi, reconciliation);
+    if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
+  }
   if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
@@ -1372,7 +1356,7 @@ function materializePhysicalProgram(
     const unitId = slotOwners.get(fn);
     if (unitId === undefined) {
       if (
-        fn !== startAdapter?.object &&
+        fn !== startup.own?.object &&
         fn !== vectorHelper?.function.object &&
         fn !== formatterPack?.functions["radix-body"].object &&
         !nativeFunctions.has(fn) &&
@@ -1395,7 +1379,7 @@ function materializePhysicalProgram(
     plan,
     abi,
     reservations,
-    startAdapter,
+    startup.own,
     [...slots.values()],
     [...supportFunctions.values()],
     realmSlots,

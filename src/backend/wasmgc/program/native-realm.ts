@@ -295,6 +295,7 @@ const owners = new WeakMap<NativeRealmReservations, Owner>();
 function assertFoundationVectors(input: NativeStringValueReservationInput, plan: NativeVectorResourcePlan): void {
   const { program, projection } = input.demands;
   const expected = deriveNativeVectorResourcePlan({
+    wholeRuntime: program.wholeRuntime === true,
     functions: program.ir.functions,
     abiEntries: program.abi.entries,
     policy: projection.prepared.manifest.policy,

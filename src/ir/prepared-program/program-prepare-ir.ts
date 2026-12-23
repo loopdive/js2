@@ -163,6 +163,7 @@ export function prepareTypedIrProgram(
     schema: "prepared-ir-program-v1",
     ...semantic,
     units: preparedIrReadonlyMap(semantic.inventory.terminalUnits.map((unit) => [unit.id, unit])),
+    ...(resolved.wholeRuntime ? { wholeRuntime: true as const } : {}),
     runtime: Object.freeze(runtime),
     reconciliation: "complete",
     sealed: true,

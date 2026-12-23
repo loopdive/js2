@@ -8,7 +8,12 @@ import { fnv1a64 } from "../../shared/contracts/text-digest.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
 import type { TypeDef } from "../model/module-records.js";
 import { dataText } from "./data-snapshot.js";
-import type { PhysicalModuleStorage, PhysicalReservation, PhysicalResourceKey } from "./module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalModuleStorage,
+  PhysicalReservation,
+  PhysicalResourceKey,
+} from "./module-reservations.js";
 
 /** Whether every program shares a resource, so a library must hold it, or it belongs to the text that names it. */
 export type ResourceOwner = "runtime" | "program";
@@ -91,6 +96,10 @@ export class HeldResources {
 
   has(token: PhysicalReservation): boolean {
     return this.#digests.has(token);
+  }
+
+  functions(): readonly FunctionReservation[] {
+    return [...this.#byKey.values()].filter((token) => token.kind === "function");
   }
 
   typeIndex(key: PhysicalResourceKey): number | undefined {

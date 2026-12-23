@@ -937,6 +937,11 @@ export class PhysicalModuleReservations {
     return filled || this.#held?.has(token) === true;
   }
 
+  /** Every function of the library this module started with, whether or not the program reserved it as well. */
+  libraryFunctions(): readonly FunctionReservation[] {
+    return this.#held?.functions() ?? [];
+  }
+
   /** The finished module as the beginning of others. */
   prefix(): PhysicalModulePrefix {
     if (this.#state !== "sealed") this.#fail(`prefix requested in ${this.#state}`);

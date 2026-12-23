@@ -23,6 +23,8 @@ import {
 export interface NativeSourceClosureSignature {
   readonly id: string;
   readonly signature: IrClosureSignature;
+  /** (#8710) Held for any program, whatever this one uses. */
+  readonly anyProgram?: true;
 }
 export interface NativeSourceClosureShape {
   readonly id: string;
@@ -56,6 +58,17 @@ function same(a: unknown, b: unknown, detail: string): void {
 function signatureKey(signature: IrClosureSignature): string {
   return preparedIrTypeKey({ kind: "closure", signature });
 }
+
+/**
+ * (#8710) The most parameters a dynamically called function or call site has where a program holds the whole runtime.
+ * Beyond it a program lacks its dispatcher or arm, which is a compile error.
+ */
+export const WHOLE_RUNTIME_ARITIES: readonly number[] = Array.from({ length: 16 }, (_, arity) => arity);
+const EXTERNAL: IrType = { kind: "val", val: { kind: "externref" } };
+/** The signatures of every function a dynamic value can hold (`dispatchable`), up to those parameters. */
+const DYNAMIC_SIGNATURES: readonly IrClosureSignature[] = WHOLE_RUNTIME_ARITIES.flatMap((arity) =>
+  [EXTERNAL, null].map((returnType) => ({ params: new Array<IrType>(arity).fill(EXTERNAL), returnType })),
+);
 
 function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureRequirements, "demands"> {
   const signatures: NativeSourceClosureSignature[] = [],
@@ -97,13 +110,13 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
       return;
     gaps.push({ unitId, detail: `${role} ${type.kind} needs its actual native carrier owner` });
   };
-  const signature = (value: IrClosureSignature, unitId: IrUnitId): string => {
+  const signature = (value: IrClosureSignature, unitId: IrUnitId, anyProgram?: true): string => {
     const k = signatureKey(value);
     const prior = signatureIds.get(k);
     if (prior) return prior;
     const id = `signature:${signatures.length}`;
     signatureIds.set(k, id);
-    signatures.push({ id, signature: value });
+    signatures.push({ id, signature: value, ...(anyProgram ? { anyProgram } : {}) });
     value.params.forEach((type) => scalar(type, unitId, "closure parameter"));
     if (value.returnType) scalar(value.returnType, unitId, "closure result");
     return id;
@@ -124,6 +137,8 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
   const type = (value: IrType, unitId: IrUnitId): void => {
     if (value.kind === "closure" || value.kind === "callable") signature(value.signature, unitId);
   };
+  if (demands.program.wholeRuntime)
+    for (const value of DYNAMIC_SIGNATURES) signature(value, demands.owners[0]!.unitId, true);
   for (const owner of demands.owners) {
     for (const fn of [owner.programFunction, owner.projectedFunction]) {
       fn.params.forEach((param) => type(param.type, owner.unitId));

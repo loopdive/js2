@@ -36,6 +36,7 @@ function fail(detail: string): never {
 }
 
 export interface NativeVectorResourceInput {
+  readonly wholeRuntime: boolean;
   readonly functions: readonly IrFunction[];
   readonly abiEntries: readonly PreparedIrAbiEntry[];
   readonly policy: RuntimeManifestPolicy;
@@ -115,7 +116,7 @@ export function deriveNativeVectorResourcePlan(input: NativeVectorResourceInput)
     layouts.add("externref");
   }
   return freezePreparedIrValue({
-    layouts: (["f64", "externref"] as const).filter((element) => layouts.has(element)),
+    layouts: (["f64", "externref"] as const).filter((element) => input.wholeRuntime || layouts.has(element)),
     demands,
     ...(helper ? { helper } : {}),
     exceptionRequired: helper !== undefined,
