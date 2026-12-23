@@ -2033,6 +2033,7 @@ process.on("message", async (msg) => {
     if (preparedRequest && (msg.temporal === true || msg.linkedHarness === true || msg.nativeHarness === true))
       throw new Error("PREPARED_TRANSPORT_INVALID: actual linked/Temporal/native-harness producer is unavailable");
     if (preparedRequest) {
+      compilerBundle.setPreparedValidation(msg.preparedSelfChecks);
       for (const capability of [
         "instantiatePreparedArtifact",
         "preparedRuntimeExecutionJobObservation",
