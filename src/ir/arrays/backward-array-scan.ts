@@ -6,8 +6,7 @@ import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { binary, propertyRead, thisRead } from "../analysis/property-patterns.js";
 import { irBool } from "../numeric/boolean-brand.js";
-import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
-import type { ScopeBinding } from "../from-ast.js";
+import { speculativeReceiver, type SpeculativeHost } from "../functions/prepared-lane.js";
 
 type MaskOperand = number | ts.Identifier;
 export interface BackwardMaskBinding {
@@ -178,52 +177,37 @@ export function prepareBackwardScanMask(
 
 export function emitBackwardArrayScan(
   statement: ts.Statement,
-  host: {
-    builder: IrFunctionBuilder;
-    resolver?: LaneResolver;
-    scope: ReadonlyMap<string, ScopeBinding>;
-    returnType: IrType | null;
-    sourceMap?: unknown;
-    noEarlyReturn?: boolean;
-  },
+  host: SpeculativeHost & { readonly builder: IrFunctionBuilder; readonly returnType: IrType | null },
   binding: (identifier: ts.Identifier) => BackwardMaskBinding | undefined,
 ) {
-  const { builder: b, returnType, resolver, scope } = host;
-  if (
-    host.sourceMap ||
-    host.noEarlyReturn ||
-    !onPreparedDynamicLane(resolver) ||
-    !returnType ||
-    (returnType.kind !== "dynamic" && asVal(returnType)?.kind !== "externref")
-  )
-    return;
-  const receiver = scope.get("this");
-  if (receiver?.kind !== "local" || receiver.type.kind !== "dynamic") return;
-  const receiverValue = receiver.value;
+  const { builder: b, returnType } = host;
+  if (!returnType || (returnType.kind !== "dynamic" && asVal(returnType)?.kind !== "externref")) return;
+  const receiver = speculativeReceiver(host);
+  if (receiver === undefined) return;
   const plan = backwardArrayScan(statement);
   if (!plan) return;
   const prepared = prepareBackwardScanMask(plan.operands, binding);
   if (!prepared) return;
   const { valid, mask, carrier } = prepared(b);
 
-  function probe() {
+  const probe = () => {
     const literal = (text: string) => b.emitCoerceToExternref(b.emitStringConst(text));
     const hit = b.emitCall(
       irIntrinsicFuncRef("js.object.try-array-backward-mask-scan"),
       [
-        b.emitCoerceToExternref(receiverValue),
-        literal(plan!.array),
-        literal(plan!.bits),
+        b.emitCoerceToExternref(receiver),
+        literal(plan.array),
+        literal(plan.bits),
         mask ?? b.emitConst({ kind: "i32", value: 0 }, I32),
         carrier ?? b.emitConst({ kind: "null", ty: REF }, REF),
       ],
       REF,
     )!;
     const then = b.collectBodyInstrs(() =>
-      b.emitEarlyReturn(returnType!.kind === "dynamic" ? b.emitBox(hit, irDynamic()) : hit),
+      b.emitEarlyReturn(returnType.kind === "dynamic" ? b.emitBox(hit, irDynamic()) : hit),
     );
     b.emitIfStmt({ cond: b.emitUnary("i32.eqz", b.emitRefIsNull(hit), BOOL), then, else: [] });
-  }
+  };
   if (valid === undefined) probe();
   else b.emitIfStmt({ cond: valid, then: b.collectBodyInstrs(probe), else: [] });
 }

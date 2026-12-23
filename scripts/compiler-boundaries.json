@@ -19810,6 +19810,14 @@
       "nextBoundary": "Separate the source shape proof from Prepared IR scan emission."
     },
     {
+      "path": "src/ir/arrays/scope-scan-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "acorn-performance",
+      "nextBoundary": "Move the guard emission with the Prepared IR when its source plan is a frontend input."
+    },
+    {
       "path": "src/ir/regexp/regexp-literal-replace-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19821,9 +19829,17 @@
       "path": "src/ir/strings/cursor-slice-advance.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "frontend-ts",
+      "destination": "ir-core",
       "owner": "acorn-performance",
-      "nextBoundary": "Move the source cursor and slice proof with the TypeScript frontend facade."
+      "nextBoundary": "Separate the source cursor and slice proof from Prepared IR emission."
+    },
+    {
+      "path": "src/ir/strings/scanner-lookahead-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "acorn-performance",
+      "nextBoundary": "Move the lookahead emission with the Prepared IR when its source plan is a frontend input."
     },
     {
       "path": "src/ir/analysis/ascii-prefix-loop.ts",
