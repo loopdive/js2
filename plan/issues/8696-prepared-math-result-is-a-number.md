@@ -16,7 +16,8 @@ area: ir
 language_feature: math
 goal: ir-full-coverage
 sprint: current
-related: [7564, 7687]
+related: [7564, 7687, 8668]
+# Not on main yet, so not in `related`: 8778 (members of a number variable), 8797 (a read by an unknown key).
 ---
 
 # #8696 — `x = Math.imul(x, 7)` is refused on the Prepared path
@@ -45,62 +46,75 @@ function "may be", so the result of a `Math` method counts as dynamic although `
 
 ## Implementation Plan
 
-- `source-dynamic-provenance.ts` gets a third question, `"flow"`: like `"may-carry"`, except that a call which
-  `realmMathPlan` (`realm/realm-static-call.ts`, now exported) plans is a number. It is the predicate the lowering itself
-  uses: `Math` is the unchanged global, its member folds, the method has a numeric plan. No second list of methods.
-- Only the rule against implicit flows (`refuseImplicitDynamicFlows`) asks it, and only about the value itself. Function
-  results, the homes of top-level variables and the place a value lands in keep the answer of `carries`.
-- `sourceDynamicProvenance` takes both answers of `RealmGlobals` instead of only `isPristineGlobal`.
-- A declaration that calls a `Math` method without a body (`callsMathWithoutLeaf`, from the table of providers) keeps the
-  old answer.
+Main's #8668 landed while this was under review. Its `answersNumber` says for every question of the provenance that a call of the
+unchanged `Math` is a number, with the predicate of the lowering (`realmMathPlan`). That repairs the programs above, so the
+third question `"flow"` of the first versions is gone, and so is the check of the methods without a body. What is left:
 
-### Why only the flow rule
+- **A top-level variable that holds a `Math` result.** Its home is a number since #8668, and a number had fewer operations than
+  the dynamic value: `var x = Math.max(3, 9); JSON.stringify(x)` was right before #8668 and is refused on main. from-ast now boxes
+  the receiver: `isBoxedReceiver` (`src/ir/dynamic/dynamic-member-keys.ts`) names a number, Boolean or string beside the raw
+  externref and the function object it boxed already. The arms that refused ask it: property read, element read and store,
+  property store, method call, `delete`, `for…of`, the operand of `JSON.stringify`, a call and `new`. The box is written at the
+  use, so a number that is not used so stays an `f64`. This is most of #8778.
+- **A number returned as a string.** `function label(v: any): string { return Math.floor(v) as any; }` crashes main since #8668:
+  `return[0] type f64 not assignable to declared result string`. from-ast names such a mismatch in a store and an argument, but
+  not in the return of a declaration; there the rule against implicit flows was the only guard. The rule now also refuses a
+  number that an assertion returns as a `string` or `boolean`. Every program it refuses crashed.
 
-The rule runs after the lowering and can only refuse. With an answer that is a number more often it refuses less, so a program
-that compiled without a refused body cannot change. The other readers of `carries` choose a representation, and a number
-has fewer operations here than the dynamic value. The same shapes with a plain number are refused today:
-`function label(v) { if (v < 0) return "neg"; return v * 2; }` has no result contract and refuses the whole program, and
-so does `var x = 9; JSON.stringify(x)`. The first version of this change gave the new answer to every reader and moved
-programs with `Math` into those refusals. Its review found them; all are test rows now.
+### Why the question `"flow"` is gone
 
-### Why the methods without a body are asked
-
-Fourteen methods (`Math.sin` and the like) lower to an intrinsic that no provider fills on this lane. The plan of the module
-then refuses the whole program, unless a later pass removed the call. In
-`function wave(v) { var s = 0; s = Math.sin(v); return s; }` the flow rule refuses that one body first, and the rest of the
-program works. Allowing the store would lose the program for a function that may never run. It is asked of the declaration,
-not of the call: in `s = Math.floor(v); return Math.sin(s);` the store that is refused is the one of `Math.floor`.
-A refusal of its own for these calls was tried and dropped: it breaks functions whose unused `Math.sin` is removed later,
-ten of 31 programs.
+It would give a top-level variable with a `Math` result the dynamic value again. On main such a variable is a number, and
+programs use that: `var k = Math.floor(4.5); function f() { let s = 0; s += k; return s; }`. Of 138 programs with top-level numbers
+15 are right only with the question and 15 only without it. Boxing the receiver keeps both.
 
 ### Acceptance
 
 - The programs above answer what JavaScript answers; a `Math` that is a parameter or that the program writes is unchanged.
 - No program that main compiles and answers correctly is refused or traps.
-- Quality: the analysis and the lowering ask one predicate; the methods without a body come from the table of providers.
+- Quality: one predicate says which receivers are boxed, no arm for numbers beside the one for the dynamic value.
 
 ## Result
 
-Measured 2026-12-23 on this branch against main 6fa09e99ad.
+Measured 2026-12-23 on this branch against main 295ffe8b08.
 
-- The hash of the problem compiles and gives 581859880 for `n = 3`, as JavaScript does and as `linear` did before. The
-  module has 24,159 bytes; before, the function was refused.
-- `scripts/prepared-byte-identity.mts`, 805 programs: no row changes.
-- 240 programs written for this, each compared with Node on main and here: 76 are right only here, none is right only on
-  main. The first version lost 22 of them.
-- `linear`: the hash and `const x = Math.imul(n, 3); let s = 0; s += Math.floor(n / 2); return x + s;` keep their bytes
-  (574 and 194).
-- `tests/issue-8696-math-result-is-a-number.test.ts`: of 28 rows, four fail on main and 20 with the first version.
+- 873 programs, each compared with Node on main and here: 291 are right only here, none is right only on main. 178 of them ran
+  on the final source, the other 695 before the last cleanup, which folds the new arms into helpers.
+- `scripts/prepared-byte-identity.mts`: all 805 rows are the same as on main.
+- 21 TypeScript modules whose function returns something else than it declares: 11 crash the compiler on main and are an abort of
+  that one function here, ten are unchanged. Of 23 more in other positions (closures, methods, generators, other result
+  types) one changes, from a crash to the abort.
+- `tests/issue-8696-math-result-is-a-number.test.ts`: 35 rows. 14 of the first 32 fail on main; the last three were not run there.
 - Run time was not measured: no program that compiled before changes.
+- Mutation check: ten of eleven changes to the new code fail a row. Not caught: without the condition that the returned number stands
+  under an assertion, all rows pass.
 
-Left open, the same before this change:
+Left open, the same on main:
 
-- A function's `Math` result stored into a number: `function g(n) { return Math.imul(n, 3); }` with `var x = 1; x = g(n);`
-  ends at the named abort `assignment to "x" (f64) got dynamic in f`. The result of `g` is the dynamic value, see above.
-  The first version accepted it.
-- The fourteen methods have no body: a function that stores such a result is refused, and one that returns it refuses the
-  program (`intrinsic math.sin needs callable provider materialization`).
+- **`Math.floor` beside a read by an unknown key** (#8797): in a program with `a[i]` no `Math` method is a number, so
+  `i = Math.floor(v)` ends at the named abort `assignment to "i" (f64) got dynamic`. A binary search fails this way.
+- A mismatch in a return is still a crash where the flow rule does not run or does not see a number: `return 2 as any` in a
+  function without a dynamic value, `return (c ? 1 : 2) as any`, `return "a" as any` from a `number` or `boolean` function.
+  Follow-up: from-ast names it, as it does for a store; the line in the flow rule then goes.
+- `Number(v)` counts as a number only as the stored value itself (`converts`): `x = Number(v) + 1` and `const y = Number(v); x = y`
+  are refused, `x = Math.floor(v) + 1` works. `answersNumber` could take the conversions too.
+- Two programs that were right before #8668 are refused on main as a whole: a function that stores the result of a method
+  without a body (`s = Math.sin(v); return s;`, 14 methods), and `s = Math.floor(v); return Math.sin(s);`
+  (`intrinsic math.sin needs callable provider materialization`). Before, only that function was refused. A refusal at the
+  store would lose functions whose `Math.sin` a later pass removes; it belongs after the middle end, or the methods get bodies.
 - `Math.floor = function () { return "p"; }; function g(v) { var x = 1; x = Math.floor(v); return x; }` ends at the named
   abort `assignment to "x" (f64) got dynamic in g`.
 - `var top = Math.floor(2.5); function f(Math) { … }` is refused: `identifier "Math" is not in scope in <module-init>`.
   One parameter named `Math` takes the global away from the whole program.
+
+## Reviews
+
+- **First review** (4202858130): the first version changed results and variable homes and lost 22 programs. Corrected with the
+  question `"flow"`, now replaced as described.
+- **Second review** (2b54a19adc), about 400 untyped programs and 470 random functions without a regression, four findings:
+  1. The crash of `return Math.floor(v) as any` in a `string` function: corrected, and on main too. The refusal in from-ast is
+     left open above.
+  2. `Math.floor` beside `a[i]`: listed above, #8797. The other program it named, `const x = Math.floor(2.5)` at top level and
+     `y = x` in a function, works since #8668.
+  3. A wrong sentence in the comment at `Question` ("the dynamic value, which every use of them accepts"): gone with the
+     question.
+  4. Two mechanisms, `converts` and the walk: listed above.

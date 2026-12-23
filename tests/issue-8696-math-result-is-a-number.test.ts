@@ -87,6 +87,43 @@ it.each([
   SLOW,
 );
 
+// A number has the operations of the dynamic value: its receiver is boxed.
+it.each([
+  ["JSON.stringify", `print(JSON.stringify(x));`],
+  ["a member", `print(x.foo);`],
+  ["a store", `x.foo = 1; print(x.foo);`],
+  ["an element", `print(x[0]);`],
+  ["hasOwnProperty", `print(x.hasOwnProperty("a"));`],
+  ["delete", `print(delete x.foo);`],
+  ["for-of", `try { for (var k of x) print(k); } catch (e) { print(e.constructor.name); }`],
+  ["a call", `function f() { try { x(); } catch (e) { return e.constructor.name; } } print(f());`],
+  ["new", `function f() { try { new x(); } catch (e) { return e.constructor.name; } } print(f());`],
+  [
+    "a call and new at top level",
+    `try { x(); } catch (e) { print("call"); } try { new x(); } catch (e) { print("new"); }`,
+  ],
+])(
+  "a top-level variable that holds a Math result: %s",
+  (_label, use) => printsAsNode(`var x = Math.max(3, 9); print(x); ${use}`),
+  SLOW,
+);
+
+it(
+  "a string constant and a Boolean have them too",
+  () =>
+    printsAsNode(`function f() { const s = "ab"; print(s[0]); print(s.hasOwnProperty("a")); print(JSON.stringify(s)); }
+f(); var yes = 1 < 2; print(JSON.stringify(yes)); print(yes.foo);`),
+  SLOW,
+);
+
+it(
+  "the radix of a function's Math result, where the program names Number.prototype",
+  () =>
+    printsAsNode(`function clamp(v) { return Math.max(v, 3); } function f(v) { return clamp(v).toString(16); }
+print(typeof Number.prototype.toString); print(f(255));`),
+  SLOW,
+);
+
 it(
   "a Math method without a body, unused, does not refuse the program",
   () => printsAsNode(`function wave(v) { const y = Math.sin(v); return 1; } print(wave(2)); print("ran");`),

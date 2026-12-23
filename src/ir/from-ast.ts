@@ -288,12 +288,14 @@ import { irBool } from "./numeric/boolean-brand.js";
 import { irTypeIsBoolean } from "./core/types.js";
 import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./strings/primitive-to-string.js";
 import {
+  bindingHoldsPrimitive,
   boxVecToDynamic,
   carrierReceiver,
   dynamicElementReceiver,
   dynamicIndexRead,
   dynamicNamedPropertyRead,
   emitIteratorKey,
+  isBoxedReceiver,
   isRawExternrefReceiver,
   isScriptVarVec,
 } from "./dynamic/dynamic-member-keys.js";
@@ -5330,7 +5332,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       lowerDiscarded: (operand) => lowerDiscardedExpression(operand, cx),
       lowerIndexedArgument: (operand) => lowerIndexedArgument(operand, cx, "delete"),
       lowerKey: (operand) => lowerCarrierOperand(operand, "delete", cx),
-      isRawExternrefReceiver: (type) => isRawExternrefReceiver(type, cx),
+      boxReceiver: (value, source) => boxedOperand(value, source, cx),
       classifyIdentifier: (name) => classifyIdentifierRead(name, cx),
     });
     if (deleted !== null) return deleted;
@@ -6345,29 +6347,10 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     }
   }
 
-  // #3053 U1 / #2949 S5.4 — named read `recv.name` on a boxed-any (dynamic)
-  // receiver: route through the unified reader primitive
-  // `__dyn_member_get(recv, key)` (#3053 U0). The receiver already IS the
-  // carrier; the key is the property name boxed as a tag-5 string carrier, so
-  // the helper's own `__any_to_extern(key)` yields the property key. The result
-  // is the identity-preserving, tag-honest carrier (`dynamic`) — the S5.4
-  // carrier-impedance blocker is dissolved.
-  //
-  // MECHANISM ONLY: the selector's move-only scan (`select.ts`
-  // `dynamicUsesAreMoveOnly`) still REJECTS a dyn receiver in a member read, so
-  // no claimed function reaches this arm until S5.P (U2) opens the scan — it is
-  // wired but unreached (byte-inert). It replaces the prior unconditional throw
-  // for a dynamic receiver, which — being a claim-then-demote the selector
-  // never actually produces — was itself unreachable in a claimed function.
-  if (recvType.kind === "dynamic") {
-    return dynamicNamedPropertyRead(recv, propName, cx);
-  }
-  // (#7106 S1c) A raw externref receiver — the catch binding (`err.name`), a #7128 open carrier, a host handle — is
-  // the host carrier unboxed: box it into the canonical dynamic carrier (identity on the host strategy,
-  // `__any_from_extern` on gc) and take the same unified reader. Admitted by the selector for catch bindings and open
-  // carriers only. (#8344) A closure where closures are function objects reads as its function value.
-  if (isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver)) {
-    return dynamicNamedPropertyRead(memberCarrier(recv, expr.expression, cx), propName, cx);
+  // #3053 U1 / #2949 S5.4 — a named read on the dynamic value, or on a receiver an access boxes onto it ((#7106 S1c) a
+  // catch binding, a #7128 open carrier), takes the unified reader, whose result is the tag-honest carrier.
+  if (recvType.kind === "dynamic" || isBoxedReceiver(recvType, cx)) {
+    return dynamicNamedPropertyRead(boxedOperand(recv, expr.expression, cx), propName, cx);
   }
 
   demoteToLegacy(
@@ -6658,8 +6641,7 @@ function dynamicIndexedRead(recv: IrValueId, arg: ts.Expression, cx: LowerCtx): 
  * key (a name boxed as a string), and whether a failed `[[Set]]` is ignored (sloppy) rather than a TypeError.
  * - (#7106 S3c) a dynamic receiver in a function whose code strictness the lowering knows (an ambient-`this`
  *   subject): PutValue's strict/sloppy failure rule preserved;
- * - (#7354 O3) a raw externref receiver (a Prepared function-local object), and (#8344) a closure where closures are
- *   function objects, boxed onto the carrier as the read's ({@link memberCarrier});
+ * - a receiver an access boxes ({@link isBoxedReceiver}), onto the carrier as the read's ({@link memberCarrier});
  * - (#7292) a script-var vec's expando (`a.index = 2`): the boxed vec, through legacy's sloppy `__extern_set`. The
  *   native strict store keeps no expando for a vec, and `vecUseSupported` keeps the array private.
  */
@@ -6670,8 +6652,7 @@ function dynamicMember(
 ): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
   const recvType = cx.builder.typeOf(recv);
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
-  const carried = isRawExternrefReceiver(recvType, cx) || isFunctionObjectValue(recvType, cx.resolver);
-  const dynamic = (recvType.kind === "dynamic" || carried) && cx.functionCodeStrict !== undefined;
+  const dynamic = (recvType.kind === "dynamic" || isBoxedReceiver(recvType, cx)) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : memberCarrier(recv, lhs.expression, cx);
@@ -6692,11 +6673,16 @@ function boxDynamicStoreOperand(value: IrValueId, expr: ts.Expression, cx: Lower
 }
 
 /**
- * A dynamic member access's receiver on the carrier, for a read and a write alike: a raw externref boxed
- * ({@link carrierReceiver}), a closure stored as its function value, a dynamic value as it is.
+ * A dynamic member access's receiver on the carrier, for a read and a write alike: a raw externref
+ * ({@link carrierReceiver}) and a primitive boxed, a closure stored as its function value, a dynamic value as it is.
  */
 function memberCarrier(recv: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId {
   return boxDynamicStoreOperand(carrierReceiver(recv, cx), source, cx);
+}
+
+/** `value` on the carrier where an access would box it ({@link isBoxedReceiver}), else as it is. */
+function boxedOperand(value: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId {
+  return isBoxedReceiver(cx.builder.typeOf(value), cx) ? memberCarrier(value, source, cx) : value;
 }
 
 /**
@@ -7706,6 +7692,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (!direct) {
     if (classifyIdentifierRead(expr.expression, cx).kind === "unresolvable-read")
       return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
+    if (bindingHoldsPrimitive(expr.expression, cx))
+      return functionObjects.lowerBindingCall(expr, undefined, functionObjectLoweringHost(cx));
     demoteToLegacy(
       "call-graph-closure",
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
@@ -8101,6 +8089,7 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (
     bindingHoldsDynamic(expr.expression, cx) ||
     functionValueCallee ||
+    bindingHoldsPrimitive(expr.expression, cx) ||
     (!cx.scope.has(className) && cx.resolver?.readsScriptVarProperty?.(expr.expression))
   )
     return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
@@ -8467,19 +8456,22 @@ function lowerHostFreeConsoleCall(argExpr: ts.Expression, cx: LowerCtx, methodNa
 }
 
 /**
- * (#680) Typed UNSUPPORTED throw for a method call the IR method-call lowering
- * does not yet handle, mirroring the sibling property-write "not in slice 4"
- * throw (see `ir/from-ast: property assignment ... not in slice 4`). A plain
- * `Error` here would classify as the untyped `unexpected-internal-throw`
- * invariant, which #3341/#3519 promote to a HARD compile error — regressing e.g.
- * a standalone `g.next()` from a legacy demotion to a compile failure. A
- * not-yet-adopted lowering is UNSUPPORTED → warning/legacy.
+ * A method call no typed arm took: the dispatcher's where an access boxes the receiver ({@link isBoxedReceiver}), else a
+ * refusal by name. (#680) A plain `Error` would count as an internal one, which #3341/#3519 make a hard compile error.
  */
-function throwMethodCallNotInSlice(methodName: string, recvType: IrType, funcName: string): never {
+function lowerBoxedMethodCall(
+  expr: ts.CallExpression,
+  access: ts.PropertyAccessExpression,
+  recv: IrValueId,
+  cx: LowerCtx,
+): IrValueId {
+  const recvType = cx.builder.typeOf(recv);
+  if (isBoxedReceiver(recvType, cx))
+    return functionObjects.lowerDynamicMemberCall(expr, access, () => recv, functionObjectLoweringHost(cx));
   throw new IrUnsupportedError(
     "method-call-unsupported",
     "build",
-    `ir/from-ast: method call .${methodName}(...) on ${describeIrType(recvType)} not in slice 4 (${funcName})`,
+    `ir/from-ast: method call .${irPrivateFieldName(access.name)}(...) on ${describeIrType(recvType)} not in slice 4 (${cx.funcName})`,
   );
 }
 
@@ -9368,7 +9360,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)
   ) {
     const argument = expr.arguments[0]!;
-    const raw = lowerExpr(argument, cx, irDynamic());
+    const raw = boxedOperand(lowerExpr(argument, cx, irDynamic()), argument, cx);
     const rawType = cx.builder.typeOf(raw);
     if (rawType.kind === "dynamic") return cx.builder.emitDynJsonStringify(raw);
     // The selector admits only an operand the checker cannot pin to a primitive;
@@ -9781,9 +9773,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   });
   if (vecPush !== undefined) return vecPush;
 
-  if (recvType.kind !== "class") {
-    throwMethodCallNotInSlice(methodName, recvType, cx.funcName);
-  }
+  if (recvType.kind !== "class") return lowerBoxedMethodCall(expr, expr.expression, recv, cx);
   // (#3144) memberKind-filtered + parent-chain-walking lookup: getter/
   // setter/static descriptors never resolve as instance methods, and an
   // inherited (non-overridden) method found on an ancestor shape resolves —
@@ -10901,10 +10891,9 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));
   const iterableT = cx.builder.typeOf(iterableV);
-  // Raw references also need synchronous GetIterator, including its TypeError for non-iterables.
-  const rawReference = !stmt.awaitModifier && isRawExternrefReceiver(iterableT, cx);
+  // Boxed receivers also need synchronous GetIterator, including its TypeError for non-iterables.
   if (
-    (iterableT.kind === "dynamic" || iterableT.kind === "string" || rawReference) &&
+    (iterableT.kind === "dynamic" || isBoxedReceiver(iterableT, cx)) &&
     functionObjects.onPreparedDynamicLane(cx.resolver)
   ) {
     const host = functionObjectLoweringHost(cx);

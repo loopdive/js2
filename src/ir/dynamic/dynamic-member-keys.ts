@@ -8,7 +8,9 @@ import { outermostParenthesized, stripParens } from "../../shared/binding-writes
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
-import { isFunctionObjectValue } from "../functions/function-object-lowering.js";
+import { heldType } from "../functions/closure-captures.js";
+import { isFunctionObjectValue, onPreparedDynamicLane } from "../functions/function-object-lowering.js";
+import { irTypeIsBoolean } from "../core/types.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -38,12 +40,40 @@ export function isIteratorKeyOrTypeof(receiver: ts.Identifier): boolean {
 interface MemberKeyContext {
   readonly builder: IrFunctionBuilder;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
-  readonly resolver?: Pick<IrFromAstResolver, "isolatedSymbolBinding" | "stringIsExternref" | "createsFunctionObjects">;
+  readonly resolver?: Pick<
+    IrFromAstResolver,
+    "isolatedSymbolBinding" | "stringIsExternref" | "createsFunctionObjects" | "resolveModuleBinding"
+  >;
 }
 
 /** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
 export function isRawExternrefReceiver(recvType: IrType, cx: MemberKeyContext): boolean {
   return asVal(recvType)?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true;
+}
+
+/** (#8778) A number, Boolean or string on the Prepared dynamic lane, where boxing it gives the dynamic value. */
+function isLanePrimitive(type: IrType, cx: Pick<MemberKeyContext, "resolver">): boolean {
+  return (
+    onPreparedDynamicLane(cx.resolver) &&
+    (type.kind === "string" || asVal(type)?.kind === "f64" || irTypeIsBoolean(type))
+  );
+}
+
+/** (#8778) Whether `callee` names a binding that holds a primitive: calling or constructing it is a TypeError. */
+export function bindingHoldsPrimitive(callee: ts.Identifier, cx: MemberKeyContext): boolean {
+  const binding = cx.scope.get(callee.text);
+  const type =
+    binding === undefined
+      ? cx.resolver?.resolveModuleBinding?.(callee)?.type
+      : binding.kind === "moduleGlobal"
+        ? binding.type
+        : heldType(binding);
+  return type !== undefined && isLanePrimitive(type, cx);
+}
+
+/** A receiver an access boxes: a raw externref, (#8344) a function object, a primitive ({@link isLanePrimitive}). */
+export function isBoxedReceiver(type: IrType, cx: MemberKeyContext): boolean {
+  return isRawExternrefReceiver(type, cx) || isFunctionObjectValue(type, cx.resolver) || isLanePrimitive(type, cx);
 }
 
 /** A member access's receiver on the dynamic carrier where it is a raw externref ({@link isRawExternrefReceiver}). */
@@ -72,15 +102,12 @@ function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean
 }
 
 /**
- * An element access's receiver that takes the dynamic member path: a dynamic value, a raw externref, (#8344) a
- * function object, or a closure whose key is the proven `Symbol.iterator`.
+ * An element access's receiver that takes the dynamic member path: a dynamic value, one that is boxed
+ * ({@link isBoxedReceiver}), or a closure whose key is the proven `Symbol.iterator`.
  */
 export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
   return (
-    type.kind === "dynamic" ||
-    isRawExternrefReceiver(type, cx) ||
-    isFunctionObjectValue(type, cx.resolver) ||
-    (type.kind === "closure" && preparedIteratorKey(key, cx))
+    type.kind === "dynamic" || isBoxedReceiver(type, cx) || (type.kind === "closure" && preparedIteratorKey(key, cx))
   );
 }
 
