@@ -111,14 +111,12 @@ throws the ReferenceError.
 That rule is gone (coordination thread, 2026-12-22): a new row stands next to its family, and only the selectors up to the
 second `%Object%` are fixed. The test now asks that Intl's selectors come after the two fixed ones.
 
-**Ten more cases** failed in a run of the root tests on main 2160309141 (2026-12-22). Checked on main aac49bcc57; every program
+**Seven more cases** failed in a run of the root tests on main 2160309141 (2026-12-22); three more of that run, in
+`issue-7739-identity-only-named-abort`, were corrected by #8547. Checked on main aac49bcc57; every program
 that runs was compared with node 22.23:
 
 | File | Test | On main | New expectation |
 | --- | --- | --- | --- |
-| `issue-7739-identity-only-named-abort` | a call through the value of Number | runs, answers as node | node's answer |
-| `issue-7739-identity-only-named-abort` | the same for Array | still aborts, in the caller of built-ins and not in the row of Array | the abort, by its new reason |
-| `issue-7739-identity-only-named-abort` | `Object.freeze(Object)` | runs, answers as node | node's answer |
 | `issue-7839-prepared-dynamic-for-of` | for-of over a number | the TypeError, as node | node's answer, for a Boolean too |
 | `issue-7839-prepared-dynamic-for-of` | an array with its own `@@iterator` | runs, answers as node | node's answer |
 | `issue-7839-prepared-dynamic-for-of` | an overridden `Array.prototype[Symbol.iterator]` | runs, answers as node | node's answer |
@@ -159,7 +157,6 @@ row with the destructuring target takes the text of today's refusal. The row in 
 - `tests/issue-7354-o2b-to-primitive.test.ts`
 - `tests/issue-7574-object-value.test.ts`
 - `tests/issue-7579-array-literals.test.ts`
-- `tests/issue-7739-identity-only-named-abort.test.ts`
 - `tests/issue-7839-prepared-dynamic-for-of.test.ts`
 - `tests/issue-7933-prepared-keyed-collections.test.ts`
 - `tests/issue-8004-prepared-unbound-globals.test.ts`

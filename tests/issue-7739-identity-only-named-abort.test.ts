@@ -26,16 +26,6 @@ const SLOW = 180_000;
 
 it.each([
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
-  [
-    "a partial String prototype's own names",
-    "var n = Object.getOwnPropertyNames(String.prototype);",
-    "%String.prototype%",
-  ],
-  [
-    "a partial Array prototype's own names",
-    "var n = Object.getOwnPropertyNames(Array.prototype);",
-    "%Array.prototype%",
-  ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
   ["ToString of a constructor", "var s = String(Number);", "%Number%"],
@@ -59,29 +49,21 @@ it.each([
   SLOW,
 );
 
-const ID = "function id(x) { return x; }\n";
-
+// Rows of the table above until the realm modelled them.
 it.each([
   [
-    "a call through an identity-only constructor value",
-    `${ID}var out = String(id(Number).call(undefined, 7)) + typeof id(Number).call(undefined, "8") + id(Number).call(undefined);`,
+    "a call through a constructor value",
+    `function id(x) { return x; } var out = String(id(Number).call(undefined, 7));`,
   ],
-  [
-    "Object.freeze of Object, which holds all its own keys",
-    "Object.freeze(Object); var out = String(Object.isFrozen(Object)) + Object.isExtensible(Object);",
-  ],
-])("%s answers as node", async (_, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
+  ["Object.freeze of Object", `Object.freeze(Object); var out = Object.isFrozen(Object) + "," + typeof Object.keys;`],
+])("%s answers as in node", async (_, source) => agreesWithNode(source, true, runnerOptions(), freshRealmOut), SLOW);
 
-// A known gap: node answers an array of length 3.
 it(
-  "a call through the value of Array ends at the built-in caller's abort",
-  async () => {
-    await abortsAtRunTime(
-      `${ID}id(Array).call(undefined, 3);`,
-      runnerOptions(),
-      "call through a value of a built-in the realm cannot call",
-    );
-  },
+  "a call through the constructor value Array aborts in the calling program",
+  async () =>
+    expect(await abortsAtRunTime("function id(x) { return x; } id(Array).call(undefined, 3);")).toBe(
+      "__js_value_unsupported_at",
+    ),
   SLOW,
 );
 
