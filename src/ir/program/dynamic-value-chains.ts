@@ -407,6 +407,8 @@ const SOURCE_TEXT = {
   string: "ToString of a function: its source text, which the closure does not carry",
   default: "+ of a function: its source text, which the closure does not carry",
 } as const;
+/** A function's source text to a program that converts to BigInt: it parses as no BigInt, whatever the source. */
+const UNCARRIED_SOURCE_TEXT = "function () { [native code] }";
 const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Symbol";
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const ROOTLESS_CHAIN =
@@ -425,9 +427,12 @@ export function conversionBuilders(
   statics: () => ObjectStaticBuilders,
 ) {
   const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
-  const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
-    const nan = fresh();
-    return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
+  /** A function's source text as a numeric conversion reads it: no Number; (#8653) ToBigInt refuses it as a string. */
+  const numericSourceText = (instr: IrInstr, result: IrValueId): IrInstr[] => {
+    const read = fresh();
+    return holdsFamily(program, "bigintArray")
+      ? [text(UNCARRIED_SOURCE_TEXT, read), carried(read, result)]
+      : [numberConst(NaN, read), intrinsic(instr, "js.number.box", [read], result)];
   };
   const errors = { carrier: CARRIER, fresh, text };
   /** The kinds a conversion method's result answers with (§7.1.1.1 step 2.b.ii): every admitted one but objects. */
@@ -446,9 +451,9 @@ export function conversionBuilders(
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
-      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
+      // ToString and `+` need the text itself.
       sourceText: (r: IrValueId) =>
-        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+        hint === "number" ? numericSourceText(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
       unsupported: (r: IrValueId) => builders.abort(instr, DATE_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests(statics(), program, name, {

@@ -44,6 +44,7 @@ import {
   TYPED_ARRAY_STATICS,
   TYPED_ARRAY_PROTOTYPE_ID,
   UNHELD_TYPED_ARRAY_CONSTRUCTORS,
+  realmArrayElements,
   UINT8_ARRAY_METHODS,
   UINT8_ARRAY_STATICS,
   DATA_VIEW_METHODS,
@@ -441,8 +442,8 @@ export { BUFFER_CONSTRUCTORS };
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };
-/** (#8653) The constructors of the TypedArrays whose elements are BigInts. */
-export { BIGINT_ARRAY_CONSTRUCTORS, type BigIntArrayConstructor };
+/** (#8653) The constructors of the TypedArrays whose elements are BigInts, and the element types a realm holds. */
+export { BIGINT_ARRAY_CONSTRUCTORS, realmArrayElements, type BigIntArrayConstructor };
 /** (#8653) Whether `family` is of TypedArray constructors, of either content type. */
 export const isTypedArrayFamily = (family: RealmFamily | undefined): family is "typedArray" | "bigintArray" =>
   family === "typedArray" || family === "bigintArray";

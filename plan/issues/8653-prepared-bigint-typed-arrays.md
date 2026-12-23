@@ -66,6 +66,13 @@ test262, `TEST262_COMPILER_PATH=ir`, standalone, 74 files that name a BigInt arr
 base 8543235393: 9 files move from fail to pass, none leaves pass. Of the 24 BigInt files, those still failing stop at a
 BigInt literal (`1n`, open PR 8397), SharedArrayBuffer (open PR 8529) or an exception the harness does not name.
 
+Also changed, beside the arrays:
+
+- `BigInt(Symbol())` is the TypeError Node throws; on main it was the run-time abort for objects.
+- Two cases of the #8004 test are rewritten. One pinned that the realm holds no BigInt TypedArray constructor, which is
+  no longer so. The other pinned that a write of the global object under a computed key aborts by name; it fails on main
+  itself (ceaea116b2), where the write creates the binding, so the case now compares that answer with Node.
+
 Bytes: eleven programs that name no BigInt array (ES5, for-in over the global object, TypedArrays, DataView, BigInt)
 hash the same on both.
 
@@ -74,9 +81,28 @@ hash the same on both.
 - `sort()` without a comparator aborts by name: BigInt comparison (`js.object.bigint-compare`) is on open PR 8431.
 - Number arrays: writing a BigInt to one stays main's ToNumber abort (the TypeError is PR 8431's too).
 - DataView's `getBigInt64` family stays unmodelled.
+- A Script that deletes a built-in global and reads its name afterwards (`delete this.Int8Array; typeof Int8Array`) is
+  refused by name for every constructor the realm holds (Int8Array, Date and Map alike). `BigInt64Array` joins them:
+  on main it was no global of the realm, so the program compiled and answered `"undefined"`. The fix is a read of the
+  global object for every deleted built-in, not one for this family.
+- The message of the SyntaxError for a function written to a BigInt element names no source text, which a closure does
+  not carry: `Cannot convert function () { [native code] } to a BigInt`.
 - A program that names neither constructor and computes the key (`globalThis["BigInt" + "64Array"]`) still misses it, as
   on main; the name is not in the hidden-globals list there, so those programs keep their bytes.
 - As for the Number arrays on main: `Object.keys`, `getOwnPropertyDescriptor` and `defineProperty` on a TypedArray's
   own elements abort by name.
 - Seen on main, not changed: a program with no source function that calls `BigInt(…)` and converts an unknown value to
   a string is refused (`js.closure.call:0 needs runtime function materialization`).
+
+## Review
+
+An adversarial review of 1283c727d2 (2026-12-23) found:
+
+| Finding | Resolution |
+| --- | --- |
+| A function written to a BigInt element threw `TypeError: Cannot convert NaN to a BigInt` | Fixed at the cause: ToPrimitive(function, number) answered a boxed NaN, which is right for ToNumber only. In a program that holds a BigInt array it answers a string that parses as no number, so ToNumber still reads NaN and ToBigInt throws the SyntaxError. A function whose own `valueOf` answers NaN keeps the TypeError |
+| `delete this.BigInt64Array` then `typeof` is refused | Listed under Limits with its family |
+| The element order was declared twice | `ELEMENT_CONSTRUCTORS` is derived from `realmArrayElements`, the list the runtime's bodies use |
+| The rewritten #8004 cases and `BigInt(Symbol())` were not named | Named under Result |
+| `sameContent` was built far from its use | Built where it is used |
+| The test file took 290 s | Its cases are three programs, and the compiler's checks of its own data run on the small programs only: 51 s of tests |

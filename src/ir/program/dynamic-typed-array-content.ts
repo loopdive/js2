@@ -7,8 +7,8 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  BIGINT_ARRAY_CONSTRUCTORS,
   TYPED_ARRAY_CONSTRUCTORS,
+  realmArrayElements,
   type BigIntArrayConstructor,
   type TypedArrayConstructor,
 } from "./builtin-prototype-keys.js";
@@ -19,17 +19,17 @@ import { i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
-/** Every TypedArray constructor; one's position is its element type, as the realm's contracts take it. */
-export const ELEMENT_CONSTRUCTORS: readonly (TypedArrayConstructor | BigIntArrayConstructor)[] = [
-  ...TYPED_ARRAY_CONSTRUCTORS,
-  ...BIGINT_ARRAY_CONSTRUCTORS,
-];
-
 const holdsBigInts = (program: LegalizationProgram): boolean => holdsFamily(program, "bigintArray");
 
-/** The TypedArray constructors `program` holds, a prefix of {@link ELEMENT_CONSTRUCTORS}. */
-export const heldElementConstructors = (program: LegalizationProgram): typeof ELEMENT_CONSTRUCTORS =>
-  holdsBigInts(program) ? ELEMENT_CONSTRUCTORS : TYPED_ARRAY_CONSTRUCTORS;
+/** The constructors of {@link realmArrayElements}: one's position is its element type, as the realm's contracts take it. */
+const elementConstructors = (bigints: boolean): readonly (TypedArrayConstructor | BigIntArrayConstructor)[] =>
+  realmArrayElements(bigints).map((element) => `${element}Array` as const);
+
+/** The TypedArray constructors `program` holds. */
+export const heldElementConstructors = (program: LegalizationProgram) => elementConstructors(holdsBigInts(program));
+
+/** Every TypedArray constructor, whether a program holds it or not. */
+export const ELEMENT_CONSTRUCTORS = elementConstructors(true);
 
 /** Whether the element type `element` (an i32) holds BigInts, into the Boolean `result`. */
 function isBigIntElement(b: ObjectStaticBuilders, element: IrValueId, result: IrValueId): IrInstr[] {

@@ -111,7 +111,6 @@ export function typedArraySpeciesCreate(
   result: IrValueId,
 ): IrInstr[] {
   const [ctor, valid] = [b.fresh(), b.fresh()];
-  const sameContent = requireSameContentType(b, exemplar, result);
   const read = getNamed(b, exemplar, "constructor", ctor);
   const create = creation(b, instr, args);
   const fallback: Arm = (r) => {
@@ -162,6 +161,6 @@ export function typedArraySpeciesCreate(
       result,
       CARRIER,
     ),
-    ...sameContent,
+    ...requireSameContentType(b, exemplar, result),
   ];
 }
