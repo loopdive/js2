@@ -131,8 +131,8 @@ out += "," + (w >= 0 && w < 1) + "," + rnd.length + rnd.name + (rnd === Math.ran
 
 describe("#8402 — a legacy library member is held, and its call through a value is the run-time abort", () => {
   it.each([
-    ["cosine", 'var c = Math.cos; var out = "" + c(1);'],
-    ["sine through a parameter", 'function apply(f) { return f(1); } var out = "" + apply(Math.sin);'],
+    ["hyperbolic cosine", 'var c = Math.cosh; var out = "" + c(1);'],
+    ["hyperbolic sine through a parameter", 'function apply(f) { return f(1); } var out = "" + apply(Math.sinh);'],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await abortsAtRunTime(source, runnerOptions());
   });
@@ -147,27 +147,27 @@ describe("#8402 — a legacy member's refusal is its function's, whatever else t
 
   it.each([
     [
-      "Box-Muller",
-      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
+      "a Box-Muller shape",
+      `function gauss() { return Math.sqrt(-2 * Math.log(Math.random())) * Math.cosh(2 * Math.PI * Math.random()); }
 var out = "ok" + Math.max(1, 2);`,
     ],
     [
-      "polar coordinates behind a guard, Math.random elsewhere",
-      `function polar(r) { var a = Math.random() * 6; return [r * Math.cos(a), r * Math.sin(a)]; }
+      "two members behind a guard, Math.random elsewhere",
+      `function polar(r) { var a = Math.random() * 6; return [r * Math.cosh(a), r * Math.sinh(a)]; }
 function roll() { return Math.floor(Math.random() * 6) + 1; }
 var r = roll(), out = ""; if (out.length > 3) polar(2); out += r >= 1 && r <= 6 && Math.random() !== Math.random();`,
     ],
     [
       "a function expression held by an object",
-      `var o = { jitter: function (x) { return Math.sin(x) * Math.random(); }, id: function (x) { return x; } };
+      `var o = { jitter: function (x) { return Math.sinh(x) * Math.random(); }, id: function (x) { return x; } };
 var out = "" + o.id(4);`,
     ],
     [
       "a closure of a function that runs",
-      "function u() { return function () { return Math.random() + Math.tan(1); }; } var f = u(); var out = typeof f;",
+      "function u() { return function () { return Math.random() + Math.tanh(1); }; } var f = u(); var out = typeof f;",
     ],
-    ["a generator", 'function* u(x) { yield Math.cos(x) + Math.random(); } var out = "ok" + u.length;'],
-    ["a legacy member alone", 'function u(x) { return Math.cos(x); } var out = "ok";'],
+    ["a generator", 'function* u(x) { yield Math.cosh(x) + Math.random(); } var out = "ok" + u.length;'],
+    ["a legacy member alone", 'function u(x) { return Math.cosh(x); } var out = "ok";'],
     [
       "every legacy member beside a new form",
       `var saved = Math.atan2;
@@ -176,36 +176,36 @@ var out = typeof u0 + u1.length + Math.max(1, 2);`,
     ],
     [
       "an aliased Math, a computed key and apply",
-      `function u(x, k) { var a = Math; return Math.cos(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
+      `function u(x, k) { var a = Math; return Math.cosh(x) + a.floor(x) + Math[k](x) + Math.pow.apply(Math, [x, 2]) + Math.random(); }
 var out = "ok" + u.length;`,
     ],
     [
       "not the caller's a small helper is inlined into",
-      `function c(x) { return Math.cos(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
+      `function c(x) { return Math.cosh(x) + Math.random(); } function g(f) { if (f) return c(1); return 2; }
 var out = "" + g(false);`,
     ],
     [
       "and none where the optimizer drops the call",
-      `function dbg() { return false; } function g() { if (dbg()) return Math.cos(1); return typeof Math.cos(1); }
-function u() { return Math.sin(1) + Math.random(); }
-var out = typeof Math.cos(1) + g();`,
+      `function dbg() { return false; } function g() { if (dbg()) return Math.cosh(1); return typeof Math.cosh(1); }
+function u() { return Math.sinh(1) + Math.random(); }
+var out = typeof Math.cosh(1) + g();`,
     ],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await agreesWithNode(source, true, runnerOptions());
   });
 
   it("ends the program in that function when it is called, and names it", { timeout: SLOW }, async () => {
-    const source = "function u(x) { return Math.cos(x) + Math.random(); } var out = ''; u(1);";
+    const source = "function u(x) { return Math.cosh(x) + Math.random(); } var out = ''; u(1);";
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("u");
     expect(await abortBodies(source, runnerOptions())).toEqual([
-      "u: body u intrinsic math.cos needs callable provider materialization",
+      "u: body u intrinsic math.cosh needs callable provider materialization",
     ]);
   });
 });
 
 describe("#8402 — a refusal belongs to the innermost function a lifted body is written in", () => {
   /** Refused by the physical plan alone, in a program whose `Math.random()` main refuses at the function itself. */
-  const HELD = "Math.cos(1) + Math.random()";
+  const HELD = "Math.cosh(1) + Math.random()";
   const GENERATOR = `function* () { yield ${HELD}; }`;
   /** An object whose `j` holds `body` and is not called. */
   const unrun = (body: string) =>
@@ -214,7 +214,7 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
   // The generator's body is a function lifted out of the one that makes it: the generator aborts, not its maker.
   it.each([
     ["top-level code", `var g = ${GENERATOR}; var out = typeof g;`],
-    ["a function expression", unrun("return [(function* () { yield Math.cos(1); })().next(), Math.random()];")],
+    ["a function expression", unrun("return [(function* () { yield Math.cosh(1); })().next(), Math.random()];")],
     ["a declaration", `function mk() { return ${GENERATOR}; } var g = mk(); var out = typeof g + g.length;`],
     [
       "a nested declaration",
@@ -252,7 +252,7 @@ describe("#8402 — a refusal belongs to the innermost function a lifted body is
     const source = `function mk() { return ${GENERATOR}; } var out = ''; mk()();`;
     expect(await abortsAtRunTime(source, runnerOptions())).toBe("mk__closure_0");
     expect(await abortBodies(source, runnerOptions())).toEqual([
-      expect.stringMatching(/^mk__closure_0: body mk__closure_0__generator\S* intrinsic math\.cos needs callable/),
+      expect.stringMatching(/^mk__closure_0: body mk__closure_0__generator\S* intrinsic math\.cosh needs callable/),
     ]);
   });
 });
