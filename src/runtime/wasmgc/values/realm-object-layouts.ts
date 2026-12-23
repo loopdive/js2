@@ -33,7 +33,7 @@ export function createRealmObjectStateDeclaration(identityKey: string): NativeDe
 
 /** Only the eventual population owner can certify an allocation as Object.prototype. */
 export function createRealmObjectPrototypeDeclaration(objectKey: string, mapKey: string): NativeDeclaredType {
-  const root = createOpenObjectDeclaration(objectKey, mapKey);
+  const root = createOpenObjectDeclaration({ object: objectKey, propMap: mapKey });
   if (root.kind !== "struct") throw new Error("realm object layouts: ordinary prefix is not a struct");
   return { ...root, name: "$RealmObjectPrototype", parent: { kind: "resource", typeKey: objectKey }, final: true };
 }
