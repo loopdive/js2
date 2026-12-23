@@ -121,3 +121,42 @@ it.each([
   (_name, source) => agrees(`${source} function f(a, b) { return a + "/" + b; } var out = f(...[1]) + f(...[1, 2]);`),
   600000,
 );
+
+it.each([
+  [
+    "a list whose class names constructor",
+    `function C(v) { this.v = v; this.next = null; } C.prototype.constructor = C;
+     var a = new C(1); a.next = new C(2); ${AREA} var out = k() + "," + a.next.v;`,
+  ],
+  [
+    "a list beside a read prototype",
+    `var a = { v: 1 }; a.next = { v: 2 }; var same = Object.getPrototypeOf(a) === Object.prototype;
+     ${AREA} var out = k() + "," + a.next.v + same;`,
+  ],
+  [
+    "a map filled by its own keys",
+    `var m = { a: 0, b: 0 }, ks = Object.keys(m); for (var i = 0; i < ks.length; i++) m[ks[i]] = i;
+     var same = Object.getPrototypeOf(m) === Object.prototype; ${AREA} var out = k() + "," + m.b + same;`,
+  ],
+])("counts a literal spread beside %s", (_name, source) => agrees(source), 600000);
+
+it.each([
+  ["a built key", `[]["val" + "ues"]()`],
+  ["a stored key", `(function () { var k = "val"; k += "ues"; var v = [][k]; return v.call([]); })()`],
+  ["a pattern's key", `(function () { var { ["val" + "ues"]: v } = []; return v.call([]); })()`],
+  [
+    "a listed name",
+    `(function () {
+       var names = Object.getOwnPropertyNames(Array.prototype);
+       for (var i = 0; i < names.length; i++) if (names[i].length === 6 && names[i][0] === "v") return [][names[i]]();
+     })()`,
+  ],
+  ["a descriptor", `Object.getOwnPropertyDescriptor(Array.prototype, "val" + "ues").value.call([])`],
+  ["Reflect.get", `Reflect.get([], "val" + "ues").call([])`],
+])(
+  "asks an iterator replaced through %s",
+  (_name, iterator) =>
+    agrees(`Object.getPrototypeOf(${iterator}).next = function () { return { done: true }; };
+    function pair(a, b) { return a + "/" + b; } var out = pair(...[1, 2]);`),
+  600000,
+);

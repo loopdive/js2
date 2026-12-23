@@ -54,9 +54,12 @@ array literal's spread does (`f(...[a, b])`), any other spread does not.
   and `var` homes then rest on each other, so one least fixpoint answers them all (`src/ir/analysis/least-fixpoint.ts`,
   taken unchanged from PR 8469): all start typed, and one becomes dynamic only for a reason that enters the cycle. It
   replaces the memo with a pending answer and the solver in `source-dynamic-locals.ts`. A result whose type no typed
-  slot holds (`"negative" | 1`, `number | undefined`) is dynamic from the start (`mixesPrimitives`).
+  slot holds (`"negative" | 1`, `number | undefined`) is dynamic from the start (`mixesKinds`, #8668).
 - A literal's elements are counted unless its file may replace the array iterator (`sourceMayReplaceArrayIterator`,
-  `src/shared/intrinsic-prototype-writes.ts`): a new method on `Array.prototype` costs nothing.
+  `src/shared/intrinsic-prototype-writes.ts`): a new method on `Array.prototype` costs nothing, nor does a list with
+  `next` members beside a reflective name. A write to `next` counts only with a way to an array's iterator: its
+  methods, a symbol key, `Iterator.from`, a read whose key is an operand, or a read by key that may be of one of these
+  methods (`mayReadByKey`, by the key values of #7628).
 - Quality criterion: no new lowering, no second argument list, one fixpoint instead of three rules for cycles.
 - Correctness: no program main compiles is lost; order and single evaluation of the arguments, errors of the iterator
   before the call, a replaced array iterator, holes, empty and long lists, receivers and rest parameters as in node. A
@@ -76,9 +79,9 @@ Measured 2026-12-22.
   main e28ee648be, 210 agreed with node there and 362 do here; of 110 later ones 95 there and 107 here. None is lost,
   nor any of 42 typed and module programs. A hot `f(...[a, b])` stays main's direct call: 20,000 of them in 0.2 ms,
   the program's size unchanged.
-- 803 of the 805 programs of `prepared-byte-identity.mts` keep their bytes against main c4b60d2dd7 (2026-12-23, b848d5bfd5). The
-  other two hold `function f(n) { if (n === 0) return 0; return f(n - 1); }`: its result is a Number now, not a carrier,
-  and the program is 29 bytes smaller.
+- 803 of the 805 programs of `prepared-byte-identity.mts` keep their bytes against main c4b60d2dd7 (2026-12-23,
+  b848d5bfd5). The other two hold `function f(n) { if (n === 0) return 0; return f(n - 1); }`: its result is a Number
+  now, not a carrier, and the program is 29 bytes smaller.
 - Time per call with 10,000 elements, load 60 on the machine: `Math.max(...xs)` 5 ms, `a.push(...xs)` 10 ms, `f(...xs)`
   with a rest parameter 7 ms; node 0.07 ms. `Math.max.apply(null, xs)` takes 1 ms here. The difference is #8316's
   collecting: each element is defined on the list under a string key. Dense array storage (#8434) is the cure.
@@ -98,7 +101,7 @@ Measured 2026-12-22.
   home: #8620. `Math.max(...xs)` and `Object.keys(...xs)` abort the same way in a program without top-level
   code, which installs no built-in caller.
 - A literal in a pattern ignores a replaced array iterator, and a spread literal does where another file of the program
-  replaces it: #8604. A replacement by code run from text, or through a name the program computes, is not seen.
+  replaces it: #8604. A replacement by code run from text is not seen.
 - A file that writes a member of `Array.prototype` and also assigns a member under a symbol key
   (`C.prototype[Symbol.iterator] = f`) counts its spread literals at run time.
 - `f(...[k, 1])` with a dynamic `k` that holds a string and a typed `function f(a: number, b: number)` takes the element

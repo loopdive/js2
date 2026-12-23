@@ -6,6 +6,19 @@
  */
 import { sourceMayReplaceArrayIterator } from "../../shared/intrinsic-prototype-writes.js";
 import { ts } from "../../ts-api.js";
+import { mayReadByKey } from "../realm/builtin-global-binding.js";
+
+const replacesIterator = new WeakMap<ts.SourceFile, boolean>();
+
+/** `sourceMayReplaceArrayIterator`, answered once for a file. */
+function mayReplaceArrayIterator(file: ts.SourceFile): boolean {
+  let replaces = replacesIterator.get(file);
+  if (replaces === undefined) {
+    replaces = sourceMayReplaceArrayIterator(file, (names) => mayReadByKey(file, names));
+    replacesIterator.set(file, replaces);
+  }
+  return replaces;
+}
 
 /**
  * The argument expressions, the elements of a dense array literal in the place of its spread (`f(a, ...[b, c])` passes
@@ -16,7 +29,7 @@ export function countedArguments(args: readonly ts.Expression[]): readonly ts.Ex
   const expressions = args.flatMap((argument) =>
     ts.isSpreadElement(argument) &&
     ts.isArrayLiteralExpression(argument.expression) &&
-    !sourceMayReplaceArrayIterator(argument.getSourceFile())
+    !mayReplaceArrayIterator(argument.getSourceFile())
       ? [...argument.expression.elements]
       : [argument],
   );

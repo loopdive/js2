@@ -45,7 +45,7 @@
  *     {@link sourceCreatePrototypes} (what every `Object.create` makes from).
  */
 import { forEachChild, ts } from "../ts-api.js";
-import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
+import { isUndeclaredInFile, isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
 import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
 import { isDirectEvalCall } from "./body-references-own-this.js";
 
@@ -72,8 +72,10 @@ interface PrototypeUse {
   unspelledWrite: boolean;
   /** The part of `unspelledWrite` that changes an object which exists, and a removal under such a name. */
   unspelledChange: boolean;
-  /** Names read, written or called as a member: `x.k`. */
+  /** Names read, written or called as a member: `x.k`, but for those of `objectIterationStatic`. */
   readonly memberNames: Set<string>;
+  /** `Object.keys`, `.values` or `.entries` is named, of an `Object` the file does not declare. */
+  objectIterationStatic: boolean;
   /** Names spelled other than as a member read's name: string literals, bindings, keys, references. */
   readonly spelledNames: Set<string>;
   /** The prototype operand of every mention of `Object.create`; `null` where it is not called directly. */
@@ -205,9 +207,23 @@ export function sourceWritesMemberNamed(sourceFile: ts.SourceFile, name: string)
 }
 
 /** Names that give a program a symbol key it does not make itself. */
-const SYMBOL_KEY_ROUTES = ["Symbol", "getOwnPropertySymbols", "getOwnPropertyDescriptors", "ownKeys"];
-/** Names that give a program an array's iterator, through which it reaches `%ArrayIteratorPrototype%`. */
-const ARRAY_ITERATOR_ROUTES = ["Symbol", "values", "keys", "entries"];
+const SYMBOL_KEY_ROUTES = ["Symbol", "Proxy", "getOwnPropertySymbols", "getOwnPropertyDescriptors", "ownKeys"];
+/** The methods that make an array iterator. */
+const ARRAY_ITERATOR_METHODS: ReadonlySet<string> = new Set(["values", "keys", "entries"]);
+/**
+ * Names that give a program an array's iterator, through which it reaches `%ArrayIteratorPrototype%`: its methods, a
+ * symbol key (`Array.prototype[Symbol.iterator]`), `Iterator.from`, which hands out an array's own iterator, and the
+ * reads that take a key as an operand. No other built-in hands one out: a spread, a pattern, `for-of`, `yield*` and
+ * `Array.from` keep theirs to themselves, and the prototype chain of a generator, an iterator helper or another
+ * iterator does not lead to it. A read by key (`a["val" + "ues"]`) is the caller's to answer.
+ */
+const ARRAY_ITERATOR_ROUTES = [
+  ...ARRAY_ITERATOR_METHODS,
+  ...SYMBOL_KEY_ROUTES,
+  "Iterator",
+  "Reflect",
+  "getOwnPropertyDescriptor",
+];
 /** Names that copy the members of a literal onto an object which exists. */
 const MEMBER_COPIERS = ["assign", "defineProperties"];
 
@@ -216,19 +232,27 @@ const MEMBER_COPIERS = ["assign", "defineProperties"];
  * `Symbol.iterator` member of `Array.prototype`, or `next` of `%ArrayIteratorPrototype%`, which only a
  * {@link REFLECTIVE_NAMES} route reaches. A symbol key is always a computed one, so a member added to
  * `Array.prototype` under a spelled name does not count, nor does a member of a class or a literal (`{ next() {} }`,
- * `class { *[Symbol.iterator]() {} }`) that nothing copies. Neither code run from text nor another file is seen.
+ * `class { *[Symbol.iterator]() {} }`) that nothing copies. `readsByKey` answers whether a read by key may be of one of
+ * the names. Neither code run from text nor another file is seen.
  */
-export function sourceMayReplaceArrayIterator(sourceFile: ts.SourceFile): boolean {
+export function sourceMayReplaceArrayIterator(
+  sourceFile: ts.SourceFile,
+  readsByKey: (names: ReadonlySet<string>) => boolean,
+): boolean {
   const use = prototypeUse(sourceFile);
   const names = (routes: readonly string[]): boolean =>
     routes.some((name) => use.spelledNames.has(name) || use.memberNames.has(name));
   const copies = names(MEMBER_COPIERS);
   const ownIterator = (use.unspelledChange || (copies && use.unspelledWrite)) && names(SYMBOL_KEY_ROUTES);
-  const next =
-    use.writtenNames.has("next") ||
-    (copies && use.spelledNames.has("next")) ||
-    (use.unspelledChange && names(ARRAY_ITERATOR_ROUTES));
-  return (ownIterator && (use.reflective || use.mayPatch.has("Array"))) || (next && use.reflective);
+  const next = use.writtenNames.has("next") || (copies && use.spelledNames.has("next")) || use.unspelledChange;
+  // `Object.keys` and its like make no array iterator while `Object` is the global (#8114).
+  const reachesIterator = (): boolean =>
+    names(ARRAY_ITERATOR_ROUTES) ||
+    (use.objectIterationStatic && use.writtenNames.has("Object")) ||
+    readsByKey(ARRAY_ITERATOR_METHODS);
+  return (
+    (ownIterator && (use.reflective || use.mayPatch.has("Array"))) || (next && use.reflective && reachesIterator())
+  );
 }
 
 function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
@@ -246,6 +270,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       unspelledWrite: false,
       unspelledChange: false,
       memberNames: new Set(),
+      objectIterationStatic: false,
       spelledNames: new Set(),
       createPrototypes: [],
     };
@@ -279,7 +304,12 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       }
       found.unspelledWrite ||= installsUnspelledMember(node);
       found.unspelledChange ||= changesUnspelledMember(node) || removesUnspelledMember(node);
-      if (ts.isPropertyAccessExpression(node)) found.memberNames.add(node.name.text);
+      if (ts.isPropertyAccessExpression(node)) {
+        const ofObject =
+          ARRAY_ITERATOR_METHODS.has(node.name.text) && isObjectConstructor(node.expression, isUndeclaredInFile);
+        if (ofObject) found.objectIterationStatic = true;
+        else found.memberNames.add(node.name.text);
+      }
       if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
         found.spelledNames.add(node.text);
       }
@@ -334,6 +364,10 @@ function referencedName(node: ts.Node): string | undefined {
   const key = skipOuterExpressions(node.argumentExpression);
   return ts.isStringLiteralLike(key) ? key.text : undefined;
 }
+
+/** `receiver` is the global `Object`, as `isGlobal` answers a name: a member read off it is a static. */
+export const isObjectConstructor = (receiver: ts.Expression, isGlobal: (name: ts.Identifier) => boolean): boolean =>
+  ts.isIdentifier(receiver) && receiver.text === "Object" && isGlobal(receiver);
 
 /** An identifier that reads a binding: not a declared name, a member or property name, a label or a type. */
 export function isValueReference(identifier: ts.Identifier): boolean {
