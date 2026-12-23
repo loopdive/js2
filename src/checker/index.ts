@@ -1230,8 +1230,8 @@ export function analyzeMultiSource(
   const program = ts.createProgram(rootNames, compilerOptions, compilerHost);
 
   const syntacticDiagnostics = program.getSyntacticDiagnostics();
-  if (analyzeOptions?.requireIsOrdinary)
-    for (const name of rootNames) bindRequireResultsAsVariables(program.getSourceFile(name)!);
+  // The program's files, not the root names: TypeScript leaves a `.js` root out without `allowJs` (#8717).
+  if (analyzeOptions?.requireIsOrdinary) program.getSourceFiles().forEach(bindRequireResultsAsVariables);
   const semanticDiagnostics = analyzeOptions?.skipSemanticDiagnostics
     ? ([] as ts.Diagnostic[])
     : getUserSemanticDiagnostics(program);
