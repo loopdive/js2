@@ -247,7 +247,7 @@ export interface NativeRealmBuffers {
 
 /**
  * What the realm reserves beyond the buffers' base follows from `held`, the catalog ids of the rows it holds, and
- * `features`, the contracts the program calls.
+ * `features`, the contracts the program calls. `bigints`: the carrier the elements of the BigInt arrays box to.
  */
 export function reserveNativeRealmBuffers(
   tx: PhysicalModuleReservations,

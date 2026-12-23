@@ -330,6 +330,7 @@ const spreadsArguments = (node: ts.Node): boolean =>
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   array: ["from"],
   typedArray: ["from"],
+  bigintArray: ["from"],
   object: ["fromEntries", "groupBy"],
 };
 

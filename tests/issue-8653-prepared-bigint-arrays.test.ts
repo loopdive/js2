@@ -46,6 +46,12 @@ it(
 );
 
 it(
+  "`from` a string, in a program that iterates no other",
+  () => agrees(`var s = "12"; var out = BigInt64Array.from("123").join() + "|" + BigInt64Array.from(s).join();`),
+  SLOW,
+);
+
+it(
   "a BigInt array on a resizable buffer (#8692), by index and by key",
   () =>
     agrees(
