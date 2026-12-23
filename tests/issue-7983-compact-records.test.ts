@@ -275,12 +275,15 @@ function checkAllocationSites(mod: WasmModule) {
     ["createReordered", true],
     ["inherit", false],
     ["createOther", false],
-    ["make", false],
+    // `make` constructs a value: the shared function allocates for it (#8585).
+    ["__construct:1", false],
   ] as const) {
     const calls = callsFrom(mod, name);
     expect(calls.has(compact), name).toBe(selected);
     expect(calls.has(ordinary), name).toBe(!selected);
   }
+  const shared = mod.functions.findIndex((fn) => fn.name === "__construct:1");
+  expect(callsFrom(mod, "make").has(shared), "make").toBe(true);
 }
 
 function counter(mod: WasmModule, name: string) {
