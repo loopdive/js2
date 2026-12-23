@@ -6,10 +6,10 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../runtime/contracts/manifest.js";
 import { appendAt, emptyArray } from "./dynamic-array-like.js";
+import { descriptorFlag } from "./dynamic-descriptor-objects.js";
 import { INDEX, writeSlot } from "./dynamic-index-loop.js";
 import type { ProxyArms } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { flag } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey, type DescribeKey } from "./own-key-loop.js";
@@ -49,7 +49,10 @@ export function proxyKeyList(
     const listEnumerable = (key: IrValueId) =>
       describe(key, (descriptor) => {
         const enumerable = b.fresh();
-        return [...flag(b, instr, descriptor, "enumerable", enumerable), statementIf(enumerable, list(key), [])];
+        return [
+          ...descriptorFlag(b, instr, descriptor, "enumerable", enumerable),
+          statementIf(enumerable, list(key), []),
+        ];
       });
     return [
       ...emptyArray(b, r),

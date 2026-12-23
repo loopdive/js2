@@ -14,7 +14,7 @@ import { heldType } from "../functions/closure-captures.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane } from "../functions/prepared-lane.js";
 import { irTypeIsBoolean } from "../core/types.js";
-import type { CarrierReference } from "../lowering/object-environment.js";
+import type { CarrierReference } from "../lowering/reference-forms.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";
 import { REFERENCE_KEY_HELPER } from "../program/dynamic-realm-calls.js";

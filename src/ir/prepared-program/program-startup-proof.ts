@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
+import { classInitializerPlacement } from "../../shared/class-syntax.js";
 import { isClassMemberDeclaration } from "../classes/class-values.js";
 import type { IrUnitId } from "../identity.js";
 import type { IrModuleInitPlan } from "../modules/module-init-plan.js";
@@ -44,8 +45,10 @@ export function postStartupCallableUnits(
     }
   }
   // (#7840) A class member runs whenever its class's value is reachable, through any key, which no reference records.
-  const members = identity.inventory.terminalUnits.filter((unit) =>
-    isClassMemberDeclaration(identity.declarationByUnitId.get(unit.id)),
+  // (#8336) So do the units that define its fields.
+  const members = identity.inventory.terminalUnits.filter(
+    (unit) =>
+      classInitializerPlacement(unit.kind) || isClassMemberDeclaration(identity.declarationByUnitId.get(unit.id)),
   );
   const early = new Set([
     ...startup.flatMap((plan) => (plan.unitId ? [plan.unitId] : [])),
