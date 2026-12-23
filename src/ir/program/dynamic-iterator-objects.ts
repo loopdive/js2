@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8126) The realm's iterator objects in the dynamic-value legalization: an array iterator (#8114,
- * `dynamic-array-iterators.ts`), a Map or Set iterator (`dynamic-collection-iterators.ts`) and (#8129) a String
- * iterator (`dynamic-string-iterators.ts`) are realm objects of one carrier, branded by their family, whose private
- * slots (`realm-iterator-bodies.ts`) hold the iterated object (`null` once the iterator is exhausted, which no iterated
- * object is), the next index and the iteration kind. Each family's `next` is {@link iteratorObjectNext} over the
- * {@link IterationSource} that says where its next value is.
+ * `dynamic-array-iterators.ts`), a Map or Set iterator (`dynamic-collection-iterators.ts`), (#8129) a String
+ * iterator (`dynamic-string-iterators.ts`) and (#8411) a RegExp String iterator (`regexp-string-iterator.ts`) are
+ * realm objects of one carrier, branded by their family, whose private slots (`realm-iterator-bodies.ts`) hold the
+ * iterated object (`null` once the iterator is exhausted, which no iterated object is), the next index and the
+ * iteration kind. Each family's `next` is {@link iteratorNext} with its step: for an
+ * indexed one, {@link iteratorObjectNext} over the {@link IterationSource} that says where its next value is.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -24,7 +25,7 @@ import { successor } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { i32Const, type Arm } from "./dynamic-value-chains.js";
-import { CARRIER, booleanConst, booleanOf, numberConst } from "./dynamic-value-types.js";
+import { CARRIER, booleanConst, booleanOf, nullConst, numberConst } from "./dynamic-value-types.js";
 
 const [NEXT] = ITERATOR_OBJECT_METHODS;
 
@@ -117,16 +118,25 @@ function stepValue(
   };
 }
 
+/** The object and the index slot of the iterator object `receiver` written. */
+export const advanceIterator = (receiver: IrValueId, object: IrValueId, index: IrValueId): IrInstr =>
+  realmCall("js.object.iterator-advance", [receiver, object, index]);
+
+/** The steps that make the iterator `receiver` an exhausted one. */
+export function exhaust(b: ObjectStaticBuilders, receiver: IrValueId, index: IrValueId): IrInstr[] {
+  const none = b.fresh();
+  return [nullConst(none), advanceIterator(receiver, none, index)];
+}
+
 /** CreateIterResultObject(`undefined`, true) into `result`. */
-function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
+export function exhausted(b: ObjectStaticBuilders, instr: IrInstr, result: IrValueId): IrInstr[] {
   const value = b.fresh();
   return [b.intrinsic(instr, "js.value.undefined", [], value), ...doneResult(b, instr, value, result)];
 }
 
 /**
- * `next` of the iterator objects of `source`'s family called on the receiver of `call`, into `result`:
- * RequireInternalSlot, then, while the iterator is not exhausted, the source's seek from the next index; at a position
- * found the index moves past its value and the step answers its kind's result, else the iterator is exhausted.
+ * {@link iteratorNext} of `source`'s family: the source's seek from the next index; at a position found the index moves
+ * past its value and the step answers its kind's result, else the iterator is exhausted.
  */
 export function iteratorObjectNext(
   b: ObjectStaticBuilders,
@@ -135,35 +145,44 @@ export function iteratorObjectNext(
   result: IrValueId,
 ): IrInstr[] {
   const { instr, receiver } = call;
-  const advance = (object: IrValueId, index: IrValueId): IrInstr =>
-    realmCall("js.object.iterator-advance", [receiver, object, index]);
   const step =
     (object: IrValueId): Arm =>
     (r) => {
-      const [index, none, following, value, done] = Array.from({ length: 5 }, b.fresh);
+      const [index, following, value, done] = Array.from({ length: 4 }, b.fresh);
       const next = source.seek(b, instr, object, index);
       const yielded: Arm = (s) => {
         const [end, past] =
           next.end === undefined ? [following, successor(b, next.position, following)] : [next.end, []];
         return [
           ...past,
-          advance(object, end),
+          advanceIterator(receiver, object, end),
           ...stepValue(b, source, instr, receiver, object, next.position, end)(value),
           booleanConst(false, done),
           ...iterResult(b, instr, value, done, s),
         ];
       };
-      const ended: Arm = (s) => [
-        { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-        advance(none, index),
-        ...exhausted(b, instr, s),
-      ];
+      const ended: Arm = (s) => [...exhaust(b, receiver, index), ...exhausted(b, instr, s)];
       return [
         realmCall("js.object.iterator-index", [receiver], index),
         ...next.instrs,
         b.branch(next.found, yielded, ended, r, CARRIER),
       ];
     };
+  return iteratorNext(b, source.family, call, step, result);
+}
+
+/**
+ * `next` of the iterator objects of `family` called on the receiver of `call`, into `result`: RequireInternalSlot, then
+ * `step` over the iterated object while the iterator is not exhausted.
+ */
+export function iteratorNext(
+  b: ObjectStaticBuilders,
+  family: IteratorObjectKind,
+  call: InPlaceCall,
+  step: (object: IrValueId) => Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver } = call;
   const whole: Arm = (r) => {
     const [object, cleared] = [b.fresh(), b.fresh()];
     return [
@@ -172,6 +191,6 @@ export function iteratorObjectNext(
       b.branch(cleared, (s) => exhausted(b, instr, s), step(object), r, CARRIER),
     ];
   };
-  const { brand, tag } = ITERATOR_OBJECTS[source.family];
+  const { brand, tag } = ITERATOR_OBJECTS[family];
   return requireReceiverBrand(b, call, REALM_BRAND[brand], tag, NEXT, whole, result);
 }

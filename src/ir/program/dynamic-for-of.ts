@@ -247,7 +247,7 @@ const byProtocol =
  * String iterator over ToString(`object`), which runs by the protocol, and is the one default a String (`kind`) runs in
  * place: any other method is called with it. Only an ordinary object carries a realm brand.
  */
-function iterationByMethod(
+export function iterationByMethod(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,

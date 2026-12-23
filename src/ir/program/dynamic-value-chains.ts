@@ -30,7 +30,17 @@ import {
   typeErrorThen,
   whereInherits,
 } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, I32, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  I32,
+  STRING,
+  booleanConst,
+  carried,
+  numberConst,
+  statementIf,
+} from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
@@ -38,7 +48,7 @@ import { conversionMethodTests, functionMethodTest, tagAnswer } from "./dynamic-
 import { functionSourceText } from "./dynamic-function-operations.js";
 import { unmodelledKeyPath } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
+import { BIGINT_TO_NUMBER, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
 import {
   ADD_ROLE,
@@ -77,6 +87,22 @@ export const i32Const = (value: number, result: IrValueId): IrInstr => ({
   result,
   resultType: I32,
 });
+
+/** The instructions that test a value for an `i32` code, and the Boolean they answer. */
+export type CodeTest = (code: number) => { readonly instrs: IrInstr[]; readonly is: IrValueId };
+
+/** `arm` of the case whose code `test` holds, each case's arm guarded by its code; the last one unguarded. */
+export function byCode<K>(
+  cases: readonly (readonly [K, number])[],
+  test: CodeTest,
+  arm: (key: K) => IrInstr[],
+): IrInstr[] {
+  const [last, ...rest] = [...cases].reverse();
+  return rest.reduce<IrInstr[]>((otherwise, [key, code]) => {
+    const { instrs, is } = test(code);
+    return [...instrs, statementIf(is, arm(key), otherwise)];
+  }, arm(last![0]));
+}
 
 /**
  * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)
@@ -431,7 +457,7 @@ const FUNCTION_WITHOUT_TO_STRING =
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create or setPrototypeOf may leave a chain without the root";
 /** The families whose objects reach the root's `toString` with a tag of their prototype's. */
-const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise"] as const;
+const TAGGED_FAMILIES = ["collection", "weakHolder", "buffer", "generator", "promise", "disposableStack"] as const;
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
@@ -640,10 +666,12 @@ export function conversionBuilders(
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
       const primitive = fresh();
-      if (TO_NUMBER_ARM[kind] === "abort")
-        return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
       if (TO_NUMBER_ARM[kind] === "type-error")
-        return typeErrorThen(errors, SYMBOL_CONVERSION.number, numberConst(NaN, r));
+        return typeErrorThen(
+          errors,
+          kind === "bigint" ? BIGINT_TO_NUMBER : SYMBOL_CONVERSION.number,
+          numberConst(NaN, r),
+        );
       return [
         ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
         ...toNumber(instr, primitive, r, answers),
@@ -664,8 +692,6 @@ export function conversionBuilders(
           !converted.every((kind, i) => kind === slowNumberKinds[i])
         )
           return convert(r);
-        // Keep the program-wide abort id and diagnostic owner at the first conversion site.
-        if (converted.includes("bigint")) builders.abortSite(BIGINT_ABORT.toNumber, true);
         return [sharedConversionCall(instr, NUMBER_FALLBACK_HELPER, [value], r, F64)];
       };
       return [...anyKind(instr, primitives, value, cond), branch(cond, (r) => unbox(value, r), fallback, result, F64)];

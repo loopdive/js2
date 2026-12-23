@@ -73,12 +73,15 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.create%",
       "%Object.defineProperties%",
       "%Object.defineProperty%",
+      "%Object.entries%",
       "%Object.freeze%",
+      "%Object.fromEntries%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyDescriptors%",
       "%Object.getOwnPropertyNames%",
       "%Object.getOwnPropertySymbols%",
       "%Object.getPrototypeOf%",
+      "%Object.groupBy%",
       "%Object.hasOwn%",
       "%Object.is%",
       "%Object.isExtensible%",
@@ -88,6 +91,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.preventExtensions%",
       "%Object.seal%",
       "%Object.setPrototypeOf%",
+      "%Object.values%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -137,8 +141,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
       "%String.prototype.match%",
+      "%String.prototype.matchAll%",
       "%String.prototype.repeat%",
       "%String.prototype.replace%",
+      "%String.prototype.replaceAll%",
       "%String.prototype.search%",
       "%String.prototype.slice%",
       "%String.prototype.split%",
@@ -366,6 +372,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%RegExp%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
+      "%RegExp.prototype.compile%",
       // (#7739) RegExp.prototype's getter-only accessors
       "%get RegExp.prototype.flags%",
       "%get RegExp.prototype.hasIndices%",
@@ -428,6 +435,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%IteratorPrototype.reduce%",
       "%IteratorPrototype.some%",
       "%IteratorPrototype.toArray%",
+      // (#8361) Iterator.concat
+      "%Iterator.concat%",
       "%get IteratorPrototype.constructor%",
       "%get IteratorPrototype.Symbol.toStringTag%",
       // (#8138) %GeneratorFunction%, held as an identity whose call refuses
@@ -444,6 +453,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%SetIteratorPrototype.next%",
       // (#8129) %StringIteratorPrototype%.next
       "%StringIteratorPrototype.next%",
+      "%RegExpStringIteratorPrototype.next%",
+      // (#8361) the methods of the iterator helper objects
+      "%IteratorHelperPrototype.next%",
+      "%IteratorHelperPrototype.return%",
       // (#8039) the Proxy constructor, (#8254) `revocable` and the revokers' algorithm
       "%Proxy%",
       "%Proxy.revocable%",
@@ -451,7 +464,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7932) the buffer family: the constructors, their prototypes' getters and DataView's accessors
       "%ArrayBuffer%",
       "%get ArrayBuffer.prototype.byteLength%",
+      // (#8571) the getters of a buffer's state, and the transfers, (#8692) and resize
+      "%get ArrayBuffer.prototype.detached%",
+      "%get ArrayBuffer.prototype.maxByteLength%",
+      "%get ArrayBuffer.prototype.resizable%",
       "%ArrayBuffer.prototype.slice%",
+      "%ArrayBuffer.prototype.transfer%",
+      "%ArrayBuffer.prototype.transferToFixedLength%",
+      "%ArrayBuffer.prototype.resize%",
       "%ArrayBuffer.isView%",
       "%DataView%",
       "%get DataView.prototype.buffer%",
@@ -476,6 +496,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#8419) binary16
       "%DataView.prototype.getFloat16%",
       "%DataView.prototype.setFloat16%",
+      "%DataView.prototype.getBigInt64%",
+      "%DataView.prototype.setBigInt64%",
+      "%DataView.prototype.getBigUint64%",
+      "%DataView.prototype.setBigUint64%",
       // (#7978) %TypedArray%, its prototype's getters and the nine constructors
       "%TypedArray%",
       "%get TypedArray.prototype.buffer%",
@@ -584,6 +608,14 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%FinalizationRegistry%",
       "%FinalizationRegistry.prototype.register%",
       "%FinalizationRegistry.prototype.unregister%",
+      // (#8565) DisposableStack
+      "%DisposableStack%",
+      "%DisposableStack.prototype.adopt%",
+      "%DisposableStack.prototype.defer%",
+      "%DisposableStack.prototype.dispose%",
+      "%DisposableStack.prototype.move%",
+      "%DisposableStack.prototype.use%",
+      "%get DisposableStack.prototype.disposed%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

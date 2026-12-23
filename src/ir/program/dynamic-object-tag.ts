@@ -26,6 +26,8 @@ import {
   ITERATOR_OBJECT_FAMILIES,
   ITERATOR_OBJECT_KINDS,
   ITERATOR_OBJECTS,
+  LAZY_ITERATOR_OBJECTS,
+  lazyIteratorPrototypeId,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
   TYPED_ARRAY_PROTOTYPE_ID,
@@ -34,6 +36,7 @@ import {
   type RealmFamily,
   REALM_OBJECT_ROWS,
 } from "./builtin-prototype-keys.js";
+import { DISPOSABLE_STACK } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { WEAK_HOLDERS } from "../../shared/contracts/weak-holders.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
@@ -77,6 +80,7 @@ const ITERATOR_TAGS: readonly (readonly [family: RealmFamily, id: string, tag: s
   ...ITERATOR_OBJECT_KINDS.map(
     (kind) => [ITERATOR_OBJECT_FAMILIES[kind], iteratorPrototypeId(kind), ITERATOR_OBJECTS[kind].tag] as const,
   ),
+  ["lazyIterator", lazyIteratorPrototypeId("helper"), LAZY_ITERATOR_OBJECTS.helper.tag],
 ];
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
@@ -254,6 +258,7 @@ function tagHolders(program: LegalizationProgram): { readonly id: string; readon
     ...(holdsFamily(program, "weakHolder") ? WEAK_HOLDERS.map(({ name }) => name) : []),
     ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
     ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];

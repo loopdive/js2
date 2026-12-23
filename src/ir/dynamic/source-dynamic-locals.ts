@@ -7,12 +7,11 @@
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
  * it is written), a local stored into again whose first value has no typed slot on the lane, a local created with a
  * value of one type and later stored one that is known to be, or on some path is, of another (`var n = 0; n = "s"`,
- * `n = c ? "s" : 1`), and a local a later store of which may be the dynamic value as its function shows (provenance's
+ * `n = c ? "s" : 1`), and a local a later store of which from-ast lowers as the dynamic value (provenance's
  * `in-function` question). (#8049) That covers `=` and `+=` of a member or element read (`sum += arr[i]`: `+`
  * concatenates, so the local must hold the value itself, never its ToNumber); a ToNumeric compound (`-=`, `++`) stores
- * a number and never widens a number. Still refused by name, by from-ast: a dynamic store only the program shows (a
- * script `var`'s dynamic home, a function's dynamic result), and a read the checker narrows to the local's own type of
- * a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
+ * a number and never widens a number. Still refused by name, by from-ast: a read the checker narrows to the local's own
+ * type of a local created with a value of several types (`let u = c ? "a" : 1; if (typeof u === "number") n = u`).
  *
  * The locals whose stores pass values among themselves are answered together (`solved`): a typed copy cycle
  * (`t = a + b; a = b; b = t`) stays typed, and one dynamic value anywhere in it widens all of it.
@@ -20,7 +19,7 @@
 import { ts } from "../../ts-api.js";
 import type { IdentifierWrite } from "../../shared/binding-writes.js";
 import type { FixpointQuestions } from "../analysis/least-fixpoint.js";
-import { isInWithBody } from "../../shared/var-declaration-lists.js";
+import { isConstantDeclarationList, isInWithBody } from "../../shared/var-declaration-lists.js";
 import { preparedOtherWrites } from "../modules/module-binding-script-var.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
@@ -34,7 +33,8 @@ export interface SourceDynamicLocals {
 
 /**
  * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
- * is the program's fixpoint: a store may ask the plan of a member read, which rests on what the object's literal stores.
+ * is the program's fixpoint: a store may ask what a function answers, which rests on that function's locals, or the plan
+ * of a member read, which rests on what the object's literal stores.
  */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
@@ -46,7 +46,7 @@ export function sourceDynamicLocals(
 ): SourceDynamicLocals {
   // The stores other than the declaration's own. A `const` has none that land (each throws).
   const laterStores = (declaration: ts.VariableDeclaration): readonly IdentifierWrite[] | undefined =>
-    ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
+    ts.isIdentifier(declaration.name) && !isConstantDeclarationList(declaration.parent as ts.VariableDeclarationList)
       ? preparedOtherWrites(checker, declaration.name)
       : [];
   const widens = solved((declaration: ts.VariableDeclaration): boolean => {
