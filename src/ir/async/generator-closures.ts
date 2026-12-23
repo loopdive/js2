@@ -60,16 +60,16 @@ export interface GeneratorBodyLowering<C extends GeneratorClosureContext> {
   storeSlot(binding: EntryValue, cx: C): void;
   /** The source body, in the body unit: a statement list, or (#8333) an async arrow's concise body. */
   lowerBody(cx: C): void;
-  /** (#8333) An async function's: the closure answers the promise of its body unit's coroutine. */
+  /** (#8333) An async function's: the closure returns the promise its body unit's coroutine settles. */
   readonly async?: true;
 }
 
 /**
- * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound,
- * with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the value of every entry binding and
- * `count` the arguments count the entry took, which is all of a generator's arguments object the body unit reads
- * (`arguments.length`). A binding that holds `self` (a named expression's own name; a declaration or class method has
- * none) is `F` in the body. (#8333) An async function's returns the promise its body unit's coroutine settles.
+ * End the closure or unit of a generator expression, (#8125) declaration or (#8124) method, whose entry `cx` has bound
+ * and whose body is `statements`, with `return body(F, ...entry, count?)`: `F` is the function object, `entry` the
+ * value of every entry binding and `count` the arguments count the entry took, which is all of a generator's
+ * arguments object the body unit reads (`arguments.length`). A binding that holds `self` (a named expression's own
+ * name; a declaration or class method has none) is `F` in the body.
  */
 export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   self: IrValueId | undefined,
@@ -136,11 +136,13 @@ export function lowerGeneratorClosureStart<C extends GeneratorClosureContext>(
   const unframed = unframedGeneratorBody(body);
   if (unframed) demoteToLegacy("body-shape-rejected", `ir/from-ast: ${name}: ${unframed}`);
   const call = [functionObject, ...entry.map((binding) => binding.value), ...counted];
-  const generator = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic())!;
-  const result = lowering.async
-    ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [generator], irDynamic())!
-    : generator;
-  cx.builder.terminate({ kind: "return", values: [result] });
+  const result = cx.builder.emitCall(irUnitFuncRef(body), call, irDynamic());
+  cx.builder.terminate({
+    kind: "return",
+    values: [
+      lowering.async ? cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ASYNC_START), [result!], irDynamic())! : result!,
+    ],
+  });
 }
 
 /**

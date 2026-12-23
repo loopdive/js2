@@ -1813,11 +1813,11 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       DATA_VIEW_METHOD_ROWS,
     ),
     ...typedArrayRows(),
+    ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
-    // (#8136) Last, so no earlier row moves; (#8333) Await's closures after it, alike.
+    // (#8136) Last, so no earlier row moves.
     ...intlRows(),
     ...UNLISTED_MEMBER_ROWS,
-    ...abstractFunctionRows(AWAIT_FUNCTIONS, "Await"),
   ]);
   return rows.map((row) => ({
     ...row,
