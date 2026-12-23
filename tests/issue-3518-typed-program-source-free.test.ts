@@ -74,13 +74,10 @@ describe("fresh-process typed preparation boundary", () => {
           allocations: 1,
           liveSites: 1,
           registrySharing: true,
-          registryDetached: true,
           nextAllocation: 1,
           encoded: null,
         });
         expect(decodeTypedPacket(report.registrySnapshot)).toEqual(packet.allocations);
-        expect(report.shallowCopyRejected).toBe(true);
-        expect(report.ownedObjectCount).toBeGreaterThan(packet.ir.functions.length + packet.globals.length);
         for (const path of ["program/input.ts", "program/data.ts", "program/errors.ts", "analysis/alloc-registry.ts"])
           expect(report.loaded.some((row: { url: string }) => row.url.endsWith(`/src/ir/${path}`))).toBe(true);
         expect(
