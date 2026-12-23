@@ -52,7 +52,7 @@ possible (`number | string`); an `any` from the source is told apart from ours, 
   written; with annotations erased (Node's `stripTypeScriptTypes` keeps positions); and with every type answer from
   the in-house analysis (`without-typescript.mts`).
 - **What the file shows** (`known-types.mts`; `source-index.mts` has the names of the file, `known.mts` the operators): a least fixpoint over all stores (`identifierWritesOf`), all calls of
-  functions whose callers are all in sight, and all returned values. It lives in the tool, not in the compiler: it is
+  functions whose callers are all in sight, and all returned values. It was replaced by the analysis of 8869. It lived in the tool, not in the compiler: it is
   the measure for the shared flow analysis of 8837, not that analysis.
 - **Reuse:** `annotateSource` for the notes, `AbortBodies` for functions the compiler refuses. `annotate-ir.mts` and
   this tool share `scripts/lib/prepare-program.mts`.

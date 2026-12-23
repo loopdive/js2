@@ -70,14 +70,14 @@ describe("#8839 — the types behind a program", () => {
       "sum()": "number | string",
       p: "any",
       passed: "Function",
-      "spread()": "any",
-      q: "any",
-      "reads()": "any",
-      r: "any",
+      "spread()": "number | undefined",
+      q: "number | undefined",
+      "reads()": "number",
+      r: "number",
       swapped: "Function | null",
       "undefined()": "number",
-      s: "any",
-      before: "any",
+      s: "number",
+      before: "number",
       "shown()": "number",
       t: "any",
       "count()": "bigint | number | undefined",
@@ -132,7 +132,7 @@ describe("#8839 — the types behind a program", () => {
   it("keeps a first line for the shell and the text of a template", () => {
     const { source } = annotateTypes("source.js", "#!/usr/bin/env node\nconst t = `x${[1].map((q) => q)}\ny`;\n");
     expect(stripAnnotations(source)).toBe(
-      "#!/usr/bin/env node\nconst t: string = `x${[1].map((q: any): any => q)}\ny`;\n",
+      "#!/usr/bin/env node\nconst t: string = `x${[1].map((q: number): number => q)}\ny`;\n",
     );
     expect(ts.transpileModule(source, { reportDiagnostics: true }).diagnostics).toEqual([]);
   });
@@ -144,9 +144,9 @@ describe("#8839 — the types behind a program", () => {
     );
     expect(ts.transpileModule(source, { reportDiagnostics: true }).diagnostics).toEqual([]);
     expect(stripAnnotations(source)).toMatchInlineSnapshot(`
-      "const id: Function = (x: any): any => x, o: Record<string, any> = { m(y: any): any { return y; }, set n(z: any) {} };
+      "const id: Function = (x: Error | string): Error | string => x, o: Record<string, any> = { m(y: number): number { return y; }, set n(z: never) {} };
       for (const k in o) id(k);
-      try { o.m(1); } catch (e: any) { id(e); }
+      try { o.m(1); } catch (e: Error) { id(e); }
       "
     `);
   });

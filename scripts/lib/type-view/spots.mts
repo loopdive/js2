@@ -6,10 +6,10 @@
 import { stripTypeScriptTypes } from "node:module";
 import type ts from "typescript";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Known } from "./known.mts";
-import { knownTypes } from "./known-types.mts";
+import type { Known } from "./analysis/known.mts";
+import { knownTypes } from "./analysis/known-types.mts";
 import { typeIn, observeTypes } from "./observe.mts";
-import { type Binding, type FunctionNode, isBinding, isFunction } from "./source-index.mts";
+import { type Binding, type FunctionNode, isBinding, isFunction } from "./analysis/source-index.mts";
 import { withoutTypeScriptTypes } from "./without-typescript.mts";
 
 export type Evidence =
@@ -22,6 +22,8 @@ export type Evidence =
   | "unused"
   | "partly"
   | "open"
+  /** No value ever arrives: the code around it does not run, or never gets that far. */
+  | "unreached"
   /** `any` or `unknown` is written in the source. */
   | "source any";
 
@@ -60,7 +62,8 @@ export function viewTypes(fileName: string, text: string): TypeView {
       if (proven) return [proven, "proven"];
       if (annotation) return [annotation.getText(), "annotation"];
       if (held) return [held, typeIn(inferred, node) ? "TypeScript" : "annotation"];
-      if (what.open || what.types.size === 0) return ["any", "open"];
+      if (what.open) return ["any", "open"];
+      if (what.types.size === 0) return ["never", "unreached"];
       return [typeName(what, kind), what.types.size === 1 ? "unused" : "partly"];
     })();
     return { kind, node, type, evidence, known: what, annotated: annotation !== undefined };
@@ -91,7 +94,9 @@ const isAny = ({ kind }: ts.TypeNode): boolean =>
 export const isShownByFile = ({ known, kind, type }: Spot): boolean => !known.open && typeName(known, kind) === type;
 
 export function typeName({ types }: Known, kind: Spot["kind"]): string {
-  const names = [...types].sort((a, b) => Number(isNullishName(a)) - Number(isNullishName(b)) || (a < b ? -1 : 1));
+  const names = [...new Set([...types].map((type) => (typeof type === "string" ? type : type.name)))].sort(
+    (a, b) => Number(isNullishName(a)) - Number(isNullishName(b)) || (a < b ? -1 : 1),
+  );
   return kind === "result" && names.join() === "undefined" ? "void" : names.join(" | ");
 }
 

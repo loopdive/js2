@@ -3,9 +3,9 @@
 // (#8839) What is known of a value: the types it can have, or why nothing is. The operators give the types of a result
 // from those of the operands.
 import type ts from "typescript";
-import type { ShortCircuitOperator } from "../../../src/ir/control-flow/logical-select.ts";
-import { ts as api } from "../../../src/ts-api.ts";
-import { OBJECT } from "./observe.mts";
+import type { ShortCircuitOperator } from "../../../../src/ir/control-flow/logical-select.ts";
+import { ts as api } from "../../../../src/ts-api.ts";
+import type { AbstractObject } from "./objects.mts";
 
 /** Why nothing is known: the kind of value that is open, and the place it comes from. */
 export interface Open {
@@ -13,38 +13,59 @@ export interface Open {
   readonly at: ts.Node;
 }
 
-/** The types a value can have. None at all is a place no value reaches. */
+/** A primitive type or an object the file does not show, by name; or an object the file creates. */
+export type Type = string | AbstractObject;
+
+/** The types a value can have. None at all is a place no value reaches; an open value can have any other type too. */
 export interface Known {
-  readonly types: ReadonlySet<string>;
+  readonly types: ReadonlySet<Type>;
   readonly open?: Open;
 }
 
+/** An object whose properties are not told apart. */
+export const OBJECT = "Record<string, any>";
+
 export const NONE: Known = { types: new Set() };
-export const only = (...types: string[]): Known => ({ types: new Set(types) });
+export const only = (...types: Type[]): Known => ({ types: new Set(types) });
 export const NUMBER = only("number");
 export const STRING = only("string");
 export const BOOLEAN = only("boolean");
 export const UNDEFINED = only("undefined");
 const NUMERIC = only("number", "bigint");
-export const FUNCTION = only("Function");
-export const AN_OBJECT = only(OBJECT);
-export const ARRAY = only("any[]");
 
-const PRIMITIVES = new Set(["number", "string", "boolean", "undefined", "null", "bigint", "symbol"]);
-const NULLISH = new Set(["undefined", "null"]);
-const isNullish = (type: string): boolean => NULLISH.has(type);
-const canBeFalsy = (type: string): boolean => PRIMITIVES.has(type) && type !== "symbol";
+const PRIMITIVES: ReadonlySet<Type> = new Set(["number", "string", "boolean", "undefined", "null", "bigint", "symbol"]);
+const isNullish = (type: Type): boolean => type === "undefined" || type === "null";
+export const isPrimitive = (type: Type): type is string => PRIMITIVES.has(type);
+const canBeFalsy = (type: Type): boolean => PRIMITIVES.has(type) && type !== "symbol";
 
 export const open = (reason: string, at: ts.Node): Known => ({ types: NONE.types, open: { reason, at } });
 
+export const objectsOf = ({ types }: Known): AbstractObject[] => [...types].filter((type) => typeof type !== "string");
+
+/** The value where it is an object. */
+export const objectPart = (known: Known): Known => ({ types: new Set(objectsOf(known)), open: known.open });
+
+/** What is left of the value without the types it is known to have. */
+export const openPart = ({ open }: Known): Known => ({ types: NONE.types, open });
+
 /** The first operand's reason stays, so that a repeated join is stable. */
 export function join(...parts: readonly Known[]): Known {
-  return parts.find((part) => part.open !== undefined) ?? { types: new Set(parts.flatMap((part) => [...part.types])) };
+  const types = new Set<Type>();
+  let open: Open | undefined;
+  for (const part of parts) {
+    for (const type of part.types) types.add(type);
+    open ??= part.open;
+  }
+  return { types, open };
 }
 
-export function keep(known: Known, holds: (type: string) => boolean): Known {
-  return known.open ? known : { types: new Set([...known.types].filter(holds)) };
-}
+export const keep = ({ types, open }: Known, holds: (type: Type) => boolean): Known => ({
+  types: new Set([...types].filter(holds)),
+  open,
+});
+
+/** The value where it is neither undefined nor null, as after a property of it was read. */
+export const present = (known: Known): Known => keep(known, (type) => !isNullish(type));
 
 /** ToNumeric of one operand: only a bigint, or an object that converts to one, gives a bigint. */
 export function numeric({ types, open }: Known): Known {
@@ -83,5 +104,5 @@ export function add(left: Known, right: Known): Known {
 /** `a && b`, `a || b` and `a ?? b`, whose value is one of the two. */
 export function logical(operator: ShortCircuitOperator, left: Known, right: Known): Known {
   const isAnd = operator === api.SyntaxKind.AmpersandAmpersandToken;
-  return join(keep(left, isAnd ? canBeFalsy : (type) => !isNullish(type)), right);
+  return join(isAnd ? keep(left, canBeFalsy) : present(left), right);
 }
