@@ -24,12 +24,7 @@ import {
 import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import { literalFieldName } from "../objects/literal-field-name.js";
-import {
-  isNonReferenceName,
-  occurrenceIsWriteTarget,
-  outermostParenthesized,
-  skipOuterExpressions,
-} from "../../shared/binding-writes.js";
+import { isNonReferenceName, outermostParenthesized, skipOuterExpressions } from "../../shared/binding-writes.js";
 import {
   memberWrites,
   objectCreateCallee,
@@ -191,9 +186,9 @@ function isSelfAssignment(assignment: ts.BinaryExpression): boolean {
 
 /**
  * (#7350) `reference`, a reference to a name, keeps the value inside the name: it is a callee (`X(v)`, `new X(v)`), the
- * object of a member read that is no store target (`X.k`, `X.k(…)`; not `X.k = …`, `X.k++`, `delete X.k`,
- * `[X.k] = …`, `for (X.k in o)`), a `typeof` operand or the right side of `instanceof`. Anything else (an argument, an
- * initializer, an element access, a property value, an export) lets the value escape.
+ * object of a dot member (`X.k`, `X.k(…)`, and a store or `delete` of `X.k`, which `memberWrites` counts by its key), a
+ * `typeof` operand or the right side of `instanceof`. Anything else (an argument, an initializer, an element access, a
+ * property value, an export) lets the value escape.
  */
 function keepsValue(reference: ts.Identifier): boolean {
   const use = outermostParenthesized(reference);
@@ -202,7 +197,7 @@ function keepsValue(reference: ts.Identifier): boolean {
     return parent.expression === use;
   if (ts.isBinaryExpression(parent))
     return parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && parent.right === use;
-  return ts.isPropertyAccessExpression(parent) && !occurrenceIsWriteTarget(parent);
+  return ts.isPropertyAccessExpression(parent);
 }
 
 /**
@@ -321,7 +316,8 @@ const programFacts = new WeakMap<readonly ts.SourceFile[], WeakMap<RepeatedGloba
 /**
  * The facts for the program of `sourceFiles`, built once per source list and set of repeated globals. An expando statement on the name
  * (`X.k = v;`, `Object.defineProperty(X, "k", d);`) binds nothing, so the name stays pristine
- * (`makeIrAmbientBindingPredicate`'s `"every-but-expando"`); it lets `X` escape and writes `k`, so `X.k` does not fold.
+ * (`makeIrAmbientBindingPredicate`'s `"every-but-expando"`); it writes `k`, so `X.k` does not fold. The second passes
+ * `X` as an argument, so no other member folds either.
  */
 function builtinGlobalFacts(
   checker: ts.TypeChecker,
