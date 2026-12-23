@@ -179,6 +179,8 @@ export interface BuildIrUnitInventoryOptions {
    * closures as its members are. The initializer of an erased field (`isErasedField`) runs nowhere and has no unit.
    */
   readonly classValues?: boolean;
+  /** (#8825) The class declaration that gives a source a module initializer where no other statement does. */
+  readonly evaluatedClass?: (sourceFile: ts.SourceFile) => ts.ClassDeclaration | undefined;
   /** Pre-transform ordinal anchors for same-span retained source units. */
   readonly canonicalUnitOrdinalAt?: (
     sourceFile: ts.SourceFile,
@@ -688,6 +690,7 @@ class SourceInventoryBuilder {
 
   build(): void {
     const modulePopulation = collectModuleInitPopulation(this.sourceFile);
+    const startup = modulePopulation[0] ?? this.options.evaluatedClass?.(this.sourceFile);
     let firstStaticInitialization: ts.Node | undefined;
     const deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[] = [];
 
@@ -741,7 +744,7 @@ class SourceInventoryBuilder {
           null,
           true,
           this.compilerOrigin(statement),
-          modulePopulation.length > 0,
+          startup !== undefined,
         );
         if (result.firstStaticInitialization && firstStaticInitialization === undefined) {
           firstStaticInitialization = result.firstStaticInitialization;
@@ -755,7 +758,7 @@ class SourceInventoryBuilder {
       }
     }
 
-    const anchor = modulePopulation[0] ?? firstStaticInitialization ?? moduleInitExportAssignment(this.sourceFile);
+    const anchor = startup ?? firstStaticInitialization ?? moduleInitExportAssignment(this.sourceFile);
     if (anchor) {
       const terminal = this.addTerminalUnit(
         "module-init",
@@ -1002,7 +1005,8 @@ class SourceInventoryBuilder {
     firstStaticInitialization?: ts.Node;
     deferredModuleInitScans: ((moduleOwner: IrUnitId) => void)[];
   } {
-    const isAnonymousTopLevel = topLevelDeclaration && !node.name;
+    // Where classes are values, an anonymous one's identity is its declaration's, as a named one's.
+    const isAnonymousTopLevel = topLevelDeclaration && !node.name && !this.options.classValues;
     const displayName =
       node.name?.text ??
       (topLevelDeclaration ? `<anonymous-default-class:${this.anonymousDefaultClass++}>` : "<anonymous-class>");

@@ -35,7 +35,12 @@
 //     call's return type comes from `callReturnTypes` (same TypeMap),
 //     with arg types validated against the propagated callee param types.
 
-import { emitBindingReferenceError, emitInitializedCheck } from "./realm/throw-reference-error.js";
+import {
+  emitBindingReferenceError,
+  emitInitializedCheck,
+  endTdz,
+  initializeModuleBinding,
+} from "./realm/throw-reference-error.js";
 import {
   coerceIrNumeric,
   coerceIrToNumber,
@@ -4540,7 +4545,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   }
   if (cx.resolver?.numberVectors?.buffers.bufferOf(d.name)) {
     // Its memory has the elements from the start: only its name is initialized here.
-    markInitialized(cx.moduleBindings!.get(name)!, cx);
+    endTdz(cx.builder, cx.moduleBindings!.get(name)!);
     return;
   }
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
@@ -4767,7 +4772,7 @@ function storeModuleBinding(
         `${describeIrType(binding.type)} in ${cx.funcName}`,
     );
   }
-  initializeModuleBinding(binding, value, cx);
+  initializeModuleBinding(cx.builder, binding, value);
   cx.scope.set(name, {
     kind: "moduleGlobal",
     globalRef: binding.globalRef,
@@ -12598,21 +12603,9 @@ function inferVecDataValTypeFromContext(valTy: ValType, _cx: LowerCtx): ValType 
  * Prepared module-init holds the statement only when it has one (`preparedModuleInitPopulations`).
  */
 function lowerDefaultExport(stmt: ts.ExportAssignment, cx: LowerCtx): void {
-  const home = cx.resolver?.defaultExportHome?.(stmt);
+  const home = cx.resolver?.declarationHome?.(stmt);
   if (!home) throw new IrInvariantError("selection-preparation-mismatch", "build", "export default has no home");
-  initializeModuleBinding(home, lowerCarrierOperand(stmt.expression, "export default", cx), cx);
-}
-
-/** InitializeBinding (§9.1.1.1.4): store the value, then end the binding's TDZ, if it has a slot for one. */
-function initializeModuleBinding(binding: ModuleBindingGlobal, value: IrValueId, cx: LowerCtx): void {
-  cx.builder.emitGlobalSet(binding.globalRef, value);
-  markInitialized(binding, cx);
-}
-
-function markInitialized(binding: ModuleBindingGlobal, cx: LowerCtx): void {
-  if (!binding.tdzGlobalRef) return;
-  const one = cx.builder.emitConst({ kind: "i32", value: 1 }, irVal({ kind: "i32" }));
-  cx.builder.emitGlobalSet(binding.tdzGlobalRef, one);
+  initializeModuleBinding(cx.builder, home, lowerCarrierOperand(stmt.expression, "export default", cx));
 }
 
 /**

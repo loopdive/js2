@@ -13,10 +13,12 @@
  * - Such a read, from a module whose code can run before a module it imports has run
  *   (`ModuleExports.mayRunBeforeItsImports`: one on an import cycle or imported from one), of a binding with a home that
  *   is no function's. The home's owner then imports nothing, or it would be on the cycle or reached from it too. A
- *   named import of such a binding is refused only where the read may come first (#8828, `early-module-reads.ts`).
+ *   named import of such a binding is refused only where the read may come first (#8828, `early-module-reads.ts`), and
+ *   (#8825) no read of a class is: its home has a TDZ slot there.
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
- *   follows its later writes (#8163).
+ *   follows its later writes (#8163). (#8825) Or whose identifier is a class, where the reader may run between the
+ *   class's statement and its default export.
  * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
@@ -143,13 +145,32 @@ function initializedName(input: RefusalContext, name: ts.Identifier, statement: 
   if (ts.isNamespaceImport(declaration)) return true;
   if (ts.isImportClause(declaration) || ts.isImportSpecifier(declaration)) {
     const imported = input.moduleExports.importBinding(declaration);
-    return imported !== undefined && isResolvedBinding(imported) && ts.isFunctionDeclaration(imported);
+    if (imported === undefined || !isResolvedBinding(imported)) return false;
+    // (#8825) A class is initialized once its module has run, which a module off every import cycle can rely on.
+    return (
+      ts.isFunctionDeclaration(imported) ||
+      (ts.isClassDeclaration(imported) && !input.moduleExports.mayRunBeforeItsImports(statement.getSourceFile()))
+    );
   }
   return (
     declaration.getSourceFile() === statement.getSourceFile() &&
     (ts.isFunctionDeclaration(declaration) ||
       (ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0) ||
       declaration.getEnd() <= statement.getStart())
+  );
+}
+
+/** Whether a statement between `declared` and `exported`, of one module, may run code that reads the default export. */
+function readBetween(moduleExports: ModuleExports, declared: ts.ClassDeclaration, exported: ts.ExportAssignment) {
+  const source = exported.getSourceFile();
+  if (!moduleExports.importsItself(source) && !moduleExports.mayRunBeforeItsImports(source)) return false;
+  return source.statements.some(
+    (statement) =>
+      statement.pos >= declared.end &&
+      statement.end <= exported.pos &&
+      !ts.isFunctionDeclaration(statement) &&
+      !ts.isImportDeclaration(statement) &&
+      !ts.isExportDeclaration(statement),
   );
 }
 
@@ -180,6 +201,7 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
     if (!globalByDeclaration.has(declaration)) refuse(input, node, `${name} reads an export with no Prepared home`);
     if (
       !ts.isFunctionDeclaration(declaration) &&
+      !ts.isClassDeclaration(declaration) &&
       moduleExports.initializesBeforeItsReaders(declaration.getSourceFile()) &&
       moduleExports.mayRunBeforeItsImports(node.getSourceFile())
     )
@@ -213,10 +235,18 @@ export function refuseUnloweredImports(plan: ImportRefusalInput, diagnostic: IrP
         ts.isImportClause(declaration) || ts.isImportSpecifier(declaration),
     );
     const resolution = binding && moduleExports.importBinding(binding);
-    if (!resolution) return;
-    if (!isResolvedBinding(resolution) || !ts.isExportAssignment(resolution)) return;
+    if (!resolution || !isResolvedBinding(resolution)) return;
+    if (ts.isClassDeclaration(resolution)) return void readsHome(node, resolution);
+    if (!ts.isExportAssignment(resolution)) return;
     if (!ts.isIdentifier(resolution.expression)) return void readsHome(node, resolution);
     const exported = checker.getSymbolAtLocation(resolution.expression);
+    const declared = exported?.valueDeclaration;
+    if (declared && ts.isClassDeclaration(declared) && readBetween(moduleExports, declared, resolution))
+      refuse(
+        input,
+        node,
+        `${node.text} may be read after \`${exported.name}\` is defined and before its default export`,
+      );
     const writes = exported ? bindingWrites(checker, sourceFiles, exported) : [];
     if (writes.some(({ target }) => !ts.isVariableDeclaration(target.parent) || target.parent.name !== target))
       refuse(
