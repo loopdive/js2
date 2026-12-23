@@ -27,7 +27,7 @@ describe("#3518 program ownership implementation seam", () => {
   });
 
   it("forwards both admission functions and the same invariant constructor", () => {
-    expect(oldInput.ownTypedIrProgramInput).toBe(admission.ownTypedIrProgramInput);
+    expect(oldInput.admitTypedIrProgramInput).toBe(admission.admitTypedIrProgramInput);
     expect(oldInput.ownTypedIrProgramOptions).toBe(admission.ownTypedIrProgramOptions);
     expect(oldProgram.PreparedIrProgramInvariantError).toBe(errors.PreparedIrProgramInvariantError);
     const error = new errors.PreparedIrProgramInvariantError("invalid-prepared-data", "owned evidence");
@@ -192,22 +192,18 @@ describe("#3518 program ownership implementation seam", () => {
     expect(() => data.freezePreparedIrValue({ run() {} })).toThrow(errors.PreparedIrProgramInvariantError);
   });
 
-  it("admits actual source/startup ownership and returns a detached transaction", () => {
+  it("admits actual source/startup ownership", () => {
     const { packet } = sourcePacket(startupFiles);
     expect(packet.inventory.sources).toHaveLength(2);
     expect(packet.inventory.terminalUnits).toHaveLength(3);
     expect(packet.globals).toHaveLength(2);
-    const owned = admission.ownTypedIrProgramInput(packet);
-    expect(owned.allocations).toBeInstanceOf(AllocSiteRegistry);
-    expect(owned.input).not.toBe(packet);
-    expect(owned.input.ir).not.toBe(packet.ir);
-    expect(data.preparedIrDataMismatch(owned.input, packet)).toBeUndefined();
+    expect(admission.admitTypedIrProgramInput(packet)).toBeInstanceOf(AllocSiteRegistry);
     const [global, ...rest] = packet.globals;
     if (!global) throw Error("missing source global");
     const reader = packet.ir.functions.find((fn) => fn.name === "read");
     if (!reader) throw Error("missing real non-startup owner control");
     expect(() =>
-      admission.ownTypedIrProgramInput({
+      admission.admitTypedIrProgramInput({
         ...packet,
         globals: [{ ...global, identity: { ...global.identity, storageOwnerUnitId: reader.unitId } }, ...rest],
       }),
@@ -240,21 +236,20 @@ describe("#3518 program ownership implementation seam", () => {
       ...packet,
       allocations: { ...packet.allocations, metadata: [...packet.allocations.metadata].reverse() },
     };
-    const owned = admission.ownTypedIrProgramInput(ordered);
-    const ownedFn = owned.input.ir.functions.find((candidate) => candidate.unitId === fn.unitId)!;
-    expect(owned.allocations.resolve(first)).toBe(owned.allocations.resolve(target));
-    expect(owned.allocations.resolve(second)).toBe(owned.allocations.resolve(target));
-    expect(owned.allocations.resolve(retired)).toBeNull();
-    expect(owned.allocations.resolve(target)!.type).toBe(ownedFn.params[0]!.type);
-    const metadata = owned.allocations.read<{ type: unknown; owner: unknown; absent: undefined }>(target, "future")!;
-    expect(metadata.owner).toBe(ownedFn);
-    expect(metadata.type).toBe(ownedFn.params[0]!.type);
+    const allocations = admission.admitTypedIrProgramInput(ordered);
+    expect(allocations.resolve(first)).toBe(allocations.resolve(target));
+    expect(allocations.resolve(second)).toBe(allocations.resolve(target));
+    expect(allocations.resolve(retired)).toBeNull();
+    expect(allocations.resolve(target)!.type).toBe(fn.params[0]!.type);
+    const metadata = allocations.read<{ type: unknown; owner: unknown; absent: undefined }>(target, "future")!;
+    expect(metadata.owner).toBe(fn);
+    expect(metadata.type).toBe(fn.params[0]!.type);
     expect(Object.hasOwn(metadata, "absent")).toBe(true);
-    expect(owned.allocations.captureSnapshot()).toEqual(ordered.allocations);
-    expect(owned.allocations.captureSnapshot().metadata.map((row) => row.id)).toEqual(
+    expect(allocations.captureSnapshot()).toEqual(ordered.allocations);
+    expect(allocations.captureSnapshot().metadata.map((row) => row.id)).toEqual(
       ordered.allocations.metadata.map((row) => row.id),
     );
-    expect(owned.allocations.fresh("object", type)).toBe(packet.allocations.size);
+    expect(allocations.fresh("object", type)).toBe(packet.allocations.size);
     expect(source.allocations.size).toBe(packet.allocations.size);
     // Unknown namespaces are preserved by admission; parent retains the
     // separate final semantic-rejection controls. This is not allocation execution.
