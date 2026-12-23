@@ -10,8 +10,8 @@
  * one digit, an optional fraction and `e±k` (`1.5e-7`, `1e+21`). The significant digits are those from the first to
  * the last nonzero one; the exponent is the position of the first of them relative to the point, plus `k`.
  */
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   counterLoopInstrs,
   equals,
@@ -30,7 +30,7 @@ export interface ShortestExponentialBindings {
   readonly nativeStrTypeIdx: number;
   readonly nativeStrDataTypeIdx: number;
   /** Instructions that read param 0 (a primitive string carried as `externref`) and leave a flat native string. */
-  readonly flatString: () => readonly Instr[];
+  readonly flatString: () => readonly NeutralInstr[];
 }
 
 // The rewrite adds at most a point, `e`, a sign and three exponent digits to ToString's text.
@@ -41,7 +41,7 @@ export function buildNumberShortestExponentialBody({
   nativeStrTypeIdx,
   nativeStrDataTypeIdx: data,
   flatString,
-}: ShortestExponentialBindings): { locals: LocalDef[]; body: Instr[] } {
+}: ShortestExponentialBindings): { locals: LocalDef[]; body: NeutralInstr[] } {
   const buffer = { kind: "ref", typeIdx: data } as const;
   const { at, locals } = localSlotTable(1, {
     flat: { name: "flat", type: { kind: "ref", typeIdx: nativeStrTypeIdx } },
@@ -61,19 +61,19 @@ export function buildNumberShortestExponentialBody({
     shift: i32Local("shift"),
     shiftSign: i32Local("shiftSign"),
   });
-  const put = (...unit: Instr[]): Instr[] => [
+  const put = (...unit: NeutralInstr[]): NeutralInstr[] => [
     localGet(at.out),
     localGet(at.n),
     ...unit,
-    { op: "array.set", typeIdx: data },
+    { op: "sequence.set", type: data },
     ...increment(at.n),
   ];
-  const putDigit = (...value: Instr[]): Instr[] => put(...value, i32Const(C_ZERO), { op: "i32.add" });
-  const digitValue: Instr[] = [localGet(at.c), i32Const(C_ZERO), { op: "i32.sub" }];
+  const putDigit = (...value: NeutralInstr[]): NeutralInstr[] => put(...value, i32Const(C_ZERO), { op: "i32.add" });
+  const digitValue: NeutralInstr[] = [localGet(at.c), i32Const(C_ZERO), { op: "i32.sub" }];
 
   // A digit of the mantissa: a significant one is written (a point after the first), and moves the exponent while
   // it is left of the point; a leading zero right of the point moves it the other way.
-  const mantissaDigit: Instr[] = [
+  const mantissaDigit: NeutralInstr[] = [
     localGet(at.significant),
     ...equals(at.c, C_ZERO),
     { op: "i32.eqz" },
@@ -92,14 +92,14 @@ export function buildNumberShortestExponentialBody({
       [localGet(at.point), ifEmpty(increment(at.exponent, -1))],
     ),
   ];
-  const digit: Instr[] = [
+  const digit: NeutralInstr[] = [
     localGet(at.scientific),
     ifEmpty(
       [localGet(at.shift), i32Const(10), { op: "i32.mul" }, ...digitValue, { op: "i32.add" }, localSet(at.shift)],
       mantissaDigit,
     ),
   ];
-  const unit: Instr[] = [
+  const unit: NeutralInstr[] = [
     ...equals(at.c, C_MINUS),
     ifEmpty(
       [localGet(at.scientific), ifEmpty([i32Const(-1), localSet(at.shiftSign)], put(i32Const(C_MINUS)))],
@@ -116,7 +116,7 @@ export function buildNumberShortestExponentialBody({
     ),
   ];
 
-  const exponentDigits: Instr[] = [
+  const exponentDigits: NeutralInstr[] = [
     ...put(i32Const(C_LC_E)),
     localGet(at.exponent),
     i32Const(0),
@@ -142,10 +142,10 @@ export function buildNumberShortestExponentialBody({
       ...flatString(),
       localSet(at.flat),
       ...nativeStringBoundsInstrs(nativeStrTypeIdx, at.flat, at.text, at.i, at.end),
-      ...neutralToGc(flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN)),
+      ...flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
       i32Const(GROWTH),
       { op: "i32.add" },
-      { op: "array.new_default", typeIdx: data },
+      { op: "sequence.new_default", type: data },
       localSet(at.out),
       i32Const(-1),
       localSet(at.exponent),
@@ -154,7 +154,7 @@ export function buildNumberShortestExponentialBody({
       ...counterLoopInstrs({
         i: at.i,
         bound: [localGet(at.end)],
-        body: [localGet(at.text), localGet(at.i), { op: "array.get_u", typeIdx: data }, localSet(at.c), ...unit],
+        body: [localGet(at.text), localGet(at.i), { op: "sequence.get_unsigned", type: data }, localSet(at.c), ...unit],
       }),
       // Zero has no significant digit: §21.1.3.2 step 9 answers `0e+0`.
       localGet(at.significant),
@@ -169,8 +169,8 @@ export function buildNumberShortestExponentialBody({
       localGet(at.n),
       i32Const(0),
       localGet(at.out),
-      { op: "struct.new", typeIdx: nativeStrTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: nativeStrTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** The registered name read, in either the host or native string representation. */
 export type ErrorNameValue =
@@ -30,31 +31,31 @@ export function buildErrorConstructorBody(
   argCount: number,
   name: ErrorNameValue,
   /** Replaces the bare `local.get 0` read of the message argument. */
-  messageSlot?: readonly Instr[],
-): Instr[] {
-  const nameInstrs: Instr[] =
+  messageSlot?: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const nameInstrs: NeutralInstr[] =
     name.kind === "legacy-missing"
-      ? [{ op: "ref.null.extern" }]
+      ? [{ op: "value.null" }]
       : name.kind === "global"
         ? [{ op: "global.get", index: name.index }]
         : [{ op: "call", funcIdx: name.handle }];
-  if (name.kind !== "legacy-missing" && name.representation === "gc") nameInstrs.push({ op: "extern.convert_any" });
-  const messageInstrs: Instr[] =
+  if (name.kind !== "legacy-missing" && name.representation === "gc") nameInstrs.push({ op: "value.from_object" });
+  const messageInstrs: NeutralInstr[] =
     argCount > 0
       ? messageSlot !== undefined
         ? [...messageSlot]
         : [{ op: "local.get", index: 0 }]
-      : [{ op: "ref.null.extern" }];
+      : [{ op: "value.null" }];
   return [
     { op: "i32.const", value: tagValue },
     ...messageInstrs,
     ...nameInstrs,
     // Preserve the existing stack initializer and lazy property bag.
-    { op: "ref.null.extern" },
+    { op: "value.null" },
     { op: "i32.const", value: -1 },
-    { op: "ref.null.extern" },
-    { op: "struct.new", typeIdx: structIdx },
-    { op: "extern.convert_any" },
+    { op: "value.null" },
+    { op: "record.new", type: structIdx },
+    { op: "value.from_object" },
   ];
 }
 
@@ -102,7 +103,7 @@ export function buildUndefinedAwareMessageSlot(
   anyTypeIdx: number,
   argCount: number,
   existingLocalCount: number,
-): { instrs: Instr[]; locals: LocalDef[] } | undefined {
+): { instrs: NeutralInstr[]; locals: LocalDef[] } | undefined {
   if (argCount <= 0) return undefined;
   // APPENDED after the params and any existing locals, so every index already
   // baked into the body keeps its meaning.
@@ -111,22 +112,22 @@ export function buildUndefinedAwareMessageSlot(
     locals: [{ name: "__errmsg_any", type: { kind: "anyref" } }],
     instrs: [
       { op: "local.get", index: 0 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: scratch },
-      { op: "ref.test", typeIdx: anyTypeIdx },
+      { op: "object.is", type: anyTypeIdx },
       {
         op: "if",
         blockType: { kind: "val", type: { kind: "externref" } },
         then: [
           { op: "local.get", index: scratch },
-          { op: "ref.cast", typeIdx: anyTypeIdx },
-          { op: "struct.get", typeIdx: anyTypeIdx, fieldIdx: 0 },
+          { op: "object.as", type: anyTypeIdx },
+          { op: "record.get", type: anyTypeIdx, field: 0 },
           { op: "i32.const", value: 1 },
           { op: "i32.eq" },
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "externref" } },
-            then: [{ op: "ref.null.extern" }],
+            then: [{ op: "value.null" }],
             else: [{ op: "local.get", index: 0 }],
           },
         ],

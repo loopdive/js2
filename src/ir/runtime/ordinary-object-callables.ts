@@ -13,6 +13,7 @@ import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
+  RUNTIME_BACKENDS,
   ORDINARY_OBJECT_RUNTIME_FEATURES,
   ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS,
   type OrdinaryObjectRuntimeFeature,
@@ -493,7 +494,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
       dependencies: Object.freeze([]),
       hostCapabilities: Object.freeze([]),
       supportedTargets: Object.freeze(["standalone"] as const),
-      supportedBackends: Object.freeze(["wasmgc"] as const),
+      supportedBackends: RUNTIME_BACKENDS,
       implementation: Object.freeze({ kind: "runtime-callable", symbol: feature } as const),
     }),
   ),
@@ -508,9 +509,7 @@ export function ordinaryObjectCallablePolicyMismatch(
   policy: RuntimeManifestPolicy,
 ): string | undefined {
   if (!Object.hasOwn(DECLARATIONS, feature)) return undefined;
-  return policy.backend === "wasmgc" && policy.target === "standalone"
-    ? undefined
-    : `${feature} requires standalone WasmGC`;
+  return policy.target === "standalone" ? undefined : `${feature} requires the standalone target`;
 }
 
 function freshRecordDeclaration(initializer: FreshRecordInitializer) {

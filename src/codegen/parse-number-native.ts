@@ -38,6 +38,7 @@ import {
   buildStringToNumberResult,
   buildStringToNumberLocals,
 } from "../runtime/wasmgc/values/string-number-bodies.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 /**
  * (#4234) Register — once per module — the immutable `(array f64)` global
@@ -92,7 +93,7 @@ function ensurePow10TableGlobal(ctx: CodegenContext): number {
     name: "__pow10_f64",
     type: { kind: "ref", typeIdx: arrTypeIdx },
     mutable: false,
-    init,
+    init: neutralToGc(init),
   });
   ctx.pow10TableGlobalIdx = globalIdx;
   return globalIdx;
@@ -225,11 +226,13 @@ function emitStrToNumber(ctx: CodegenContext, flattenIdx: number): void {
   ctx.funcMap.set("__str_to_number", funcIdx);
   const layout = nativeStringLayoutOf(ctx);
   const body: Instr[] = [
-    ...buildStringToNumberPrelude(layout, flattenIdx),
-    ...buildStringToNumberResult({
-      globalIndex: ensurePow10TableGlobal(ctx),
-      arrayTypeIndex: ctx.pow10ArrTypeIdx as number,
-    }),
+    ...neutralToGc(buildStringToNumberPrelude(layout, flattenIdx)),
+    ...neutralToGc(
+      buildStringToNumberResult({
+        globalIndex: ensurePow10TableGlobal(ctx),
+        arrayTypeIndex: ctx.pow10ArrTypeIdx as number,
+      }),
+    ),
   ];
   pushDefinedFunc(ctx, funcIdx, {
     name: "__str_to_number",
@@ -252,14 +255,14 @@ function emitParseFloat(ctx: CodegenContext, flattenIdx: number, strTypeIdx: num
   const { locals, body } = buildParseFloatDefinition({
     nativeStrTypeIdx: strTypeIdx,
     nativeStrDataTypeIdx: strDataTypeIdx,
-    flatString: (argLocal) => externToFlat(ctx, flattenIdx, argLocal),
+    flatString: (argLocal) => gcFragment(externToFlat(ctx, flattenIdx, argLocal)),
     powerResources: { globalIndex: ensurePow10TableGlobal(ctx), arrayTypeIndex: ctx.pow10ArrTypeIdx as number },
   });
   pushDefinedFunc(ctx, funcIdx, {
     name: "parseFloat",
     typeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
 }
@@ -280,13 +283,13 @@ function emitParseInt(ctx: CodegenContext, flattenIdx: number, strTypeIdx: numbe
   const { locals, body } = buildParseIntDefinition({
     nativeStrTypeIdx: strTypeIdx,
     nativeStrDataTypeIdx: strDataTypeIdx,
-    flatString: (argLocal) => externToFlat(ctx, flattenIdx, argLocal),
+    flatString: (argLocal) => gcFragment(externToFlat(ctx, flattenIdx, argLocal)),
   });
   pushDefinedFunc(ctx, funcIdx, {
     name: "parseInt",
     typeIdx,
     locals,
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
 }

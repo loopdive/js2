@@ -970,11 +970,11 @@ function selectNativePromiseDelaySourceProjection(
   const nativeDelay = projection === "standalone-native";
   if (
     (projection !== undefined && projection !== "disabled" && !nativeDelay) ||
-    (nativeDelay && (input.policy.backend !== "wasmgc" || input.policy.target !== "standalone"))
+    (nativeDelay && input.policy.target !== "standalone")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "Promise-delay source projection requires an explicit standalone-native request with wasmgc:standalone policy",
+      "Promise-delay source projection requires an explicit standalone-native request with a standalone policy",
     );
   return nativeDelay;
 }
@@ -986,12 +986,11 @@ function selectNativeAsyncFamilyProjection(input: IrProgramSourceInput): boolean
   if (
     projection !== "standalone-native" ||
     input.promiseDelayProjection !== "standalone-native" ||
-    input.policy.backend !== "wasmgc" ||
     input.policy.target !== "standalone"
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native async family source projection requires explicit native delay and wasmgc:standalone policy",
+      "native async family source projection requires explicit native delay and a standalone policy",
     );
   return true;
 }
@@ -1002,10 +1001,10 @@ function selectNativeStringValueProjection(
 ): boolean {
   const projection = input.nativeStringValueProjection;
   if (projection === undefined) return false;
-  if (projection !== "standalone-native" || input.policy.backend !== "wasmgc" || input.policy.target !== "standalone")
+  if (projection !== "standalone-native" || input.policy.target !== "standalone")
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string-value source projection requires an explicit standalone-native request with wasmgc:standalone policy",
+      "native string-value source projection requires an explicit standalone-native request with a standalone policy",
     );
   return true;
 }
@@ -1017,14 +1016,13 @@ function selectNativeStringOutputProjection(
   if (
     nativeStringOutput &&
     (input.nativeStringOutputProjection !== "standalone-native" ||
-      input.policy.backend !== "wasmgc" ||
       input.policy.target !== "standalone" ||
       input.policy.stringConst?.storage !== "native" ||
       input.policy.stringConcat?.concat !== "native")
   )
     throw new PreparedIrProgramInvariantError(
       "invalid-prepared-data",
-      "native string output projection requires explicit standalone WasmGC native string policies",
+      "native string output projection requires explicit standalone native string policies",
     );
   return nativeStringOutput;
 }

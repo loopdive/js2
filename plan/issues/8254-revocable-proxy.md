@@ -75,3 +75,6 @@ On top of #8602's second head (4d90e220) also: `Object.prototype.toString` of a 
 
 This covers the proxy operations implemented by the Prepared trap walk.
 Cross-realm execution and additional internal methods remain separate work.
+
+**With main 837d79f8 (2026-12-23).** The check of a proxy revoked while its `prototype` is read moved into #8652's `prototypeReader`;
+`proxyBase` in `proxy-target-checks.ts` takes the step that peels a layer; the revoke body writes with the neutral `record.set`.

@@ -120,6 +120,7 @@ import { compileTaggedTemplateExpression, compileTemplateExpression } from "./st
 import { compileDeleteExpression, compileRegExpLiteral, compileTypeofExpression } from "./typeof-delete.js";
 import { describeInternalError } from "./internal-error.js";
 import { isNodeBuiltinNamedImportCallee } from "./expressions/node-builtin-named-import.js"; // (#6450)
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 // ── Public re-exports (preserves the external API) ────────────────────
 
@@ -605,14 +606,16 @@ function wrapAsyncCallInTryCatch(ctx: CodegenContext, fctx: FunctionContext, sta
         arm.length - 1,
         1,
         { op: "local.set", index: rejectedLocal },
-        ...buildPromiseRejectionEvent(
-          rejectionDispatch,
-          0,
-          [{ op: "local.get", index: rejectedLocal }],
-          [
-            { op: "local.get", index: rejectedLocal },
-            { op: "struct.get", typeIdx: promiseTypeIdx, fieldIdx: 1 },
-          ],
+        ...neutralToGc(
+          buildPromiseRejectionEvent(
+            rejectionDispatch,
+            0,
+            [{ op: "local.get", index: rejectedLocal }],
+            [
+              { op: "local.get", index: rejectedLocal },
+              { op: "record.get", type: promiseTypeIdx, field: 1 },
+            ],
+          ),
         ),
         { op: "local.get", index: rejectedLocal },
         { op: "extern.convert_any" },

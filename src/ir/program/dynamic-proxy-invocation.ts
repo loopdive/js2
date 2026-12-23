@@ -4,46 +4,12 @@ import { argumentArray } from "./dynamic-array-like.js";
 import { whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { numberConst, CARRIER, carried } from "./dynamic-value-types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet, unlessRevoked } from "./dynamic-proxy.js";
-
-/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
-export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
-  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
-
-/** The [[ProxyTarget]] of `proxy`. */
-const targetOf =
-  (proxy: IrValueId): Arm =>
-  (r) => [realmCall("js.object.proxy-target", [proxy], r)];
-
-/**
- * Peel proxy layers without observing handlers, each by `peel`. Both internal capabilities are inherited from the
- * ultimate target.
- */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, peel = targetOf) {
-  const slot = b.slot("proxy base", VALUE);
-  const object = b.fresh(),
-    target = b.fresh(),
-    is = b.fresh(),
-    base = b.fresh();
-  b.kinds.learn(
-    base,
-    b.admitted.filter((kind) => kind !== "proxy"),
-  );
-  const walk: IrInstr = {
-    kind: "while.loop",
-    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
-    condValue: is,
-    body: [...peel(object)(target), writeSlot(slot, target)],
-    result: null,
-    resultType: null,
-  };
-  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
-}
+import { proxyBase, targetOf } from "./proxy-target-checks.js";
 
 /** (#8254) The last target of `proxy` for `operation`, which throws where a proxy on the way is revoked. */
 export const liveProxyBase = (b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId, operation: string) =>
@@ -148,7 +114,7 @@ export function proxyConstruct(
           target,
           vector,
           newTarget,
-          "a forwarded proxy with a built-in constructor",
+          () => (s) => b.abort(instr, "a forwarded proxy with a built-in constructor", s),
           { readPrototype: prototypeReader(b, instr) },
         ),
     });

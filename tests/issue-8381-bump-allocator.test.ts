@@ -11,12 +11,12 @@ interface Heap {
 
 function instantiate(firstFree: number, maxPages?: number): Heap {
   const module = createEmptyModule();
-  const allocate = addBumpAllocator(
+  const { allocate } = addBumpAllocator(
     {
-      addFunction(name, type, locals, body) {
-        const typeIdx = module.types.push(type) - 1;
+      helper(name, params, results, locals, body) {
+        const typeIdx = module.types.push({ kind: "func", params, results }) - 1;
         const declared = locals.map((local, index) => ({ name: `l${index}`, type: local }));
-        return module.functions.push({ name, typeIdx, locals: declared, body, exported: false }) - 1;
+        return module.functions.push({ name, typeIdx, locals: declared, body: body(), exported: false }) - 1;
       },
       addGlobal: (global) => module.globals.push(global) - 1,
     },

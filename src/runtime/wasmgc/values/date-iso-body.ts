@@ -4,7 +4,8 @@
  * with a signed six-digit year outside 0 to 9999: the realm's `js.object.date-iso-string` over fields the getters'
  * `js.object.date-component` reads, and the legacy `__date_iso_string` over the fields it decodes itself.
  */
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { DATE_COMPONENTS, type DateComponent } from "../../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
@@ -47,18 +48,18 @@ export const isoTextLocals = ({ nativeStrDataTypeIdx }: IsoLayout, base: number)
 export function isoDateText(
   { nativeStrTypeIdx, nativeStrDataTypeIdx }: IsoLayout,
   { out, n, value }: ReturnType<typeof isoTextLocals>["at"],
-  read: (field: IsoField) => readonly Instr[],
-): Instr[] {
-  const put = (unit: readonly Instr[]): Instr[] => [
+  read: (field: IsoField) => readonly NeutralInstr[],
+): NeutralInstr[] {
+  const put = (unit: readonly NeutralInstr[]): NeutralInstr[] => [
     localGet(out),
     localGet(n),
     ...unit,
-    { op: "array.set", typeIdx: nativeStrDataTypeIdx },
+    { op: "sequence.set", type: nativeStrDataTypeIdx },
     ...increment(n),
   ];
   const char = (text: string) => put([i32Const(text.charCodeAt(0))]);
   /** The last `count` digits of the local `value`. */
-  const digits = (count: number): Instr[] =>
+  const digits = (count: number): NeutralInstr[] =>
     Array.from({ length: count }, (_, index) =>
       put([
         localGet(value),
@@ -70,8 +71,8 @@ export function isoDateText(
         { op: "i32.add" },
       ]),
     ).flat();
-  const negated: Instr[] = [i32Const(0), localGet(value), { op: "i32.sub" }, localSet(value)];
-  const signed: Instr[] = [
+  const negated: NeutralInstr[] = [i32Const(0), localGet(value), { op: "i32.sub" }, localSet(value)];
+  const signed: NeutralInstr[] = [
     localGet(value),
     i32Const(0),
     { op: "i32.lt_s" },
@@ -80,7 +81,7 @@ export function isoDateText(
   ];
   return [
     i32Const(LONGEST),
-    { op: "array.new_default", typeIdx: nativeStrDataTypeIdx },
+    { op: "sequence.new_default", type: nativeStrDataTypeIdx },
     localSet(out),
     i32Const(0),
     localSet(n),
@@ -98,17 +99,17 @@ export function isoDateText(
     localGet(n),
     i32Const(0),
     localGet(out),
-    { op: "struct.new", typeIdx: nativeStrTypeIdx },
+    { op: "record.new", type: nativeStrTypeIdx },
   ];
 }
 
 /** `(year, month, …, milliseconds) -> externref`: the text of a valid time's fields, Numbers in `Date.UTC`'s order. */
-export function buildDateIsoString(layout: IsoLayout): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+export function buildDateIsoString(layout: IsoLayout): { readonly locals: LocalDef[]; readonly body: NeutralInstr[] } {
   const { at, locals } = isoTextLocals(layout, DATE_UTC_DEFAULTS.length);
-  const read = (name: IsoField): Instr[] => [
+  const read = (name: IsoField): NeutralInstr[] => [
     localGet(DATE_COMPONENTS.indexOf(name)),
     { op: "i32.trunc_f64_s" },
-    ...(name === "month" ? [i32Const(1), { op: "i32.add" } as Instr] : []),
+    ...(name === "month" ? [i32Const(1), { op: "i32.add" } as NeutralInstr] : []),
   ];
-  return { locals, body: [...isoDateText(layout, at, read), { op: "extern.convert_any" }] };
+  return { locals, body: [...isoDateText(layout, at, read), { op: "value.from_object" }] };
 }

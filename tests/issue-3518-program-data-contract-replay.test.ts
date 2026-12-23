@@ -17,6 +17,7 @@ import {
 } from "./helpers/typed-program-fixtures.js";
 import { decodeTypedPacket, encodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 import { replayOptions, replayProgram } from "./helpers/ir-whole-program-replay.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 afterEach(() => vi.unstubAllEnvs());
 const cases = [
@@ -43,12 +44,12 @@ async function execution(program: PreparedIrProgram, exportName: string) {
   expect(typeof fn).toBe("function");
   if (typeof fn !== "function") throw new Error("missing executable export " + exportName);
   const module = outcome.run.emitted.module;
-  const bytes = emitBinary(module);
+  const bytes = emitBinary(gcModule(module));
   expect(bytes.byteLength).toBeGreaterThan(8);
   expect(module.imports).toEqual([]);
   return {
     bytes: Buffer.from(bytes).toString("base64"),
-    wat: emitWat(module),
+    wat: emitWat(gcModule(module)),
     imports: module.imports,
     emittedUnits: outcome.run.emitted.emittedUnitIds,
     values: [fn(), fn()],
