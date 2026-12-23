@@ -39,8 +39,9 @@ capability-deferred", "unsupported body ExpressionStatement shape").
    `lowerCarrierCompound`, whose `CarrierReference` evaluates its object and key once.
 3. **Names.** `functionInstanceName` (`src/shared/named-evaluation.ts`) names the function also for a logical assignment. The refusal of `.name` on
    such a target (#7014, `logical-assignment-name-targets.ts`) has then no reason and goes.
-4. **Contracts.** A value assigned logically lands in its target's carrier as one assigned by `=` (`storesRightOperand`). The type of a `let a;` without
-   a type is `any`, though not the checker's `any` object: compare the flag.
+4. **Contracts.** A value assigned logically lands in its target's carrier as one assigned by `=` (`storesRightOperand`).
+5. **Targets in parentheses.** `(p) += 1` and `(p) ??= 1` threw out of `compile()`: the scans that ask which names a program writes compared
+   `node.left` itself. `assignedIdentifier` and `directlyWrittenIdentifier` (`src/shared/binding-writes.ts`) answer that for all of them.
 
 **Code quality.** No second lowering of the short-circuiting operators and no list of target kinds beside the compound path's;
 `irOperandFamily` moves out of `from-ast.ts`, which shrinks.
@@ -48,14 +49,15 @@ capability-deferred", "unsupported body ExpressionStatement shape").
 ## Acceptance criteria
 
 - Parameters, captured variables, script variables, members, computed members, `with` records and `arguments` agree with node: one evaluation of the
-  reference, one conversion of the key, one Get, no Set where the left side decides.
+  reference, one Get, no Set where the left side decides.
 - An undeclared name is a ReferenceError at the read. A `const` refuses by name (its TypeError on the writing path follows #8466).
+- A target in parentheses behaves as one without them, for every assignment operator and update.
 - `super` members, private names, `Map` storage and a `let` whose stores change its type stay refused as they are for `=` and `+=`.
 - No pass lost; the control files keep their bytes.
 
 ## Result
 
-2026-12-22, `prepared-census.mts --harness real`. Before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after: the same with this change.
+2026-12-22, `prepared-census.mts --harness real`. The 133 files before: main `e5731fa4c2` with PR 8478 (`4573084712`) merged; after: `ab52318b3e`.
 
 | Files | Before | After |
 |---|---|---|
@@ -74,3 +76,9 @@ First cause of the 45 that remain:
 | 1 | a write of a `const` (#8466) |
 | 1 | a class in a block |
 | 1 | an unknown class `PropertyKey` in the shell functions of `staging/sm` |
+
+**Limits.**
+
+- `let c; c ||= () => 1` is refused, as `let c; c = () => 1` is.
+- An object as a key converts twice (`o[k] ??= v`), as for `o[k] += v`; the specification asks for once: #8577.
+- `(p, a = (p ??= 3))` in a parameter list throws out of `compile()`, as `(p, a = (p = 3))` does: #8521.

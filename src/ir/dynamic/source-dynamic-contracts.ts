@@ -683,11 +683,12 @@ export function programDynamicContracts(
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
   // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive. Break that cycle with a lifted call even for a
-  // declaration-only entry. Other initializer-free programs still inline.
+  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters
+  // itself for a nested container. Break those cycles with a lifted call even
+  // for a declaration-only entry. Other initializer-free programs still inline.
   const toPrimitiveOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") ? conversionFallback : undefined);
+    (objects.realmFamilies.has("array") || objects.realmFamilies.has("json") ? conversionFallback : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -950,6 +951,7 @@ function refuseImplicitDynamicFlows(
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
   landingReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
+  const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const { parent } = node;
@@ -967,8 +969,7 @@ function refuseImplicitDynamicFlows(
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
-        // Not only `getAnyType()`: a `let a;` without a type has an `any` of its own while it is unassigned.
-        (contextual.flags & ts.TypeFlags.Any) === 0 &&
+        contextual !== any &&
         !landsInCarrier(node, checker, policy, carries, landingReturns)
       )
         throw ownRefusal(
@@ -1058,8 +1059,8 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
 }
 
 /**
- * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical assignment into a
- * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
+ * `value` lands where the dynamic value is held, whatever the checker types that place: stored by `=` or a logical
+ * assignment into a binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
  * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
  * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.

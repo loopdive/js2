@@ -40,9 +40,31 @@ describe("#8468 — a logical assignment", () => {
        try { f(); } catch (e) { print(e.name); } try { g(); } catch (e) { print(e.name); } print(ran);`,
     ],
     [
-      "names an anonymous function after an identifier, not after a member or through parentheses on the left",
+      "names an anonymous function after an identifier, not after a member",
       `var a; a ??= function () {}; var b; b ||= () => 1; var c = 1; c &&= function () {}; var o = {}; o.m ??= function () {};
        print(a.name); print(b.name); print(c.name); print("[" + o.m.name + "]"); var d; d ??= function own() {}; print(d.name);`,
+    ],
+    // §8.4.5 NamedEvaluation follows IsFunctionDefinition and IsIdentifierRef of the left side, which is no
+    // IdentifierRef in parentheses.
+    [
+      "does not name a function after a target in parentheses",
+      `var a; (a) = function () {}; var b; (b) ??= function () {}; function f(p) { (p) &&= function () {}; return p.name; }
+       print("[" + a.name + "]"); print("[" + b.name + "]"); print("[" + f(1) + "]");`,
+    ],
+    [
+      "writes a local, a parameter and a member in parentheses, as a plain and a compound assignment do",
+      `function uncalled(p) { (p) += 1; (p) ??= 1; ((p)) = 1; return p; } function f(p) { (p) ??= 1; (p) += 2; return p; }
+       print(f(null) + ":" + f(0)); function g() { let x = 1; (x) = 1.5; let y = 1; ((y)) += 0.25; (x) &&= x + y; return x; }
+       print(g()); let s = 1; (s) = 5; (s) += 2; print(s); print((s) = 8); var o = { x: 1 }; (o.x) = 2; (o["x"])++; (o.y) ||= o.x;
+       print(o.x + o.y); function chain() { let a, b; (a) = (b) = 4; return a + b; } print(chain());`,
+    ],
+    [
+      "in parentheses steps a loop's counter and changes its bound, its array and a string that grows in it",
+      `function f() { var s = 0; for (let i = 0; i < 5; (i) += 1) s += i; for (let i = 0; i < 9; i++) { s += i; (i) += 1; }
+       for (let i = 0; i < 5; (i) = i + 1) s += i; return s; } print(f());
+       function g() { var a = [1, 2, 3]; var s = 0; for (var i = 0; i < a.length; i++) { if (i === 1) (a) = [9]; s += a[i] === undefined ? 100 : a[i]; }
+       var b = [1, 2, 3]; for (var j = 0; j < b.length; j++) { if (j === 0) (b.length) = 2; s += b[j]; } return s; } print(g());
+       function h() { let s = ""; for (let i = 0; i < 4; i++) (s) += "ab"; (s) = s + "c"; return s + s.length; } print(h());`,
     ],
     [
       "stores a function in a literal's property, which is called afterwards",
