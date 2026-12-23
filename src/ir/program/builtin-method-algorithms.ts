@@ -257,22 +257,22 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
-/** Whether a carrier of the given kind has the realm brand `brand`. */
-const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brand: RealmBrand): Arm =>
-  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brand, r) : constant(false);
+/** Whether a carrier of the given kind has one of the realm's brands `brands`. */
+const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
+  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
 
 /** Whether a carrier of the given kind has the realm's Array brand. */
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
   brandOfKind(b, value, kind, REALM_BRAND.array);
 
-/** The boxed Boolean of whether the call's first argument is an object with the realm brand `brand`. */
+/** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
 const argumentBranded =
-  (brand: RealmBrand) =>
+  (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brand), r);
+      boxedBoolean(b, call.instr, brandOfKind(b, argument, kind, brands), r);
     return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
   };
 
