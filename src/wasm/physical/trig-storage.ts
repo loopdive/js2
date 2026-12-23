@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // The module state of the trigonometric argument reduction and its accessors, with an f64-only ABI so a pure-f64
 // leaf function can call them. A module that emits an accessor owns the array type and the globals described here.
-import type { Instr, ValType } from "../model/instructions.js";
-import type { GlobalDef, WasmFunction } from "../model/module-records.js";
+import type { ValType } from "../model/instructions.js";
+import type { GlobalDef } from "../model/module-records.js";
+import type { NeutralFunction, NeutralInstr, PlainInstr } from "../model/neutral-instructions.js";
 import type { PhysicalModuleReservations } from "./module-reservations.js";
-
-type LeafBody = Pick<WasmFunction, "locals" | "body">;
 
 /** The globals, in allocation order: the reduced argument as a head and a tail, the working array, the constants. */
 const TRIG_GLOBALS = ["head", "tail", "scratch", "table"] as const;
@@ -26,7 +25,11 @@ export function mapTrigGlobals<T>(make: (role: TrigGlobal) => T): Record<TrigGlo
 }
 
 /** The global of `role` in a module whose f64 array type is `arrayType`. */
-export function buildTrigGlobal(role: TrigGlobal, arrayType: number, { slots, table }: TrigGlobalContents): GlobalDef {
+export function buildTrigGlobal(
+  role: TrigGlobal,
+  arrayType: number,
+  { slots, table }: TrigGlobalContents,
+): GlobalDef<NeutralInstr> {
   const name = `__math_trig_${role}`;
   const array: ValType = { kind: "ref_null", typeIdx: arrayType };
   switch (role) {
@@ -40,7 +43,7 @@ export function buildTrigGlobal(role: TrigGlobal, arrayType: number, { slots, ta
         mutable: false,
         init: [
           { op: "i32.const", value: slots },
-          { op: "array.new_default", typeIdx: arrayType },
+          { op: "sequence.new_default", type: arrayType },
         ],
       };
     case "table":
@@ -49,8 +52,8 @@ export function buildTrigGlobal(role: TrigGlobal, arrayType: number, { slots, ta
         type: array,
         mutable: false,
         init: [
-          ...table.map((value): Instr => ({ op: "f64.const", value })),
-          { op: "array.new_fixed", typeIdx: arrayType, length: table.length },
+          ...table.map((value): PlainInstr => ({ op: "f64.const", value })),
+          { op: "sequence.new_fixed", type: arrayType, length: table.length },
         ],
       };
   }
@@ -85,19 +88,19 @@ export function fillTrigStorage(
   return { arrayType: tx.physicalIndex(arrayType), ...indices };
 }
 
-const elementOf = (array: number): Instr[] => [
+const elementOf = (array: number): NeutralInstr[] => [
   { op: "global.get", index: array },
   { op: "local.get", index: 0 },
   { op: "i32.trunc_sat_f64_s" },
 ];
 
 /** `() ->` the scalar global `index`. */
-export function buildTrigScalarGetBody(index: number): LeafBody {
+export function buildTrigScalarGetBody(index: number): NeutralFunction {
   return { locals: [], body: [{ op: "global.get", index }] };
 }
 
 /** `(head, tail) -> head`, storing both. */
-export function buildTrigRemainderSetBody({ head, tail }: TrigStorage): LeafBody {
+export function buildTrigRemainderSetBody({ head, tail }: TrigStorage): NeutralFunction {
   return {
     locals: [],
     body: [
@@ -111,18 +114,18 @@ export function buildTrigRemainderSetBody({ head, tail }: TrigStorage): LeafBody
 }
 
 /** `(i) ->` element `i` of the array in the global `array`. */
-export function buildTrigElementGetBody(array: number, { arrayType }: TrigStorage): LeafBody {
-  return { locals: [], body: [...elementOf(array), { op: "array.get", typeIdx: arrayType }] };
+export function buildTrigElementGetBody(array: number, { arrayType }: TrigStorage): NeutralFunction {
+  return { locals: [], body: [...elementOf(array), { op: "sequence.get", type: arrayType }] };
 }
 
 /** `(i, v) -> v`, storing `v` in scratch slot `i`. */
-export function buildTrigScratchSetBody({ scratch, arrayType }: TrigStorage): LeafBody {
+export function buildTrigScratchSetBody({ scratch, arrayType }: TrigStorage): NeutralFunction {
   return {
     locals: [],
     body: [
       ...elementOf(scratch),
       { op: "local.get", index: 1 },
-      { op: "array.set", typeIdx: arrayType },
+      { op: "sequence.set", type: arrayType },
       { op: "local.get", index: 1 },
     ],
   };

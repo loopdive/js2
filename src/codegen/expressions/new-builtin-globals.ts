@@ -66,6 +66,7 @@ import { emitSymbolOperandCoercionThrow } from "../tonumber-symbol-throw.js"; //
 import { isStringTypedArg, resolvesToAmbientGlobal } from "./new-super.js";
 import { tryEmitStandaloneDateCtorValueArg } from "../date-ctor-value-arg.js"; // (#5156) §21.4.2.2 step 4
 import { emitStandaloneBooleanConstructorValue } from "./standalone-primitive-tail.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 import { DATE_FORMAT_TO_STRING } from "../../runtime/wasmgc/values/date-format-body.js";
 
 /** Sentinel: the `new` target is not one of the built-in global constructors. */
@@ -1351,7 +1352,7 @@ export function tryCompileBuiltinGlobalNew(
         }
       }
       const msLocal = allocTempLocal(fctx, { kind: "f64" });
-      fctx.body.push(...dateTimeClip(msLocal));
+      fctx.body.push(...neutralToGc(dateTimeClip(msLocal)));
       releaseTempLocal(fctx, msLocal);
       fctx.body.push({ op: "struct.new", typeIdx: dateTypeIdx });
       return { kind: "ref", typeIdx: dateTypeIdx };

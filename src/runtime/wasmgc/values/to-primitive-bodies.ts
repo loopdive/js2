@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   buildToPrimitiveStringHint,
   buildToPrimitiveResultReturn,
@@ -16,7 +16,7 @@ import {
 /** Complete selected donor data; optional historical branches are not absence certificates. */
 export interface ToPrimitiveBodyBindings {
   readonly core: ToPrimitiveCoreBindings;
-  readonly hintLiteral: readonly Instr[];
+  readonly hintLiteral: readonly NeutralInstr[];
   readonly inputTypes: {
     readonly number: number;
     readonly boolean: number;
@@ -36,10 +36,10 @@ export interface ToPrimitiveBodyBindings {
   readonly stringFirst: readonly [ToPrimitiveMethodLiterals, ToPrimitiveMethodLiterals];
   readonly numberFirst: readonly [ToPrimitiveMethodLiterals, ToPrimitiveMethodLiterals];
   /** Literal TypeError message operand acquired at the terminal throw site. */
-  readonly terminalError: readonly Instr[];
+  readonly terminalError: readonly NeutralInstr[];
 }
 /** Body construction only. C1/C2 must authenticate a complete provider graph separately. */
-export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[] {
+export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): NeutralInstr[] {
   const d = bindings.core;
   const { any: L_ANY, result: L_RESULT } = d.frame;
   const { objectTypeIdx, symbolKeysEnabled, symbolTypeIdx } = d;
@@ -51,7 +51,7 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
   return [
     // Non-objects return unchanged (ToPrimitive step 1).
     { op: "local.get", index: 0 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -63,9 +63,9 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
     // number fell into the non-$Object arm and paid a
     // `__class_to_primitive` dispatcher walk per ToNumber site.
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: L_ANY },
-    { op: "ref.test", typeIdx: -20 }, // abstract i31
+    { op: "object.is", type: SMALL_INTEGER }, // abstract i31
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -74,13 +74,13 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
     ...(bindings.inputTypes.number >= 0
       ? ([
           { op: "local.get", index: L_ANY },
-          { op: "ref.test", typeIdx: bindings.inputTypes.number },
+          { op: "object.is", type: bindings.inputTypes.number },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 0 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     // (ES5 standalone lane) …and a `$BoxedBoolean`. This arm was MISSING while
     // its number and string siblings were present, so `true`/`false` was the
@@ -99,24 +99,24 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
     ...(bindings.inputTypes.boolean >= 0
       ? ([
           { op: "local.get", index: L_ANY },
-          { op: "ref.test", typeIdx: bindings.inputTypes.boolean },
+          { op: "object.is", type: bindings.inputTypes.boolean },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 0 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     ...(bindings.inputTypes.string >= 0
       ? ([
           { op: "local.get", index: L_ANY },
-          { op: "ref.test", typeIdx: bindings.inputTypes.string },
+          { op: "object.is", type: bindings.inputTypes.string },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 0 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     // (ES5 standalone lane) The native ERROR struct returns UNCHANGED — the
     // same action-at-a-distance hazard as the boxed-boolean arm above, third
@@ -134,13 +134,13 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
     ...(bindings.inputTypes.error >= 0
       ? ([
           { op: "local.get", index: L_ANY },
-          { op: "ref.test", typeIdx: bindings.inputTypes.error },
+          { op: "object.is", type: bindings.inputTypes.error },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 0 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     // (#6432) …and the native `$Symbol` carrier — the FOURTH instance of the
     // same action-at-a-distance hazard the boxed-boolean and error-struct
@@ -168,18 +168,18 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
     ...(symbolKeysEnabled
       ? ([
           { op: "local.get", index: L_ANY },
-          { op: "ref.test", typeIdx: symbolTypeIdx },
+          { op: "object.is", type: symbolTypeIdx },
           {
             op: "if",
             blockType: { kind: "empty" },
             then: [{ op: "local.get", index: 0 }, { op: "return" }],
           },
-        ] satisfies Instr[])
+        ] satisfies NeutralInstr[])
       : []),
     { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     { op: "local.tee", index: L_ANY },
-    { op: "ref.test", typeIdx: objectTypeIdx },
+    { op: "object.is", type: objectTypeIdx },
     { op: "i32.eqz" },
     {
       op: "if",
@@ -192,7 +192,7 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
               // Array.prototype.toString (`join(",")`) — a primitive string the
               // caller's hint then coerces (`__str_to_number` / string concat).
               { op: "local.get", index: L_ANY },
-              { op: "ref.test", typeIdx: vecBaseTypeIdx },
+              { op: "object.is", type: vecBaseTypeIdx },
               {
                 op: "if",
                 blockType: { kind: "empty" },
@@ -202,8 +202,8 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
                     ? ([
                         { op: "local.get", index: 1 },
                         { op: "call", funcIdx: bindings.array.vecOwnToPrimIdx },
-                      ] satisfies Instr[])
-                    : ([{ op: "call", funcIdx: arrayToPrimIdx }] satisfies Instr[])),
+                      ] satisfies NeutralInstr[])
+                    : ([{ op: "call", funcIdx: arrayToPrimIdx }] satisfies NeutralInstr[])),
                   { op: "return" },
                 ],
               },
@@ -222,7 +222,7 @@ export function buildToPrimitiveBody(bindings: ToPrimitiveBodyBindings): Instr[]
                     { op: "call", funcIdx: classToPrimIdx },
                     { op: "local.set", index: L_RESULT },
                     ...buildToPrimitiveResultReturn(d, L_RESULT),
-                  ] satisfies Instr[])
+                  ] satisfies NeutralInstr[])
                 : []),
               // Any other non-$Object value (a struct/closure without a user
               // ToPrimitive) returns unchanged as before.

@@ -183,8 +183,7 @@ export function planPreparedNativeDelayCombinatorResources(
   requests: NativeDelayCombinatorSelection,
 ): NativeDelayCombinatorRequirements | undefined {
   const promiseRequirements = planNativePromiseResources(program, options, projection, configuration);
-  if (options.backend !== "wasmgc" || options.target !== "standalone")
-    delayCombinatorInvalid("resources require standalone WasmGC");
+  if (options.target !== "standalone") delayCombinatorInvalid("resources require the standalone target");
   const demands = collectNativeStringValueDemands(program, projection);
   const uses: NativeDelayCombinatorRequirements["uses"][number][] = [];
   for (const [index, occurrence] of demands.occurrences.entries()) {

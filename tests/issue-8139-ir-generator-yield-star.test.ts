@@ -47,7 +47,7 @@ describe("#8139 the state graph of a yield*", () => {
       terminator.kind === "suspend" && terminator.cause === "yield" ? [terminator] : [],
     );
     expect(others).toEqual([]);
-    expect(delegated).toMatchObject({ delegated: true, rejected: { kind: "handler" } });
+    expect(delegated).toMatchObject({ mark: "delegated", rejected: { kind: "handler" } });
     const handler = plan.handlers.find(
       ({ id }) => delegated!.rejected.kind === "handler" && id === delegated!.rejected.handler,
     )!;

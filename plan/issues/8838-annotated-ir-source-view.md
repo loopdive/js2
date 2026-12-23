@@ -66,6 +66,7 @@ Acceptance:
 ## Result
 
 - 805 of 805 proving programs give the same line as main 6e143a4f4e (761 compile, the rest are refused alike).
+- (Corrected in #8840) The Acorn figures below are from the ordinary pipeline, not the Prepared path.
 - Acorn 2,726,681 bytes, the same hash. Compile time in three runs side by side with main (s):
   32.7, 29.8, 31.4 against 33.2, 30.3, 29.8, so no difference beyond the noise.
 - The text of a function is in IR order. A loop's update therefore stands after the body and names its line
