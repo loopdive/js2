@@ -2501,6 +2501,11 @@
       "nextBoundary": "Frontend source-node/callback-driven lowering into symbolic IR; separate source admission from representation-neutral call construction."
     },
     {
+      "path": "src/ir/program/dynamic-addition.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/function-value-dependency.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -2796,6 +2801,11 @@
     },
     {
       "path": "src/backend/wasmgc/program/native-string-values.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/native-value-selection.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -3361,6 +3371,11 @@
     },
     {
       "path": "src/ir/program/errors.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/shared-operator-site.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18674,6 +18689,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/program-accessor-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18735,6 +18755,11 @@
     },
     {
       "path": "src/runtime/contracts/realm-error-family.ts",
+      "state": "clean",
+      "layer": "runtime-contracts"
+    },
+    {
+      "path": "src/runtime/contracts/realm-error-stack.ts",
       "state": "clean",
       "layer": "runtime-contracts"
     },
@@ -19801,6 +19826,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/own-key-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/own-property-guards.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20387,6 +20417,24 @@
       "path": "src/shared/contracts/realm-method.ts",
       "state": "clean",
       "layer": "foundation"
+    },
+    {
+      "path": "src/ir/bindings/catch-payload.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8686",
+      "nextBoundary": "Frontend source-shape reader (#8686, moved out of source-dynamic-contracts.ts): whether a catch clause reads its payload; move with the other source-admission helpers when the frontend inventory is split from ir-core."
+    },
+    {
+      "path": "src/ir/program/dynamic-error-stack.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/prototype-ignoring-setter.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-reflect.ts",
