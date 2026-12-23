@@ -675,7 +675,7 @@ function reserveArrayWrappers(
   // A borrowed array method boxes every primitive receiver but a String, which can escape through an inherited length
   // accessor. (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value,
   // though no call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan
-  // lacks. The two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array
+  // lacks. Number's and Boolean's cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array
   // family's last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     for (const name of PRIMITIVE_OBJECT_CONSTRUCTORS)

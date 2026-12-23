@@ -40,3 +40,10 @@ Acceptance
 - Correctness: the nine files of the directory, and `==`, a template and a property key of a Symbol object, equal Node;
   also with the method deleted and redefined.
 - Quality: `unlessSymbolObject` is deleted, and no second reader of thisSymbolValue exists.
+- From the review of #8752: `o = Object(Symbol("a")); o[Symbol.toPrimitive] = f; String(o)` is a TypeError (the inherited
+  property is read-only; today `f` is called), and `Object.create(Symbol.prototype) + ""`, `== 1` and as a key are
+  TypeErrors (today the named abort).
+- Also from that review: `builtinTag` (`dynamic-object-tag.ts`) writes its brand tests once each for `undefined`, a symbol
+  and a bigint; one arm should do. `PRIMITIVE_OBJECT_CONSTRUCTORS` and `PRIMITIVE_WRAPPER_KINDS`
+  (`primitive-wrapper-layouts.ts`) name the same five kinds in different orders, the second being the storage layout;
+  they can share the type.

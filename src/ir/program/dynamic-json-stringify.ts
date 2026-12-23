@@ -90,7 +90,7 @@ function throughToJson(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId
   return { value: converted, instrs: [...object.instrs, b.branch(object.cond, called, itself, converted, CARRIER)] };
 }
 
-/** Step 4 of Str: a Number, String or Boolean object is its primitive (ToNumber, ToString, the wrapped Boolean). */
+/** Step 4 of Str: a Number, String, Boolean or BigInt object is its primitive (ToNumber, ToString, the data). */
 function unwrapped(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId): Step {
   const object = holdsObject(b, instr, value);
   if (b.program.objects.wrappers.size === 0 || object.known === false) return { instrs: [], value };
