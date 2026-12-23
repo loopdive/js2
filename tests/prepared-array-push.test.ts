@@ -161,6 +161,7 @@ it("keeps live lengths across table growth and observes inherited index descript
   `));
 
 it("seeds ArrayCreate length directly and uses native insertion for a proven push", async () => {
+  // The errors are told by their constructor: `instanceof` beside `Reflect.ownKeys` waits for #8589.
   const subject = `
     var array = new Array(-0), descriptor = Reflect.getOwnPropertyDescriptor(array, "length");
     var out = String(1 / descriptor.value) + ":" + String(descriptor.writable)
@@ -171,7 +172,7 @@ it("seeds ArrayCreate length directly and uses native insertion for a proven pus
     array.push(7, 11);
     out += ":" + String(delete array[1]) + ":" + array.length;
     Object.defineProperty(array, "length", { writable: false });
-    try { array.push(19); } catch (e) { out += ":" + String(e instanceof TypeError); }
+    try { array.push(19); } catch (e) { out += ":" + String(e.constructor === TypeError); }
     out += ":" + String(Reflect.getOwnPropertyDescriptor(array, "length").writable);
     Object.defineProperty(Array.prototype, "3", { configurable: true, get: function () { return this.length; } });
     var inherited = new Array(4);
@@ -182,7 +183,7 @@ it("seeds ArrayCreate length directly and uses native insertion for a proven pus
     out += ":" + max.length + ":" + Reflect.ownKeys(max).join(",");
     function invalid(n) {
       try { return String(new Array(n).length); }
-      catch (e) { return String(e instanceof RangeError); }
+      catch (e) { return String(e.constructor === RangeError); }
     }
     out += ":" + invalid(-1) + invalid(1.5) + invalid(4294967296) + invalid(0 / 0);
     var growing = [];
@@ -194,14 +195,14 @@ it("seeds ArrayCreate length directly and uses native insertion for a proven pus
     out += ":" + growing.push(growing) + ":" + String(growing[4] === growing);
     out += ":" + Reflect.ownKeys(growing).join(",");
     var sealed = Object.seal([5]);
-    try { sealed.push(29); } catch (e) { out += ":" + String(e instanceof TypeError); }
+    try { sealed.push(29); } catch (e) { out += ":" + String(e.constructor === TypeError); }
     out += ":" + sealed.length + ":" + sealed[0];
     var aliased = [];
     function lockLength() {
       Object.defineProperty(aliased, "length", { writable: false });
       return 31;
     }
-    try { aliased.push(lockLength()); } catch (e) { out += ":" + String(e instanceof TypeError); }
+    try { aliased.push(lockLength()); } catch (e) { out += ":" + String(e.constructor === TypeError); }
     out += ":" + aliased.length + ":" + String(aliased.hasOwnProperty("0"));
 
   `;

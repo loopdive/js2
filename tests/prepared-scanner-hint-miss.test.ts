@@ -140,21 +140,23 @@ const rewrite = (mod: WasmModule) => specializeCursorGuards(mod, slots, rewriteC
 
 it("saves the exact descriptor on the fast path and keeps the resolver on every hint miss", () => {
   const hot = rewrite(fixture("hit"));
-  let savedBeforeFlags = false;
+  // (#8418) The hit publishes its descriptor once the flags are checked, so that the key and flag guards stay adjacent.
+  let savedAfterChecks = false;
   walkInstructionDag(hot.functions[1]!.body, (op) => {
     if (op.op !== "block") return;
-    savedBeforeFlags ||= op.body.some((step, i) => {
-      const next = op.body[i + 1];
+    savedAfterChecks ||= op.body.some((step, i) => {
+      const [cell, save, leave] = op.body.slice(i + 1);
       return (
-        step.op === "local.tee" &&
-        step.index === 2 &&
-        next?.op === "struct.get" &&
-        next.typeIdx === 2 &&
-        next.fieldIdx === 2
+        step.op === "br_if" &&
+        cell?.op === "local.get" &&
+        save?.op === "local.set" &&
+        save.index === 2 &&
+        leave?.op === "br" &&
+        leave.depth === 1
       );
     });
   });
-  expect(savedBeforeFlags).toBe(true);
+  expect(savedAfterChecks).toBe(true);
   for (const mode of ["hit", "empty", "wrong", "readonly", "accessor", "tombstone", "nonkey", "materialize"] as const) {
     const before = fixture(mode);
     const rejected = mode === "readonly" || mode === "accessor";
