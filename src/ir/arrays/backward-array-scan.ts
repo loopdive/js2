@@ -4,6 +4,7 @@ import { stripParens } from "../../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
+import { binary, propertyRead, thisRead } from "../analysis/property-patterns.js";
 import { irBool } from "../numeric/boolean-brand.js";
 import { onPreparedDynamicLane, type LaneResolver } from "../functions/function-object-lowering.js";
 import type { ScopeBinding } from "../from-ast.js";
@@ -18,12 +19,6 @@ const I32 = irVal({ kind: "i32" });
 const F64 = irVal({ kind: "f64" });
 const REF = irVal({ kind: "externref" });
 const BOOL = irBool();
-
-function field(raw: ts.Expression): { owner: ts.Expression; key: string } | undefined {
-  const expr = stripParens(raw);
-  if (ts.isPropertyAccessExpression(expr) && !expr.questionDotToken && ts.isIdentifier(expr.name))
-    return { owner: stripParens(expr.expression), key: expr.name.text };
-}
 
 function singleton(list: ts.VariableDeclarationList | ts.Expression | undefined, constant = false) {
   if (
@@ -69,18 +64,12 @@ export function backwardArrayScan(statement: ts.Statement, allowExclude = false)
   )
     return;
   const cursor = singleton(statement.initializer);
-  if (!cursor || !ts.isBinaryExpression(cursor.value) || cursor.value.operatorToken.kind !== ts.SyntaxKind.MinusToken)
-    return;
-  const last = field(cursor.value.left);
-  const step = stripParens(cursor.value.right);
-  const array = last && field(last.owner);
-  if (
-    last?.key !== "length" ||
-    array?.owner.kind !== ts.SyntaxKind.ThisKeyword ||
-    !ts.isNumericLiteral(step) ||
-    Number(step.text) !== 1
-  )
-    return;
+  const start = binary(cursor?.value, ts.SyntaxKind.MinusToken);
+  if (!cursor || !start) return;
+  const last = propertyRead(start.left);
+  const step = stripParens(start.right);
+  const array = thisRead(last?.owner);
+  if (last?.key !== "length" || array === undefined || !ts.isNumericLiteral(step) || Number(step.text) !== 1) return;
   const next = statement.incrementor && stripParens(statement.incrementor);
   if (
     !next ||
@@ -90,13 +79,8 @@ export function backwardArrayScan(statement: ts.Statement, allowExclude = false)
   )
     return;
   if (statement.condition) {
-    const condition = stripParens(statement.condition);
-    if (
-      !ts.isBinaryExpression(condition) ||
-      condition.operatorToken.kind !== ts.SyntaxKind.GreaterThanEqualsToken ||
-      !reads(condition.left, cursor.name)
-    )
-      return;
+    const condition = binary(statement.condition, ts.SyntaxKind.GreaterThanEqualsToken);
+    if (!condition || !reads(condition.left, cursor.name)) return;
     const floor = stripParens(condition.right);
     if (!ts.isNumericLiteral(floor) || Number(floor.text) !== 0) return;
   }
@@ -122,31 +106,19 @@ export function backwardArrayScan(statement: ts.Statement, allowExclude = false)
     fn.parameters.some(({ name }) => !ts.isIdentifier(name) || name.text === cursor.name || name.text === element.name)
   )
     return;
-  const source = field(element.value.expression);
-  if (
-    source?.owner.kind !== ts.SyntaxKind.ThisKeyword ||
-    source.key !== array.key ||
-    !reads(element.value.argumentExpression, cursor.name)
-  )
-    return;
-  const condition = stripParens(branch.expression);
-  const conjunction =
-    allowExclude &&
-    ts.isBinaryExpression(condition) &&
-    condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-      ? condition
-      : undefined;
-  const included = conjunction ? stripParens(conjunction.left) : condition;
-  if (!ts.isBinaryExpression(included) || included.operatorToken.kind !== ts.SyntaxKind.AmpersandToken) return;
-  const bits = field(included.left);
+  if (thisRead(element.value.expression) !== array || !reads(element.value.argumentExpression, cursor.name)) return;
+  const conjunction = allowExclude ? binary(branch.expression, ts.SyntaxKind.AmpersandAmpersandToken) : undefined;
+  const included = binary(conjunction?.left ?? branch.expression, ts.SyntaxKind.AmpersandToken);
+  if (!included) return;
+  const bits = propertyRead(included.left);
   if (!bits || !reads(bits.owner, element.name)) return;
   const exclude: MaskOperand[] = [];
   if (conjunction) {
     const not = stripParens(conjunction.right);
     if (!ts.isPrefixUnaryExpression(not) || not.operator !== ts.SyntaxKind.ExclamationToken) return;
-    const excluded = stripParens(not.operand);
-    if (!ts.isBinaryExpression(excluded) || excluded.operatorToken.kind !== ts.SyntaxKind.AmpersandToken) return;
-    const excludedBits = field(excluded.left);
+    const excluded = binary(not.operand, ts.SyntaxKind.AmpersandToken);
+    if (!excluded) return;
+    const excludedBits = propertyRead(excluded.left);
     if (
       excludedBits?.key !== bits.key ||
       !reads(excludedBits.owner, element.name) ||
@@ -165,7 +137,7 @@ export function backwardArrayScan(statement: ts.Statement, allowExclude = false)
     )
   )
     return;
-  return { array: array.key, bits: bits.key, operands, exclude };
+  return { array, bits: bits.key, operands, exclude };
 }
 
 /** Resolve all bindings before emitting any speculative reads. */

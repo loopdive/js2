@@ -1,17 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
 import { stripParens } from "../../shared/binding-writes.js";
-
-function field(raw: ts.Expression) {
-  const expr = stripParens(raw);
-  if (!ts.isPropertyAccessExpression(expr) || expr.questionDotToken || !ts.isIdentifier(expr.name)) return;
-  return { owner: stripParens(expr.expression), key: expr.name.text };
-}
-
-function receiverField(expr: ts.Expression) {
-  const property = field(expr);
-  return property?.owner.kind === ts.SyntaxKind.ThisKeyword ? property.key : undefined;
-}
+import { binary, propertyRead, thisRead } from "../analysis/property-patterns.js";
 
 function matchingSize(first: ts.Expression, second: ts.Expression) {
   return (
@@ -54,39 +44,25 @@ export function planCursorSliceAdvance(stmts: readonly ts.Statement[]) {
   if (fn.parameters.some(({ name }) => (name as ts.Identifier).text === bindingName)) return;
   const init = stripParens(declaration.initializer);
   if (!ts.isCallExpression(init) || init.questionDotToken || init.arguments.length !== 2) return;
-  const method = field(init.expression);
-  const input = method?.key === "slice" && receiverField(method.owner);
-  const position = receiverField(init.arguments[0]!);
-  const end = stripParens(init.arguments[1]!);
-  if (
-    !input ||
-    !position ||
-    input === position ||
-    !ts.isBinaryExpression(end) ||
-    end.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
-    receiverField(end.left) !== position
-  )
-    return;
+  const method = propertyRead(init.expression);
+  const input = method?.key === "slice" && thisRead(method.owner);
+  const position = thisRead(init.arguments[0]);
+  const end = binary(init.arguments[1], ts.SyntaxKind.PlusToken);
+  if (!input || !position || input === position || !end || thisRead(end.left) !== position) return;
   const amount = stripParens(end.right);
   if (
     !ts.isNumericLiteral(amount) &&
     (!ts.isIdentifier(amount) || !fn.parameters.some(({ name }) => (name as ts.Identifier).text === amount.text))
   )
     return;
-  const update = stripParens(advance.expression);
-  if (
-    !ts.isBinaryExpression(update) ||
-    update.operatorToken.kind !== ts.SyntaxKind.PlusEqualsToken ||
-    receiverField(update.left) !== position ||
-    !matchingSize(amount, stripParens(update.right))
-  )
-    return;
+  const update = binary(advance.expression, ts.SyntaxKind.PlusEqualsToken);
+  if (!update || thisRead(update.left) !== position || !matchingSize(amount, stripParens(update.right))) return;
   const result = stripParens(finish.expression);
   if (
     !ts.isCallExpression(result) ||
     result.questionDotToken ||
     result.arguments.length !== 2 ||
-    !receiverField(result.expression)
+    !thisRead(result.expression)
   )
     return;
   const operand = stripParens(result.arguments[1]!);

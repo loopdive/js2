@@ -1,15 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
-
-function ownRead(expr: ts.Expression) {
-  return ts.isPropertyAccessExpression(expr) &&
-    !expr.questionDotToken &&
-    ts.isIdentifier(expr.name) &&
-    expr.expression.kind === ts.SyntaxKind.ThisKeyword
-    ? expr.name.text
-    : undefined;
-}
+import { propertyRead, thisRead } from "./property-patterns.js";
 
 function read(stmt: ts.Statement | undefined) {
   if (
@@ -27,14 +19,12 @@ function read(stmt: ts.Statement | undefined) {
     !initializer ||
     !ts.isCallExpression(initializer) ||
     initializer.questionDotToken ||
-    initializer.arguments.length !== 1 ||
-    !ts.isPropertyAccessExpression(initializer.expression) ||
-    initializer.expression.questionDotToken ||
-    !ts.isIdentifier(initializer.expression.name) ||
-    initializer.expression.name.text !== "charCodeAt"
+    initializer.arguments.length !== 1
   )
     return;
-  const input = ownRead(initializer.expression.expression);
+  const method = propertyRead(initializer.expression, "none");
+  if (method?.key !== "charCodeAt") return;
+  const input = thisRead(method.owner, "none");
   const index = initializer.arguments[0]!;
   if (
     !input ||
@@ -43,7 +33,7 @@ function read(stmt: ts.Statement | undefined) {
     !ts.isNumericLiteral(index.right)
   )
     return;
-  const position = ownRead(index.left);
+  const position = thisRead(index.left, "none");
   const offset = Number(index.right.text);
   if (!position || position === input || !Number.isInteger(offset) || offset < 0 || offset > 8) return;
   return { name: name.text, initializer, input, position, offset };

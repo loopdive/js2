@@ -2,6 +2,7 @@
 
 import { stripParens, hasDynamicScope } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { binary, propertyRead, thisRead } from "./property-patterns.js";
 
 interface RadixLoop {
   readonly position: string;
@@ -22,11 +23,7 @@ const id = (expression: ts.Expression | undefined): ts.Identifier | undefined =>
   const node = stripParens(expression);
   return ts.isIdentifier(node) ? node : undefined;
 };
-const binary = (expression: ts.Expression | undefined, operator: ts.SyntaxKind): ts.BinaryExpression | undefined => {
-  if (!expression) return;
-  const node = stripParens(expression);
-  return ts.isBinaryExpression(node) && node.operatorToken.kind === operator ? node : undefined;
-};
+const thisMember = (expression: ts.Expression | undefined) => thisRead(expression, "read");
 
 function variable(statement: ts.Statement | undefined, count: number) {
   return statement &&
@@ -46,30 +43,14 @@ function assignment(statement: ts.Statement | undefined): ts.BinaryExpression | 
   return inner && ts.isExpressionStatement(inner) ? binary(inner.expression, K.EqualsToken) : undefined;
 }
 
-function member(expression: ts.Expression): string | undefined {
-  const access = stripParens(expression);
-  return ts.isPropertyAccessExpression(access) &&
-    !ts.isOptionalChain(access) &&
-    access.expression.kind === K.ThisKeyword &&
-    ts.isIdentifier(access.name)
-    ? access.name.text
-    : undefined;
-}
-
 function charRead(expression: ts.Expression | undefined) {
   if (!expression) return;
   const call = stripParens(expression);
   if (!ts.isCallExpression(call) || ts.isOptionalChain(call) || call.arguments.length !== 1) return;
-  const access = stripParens(call.expression);
-  if (
-    !ts.isPropertyAccessExpression(access) ||
-    ts.isOptionalChain(access) ||
-    !ts.isIdentifier(access.name) ||
-    access.name.text !== "charCodeAt"
-  )
-    return;
-  const input = member(access.expression);
-  const position = member(call.arguments[0]!);
+  const method = propertyRead(call.expression, "read");
+  if (method?.key !== "charCodeAt") return;
+  const input = thisMember(method.owner);
+  const position = thisMember(call.arguments[0]);
   if (input && position && input !== position) return { input, position };
 }
 
@@ -156,7 +137,7 @@ export function planAsciiRadixLoop(loop: ts.ForStatement, checker: ts.TypeChecke
   const update = binary(incrementor, K.CommaToken);
   const counterUpdate = update && increment(update.left);
   const cursorUpdate = update && increment(update.right);
-  const position = cursorUpdate && member(cursorUpdate);
+  const position = thisMember(cursorUpdate);
   if (
     !limitTest ||
     !matches(limitTest.left, counter.name) ||

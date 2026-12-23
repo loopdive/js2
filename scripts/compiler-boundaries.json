@@ -19778,6 +19778,14 @@
       "nextBoundary": "Move the binding-aware radix proof with the scanner planner."
     },
     {
+      "path": "src/ir/analysis/property-patterns.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "acorn-performance",
+      "nextBoundary": "Move the shared source patterns with the TypeScript frontend facade."
+    },
+    {
       "path": "src/ir/analysis/scanner-lookahead.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

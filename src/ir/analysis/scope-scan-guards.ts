@@ -2,24 +2,12 @@
 import { stripParens } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { backwardArrayScan } from "../arrays/backward-array-scan.js";
+import { binary, propertyRead, thisRead } from "./property-patterns.js";
 import { prototypeMethodCandidate } from "./prototype-method-targets.js";
-
-function property(raw: ts.Expression | undefined) {
-  const expr = raw && stripParens(raw);
-  if (expr && ts.isPropertyAccessExpression(expr) && !expr.questionDotToken && ts.isIdentifier(expr.name))
-    return { owner: stripParens(expr.expression), key: expr.name.text };
-}
-
-function binary(node: ts.Expression | undefined, operator: ts.SyntaxKind) {
-  const expr = node && stripParens(node);
-  return expr && ts.isBinaryExpression(expr) && expr.operatorToken.kind === operator ? expr : undefined;
-}
 
 function invokedField(raw: ts.Expression) {
   const call = stripParens(raw);
-  if (!ts.isCallExpression(call) || call.questionDotToken || call.arguments.length) return;
-  const field = property(call.expression);
-  if (field?.owner.kind === ts.SyntaxKind.ThisKeyword) return field.key;
+  if (ts.isCallExpression(call) && !call.questionDotToken && !call.arguments.length) return thisRead(call.expression);
 }
 
 function bitGetter(fn: ts.FunctionExpression) {
@@ -28,7 +16,7 @@ function bitGetter(fn: ts.FunctionExpression) {
   const test = binary(ret.expression, ts.SyntaxKind.GreaterThanToken);
   if (!test || !ts.isNumericLiteral(test.right) || Number(test.right.text) !== 0) return;
   const mask = binary(test.left, ts.SyntaxKind.AmpersandToken);
-  const bits = property(mask?.left);
+  const bits = propertyRead(mask?.left);
   if (!mask || !bits) return;
   const scan = invokedField(bits.owner);
   const operand = stripParens(mask.right);
@@ -51,9 +39,9 @@ function collect(source: ts.SourceFile) {
       fn.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)
     )
       continue;
-    const field = property(set.left);
+    const field = propertyRead(set.left);
     if (!field) continue;
-    const descriptor = field.key === "get" ? property(field.owner) : undefined;
+    const descriptor = field.key === "get" ? propertyRead(field.owner) : undefined;
     const getter = descriptor && bitGetter(fn);
     const scan = fn.body.statements.length === 1 && backwardArrayScan(fn.body.statements[0]!, true);
     const id = prototypeMethodCandidate(fn) ?? "scope-closure:" + source.fileName + ":" + fn.getStart(source);
@@ -99,9 +87,8 @@ function literalDemand(stmt: ts.Statement | undefined) {
   const then = stmt.thenStatement;
   const action = ts.isBlock(then) && then.statements.length === 1 ? then.statements[0] : then;
   if (!action || !ts.isExpressionStatement(action) || !ts.isCallExpression(action.expression)) return;
-  const effect = property(action.expression.expression);
   if (
-    effect?.owner.kind !== ts.SyntaxKind.ThisKeyword ||
+    thisRead(action.expression.expression) === undefined ||
     action.expression.questionDotToken ||
     !action.expression.arguments.every(inertArgument)
   )
@@ -118,9 +105,8 @@ function literalDemand(stmt: ts.Statement | undefined) {
   });
   const first = tests[0];
   if (!first || !tests.every((test) => test && test.name.text === first.name.text)) return;
-  const field = property(guard.left);
   return {
-    field: field?.owner.kind === ts.SyntaxKind.ThisKeyword ? field.key : undefined,
+    field: thisRead(guard.left),
     name: first.name,
     literals: tests.map((test) => test!.literal),
     condition: stripParens(guard.left),
@@ -131,7 +117,7 @@ function negativeMask(raw: ts.Expression) {
   const expr = stripParens(raw);
   if (!ts.isPrefixUnaryExpression(expr) || expr.operator !== ts.SyntaxKind.ExclamationToken) return;
   const mask = binary(expr.operand, ts.SyntaxKind.AmpersandToken);
-  const bits = property(mask?.left);
+  const bits = propertyRead(mask?.left);
   if (!mask || !bits) return;
   const scan = invokedField(bits.owner);
   const operand = stripParens(mask.right);
@@ -158,7 +144,8 @@ export function planScopeScanGuards(stmts: readonly ts.Statement[], start: numbe
   const previous = stmts[start - 1];
   if (!previous || !ts.isVariableStatement(previous) || previous.declarationList.declarations.length !== 1) return;
   const [name] = previous.declarationList.declarations;
-  if (!name || !ts.isIdentifier(name.name) || name.name.text !== first.name.text || !property(name.initializer)) return;
+  if (!name || !ts.isIdentifier(name.name) || name.name.text !== first.name.text || !propertyRead(name.initializer))
+    return;
   const { getters, scans } = candidates(first.name.getSourceFile());
   const a = getters.get(first.field),
     b = getters.get(second.field);

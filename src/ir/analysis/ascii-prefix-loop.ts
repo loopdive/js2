@@ -3,6 +3,7 @@
 import { ts } from "../../ts-api.js";
 import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
 import { proveTriviaShape } from "./ascii-trivia-shape.js";
+import { thisRead } from "./property-patterns.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -19,15 +20,7 @@ export interface PrefixPlan {
   readonly lastFlag?: string;
 }
 
-const thisMember = (expression: ts.Expression): string | undefined => {
-  const node = stripParens(expression);
-  return ts.isPropertyAccessExpression(node) &&
-    ts.isIdentifier(node.name) &&
-    !node.questionDotToken &&
-    node.expression.kind === ts.SyntaxKind.ThisKeyword
-    ? node.name.text
-    : undefined;
-};
+const thisMember = (expression: ts.Expression) => thisRead(expression, "read");
 const identifier = (expression: ts.Expression, name: string) => {
   const node = stripParens(expression);
   return ts.isIdentifier(node) && node.text === name;
