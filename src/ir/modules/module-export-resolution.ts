@@ -43,7 +43,8 @@ export interface ModuleExports {
   /**
    * `module`'s initializer runs before any other module's code that reads its bindings: it is on no import cycle and
    * no module on one imports it, directly or not, so its own prologue may create them. A module that imports no other
-   * counts too, although one on a cycle may import it: this path evaluates it before every module that does (#8616).
+   * counts too, although one on a cycle may import it: it runs before every module that does, and a read by a function
+   * such a module's own imports called earlier is refused (#8828, `early-module-reads.ts`).
    */
   initializesBeforeItsReaders(module: ts.SourceFile): boolean;
   /** Whether `module` imports itself, so that code of it may read its bindings under other names. */

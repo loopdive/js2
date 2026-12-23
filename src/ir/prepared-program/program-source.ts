@@ -44,6 +44,7 @@ import { buildIrUnitTypeMap } from "../propagate.js";
 import { buildIrModuleInitPlan } from "../modules/module-init-plan.js";
 import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
+import { refuseEarlyModuleReads } from "../modules/early-module-reads.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
 import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
@@ -1305,6 +1306,7 @@ function sourceInventoryOptions(
     ...input.inventoryOptions,
     entrySource: input.entrySource,
     checker: input.checker,
+    evaluationOrder: true,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
     resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
   };
@@ -1420,13 +1422,10 @@ export function prepareIrProgramSources(
       );
     }
     const sourceMapProjector =
-      sourceMapCatalog === undefined
-        ? undefined
-        : createSourceMapProjector(inventory, sourceMapCatalog, sourceMapStartupOccurrences(identity, startup));
+      sourceMapCatalog &&
+      createSourceMapProjector(inventory, sourceMapCatalog, sourceMapStartupOccurrences(identity, startup));
     const sourceMapSources =
-      sourceMapProjector === undefined
-        ? undefined
-        : new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
+      sourceMapProjector && new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, moduleInitStatements, startup);
     const exportedBindings = new Set(
@@ -1543,6 +1542,7 @@ export function prepareIrProgramSources(
       literalCode: code,
     };
     refuseUnloweredImports(units, diagnostic);
+    refuseEarlyModuleReads(units, diagnostic);
     for (const unit of inventory.terminalUnits) {
       diagnostic.active = unit.id;
       if (functions.some((fn) => fn.unitId === unit.id)) continue;

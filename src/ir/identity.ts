@@ -53,6 +53,7 @@ import {
   functionDisplayName,
   objectMemberDisplayName,
 } from "./classes/class-method-names.js";
+import { moduleEvaluationOrder, requestsNoModule } from "./modules/module-evaluation-order.js";
 export { privateMemberMangledName } from "./classes/class-method-names.js";
 import { classDefinitionExpressions, directFunctionKey } from "./classes/class-definition-expressions.js";
 import type { IrPreparationFailure } from "./outcomes.js";
@@ -164,6 +165,8 @@ export interface BuildIrUnitInventoryOptions {
   readonly compilerOriginAt?: (sourceFile: ts.SourceFile, offset: number) => CompilerSourceOrigin | undefined;
   /** Exact dependency edges when a compiler driver already resolved the graph. */
   readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** (#8828) Order the sources as startup evaluates them (`moduleEvaluationOrder`), not by name. */
+  readonly evaluationOrder?: boolean;
   /** Optional checker used to resolve module edges before the syntactic fallback. */
   readonly checker?: ts.TypeChecker;
   /**
@@ -377,7 +380,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
       const dependency = bySourceFile.get(dependencyFile);
       if (dependency && dependency !== source) dependencies.add(dependency);
     }
-    return [...dependencies].sort((a, b) => compareCanonicalText(a.sourceKey, b.sourceKey));
+    return [...dependencies];
   }
 
   const resolve = (moduleSpecifier: ts.StringLiteral): void => {
@@ -418,6 +421,7 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
     }
   };
   for (const statement of source.sourceFile.statements) {
+    if (options.evaluationOrder && requestsNoModule(statement)) continue;
     if (
       (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
       statement.moduleSpecifier &&
@@ -433,10 +437,10 @@ function sourceDependencies<T extends { sourceFile: ts.SourceFile; sourceKey: st
       resolve(statement.moduleReference.expression);
     }
   }
-  return [...dependencies].sort((a, b) => compareCanonicalText(a.sourceKey, b.sourceKey));
+  return [...dependencies];
 }
 
-/** Dependency-first SCC order; canonical source-key order breaks every tie. */
+/** Dependency-first SCC order; canonical source-key order breaks every tie, unless the caller asks for `evaluationOrder`. */
 function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: string; kind: IrSourceKind }>(
   keyed: readonly T[],
   options: BuildIrUnitInventoryOptions,
@@ -446,7 +450,9 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   const lexical = [...keyed].sort(compareSource);
   const byKey = new Map(lexical.map((source) => [source.sourceKey, source]));
   const bySourceFile = new Map(lexical.map((source) => [source.sourceFile, source]));
-  const edges = new Map(lexical.map((source) => [source, sourceDependencies(source, byKey, bySourceFile, options)]));
+  const requested = (source: T): readonly T[] => sourceDependencies(source, byKey, bySourceFile, options);
+  if (options.evaluationOrder) return moduleEvaluationOrder(lexical, requested);
+  const edges = new Map(lexical.map((source) => [source, [...requested(source)].sort(compareSource)]));
   const indices = new Map<T, number>();
   const lowLinks = new Map<T, number>();
   const stack: T[] = [];
