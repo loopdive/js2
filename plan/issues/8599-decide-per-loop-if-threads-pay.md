@@ -1,0 +1,114 @@
+---
+id: 8599
+title: "Decide per number loop whether threads pay: proof and cost estimate"
+status: ready
+sprint: Backlog
+created: 2026-12-22
+updated: 2026-12-22
+priority: medium
+horizon: l
+complexity: L
+feasibility: medium
+reasoning_effort: high
+task_type: performance
+area: ir
+language_feature: loops
+goal: performance
+related: [8379, 8394, 8495, 8510]
+origin: "Project lead, 2026-12-22: start threads at program start if the compiler finds code that profits, and decide by estimated costs and by how often the code runs"
+---
+
+# Decide per number loop whether threads pay: proof and cost estimate
+
+## Problem
+
+Threads on shared linear memory make number loops 2 to 3.5 times as fast (#8510), but only loops with enough work. A
+loop that is too short gets slower: waking a sleeping helper costs more than the loop. Somebody has to decide per loop,
+and the program must not lose anything where threads do not pay.
+
+This is a pool of real threads, started once at the start of the program. Green threads would not help: they take turns
+on one core, so a calculation gets no faster.
+
+The program stays single-threaded for JavaScript and does not see the pool. `SharedArrayBuffer` and `Atomics` are #1354.
+
+## Numbers to start from
+
+From #8510, measured with a pool that already runs, on a machine with a load of 55 to 101. All limits are rough.
+
+| Helpers | Handing over a loop | Work per loop that pays |
+| --- | --- | --- |
+| awake (they wait actively and keep a core busy) | at most 0.4 µs | from about 1 µs |
+| asleep | 5 to 9 µs | from about 0.2 ms, clearly from 2 ms |
+
+Two cases are still to be measured there: sleeping helpers with several small blocks per thread, and runs of short loops
+with gaps of 5, 20 and 100 µs.
+
+## Plan
+
+### 1. Proof: which loops may be divided
+
+A question of its own next to `src/ir/analysis/loop-dependence.ts` (PR 8461, extended for #8394). The proof of #8394 is
+about neighbouring iterations and is not enough:
+
+- accesses outside the inner loop count as harmless there because the copies run in the old order;
+- distances are computed modulo 2^32;
+- it covers one outer loop around one inner loop, and a matrix product should divide the third loop, outside of both;
+- `i * n + j` with an unknown `n`, and a bound that is a parameter, have no form yet;
+- two arrays count as different only when both allocations are visible. Otherwise a check in front of the loop has to
+  compare their byte ranges and take the ordinary loop when they overlap.
+
+A sum over the iterations is not divided: another order of the additions gives other bits (#7668).
+
+### 2. Estimate when compiling: which loops get a divided version
+
+- Work of one iteration, from the IR operations of the body. Inner loops count with their iterations.
+- How often the loop runs: the estimate of 10 per loop depth, passed on over calls, that `src/codegen/ir-inline.ts` uses
+  for inlining (`callGraphAndHotness`). It works on finished Wasm functions, so the rule has to move to where both can
+  use it.
+- A loop whose iterations are known and whose work is below the lower limit gets no divided version.
+- A program without a divided loop has no pool, no shared memory and not one byte more.
+
+### 3. Check at run time: divide this time or not
+
+At the loop's entry the iterations are known. `iterations * work of one iteration` is compared with a limit:
+
+- the lower limit while helpers are awake, which one word in shared memory says;
+- the higher limit while they sleep;
+- no helpers, because the host has none: always the ordinary loop.
+
+Below the limit the ordinary loop runs and nobody is woken. This is ADR-0023 B: static proof, check at the entry, general
+path.
+
+### 4. How long helpers stay awake
+
+After a loop the helpers wait actively for a short bounded time, so a run of short loops pays for waking once. That time
+keeps cores busy and costs the rest of the program, so it belongs in the estimate: only where the loop sits in another
+loop, or the next divided loop is near.
+
+## Who does what
+
+| Part | Owner |
+| --- | --- |
+| Proof, estimate, check at the entry (this issue) | session "Abhängigkeitsanalyse in IR" |
+| Pool, handing out iterations, waiting for the end, contract with the host (#8510) | session "Linear memory backend für IR" |
+
+## Order
+
+After #8394 (its proof is the base) and after number loops run on `f64x2` on linear memory (#8495). One thread still
+loses more elsewhere: #8510 names array benchmarks that are 46 to 490 times slower than V8.
+
+## Hosts
+
+Project lead, 2026-12-22: "Threads erstmal in Node testen. Oder auch in Wasm-Time, je nachdem." So Node comes first and
+Wasmtime may follow. No other host gets a pool for now, and there the program runs as today.
+
+Wasm cannot start a thread itself, so the host starts the pool. A browser would also need cross-origin isolation for
+shared memory, and its main thread may not sleep while it waits.
+
+## Acceptance
+
+- Every result has the same bits as with one thread, with 1, 2, 4 and 8 threads.
+- No program of the benchmarks gets slower than with the pool switched off, measured on a quiet machine, beyond the noise
+  of the measurement.
+- A matrix product with 200 rows is at least 1.5 times as fast with two threads.
+- A program without a divided loop is identical byte for byte.
