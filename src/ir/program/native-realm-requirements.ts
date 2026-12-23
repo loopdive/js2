@@ -408,7 +408,9 @@ const pinnedMembers =
         // (#8150) The constructor's own members its keys name stay reachable either way.
         const statics = methods(ctor, "named");
         if (!addressesPrototype && !queriesPrototype) return statics;
-        if (!readsPrototype) return [prototype, ...statics];
+        // A held wrapper prototype needs its implicit conversion methods
+        // even when a descriptor write, rather than a read, exposes it.
+        if (!readsPrototype) return [prototype, ...statics, ...methods(prototype, "named", always)];
       }
       return [
         ctor,
