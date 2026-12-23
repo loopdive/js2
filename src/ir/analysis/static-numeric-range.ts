@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../../ts-api.js";
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import type { TypeOracle } from "../../checker/oracle.js";
 import { loopBodyMutatesIndexOrArray } from "./loop-shape.js";
 
@@ -171,15 +172,11 @@ function isIncreasingLoopIncrement(
   expression: ts.Expression,
   declaration: ts.VariableDeclaration,
 ): boolean {
-  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression)) {
-    return (
-      expression.operator === ts.SyntaxKind.PlusPlusToken &&
-      ts.isIdentifier(expression.operand) &&
-      ctx.oracle.variableDeclarationOf(expression.operand) === declaration
-    );
-  }
-  if (!ts.isBinaryExpression(expression) || !ts.isIdentifier(expression.left)) return false;
-  if (ctx.oracle.variableDeclarationOf(expression.left) !== declaration) return false;
+  const written = directlyWrittenIdentifier(expression);
+  if (written === undefined || ctx.oracle.variableDeclarationOf(written) !== declaration) return false;
+  if (ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression))
+    return expression.operator === ts.SyntaxKind.PlusPlusToken;
+  if (!ts.isBinaryExpression(expression)) return false;
   if (expression.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken) {
     const step = staticIntegerRangeInner(ctx, expression.right, new Set([declaration]));
     return step !== undefined && step.min === step.max && step.min > 0;

@@ -134,6 +134,11 @@
       "path": "tests/issue-6789-trampoline-null-this.test.ts",
       "guards": "an extracted method called with no receiver (`const m = obj.m; m()`, object-literal at function and module scope, and class) throws a CATCHABLE TypeError instead of trapping inside __obj_meth_tramp_*, the instance survives, and a method that never reads `this` (or an empty one) still runs without a spurious throw",
       "broken_by": "#2025's fix regressed silently: the trampoline's this-usage was captured while the method body was still empty (not yet compiled) and that stale `false` was reused by the finalize rebuild, dropping the TypeError arm. tests/issue-2025.test.ts went red on main (1 of 6) without any PR touching it, because it is in no gating lane (#6783)"
+    },
+    {
+      "path": "tests/issue-8657-prepared-checks-on-test262.test.ts",
+      "guards": "the Prepared self-checks (JS2WASM_VALIDATE_PREPARED=1) hold on real Test262 files: every Test262 worker of the queue compiles with them off, so this is the queue's only run of all of them on such programs",
+      "broken_by": "nothing yet, a stated exception to criterion 1: #8657 moved checks behind the switch that until then also ran in the Test262 workers. About 15 s per file, 45 s in all (2026-12-23, 4 cores)"
     }
   ]
 }

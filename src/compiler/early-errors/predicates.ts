@@ -6,7 +6,7 @@
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
-import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
 export const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -299,8 +299,7 @@ export function hasOptionalChain(node: ts.Expression): boolean {
 }
 
 export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableStatement {
-  if (!ts.isVariableStatement(node)) return false;
-  return (node.declarationList.flags & ts.NodeFlags.Using) !== 0;
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
 }
 
 // Each of the three predicates below is a pure function of a node's ancestor

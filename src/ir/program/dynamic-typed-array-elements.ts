@@ -92,6 +92,16 @@ export function copyElements(
   ];
 }
 
+/** (#8571) `steps` where the Number `count` of elements to copy is above 0. */
+export function whereAny(b: ObjectStaticBuilders, count: IrValueId, steps: IrInstr[]): IrInstr[] {
+  const [none, any] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(0, none),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: none, result: any, resultType: BOOLEAN },
+    statementIf(any, steps),
+  ];
+}
+
 /**
  * (#8120) {@link copyElements} of the TypedArray `source` through a new TypedArray that takes the range first, as
  * `source` and `target` may share a buffer: SetTypedArrayFromTypedArray's clone of the source (§23.2.3.26.1) and

@@ -1,27 +1,57 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`
- * and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1, §25.3.2.1), and DataView.prototype's
- * accessors by the callee's identity (GetViewValue and SetViewValue, §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry.
+ * (#7932) The buffer family on the dynamic-value legalization, beside Date (`dynamic-date.ts`): `new ArrayBuffer(…)`,
+ * (#8365) `new SharedArrayBuffer(…)` and `new DataView(…)` with the realm's constructor as callee (§25.1.4.1,
+ * §25.2.3.1, §25.3.2.1), and DataView.prototype's accessors by the callee's identity (GetViewValue and SetViewValue,
+ * §25.3.1.5-6); (#8168) the host's DetachArrayBuffer entry; (#8571) ArrayBuffer.prototype's transfers (§25.1.6.7-8).
  *
  * This module writes the steps that can run the program's code, in the specification's order (ToNumber of an index, a
  * length or a value, ToBoolean of `littleEndian`); the realm's bodies own every step on the internal slots, the
  * RangeErrors included (`realm-buffer-bodies.ts`).
  */
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  BUFFER_CREATION,
   DATA_VIEW_ACCESSES,
-  REALM_BRAND,
+  SHARED_BUFFER_CREATION,
+  type BufferTransferMethod,
   type DataViewMethod,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  realmCall,
+  requiresNew,
+  typeErrorAnswer,
+  unlessUndefined as valueUnlessUndefined,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { holdsObject, i32Const } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
-import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+
+/**
+ * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
+ * its form of varying length is called.
+ */
+export const BYTE_BUFFERS = {
+  ArrayBuffer: { brand: REALM_BRAND.arrayBuffer, create: BUFFER_CREATION.ArrayBuffer, varying: "resizable" },
+  SharedArrayBuffer: {
+    brand: REALM_BRAND.sharedArrayBuffer,
+    create: SHARED_BUFFER_CREATION.SharedArrayBuffer,
+    varying: "growable",
+  },
+} as const;
+export type ByteBuffer = keyof typeof BYTE_BUFFERS;
+
+/** The brands of the buffers a view of `program` may be on. */
+export const viewedBufferBrands = (program: LegalizationProgram): RealmBrand =>
+  holdsFamily(program, "sharedBuffer")
+    ? anyBrand(BYTE_BUFFERS.ArrayBuffer.brand, BYTE_BUFFERS.SharedArrayBuffer.brand)
+    : BYTE_BUFFERS.ArrayBuffer.brand;
 
 type Arm = (result: IrValueId) => IrInstr[];
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -52,17 +82,27 @@ export function unlessUndefined(
   return [...b.anyKind(instr, ["undefined"], value, test), statementIf(test, absent, present())];
 }
 
-/** `new ArrayBuffer(length, options)`: an options object may ask for a resizable buffer, which is not modelled. */
-function arrayBuffer(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], result: IrValueId) {
+/**
+ * `new ArrayBuffer(length, options)` or its shared sibling: an options object may ask for a buffer of varying length,
+ * which is not modelled.
+ */
+function byteBuffer(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  name: ByteBuffer,
+  args: readonly IrValueId[],
+  result: IrValueId,
+) {
   const [byteLength, options] = args;
+  const { create: contract, varying } = BYTE_BUFFERS[name];
   const create: Arm = (r) => {
     const length = b.fresh();
-    return [...toIndex(b, instr, byteLength, length), realmCall("js.object.create-array-buffer", [length], r)];
+    return [...toIndex(b, instr, byteLength, length), realmCall(contract, [length], r)];
   };
   const object = options === undefined ? undefined : holdsObject(b, instr, options);
   if (object === undefined || object.known === false) return create(result);
-  const resizable: Arm = (r) => b.abort(instr, "ArrayBuffer options (a resizable buffer)", r);
-  return [...object.instrs, b.branch(object.cond, resizable, create, result, CARRIER)];
+  const varies: Arm = (r) => b.abort(instr, `${name} options (a ${varying} buffer)`, r);
+  return [...object.instrs, b.branch(object.cond, varies, create, result, CARRIER)];
 }
 
 /**
@@ -77,7 +117,7 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
     const [offset, view] = [b.fresh(), b.fresh()];
     return [
       ...toIndex(b, instr, byteOffset, offset),
-      realmCall("js.object.create-data-view", [buffer, offset], view),
+      realmCall(BUFFER_CREATION.DataView, [buffer, offset], view),
       ...unlessUndefined(b, instr, byteLength, () => {
         const length = b.fresh();
         return [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];
@@ -85,7 +125,8 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
       carried(view, r),
     ];
   };
-  return requireBrand(b, instr, buffer, b.kinds.kindsOf(buffer), REALM_BRAND.arrayBuffer, message, create, result);
+  const brands = viewedBufferBrands(b.program);
+  return requireBrand(b, instr, buffer, b.kinds.kindsOf(buffer), brands, message, create, result);
 }
 
 /**
@@ -102,17 +143,41 @@ export const DETACH_ARRAY_BUFFER_ENTRY = "__js2wasm_detach_array_buffer";
 export const hostDetachArrayBuffer = (b: ObjectStaticBuilders, instr: Call): IrInstr[] =>
   holdsFamily(b.program, "buffer") ? [realmCall("js.object.detach-array-buffer", [instr.args[0]!])] : [];
 
+/**
+ * (#8571) `transfer(newLength)` or `transferToFixedLength(newLength)` on the call's receiver (§25.1.6.7-8): ToIndex of
+ * a given length, then the realm's ArrayBufferCopyAndDetach, whose detachment check follows it. The two differ only
+ * for a resizable buffer, which the realm does not make.
+ */
+export function bufferTransfer(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: BufferTransferMethod,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver, args } = call;
+  const transfer: Arm = (r) => {
+    const byteLength = b.fresh();
+    const ownLength: Arm = (s) => [numberConst(NaN, s)];
+    const given = (): Arm => (s) => toIndex(b, instr, args[0], s);
+    return [
+      ...valueUnlessUndefined(b, instr, args[0], { absent: ownLength, present: given }, byteLength, F64),
+      realmCall("js.object.transfer-array-buffer", [receiver, byteLength], r),
+    ];
+  };
+  return requireReceiverBrand(b, call, BYTE_BUFFERS.ArrayBuffer.brand, "ArrayBuffer", name, transfer, result);
+}
+
 /** `new` of the realm's buffer constructor `ctor`; its call without `new` is the TypeError. */
 export function dynamicBufferConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
-  ctor: RealmConstructor<"buffer">,
+  ctor: RealmConstructor<"buffer" | "sharedBuffer">,
   args: readonly IrValueId[],
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, ctor.name, result);
   if (withoutNew) return withoutNew;
-  return ctor.name === "ArrayBuffer" ? arrayBuffer(b, instr, args, result) : dataView(b, instr, args, result);
+  return ctor.name === "DataView" ? dataView(b, instr, args, result) : byteBuffer(b, instr, ctor.name, args, result);
 }
 
 /**

@@ -61,8 +61,8 @@ refused by name.
 
 ## Result
 
-62 of the 80 files of `language/statements/using` pass on 2026-12-23 with main `066892b20c`, 30 in the full run on main
-`e5731fa4c2`. 27 of them are negative syntax tests, which the change does not touch; of the 53 others 35 pass, 3 before.
+61 of the 80 files of `language/statements/using` pass on 2026-12-23 with main `066892b20c`, 30 in the full run on main
+`e5731fa4c2`. 27 of them are negative syntax tests, which the change does not touch; of the 53 others 34 pass, 3 before.
 
 Defects of shared code that came up and are fixed here:
 
@@ -73,14 +73,19 @@ Defects of shared code that came up and are fixed here:
   a program with closures, so a disposal had nothing to call. The setup now follows the calls themselves
   (`planNativeSourceClosureRequirements`, #8737).
 - **The early errors of `let` and `const` missed `using`**: the name `let`, a catch or function parameter of the same
-  name, and a `var` of the same name in a `for` body. Fifteen checks each tested two flag bits; they now ask
+  name, a `var` of the same name in a `for` body, and in a loop head a pattern or a missing initializer. Fifteen checks each tested two flag bits; they now ask
   `isVarDeclarationList`, and the special arms for `using` that repeated them are gone.
 
-The 18 files left:
+A `using` whose name shadows a variable in scope is refused, by the one check `let` and `const` have
+(`refuseRedeclaration` in `from-ast.ts`): the scope would answer a read before the declaration with the outer variable.
+#8532 is to lift it for all three.
+
+The 19 files left:
 
 | Files | Why |
 | --- | --- |
-| 9 | read before the declaration (TDZ), refused for `let` and `const` alike |
+| 9 | a read before the declaration (TDZ), which aborts for `let` and `const` alike |
+| 1 | `syntax/using-outer-inner-using-bindings.js`: a name that shadows another (#8532) |
 | 4 | a module or a top-level `using` in one |
 | 2 | async functions and async generators (#8333, #8459) |
 | 3 | one each: completion value of `eval`, a `Symbol.dispose` key on a generator function, `await` as a name |

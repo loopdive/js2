@@ -76,7 +76,7 @@ one loop without a case per kind.
 ## Result
 
 2026-12-23, `TEST262_COMPILER_PATH=ir` code path (`scripts/ir-census/prepared-census.mts --harness real`), target
-standalone, before: the full run of 2026-12-22 on main `e5731fa4c2`; after: this branch with main `277c559c33`.
+standalone, before: the full run of 2026-12-22 on main `e5731fa4c2`; after: this branch with main `0077f74c1a`.
 
 | Files | Before | After |
 | --- | --- | --- |
