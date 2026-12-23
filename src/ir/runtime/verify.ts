@@ -25,6 +25,7 @@ import type { PreparedIrFunction as IrFunction } from "./contracts/prepared.js";
 import type { IrClassShape, IrType } from "../core/types.js";
 import { collectTerminatorUses, forEachInstrDeep, forEachNestedBuffer } from "../core/nodes.js";
 import { asVal, irTypeEquals } from "../core/types.js";
+import { isFrameViewed } from "../core/frame-forms.js";
 import { irSupportRef, closureSignatureEquals } from "../core/types.js";
 // #4605 — the module-level declared-type tables and the rules that read them.
 // `verifyIrFunction` stays standalone: the tables arrive as an optional
@@ -2394,13 +2395,12 @@ function checkRoadmapCarrierRule(instr: RoadmapCarrierInstr, blockId: number, ct
       return;
     }
     case "coerce.from_externref": {
-      // (#8348) The externref view of a cell or a closure, back to the reference: nothing else has this view.
+      // (#8348) The externref view a native frame holds, back to the reference: nothing else has this view.
       const from = valKindOf(typeOf, instr.value);
-      const to = instr.resultType?.kind;
       if (from !== null && from !== "externref")
         roadmapError(ctx, blockId, `coerce.from_externref operand must be externref, got ${from}`);
-      if (to !== undefined && to !== "boxed" && to !== "closure")
-        roadmapError(ctx, blockId, `coerce.from_externref resultType must be a cell or a closure, got ${to}`);
+      if (instr.resultType && !isFrameViewed(instr.resultType))
+        roadmapError(ctx, blockId, `coerce.from_externref to ${instr.resultType.kind}, which has no frame view`);
       return;
     }
     default: {

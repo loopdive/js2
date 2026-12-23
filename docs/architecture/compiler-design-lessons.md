@@ -201,7 +201,7 @@ vibe. State-in-IR is what makes a multi-backend pipeline debuggable: you can
 dump the module right before each backend diverges and diff it.
 
 **Our state.** The `BackendEmitter` trait (`src/ir/backend/emitter.ts`) with
-`wasmgc-emitter`, `linear-emitter`, and a `bytecode-emitter` is precisely
+`neutral-emitter`, `linear-emitter`, and a `bytecode-emitter` is precisely
 this seam, and the "vec" group already proves it abstracts a real second/
 third backend (#1714). `type-coercion.ts` is, in effect, our type-legalizer
 (externref boxing, i32↔f64, null/undefined-in-f64-context).
