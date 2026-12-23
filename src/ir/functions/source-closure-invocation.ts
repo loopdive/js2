@@ -16,6 +16,7 @@ import {
   type IrPlanningDiagnosticOwner,
   type IrPlanningIdentityContext,
 } from "../planning-identity.js";
+import { isMemberClosure } from "../classes/class-values.js";
 import { endsExpectedArguments } from "./parameter-entry-bindings.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
 import {
@@ -45,9 +46,13 @@ export function fixedClosureParameters(
     | ts.ArrowFunction
     | ts.MethodDeclaration
     | ts.GetAccessorDeclaration
-    | ts.SetAccessorDeclaration,
+    | ts.SetAccessorDeclaration
+    | ts.ConstructorDeclaration,
   signature: IrClosureSignature,
 ): Pick<NonNullable<IrFunction["closureSubtype"]>, "parameters"> {
+  // (#8329) Only its trampoline calls a class member's closure, with every parameter of its contract.
+  if (isMemberClosure(node))
+    return { parameters: { kind: "fixed", count: signature.params.length, publicLength: signature.params.length } };
   if (
     node.parameters.length !== signature.params.length ||
     node.parameters.some(
