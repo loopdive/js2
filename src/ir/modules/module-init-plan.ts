@@ -318,7 +318,9 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
         }
         const names = bindingNames(declaration.name);
         const identifier = ts.isIdentifier(declaration.name);
-        const objectProperty = input.evalVarProperty ? "eval" : input.scriptVarProperty?.(declaration);
+        const objectProperty = input.evalVarProperty
+          ? "eval"
+          : input.scriptVarProperty?.(declaration) && (input.createdProperties?.includes(names[0]!) ? "created" : true);
         const globalBindingId =
           identifier && !objectProperty ? irModuleGlobalBindingId(sourceId, declarationOrdinal) : null;
         const tdzBindingId = identifier ? irModuleTdzGlobalBindingId(sourceId, declarationOrdinal) : null;

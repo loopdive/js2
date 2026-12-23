@@ -14,6 +14,11 @@ area: ir
 language_feature: temporal
 goal: ir-full-coverage
 sprint: current
+# 2026-12-23: three lines each. The drivers hand the library's sources over (one spread, one call, two imports);
+# everything they call lives in src/ir/realm-library/ and src/compiler/realm-library-supply.ts.
+loc-budget-allow:
+  - src/compiler.ts
+  - src/ir/prepared-program/program-source.ts
 related: [8341, 8557, 8594, 8625, 8647, 8664, 8710, 8718]
 ---
 

@@ -2467,8 +2467,7 @@ export function makeIrLegacyModuleBindingResolver(
       valueKind =
         options.lexicalHome &&
         options.allowHostExterns === false &&
-        lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
-        !ts.isExternalModule(lexical.getSourceFile())
+        lexical.getSourceFile().flags & ts.NodeFlags.JavaScriptFile
           ? ({ kind: "dynamic" } as const)
           : ({ kind: "string" } as const);
     }

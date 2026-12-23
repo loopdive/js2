@@ -43,6 +43,7 @@ import {
 } from "./module-bindings.js";
 import { IrUnsupportedError } from "../outcomes.js";
 import { moduleDeclares } from "./module-declares.js";
+import { ownSources } from "../realm-library/program-parts.js";
 
 /** The types the resolver has a typed `let`/`const` storage for: none for a union of them or a BigInt. */
 const TYPED_LEXICAL_STORAGE = ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLike;
@@ -72,10 +73,11 @@ export function irOwnedScriptVarHome(
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
   entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
-  const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
+  const own = ownSources(startupSources);
+  const soleSource = own.length === 1 ? own[0] : undefined;
   const internalSources =
-    storesDynamic && entrySource && startupSources.length > 1 && entryExportsOnlyLocalBindings(checker, entrySource)
-      ? new Set(startupSources.filter((source) => source !== entrySource))
+    storesDynamic && entrySource && own.length > 1 && entryExportsOnlyLocalBindings(checker, entrySource)
+      ? new Set(own.filter((source) => source !== entrySource))
       : undefined;
   // (#7715) A leaf's initializer runs before any importer can call back into it. Internal importers read the same
   // source-owned slot, including for exported bindings. A public forwarding boundary still uses the existing ABI.

@@ -3,7 +3,13 @@
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
-import { bindsRealm, moduleInitPlanFields, type IrModuleInitPlan, type IrModuleInitBindingIntent } from "./startup.js";
+import {
+  describesGlobalObject,
+  moduleInitPlanFields,
+  namesRealmProperty,
+  type IrModuleInitPlan,
+  type IrModuleInitBindingIntent,
+} from "./startup.js";
 import type { IrSiteId, IrInstr } from "../core/nodes.js";
 import type {
   IrSourceMapSpan,
@@ -415,11 +421,10 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
-  const realmPlans = program.startup.filter(bindsRealm);
+  if (program.startup.filter(describesGlobalObject).length > 1)
+    invalid("more than one startup source describes the global object");
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
-    const ownsOnlyRealm = source.kind === "entry" && realmPlans.length === 1 && realmPlans[0] === plan;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
     const original = program.inventory.terminalUnits.filter(
       (unit) => unit.sourceId === source.id && unit.kind === "module-init",
@@ -435,7 +440,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
       if (binding.objectProperty !== undefined) {
         const name = binding.names[0];
         if (
-          binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) ||
+          !namesRealmProperty(binding, plan) ||
           binding.declarationKind !== "var" ||
           !binding.mutable ||
           binding.initialization !== "undefined-at-instantiation" ||
@@ -445,35 +450,29 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           typeof name !== "string" ||
           name.length === 0 ||
           scriptProperties.has(name) ||
-          plan.invocation.target !== "standalone" ||
-          (startupScripts.length !== 1 && !ownsOnlyRealm)
+          plan.invocation.target !== "standalone"
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
-        scriptProperties.add(name!);
+        if (binding.objectProperty !== "created") scriptProperties.add(name!);
       }
       for (const id of [binding.globalBindingId, binding.tdzBindingId])
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
     }
     const { createdProperties: created, declaredProperties: declared } = plan;
-    // The global object's keys of the startup Script (`sources`: the startup it must be alone in): distinct names.
-    const invalidRealmKeys = (
-      names: readonly string[] | undefined,
-      excluded: ReadonlySet<string>,
-      sources: readonly IrModuleInitPlan[],
-    ): boolean =>
+    // The global object's keys of the startup Script: distinct names.
+    const invalidRealmKeys = (names: readonly string[] | undefined, excluded: ReadonlySet<string>): boolean =>
       names !== undefined &&
       (!Array.isArray(names) ||
         names.length === 0 ||
         new Set(names).size !== names.length ||
         names.some((name) => typeof name !== "string" || name.length === 0 || excluded.has(name)) ||
         plan.invocation.target !== "standalone" ||
-        plan.invocation.kind === "called" ||
-        (sources.length !== 1 && !ownsOnlyRealm));
-    if (invalidRealmKeys(created, scriptProperties, program.startup))
+        plan.invocation.kind === "called");
+    if (invalidRealmKeys(created, scriptProperties))
       invalid(`startup source ${source.id} has an invalid created Script property`);
     if (
-      invalidRealmKeys(declared, new Set(), startupScripts) ||
+      invalidRealmKeys(declared, new Set()) ||
       (declared !== undefined && [...scriptProperties].some((name) => !declared.includes(name)))
     )
       invalid(`startup source ${source.id} has invalid declared Script properties`);
@@ -656,7 +655,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
-      (binding.objectProperty === (plan.invocation.kind === "called" ? "eval" : true)
+      (namesRealmProperty(binding, plan)
         ? binding.globalBindingId !== null || binding.declarationKind !== "var"
         : typeof binding.globalBindingId !== "string" ||
           !binding.globalBindingId ||

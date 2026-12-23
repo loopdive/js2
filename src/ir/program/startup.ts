@@ -22,8 +22,8 @@ export interface IrModuleInitBindingIntent {
   readonly declarationKind: IrModuleBindingDeclarationKind;
   readonly mutable: boolean;
   readonly initialization: "undefined-at-instantiation" | "tdz";
-  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. */
-  readonly objectProperty?: true | "eval";
+  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. (#8373) `created`: a property of `createdProperties` that a realm library makes before the Script runs, so the `var` adds none. */
+  readonly objectProperty?: true | "eval" | "created";
   readonly globalBindingId: IrBindingId | null;
   readonly tdzBindingId: IrBindingId | null;
   readonly start: number;
@@ -118,19 +118,20 @@ export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] 
   ),
 ];
 
-/** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
-export function bindsRealm(plan: IrModuleInitPlan): boolean {
-  return (
-    plan.invocation.kind !== "none" ||
-    plan.executable ||
-    plan.bindings.length !== 0 ||
-    plan.liveSeeds.length !== 0 ||
-    plan.evaluations.length !== 0 ||
-    plan.exports.length !== 0 ||
-    plan.createdProperties !== undefined ||
-    plan.declaredProperties !== undefined
-  );
-}
+/** Whether `binding` names a realm property its source can have: a called eval's, or the startup Script's. */
+export const namesRealmProperty = (
+  { objectProperty, names }: IrModuleInitBindingIntent,
+  { invocation, createdProperties }: IrModuleInitPlan,
+): boolean =>
+  invocation.kind === "called"
+    ? objectProperty === "eval"
+    : objectProperty === true || (objectProperty === "created" && createdProperties?.includes(names[0]!) === true);
+
+/** Whether the source describes properties of the realm's global object, which one Script alone does. */
+export const describesGlobalObject = (plan: IrModuleInitPlan): boolean =>
+  plan.createdProperties !== undefined ||
+  plan.declaredProperties !== undefined ||
+  plan.bindings.some(({ objectProperty }) => objectProperty === true);
 
 /** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
 export function runsAtStartup(plan: IrModuleInitPlan): boolean {

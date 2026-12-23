@@ -34,6 +34,7 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
+  libraryNames: readonly string[],
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -47,7 +48,7 @@ export function scriptVarProperties(
   let readsUnstoredKeys = false;
   if (!script.isDeclarationFile) {
     // (#8042) A global eval's var of the same name is the script var's property: it reads and writes its storage.
-    const observed = new Set<string>(evalGlobalNames);
+    const observed = new Set<string>([...evalGlobalNames, ...libraryNames]);
     // The keys the source spells next to the global object.
     const spelled = new Set<string>();
     // (#8414) Those of them whose presence it tests (`"x" in this`, `Object.hasOwn(this, "x")`).
@@ -162,12 +163,15 @@ export function scriptVarProperties(
           (scriptReceiverWrites && (source.text.includes("eval") || source.text.includes("with"))))
       )
         visit(source);
+    // (#8373) A realm library creates its properties before the Script runs; a `var` of the name finds them there.
+    for (const name of libraryNames) implicit.add(name);
     const unavailable = new Set<string>();
     for (const statement of script.statements) {
       for (const entry of moduleInitBindings(statement, "with-for-in-of-heads")) {
         if (!("name" in entry)) continue;
         const { name, declaration } = entry;
-        if (dynamicScope || !(globalEscapes || observed.has(name.text))) continue;
+        const fromLibrary = libraryNames.includes(name.text);
+        if ((dynamicScope && !fromLibrary) || !(globalEscapes || observed.has(name.text))) continue;
         if (
           isProvidedGlobalName(name.text) ||
           REALM_GLOBAL_NAMES.has(name.text) ||
@@ -189,7 +193,8 @@ export function scriptVarProperties(
           continue;
         }
         declarations.add(declaration);
-        names.add(name.text);
+        if (fromLibrary) receiverSymbols.add(symbol);
+        else names.add(name.text);
       }
     }
     for (const name of unavailable) names.delete(name);
@@ -203,8 +208,10 @@ export function scriptVarProperties(
       names.add(name);
       implicit.delete(name);
     }
-    for (const declaration of declarations)
-      if (!names.has((declaration.name as ts.Identifier).text)) declarations.delete(declaration);
+    for (const declaration of declarations) {
+      const { text } = declaration.name as ts.Identifier;
+      if (unavailable.has(text) || !(names.has(text) || libraryNames.includes(text))) declarations.delete(declaration);
+    }
     // ToPropertyDescriptor consults the live object, including fields absent until a write creates them.
     // These are property keys only. A reference to eval still prevents claiming bare identifiers.
     if (globalDescriptor && !dynamicScope) {
@@ -308,7 +315,10 @@ export function scriptVarProperties(
      */
     declaredIn: (file: ts.SourceFile) =>
       file === script && scriptGoal
-        ? { declaredProperties: scriptGlobalDeclarationKeys(script), readsUnstoredKeys }
+        ? {
+            declaredProperties: scriptGlobalDeclarationKeys(script)?.filter((name) => !libraryNames.includes(name)),
+            readsUnstoredKeys,
+          }
         : undefined,
   };
 }

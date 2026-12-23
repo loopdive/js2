@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { librariesFirst } from "../realm-library/program-parts.js";
 import { ts } from "../../ts-api.js";
 import { prepareSourceClosureInvocations } from "../functions/source-closure-invocation.js";
 import { prepareObjectCreateProof } from "../../frontend/builtins/prepare-object-create.js";
@@ -46,7 +47,7 @@ import { preparedModuleInitPopulations } from "../modules/module-init.js";
 import { createModuleExports } from "../modules/module-export-resolution.js";
 import { refuseUnloweredImports } from "../modules/prepared-import-refusals.js";
 import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "../eval/literal-dynamic-code.js";
-import { moduleInitPlanFields, type IrModuleInitPlan } from "../program/startup.js";
+import { moduleInitPlanFields, namesRealmProperty, type IrModuleInitPlan } from "../program/startup.js";
 import { prepareDeclarationValueGlobals, prepareSourceGlobals } from "./program-source-globals.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "../modules/module-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "../ast-lowering-plans.js";
@@ -293,8 +294,7 @@ function sourceMapStartupOccurrences(
         binding.initialization !== (kind === "var" ? "undefined-at-instantiation" : "tdz") ||
         names.length !== expectedNames.length ||
         names.some((name, ordinal) => name !== expectedNames[ordinal]) ||
-        (binding.objectProperty !== undefined &&
-          (binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) || kind !== "var")) ||
+        (binding.objectProperty !== undefined && (!namesRealmProperty(binding, plan) || kind !== "var")) ||
         binding.globalBindingId !==
           (identifier && !binding.objectProperty ? irModuleGlobalBindingId(plan.sourceId, index) : null) ||
         binding.tdzBindingId !==
@@ -1316,7 +1316,10 @@ function sourceInventoryOptions(
     entrySource: input.entrySource,
     checker: input.checker,
     nestedClassMemberClosures: createsFunctionObjects(input.policy),
-    resolvedDependencies: new Map([...(input.inventoryOptions?.resolvedDependencies ?? []), ...siteDependencies]),
+    resolvedDependencies: librariesFirst(input.sourceFiles, [
+      ...(input.inventoryOptions?.resolvedDependencies ?? []),
+      ...siteDependencies,
+    ]),
   };
 }
 

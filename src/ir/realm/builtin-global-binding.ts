@@ -41,6 +41,7 @@ import {
   isUnheldGlobalName,
   realmGlobalMayHold,
 } from "../program/builtin-prototype-keys.js";
+import { ownSources, partOf, programParts } from "../realm-library/program-parts.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -400,6 +401,16 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   return facts;
 }
 
+/** (#8373) `answer` of the part of the program an identifier belongs to. */
+function perPart<T>(
+  sourceFiles: readonly ts.SourceFile[],
+  answer: (part: readonly ts.SourceFile[]) => (identifier: ts.Identifier) => T,
+): (identifier: ts.Identifier) => T {
+  if (programParts(sourceFiles).length === 1) return answer(sourceFiles);
+  const answers = new Map(programParts(sourceFiles).map((part) => [part, answer(part)]));
+  return (identifier) => answers.get(partOf(sourceFiles, identifier))!(identifier);
+}
+
 /**
  * How a name nothing in the closed source graph binds resolves ({@link UnboundGlobalName}): absent where no code can
  * create it as a global property. `closedSites` are the callees of the literal dynamic-code sites whose texts are
@@ -411,7 +422,9 @@ export function unboundProgramGlobal(
   closedSites: ReadonlySet<ts.Node>,
   lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
 ): (identifier: ts.Identifier) => UnboundGlobalName | undefined {
-  return builtinGlobalFacts(checker, sourceFiles).unboundGlobal(closedSites, lexicalEvalSources);
+  return perPart(sourceFiles, (part) =>
+    builtinGlobalFacts(checker, part).unboundGlobal(closedSites, lexicalEvalSources),
+  );
 }
 
 /**
@@ -447,7 +460,7 @@ export function mayWriteGlobalKey(
   name: string,
   closedSites: ReadonlySet<ts.Node>,
 ): boolean {
-  return builtinGlobalFacts(checker, sourceFiles).mayWriteKey(name, closedSites);
+  return builtinGlobalFacts(checker, ownSources(sourceFiles)).mayWriteKey(name, closedSites);
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */
@@ -455,7 +468,7 @@ export function pristineBuiltinGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).pristine;
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part).pristine);
 }
 
 /**
@@ -487,7 +500,7 @@ export function foldsBuiltinMember(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).foldsBuiltinMember;
+  return perPart(sourceFiles, (part) => builtinGlobalFacts(checker, part).foldsBuiltinMember);
 }
 
 /**
