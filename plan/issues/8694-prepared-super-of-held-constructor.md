@@ -63,6 +63,9 @@ The program already knows which constructors it holds as values: `heldConstructo
 - `unlessSubclassMade` (`dynamic-regexp-test.ts`) reads `builtinHeritages` too. Once #8663 puts RegExp on the list, it must
   ask the same question as `super(…)`: one function answers "which built-ins can `super(…)` make".
 
+- A heritage that is a proxy is #8693's; PR 8584 later merges the question it asks of the proxy's innermost target into its
+  helper. This issue does not touch it.
+
 ### Acceptance criteria
 
 - `class T extends C` with `C` each of the TypedArray constructors, `Object` and the wrappers, through a parameter, an array
