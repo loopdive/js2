@@ -4,7 +4,7 @@
 // An object that declares the method itself needs none, and one without Object.prototype on its chain has none.
 import { describe, expect, it } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
-import { declaresMemberOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { mayReadRootOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
 import { programObjects } from "../src/ir/objects/source-plain-objects.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -17,7 +17,7 @@ const holdsObject = (source: string): boolean => {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
-  const lane = { declaresMember: declaresMemberOf(checker) };
+  const lane = { mayReadRoot: mayReadRootOf(checker) };
   return programObjects(sourceFiles, false, globals, undefined, undefined, undefined, lane).realmFamilies.has("object");
 };
 
@@ -41,14 +41,28 @@ it.each([
   ["a read", "export const o = { a: 1 }; export const v = o.toString();", true],
   ["an own method", 'export const o = { toString() { return "z"; } }; export const v = o.toString();', false],
   ["an own property", "export const o = { toString: 5 }; export const v = o.toString;", false],
+  ["an array's own method", "export const v = [1].toString();", false],
+  ["a Symbol", 'export const f = (m: any) => (typeof m === "symbol" ? m.toString() : 1);', false],
+  ["an untyped receiver", "export const f = (m: any) => m.toString();", true],
   ["a write", "export const o: any = {}; o.toString = 5;", false],
 ])("holds Object.prototype for %s: %s", (_name, source, held) => expect(holdsObject(source)).toBe(held), SLOW);
 
-it(
-  "still ends by name where a deleted own method uncovers Object.prototype's",
-  () =>
+// The checker's answer only decides what the program holds. Where a value is not what its type says, the read finds no
+// Object.prototype and must end by name: an answer of `undefined` would be wrong.
+const CHANGED = "function change() { m = { a: 1 }; } if (typeof m === 'symbol') { change();";
+it.each([
+  ["a deleted own method", 'var o = { toString() { return "z"; } }; delete o.toString; var out = o.toString();'],
+  ["a call on a narrowed name", `var m = Symbol("s"), out = ""; ${CHANGED} out = m.toString(); }`],
+  ["a call on a narrowed parameter", `function f(m) { ${CHANGED} return m.toString(); } } var out = f(Symbol("s"));`],
+  [
+    "a read of a narrowed parameter",
+    `function f(m) { ${CHANGED} return m.toString; } } var out = "" + f(Symbol("s"));`,
+  ],
+])(
+  "ends by name for %s",
+  (_name, body) =>
     abortsAtRunTime(
-      'var o = { toString() { return "z"; } }; delete o.toString; var out = o.toString();',
+      body,
       runnerOptions(),
       "member read 'toString' of an object without it: Object.prototype's own, which the realm lacks",
       freshRealmOut,

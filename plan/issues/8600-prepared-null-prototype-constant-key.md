@@ -43,8 +43,11 @@ Measured on main `dfa39cd247`, 2026-12-23. `Object.prototype` was held only wher
 **Structure.** One question decides it: is the name a conversion method of Object.prototype (`objectPrototypeConversion`: `toString`, `valueOf`,
 `toLocaleString`)? The four places that spelled `"valueOf"` ask it instead.
 
-- `src/ir/objects/source-plain-objects.ts`: a member read of such a name, or an `in` test of one, holds the `object` family. A member the program
-  itself declares does not (`isProgramMember`, split out of `namesOwnKey`, which #8588 wrote for the same reason), and neither does a plain write.
+- `src/ir/objects/source-plain-objects.ts`: a member read of such a name, or an `in` test of one, holds the `object` family. A plain write does not.
+- `src/ir/dynamic/source-dynamic-contracts.ts`: `mayReadRootOf`, beside `declaresMemberOf` and over the same symbol query. The read counts only where
+  the checker resolves the name to the lib's `Object`, or to nothing. So a Symbol's or an array's own `toString` and one the program declares hold nothing.
+  Without this rule 100 of 118 control programs grew by 5.4 KB (median), because `assert.js` calls `message.toString()` behind `typeof message === "symbol"`.
+  A type can be wrong at run time. The rule only decides what the program holds, so such a read ends by name and never answers `undefined`.
 - `src/ir/program/dynamic-object-statics.ts`: `in` with such a constant key walks the held prototype.
 - `src/ir/program/native-realm-requirements.ts` and `native-object-access-requirements.ts`: the held method is the one the key names, and the key
   must stay the same between the program and its projection.

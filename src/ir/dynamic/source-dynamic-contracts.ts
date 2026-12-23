@@ -187,6 +187,12 @@ export const stringTypedOf =
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
 
+/** The declarations `checker` resolves the member `name` names to. */
+const memberDeclarations = (checker: ts.TypeChecker, name: ts.Node): readonly ts.Declaration[] =>
+  checker.getSymbolAtLocation(name)?.declarations ?? [];
+
+const isLibDeclaration = (declaration: ts.Declaration): boolean => declaration.getSourceFile().hasNoDefaultLib;
+
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
  * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
@@ -195,8 +201,24 @@ export const stringTypedOf =
 export const declaresMemberOf =
   (checker: ts.TypeChecker) =>
   (name: ts.Node): boolean => {
-    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
-    return declarations.length > 0 && declarations.every((declaration) => !declaration.getSourceFile().hasNoDefaultLib);
+    const declarations = memberDeclarations(checker, name);
+    return declarations.length > 0 && declarations.every((declaration) => !isLibDeclaration(declaration));
+  };
+
+/**
+ * (#8600) Whether the member `name` names may be Object.prototype's: `checker` resolves it to the lib's `Object`, or to
+ * nothing. A Symbol's `toString` or one the program declares is not: `programObjects`' `mayReadRoot`.
+ */
+export const mayReadRootOf =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = memberDeclarations(checker, name);
+    return (
+      declarations.length === 0 ||
+      declarations.some(
+        ({ parent }) => ts.isInterfaceDeclaration(parent) && parent.name.text === "Object" && isLibDeclaration(parent),
+      )
+    );
   };
 
 /**
@@ -653,6 +675,7 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      mayReadRoot: mayReadRootOf(checker),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.

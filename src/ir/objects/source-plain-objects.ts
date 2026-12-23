@@ -206,24 +206,22 @@ function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => b
   return operand !== undefined && stringTyped(operand);
 }
 
-/** The member `name` names is written plainly or resolved by the checker to the program's own property (`declaresMember`). */
-function isProgramMember(
+/**
+ * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
+ * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
+ */
+function namesOwnKey(
   name: ts.MemberName | ts.StringLiteralLike,
   declaresMember: ProgramLane["declaresMember"],
 ): boolean {
   const access = name.parent;
   return (
+    (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isPlainAssignmentTarget(access) || declaresMember?.(name) === true)
   );
 }
-
-/** (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the program's own is no built-in. */
-const namesOwnKey = (
-  name: ts.MemberName | ts.StringLiteralLike,
-  declaresMember: ProgramLane["declaresMember"],
-): boolean => (isStringHtmlMethod(name.text) || name.text === "toExponential") && isProgramMember(name, declaresMember);
 
 /** The key `access` names: its property name, or its string literal element key. */
 function memberKeyOf(
@@ -239,6 +237,7 @@ interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  readonly mayReadRoot?: (name: ts.Node) => boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -328,7 +327,8 @@ function writtenFamily(node: ts.Node): "array" | "bigint" | "regexp" | undefined
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
  * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
- * (#8588) whether the checker resolves a member name to a property only the program declares.
+ * (#8588) whether the checker resolves a member name to a property only the program declares. `lane.mayReadRoot`:
+ * (#8600) whether a member name may be Object.prototype's.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -337,7 +337,13 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  {
+    codeStrictness,
+    generatorObjects = false,
+    stringTyped = () => false,
+    declaresMember,
+    mayReadRoot = () => true,
+  }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -499,7 +505,8 @@ export function programObjects(
       if (
         objectPrototypeConversion(member) !== undefined &&
         !isFoldedTagName(memberKey) &&
-        !isProgramMember(memberKey, declaresMember)
+        !isPlainAssignmentTarget(memberRead) &&
+        mayReadRoot(memberKey)
       )
         realmFamilies.add("object");
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
