@@ -2,7 +2,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isUncoercible, type BuiltinCall, type InPlaceCall, type Call } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, localeStringRungs, tagAnswer } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, identityTest, localeStringRungs, receiverTagAnswer } from "./dynamic-builtin-methods.js";
 import {
   STRING_ELEMENTS,
   typedArrayElements,
@@ -17,8 +17,11 @@ import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { callbackCall, getNamed, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { holdsFamily, IS_OBJECT, objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
-import { sharedFunctionCall } from "./shared-function.js";
-import { ARRAY_TO_LOCALE_STRING_HELPER, ARRAY_TO_STRING_HELPER } from "./to-primitive-variants.js";
+import {
+  ARRAY_TO_LOCALE_STRING_HELPER,
+  ARRAY_TO_STRING_HELPER,
+  sharedConversionCall,
+} from "./to-primitive-variants.js";
 import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
 
 import { appendText, emptyText } from "./slot-instrs.js";
@@ -40,8 +43,8 @@ export const arrayJoin =
 
 /** Each present element is the receiver of its own toLocaleString, even when GetV needs a wrapper. */
 export function arrayToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  if (b.program.sharesFunctions)
-    return [sharedFunctionCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, [call.receiver], result, CARRIER)];
+  if (b.program.sharedToPrimitive)
+    return [sharedConversionCall(call.instr, ARRAY_TO_LOCALE_STRING_HELPER, [call.receiver], result, CARRIER)];
   return elementsToLocaleString(arrayLikeElements)(b, call, result);
 }
 
@@ -79,11 +82,11 @@ function elementToLocaleString(b: ObjectStaticBuilders, instr: Call, receiver: I
     b,
     [
       ...localeStringRungs(b.program).map((rung) => () => rung.test(b, elementCall)),
-      ...(b.program.sharesFunctions
+      ...(b.program.sharedToPrimitive
         ? [
             () =>
               identityTest(b, instr, realmMethodId("Array.prototype", "toLocaleString"), callee, (r) => [
-                sharedFunctionCall(instr, ARRAY_TO_LOCALE_STRING_HELPER, [receiver], r, CARRIER),
+                sharedConversionCall(instr, ARRAY_TO_LOCALE_STRING_HELPER, [receiver], r, CARRIER),
               ]),
           ]
         : []),
@@ -171,8 +174,8 @@ export function arrayToString(
   ];
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Array.prototype.toString receiver", undefined, object),
-    ...(b.program.sharesFunctions
-      ? [sharedFunctionCall(instr, ARRAY_TO_STRING_HELPER, [object], result, CARRIER)]
+    ...(b.program.sharedToPrimitive
+      ? [sharedConversionCall(instr, ARRAY_TO_STRING_HELPER, [object], result, CARRIER)]
       : joinOrTag(b, instr, object, objects, result)),
   ];
 }
@@ -214,6 +217,6 @@ function joinOrTag(
     ...read.instrs,
     read.get,
     b.intrinsic(instr, "js.value.is_function", [join], callable),
-    b.branch(callable, called, tagAnswer(b, b.program, instr, object, objects), result, CARRIER),
+    b.branch(callable, called, receiverTagAnswer(b, b.program, instr, object, objects), result, CARRIER),
   ];
 }

@@ -1,11 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { IrInstr } from "../nodes.js";
-import type { Instr } from "../../wasm/model/instructions.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 
-// #1713: exported as `emitConstInstr` so `WasmGcEmitter.emitConst` can delegate
+// #1713: exported as `emitConstInstr` so `NeutralEmitter.emitConst` can delegate
 // to this single const-lowering implementation (not duplicated).
-export function emitConstInstr(instr: Extract<IrInstr, { kind: "const" }>, out: Instr[], funcName: string): void {
+export function emitConstInstr(
+  instr: Extract<IrInstr, { kind: "const" }>,
+  out: LoweredInstr[],
+  funcName: string,
+): void {
   const v = instr.value;
   switch (v.kind) {
     case "i32":
