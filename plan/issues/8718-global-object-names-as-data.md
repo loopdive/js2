@@ -125,8 +125,8 @@ The last one grows since the program now holds the realm's names, to tell an unk
 is right, and the program went on to a wrong answer: this path gives a script's `var` a home of its own, which is `undefined`, where the
 declaration leaves the realm's `parseInt` in place. The fault is older (`var parseInt; typeof parseInt` alone read `undefined` on main too).
 
-- The right answer is not written twice: issue 7672 (PR 8678) gives such a `var` no home, so the name stays the realm's. It covers a `var` without a
-  value that nothing writes; the others are issue 8729.
+- The right answer is not written twice: issue 7672 (PR 8678, on main) gives such a `var` no home, so the name stays the realm's. It covers a `var`
+  without a value that nothing writes, and `varsOfRealmGlobals` leaves those out (`repeated`); the others are issue 8729.
 - Here a read of such a `var` that may run before the program has stored a value in it is refused by name, in every program. In a function the
   refusal is the function's: a program that never calls it runs (the test262 runner's own `evalScript` reads `eval`), one that calls it ends there.
   A `var` nobody reads, and a read after a store that always runs, work as before.
@@ -139,7 +139,9 @@ declaration leaves the realm's `parseInt` in place. The fault is older (`var par
 - No test262 file is lost: of the 37,819 script files with a `var` or a `for` none has an early read, neither at the top level nor in a declared function
   (544 more do not parse; the files alone, without the harness), and the 28 files that declare such a `var` have the verdicts they had on main
   83115f319d (18 pass; run before the second look).
-- Whoever merges second, this change or issue 7672: the names that issue leaves without a home must be left out in `varsOfRealmGlobals`.
+- A loop over a literal that spells an element or a key stores a value: `for (escape of [1])`, `for (escape in { a: 1 })`. One of issue 7672's rows,
+  `var parseFloat; parseFloat++`, is refused now: the update reads the built-in, so main's `NaN` was right only because `undefined + 1` is `NaN` too.
+- The two refusals by the name of such a `var`, that of PR 8678 and this one, are one function (`varOfRealmGlobalRefusal`).
 
 **A Module** counted its own `var` among the keys of the global object: `var x = 1; globalThis.x` stopped. It is `undefined` now.
 

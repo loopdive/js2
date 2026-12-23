@@ -3,7 +3,7 @@ import type { ts } from "../../ts-api.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 import { scriptGlobalDeclarations } from "../../shared/eval-declaration-names.js";
 import type { SourceGoalPlan } from "../functions/this-binding.js";
-import { STANDALONE_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
+import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "../program/startup.js";
 import type { scriptVarProperties } from "./script-var-properties.js";
 
@@ -20,10 +20,9 @@ function declaredGlobalKeys(
   if (goal === "module") return [];
   const { names, functions, exact } = scriptGlobalDeclarations(source);
   const known = goal === "script" && exact;
-  const ofRealm = (name: string): boolean => STANDALONE_GLOBAL_NAMES.includes(name);
   return [
-    ...names.filter((name) => ofRealm(name) && functions.has(name)),
-    ...names.filter((name) => !ofRealm(name)),
+    ...names.filter((name) => realmOwnsGlobal(name) && functions.has(name)),
+    ...names.filter((name) => !realmOwnsGlobal(name)),
   ].map((name) => ({ name, state: !known ? "undetermined" : stored?.has(name) ? "stored" : "declared" }));
 }
 

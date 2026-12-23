@@ -20,7 +20,7 @@ import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { DeclaredGlobalKey } from "../../shared/contracts/provided-global-name.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
-import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
+import type { RepeatedGlobals, ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 import type {
@@ -92,6 +92,7 @@ export interface BuildIrModuleInitPlanInput {
   /** (#8718) `IrModuleInitPlan.globalKeys` and `readsUnstoredGlobalKey`; absent: none. */
   readonly globalKeys?: readonly DeclaredGlobalKey[];
   readonly readsUnstoredGlobalKey?: boolean;
+  readonly repeatedGlobals?: RepeatedGlobals;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -299,7 +300,10 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       const kind = declarationKind(statement.declarationList);
       const statementBindingIds: IrBindingId[] = [];
       for (const declaration of statement.declarationList.declarations) {
-        if (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && sharesFunctionBinding(declaration)) {
+        if (
+          input.repeatedGlobals?.has(declaration) ||
+          (scriptVarModel === "with-for-in-of-heads" && !input.evalVarProperty && sharesFunctionBinding(declaration))
+        ) {
           declarationOrdinal++;
           continue;
         }
@@ -508,7 +512,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       scriptVarModel,
       declarationOrder,
       declarationOrdinal,
-      redeclared,
+      (binding) => redeclared.has(binding) || input.repeatedGlobals?.has(binding) === true,
       input.evalVarProperty === true,
     ),
   );
@@ -583,11 +587,11 @@ function nestedVarBindings(
   model: ScriptVarModel,
   declarationOrder: readonly IrModuleBindingDeclaration[],
   firstOrdinal: number,
-  redeclared: ReadonlyMap<ts.Node, number>,
+  ownsNoBinding: (declaration: IrModuleBindingDeclaration) => boolean,
   evalProperty: boolean,
 ): IrModuleInitBindingIntent[] {
   return declarationOrder.slice(firstOrdinal).flatMap((binding, index) => {
-    if (redeclared.has(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
+    if (ownsNoBinding(binding) || !isModuleInitGlobalDeclaration(binding, model)) return [];
     const declarationOrdinal = firstOrdinal + index;
     const name = binding.name as ts.Identifier;
     // A leaf of a top-level `let`/`const` pattern is lexical; every other binding here is a `var`.

@@ -81,6 +81,11 @@ it.each([
      out += Object.prototype.propertyIsEnumerable.call(o, "parse" + "Int") + ",";
      out += Object.prototype.propertyIsEnumerable.call(o, "esc" + "ape");`,
   ],
+  [
+    "(#7672) a var of a realm global nobody stores keeps the built-in",
+    `var Math; w = 1; var out = ""; for (var k in this) out += k + ",";
+     out += typeof Math + ("Math" in this) + ("Ma" + "th" in this);`,
+  ],
   ["a missing computed key beside a created one", `w = 1; var out = ("no" + "pe" in this) + "," + ("w" + "" in this);`],
 ])("%s", async (_name, body) => agreesWithNode(body, true, runnerOptions(), scriptRealmOut), SLOW);
 
@@ -127,9 +132,7 @@ it(
 );
 
 it.each([
-  ["never stored", `var parseInt; for (var k in this); var out = typeof parseInt;`],
-  ["beside a presence test", `var escape; var out = ("escape" in this) + typeof escape;`],
-  ["beside a created name", `var decodeURI; w = 1; for (var k in this); var out = typeof decodeURI;`],
+  ["read by its own update", `var parseFloat; parseFloat++; var out = parseFloat;`],
   ["in its own initializer", `var parseInt = parseInt || 3; for (var k in this); var out = typeof parseInt;`],
   ["stored under a condition", `var escape; for (var k in this) if (k === "x") escape = 1; var out = typeof escape;`],
   ["in a function called before the store", `var out = f(); var isNaN = 5; function f() { return typeof isNaN; }`],
@@ -157,11 +160,13 @@ it.each([
 it(
   "a function that reads such a var too early ends the program only where it is called",
   async () => {
-    const program = `var eval; var host = { run: function (text) { return eval(text); } };
-      function kind() { return typeof eval; }
-      if (typeof host.run !== typeof kind) throw 1;`;
+    const program = `var escape; var host = { run: function (text) { return escape(text); } };
+      function kind() { return typeof escape; }
+      if (typeof host.run !== typeof kind) throw 1; escape = kind;`;
     const bodies = await abortBodies(program, runnerOptions());
-    expect(bodies.join("\n")).toMatch(/kind.*existing eval.*\n.*existing eval|existing eval.*\n.*kind.*existing eval/);
+    expect(bodies.join("\n")).toMatch(
+      /kind.*existing escape.*\n.*existing escape|existing escape.*\n.*kind.*existing escape/,
+    );
     expect(await runPrepared(program, runnerOptions())).toBe("returned");
     await abortsAtRunTime(`${program} kind();`, runnerOptions());
   },

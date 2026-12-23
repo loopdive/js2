@@ -89,9 +89,10 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a top-level var", 'var eval = function (v) { return v; };\neval("1");', COMPILES],
     // (#8718) The call finds the built-in there: a `var` leaves it in place until a value is stored.
     ["a hoisted top-level var", 'eval("1");\nvar eval = function (v) { return v; };', EARLY_READ],
-    ["a top-level var without a value", 'var eval;\neval("1");', EARLY_READ],
+    // (#7672) Such a `var` binds nothing, but the call is still taken for one of it.
+    ["a top-level var without a value", 'var eval;\neval("1");', ordinaryCall("<module-init>")],
     ["a var hoisted out of a block", 'eval("1");\nif (true) { var eval = 1; }', ordinaryCall("<module-init>")],
-    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', EARLY_READ],
+    ["a top-level var seen from a function", 'function f() { eval("1"); }\nvar eval;', ordinaryCall("f")],
     ["an object pattern var", 'eval("1");\nvar { eval } = { eval: 1 };', ordinaryCall("<module-init>")],
     ["an array pattern var", 'eval("1");\nvar [eval] = [1];', ordinaryCall("<module-init>")],
     ["a hoisted top-level function", 'eval("1");\nfunction eval(v) { return v; }', ordinaryCall("<module-init>")],

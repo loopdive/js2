@@ -1,13 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { isNonReferenceName, isPlainAssignmentTarget } from "../../shared/binding-writes.js";
+import type { RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { ts } from "../../ts-api.js";
 import { resolvesBelowScript } from "../analysis/ast-scope.js";
 import { isAssignedByPatternOrForOfHead, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { moduleInitBindings } from "../modules/module-init-vars.js";
-import { STANDALONE_GLOBAL_NAMES } from "../program/builtin-prototype-keys.js";
-
-/** `var undefined` holds what the global does. */
-const BUILTIN_NAMES: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAMES.filter((name) => name !== "undefined"));
+import { realmOwnsGlobal } from "../program/builtin-prototype-keys.js";
 
 const CONDITIONAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.AmpersandAmpersandToken,
@@ -21,11 +19,12 @@ const CONDITIONAL_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([
 /** A node that runs whenever the one it belongs to does, or a list of nodes that may not. */
 type Step = ts.Node | readonly ts.Node[];
 
-/** Whether `node` is a loop over values the source lists, so its head stores one. */
-const loopsOverElements = (node: ts.ForInOrOfStatement): boolean =>
-  ts.isForOfStatement(node) &&
-  ts.isArrayLiteralExpression(node.expression) &&
-  node.expression.elements.some((element) => !ts.isSpreadElement(element));
+/** Whether `node` loops over an element or a key the source spells, so its head stores one. */
+const loopsOverSpelled = ({ expression }: ts.ForInOrOfStatement): boolean =>
+  ts.isArrayLiteralExpression(expression)
+    ? expression.elements.some((element) => !ts.isSpreadElement(element) && !ts.isOmittedExpression(element))
+    : ts.isObjectLiteralExpression(expression) &&
+      expression.properties.some(({ name }) => name && ts.isIdentifier(name) && name.text !== "__proto__");
 
 /** Whether any child of `node` may run without the others, or stop before its end. */
 const everyChildMayBeLeftOut = (node: ts.Node): boolean =>
@@ -62,7 +61,7 @@ function evaluationOrder(node: ts.Node): readonly Step[] {
   if (ts.isBindingElement(node)) return [...present(node.propertyName), present(node.initializer), node.name];
   if (ts.isShorthandPropertyAssignment(node)) return [present(node.objectAssignmentInitializer), node.name];
   if (ts.isForInStatement(node) || ts.isForOfStatement(node))
-    return loopsOverElements(node)
+    return loopsOverSpelled(node)
       ? [node.expression, node.initializer, [node.statement]]
       : [node.expression, [node.initializer, node.statement]];
   if (ts.isForStatement(node))
@@ -73,15 +72,21 @@ function evaluationOrder(node: ts.Node): readonly Step[] {
   return children.map((child, index) => (index < sure ? child : [child]));
 }
 
-/** The `var`s of `scripts` whose name is a global of the realm, by name: the declarations that store a value. */
-function varsOfRealmGlobals(scripts: readonly ts.SourceFile[]): ReadonlyMap<string, ReadonlySet<ts.Identifier>> {
+/**
+ * The `var`s of `scripts` whose name is a global of the realm, by name: the declarations that store a value. Not
+ * `var undefined`, which holds what the global does, nor (#7672) one in `repeated`, which has no home.
+ */
+function varsOfRealmGlobals(
+  scripts: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
+): ReadonlyMap<string, ReadonlySet<ts.Identifier>> {
   const vars = new Map<string, Set<ts.Identifier>>();
   const statements = scripts.flatMap((script) => [...script.statements]);
   for (const statement of statements)
     for (const binding of moduleInitBindings(statement, "with-for-in-of-heads")) {
-      if (!("name" in binding) || !BUILTIN_NAMES.has(binding.name.text)) continue;
+      if (!("name" in binding) || binding.name.text === "undefined" || !realmOwnsGlobal(binding.name.text)) continue;
       const declaration = ts.findAncestor(binding.name, ts.isVariableDeclaration)!;
-      if (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) continue;
+      if (repeated.has(declaration) || ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) continue;
       const storing = vars.get(binding.name.text) ?? new Set();
       const loop = declaration.parent.parent;
       if (declaration.initializer || ts.isForInStatement(loop) || ts.isForOfStatement(loop)) storing.add(binding.name);
@@ -105,14 +110,18 @@ function varsOfRealmGlobals(scripts: readonly ts.SourceFile[]): ReadonlyMap<stri
 export function earlyGlobalVarReads(
   scripts: readonly ts.SourceFile[],
   sources: readonly ts.SourceFile[],
+  repeated: RepeatedGlobals,
 ): (
   declaration: ts.FunctionLikeDeclaration | undefined,
   aborted: (fn: ts.FunctionLikeDeclaration) => boolean,
 ) => ts.Identifier | undefined {
-  const vars = varsOfRealmGlobals(scripts);
+  const vars = varsOfRealmGlobals(scripts, repeated);
   if (vars.size === 0) return () => undefined;
   const stores = (name: ts.Identifier): boolean =>
-    vars.get(name.text)!.has(name) || isPlainAssignmentTarget(name) || isAssignedByPatternOrForOfHead(name);
+    vars.get(name.text)!.has(name) ||
+    isPlainAssignmentTarget(name) ||
+    isAssignedByPatternOrForOfHead(name) ||
+    (ts.isForInStatement(name.parent) && name.parent.initializer === name);
   return (declaration, aborted) => {
     /** The first early read in `nodes`; `stored` holds the names with a value before it, and after it those they store. */
     const visit = (nodes: readonly ts.Node[], stored: Set<string>): ts.Identifier | undefined => {
