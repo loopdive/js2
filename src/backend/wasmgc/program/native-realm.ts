@@ -387,9 +387,7 @@ function beginRealm(
           ? "object-prototype-method"
           : "native";
     const supported =
-      index < catalog.bootstrap.length
-        ? behavior === "function-prototype" || behavior === "throw-type-error"
-        : call !== undefined && (behavior === "native" || call.implementation === "native");
+      index >= catalog.bootstrap.length || behavior === "function-prototype" || behavior === "throw-type-error";
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
     const properties = familyProperties(row, entryOf, seedsAccessors(row, requirements.description));
@@ -426,7 +424,7 @@ function beginRealm(
     {
       ...builtinRows,
       ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
-      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-keys")
+      ...(uses("js.object.set-integrity", "js.object.test-integrity", "js.object.own-symbols", "js.object.own-keys")
         ? { completeOwnKeys: true as const }
         : {}),
       ...(uses("js.object.prevent-extensions", "js.object.set-integrity")
@@ -1034,9 +1032,10 @@ export function fillNativeRealmResources(
       boxedBoolean: pack.strings.number!.values.types.boxedBoolean,
       layout: pack.strings.number!.flatten.stringPack.layout,
       ...(k.regexp ? { regexp: k.regexp } : {}),
+      ...(k.proxies ? { proxies: k.proxies } : {}),
     });
     k.collections?.fill(nativeBuiltinFunctionOperands(tx, k.kernel));
-    k.generators?.fill(k.kernel, k.layouts);
+    k.generators?.fill(k.kernel, k.layouts, k);
     k.promises?.fill();
     k.realmSymbols.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       anyStringTypeIdx: pack.strings.number!.flatten.stringPack.layout.anyStrTypeIdx,
