@@ -101,12 +101,16 @@ export interface IrModuleInitPlan {
    * sloppy write creates the key, or the source spells one nothing stores. The realm then knows the object's own keys.
    */
   readonly readsUnstoredGlobalKey?: true;
+  /** (#8862) The source owns a global of the dynamic value, into which its init stores `undefined` first. */
+  readonly storesUndefined?: true;
 }
 
 /** The fields `plan` holds: the required ones, then the optional ones it carries. */
 export const moduleInitPlanFields = (plan: IrModuleInitPlan): readonly string[] => [
   ...["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
-  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey"].filter((field) => Object.hasOwn(plan, field)),
+  ...["restrictedGlobalConflict", "globalKeys", "readsUnstoredGlobalKey", "storesUndefined"].filter((field) =>
+    Object.hasOwn(plan, field),
+  ),
 ];
 
 /** Whether the source instantiates the realm's Script; a literal Function body contributes a declaration-only unit. */
@@ -143,9 +147,25 @@ export function runsAtStartup(plan: IrModuleInitPlan): boolean {
   return plan.executable && plan.invocation.kind !== "called";
 }
 
-/** GlobalDeclarationInstantiation can throw even when there are no initializers. */
+/**
+ * (#8016) The host calls start-up as an export and nothing of ours stands between, so the module must keep "start-up
+ * once, then exports" itself. WASI start-up is such an export whatever the deferral.
+ */
+export function moduleEnforcesStartup(policy: IrModuleInitInvocationPolicy): boolean {
+  return policy.target !== "host" && (policy.kind === "deferred-export" || policy.kind === "wasi-start-export");
+}
+
+/**
+ * GlobalDeclarationInstantiation can throw even when there are no initializers, and (#8862) a dynamic binding without
+ * one is `undefined` only once the init has stored that.
+ */
 export function hasStartupWork(
-  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict">,
+  plan: Pick<IrModuleInitPlan, "evaluations" | "liveSeeds" | "restrictedGlobalConflict" | "storesUndefined">,
 ): boolean {
-  return plan.evaluations.length > 0 || plan.liveSeeds.length > 0 || plan.restrictedGlobalConflict === true;
+  return (
+    plan.evaluations.length > 0 ||
+    plan.liveSeeds.length > 0 ||
+    plan.restrictedGlobalConflict === true ||
+    plan.storesUndefined === true
+  );
 }
