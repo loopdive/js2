@@ -314,18 +314,17 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     { op: "i64.rem_s" },
     { op: "i32.wrap_i64" },
   ];
+  const fields = {
+    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies Instr[],
+    month: field(L_PACKED, 100n),
+    date: field(L_PACKED, 1n),
+    hours: field(L_MSDAY, 3600000n),
+    minutes: field(L_MSDAY, 60000n, 60n),
+    seconds: field(L_MSDAY, 1000n, 60n),
+    milliseconds: field(L_MSDAY, 1n, 1000n),
+  };
   const text = isoTextLocals(ctx, L_TMP + 1);
-  body.push(
-    ...isoDateText(ctx, text.at, {
-      year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }],
-      month: field(L_PACKED, 100n),
-      date: field(L_PACKED, 1n),
-      hours: field(L_MSDAY, 3600000n),
-      minutes: field(L_MSDAY, 60000n, 60n),
-      seconds: field(L_MSDAY, 1000n, 60n),
-      milliseconds: field(L_MSDAY, 1n, 1000n),
-    }),
-  );
+  body.push(...isoDateText(ctx, text.at, (name) => fields[name]));
 
   pushDefinedFunc(ctx, funcIdx, {
     name: "__date_iso_string",

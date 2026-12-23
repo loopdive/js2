@@ -43,11 +43,11 @@ export const isoTextLocals = ({ nativeStrDataTypeIdx }: IsoLayout, base: number)
     value: i32Local("value"),
   });
 
-/** The text of `fields`, each an i32 (the month from 1), as a `$NativeString`. */
+/** The text of the fields that `read` leaves as i32s (the month from 1), as a `$NativeString`. */
 export function isoDateText(
   { nativeStrTypeIdx, nativeStrDataTypeIdx }: IsoLayout,
   { out, n, value }: ReturnType<typeof isoTextLocals>["at"],
-  fields: Readonly<Record<IsoField, readonly Instr[]>>,
+  read: (field: IsoField) => readonly Instr[],
 ): Instr[] {
   const put = (unit: readonly Instr[]): Instr[] => [
     localGet(out),
@@ -84,13 +84,13 @@ export function isoDateText(
     localSet(out),
     i32Const(0),
     localSet(n),
-    ...fields.year,
+    ...read("year"),
     localSet(value),
     ...inRangeInstrs([localGet(value)], 0, 9999),
     ifEmpty(digits(4), signed),
     ...FIELDS.flatMap(([separator, field, count]) => [
       ...char(separator),
-      ...fields[field],
+      ...read(field),
       localSet(value),
       ...digits(count),
     ]),
@@ -105,19 +105,10 @@ export function isoDateText(
 /** `(year, month, …, milliseconds) -> externref`: the text of a valid time's fields, Numbers in `Date.UTC`'s order. */
 export function buildDateIsoString(layout: IsoLayout): { readonly locals: LocalDef[]; readonly body: Instr[] } {
   const { at, locals } = isoTextLocals(layout, DATE_UTC_DEFAULTS.length);
-  const field = (name: IsoField): Instr[] => [
+  const read = (name: IsoField): Instr[] => [
     localGet(DATE_COMPONENTS.indexOf(name)),
     { op: "i32.trunc_f64_s" },
     ...(name === "month" ? [i32Const(1), { op: "i32.add" } as Instr] : []),
   ];
-  const fields = {
-    year: field("year"),
-    month: field("month"),
-    date: field("date"),
-    hours: field("hours"),
-    minutes: field("minutes"),
-    seconds: field("seconds"),
-    milliseconds: field("milliseconds"),
-  };
-  return { locals, body: [...isoDateText(layout, at, fields), { op: "extern.convert_any" }] };
+  return { locals, body: [...isoDateText(layout, at, read), { op: "extern.convert_any" }] };
 }
