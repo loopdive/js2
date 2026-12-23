@@ -110,17 +110,17 @@ export const KIND_ORDER = Object.keys(TO_STRING_ARM) as readonly CarrierKind[];
 /**
  * How `+` (§13.15.3) takes each kind: a string makes the addition a concatenation, and any other primitive is summed
  * through ToNumber; (F2) an object's and a function's role is their ToPrimitive's (`ordinary-to-primitive.ts`), taken
- * first. (#7732) A BigInt concatenates through its ToString; its numeric `+` (BigInt::add, or a mixed sum's TypeError)
- * is the run-time abort. (#7934) A Symbol's is ToNumber's TypeError, where the other side is no string (a string
- * concatenates, and ToString of the Symbol throws there).
+ * first. (#7732) A BigInt concatenates through its ToString; (#8349) its numeric `+` is BigInt::add or a mixed sum's
+ * TypeError, decided inside the numeric arm (`bigintArithmeticOr`). (#7934) A Symbol's is ToNumber's TypeError, where
+ * the other side is no string (a string concatenates, and ToString of the Symbol throws there).
  */
-export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "abort" | "type-error" | "to-primitive">> = {
+export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "type-error" | "to-primitive">> = {
   number: "numeric",
   boolean: "numeric",
   string: "concat",
   undefined: "numeric",
   null: "numeric",
-  bigint: "abort",
+  bigint: "numeric",
   symbol: "type-error",
   function: "to-primitive",
   proxy: "to-primitive",

@@ -419,6 +419,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.bigint-from-string": declaration("js.object.bigint-from-string", [EXTERNAL], [EXTERNAL]),
   "js.object.bigint-from-number": declaration("js.object.bigint-from-number", [FLAGS], [EXTERNAL]),
   "js.object.bigint-to-string": declaration("js.object.bigint-to-string", [EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#8349) `a <operation> b` of two BigInt carriers (the operation a `BIGINT_ARITHMETIC` value), and a BigInt's
+  // ordering (-1, 0, 1) against another BigInt or against a Number (NaN where the Number is NaN).
+  "js.object.bigint-arithmetic": declaration("js.object.bigint-arithmetic", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.bigint-compare": declaration("js.object.bigint-compare", [EXTERNAL, EXTERNAL], [FLAGS]),
+  "js.object.bigint-compare-number": declaration("js.object.bigint-compare-number", [EXTERNAL, FLAGS], [FLAGS]),
   // (#7732) `typeof v === "bigint"`: the realm's own carrier test.
   "js.object.is-bigint": declaration("js.object.is-bigint", [EXTERNAL], [BOOLEAN]),
   // (#7934) A new Symbol with a native-string description (null: none); a Symbol's description, a native string or

@@ -26,7 +26,14 @@ import {
   nativeObjectStatic,
   objectStaticId,
 } from "./builtin-prototype-keys.js";
-import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
+import {
+  TO_OBJECT,
+  getNamed,
+  realmCall,
+  typeErrorAnswer,
+  typeErrorThen,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
@@ -88,6 +95,7 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: Conversion;
   /** The ToString half of ToPropertyKey: an object whose primitive is a Symbol is the run-time abort. */
   readonly keyTextOf: Conversion;
+  readonly primitivesOf: RealmConstructionBuilders["primitivesOf"];
   readonly toNumber: Conversion;
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;

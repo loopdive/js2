@@ -30,7 +30,7 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import { SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
+import { BIGINT_STATICS, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
@@ -394,6 +394,16 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "typedArray",
 ]);
 
+/** The statics whose method converts or checks its leading operands (how many) at dispatch: (#8205), (#8502). */
+const DISPATCH_CONVERTS: Readonly<Record<string, { readonly names: readonly string[]; readonly operands: number }>> = {
+  Symbol: { names: SYMBOL_STATICS, operands: 1 },
+  BigInt: { names: BIGINT_STATICS, operands: 2 },
+};
+function dispatchConverts(ctor: string, name: string, index: number): boolean {
+  const statics = Object.hasOwn(DISPATCH_CONVERTS, ctor) ? DISPATCH_CONVERTS[ctor] : undefined;
+  return statics !== undefined && index < statics.operands && statics.names.includes(name);
+}
+
 /**
  * (#7354 O1) The flow rule's exemption: an argument of a native `Object` static is taken as a carrier whatever the
  * lib's signature types it (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`);
@@ -420,10 +430,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     ts.isIdentifier(member.expression) &&
     ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
       (member.expression.text === "String" && isNativeStringStatic(member.name.text)) ||
-      // (#8205) The live registry method converts or checks its first argument at dispatch.
-      (call.arguments[0] === node &&
-        member.expression.text === "Symbol" &&
-        SYMBOL_STATICS.some((method) => method === member.name.text))) &&
+      dispatchConverts(member.expression.text, member.name.text, call.arguments.indexOf(node))) &&
     globals.isPristineGlobal(member.expression)
   )
     return true;

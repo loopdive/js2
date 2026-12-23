@@ -54,6 +54,7 @@ import {
   DATA_VIEW_METHODS,
   SYMBOL_PROTOTYPE_ID,
   SYMBOL_PROTOTYPE_METHODS,
+  BIGINT_STATICS,
   SYMBOL_STATICS,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -189,6 +190,7 @@ export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
 /** (#7609) The catalog id of the global object. */
 export {
   BIGINT_ID,
+  BIGINT_STATICS,
   GLOBAL_OBJECT_ID,
   SYMBOL_ID,
   SYMBOL_STATICS,
@@ -719,6 +721,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
   ["symbol", SYMBOL_STATICS],
+  ["bigint", BIGINT_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],
 ];
