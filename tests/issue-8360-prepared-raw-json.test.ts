@@ -29,7 +29,8 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     attempt(function () { "use strict"; raw.z = 1; });`,
   "isRawJSON knows only what rawJSON made": `
     var of = JSON.rawJSON, is = JSON.isRawJSON;
-    add(is(of("true"))); add(is({ rawJSON: "1" })); add(is()); add(is("1")); add(is([])); add(is(null)); add(is(add));`,
+    add(is(of("true"))); add(is({ rawJSON: "1" })); add(is()); add(is("1")); add(is([])); add(is(null)); add(is(add));
+    add(is([1].values())); add(is(new Map()));`,
   "isRawJSON in a program without rawJSON": `add(JSON.isRawJSON({ a: 1 })); add(JSON.isRawJSON());`,
   "stringify writes the text as it is": `
     var nested = [JSON.rawJSON("1"), 2, { x: 3 }, { rawJSON: "4" }];

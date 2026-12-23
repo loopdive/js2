@@ -69,3 +69,19 @@ export function failureAt(
   const { cause: _cause, ...diagnostic } = failure;
   return Object.freeze({ ...diagnostic, unitId: owner.unitId, location: owner.location, sourceFile: owner.sourceFile });
 }
+
+/** `failure` as a refusal at what a planning pass was working on: a unit, or the text of a module without units. */
+export function diagnosedFailure(
+  input: Pick<PreparedIrProgramProducerInput, "inventory" | "derivedUnits">,
+  diagnostic: { readonly active: IrUnitId | undefined; readonly unowned?: PreparedIrSourceLocation },
+  failure: IrPreparationFailure,
+): PreparedIrProgramFailure {
+  if (diagnostic.unowned)
+    return failureAt(ownerAt(input.inventory, null, diagnostic.unowned), failure, "a module without units");
+  if (!diagnostic.active)
+    throw new PreparedIrProgramInvariantError(
+      "invalid-prepared-data",
+      `source preparation failed without an original owner: ${failure.detail}`,
+    );
+  return locatedFailure(input, diagnostic.active, failure);
+}

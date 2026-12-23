@@ -36,7 +36,6 @@
  */
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import type { FieldDef, StructTypeDef } from "../../../wasm/model/module-records.js";
-import { OBJECT_FIELD } from "./object-layouts.js";
 
 /**
  * Slice 3 / #3214 B0: WasmGC allocation/type info for a closure:
@@ -75,11 +74,6 @@ export const CLOSURE_ARITY_FIELD_IDX = 1;
 export const CLOSURE_BAG_FIELD_IDX = 2;
 /** First capture field. Also the header's field COUNT, by construction. */
 export const CLOSURE_CAPTURE_FIELD_BASE = 3;
-/**
- * (#8167) The slot of a derived class constructor's bag (`$DerivedConstructorBag`, an ordinary object's fields and
- * then this one) that holds the constructor's [[Prototype]], its heritage: a source closure's is otherwise implicit.
- */
-export const DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD = OBJECT_FIELD.nextSeq + 1;
 
 /** The `$arity` field definition — shared by every closure-struct mint site. */
 export function closureArityField(): { name: string; type: { kind: "i32" }; mutable: false } {
@@ -189,7 +183,8 @@ export function createBuiltinFunctionMetadataShape<N, P>(name: N, parent: P) {
       closureBagField(),
       // Deleted-bits mask: bit 0 = "name" deleted, bit 1 = "length" deleted.
       { name: "bfnstate", type: { kind: "i32" as const }, mutable: true },
-      // Stable per-module metadata identity. Structurally-equivalent meta
+      // Metadata identity: per module in the ordinary pipeline, per reservation on
+      // the Prepared path (#8703). Structurally-equivalent meta
       // subtypes cannot be distinguished by ref.test alone.
       { name: "bfnid", type: { kind: "i32" as const }, mutable: false },
     ],

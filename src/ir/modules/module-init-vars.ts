@@ -26,59 +26,6 @@ import { ts } from "../../ts-api.js";
 import { bindingDeclarationList, patternLeaves, type BindingLeaf } from "../bindings/binding-pattern-plan.js";
 import type { IrModuleBindingDeclaration } from "./module-bindings.js";
 
-// GlobalDeclarationInstantiation initializes the function once. A bare
-// script var with the same name neither allocates a slot nor writes undefined.
-// Leave mixed declarations, patterns and loop assignments to the ordinary
-// ownership checks. Keep ordinal numbering independent of this decision.
-const bareFunctionVars = new WeakMap<ts.SourceFile, ReadonlySet<ts.VariableDeclaration>>();
-export function isBareFunctionVar(node: ts.Node): boolean {
-  if (!ts.isVariableDeclaration(node) || node.initializer || !ts.isIdentifier(node.name)) return false;
-  const source = node.getSourceFile();
-  if (ts.isExternalModule(source) || source.isDeclarationFile) return false;
-  let known = bareFunctionVars.get(source);
-  if (!known) {
-    const names = new Set(
-      source.statements.flatMap((s) => (ts.isFunctionDeclaration(s) && s.name && s.body ? [s.name.text] : [])),
-    );
-    const candidates = new Map<ts.VariableDeclaration, string>();
-    for (const statement of source.statements) {
-      for (const bound of moduleInitBindings(statement, "with-for-in-of-heads")) {
-        if (!("name" in bound) || !names.has(bound.name.text)) continue;
-        const d = bound.declaration;
-        if (
-          ts.isVariableDeclaration(d) &&
-          !d.type &&
-          !d.initializer &&
-          !moduleBindingLexicalFlags(d) &&
-          isTopLevelStatementDeclaration(d)
-        )
-          candidates.set(d, bound.name.text);
-        else names.delete(bound.name.text);
-      }
-    }
-    known = new Set([...candidates].filter(([, name]) => names.has(name)).map(([d]) => d));
-    bareFunctionVars.set(source, known);
-  }
-  return known.has(node);
-}
-
-/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
-export function isLeafModule(
-  source: ts.SourceFile,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): boolean {
-  return (
-    ts.isExternalModule(source) &&
-    !resolvedDependencies?.get(source)?.length &&
-    !source.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) ||
-        ts.isImportEqualsDeclaration(statement) ||
-        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
-    )
-  );
-}
-
 /** The modelled `var` lists ({@link moduleInitVarLists}) of every module-init statement. */
 export function collectIrSafeModuleVarDeclarationLists(
   statements: readonly ts.Statement[],

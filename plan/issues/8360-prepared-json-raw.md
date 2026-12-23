@@ -13,12 +13,11 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7771, 8129, 8363, 8492]
-# 2026-12-22: one row each in tables with no smaller unit: +12 the contract, +2 the brand, +3 the source fact.
+related: [7771, 8129, 8363, 8492, 8634]
+# 2026-12-22: one row each in tables with no smaller unit: +12 the contract, +4 the source fact.
 loc-budget-allow:
   - src/backend/wasmgc/resources/native-source-objects.ts
   - src/ir/objects/source-plain-objects.ts
-  - src/runtime/contracts/native-realm-catalog.ts
 ---
 
 # #8360 — raw JSON
@@ -37,8 +36,8 @@ Measured 2026-12-22 on main `3639247a`, test262's runner, Prepared path, standal
   `isError` is. `rawJSON` is `dynamic-raw-json.ts`: ToString, the check of the first and last code unit, the realm's own
   parser for the validity, the object.
 - **Object:** contract `js.object.create-raw-json`, body `raw-json-body.ts`: made, branded and frozen in one body.
-- **Brand:** the sign bit of the flags word. PR 8509 takes 0x10000000. PR 8439, which uses that bit too, is to
-  move its two brands to 0x20000000 and 0x40000000.
+- **Brand:** `rawJson: numbered(17)` in the brand table of #8634 (`src/shared/contracts/realm-brands.ts`). It is only
+  ever tested alone, so it needs no bit. `markBrand` sets it, `hasBrand` tests it.
 - **`JSON.stringify`:** one branch before the container, emitted only where the source names `rawJSON`.
 - **One reader of a code unit and one test of a surrogate pair:** `positions().unitAt` and `pairAt`. They replace the
   copies in `dynamic-string-iterators.ts` and `regexp-global-match.ts`.
