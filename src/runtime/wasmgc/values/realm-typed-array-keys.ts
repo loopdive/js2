@@ -20,6 +20,7 @@ import {
   f64Const as f64,
   i32Const as i32,
   ifEmpty,
+  increment,
   localGet as get,
   localSet as set,
   whileLoopInstrs,
@@ -98,7 +99,6 @@ const isDigit = (from = ZERO): NeutralInstr[] => [
   i32(NINE - from),
   { op: "i32.le_u" },
 ];
-const increment = (local: number): NeutralInstr[] => [get(local), i32(1), { op: "i32.add" }, set(local)];
 
 /** Whether (an i32) the rest of the key from the scan position is `word`. */
 function restIs(d: TypedArrayKeyOperands, word: string): NeutralInstr[] {

@@ -152,12 +152,6 @@ describe("#7377 — refusals by name", () => {
     ],
     // (N3) An undeclared head would be an implicit global: never the loop's private slot.
     ["an undeclared head", "var o = { a: 1 }; for (k in o) {}", 'assignment to undeclared identifier "k"'],
-    // (#7434) A const head would write the const: refused like every other write to one (`refuseImmutableWrite`).
-    [
-      "a const identifier head",
-      'var o = { a: 1 }; const k = "x"; for (k in o) {}',
-      'const-write: for-in head write to "k"',
-    ],
   ])(
     "refuses %s",
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),

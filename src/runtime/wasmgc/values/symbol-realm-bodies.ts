@@ -290,11 +290,17 @@ export function buildSymbolKeyForDefinition(d: Registry): Definition {
   return { locals: scan.locals, body: [...scan.body, { op: "value.null" }] };
 }
 
-/** An initial built-in property can only have a string or well-known Symbol key.
- * After storage misses, a program-created Symbol is absent on every partial shape.
- * A well-known Symbol needs a proof for that specific owner and key. */
+/**
+ * `[] -> [i32]`: whether the storage of the identity-only object in local `owner`, which has missed the Symbol key in
+ * local `key`, holds every such key the object owns, so the miss is certain. A program-created Symbol is absent on every
+ * partial prototype, a well-known one only with a proof for that owner and key. (#8350) A constructor's Symbol keys are
+ * listed whole and seeded wherever the program can name them (`heldSymbolKeyedValues`), so it lacks every other.
+ */
 export function symbolStorageIsComplete(
-  d: Pick<BuiltinFunctionPropertyOperands, "propertySymbolType" | "partialObjectShapes" | "sameValue">,
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "propertySymbolType" | "partialObjectShapes" | "sameValue" | "objectTypeIdx"
+  >,
   owner: number,
   key: number,
 ): NeutralInstr[] {
@@ -325,6 +331,11 @@ export function symbolStorageIsComplete(
           { op: "i32.or" },
         ]),
         { op: "i32.and" },
+        get(owner),
+        { op: "value.to_object" },
+        { op: "object.is", type: d.objectTypeIdx },
+        { op: "i32.eqz" },
+        { op: "i32.or" },
         ...d.partialObjectShapes.flatMap(({ singleton, absentSymbolId }): NeutralInstr[] =>
           absentSymbolId !== undefined
             ? [
