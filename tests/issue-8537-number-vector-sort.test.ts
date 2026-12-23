@@ -14,6 +14,7 @@ const VECTORS: Record<string, string> = {
   "a comparison with several returns": `${mixed(50)} a.sort(function (x, y) { if (x % 7 < y % 7) return -1; if (x % 7 > y % 7) return 1; return y - x; }); ${ORDER}`,
   "a comparison that answers NaN": `${mixed(9)} a.sort((x, y) => 0 / 0); ${ORDER}`,
   "a sort as text": `${mixed(120)} a.sort(); ${ORDER}`,
+  "a sort as text of both zeros": `const a = []; for (let i = 0; i < 6; i++) a.push(i % 2 ? -0 : 0); a.push(-1); a.sort(); return a.reduce((s, x) => s * 2 + (1 / x < 0 ? 1 : 0), 0);`,
   "a sort as text of any numbers": `const a = []; a.push(1e21); a.push(-1); a.push(0.5); a.push(-0); a.push(1 / 0); a.push(-1 / 0); a.push(0 / 0); a.push(100); a.push(2); a.sort(); return a.indexOf(-1) + 10 * a.indexOf(-1 / 0) + 100 * a.indexOf(0) + 1000 * a.indexOf(0.5) + 10000 * a.indexOf(100) + 100000 * a.indexOf(1e21) + 1000000 * a.indexOf(2) + 10000000 * a.indexOf(1 / 0) + 100000000 * a.indexOf(NaN);`,
   "sorts of no and of one element": `${filled(1, "7")} a.sort((x, y) => x - y); a.sort(); const x = a[0] * 10; a.pop(); a.sort((x, y) => x - y); a.sort(); return x + a.length;`,
   "what a sort answers": `${filled(5, "5 - i")} const b = a.sort((x, y) => x - y); b[0] = 77; return a[0] * 10 + b[4];`,
@@ -21,6 +22,7 @@ const VECTORS: Record<string, string> = {
   "a sort that throws": `${mixed(9)} try { a.sort((x, y) => { throw new Error("x"); }); } catch (e) { ${ORDER} } return 0;`,
   "a sort of a copy": `${mixed(30)} const b = a.slice().sort((x, y) => x - y); return b[0] * 100 + b[29] + a[0] * 1000;`,
   "a sort in a chain": `${mixed(30)} return a.filter((x) => x % 2).sort((x, y) => y - x).map((x) => x * 2).reduce((s, x) => (s * 31 + x) % 1000003, 0);`,
+  "a sort by one of two numbers": `const a = []; for (let i = 0; i < 6; i++) a.push((i * 5) % 7); a.sort((x, y) => (x < y ? -1 : 1)); return a.reduce((s, x) => s * 10 + x, 0);`,
 };
 
 const REALM_ARRAYS: Record<string, string> = {

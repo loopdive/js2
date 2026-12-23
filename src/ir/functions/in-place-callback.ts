@@ -56,13 +56,10 @@ function isPlain(fn: FunctionLiteral): boolean {
   );
 }
 
-/**
- * Nothing in `node`, code of the callback, names the call, its receiver or its scope, writes a parameter, or leaves by a
- * `return` that has more to do than to go on behind the call.
- */
+/** Nothing in `node`, code of the callback, names the call, its receiver or its scope, or writes a parameter. */
 function staysTheSame(node: ts.Node, parameterNames: readonly string[]): boolean {
   if (ts.isFunctionLike(node) && inPlaceCall(node) === undefined) return false;
-  if (NAMES_THE_CALL.has(node.kind) || HAS_CLEANUP.has(node.kind) || ts.isClassLike(node)) return false;
+  if (NAMES_THE_CALL.has(node.kind) || ts.isClassLike(node)) return false;
   if (ts.isIdentifier(node) && (node.text === "arguments" || node.text === "eval")) return false;
   if (identifierWritesOf(node).some(({ target }) => parameterNames.includes(target.text))) return false;
   return !forEachChild(node, (child) => !staysTheSame(child, parameterNames));
@@ -72,10 +69,6 @@ const NAMES_THE_CALL: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.ThisKeyword,
   ts.SyntaxKind.SuperKeyword,
   ts.SyntaxKind.MetaProperty,
-]);
-/** The IR runs a `finally` block and closes an iterator behind a return of the whole function only. */
-const HAS_CLEANUP: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.TryStatement,
-  ts.SyntaxKind.ForOfStatement,
+  // Its names may be the properties of an object.
   ts.SyntaxKind.WithStatement,
 ]);

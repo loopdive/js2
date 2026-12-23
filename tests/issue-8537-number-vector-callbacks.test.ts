@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** #8537: the array methods of a number vector (#8369) whose callback is lowered in place of its calls. */
-import { describeVectorPrograms, filled } from "./helpers/number-vector-programs.js";
+import { expect, it } from "vitest";
+import { describeVectorPrograms, filled, program, runAll } from "./helpers/number-vector-programs.js";
 
 const VECTORS: Record<string, string> = {
   "forEach that adds up": `${filled(20)} let s = 0; a.forEach((x, i) => { s = s + x * i; }); return s;`,
@@ -11,7 +12,7 @@ const VECTORS: Record<string, string> = {
   "what find answers as a number": `${filled(9)} return a.find((x) => x > 7) * 2 + (a.find((x) => x > 70) * 2 > 0 ? 1 : 0);`,
   "two missing answers of find": `${filled(4)} return a.find((x) => x > 9) === a.find((x) => x > 8) ? 1 : 0;`,
   "callbacks on an empty array": `${filled(1)} a.pop(); return (a.every((x) => false) ? 1 : 0) + (a.some((x) => true) ? 10 : 0) + a.map((x) => x).length + a.filter((x) => true).length + a.reduce((s, x) => s + x, 42);`,
-  "a reduce without an initial value": `${filled(20)} return a.reduce((s, x, i) => s * 3 + x - i);`,
+  "a reduce without an initial value": `${filled(20, "i + 5")} return a.reduce((s, x, i) => s * 3 + x - i);`,
   "a reduce of an empty array without an initial value": `${filled(1)} a.pop(); try { return a.reduce((s, x) => s + x); } catch (e) { return e instanceof TypeError ? 77 : 78; }`,
   "bodies with several returns": `${filled(20)} const m = a.map(function (x, i) { if (x % 2 === 0) return x * 10; const y = x + i; return y; }); return m.reduce((s, x) => s + x, 0);`,
   "a callback that can end without a return": `${filled(20)} const m = a.filter((x) => { if (x < 5) return; if (x > 15) { return 0; } return x & 1; }); return m.length * 100 + m[0];`,
@@ -31,7 +32,16 @@ const VECTORS: Record<string, string> = {
   "a loop until a callback finds nothing": `${filled(4)} let s = 0; while (a.some((x) => x > s)) s++; return s;`,
   "a variable a closure reads as well": `${filled(5)} let s = 0; const read = () => s; a.forEach((x) => { s += x; }); return read();`,
   "a variable a closure writes as well": `${filled(5)} let s = 0; const add = () => { s += 100; return s; }; a.forEach((x) => { s += x; if (x === 2) s = add() * 2; }); s -= 1; return s;`,
+  "a var declared behind the call": `${filled(5)} let s = 0; a.forEach((x) => { if (k === undefined) s += x; }); var k = 7; return s + k;`,
+  "a var declared behind the call that a callback writes": `${filled(5)} a.forEach((x) => { k = x; }); const last = k; var k = 7; return last * 10 + k;`,
+  "returns through finally": `${filled(5)} let n = 0; const b = a.map((x) => { try { if (x > 3) throw x; return x; } catch (e) { return 50; } finally { n += 100; } }); return b[0] * 10000 + b[4] * 5000 + n;`,
+  "a finally around the call": `${filled(5)} let n = 0; try { a.forEach((x) => { try { if (x > 2) return; n += x; } finally { n += 10; } }); } finally { n += 1000; } return n;`,
+  "a finally that overrides a return": `${filled(5)} const b = a.map((x) => { try { return x; } finally { return 7; } }); return b[0] * 10 + b[4];`,
+  "an exception that leaves the method": `${filled(5)} let n = 0; try { a.forEach((x) => { try { if (x === 3) throw 9; n += x; } finally { n += 10; } }); } catch (e) { n += e * 100; } return n;`,
+  "a return out of a for-of loop": `${filled(9)} const y = a.find((x) => { for (const z of "73") { if (z === "" + x) return true; } return false; }); return y === undefined ? 99 : y;`,
   "a callback of a nested function": `function g() { ${filled(4)} let s = 0; a.forEach((x) => { s += x; }); return s; } return g();`,
+  "answers of some and every as fields": `${filled(4)} const o = { x: a.some((x) => x === 3), y: a.every((x) => x > 5) }; return (o.x === true ? 1 : 2) * 10 + (o.y === false ? 1 : 2);`,
+  "a map to one of two numbers": `${filled(6)} const b = a.map((x) => (x > 2 ? 1 : -1)); return b.reduce((s, x) => s * 2 + x, 0);`,
 };
 
 const REALM_ARRAYS: Record<string, string> = {
@@ -47,14 +57,31 @@ const REALM_ARRAYS: Record<string, string> = {
   "a reduce whose callback takes the array": `${filled(5)} return a.reduce((s, x, i, all) => s + all.length, 0);`,
   "a callback that reads its arguments": `${filled(5)} let s = 0; a.forEach(function (x) { s += arguments.length; }); return s;`,
   "a callback with a receiver": `${filled(5)} let s = 0; a.forEach(function (x) { s += this.k; }, { k: 3 }); return s;`,
+  "a callback that writes its parameter": `${filled(5)} let s = 0; a.forEach((x, i) => { x = x * 2 + 1; while (i < 5) { i++; s += x; } }); return s;`,
+  "a callback that writes what it adds up": `${filled(5)} return a.reduce((s, x) => { s += x; return s; }, 0);`,
+  "a callback whose parameter has a default": `${filled(5)} let s = 0; a.forEach((x, i = 9) => { s += x * i; }); return s;`,
+  "a callback with a strictness of its own": `${filled(5)} let s = 0; a.forEach(function (x) { "use strict"; s += x; }); return s;`,
+  "a callback that names its receiver": `${filled(5)} let s = 0; a.forEach(function (x) { s += this === 5 ? 1 : 2; }); return s;`,
+  "a callback that asks for new": `${filled(5)} let s = 0; a.forEach(function (x) { s += new.target ? 1 : 2; }); return s;`,
   "a callback with a name": `const f = (x) => x * 2; ${filled(5)} return a.map(f)[3];`,
   "a callback that keeps a function": `${filled(5)} const fs = []; a.forEach((x) => { fs.push(() => x); }); return fs[3]();`,
   "a map to text": `${filled(5)} return a.map((x) => "t" + x)[3].length;`,
   "a map that can answer nothing": `${filled(5)} return a.map((x) => { if (x > 2) return x; })[0] === undefined ? 1 : 2;`,
+  "a map whose catch answers nothing": `${filled(5)} const b = a.map((x) => { try { if (x > 2) throw 1; return x; } catch (e) {} }); return b[0] * 10 + (b[4] === undefined ? 1 : 2);`,
   "a map to a missing element": `${filled(5)} const b = []; b.push(1); return a.map((x) => b[x])[3] === undefined ? 1 : 2;`,
   "a reduce that starts with a missing element": `${filled(5)} const b = []; b.push(1); return a.reduce((s, x) => s === undefined ? 100 : s + x, b[9]);`,
   "a callback over holes": `const a = []; a[3] = 1; let n = 0; a.forEach((x) => { n++; }); return n;`,
+  "methods without the callback they need": `${filled(5)} let n = 0; try { a.forEach(); } catch (e) { n += e instanceof TypeError ? 1 : 10; } try { a.map(); } catch (e) { n += e instanceof TypeError ? 1 : 10; } try { a.reduce(); } catch (e) { n += e instanceof TypeError ? 1 : 10; } return n;`,
   "what forEach answers": `${filled(5)} return a.forEach((x) => {}) === undefined ? 1 : 2;`,
 };
 
 describeVectorPrograms("#8537 number vector callbacks", VECTORS, REALM_ARRAYS);
+
+// JavaScript throws here. Such a read is a closure's: once a closure can do it, these programs keep the realm array.
+it.each(["standalone", "linear"] as const)(
+  "leaves a let declared behind the call to a closure on %s",
+  async (target) => {
+    const source = program(`${filled(5)} let s = 0; a.forEach((x) => { s += x + k; }); let k = 7; return s + k;`);
+    await expect(runAll(source, ["run"], target)).rejects.toThrow("js.closure.call");
+  },
+);

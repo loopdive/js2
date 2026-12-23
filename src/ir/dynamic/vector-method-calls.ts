@@ -61,7 +61,10 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
         forEachChild(node, changes(group)) === true
       );
     };
-  /** A read of a function's variable whose declaration `call` comes before throws, which only a closure's read does. */
+  /**
+   * A read of a function's `let`, `const` or class whose declaration `call` comes before throws, which only a closure's
+   * read does.
+   */
   const readsLaterDeclaration =
     (call: ts.Node) =>
     (node: ts.Node): boolean => {
@@ -69,6 +72,7 @@ export function vectorMethodCalls(proof: VectorProof): VectorMethodCalls {
       return (
         (declaration !== undefined &&
           declaration.pos >= call.end &&
+          !isReadableBefore(declaration) &&
           enclosingFunctionBody(declaration) !== undefined) ||
         forEachChild(node, readsLaterDeclaration(call)) === true
       );
@@ -137,4 +141,10 @@ export function answeringFunction(value: ts.Expression): ts.Node | undefined {
 export function parameterOwner(oracle: TypeOracle, name: ts.Identifier): ts.Node | undefined {
   const declaration = oracle.valueDeclarationOf(name);
   return declaration && ts.isParameter(declaration) ? declaration.parent : undefined;
+}
+
+/** A `var` or a function: its name holds a value before its declaration. */
+function isReadableBefore(declaration: ts.Declaration): boolean {
+  if (ts.isFunctionDeclaration(declaration)) return true;
+  return !ts.isClassDeclaration(declaration) && (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped) === 0;
 }
