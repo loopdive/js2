@@ -50,10 +50,11 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
   }, 120_000);
 
   it("answers a parameter of an object method that refers to super without throwing past its owner", async () => {
-    const source = `function outer() { var o = { m(x) { var s = 0; s = x; return super.y === s; } }; return 1; }
+    const source = `function outer() { var o = { m(x) { var s = 0; s = x; return super.y === s; } }; return o.m(1) + "," + o.m(); }
       function other(arr) { var s = 0; s = arr[0]; return s; }
-      var r = other([2]);`;
-    expect(await abortBodies(source, script())).toEqual([expect.stringMatching(/^outer: .*super/)]);
+      var out = other([2]) + outer();`;
+    expect(await abortBodies(source, script())).toEqual([]);
+    await agreesWithNode(source, true, script());
   }, 120_000);
 
   it("converts the widened local returned through the entry's number signature with ToNumber", async () => {
