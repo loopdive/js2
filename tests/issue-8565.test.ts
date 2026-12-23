@@ -120,3 +120,19 @@ var out = [single[0] === one, single[1], single[2], nothing[0], nothing[1], chai
     ),
   SLOW,
 );
+
+it(
+  "is a parent class whose `move` makes a plain stack",
+  async () =>
+    answers(
+      `var log = [];
+class Stack extends DisposableStack { extra() { return 1; } }
+var s = new Stack();
+s.defer(function () { log.push("deferred"); });
+var made = [s instanceof Stack, s.extra(), s.disposed], moved = s.move();
+moved.dispose();
+var out = made.concat(moved instanceof Stack, moved instanceof DisposableStack, s.disposed, log).join();`,
+      "true,1,false,false,true,true,deferred",
+    ),
+  SLOW,
+);

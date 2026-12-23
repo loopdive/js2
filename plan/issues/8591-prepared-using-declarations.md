@@ -2,7 +2,7 @@
 id: 8591
 title: "`using` declarations on the Prepared path"
 status: done
-completed: 2026-12-22
+completed: 2026-12-23
 created: 2026-12-22
 updated: 2026-12-22
 priority: medium
@@ -61,8 +61,8 @@ refused by name.
 
 ## Result
 
-58 of the 80 files of `language/statements/using` pass on 2026-12-22, 30 on main `e5731fa4c2`. 27 of them are negative
-syntax tests, which the change does not touch; of the 53 others 31 pass, 3 before.
+62 of the 80 files of `language/statements/using` pass on 2026-12-23 with main `4d55a254a3`, 30 in the full run on main
+`e5731fa4c2`. 27 of them are negative syntax tests, which the change does not touch; of the 53 others 35 pass, 3 before.
 
 Two defects of shared code came up and are fixed here:
 
@@ -73,13 +73,11 @@ Two defects of shared code came up and are fixed here:
 - `eval("using x = null;")` ran. It is a SyntaxError of the Script (§14.3.1.1), which the check of literal texts knows
   now.
 
-The 22 files left:
+The 18 files left:
 
 | Files | Why |
 | --- | --- |
 | 9 | read before the declaration (TDZ), refused for `let` and `const` alike |
 | 4 | a module or a top-level `using` in one |
-| 2 | assignment to the name, refused for `const` alike |
-| 2 | a class that extends `Error` (#8167) |
 | 2 | async functions and async generators (#8333, #8459) |
 | 3 | one each: completion value of `eval`, a `Symbol.dispose` key on a generator function, `await` as a name |

@@ -70,18 +70,18 @@ one loop without a case per kind.
 
 ## Result
 
-2026-12-22, `TEST262_COMPILER_PATH=ir` code path (`scripts/ir-census/prepared-census.mts --harness real`), target standalone,
-before: the full run on main `e5731fa4c2`; after: this branch.
+2026-12-23, `TEST262_COMPILER_PATH=ir` code path (`scripts/ir-census/prepared-census.mts --harness real`), target
+standalone, before: the full run of 2026-12-22 on main `e5731fa4c2`; after: this branch with main `4d55a254a3`.
 
 | Files | Before | After |
 | --- | --- | --- |
-| 93 of `built-ins/DisposableStack` | 0 pass | 79 pass |
+| 93 of `built-ins/DisposableStack` | 0 pass | 82 pass |
 | 22 of `built-ins/SuppressedError` | 17 pass (#8459's branch) | 17 pass |
 | 51 control files (Map, WeakSet, Promise.any, object tags, Symbol, Proxy, for-of, AggregateError, yield) | 51 pass | 51 pass |
 
-The other 14: five construct an `AsyncDisposableStack`, two declare `class MyError extends Error` and one
-`class extends DisposableStack` (#8167), three call `Reflect.construct` on a built-in with a new target, one asks for a
-second realm, one reads the descriptor from the global object, one uses `deepEqual.js`, which stops at a named abort.
+The other 11: five construct an `AsyncDisposableStack`, three call `Reflect.construct` on a built-in with a new target,
+one asks for a second realm, one reads the descriptor from the global object, one uses `deepEqual.js`, which stops at a
+named abort. A class can extend `DisposableStack` (`dynamic-builtin-super.ts`, #8441).
 
 Two gaps in shared code were in the way:
 
