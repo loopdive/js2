@@ -279,6 +279,8 @@ const foldedTagNameTest =
 
 /** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
 const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
+/** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
+const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
 /**
  * (#8157) Whether a node reads a property descriptor: a folded `Object.getOwnPropertyDescriptor` call, or Reflect's
@@ -573,7 +575,9 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
+    ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) || LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
+      ? { readsDescriptors: true as const }
+      : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),

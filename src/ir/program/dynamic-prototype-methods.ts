@@ -57,6 +57,7 @@ import {
   realmMethodId,
   REALM_OBJECT_ROWS,
   wrapperMethodId,
+  type NativeObjectPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
@@ -122,6 +123,7 @@ import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { OBJECT_ACCESSOR_ALGORITHMS } from "./dynamic-legacy-accessors.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -203,6 +205,13 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
   return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
 
+const OBJECT_PROTOTYPE_ALGORITHMS: Readonly<Record<NativeObjectPrototypeMethod, Algorithm>> = {
+  hasOwnProperty: (b, call, r) => ownProperty(b, call, "hasOwnProperty", r),
+  isPrototypeOf: prototypeOf,
+  propertyIsEnumerable: (b, call, r) => ownProperty(b, call, "propertyIsEnumerable", r),
+  ...OBJECT_ACCESSOR_ALGORITHMS,
+};
+
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
 const ARRAY_STATIC_ALGORITHMS = { isArray, from: arrayFrom, of: arrayOf };
 
@@ -252,13 +261,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   return [
     ...BUILTIN_RUNG_NAMES.methods
       .filter((name) => objects.prototypeMethodNames.has(name))
-      .map((name) =>
-        identityRung(
-          objectPrototypeMethodId(name),
-          (b, call, r) => (name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name, r)),
-          { name },
-        ),
-      ),
+      .map((name) => identityRung(objectPrototypeMethodId(name), OBJECT_PROTOTYPE_ALGORITHMS[name], { name })),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
           identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),

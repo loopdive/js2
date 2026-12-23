@@ -501,7 +501,7 @@ describe("#7350 slice 1 — an expando program agrees with node", () => {
 });
 
 // A writable member of an escaping name never folds: until B3b-1 holds the wrapper rows' members the read refuses by
-// name; `Object`, `eval` and `Math` are no values on this path, so their member writes refuse first.
+// name; `eval` is no value on this path, so its member write refuses first.
 const NOT_REACHABLE = (key: string) => `${key} is not reachable on this path yet (#7350 B3bc)`;
 const ISNAN = NOT_REACHABLE("Number.isNaN");
 const F = "function () { return 7; }";
@@ -513,8 +513,8 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ['Number["isNaN"] = f', `Number["isNaN"] = ${F};`, ISNAN],
     ["defineProperty", `Object.defineProperty(Number, "isNaN", {value: ${F}});`, ISNAN],
     ["++", "Number.isNaN++;", ISNAN],
-    ["__defineGetter__", `Number.__defineGetter__("isNaN", ${F});`, NOT_REACHABLE("Number.__defineGetter__")],
-    ["a destructuring target", `[Number.isNaN] = [${F}];`, "unsupported body ExpressionStatement shape"],
+    ["__defineGetter__", `Number.__defineGetter__("isNaN", ${F});`, ISNAN],
+    ["a destructuring target", `[Number.isNaN] = [${F}];`, ISNAN],
     ["a for-in target", "for (Number.isNaN in {a: 1});", "for-in head is not an identifier"],
   ])("Number.isNaN(1) after %s refuses", async (_label, write, expected) => {
     expect(await refusal(`${write}\nvar out = Number.isNaN(1);${CALLS}`, runnerOptions())).toContain(expected);
@@ -527,13 +527,21 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Boolean.k = v", "Boolean.k = 1; var out = Boolean(0);", NOT_REACHABLE("Boolean.k")],
     ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
     ["delete Boolean.k", "delete Boolean.k;", NOT_REACHABLE("Boolean.k")],
-    ["Object.values = f", `Object.values = ${F}; var out = Object.values({});`, NOT_REACHABLE("Object.values")],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
-    ["Math.abs = f", `Math.abs = ${F}; var out = Math.abs(-1);`, 'identifier "Math" is not in scope'],
   ])("%s refuses by name", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
+
+  // The realm holds these objects: the call reads the written member.
+  it.each([
+    ["Object.values = f", `Object.values = ${F}; var out = String(Object.values({}));`],
+    ["Math.abs = f", `Math.abs = ${F}; var out = String(Math.abs(-1));`],
+  ])(
+    "%s is the member the call reads",
+    (_label, source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
 
   // A write through an alias reaches the identity row at run time: the uncatchable abort, as in B3a.
   it.each([

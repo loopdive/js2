@@ -43,7 +43,7 @@ var out = "" + has(Object.create(new String("ab")),"0");`,
 
 for (const [label, body] of [
   ["omitted error key", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has(new Error(),"stack");'],
-  ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__defineGetter__");'],
+  ["omitted string", 'function has(t,k){return Reflect.has(t,k);} var out = "" + has({},"__proto__");'],
   ["omitted symbol", 'var out = "" + Reflect.has(Array.prototype, Symbol.unscopables);'],
 ] as const)
   it(
