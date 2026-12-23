@@ -23,15 +23,23 @@
  * the locals answered together (`source-dynamic-locals.ts`).
  */
 import type { TypeOracle } from "../../checker/oracle.js";
+import {
+  prepareOrdinaryObjectAccessResolver,
+  type OrdinaryObjectAccess,
+  type PreparedOrdinaryPropertyRead,
+} from "../../frontend/builtins/prepare-ordinary-object-access.js";
 import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
+import { someReturnedValue } from "../functions/function-returns.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, scriptVarWrites } from "../modules/module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../../shared/annexb-block-functions.js";
 import { heterogeneousAssignmentRetypesModuleBinding, storeRetypes } from "../modules/heterogeneous-module-bindings.js";
 import { yieldsRight } from "../analysis/carrier-expression.js";
+import { stringMemberReadLowerable } from "../capability.js";
 import { irOwnedScriptVarHome } from "../modules/module-binding-script-var-home.js";
+import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { isModuleInitGlobalDeclaration, moduleBindingLexicalFlags } from "../modules/module-init-vars.js";
 import type {
   IrModuleBindingDeclaration,
@@ -51,20 +59,16 @@ type Carries = (expression: ts.Expression) => boolean;
  * dynamic parameter ((#8049) a closure's too) or a local the locals' fixpoint widens; it is a member of such a value or
  * of the ambient `this`; or (#8049) it is the realm's value (`isRealmValue`) or a method call's result on a receiver
  * the checker's type does not describe (`dispatcherResult`). It asks no program-wide question (a top-level `var`'s
- * home, a function's result), and any other value from-ast may lower typed: neither is the dynamic value here. So a
- * local's answer depends on the locals of its function only. (#8696) `"flow"` is `"may-carry"`, except that a call of
- * one of `Math`'s own methods is the number from-ast writes for it. No representation is chosen by it: a function's
- * result and a top-level variable that hold such a number stay the dynamic value, which every use of them accepts.
+ * home, a function's result), and any other value from-ast may lower typed: neither is the dynamic value here. (#8668)
+ * Both questions first ask whether from-ast lowers the value to a number whatever it reads (`answersNumber`).
  */
-type Question = "may-carry" | "flow" | "in-function";
+type Question = "may-carry" | "in-function";
 
-export interface SourceDynamicProvenance {
+export interface SourceDynamicProvenance extends OrdinaryObjectAccess {
   /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
   readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
-  /** (#8696) {@link carries} for the rule against implicit flows, to which a `Math` method's result is a number. */
-  readonly flowsDynamic: Carries;
   /** What the function of `expression` shows of its value is that from-ast lowers it as the dynamic value. */
   readonly lowersDynamic: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
@@ -72,17 +76,18 @@ export interface SourceDynamicProvenance {
 }
 
 /**
- * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `globals` answers over every
- * source (`builtin-global-binding.ts`). Without a `dynamicCarrier` on the lane no `var` gets the dynamic
+ * The provenance of the program `sourceFiles`, over its `startupSources` (see `irOwnedScriptVarHome`); the
+ * realm's globals are asked over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
  * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
   { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
+  sourceFiles: readonly ts.SourceFile[],
   startupSources: readonly ts.SourceFile[],
   { isPristineGlobal: pristine, foldsBuiltinMember }: RealmGlobals,
   dynamicCarrier: boolean,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  moduleExports: Pick<ModuleExports, "initializesBeforeItsReaders" | "importsItself">,
   entrySource: ts.SourceFile | undefined,
   readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
@@ -91,6 +96,7 @@ export function sourceDynamicProvenance(
   const any = checker.getAnyType();
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
+  const propertyReads = new Map<ts.PropertyAccessExpression, PreparedOrdinaryPropertyRead | undefined>();
   // The top-level `var` whose own stores are being answered.
   let ownStores: ts.VariableDeclaration | undefined;
   const answeringOwnStores = <V>(declaration: ts.VariableDeclaration | undefined, answer: () => V): V => {
@@ -136,7 +142,7 @@ export function sourceDynamicProvenance(
   const classify = irOwnedScriptVarHome(
     checker,
     startupSources,
-    resolvedDependencies,
+    moduleExports,
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
   );
@@ -151,20 +157,17 @@ export function sourceDynamicProvenance(
   );
   // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
   // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.
-  const beliefs = {
-    "may-carry": new Map<ts.VariableDeclaration, boolean>(),
-    flow: new Map<ts.VariableDeclaration, boolean>(),
-  };
-  const localCarries = (declaration: ts.VariableDeclaration, question: "may-carry" | "flow"): boolean =>
+  const beliefs = new Map<ts.VariableDeclaration, boolean>();
+  const localCarries = (declaration: ts.VariableDeclaration): boolean =>
     once(
-      beliefs[question],
+      beliefs,
       declaration,
       true,
       () =>
         syntacticAnnotation(declaration) === undefined &&
         (locals.storage(declaration).carrier ||
           declaration.initializer === undefined ||
-          walk(declaration.initializer, question)),
+          walk(declaration.initializer, "may-carry")),
     );
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
@@ -186,11 +189,10 @@ export function sourceDynamicProvenance(
     // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
     // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads"))
-      return question === "in-function" ? locals.carries(declaration) : localCarries(declaration, question);
-    return question !== "in-function" && bindingHome(declaration) === "dynamic";
+      return question === "in-function" ? locals.carries(declaration) : localCarries(declaration);
+    return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
-  const callCarries = (call: ts.CallExpression, question: "may-carry" | "flow"): boolean => {
-    if (question === "flow" && realmMathPlan(call, foldsBuiltinMember) !== undefined) return false;
+  const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
     if (callee === undefined) return true;
     return once(results, callee, true, () => resultIsDynamic(callee, carries));
@@ -216,36 +218,50 @@ export function sourceDynamicProvenance(
         syntacticAnnotation(declaration) !== undefined)
     );
   };
+  // (#8668) A value from-ast lowers to a number whatever it reads: a call of the unchanged `Math`, whose intrinsic
+  // converts its arguments, (#7350 B3a) a constant a realm constructor holds (`Number.MAX_VALUE`), the length of a
+  // typed string, and a member read planned to unbox a number.
+  const answersNumber = (node: ts.Expression): boolean => {
+    if (ts.isCallExpression(node)) return realmMathPlan(node, foldsBuiltinMember) !== undefined;
+    if (!ts.isPropertyAccessExpression(node)) return false;
+    if (realmConstantRead(node, pristine) !== undefined) return true;
+    if (stringMemberReadLowerable(node.name.text) && isTypedString(node.expression)) return true;
+    const result = ordinaryPropertyRead(node)?.resultType;
+    return result?.kind === "val" && result.val.kind === "f64";
+  };
+  const isTypedString = (receiver: ts.Expression): boolean =>
+    (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
-    // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
-    // operand, even where the checker types an assignment declaration by its left, and a function or class expression
-    // is never checker `any`.
+    // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
-    if (question !== "in-function" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
-    if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
+    if (checker.getTypeAtLocation(node) === any) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
     if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
-    // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
-    if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
-    if (question === "in-function") return isRealmValue(node) || dispatcherResult(node);
-    if (ts.isCallExpression(node)) return callCarries(node, question);
+    if (answersNumber(node)) return false;
+    // (#8492) An object literal is the dynamic value.
+    if (question === "in-function")
+      return ts.isObjectLiteralExpression(node) || isRealmValue(node) || dispatcherResult(node);
+    if (ts.isCallExpression(node)) return callCarries(node);
     switch (node.kind) {
-      // Number, Boolean and (#7354 Str) string literals, and the prefix operators whose result is a number or a
-      // Boolean whatever the operand (`-v`, `!v`, `++v`). Every other kind (members, object and array literals,
-      // closures, templates, `this`, `void`) is not modelled yet and may be the dynamic value.
+      // Number, Boolean and (#7354 Str) string literals, and the unary operators whose result is a number or a
+      // Boolean whatever the operand (`-v`, `!v`, `++v`, (#8668) `v++`). Every other kind (members, calls of anything
+      // but a source function, array literals, closures, templates with a value in them, `this`, `void`) is not
+      // modelled yet and may be the dynamic value.
       case ts.SyntaxKind.NumericLiteral:
       case ts.SyntaxKind.StringLiteral:
+      case ts.SyntaxKind.NoSubstitutionTemplateLiteral:
       case ts.SyntaxKind.TrueKeyword:
       case ts.SyntaxKind.FalseKeyword:
       case ts.SyntaxKind.PrefixUnaryExpression:
+      case ts.SyntaxKind.PostfixUnaryExpression:
       case ts.SyntaxKind.DeleteExpression:
         return false;
       default:
@@ -270,13 +286,23 @@ export function sourceDynamicProvenance(
     }
   };
   const carries: Carries = (expression) => walk(expression, "may-carry");
+  const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
+    !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier;
+  const objectAccess = prepareOrdinaryObjectAccessResolver(checker, sourceFiles, {
+    carries,
+    returnsDynamic: (getter) => someReturnedValue(getter.body!, carries),
+    needsDynamicCarrier: localNeedsDynamicCarrier,
+    realmOwnsLiterals: dynamicCarrier,
+  });
+  const ordinaryPropertyRead = (read: ts.PropertyAccessExpression): PreparedOrdinaryPropertyRead | undefined =>
+    once(propertyReads, read, undefined, () => objectAccess.preparedOrdinaryPropertyRead(read));
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
-    flowsDynamic: (expression) => walk(expression, "flow"),
     lowersDynamic: (expression) => walk(expression, "in-function"),
-    localNeedsDynamicCarrier: (declaration) =>
-      !isModuleInitGlobalDeclaration(declaration, "with-for-in-of-heads") && locals.storage(declaration).carrier,
+    localNeedsDynamicCarrier,
+    preparedOrdinaryPropertyRead: ordinaryPropertyRead,
+    preparedRealmLiteral: objectAccess.preparedRealmLiteral,
   };
 }
 
@@ -304,13 +330,13 @@ function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts
 
 /**
  * (#8049) An array literal (on this lane always the realm's, `preparedRealmLiteral`: its elements are read through the
- * realm) or a function value. Not an object literal: a data-only one's member reads are planned typed
- * (`preparedOrdinaryPropertyRead`), and any other's is a member of a value that does not carry in its function.
+ * realm) or a function value.
  */
 function isRealmValue(node: ts.Expression): boolean {
-  return ts.isArrayLiteralExpression(node) || isFunctionOrClassExpression(node);
-}
-
-function isFunctionOrClassExpression(node: ts.Expression): boolean {
-  return ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isClassExpression(node);
+  return (
+    ts.isArrayLiteralExpression(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isClassExpression(node)
+  );
 }

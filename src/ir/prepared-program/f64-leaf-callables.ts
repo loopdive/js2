@@ -5,10 +5,8 @@
 // the remainder recipes behind `%`, and the Math library functions that agree with node.
 
 import { irCallableBindingKey, irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { forEachInstrDeep, type IrFunction } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
-import { PURE_MATH_RUNTIME_PROVIDERS } from "../runtime/manifest.js";
 import { NUMBER_REMAINDER_DECLARATIONS } from "../runtime/number-remainder-callables.js";
 import {
   EXACT_MATH_LIBRARY,
@@ -61,23 +59,6 @@ export function isF64LeafRef(ref: IrFuncRef): boolean {
 /** The symbol by which `provider` selects a leaf; undefined when it selects none. */
 export function f64LeafSymbol({ implementation }: RuntimeProviderDefinition): string | undefined {
   return "symbol" in implementation && f64LeafCallable(implementation.symbol) ? implementation.symbol : undefined;
-}
-
-const MATH_WITHOUT_LEAF: ReadonlySet<string> = new Set(
-  PURE_MATH_RUNTIME_PROVIDERS.filter(
-    (provider) => provider.implementation.kind === "self-hosted" && f64LeafSymbol(provider) === undefined,
-  ).map(({ feature }) => feature),
-);
-
-/** (#8696) `fn` calls a Math method that a WasmGC module has no body for: its library function is no leaf. */
-export function callsMathWithoutLeaf(fn: IrFunction): boolean {
-  let calls = false;
-  for (const block of fn.blocks)
-    for (const root of block.instrs)
-      forEachInstrDeep(root, (instruction) => {
-        calls ||= instruction.kind === "intrinsic" && MATH_WITHOUT_LEAF.has(instruction.id);
-      });
-  return calls;
 }
 
 /** The leaves the given provider symbols select, with everything those call, in list order. */

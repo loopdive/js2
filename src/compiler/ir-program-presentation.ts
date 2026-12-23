@@ -337,6 +337,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
+    (options.exceptionKindExport === true && backend.backend === "wasmgc" && backend.target === "standalone") !==
+      (backend.exceptionKindExport === true) ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
     (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
@@ -577,7 +579,10 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
+        // (#8569) A binding the checker types a number is exported in the dynamic carrier its reads need.
+        !(dynamic(type)
+          ? global.type.kind === "externref"
+          : physicalSlotMatches(witnesses[0]!.slot!, global.type, type)) ||
         global.mutable !== target.contract.mutable
       )
         gap(
@@ -896,6 +901,14 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   const startup = joinStartup(program, emission, capture.input, gap);
   if (!mod.functions.length !== !program.inventory.terminalUnits.length)
     gap("emission", "empty-population", "presentation requires an empty module exactly for an empty script");
+  for (const entry of emittedNativeRealmSlots(emission)?.inspection ?? []) {
+    if (
+      joinedExports.has(entry.name) ||
+      !mod.exports.some((row) => row.name === entry.name && row.desc.kind === "func" && row.desc.index === entry.index)
+    )
+      gap("exports", "unjoined-physical-export", "exception reader export mismatch");
+    else joinedExports.add(entry.name);
+  }
   const physicalExportNames = new Set<string>();
   for (const row of mod.exports) {
     if (row.desc.kind !== "func" && row.desc.kind !== "global") continue;

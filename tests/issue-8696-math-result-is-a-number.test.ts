@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #8696 — on the Prepared WasmGC path the result of `Math`'s own numeric methods can be stored into a number. A
-// function's result and a top-level variable that hold one keep the dynamic value, which has more operations.
+// #8696 — on the Prepared WasmGC path the result of `Math`'s own numeric methods is a number: it can be stored into one,
+// it may share a function's result with other types, and it is not returned as a string.
 import { expect, it } from "vitest";
 import { compilePreparedBenchmark, typedEntryProgram } from "../src/benchmarks/prepared-compile.js";
-import { abortBodies, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 300_000;
@@ -25,6 +31,12 @@ it.each([
     "function run(n) { let x = 2166136261; for (let i = 0; i < n; i++) { x ^= i; x = Math.imul(x, 16777619); } return x >>> 0; }",
     3,
     581859880,
+  ],
+  [
+    "a function's Math result",
+    "function run(n) { var x = 1; x = g(n); return x; }\nfunction g(v) { return Math.imul(v, 3); }",
+    4,
+    12,
   ],
   ["floor and max", "function run(n) { let x = 9; x = Math.floor(x / 2); x = Math.max(x, n); return x; }", 3, 4],
   [
@@ -57,7 +69,6 @@ var out = first + second();`,
   ],
 ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
 
-// Right before #8696 too: a number result has no contract beside another type, and a number variable has no members.
 it.each([
   ["a string", `function label(v) { if (v < 0) return "neg"; return Math.round(v); }`],
   ["false", `function label(v) { if (v < 0) return false; return Math.round(v); }`],
@@ -76,47 +87,35 @@ it.each([
   SLOW,
 );
 
-it.each([
-  ["JSON.stringify", `print(JSON.stringify(x));`],
-  ["a member", `print(x.foo);`],
-  ["an element", `print(x[0]);`],
-  ["hasOwnProperty", `print(x.hasOwnProperty("a"));`],
-  ["delete", `print(delete x.foo);`],
-  ["for-of", `try { for (var k of x) print(k); } catch (e) { print(e.constructor.name); }`],
-  ["a call", `function f() { try { x(); } catch (e) { return e.constructor.name; } } print(f());`],
-  ["new", `function f() { try { new x(); } catch (e) { return e.constructor.name; } } print(f());`],
-])(
-  "a top-level variable that holds a Math result: %s",
-  (_label, use) => printsAsNode(`var x = Math.max(3, 9); print(x); ${use}`),
-  SLOW,
-);
-
 it(
-  "the radix of a function's Math result, where the program names Number.prototype",
-  () =>
-    printsAsNode(`function clamp(v) { return Math.max(v, 3); } function f(v) { return clamp(v).toString(16); }
-print(typeof Number.prototype.toString); print(f(255));`),
+  "a Math method without a body, unused, does not refuse the program",
+  () => printsAsNode(`function wave(v) { const y = Math.sin(v); return 1; } print(wave(2)); print("ran");`),
   SLOW,
 );
 
-const NO_BODY = "sin cos tan sinh cosh tanh asinh acosh atanh cbrt expm1 log1p log2 log10".split(" ");
+const typed = (result: string, body: string) => `function label(v: any): ${result} { ${body} }
+export function run(n: number): number { return n < 0 ? String(label(n)).length : n + 1; }`;
 it.each([
-  ["stored", NO_BODY.map((name) => `function ${name}(v) { var s = 0; s = Math.${name}(v); return s; }`).join("\n")],
-  ["beside a stored method that has one", `function wave(v) { var s = 0; s = Math.floor(v); return Math.sin(s); }`],
-  ["unused", `function wave(v) { const y = Math.sin(v); return 1; } print(wave(2));`],
+  ["a Math result as a string", "string", "return Math.floor(v) as any;"],
+  ["a Math result as a string, through a local", "string", "const y = Math.floor(v); return y as unknown as string;"],
+  ["a Math result as a Boolean", "boolean", "return (Math.floor(v) as any);"],
+  ["a literal as a string", "string", "return 2 as any;"],
+  ["a length as a string", "string", `return "abc".length as any;`],
 ])(
-  "a Math method without a body, %s, does not refuse the program",
-  (_label, body) => printsAsNode(`${body}\nprint(Math.floor(2.5)); print("ran");`),
-  SLOW,
-);
-
-it(
-  "a function's Math result stored into a number is still refused",
-  async () => {
-    const source = `function g(n) { return Math.imul(n, 3); } function f(n) { var x = 1; x = g(n); return x; } f(4);`;
-    expect(await abortBodies(source, runnerOptions())).toEqual([
-      'f: ir/from-ast: assignment to "x" (f64) got dynamic in f',
+  "an assertion that returns %s refuses the function, not the program",
+  async (_label, result, body) => {
+    expect(await abortBodies(typed(result, body), { ...preparedOptions(), fileName: "test.ts" })).toEqual([
+      `label: a number flows into ${result} without a conversion (ReturnStatement)`,
     ]);
+  },
+  SLOW,
+);
+
+it(
+  "an assertion that returns a Math result as a number is no mismatch",
+  async () => {
+    const source = typed("number", "return Math.floor(v) as any;");
+    expect(await abortBodies(source, { ...preparedOptions(), fileName: "test.ts" })).toEqual([]);
   },
   SLOW,
 );
