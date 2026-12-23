@@ -267,11 +267,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     const called = vectorMethodCall(node);
     return called !== undefined && isVector(called.receiver);
   };
-  const numbers = new Map<ts.Node, boolean>();
-  const numberCalls = new Map<ts.Node, boolean>();
-  const numberLocals = new Map<ts.Node, boolean>();
-  const isNumberOnce = (value: ts.Expression): boolean => proveOnce(numbers, value, () => isNumber(value));
-  const completes = (code: ts.Node): boolean => completesNormally({ oracle, isVector, isNumber: isNumberOnce }, code);
+  const completes = (code: ts.Node): boolean => completesNormally({ oracle, isVector, isNumber }, code);
   /** `node` reads a number out of an array `isArray` accepts: `answers` says it of the call of a method. */
   const reads =
     (isArray: (receiver: ts.Expression) => boolean, answers: (call: ts.CallExpression) => boolean) =>
@@ -292,13 +288,12 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     ["number", "element"].includes(vectorMethodCall(call)!.method.result);
   return {
     isVector,
-    readsNumber: reads(isVector, (call) => proveOnce(numberCalls, call, () => isNumberCall(call))),
+    readsNumber: reads(isVector, isNumberCall),
     mayReadNumber: reads((receiver) => groupOf(receiver) !== undefined, mayAnswerNumber),
     isInPlace,
     readsBoolean: (node) => isVectorCall(node) && vectorMethodCall(node)!.method.result === "boolean",
-    isNumber: isNumberOnce,
-    onlyHoldsNumbers: (local) =>
-      isInitializedLocal(local) && proveOnce(numberLocals, local, () => onlyHoldsNumbers(local)),
+    isNumber,
+    onlyHoldsNumbers: (local) => isInitializedLocal(local) && onlyHoldsNumbers(local),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
     roomOf: (literal) => (isVector(literal) ? roomOf(literal, completes) : undefined),
   };
