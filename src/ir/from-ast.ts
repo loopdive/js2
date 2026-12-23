@@ -224,8 +224,10 @@ import {
   JS_BITWISE_BINOPS,
   jsBitwiseBinop,
   peelExpr,
+  planI32Slots,
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
+import { readsAtInteger, type CheckedBounds } from "./analysis/loop-counter.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { lowerDelete, lowerDeleteStatement } from "./objects/delete-lowering.js";
 import { emitCopyDataProperties } from "./objects/copy-data-properties.js";
@@ -265,6 +267,7 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./numeric/remainder-fast-path.js";
+import { makeUnitSynthetic } from "./modules/module-init.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./modules/module-init-chunk-lowering.js";
 import { isPreparedFallthroughTail, someReturnedValue } from "./functions/function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
@@ -300,6 +303,7 @@ import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./realm/ambien
 import {
   analyseClosureCaptures,
   bindCapturedLocal,
+  captureArguments,
   declareDynamicSlot,
   heldType,
   mutableCaptureCell,
@@ -427,6 +431,7 @@ import {
   latticeAdditiveFact,
   type LatticeParamFacts,
 } from "./numeric/lattice-param-facts.js";
+import { lowerCheckedCounterLoop, type CounterPlan } from "./control-flow/checked-counter-loop.js";
 import { tryEmitUnrolledReduction } from "./control-flow/reduction-unroll.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
 import { refuseBigIntDynamicOperand } from "./dynamic/bigint-operand-refusal.js"; // (#7525)
@@ -586,9 +591,15 @@ import {
 import { derivedSuperCall, takesDerivedFrame } from "./classes/derived-constructors.js";
 import type { TopLevelThisPlan } from "./functions/this-binding.js";
 import { ordinaryElementKey, setLiteralPrototype } from "./objects/element-key.js";
-import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./classes/class-values.js";
+import {
+  emitClassValue,
+  isMemberClosure,
+  lowerClassDeclaration,
+  type ClassValueHost,
+  type ClassValueResolver,
+} from "./classes/class-values.js";
 import type { ClassInitializer } from "./classes/class-initializer-units.js";
-import { emitClassInitializer } from "./classes/class-initializers.js";
+import { emitClassInitializer, emitInitializerClosure, type FieldValue } from "./classes/class-initializers.js";
 import {
   generatorHome,
   isSyncGeneratorFunction,
@@ -2091,12 +2102,8 @@ export function lowerFunctionAstToIr(
   const derivedFrame = takesDerivedFrame(fn, options.constructorInitClassShape);
   const scope = new Map<string, ScopeBinding>(leadingEnvironment(fn, options, builder, derivedFrame));
   const functionObject = generatorClosures.leadingFunctionObject(fn, builder);
-  // #1370 Phase B: synthetic `__self` for instance methods. Must be the
-  // first parameter so its SSA index matches the legacy `local 0` slot the
-  // pre-allocated typeIdx expects (see `class-bodies.ts:301`). `this` is
-  // bound in scope to this SSA value; subsequent `this.field` /
-  // `this.method()` accesses route through the existing class.get /
-  // class.set / class.method lowerings (slice 4 #1169d).
+  // #1370 Phase B: synthetic `__self` for instance methods. Must be the first parameter so its SSA index matches the
+  // legacy `local 0` slot the pre-allocated typeIdx expects (`class-bodies.ts`); `this` is bound in scope to it.
   if (options.selfParam) {
     const selfV = builder.addParam("__self", options.selfParam.type);
     scope.set("this", { kind: "local", value: selfV, type: options.selfParam.type });
@@ -2144,13 +2151,9 @@ export function lowerFunctionAstToIr(
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
   builder.openBlock();
 
-  // Parameters enter the function as SSA values, but a parameter that is
-  // reassigned must subsequently read through mutable storage just like a
-  // reassigned `let`. Seed one slot from the incoming SSA value before any
-  // user-body instruction. Selection admits scalar/string parameters plus
-  // dynamic parameters whose concrete assignments can be boxed into the
-  // backend's canonical carrier, so every accepted type has an exact slot
-  // representation.
+  // A parameter that is reassigned reads through mutable storage like a reassigned `let`: seed one slot from the
+  // incoming SSA value before any user-body instruction. Selection admits scalar/string parameters plus dynamic ones
+  // whose assignments can be boxed into the canonical carrier, so every accepted type has an exact slot.
   for (const param of pendingMutableParams) {
     if (sourceScope) {
       const parameter = fn.parameters.find(
@@ -2224,6 +2227,7 @@ export function lowerFunctionAstToIr(
     dynamicStringLocals,
     i32PureNames,
     i32Slots,
+    planCounters: isAsync || isGenerator ? undefined : counterPlansOf(fn, options, mutatedLets, dynamicStringLocals),
     ownedStringAppendSymbols,
     emptyArrayInference,
     // (#2972) statically-known literal string lengths — proven-in-bounds
@@ -2284,10 +2288,7 @@ export function lowerFunctionAstToIr(
   // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
   if (options.ambientThisStrict !== undefined && !derivedFrame)
     bindEntryThis(scope, builder, options.ambientThisStrict);
-  if (options.classInitializer)
-    emitClassInitializer(builder, options.classInitializer, scope, (initializer, name) =>
-      boxDynamicStoreOperand(lowerNamedDefinition(initializer, name, cx, irDynamic()), initializer, cx),
-    );
+  if (options.classInitializer) emitClassInitializer(builder, options.classInitializer, scope, fieldValue(cx));
   lowerEntryParameterBindings(entryBindings, cx, sourceScope, ({ parameter, ...bound }) => {
     if (mutableParameter(parameter, bound.name)) lowerMutableParameterStorage(bound, options, name, scope, builder);
   });
@@ -2546,10 +2547,12 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
     lowerVarDecl(s, cx);
     return false;
   }
-  // (#7354 L0c) On the Prepared lane a block, and a block function's evaluation, are body statements.
+  // (#7354 L0c) On the Prepared lane a block, a block function's evaluation and (#8329) a class are body statements.
   if (
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
-    (ts.isBlock(s) || (ts.isFunctionDeclaration(s) && s.parent !== enclosingFunctionBody(s)))
+    (ts.isBlock(s) ||
+      ts.isClassDeclaration(s) ||
+      (ts.isFunctionDeclaration(s) && s.parent !== enclosingFunctionBody(s)))
   ) {
     lowerStmt(s, cx);
     return false;
@@ -3234,34 +3237,23 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    */
   readonly dynamicStringLocals: ReadonlySet<string>;
   /**
-   * (#3758) Names proven, by the SAME analyses legacy's own #1120/#1236
-   * i32-local promotion uses (`collectI32CoercedLocals`, `detectI32LoopVar`),
-   * to always hold a clean int32 value when read. Consulted ONLY by
-   * `isI32PureExprIR`/`emitI32PureExpr` (`ir/numeric/i32-pure-bitwise.ts` /
-   * this file) to fast-path a bitwise operator's operand lowering through
-   * genuine native i32 arithmetic instead of the expensive ToInt32 dance —
-   * never used to change any local's declared IrType, so no other consumer
-   * in the function is affected. Computed once per outer/nested/closure
-   * function body, mirroring `mutatedLets`.
+   * (#3758) Names proven (`computeI32PureNames`) to always hold a clean int32 value when read. Consulted ONLY by
+   * `isI32PureExprIR`/`emitI32PureExpr`, to lower a bitwise operator's operand through native i32 arithmetic instead of
+   * the ToInt32 dance: it never changes a local's declared IrType. Computed per function body, like `mutatedLets`.
    */
   readonly i32PureNames: I32PureNames;
   /**
-   * (#3741) DECLARATION NODES (whose names are a subset of `mutatedLets`)
-   * whose Wasm SLOT is declared
-   * `i32` instead of `f64`. Planned once per outer function by
-   * `planI32Slots`. Keyed on the declaration NODE, never on identifier text:
-   * two sibling `for (let i = …)` loops are two distinct bindings that share
-   * a name, and a name-keyed set has to reject both to stay safe — silently
-   * disabling the optimization on one of the most common shapes in real code. Distinct from `i32PureNames` above, which is a
-   * VALUE-range fact used to pick cheaper arithmetic while the local keeps
-   * its f64 storage: this one changes the STORAGE, which is what removes the
-   * loop-carried `f64 -> i32 -> f64` round trip (see #3741's Correction
-   * section for the measurements). The binding's LOGICAL `IrType` still stays
-   * `f64`, so no consumer of an identifier read observes the promotion — see
-   * `readPromotedI32Slot` / `writePromotedI32Slot`. Absent (undefined) for
-   * nested-function / closure contexts, which keep the pre-#3741 behaviour.
+   * (#3741) DECLARATION NODES (whose names are a subset of `mutatedLets`) whose Wasm SLOT is declared `i32` instead of
+   * `f64`, planned by `planI32Slots`. Keyed on the node, never on the name: two sibling `for (let i = …)` loops are two
+   * bindings, and a name-keyed set would have to reject both. Distinct from `i32PureNames` above, which is a
+   * VALUE-range fact used to pick cheaper arithmetic: this one changes the STORAGE, which removes the loop-carried
+   * `f64 -> i32 -> f64` round trip. The binding's LOGICAL `IrType` stays `f64`, so no consumer of an identifier read
+   * observes the promotion. Absent for nested-function / closure contexts.
    */
   readonly i32Slots?: ReadonlySet<ts.VariableDeclaration>;
+  /** (#3760) `i32Slots` and `i32PureNames` under the bounds a loop's copy has checked, and those bounds. */
+  readonly planCounters?: (checked: CheckedBounds) => CounterPlan;
+  readonly checkedBounds?: CheckedBounds;
   /**
    * #3502 conservative ownership proof for string builders. Each symbol is a
    * fresh empty-string `let` whose loop-local uses are discarded `+=` writes
@@ -3645,9 +3637,23 @@ function i32PureNamesOf(
   fn: ts.FunctionLikeDeclaration,
   resolver: IrFromAstResolver | undefined,
   widenedStringLocals?: ReadonlySet<string>,
+  checked?: CheckedBounds,
 ): I32PureNames {
-  return computeI32PureNames(fn, (d) => widensLocalToDynamic(d, resolver, widenedStringLocals));
+  return computeI32PureNames(fn, (d) => widensLocalToDynamic(d, resolver, widenedStringLocals), checked);
 }
+
+/** (#3760) The int32 storage of the locals a loop of `fn` declares, in the copy that has checked bounds. */
+const counterPlansOf =
+  (
+    fn: ts.FunctionLikeDeclaration,
+    options: { readonly resolver?: IrFromAstResolver },
+    mutatedLets: ReadonlySet<string>,
+    widenedStringLocals: ReadonlySet<string>,
+  ) =>
+  (checked: CheckedBounds): CounterPlan => ({
+    i32PureNames: i32PureNamesOf(fn, options.resolver, widenedStringLocals, checked),
+    i32Slots: planI32Slots(fn, mutatedLets, checked),
+  });
 
 /** `cx`-bound "is this name an i32-promoted slot right now?" predicate. */
 function promotedI32Probe(cx: LowerCtx): IsPromotedI32 {
@@ -3853,14 +3859,10 @@ function writePromotedI32Slot(slotIndex: number, rhs: ts.Expression, cx: LowerCt
 /**
  * (#3741) `<id> <op>= <expr>` on an i32-promoted slot.
  *
- * `planI32Slots` admits exactly two shapes here, and both stay in the i32
- * domain end-to-end (no f64 round trip):
- *   - a BITWISE compound (`&=` `|=` `^=` `<<=` `>>=`), whose result is an
- *     exact int32 whatever the RHS is (`>>>=` is excluded — its uint32 value
- *     can exceed 2^31-1);
- *   - `+=` / `-=` by an INTEGER LITERAL on a `detectI32LoopVar`-proven
- *     counter, i.e. the generalised `i++` step legacy also promotes. A general
- *     `+=` accumulator is deliberately NOT admitted — that is the #1236 trap.
+ * `planI32Slots` admits exactly two shapes here, and both stay in the i32 domain end-to-end (no f64 round trip):
+ *   - a BITWISE compound (`&=` `|=` `^=` `<<=` `>>=`), an exact int32 whatever the RHS is (not `>>>=`: a uint32);
+ *   - `+=` / `-=` by an INTEGER LITERAL on a `detectI32LoopVar`-proven counter. A general `+=` accumulator is
+ *     deliberately NOT admitted — that is the #1236 trap.
  */
 function lowerPromotedI32CompoundAssignment(
   id: ts.Identifier,
@@ -4146,8 +4148,7 @@ function dynamicPatternHost<Leaf>(
   reference: DynamicPatternHost<Leaf>["reference"],
 ): DynamicPatternHost<Leaf> {
   return {
-    builder: cx.builder,
-    funcName: cx.funcName,
+    ...cx,
     reference,
     lowerDynamic: (e) => lowerDynamicStoreOperand(e, cx),
     iteratesByProtocol: cx.resolver?.iteratesByProtocol?.() === true,
@@ -4155,12 +4156,31 @@ function dynamicPatternHost<Leaf>(
 }
 
 /**
+/**
  * (#8159) The class value's host in `cx`: its computed keys lower as the pattern walk's defaults do, and (#8336) as its
- * heritage in strict code, which all parts of a class are (§11.2.2).
+ * heritage in strict code, which all parts of a class are (§11.2.2). (#8329) A member's closure is a function value's,
+ * without a function object of its own (its trampoline's is the member's).
  */
-const classValueHost = (cx: LowerCtx) => ({
+const classValueHost = (cx: LowerCtx): ClassValueHost => ({
   ...cx,
-  lowerDynamic: (e: ts.Expression) => lowerDynamicStoreOperand(e, { ...cx, functionCodeStrict: true }),
+  lowerDynamic: (e) => lowerDynamicStoreOperand(e, { ...cx, functionCodeStrict: true }),
+  memberClosure: (member, signature) =>
+    lowerClosureExpressionWithSignature(member, signature, undefined, cx, {
+      writtenParameterSlots: true,
+      ...cx.resolver?.closureCodeStrictness?.(member),
+    }),
+  initializerClosure: (initializer) =>
+    emitInitializerClosure(cx, initializer, (body) =>
+      fieldValue({
+        ...liftedBodyContext(cx, makeUnitSynthetic(body.funcName, [])),
+        ...body,
+        returnType: irDynamic(),
+        functionCodeStrict: true,
+        mutatedLets: new Set(),
+      }),
+    ),
+  classScope: () => classValueHost({ ...cx, scope: new Map(cx.scope) }),
+  bindLocal: (name, value) => void cx.scope.set(name, { kind: "local", value, type: cx.builder.typeOf(value) }),
 });
 
 /**
@@ -4180,6 +4200,12 @@ function lowerNamedDefinition(
     return lowerClosureExpression(rhs, cx, runtimeName);
   return lowerExpr(initializer, cx, expected);
 }
+
+/** (#8336) The lowering of a field's initializer in `cx`, its initializer's body. */
+const fieldValue =
+  (cx: LowerCtx): FieldValue =>
+  (initializer, functionName) =>
+    boxDynamicStoreOperand(lowerNamedDefinition(initializer, functionName, cx, irDynamic()), initializer, cx);
 
 /** The plan of a pattern selection admitted through `isPhase1BindingPattern`. */
 function admittedReads<Read>(plan: SourceReadPlan<Read> | null): SourceReadPlan<Read> {
@@ -6755,8 +6781,8 @@ function lowerElementIndex(
       oracle && ((inner) => constBindingNumber(inner, oracle)),
     ),
   );
-  const integral =
-    proven || staticIndex || isI32PureExprIR(access.argumentExpression, cx.i32PureNames, cx.provenCharReads);
+  const isInteger = proven || staticIndex || readsAtInteger(access);
+  const integral = isInteger || isI32PureExprIR(access.argumentExpression, cx.i32PureNames, cx.provenCharReads);
   return { index: emitVecIndex(key, integral, cx), proven, staticIndex };
 }
 
@@ -11517,7 +11543,7 @@ function installCanonicalCharReadProof(stmt: ts.ForStatement, cx: LowerCtx): Cha
   if (!plan) return null;
   const oracle = cx.oracle;
   if (!oracle) return null;
-  const shape = detectCanonicalCharReadLoopShape(stmt, (id) => oracle.typeFactOf(id).kind === "string");
+  const shape = detectCanonicalCharReadLoopShape(stmt, (x) => oracle.typeFactOf(x).kind === "string", cx.checkedBounds);
   if (!shape) return null;
 
   if (!plan.hoist) {
@@ -11735,6 +11761,11 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
     return;
   }
   if (!bodyOverride && lowerPreparedCountedStringAppend(stmt, cx)) return;
+  const copies = lowerCheckedCounterLoop(stmt, cx, lowerExpr, (loop, c) => lowerForStatement(loop, c, bodyOverride));
+  if (copies) {
+    joinScopeStringEncodingFacts(cx.scope, copies);
+    return;
+  }
   // #2952 slice 3 — adopt a labeled statement's pre-allocated id when set
   // (consumed here; cleared so init/body contexts don't leak it inward).
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
@@ -15820,7 +15851,7 @@ function dynamicIncrement(
 // ---------------------------------------------------------------------------
 
 function allocateLoweredLiftedFunctionArtifact(
-  declaration: ts.FunctionDeclaration | IrClosureLiteral,
+  declaration: IrClosureCode,
   cx: LowerCtx,
   displayNameForOrdinal: (ordinal: number) => string,
   preserveDerivedIdentity = false,
@@ -15984,6 +16015,9 @@ type IrClosureLiteral =
   | ts.GetAccessorDeclaration
   | ts.SetAccessorDeclaration
   | ts.FunctionDeclaration; // (#7372 2a) an Annex B block function, lowered as the function object it is
+
+/** Code a closure is lifted from: a literal's, or (#8329) a class constructor's, as its class's other members'. */
+type IrClosureCode = IrClosureLiteral | ts.ConstructorDeclaration;
 
 function assertUndefinedOnlyVoidClosure(expr: IrClosureLiteral, cx: LowerCtx): void {
   if (!expr.body || !ts.isBlock(expr.body) || someReturnedValue(expr.body, () => true))
@@ -16193,7 +16227,7 @@ function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx, runtimeName?:
 }
 
 function lowerClosureExpressionWithSignature(
-  expr: IrClosureLiteral,
+  expr: IrClosureCode,
   signature: IrClosureSignature,
   expectedReadonlyCaptures: ReadonlySet<string> | undefined,
   cx: LowerCtx,
@@ -16231,7 +16265,9 @@ function lowerClosureExpressionWithSignature(
     (ordinal) => exactClosureLiftedName(cx.funcName, ordinal, exact?.expectedLiftedName),
     exact?.expectedLiftedTarget !== undefined ||
       exact?.hostOneShot === true ||
-      exact?.domCallbackAuthority !== undefined,
+      exact?.domCallbackAuthority !== undefined ||
+      // (#8329) A class member's inventory record is owned by its class, no unit: its closure is the owner's artifact.
+      isMemberClosure(expr),
   );
   recordLiftedUnitProvenance(liftedIdentity, cx);
   const liftedTarget = irUnitFuncRef(liftedIdentity);
@@ -16246,42 +16282,7 @@ function lowerClosureExpressionWithSignature(
     );
   }
 
-  // Materialize capture args. Mutable captures need a refcell; if the
-  // outer doesn't already have one (a sibling closure may have built
-  // one earlier), create it now and rebind the outer scope.
-  const captureArgs: IrValueId[] = [];
-  const captureFieldTypes: IrType[] = [];
-  for (const cap of captures) {
-    if (cap.withField || cap.mappedParameter) {
-      captureFieldTypes.push(cap.type);
-      captureArgs.push(cap.outerValue);
-      continue;
-    }
-    if (cap.mutable) {
-      const cell = mutableCaptureCell(cap.name, "body-shape-rejected", cx);
-      captureFieldTypes.push(cell.type);
-      captureArgs.push(cell.value);
-    } else {
-      // Read-only — pass the current scalar value. If a sibling closure
-      // already upgraded the binding to a refcell, deref now so the
-      // captured value is the unboxed scalar (the lifted body sees it
-      // as the scalar IrType, which matches our `cap.type`).
-      const live = cx.scope.get(cap.name);
-      let v: IrValueId;
-      if (live?.kind === "local" && live.type.kind === "boxed") {
-        v = cx.builder.emitRefCellGet(live.value, live.type.inner);
-      } else if (live?.kind === "local") {
-        v = live.value;
-      } else {
-        demoteToLegacy(
-          "body-shape-rejected",
-          `ir/from-ast: closure capture "${cap.name}" not in scope (${cx.funcName})`,
-        );
-      }
-      captureFieldTypes.push(cap.type);
-      captureArgs.push(v);
-    }
-  }
+  const { types: captureFieldTypes, values: captureArgs } = captureArguments(captures, cx);
 
   // Lift body: the lifted function takes (__self: IrType.closure, ...sig.params) and reads captures via `closure.cap`.
   const lifted = owningRefusals(expr, () =>
@@ -16350,6 +16351,45 @@ function lowerNestedFunctionDeclaration(fn: ts.FunctionDeclaration, cx: LowerCtx
 }
 
 /**
+ * What the context of `fn`'s lifted body takes from `cx`, the code around it: the program's plans and outputs, and the
+ * analyses of the body itself. Nothing of the function `cx` lowers is in it: its counted-loop proofs belong to that
+ * terminal declaration alone, and its written names and int32 locals are its own.
+ */
+const liftedBodyContext = (cx: LowerCtx, fn: ts.FunctionLikeDeclaration) => ({
+  ownerUnitId: cx.ownerUnitId,
+  ...producerPolicyOptions(cx),
+  calleeTypes: cx.calleeTypes,
+  directCalls: cx.directCalls,
+  ...functionObjects.projectFunctionValueLoweringPlans(cx),
+  hostVoidCallbacks: cx.hostVoidCallbacks,
+  hostDateSnapshots: cx.hostDateSnapshots,
+  hostDateGetters: cx.hostDateGetters,
+  promiseDelays: cx.promiseDelays,
+  countedStringAppends: undefined,
+  consumedCountedStringAppends: [],
+  identityContext: cx.identityContext,
+  classShapes: cx.classShapes,
+  resolver: cx.resolver,
+  lifted: cx.lifted,
+  liftedUnitProvenance: cx.liftedUnitProvenance,
+  liftedCounter: cx.liftedCounter,
+  dynamicStringLocals: new Set<string>(),
+  i32PureNames: i32PureNamesOf(fn, cx.resolver),
+  ownedStringAppendSymbols:
+    fn.body && ts.isBlock(fn.body) ? collectOwnedStringAppendSymbols(fn.body, cx) : new Set<ts.Symbol>(),
+  emptyArrayInference: inferEmptyArrayElementTypes(
+    fn,
+    cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
+  ),
+  // A generator or async body's context sets its own kind.
+  funcKind: "regular" as const,
+  checker: cx.checker,
+  oracle: cx.oracle,
+  numericLocalScalarForDecl: cx.numericLocalScalarForDecl,
+  allocRegistry: cx.allocRegistry,
+});
+
+/**
  * Lift a nested function body to a top-level IR function. The body's
  * params are: [capture0, capture1, ..., innerParam0, ...]. Mutable
  * captures are typed `boxed<T>`; the body's identifier handler
@@ -16400,51 +16440,13 @@ function liftNestedFunction(
   builder.openBlock();
 
   const innerCx: LowerCtx = {
+    ...liftedBodyContext(cx, fn),
     ...sourceScope,
     builder,
     scope,
     funcName: liftedName,
-    ownerUnitId: cx.ownerUnitId,
     returnType: signature.returnType,
-    ...producerPolicyOptions(cx),
-    calleeTypes: cx.calleeTypes,
-    directCalls: cx.directCalls,
-    ...functionObjects.projectFunctionValueLoweringPlans(cx),
-    hostVoidCallbacks: cx.hostVoidCallbacks,
-    hostDateSnapshots: cx.hostDateSnapshots,
-    hostDateGetters: cx.hostDateGetters,
-    promiseDelays: cx.promiseDelays,
-    // Counted-loop proofs belong only to the exact terminal declaration.
-    // A lifted nested function must never borrow or satisfy its owner's plan.
-    countedStringAppends: undefined,
-    consumedCountedStringAppends: [],
-    identityContext: cx.identityContext,
-    classShapes: cx.classShapes,
-    resolver: cx.resolver,
-    lifted: cx.lifted,
-    liftedUnitProvenance: cx.liftedUnitProvenance,
-    liftedCounter: cx.liftedCounter,
-    // Slice 6 part 2 (#1181) — nested-function bodies have their own
-    // mutated-let scope (collected per-body when slice 6 extends to
-    // closures). Empty here keeps the slice-3 nested-fn behavior intact.
     mutatedLets: hoisting.collectMutatedLetNames(fn.body),
-    dynamicStringLocals: new Set(),
-    // (#3758) nested functions get their own independent i32-pure-names set,
-    // same reasoning as mutatedLets above.
-    i32PureNames: i32PureNamesOf(fn, cx.resolver),
-    ownedStringAppendSymbols: fn.body ? collectOwnedStringAppendSymbols(fn.body, cx) : new Set<ts.Symbol>(),
-    emptyArrayInference: inferEmptyArrayElementTypes(
-      fn,
-      cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
-    ),
-    // Slice 7a (#1169f) — nested function decls are NEVER generators
-    // in slice 7a (the selector rejects `function*` nesting via
-    // `isPhase1NestedFunc`).
-    funcKind: "regular",
-    checker: cx.checker,
-    oracle: cx.oracle,
-    numericLocalScalarForDecl: cx.numericLocalScalarForDecl,
-    allocRegistry: cx.allocRegistry,
   };
   if (!fn.body) {
     demoteToLegacy("body-shape-rejected", `ir/from-ast: nested function ${innerName(fn)} has no body`);
@@ -16470,7 +16472,7 @@ function innerName(fn: ts.FunctionDeclaration): string {
  */
 function liftClosureBody(
   liftedIdentity: IrFunctionIdentity,
-  expr: IrClosureLiteral,
+  expr: IrClosureCode,
   signature: IrClosureSignature,
   captures: readonly NestedCapture[],
   captureFieldTypes: readonly IrType[],
@@ -16505,6 +16507,11 @@ function liftClosureBody(
 
   const selfType: IrType = { kind: "closure", signature };
   const selfV = builder.addParam("__self", selfType);
+  // (#8329) A class member's closure has its unit's contract: the same leading parameters, bound the same way.
+  const derivedFrame = takesDerivedFrame(expr, undefined);
+  for (const [name, binding] of leadingEnvironment(expr, cx, builder, derivedFrame)) scope.set(name, binding);
+  const leadingFunctionObject = generatorClosures.leadingFunctionObject(expr, builder);
+  const ownParams = signature.params.slice(signature.params.length - expr.parameters.length);
   // A named function expression owns a lexical self binding that is visible
   // only inside its body. Reuse the canonical closure carrier so recursive
   // calls keep the exact typed call_ref path instead of escaping through a
@@ -16523,7 +16530,7 @@ function liftClosureBody(
   const parameterValues: IrValueId[] = [];
   for (let i = 0; i < expr.parameters.length; i++) {
     const p = expr.parameters[i]!;
-    const t = signature.params[i]!;
+    const t = ownParams[i]!;
     const name = ts.isIdentifier(p.name) ? p.name.text : `__pattern_param_${i}`;
     const v = builder.addParam(name, t);
     parameterValues.push(v);
@@ -16567,7 +16574,10 @@ function liftClosureBody(
       scaffold(parameter, bindParameter);
     }
   }
-  enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder, (emit) => scaffold(expr, emit));
+  // (#8167) A derived constructor's `this` is its frame's record, not the receiver.
+  enterClosure(expr, selfV, derivedFrame ? undefined : thisStrict, cx.resolver, scope, builder, (emit) =>
+    scaffold(expr, emit),
+  );
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '`, `if (a === undefined) a = 3`) reads through the
   // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
   // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
@@ -16617,51 +16627,16 @@ function liftClosureBody(
   });
   const bodyScope = objectEnvironment ? withoutConsultingNames(scope, body, objectEnvironment) : scope;
   const innerCx: LowerCtx = {
+    ...liftedBodyContext(cx, expr),
     ...sourceScope,
     builder,
     ...(argumentsFrame ? { argumentsFrame } : {}),
     scope: bodyScope,
     ...(objectEnvironment ? { objectEnvironment } : {}),
     funcName: liftedName,
-    ownerUnitId: cx.ownerUnitId,
     returnType: signature.returnType,
-    ...producerPolicyOptions(cx),
     functionCodeStrict,
-    calleeTypes: cx.calleeTypes,
-    directCalls: cx.directCalls,
-    ...functionObjects.projectFunctionValueLoweringPlans(cx),
-    hostVoidCallbacks: cx.hostVoidCallbacks,
-    hostDateSnapshots: cx.hostDateSnapshots,
-    hostDateGetters: cx.hostDateGetters,
-    promiseDelays: cx.promiseDelays,
-    // Counted-loop proofs belong only to the exact terminal declaration.
-    // A lifted closure must never borrow or satisfy its owner's plan.
-    countedStringAppends: undefined,
-    consumedCountedStringAppends: [],
-    identityContext: cx.identityContext,
-    classShapes: cx.classShapes,
-    resolver: cx.resolver,
-    lifted: cx.lifted,
-    liftedUnitProvenance: cx.liftedUnitProvenance,
-    liftedCounter: cx.liftedCounter,
-    // Scan the closure's own body for writes, including concise parameter updates.
     mutatedLets,
-    dynamicStringLocals: new Set(),
-    // (#3758) same independent-per-closure reasoning as mutatedLets above;
-    // computeI32PureNames itself no-ops on a non-block (concise) body.
-    i32PureNames: i32PureNamesOf(expr, cx.resolver),
-    ownedStringAppendSymbols: ts.isBlock(body) ? collectOwnedStringAppendSymbols(body, cx) : new Set<ts.Symbol>(),
-    emptyArrayInference: inferEmptyArrayElementTypes(
-      expr,
-      cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
-    ),
-    // Slice 7a (#1169f) — closures are never generator/async in 7a
-    // (the selector rejects them in `isPhase1ClosureLiteral`).
-    funcKind: "regular",
-    checker: cx.checker,
-    oracle: cx.oracle,
-    numericLocalScalarForDecl: cx.numericLocalScalarForDecl,
-    allocRegistry: cx.allocRegistry,
   };
 
   lowerEntryParameterBindings(entryBindings, innerCx, sourceScope, ({ parameter }) => storeMutableParameter(parameter));
@@ -16700,7 +16675,7 @@ function liftClosureBody(
       );
     }
     if (isSyncGeneratorFunction(expr)) {
-      const functionObject = dynamicFunctionObject(builder, selfV, signature);
+      const functionObject = leadingFunctionObject ?? dynamicFunctionObject(builder, selfV, signature);
       lowerGeneratorClosureStart(body.statements, selfV, functionObject, innerCx);
     } else lowerStatementList(body.statements, innerCx);
   }
