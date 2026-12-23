@@ -4,7 +4,7 @@
  * (`proxy-realm-bodies.ts`); a value of the proxy kind reaches only the sites that answer it (`answeringProxies` of
  * the chains): the member access ([[Get]], [[Set]], [[Delete]]), `in` and Reflect's `get`, `set`, `has` and
  * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
- * [[IsExtensible]], [[PreventExtensions]], [[GetOwnProperty]] and (#8676) [[OwnPropertyKeys]]
+ * [[IsExtensible]], [[PreventExtensions]], [[GetOwnProperty]], (#8211) [[SetPrototypeOf]] and (#8676) [[OwnPropertyKeys]]
  * (`dynamic-proxy-own-keys.ts`). (#8578) A site where only a proxy's identity counts (a collection's key), or that it
  * has no internal slot (a built-in method's receiver), runs no trap. The sites that run one
  * look up the trap on the handler (GetMethod), call it and check its answer against the target (the invariants of
@@ -35,6 +35,7 @@ import {
   whereSetFalse,
 } from "./dynamic-descriptor-objects.js";
 import { ordinarySet } from "./dynamic-ordinary-set.js";
+import { ordinarySetPrototype } from "./dynamic-set-prototype.js";
 import { VALUE, slotValue, writeSlot } from "./dynamic-index-loop.js";
 import {
   computedMemberAccess,
@@ -599,6 +600,32 @@ type ObjectTrapMethods = {
   ) => InternalMethod;
 };
 
+/** The invariant §10.5.1 and §10.5.2 share: on a target that is not extensible, `answer` is its own prototype. */
+function checkLockedPrototype(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  target: IrValueId,
+  answer: IrValueId,
+  trap: "getPrototypeOf" | "setPrototypeOf",
+): IrInstr[] {
+  const differs = b.fresh();
+  const compared =
+    (ordinary: IrValueId): Arm =>
+    (s) => {
+      const [prototype, same] = [b.fresh(), b.fresh()];
+      return [
+        realmCall("js.object.get-prototype-of", [ordinary], prototype),
+        realmCall("js.object.same-value", [answer, prototype], same),
+        { kind: "unary", op: "i32.eqz", rand: same, result: s, resultType: BOOLEAN },
+      ];
+    };
+  const locked =
+    (ordinary: IrValueId): Arm =>
+    (s) =>
+      byExtensibility(b, ordinary, (t) => [booleanConst(false, t)], compared(ordinary), s);
+  return [...ordinaryTarget(b, instr, target, locked, BOOLEAN)(differs), invariant(b, instr, trap, differs)];
+}
+
 /**
  * §10.5.1 [[GetPrototypeOf]]: the trap's answer, an object or `null`, must be the target's own prototype where the
  * target is not extensible.
@@ -612,28 +639,7 @@ const getPrototypeOf: ObjectTrapMethods["getPrototypeOf"] = (b, instr) => ({
       instr,
       answer,
       (kind) => IS_OBJECT[kind] || kind === "null",
-      (r) => {
-        const differs = b.fresh();
-        const compared =
-          (ordinary: IrValueId): Arm =>
-          (s) => {
-            const [prototype, same] = [b.fresh(), b.fresh()];
-            return [
-              realmCall("js.object.get-prototype-of", [ordinary], prototype),
-              realmCall("js.object.same-value", [answer, prototype], same),
-              { kind: "unary", op: "i32.eqz", rand: same, result: s, resultType: BOOLEAN },
-            ];
-          };
-        const locked =
-          (ordinary: IrValueId): Arm =>
-          (s) =>
-            byExtensibility(b, ordinary, (t) => [booleanConst(false, t)], compared(ordinary), s);
-        return [
-          ...ordinaryTarget(b, instr, target, locked, BOOLEAN)(differs),
-          invariant(b, instr, "getPrototypeOf", differs),
-          carried(answer, r),
-        ];
-      },
+      (r) => [...checkLockedPrototype(b, instr, target, answer, "getPrototypeOf"), carried(answer, r)],
       () => (r) => typeErrorAnswer(b, instr, "'getPrototypeOf' on proxy: trap returned neither object nor null", r),
       result,
       CARRIER,
@@ -885,8 +891,27 @@ const defineProperty: ObjectTrapMethods["defineProperty"] = (b, instr, [key, att
   };
 };
 
+/** §10.5.2. A falsy result needs no target access. A truthy result on a locked target
+ * must agree with the actual prototype after all effects of the handler. */
+const setPrototypeOf: ObjectTrapMethods["setPrototypeOf"] = (b, instr, [proto]) => ({
+  trap: "setPrototypeOf",
+  resultType: BOOLEAN,
+  operands: [proto],
+  called: (target, answer, result) =>
+    booleanTrapResult(
+      b,
+      instr,
+      answer,
+      true,
+      () => checkLockedPrototype(b, instr, target, proto, "setPrototypeOf"),
+      result,
+    ),
+  forward: (target) => ordinarySetPrototype(b, instr, target, proto),
+});
+
 const OBJECT_TRAP_METHODS: ObjectTrapMethods = {
   getPrototypeOf,
+  setPrototypeOf,
   isExtensible,
   preventExtensions,
   getOwnPropertyDescriptor,

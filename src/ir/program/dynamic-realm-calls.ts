@@ -36,7 +36,7 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
+  OBJECT_OF_PRIMITIVE,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -61,6 +61,34 @@ export function realmCall(
     resultType: irOrdinaryObjectCallableDeclaration(target)!.results[0] ?? null,
   };
 }
+
+/**
+ * (#8211) The realm's Object.prototype into `result`, as a new object's link: naming the intrinsic would have the realm
+ * hold the root's methods, which a program that does not read them has no answers for.
+ */
+export function objectRoot(b: Pick<RealmErrorBuilders, "fresh">, result: IrValueId): IrInstr[] {
+  const plain = b.fresh();
+  return [realmCall("js.object.create-default", [], plain), realmCall("js.object.get-prototype-of", [plain], result)];
+}
+
+/** `heir` where `value`, an object, inherits the object `prototype` puts into a result, else `other`. */
+export const whereInherits =
+  (
+    b: Pick<ChainBuilders, "fresh" | "branch">,
+    value: IrValueId,
+    prototype: Arm,
+    heir: Arm,
+    other: Arm,
+    resultType?: IrType,
+  ): Arm =>
+  (r) => {
+    const [object, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...prototype(object),
+      realmCall("js.object.inherits", [value, object], inherits),
+      b.branch(inherits, heir, other, r, resultType),
+    ];
+  };
 
 /** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
@@ -608,8 +636,8 @@ export const hasBrand = (
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
 /**
- * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
- * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where ToObject made it of one, else
+ * `undefined`; `absent` carries the `null` the realm answers for no wrapper.
  */
 const readWrapperData = (
   b: Pick<ChainBuilders, "selectorCall">,
@@ -635,7 +663,7 @@ export function wrapperKindChain(
   type: IrType = STRING,
 ): IrInstr[] {
   const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in OBJECT_OF_PRIMITIVE);
   return [
     ...readWrapperData(b, object, absent, data),
     ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),

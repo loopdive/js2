@@ -802,7 +802,8 @@ export function conditionalJoinFamily(whenTrue: OperandFamily, whenFalse: Operan
  * the carrier, a string). An f64 or i32 value — a number, a boolean, a value
  * `void x` — has no box there ("throw val not in slice 9"); the
  * number-boundary projection, where a lane configures it, is the lowering's
- * own earlier arm. An `unknown` family is refused like every other predicate.
+ * own earlier arm, which (#8266) boxes a number and a Boolean. An `unknown`
+ * family is refused like every other predicate.
  */
 export function throwOperandAdmissible(family: OperandFamily): boolean {
   return (
