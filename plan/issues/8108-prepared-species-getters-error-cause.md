@@ -80,7 +80,8 @@ Not in this slice (refused or aborted by name, never answered wrongly):
   Next slice.
 - A species getter called through a value (`desc.get.call(x)`, the `return-value.js` files): the built-in caller has
   no rung for it ("call through a value of a built-in the realm cannot call").
-- An %Array% or %TypedArray% species redefined to `undefined` aborts by name (see above) instead of answering.
+- An %Array% or %TypedArray% species redefined to `undefined` aborts by name (see above) instead of answering. #8699 answers
+  it for %Array%.
 
 Acceptance:
 
