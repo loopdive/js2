@@ -14,7 +14,7 @@ language_feature: promise
 goal: ir-full-coverage
 sprint: current
 parent: 7557
-related: [8091, 8523, 7363, 7672]
+related: [7354, 8091, 8333, 8523, 7363, 7672, 8820]
 ---
 
 # Invoke(value, "then") of a primitive
@@ -53,6 +53,14 @@ valueless top-level `var` of a standard global is the global's property (#7672),
 without a plan, no longer as a call of a value that is never a function. The refusal is still right: in Node such a `var`
 keeps the global `eval`, so the call is a direct eval, which this path does not lower there. The old reason would have been
 a TypeError at run time, which Node does not throw.
+
+`tests/issue-7354-fa-function-values.test.ts` (26 red) and `tests/issue-7354-p-parameter-contracts.test.ts` (2 red) asked
+`programDynamicContracts` without `moduleExports` (needed since PR 8553) and `identity` (needed since #8820).
+
+- Both ask through one helper now, `tests/helpers/program-dynamic-contracts.ts`, which passes what `program-source.ts` does.
+- Three rows pinned an async function expression as refused or without the dynamic signature. Since #8333 it has the
+  signature and runs: one row compares its answer with Node, one moved to the signatures, and the third uses an async
+  generator, which still has none.
 
 ## Result
 
