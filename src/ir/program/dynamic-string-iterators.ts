@@ -12,10 +12,8 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
 import { requireObjectCoercible } from "./string-method-algorithms.js";
+import { codePointWidth } from "./string-operands.js";
 import { positions } from "./string-positions.js";
-
-/** The first code unit of each surrogate half, and how many each half spans. */
-const [LEADING, TRAILING, SURROGATES] = [0xd800, 0xdc00, 0x400];
 
 /** A String iterator's values: the code point at the index while it is below the string's length. */
 const STRING_SOURCE: IterationSource = {
@@ -25,16 +23,7 @@ const STRING_SOURCE: IterationSource = {
     const instrs: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [string], text)];
     const p = positions(b.fresh, instrs);
     const at = p.integer(index);
-    // Past the end the code unit is NaN, whose integer is no surrogate.
-    const unitAt = (position: IrValueId): IrValueId => {
-      const unit = b.fresh();
-      instrs.push(realmCall("js.object.string-char-code-at", [string, position], unit));
-      return p.integer(unit);
-    };
-    const [one, two] = [p.constant(1), p.constant(2)];
-    const leading = p.inRange(unitAt(at), LEADING, SURROGATES);
-    const trailing = p.inRange(unitAt(p.add(at, one)), TRAILING, SURROGATES);
-    const width = p.select(leading, p.select(trailing, two, one), one);
+    const width = codePointWidth(b, instrs, string, at);
     return { instrs, position: index, found: p.below(at, p.length(text)), end: p.asNumber(p.add(at, width)) };
   },
   value: (b, _instr, string, position, end) => (r) => {

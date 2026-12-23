@@ -36,7 +36,7 @@ import type { IrFromAstResolver } from "../from-ast.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import { STRING_FROM_CHAR_CODE, SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
+import { SYMBOL_STATICS } from "../../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-helper.js";
 import { foldMathExtrema, mathExtremaPlan } from "../../shared/contracts/math-extrema.js";
@@ -45,6 +45,7 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
+  isNativeStringStatic,
   nativeConstantStatic,
   nativeObjectStatic,
   realmConstructorId,
@@ -415,7 +416,7 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     member &&
     ts.isIdentifier(member.expression) &&
     ((member.name.text === DATE_UTC_METHOD && member.expression.text === "Date") ||
-      (member.name.text === STRING_FROM_CHAR_CODE && member.expression.text === "String") ||
+      (member.expression.text === "String" && isNativeStringStatic(member.name.text)) ||
       // (#8205) The live registry method converts or checks its first argument at dispatch.
       (call.arguments[0] === node &&
         member.expression.text === "Symbol" &&
