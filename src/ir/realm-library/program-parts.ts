@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8373) The sources of a program that are a realm library's: a built-in written in JavaScript, one Module that startup
+ * runs before the program. It is analysed as a program of its own, as it is where it was compiled before the program
+ * (#8374): what the program does to a built-in changes nothing in the library, and the library's names and definitions
+ * are no facts about the program's code.
+ */
+import type { ts } from "../../ts-api.js";
+import type { RealmLibrary } from "./demand.js";
+
+const librarySources = new WeakMap<ts.SourceFile, RealmLibrary>();
+
+/** Every question below answers `source` as `library`'s from here on. */
+export const markLibrarySource = (source: ts.SourceFile, library: RealmLibrary): void =>
+  void librarySources.set(source, library);
+
+export const isLibrarySource = (source: ts.SourceFile): boolean => librarySources.has(source);
+
+/** The names the libraries among `sources` define on the global object before the program runs. */
+export const libraryGlobals = (sources: readonly ts.SourceFile[]): readonly string[] =>
+  sources.flatMap((source) => librarySources.get(source)?.globals ?? []);
+
+type Sources = readonly ts.SourceFile[];
+const partsOf = new WeakMap<Sources, readonly Sources[]>();
+
+/** `sources` by who analyses them together: the program's own first, then each library's. One list per part. */
+export function programParts(sources: Sources): readonly [Sources, ...Sources[]] {
+  let parts = partsOf.get(sources);
+  if (parts === undefined) {
+    const libraries = sources.filter(isLibrarySource);
+    const own = libraries.length ? sources.filter((source) => !isLibrarySource(source)) : sources;
+    partsOf.set(sources, (parts = [own, ...libraries.map((library) => [library])]));
+  }
+  return parts as readonly [Sources, ...Sources[]];
+}
+
+/** The program's own sources. */
+export const ownSources = (sources: Sources): Sources => programParts(sources)[0];
+
+/** The part of `sources` that `node` belongs to. */
+export function partOf(sources: Sources, node: ts.Node): Sources {
+  const [own, ...libraries] = programParts(sources);
+  if (libraries.length === 0) return own;
+  const file = node.getSourceFile();
+  return libraries.find((part) => part.includes(file)) ?? own;
+}
+
+/** `answer` of the part of `sources` a node belongs to. */
+export function perPart<N extends ts.Node, T>(
+  sources: Sources,
+  answer: (part: Sources) => (node: N) => T,
+): (node: N) => T {
+  const parts = programParts(sources);
+  if (parts.length === 1) return answer(sources);
+  const answers = new Map(parts.map((part) => [part, answer(part)]));
+  return (node) => answers.get(partOf(sources, node))!(node);
+}
+
+/** `dependencies` in which every source of the program also depends on each library: startup runs those first. */
+export function librariesFirst(
+  sources: Sources,
+  dependencies: Iterable<readonly [ts.SourceFile, Sources]>,
+): ReadonlyMap<ts.SourceFile, Sources> {
+  const [own, ...libraries] = programParts(sources);
+  const all = new Map(dependencies);
+  if (libraries.length) for (const source of own) all.set(source, [...libraries.flat(), ...(all.get(source) ?? [])]);
+  return all;
+}

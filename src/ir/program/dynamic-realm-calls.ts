@@ -17,7 +17,7 @@ import {
   realmIntrinsicSelector,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { CarrierKind, ProgramObjects } from "./dynamic-value-kinds.js";
-import type { SharedFunction } from "./to-primitive-variants.js";
+import type { SharedFunction, ToPrimitiveHint } from "./to-primitive-variants.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   irClosureMethodReference,
@@ -36,7 +36,7 @@ import {
   realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
-  WRAPPER_OF_PRIMITIVE,
+  OBJECT_OF_PRIMITIVE,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
@@ -61,6 +61,34 @@ export function realmCall(
     resultType: irOrdinaryObjectCallableDeclaration(target)!.results[0] ?? null,
   };
 }
+
+/**
+ * (#8211) The realm's Object.prototype into `result`, as a new object's link: naming the intrinsic would have the realm
+ * hold the root's methods, which a program that does not read them has no answers for.
+ */
+export function objectRoot(b: Pick<RealmErrorBuilders, "fresh">, result: IrValueId): IrInstr[] {
+  const plain = b.fresh();
+  return [realmCall("js.object.create-default", [], plain), realmCall("js.object.get-prototype-of", [plain], result)];
+}
+
+/** `heir` where `value`, an object, inherits the object `prototype` puts into a result, else `other`. */
+export const whereInherits =
+  (
+    b: Pick<ChainBuilders, "fresh" | "branch">,
+    value: IrValueId,
+    prototype: Arm,
+    heir: Arm,
+    other: Arm,
+    resultType?: IrType,
+  ): Arm =>
+  (r) => {
+    const [object, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...prototype(object),
+      realmCall("js.object.inherits", [value, object], inherits),
+      b.branch(inherits, heir, other, r, resultType),
+    ];
+  };
 
 /** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
@@ -339,6 +367,11 @@ export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.
  */
 export const PROPERTY_KEY_HELPER = "__ir_property_key";
+/**
+ * (#8577) The front end's helper symbol for the computed key of a member that is read and then written (`o[k] += v`),
+ * after its base: the property key both accesses use.
+ */
+export const REFERENCE_KEY_HELPER = "__ir_reference_key";
 export const KEY_FUNCTION_NAME_HELPER = "__ir_key_function_name";
 /** (#8462) The front end's helper symbol of an object literal's `__proto__: value` (`dynamic-literal-prototype.ts`). */
 export const LITERAL_PROTOTYPE_HELPER = "__ir_literal_prototype";
@@ -367,18 +400,22 @@ export const CONSTRUCT_SPREAD_HELPER = "__ir_construct_spread";
 export const ARGUMENT_ARRAY_HELPER = "__ir_argument_array";
 
 /**
- * The front end's helper symbols of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
- * element): the object it reads for a source, or `undefined` where the source has nothing to copy
- * (`dynamicCopySource`), and that answer's own keys as a realm array (`dynamicCopySourceKeys`).
+ * The front end's helper symbol of CopyDataProperties (`copy-data-properties.ts`, an object spread or an object rest
+ * element): `(target, source, ...excluded)` (`dynamicCopyDataProperties`).
  */
-export const COPY_SOURCE_HELPER = "__ir_copy_source";
-export const COPY_SOURCE_KEYS_HELPER = "__ir_copy_source_keys";
+export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
+  /** ToPrimitive of each once-evaluated value in turn (`conversionBuilders`). */
+  readonly primitivesOf: (
+    instr: IrInstr,
+    values: readonly IrValueId[],
+    hint?: ToPrimitiveHint,
+  ) => { readonly instrs: IrInstr[]; readonly values: readonly IrValueId[] };
 };
 
 /**
@@ -612,8 +649,8 @@ export const hasBrand = (
 type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
 
 /**
- * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where it is a Number, String or Boolean
- * object, else `undefined`; `absent` carries the `null` the realm answers for no wrapper.
+ * `data` := the realm's `js.object.wrapper-data` of `object`: its primitive where ToObject made it of one, else
+ * `undefined`; `absent` carries the `null` the realm answers for no wrapper.
  */
 const readWrapperData = (
   b: Pick<ChainBuilders, "selectorCall">,
@@ -639,7 +676,7 @@ export function wrapperKindChain(
   type: IrType = STRING,
 ): IrInstr[] {
   const [absent, data] = [b.fresh(), b.fresh()];
-  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in WRAPPER_OF_PRIMITIVE);
+  const slots = b.admitted.filter((kind) => kind === "undefined" || kind in OBJECT_OF_PRIMITIVE);
   return [
     ...readWrapperData(b, object, absent, data),
     ...b.kindChain(instr, data, result, (kind, r) => arm(kind, data, r), slots, type),
@@ -678,3 +715,6 @@ export function stringObjectHasIndices(
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
+
+export const ARRAY_APPEND_HELPER = "__ir_array_append";
+export const ARRAY_SPREAD_HELPER = "__ir_array_spread";

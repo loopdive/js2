@@ -4,6 +4,7 @@ import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { indexKey, wherePositive, type ElementsOf } from "./dynamic-array-like.js";
 import { ascending, descending, DOWN, indexSearch, UP, type Bounds, type Direction } from "./dynamic-index-loop.js";
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
+import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
@@ -40,13 +41,13 @@ const STRICT_INDEX: Match = {
   matches: (b, instr, object, key, element, found) => {
     const present = b.fresh();
     return [
-      realmCall("js.object.has", [object, key], present),
+      objectOperation(b, "has", [object, key], present),
       b.branch(
         present,
         (s) => {
           const value = b.fresh();
           return [
-            realmCall("js.object.get", [object, key, object], value),
+            objectOperation(b, "get", [object, key, object], value),
             b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
           ];
         },
@@ -80,7 +81,7 @@ const SAME_VALUE_ZERO: Match = {
   matches: (b, instr, object, key, element, found) => {
     const [value, equal, same] = Array.from({ length: 3 }, b.fresh);
     return [
-      realmCall("js.object.get", [object, key, object], value),
+      objectOperation(b, "get", [object, key, object], value),
       b.intrinsic(instr, "js.value.strict_eq", [value, element], equal),
       realmCall("js.object.same-value", [value, element], same),
       booleanOf("i32.or", equal, same, found),

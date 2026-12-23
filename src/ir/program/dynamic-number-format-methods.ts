@@ -63,7 +63,7 @@ interface NumberFormat {
   readonly lower: number;
   readonly extra: number;
   readonly finiteFirst: boolean;
-  /** `zero`: ToIntegerOrInfinity(undefined) is 0. `decimal`: ToString's text. `shortest`: ToString's shortest digits, which the exact formatter does not produce. */
+  /** `zero`: ToIntegerOrInfinity(undefined) is 0. `decimal`: ToString's text. `shortest`: ToString's digits in exponential notation. */
   readonly absent: "zero" | "decimal" | "shortest";
 }
 
@@ -140,10 +140,11 @@ function formatDigits(
     ];
   };
   if (absent === "zero") return withArgument(result);
-  const withoutArgument: Arm =
-    absent === "decimal"
-      ? decimal
-      : exactOrDecimal((r) => b.abort(instr, `Number.prototype.${method} without fractionDigits`, r));
+  const shortest: Arm = (r) => {
+    const text = b.fresh();
+    return [...decimal(text), realmCall("js.object.number-exponential-shortest", [text], r)];
+  };
+  const withoutArgument = absent === "decimal" ? decimal : exactOrDecimal(shortest);
   if (argument === undefined) return withoutArgument(result);
   const missing = b.holds(instr, argument, ["undefined"]);
   if (missing.known === true) return withoutArgument(result);

@@ -68,7 +68,7 @@ The 7.9 GB reported earlier for "every method callable" did not come back on thi
   their first word. It has its own walk, which runs only where the program lists own keys, so other programs pay nothing.
 - `src/ir/objects/source-plain-objects.ts`: under `listsOwnKeys` each such name counts as a method read as a value. No new
   fact, rung, selector or shared function.
-- Reuse: what a method's name implies was written inside the walk; it becomes `noteMethodName`, asked by both.
+- Reuse: what a method's name implies was written inside the walk; it becomes `methodNameSurvey`, asked by both.
   The names are `VALUE_BUILTIN_NAMES`.
 
 ### Acceptance
@@ -87,14 +87,14 @@ The 7.9 GB reported earlier for "every method callable" did not come back on thi
 - `scripts/prepared-byte-identity.mts`, 805 programs: identical, also with main `29fe9122f9` merged.
 - 41 test262 files that list own keys, with their harness: identical (4 of them refused on both sides). None of the 2,999
   files spells a method behind a prefix.
-- **Refactor:** the six conditions on a method's name moved from the walk of `programObjects` into `noteMethodName`, the test
+- **Refactor:** the six conditions on a method's name moved from the walk of `programObjects` into `methodNameSurvey`, the test
   of an iteration kind into `isIterationKind`; both are asked twice and written once.
 
 Still an abort by name:
 
 - A copy under a computed name (`primordials[k]`), or behind a prefix without a capital (`$freeze`): test262's harness names
   its own functions so (`assert._toString`), and they would grow.
-- Methods without an algorithm on this path, copied or not: `Object.setPrototypeOf` (PR 8296), `Object.assign`,
+- Methods without an algorithm on this path, copied or not: `Object.assign`,
   `Object.entries`, `Array.prototype.flat` (PR 8549), some of `Math`, ….
 - `ArrayPrototypeSymbolIterator` in a program that spells `Symbol.iterator` nowhere. Both primordials files spell it.
 - `e instanceof TypeError` in a program that lists own keys: "an object's @@hasInstance" (PR 8588), as before.
