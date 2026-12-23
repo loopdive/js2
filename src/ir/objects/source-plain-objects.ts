@@ -154,19 +154,6 @@ function globalFunctionUse(
   return !planned && isPristine(node) ? "value" : undefined;
 }
 
-/** The key literals of a presence test `"valueOf" in o`, if `node` is one whose key can be no other. */
-function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
-  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.InKeyword) return undefined;
-  const keys: ts.Node[] = [];
-  const known = everyYieldedValue(node.left, (operand) => {
-    const key = skipOuterExpressions(operand);
-    if (!ts.isStringLiteralLike(key) || key.text !== "valueOf") return false;
-    keys.push(key);
-    return true;
-  });
-  return known ? keys : undefined;
-}
-
 /** The family of the realm constructor `callee` names, if it names one. */
 const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
   ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
@@ -277,6 +264,38 @@ function isSyncDelegation(node: ts.Node): boolean {
   return fn !== undefined && isSyncGeneratorFunction(fn);
 }
 
+/** A function or (#7840) a class whose value may own a `prototype` object. An async function counts too, though it has none. */
+const mayOwnPrototype = (node: ts.Node): boolean =>
+  ts.isFunctionExpression(node) || isFunctionLocalDeclaration(node) || isClassDefinition(node);
+
+/** The `"valueOf"` literals of a presence test (`"valueOf" in o`) that can ask for no other key. */
+function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.InKeyword) return undefined;
+  const keys: ts.Node[] = [];
+  const known = everyYieldedValue(node.left, (operand) => {
+    const key = skipOuterExpressions(operand);
+    if (!ts.isStringLiteralLike(key) || key.text !== "valueOf") return false;
+    keys.push(key);
+    return true;
+  });
+  return known ? keys : undefined;
+}
+
+/**
+ * (#7557) Whether a node is the `toString` or the `call` of the object tag the front end folds
+ * (`objectTagCallReceiver`). It names no member the program reads: the fold answers the tag.
+ */
+const foldedTagNameTest =
+  ({ isPristineGlobal }: RealmGlobals) =>
+  (node: ts.Node): boolean => {
+    const access = node.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
+    const site = ts.isCallExpression(access.parent) ? access.parent : access.parent.parent;
+    if (!ts.isCallExpression(site) || (site.expression !== access && site.expression !== access.parent)) return false;
+    const receiver = objectTagCallReceiver(site);
+    return receiver !== undefined && isPristineGlobal(receiver);
+  };
+
 /** (#8157) The read whose descriptor can hold an accessor's getter, on `Object` and on `Reflect`. */
 const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 
@@ -293,6 +312,12 @@ function readsDescriptor(
     (read?.object?.family === "reflect" && (read.member === undefined || read.member === DESCRIPTOR_READ))
   );
 }
+
+/** Whether `read` names a member of Reflect that `reaches` holds for, or reads Reflect as a value, which may reach any. */
+const mayReadReflect = (
+  read: { readonly object?: RealmObject; readonly member?: string } | undefined,
+  reaches: (member: string) => boolean,
+): boolean => read?.object?.family === "reflect" && (read.member === undefined || reaches(read.member));
 
 /**
  * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
@@ -347,6 +372,7 @@ export function programObjects(
   const realmObjects = new Set<RealmObject>();
   let parsesJson = false;
   let reflectLists = false;
+  let listsOwnKeys = false;
   let readsDescriptors = false;
   let mathOwnProperties = false;
   let foldsObjectStatic = false;
@@ -382,16 +408,7 @@ export function programObjects(
   // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
   const isObjectConstructor = (receiver: ts.Expression): boolean =>
     ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
-  // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
-  // member the program reads: the fold answers the tag.
-  const isFoldedTagName = (node: ts.Node): boolean => {
-    const access = node.parent;
-    if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
-    const site = ts.isCallExpression(access.parent) ? access.parent : access.parent.parent;
-    if (!ts.isCallExpression(site) || (site.expression !== access && site.expression !== access.parent)) return false;
-    const receiver = objectTagCallReceiver(site);
-    return receiver !== undefined && globals.isPristineGlobal(receiver);
-  };
+  const isFoldedTagName = foldedTagNameTest(globals);
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
@@ -429,12 +446,9 @@ export function programObjects(
     reflectLists ||= spreadCall;
     // (#7979) Reflect.apply and Reflect.construct read their argument list through the built-in caller; a Reflect read
     // as a value may reach either.
-    reflectLists ||=
-      read?.object?.family === "reflect" &&
-      (read.member === undefined || read.member === "apply" || read.member === "construct");
-    // (#8005) Reflect.ownKeys answers a realm array.
-    if (read?.object?.family === "reflect" && (read.member === undefined || ownKeyListOf("Reflect", read.member)))
-      realmFamilies.add("array");
+    reflectLists ||= mayReadReflect(read, (member) => member === "apply" || member === "construct");
+    // (#8005) Reflect.ownKeys answers a realm array, (#8547) which holds a built-in's well-known symbols as values.
+    listsOwnKeys ||= mayReadReflect(read, (member) => ownKeyListOf("Reflect", member) !== undefined);
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
@@ -466,23 +480,13 @@ export function programObjects(
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
-    present ||=
-      ts.isObjectLiteralExpression(node) ||
-      ts.isFunctionExpression(node) ||
-      isFunctionLocalDeclaration(node) ||
-      isClassDefinition(node) ||
-      objectStatic !== undefined;
+    present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isAccessor(node) ||
-      isObjectLiteralMethod(node) ||
-      isFunctionLocalDeclaration(node) ||
-      isClassDefinition(node);
+      mayOwnPrototype(node) || ts.isArrowFunction(node) || ts.isAccessor(node) || isObjectLiteralMethod(node);
     iteratorKey ||=
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "iterator" &&
@@ -524,6 +528,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  if (listsOwnKeys) realmFamilies.add("array").add("symbol");
   if (mathOwnProperties) realmFamilies.add("math");
   if (globalFunctionUses.has("value") || (globalObject && globalFunctionUses.has("key")))
     realmFamilies.add("globalFunction");
@@ -590,6 +595,7 @@ export function programObjects(
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(reflectLists ? { reflectLists: true as const } : {}),
+    ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
     ...(readsDescriptors || heldStatics.has(DESCRIPTOR_READ) ? { readsDescriptors: true as const } : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
