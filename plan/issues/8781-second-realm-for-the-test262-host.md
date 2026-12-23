@@ -14,7 +14,6 @@ language_feature: cross-realm
 goal: ir-full-coverage
 sprint: current
 parent: 7354
-depends_on: [8551]
 blocked_by: "PR 8599 (#8551) on main; an answer on the hot-file edits below"
 related: [4274, 6657, 8551, 8710, 8718, 8732]
 ---
