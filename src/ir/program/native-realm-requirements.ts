@@ -525,10 +525,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       }),
     ],
   },
-  // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
-  // (#7561) each prototype and method as pinned.
+  // The wrapper families, (#7609) the global object and (#8814) its functions: each constructor, function and the
+  // global object the IR reads, alone; (#7561) each prototype and method as pinned.
   {
-    members: [...familyIntrinsics(NATIVE_WRAPPER_CONSTRUCTORS), GLOBAL_OBJECT_ID],
+    members: [...familyIntrinsics(NATIVE_WRAPPER_CONSTRUCTORS), GLOBAL_OBJECT_ID, ...GLOBAL_FUNCTION_IDS.values()],
     contracts: new Set(["js.object.create-wrapper", "js.object.wrapper-data"]),
     base: [],
     pinned: pinnedMembers(WRAPPER_PROTOTYPES),

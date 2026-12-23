@@ -19400,6 +19400,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-global-functions.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-number-predicates.ts",
       "state": "clean",
       "layer": "ir-program"

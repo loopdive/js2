@@ -50,7 +50,7 @@ export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr
  * codes (`i32.eq`) into `result`.
  */
 export const booleanOf = (
-  op: "f64.eq" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
+  op: "f64.eq" | "f64.ne" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,

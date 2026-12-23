@@ -46,6 +46,12 @@ export function truncatedNumber(
   ];
 }
 
+/** ToInt32 of the Number `number` into `result`, itself a Number. */
+export function toInt32(b: Pick<ObjectStaticBuilders, "fresh">, number: IrValueId, result: IrValueId): IrInstr[] {
+  const zero = b.fresh();
+  return [numberConst(0, zero), { kind: "binary", op: "js.bitor", lhs: number, rhs: zero, result, resultType: F64 }];
+}
+
 /** ToIntegerOrInfinity(`value`) into `result` (§7.1.5): NaN and -0 are 0. */
 export function integerOrInfinity(
   b: Pick<ObjectStaticBuilders, "fresh" | "toNumber">,

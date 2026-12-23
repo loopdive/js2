@@ -261,6 +261,10 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
 }
 export { REALM_BRAND } from "../../shared/contracts/realm-brands.js";
 export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
+/** §21.1.2.12-13: the global functions `Number` holds too. */
+export const NUMBER_PARSERS = ["parseFloat", "parseInt"] as const;
+/** §19.2.2-5: the global functions a call through a value answers. */
+export const CALLED_GLOBAL_FUNCTIONS = [...NUMBER_PARSERS, "isNaN", "isFinite"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
@@ -704,15 +708,14 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
 }
 /** The Script realm's global object. Unmodelled own keys still use the identity-only guard. */
 export const GLOBAL_OBJECT_ID = "%GlobalObject%";
-// These rows supply the function values. Calls through an alias retain the
-// named unavailable algorithm until the realm has that call implementation.
-// Each is held alone, so a program that reads none of them carries none.
+// The function values; `eval`'s call through one is the run-time abort. Each is held alone, so a program that reads
+// none of them carries none.
 const globalFunctions = [
   callable("%eval%", "eval", 1, "eval", ["PerformEval"]),
-  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"]),
-  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"]),
-  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"]),
-  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"]),
+  callable("%parseInt%", "parseInt", 2, "parseInt", ["ToString", "ToInt32"], [], false, "native"),
+  callable("%parseFloat%", "parseFloat", 1, "parseFloat", ["ToString"], [], false, "native"),
+  callable("%isNaN%", "isNaN", 1, "isNaN", ["ToNumber"], [], false, "native"),
+  callable("%isFinite%", "isFinite", 1, "isFinite", ["ToNumber"], [], false, "native"),
 ].map((row) => ({ ...row, heldWith: row.id }));
 export const GLOBAL_FUNCTION_IDS: ReadonlyMap<string, string> = new Map(
   globalFunctions.map((row) => [row.callable!.initialName, row.id]),
@@ -1047,7 +1050,10 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     { statics, methods, legacy } = WRAPPER_MEMBERS[name];
   const numberData = (rows: typeof NUMBER_CONSTANTS) =>
     name === "Number" ? rows.map(([key, value]) => data(key, { kind: "number", value }, false, false)) : [];
-  const modelled = numberData(NUMBER_CONSTANTS);
+  const modelled = [
+    ...numberData(NUMBER_CONSTANTS),
+    ...(name === "Number" ? NUMBER_PARSERS.map((parser) => reference(parser, intrinsicId(parser))) : []),
+  ];
   const ctor = callable(
     id,
     name,

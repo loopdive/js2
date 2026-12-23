@@ -53,8 +53,6 @@ const getter =
       rows: [heldAlone(accessorFunction("get", id, name, `${owner}.${name}`, ["RequireInternalSlot"]))],
     };
   };
-/** The global function `name`, which `Number` holds too (§21.1.2.12-13); the catalog has its row (#8213). */
-const globalFunction = (name: string): UnlistedMembers => ({ properties: [reference(name, `%${name}%`)], rows: [] });
 
 const UNSCOPABLES_ID = "%Array.prototype[@@unscopables]%";
 /** §23.1.3.41: an object without a prototype, `true` under each method that no `with` scope shows. */
@@ -97,7 +95,6 @@ const MEMBERS: Readonly<Record<string, readonly UnlistedMembers[]>> = {
   ]),
   "%Date.prototype%": [symbolMethod("Date.prototype", false)("toPrimitive", 1, ["OrdinaryToPrimitive"])],
   "%Map%": [method("Map")(["groupBy", 2, ["GroupBy"]])],
-  "%Number%": [globalFunction("parseFloat"), globalFunction("parseInt")],
   "%RegExp%": [method("RegExp")(["escape", 1, ["EncodeForRegExpEscape"]])],
   "%RegExp.prototype%": [
     { ...compile, properties: compile.properties.map(legacyProperty) },

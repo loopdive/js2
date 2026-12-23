@@ -141,7 +141,9 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
       const { text, parent } = node;
       reflective ||= text === "Reflect" || isDescriptorRead(text);
       if (!VALUE_BUILTIN_NAMES.has(text) || isCalledOrDefinedMember(node)) return;
-      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node)
+      // A direct call of a global function answers at its site.
+      const called = GLOBAL_FUNCTION_IDS.has(text) && ts.isIdentifier(node) && !isGlobalFunctionValueSite(node);
+      if (called || ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent)) && parent.name === node))
         bindings.add(text);
       else reads.add(text);
     },
