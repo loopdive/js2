@@ -15,15 +15,9 @@ import {
   toTemporalDurationRecord,
 } from "./duration-record.js";
 import { addDurations, compareDurations, roundDuration, totalDuration } from "./duration-round.js";
-import { getSlots, rangeError, setSlots, typeError } from "./intrinsics.js";
+import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, MINUTE_PRECISION } from "./iso-format.js";
-import {
-  getOptionsObject,
-  getRoundingModeOption,
-  getTemporalFractionalSecondDigitsOption,
-  getTemporalUnitValuedOption,
-  resolveSecondsStringPrecision,
-} from "./options.js";
+import { getOptionsObject, getSecondsStringSettings } from "./options.js";
 import type { RoundingMode } from "./rounding.js";
 import { durationSlots } from "./slots.js";
 import { roundTimeDuration, timeDurationFromComponents } from "./time-duration.js";
@@ -31,9 +25,7 @@ import { type TimeUnit, largerOfTwoTemporalUnits } from "./units.js";
 
 /** RequireInternalSlot(value, [[InitializedTemporalDuration]]). */
 function requireDuration(value: object): DurationRecord {
-  const duration = getSlots(durationSlots, value);
-  if (duration === undefined) throw typeError("receiver is not a Temporal.Duration");
-  return duration;
+  return requireSlots(durationSlots, value, "Duration");
 }
 
 /** The steps of Temporal.Duration.prototype.toString that follow the options, when they ask for rounding. */
@@ -164,10 +156,7 @@ export class Duration {
   toString(options: unknown = undefined): string {
     const duration = requireDuration(this);
     const resolved = getOptionsObject(options);
-    const digits = getTemporalFractionalSecondDigitsOption(resolved);
-    const roundingMode = getRoundingModeOption(resolved, "trunc");
-    const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
-    const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+    const { precision, unit, increment, roundingMode } = getSecondsStringSettings(resolved);
     if (precision === MINUTE_PRECISION) throw rangeError("smallestUnit must not be minute");
     if (unit === "nanosecond" && increment === 1) return temporalDurationToString(duration, precision);
     return temporalDurationToString(roundToPrecision(duration, increment, unit, roundingMode), precision);

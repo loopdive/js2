@@ -26,11 +26,14 @@ import type { ShowOffset, ShowTimeZone } from "./zoned-format.js";
 export type Overflow = "constrain" | "reject";
 export type OffsetOption = "prefer" | "use" | "ignore" | "reject";
 
-export interface DifferenceSettings {
-  readonly smallestUnit: TemporalUnit;
-  readonly largestUnit: TemporalUnit;
+export interface RoundSettings<Unit> {
+  readonly smallestUnit: Unit;
   readonly roundingMode: RoundingMode;
   readonly roundingIncrement: number;
+}
+
+export interface DifferenceSettings extends RoundSettings<TemporalUnit> {
+  readonly largestUnit: TemporalUnit;
 }
 
 const ROUNDING_MODES = [
@@ -174,6 +177,21 @@ export function validateTemporalUnitValue(
   return value;
 }
 
+/** The checks that a difference and the rounding of a duration share. Only the caller knows which increment a date unit may have. */
+export function validateUnitsAndIncrement(
+  largestUnit: TemporalUnit,
+  smallestUnit: TemporalUnit,
+  increment: number,
+): void {
+  if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
+    throw rangeError("smallestUnit must not be larger than largestUnit");
+  }
+  if (temporalUnitCategory(smallestUnit) === "time") {
+    const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
+    validateTemporalRoundingIncrement(increment, maximum, false);
+  }
+}
+
 /** GetDifferenceSettings, with the smallest unit of the group as the fallback for smallestUnit. */
 export function getDifferenceSettings(
   operation: "since" | "until",
@@ -188,25 +206,13 @@ export function getDifferenceSettings(
   const requestedLargest = largestOption === "auto" ? undefined : validateTemporalUnitValue(largestOption, unitGroup);
   const smallestUnit = valueOr(validateTemporalUnitValue(smallestOption, unitGroup), smallestUnitOfGroup(unitGroup));
   const largestUnit = valueOr(requestedLargest, largerOfTwoTemporalUnits(smallestLargestDefaultUnit, smallestUnit));
-  if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
-    throw rangeError("smallestUnit must not be larger than largestUnit");
-  }
-  if (temporalUnitCategory(smallestUnit) === "time") {
-    const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
-    validateTemporalRoundingIncrement(roundingIncrement, maximum, false);
-  }
+  validateUnitsAndIncrement(largestUnit, smallestUnit, roundingIncrement);
   return {
     smallestUnit,
     largestUnit,
     roundingMode: operation === "since" ? negateRoundingMode(roundingMode) : roundingMode,
     roundingIncrement,
   };
-}
-
-export interface RoundSettings<Unit> {
-  readonly smallestUnit: Unit;
-  readonly roundingMode: RoundingMode;
-  readonly roundingIncrement: number;
 }
 
 /** The options object of a method that takes a unit in its place: a string leaves all other options absent. */
@@ -260,4 +266,18 @@ export function resolveSecondsStringPrecision(
   const smallestUnit = validateTemporalUnitValue(smallestOption, "time");
   if (smallestUnit === "hour") throw rangeError("smallestUnit must not be hour");
   return toSecondsStringPrecisionRecord(smallestUnit as TimeUnit | undefined, fractionalDigitCount);
+}
+
+/** How a `toString` method rounds the seconds and how many digits it writes. */
+interface SecondsStringSettings extends SecondsStringPrecision {
+  readonly roundingMode: RoundingMode;
+}
+
+/** The steps that three `toString` methods share. Instant and ZonedDateTime read another option between these. */
+export function getSecondsStringSettings(options: PropertyBag): SecondsStringSettings {
+  const digits = getTemporalFractionalSecondDigitsOption(options);
+  const roundingMode = getRoundingModeOption(options, "trunc");
+  const smallestOption = getTemporalUnitValuedOption(options, "smallestUnit");
+  const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+  return { precision, unit, increment, roundingMode };
 }
