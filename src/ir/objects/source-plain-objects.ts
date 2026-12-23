@@ -49,6 +49,7 @@ import {
   COLLECTION_ITERATOR_KINDS,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
+  OBJECT_FAMILY_ROOT_KEYS,
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
@@ -227,6 +228,15 @@ function memberKeyOf(
 ): ts.MemberName | ts.StringLiteralLike | undefined {
   if (ts.isPropertyAccessExpression(access)) return access.name;
   return ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression : undefined;
+}
+
+/**
+ * (#8681) Whether the member access `access` may read a method of Object.prototype, which every object and every
+ * wrapper inherits: only a realm that holds the root answers it. A store reads nothing.
+ */
+function readsRootMember(access: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean {
+  const name = memberKeyOf(access);
+  return name !== undefined && OBJECT_FAMILY_ROOT_KEYS.has(name.text) && !isPlainAssignmentTarget(access);
 }
 
 /** What `programObjects` reads of the program's lane, each documented there. */
@@ -481,6 +491,7 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
+      if (readsRootMember(memberRead) && !isFoldedTagName(memberKey)) realmFamilies.add("object");
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=

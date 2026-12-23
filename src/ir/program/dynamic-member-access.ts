@@ -420,7 +420,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
   // of the fallback, as do reads that require a per-kind refusal and (#7693) a string's own keys. (#7732) A family
   // method the realm answers without its prototype (`primitiveRead`) is one of Object.prototype's keys, which the
-  // first test keeps out.
+  // first test keeps out. (#8681) A Symbol's `description` is no such key: no realm object holds its getter.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     kinds.length >= 3 &&
@@ -431,6 +431,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       (kind) =>
         !access.missing(kind) &&
         !isStringOwnKey(kind, name) &&
+        !isSymbolDescription(kind, name) &&
         (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
     )
   ) {
@@ -566,14 +567,12 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
         return refused(`Cannot assign to read only property 'length' of string`)(r);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
-      // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
-      const [base, found] = [b.fresh(), b.fresh()];
-      const held = (s: IrValueId) =>
-        b.abort(instr, `${access.operation} of ${article(kind)} whose prototype chain holds the key`, s);
+      // (#7561) A setter on the held prototype's chain runs; any other property there leaves the write refused.
+      const [base, written] = [b.fresh(), b.fresh()];
       return [
         ...b.realmIntrinsic(prototype, base),
-        realmCall("js.object.has", [base, instr.key], found),
-        b.branch(found, held, absent, r, b.carrier),
+        realmCall("js.object.set-on-primitive", [base, instr.key, site.mode.value, instr.recv], written),
+        b.branch(written, (s) => [unread(s)], absent, r, b.carrier),
       ];
     },
   };

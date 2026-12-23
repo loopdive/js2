@@ -141,6 +141,7 @@ const gettersOf = (owners: readonly BufferAccessorOwner[]) =>
 const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, TypedArrayAccess>>> = {
   "js.object.get": "get",
   "js.object.set": "set",
+  "js.object.set-on-primitive": "set",
   "js.object.has": "has",
   "js.object.has-resolved": "has",
   "js.object.has-own": "has",
