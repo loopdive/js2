@@ -19,7 +19,7 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
+import { callWithList, closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -47,7 +47,6 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 
-import { callWithList } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import { unlessSymbolProtocol } from "./dynamic-symbol.js";
 
@@ -234,7 +233,13 @@ export const whereFunction =
  * has that layout too.
  */
 export const whereSourceClosure =
-  (b: Builders, value: IrValueId, then: Arm, otherwise: Arm, resultType: IrType = CARRIER): Arm =>
+  (
+    b: Pick<Builders, "fresh" | "branch">,
+    value: IrValueId,
+    then: Arm,
+    otherwise: Arm,
+    resultType: IrType = CARRIER,
+  ): Arm =>
   (r) => {
     const layout = b.fresh();
     return [

@@ -201,7 +201,8 @@ function realm(ids: readonly string[], restrictedFunctionAccessors: boolean): Na
     catalog: NATIVE_REALM_CATALOG,
     intrinsics,
     restrictedFunctionAccessors,
-    objectUses: [{ feature: "js.object.unheld" }],
+    features: ["js.object.unheld"],
+    intrinsicSelectors: [],
   } as unknown as NativeRealmDescription;
 }
 

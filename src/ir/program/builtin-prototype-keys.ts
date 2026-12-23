@@ -35,7 +35,12 @@ import {
   ERROR_IS_ERROR,
   ERROR_STACK,
   BUFFER_CONSTRUCTORS,
+  BUFFER_CREATION,
   BUFFER_GETTER_IDS,
+  SHARED_BUFFER_CONSTRUCTORS,
+  SHARED_BUFFER_CREATION,
+  SHARED_BUFFER_GETTER_IDS,
+  SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   TYPED_ARRAY_CONSTRUCTORS,
@@ -75,11 +80,13 @@ import {
   NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   ARRAY_STATICS,
+  NUMBER_PREDICATES,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
   intrinsicId,
   type BufferConstructor,
+  type SharedBufferConstructor,
   type TypedArrayConstructor,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
@@ -198,6 +205,7 @@ interface RealmFamilyNames {
   readonly bigint: "BigInt";
   readonly collection: KeyedCollectionName;
   readonly buffer: BufferConstructor;
+  readonly sharedBuffer: SharedBufferConstructor;
   readonly typedArray: TypedArrayConstructor;
   readonly symbol: "Symbol";
   readonly proxy: "Proxy";
@@ -213,7 +221,7 @@ interface RealmFamilyNames {
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console" | "json" | "reflect" | "intl";
+  readonly family: "math" | "console" | "json" | "reflect" | "intl" | "atomics";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -231,6 +239,7 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("JSON", "json"),
   realmObject("Reflect", "reflect"),
   realmObject("Intl", "intl"),
+  realmObject("Atomics", "atomics"),
 ];
 /** The catalog ids of the rows that come with the intrinsic `id` (`heldWith`). */
 export const rowsHeldWith = (id: string): readonly string[] =>
@@ -243,9 +252,14 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  * `arrayIterator`: %ArrayIteratorPrototype%'s, held where an array or TypedArray program names a method creating one.
  * (#8126) `collectionIterator`: %MapIteratorPrototype%'s and %SetIteratorPrototype%'s, held where a collection
  * program names one or iterates. (#8129) `stringIterator`: %StringIteratorPrototype%'s, held where a string may be
- * iterated.
+ * iterated. (#8333) `asyncFunction`: Await's closures', held where the program has an async function.
  */
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "generator" | IteratorObjectFamily;
+export type RealmFamily =
+  | keyof RealmFamilyNames
+  | RealmObject["family"]
+  | "generator"
+  | "asyncFunction"
+  | IteratorObjectFamily;
 /**
  * (#8157) The getters whose algorithms the realm runs natively (`NativeBuiltinFunctionDependencies.algorithms`), by
  * the family whose realm holds them: a call of one is the kernel's own call of the built-in.
@@ -253,6 +267,7 @@ export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "gene
 export const NATIVE_GETTER_IDS: readonly (readonly [RealmFamily, readonly string[]])[] = [
   ["collection", SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name))],
   ["buffer", BUFFER_GETTER_IDS],
+  ["sharedBuffer", SHARED_BUFFER_GETTER_IDS],
   ["typedArray", TYPED_ARRAY_GETTER_IDS],
   ["regexp", REGEXP_GETTER_IDS],
   ["symbol", [SYMBOL_DESCRIPTION_GETTER_ID]],
@@ -301,6 +316,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
     KEYED_COLLECTIONS.map(({ name }) => name),
   ),
   ...constructors("buffer", BUFFER_CONSTRUCTORS),
+  ...constructors("sharedBuffer", SHARED_BUFFER_CONSTRUCTORS),
   ...constructors("typedArray", TYPED_ARRAY_CONSTRUCTORS),
   ...constructors("symbol", ["Symbol"]),
   ...constructors("proxy", ["Proxy"]),
@@ -430,8 +446,8 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
  * (#7574) the catalog id of the realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
-/** (#7932) The buffer family's constructors, and what each DataView accessor does. */
-export { BUFFER_CONSTRUCTORS };
+/** (#7932) The buffer family's constructors, (#8365) the shared ones, and the contracts that create their objects. */
+export { BUFFER_CONSTRUCTORS, BUFFER_CREATION, SHARED_BUFFER_CONSTRUCTORS, SHARED_BUFFER_CREATION };
 /** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
@@ -504,15 +520,18 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%.
+ * (#7979) Reflect, (#8540) Atomics, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the shared
+ * buffers' prototype.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl";
+type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl" | "sharedBuffer" | "atomics";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
+  [intrinsicId("Atomics"), ["atomics"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
+  [SHARED_ARRAY_BUFFER_PROTOTYPE_ID, ["sharedBuffer"]],
 ]);
 /**
  * (#8119) The intrinsics a realm holds whole wherever they are in a chain, whose keys a miss is therefore certain of:
@@ -568,10 +587,12 @@ export const realmGlobalMayHold = (name: string): boolean =>
 
 /**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
- * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put.
+ * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
+ * (#8365) the shared buffers and (#8540) `Atomics` alike.
  */
+const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...SHARED_BUFFER_CONSTRUCTORS, "Atomics"]);
 const STANDALONE_GLOBAL_NAMES = [
-  ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => name !== INTL_NAMESPACE), ...PROVIDED_GLOBAL_NAMES]),
+  ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
 
 /**
@@ -658,6 +679,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   symbol: "Symbol",
   dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
+  numberPredicates: NUMBER_PREDICATES,
   arrayStatics: ARRAY_STATICS,
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
