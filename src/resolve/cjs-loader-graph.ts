@@ -188,7 +188,8 @@ class CjsLoaderGraph {
   private exportNames(filePath: string, seen = new Set<string>()): ReadonlySet<string> {
     const file = seen.has(filePath) ? undefined : this.load(filePath);
     seen.add(filePath);
-    if (!file?.isCommonJs) return new Set();
+    // Node looks for no names in JSON, also where a file re-exports it.
+    if (!file?.isCommonJs || filePath.endsWith(".json")) return new Set();
     const { names, reexports } = cjsExportNames(file.source);
     const all = new Set(names);
     for (const specifier of reexports) {

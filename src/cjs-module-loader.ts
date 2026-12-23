@@ -215,15 +215,26 @@ export function __cjs_load() {
 }
 `;
 
-/** A JSON file as CommonJS source. An object literal takes `__proto__` for the prototype, `JSON.parse` does not. */
+/** Whether JSON text is valid and means the same as a literal, which takes a key `__proto__` for the prototype. */
+function isLiteralJson(text: string): boolean {
+  let hasProtoKey = false;
+  try {
+    JSON.parse(text, (key) => void (hasProtoKey ||= key === "__proto__"));
+  } catch {
+    return false;
+  }
+  return !hasProtoKey;
+}
+
+/** A JSON file as CommonJS source. One that is not valid throws when it is loaded, as in Node. */
 export function jsonAsCommonJs(json: string): string {
   const text = json.trim();
-  return `module.exports = ${text.includes("__proto__") ? `JSON.parse(${JSON.stringify(text)})` : text};`;
+  return `module.exports = ${isLiteralJson(text) ? text : `JSON.parse(${JSON.stringify(text)})`};`;
 }
 
 /**
- * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. A name
- * that is no own property of `module.exports` is undefined, as in Node.
+ * What an ES module imports of a CommonJS file: `module.exports` as the default, and the names Node finds in it. As in
+ * Node, each is read once, when the file has run, and is undefined if it is no own property or its getter throws.
  */
 export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>): string {
   const reads: string[] = [];
@@ -232,9 +243,15 @@ export function commonJsFacade(loaderSpecifier: string, names: Iterable<string>)
     if (name === "default") continue;
     const isIdentifier = /^[A-Za-z_$][\w$]*$/.test(name);
     const quoted = JSON.stringify(name);
-    exported.push(`__cjs_export${reads.length} as ${isIdentifier ? name : quoted}`);
-    const read = `__cjs_exports${isIdentifier ? `.${name}` : `[${quoted}]`}`;
-    reads.push(`const __cjs_export${reads.length} = Object.hasOwn(__cjs_exports, ${quoted}) ? ${read} : void 0;\n`);
+    const variable = `__cjs_export${reads.length}`;
+    exported.push(`${variable} as ${isIdentifier ? name : quoted}`);
+    reads.push(`let ${variable};
+if (Object.hasOwn(__cjs_exports, ${quoted})) {
+  try {
+    ${variable} = __cjs_exports${isIdentifier ? `.${name}` : `[${quoted}]`};
+  } catch {}
+}
+`);
   }
   return `import { __cjs_load } from ${JSON.stringify(loaderSpecifier)};
 const __cjs_exports = __cjs_load();

@@ -81,7 +81,11 @@ and `forEachOwnScopeUse` for scopes. No runtime dependency is added.
   (`__cjs_unsupported_require_of_a_computed_name`). `require.resolve`,
   `module.parent` and its like, `__dirname` and the module's `arguments` do too.
 - **ES importers** get a facade: default is `module.exports`, named exports are
-  those the lexer finds; one that is no own property is undefined, as in Node.
+  those the lexer finds, none for JSON. Each is read once, when the file has run;
+  one that is no own property, or whose getter throws, is undefined, as in Node.
+- **JSON** is an object literal, or `JSON.parse` of the text if a key is
+  `__proto__` (asked of the parsed value: the key may be escaped) or if the text
+  is not valid, which then throws where it is required.
 - **Opt-in.** Only callers of the Prepared path build this graph:
   `scripts/lib/npm-compat-driver-program.mjs`. The other pipeline keeps its
   rewrite and its output.

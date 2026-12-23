@@ -174,6 +174,19 @@ const PROGRAMS: Record<string, Files> = {
       "const data = require('./data.json');\nexports.version = data.version;\nexports.same = data === require('./data');\nexports.list = data.list.length;",
     "data.json": `{ "version": "1.2.3", "list": [1, null, { "a": true }] }`,
   },
+  "JSON with a key __proto__, escaped or nested, or as a value": {
+    ...main(`import a from "./a.js";`, `a`),
+    "a.js":
+      "module.exports = [Object.keys(require('./escaped.json')), Object.keys(require('./nested.json').list[0]), require('./value.json').a].join();",
+    "escaped.json": `{ "\\u005f_proto__": { "a": 1 } }`,
+    "nested.json": `{ "list": [{ "b": 1, "__proto__": null }] }`,
+    "value.json": `{ "a": "__proto__" }`,
+  },
+  "JSON that is not valid throws where it is required": {
+    ...main(`import a from "./a.js";`, `a`),
+    "a.js": "try { module.exports = require('./bad.json').a; } catch (error) { module.exports = error.name; }",
+    "bad.json": "{ a: 1 }",
+  },
   "an ES module imports default and names": {
     ...main(`import d, { a, renamed as b } from "./a.js";`, `a + "," + b + "," + d.a + "," + d.hidden`),
     "a.js": "exports.a = 1;\nexports['renamed'] = 2;\nexports['hid' + 'den'] = 3;",
@@ -196,6 +209,20 @@ const PROGRAMS: Record<string, Files> = {
     "node_modules/dep/package.json": `{ "name": "dep", "exports": { "import": "./esm.mjs", "require": "./cjs.js" } }`,
     "node_modules/dep/esm.mjs": "export default 'esm';",
     "node_modules/dep/cjs.js": "module.exports = 'cjs';",
+  },
+  "a named export is read once, when the file has run, and is undefined if its getter throws": {
+    ...main(
+      `import d, { a, b, c } from "./a.js";\nimport log from "./log.js";`,
+      `[a, b, c, a, log.join("")].join() + (() => { try { return d.a; } catch (error) { return error.message; } })()`,
+    ),
+    ...LOG,
+    "a.js":
+      "const log = require('./log');\nObject.defineProperty(exports, 'b', { enumerable: true, get: function () { return late.b; } });\nObject.defineProperty(exports, 'a', { enumerable: true, get: function () { return late.a; } });\nexports.c = 3;\nvar late = { get a() { log.push('a'); throw new Error('no a'); }, get b() { log.push('b'); return 'b'; } };\nlog.push('run ');",
+  },
+  "a getter over a module that is not loaded yet": {
+    ...main(`import { x, y } from "./a.js";`, `x + "," + y`),
+    "a.js":
+      "Object.defineProperty(exports, 'x', { enumerable: true, get: function () { return b.x; } });\nexports.y = 2;\nvar b;",
   },
   "only own properties of module.exports are named exports": {
     ...main(`import a, { x, y, toString as t } from "./a.js";`, `String(x) + "," + a.x + "," + y + "," + typeof t`),
@@ -364,14 +391,15 @@ module.exports = function (what) {
     expect(files["./a.js"]).toContain(text);
   });
 
-  it("keeps `__proto__` in JSON a property", () => {
+  it("finds no names in JSON a file re-exports", () => {
     const root = writeTree({
-      ...main(`import a from "./a.js";`, `Object.keys(a).join()`),
+      ...main(`import { b } from "./a.js";`, `b`),
       "a.js": "module.exports = require('./d.json');",
-      "d.json": `{ "__proto__": 1, "b": 2 }`,
+      "d.json": `{ "b": 2 }`,
     });
     const { graph, key } = graphOf(root, "main.mjs");
-    expect(runGraphInNode(graph, key)).toBe("__proto__,b");
+    expect(() => runInNode(join(root, "main.mjs"))).toThrow("SyntaxError");
+    expect(() => runGraphInNode(graph, key)).toThrow("SyntaxError");
   });
 
   it("evaluates a file as a module only where nothing can tell", () => {
