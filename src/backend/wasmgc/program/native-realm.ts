@@ -721,7 +721,9 @@ function reserveKernelFamilies(
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
   const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
-  const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
+  const promises = holdsPromises
+    ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object, features)
+    : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
@@ -1025,7 +1027,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectGlobals(tx, k.sourceObjects),
     ...(indexKeys?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
-    ...(k.promises ? [k.promises.queue] : []),
+    ...(k.promises?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,

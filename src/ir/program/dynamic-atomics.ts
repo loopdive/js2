@@ -6,7 +6,8 @@
  *
  * Every function on an element validates its TypedArray and its index first ({@link onIntegerTypedArray},
  * {@link atAtomicIndex}), then converts its operands. The ones that write, and `load`, then test the bounds once more,
- * as a conversion may have detached the buffer; `wait` takes only a shared buffer, which none detaches.
+ * as a conversion may have detached the buffer; `wait` and (#8846) `waitAsync` take only a shared buffer, which none
+ * detaches. Their waiters are `dynamic-agent-waiters.ts`'.
  */
 import type { IrBinop, IrInstr, IrValueId } from "../core/nodes.js";
 import { ATOMICS_METHODS, type AtomicsMethod } from "../../shared/contracts/atomics-methods.js";
@@ -15,7 +16,16 @@ import { REALM_BRAND, TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor } fro
 import { arrayLength, getIndex, requireInBounds } from "./dynamic-array-like.js";
 import { toIndex } from "./dynamic-buffer.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
-import { integerOrInfinity, truncatedNumber } from "./dynamic-number-steps.js";
+import {
+  addWaiter,
+  asyncResult,
+  mayHoldWaiters,
+  notifyWaiters,
+  passTime,
+  type WaitedElement,
+} from "./dynamic-agent-waiters.js";
+import { numberTest } from "./dynamic-number-predicates.js";
+import { integerOrInfinity, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { boxedBoolean, i32Const, type Arm } from "./dynamic-value-chains.js";
@@ -251,74 +261,153 @@ const answered =
     return [b.text(text, string), carried(string, r)];
   };
 
+/** What tells `wait` from `waitAsync` in DoWait: how each answers at once, and how it waits for a positive time. */
+interface WaitMode {
+  readonly answer: (b: ObjectStaticBuilders, instr: IrInstr, text: string) => Arm;
+  /** The wait at `element` for `timeout` milliseconds, which are more than 0 (Infinity: without end). */
+  readonly suspend: (b: ObjectStaticBuilders, instr: IrInstr, element: WaitedElement, timeout: IrValueId) => Arm;
+}
+
 /**
- * DoWait (§25.4.3.14) of the program's one agent, which nothing can notify. Where the element is the expected value, a
- * finite timeout passes unseen, as the realm's clock stands still (`dynamic-date.ts`), and a wait without one never
- * ends: the run-time abort.
+ * The program's one agent blocks, so nothing can notify it: a finite timeout passes, and a wait without one never ends,
+ * the run-time abort.
  */
-const wait: Algorithm = (b, { instr, args }, result) => {
-  const padded = paddedArguments(b, instr, args, ATOMICS_METHODS.wait.length);
-  const [typedArray, requested, value, timeout] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
-  const suspend =
-    (index: IrValueId): Arm =>
-    (r) => {
-      const [number, expected, limit, old, oldNumber, equal] = Array.from({ length: 6 }, b.fresh);
-      const timed: Arm = (s) => {
-        const [infinity, finite] = [b.fresh(), b.fresh()];
-        return [
-          numberConst(Infinity, infinity),
-          // NaN, an absent timeout's too, is no limit.
-          booleanOf("f64.lt", limit!, infinity, finite),
+const blocking: WaitMode = {
+  answer: (b, _, text) => answered(b, text),
+  suspend: (b, instr, _, timeout) => (r) => {
+    const [infinity, finite] = [b.fresh(), b.fresh()];
+    return [
+      numberConst(Infinity, infinity),
+      booleanOf("f64.lt", timeout, infinity, finite),
+      b.branch(
+        finite,
+        (s) => [...(mayHoldWaiters(b.program) ? passTime(b, instr, timeout) : []), ...answered(b, "timed-out")(s)],
+        (s) => b.abort(instr, "Atomics.wait without a timeout, which no other agent ends", s),
+        r,
+        CARRIER,
+      ),
+    ];
+  },
+};
+
+/** (#8846) The agent goes on, and a promise stands for the wait: a program that calls it holds Promises. */
+const promised: WaitMode = {
+  answer: (b, instr, text) => (r) => {
+    const value = b.fresh();
+    return [...answered(b, text)(value), ...asyncResult(b, instr, false, value, r)];
+  },
+  suspend: (b, instr, element, timeout) => (r) => {
+    const promise = b.fresh();
+    return [...addWaiter(b, instr, element, timeout, promise), ...asyncResult(b, instr, true, promise, r)];
+  },
+};
+
+/** The timeout `value` in milliseconds (DoWait steps 6-7) into `result`: at least 0; NaN, an absent one's, is no limit. */
+function toTimeout(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const [number, isNumber] = [b.fresh(), b.fresh()];
+  return [
+    ...b.toNumber(instr, value, number),
+    booleanOf("f64.eq", number, number, isNumber),
+    b.branch(
+      isNumber,
+      (r) => nonNegative(b, number, r),
+      (r) => [numberConst(Infinity, r)],
+      result,
+      F64,
+    ),
+  ];
+}
+
+/** DoWait (§25.4.3.14) of `Atomics.<name>` on an element of a shared buffer. */
+const doWait =
+  (name: "wait" | "waitAsync", { answer, suspend }: WaitMode): Algorithm =>
+  (b, { instr, args }, result) => {
+    const padded = paddedArguments(b, instr, args, ATOMICS_METHODS[name].length);
+    const [typedArray, requested, value, limit] = padded.values as [IrValueId, IrValueId, IrValueId, IrValueId];
+    const onIndex =
+      (index: IrValueId): Arm =>
+      (r) => {
+        const [number, expected, timeout, old, oldNumber] = Array.from({ length: 5 }, b.fresh);
+        const [equal, zero, waits] = Array.from({ length: 3 }, b.fresh);
+        const awaited: Arm = (s) => [
+          numberConst(0, zero!),
+          booleanOf("f64.lt", zero!, timeout!, waits!),
           b.branch(
-            finite,
-            answered(b, "timed-out"),
-            (t) => b.abort(instr, "Atomics.wait without a timeout, which no other agent ends", t),
+            waits!,
+            suspend(b, instr, { typedArray, index }, timeout!),
+            answer(b, instr, "timed-out"),
             s,
             CARRIER,
           ),
         ];
+        return [
+          ...b.toNumber(instr, value, number!),
+          ...toInt32(b, number!, expected!),
+          ...toTimeout(b, instr, limit, timeout!),
+          ...readElement(b, { instr, typedArray, index }, old!, oldNumber!),
+          booleanOf("f64.eq", oldNumber!, expected!, equal!),
+          b.branch(equal!, awaited, answer(b, instr, "not-equal"), r, CARRIER),
+        ];
       };
+    const onShared: Arm = (r) => {
+      const buffer = b.fresh();
       return [
-        ...b.toNumber(instr, value, number!),
-        ...toInt32(b, number!, expected!),
-        ...b.toNumber(instr, timeout, limit!),
-        ...readElement(b, { instr, typedArray, index }, old!, oldNumber!),
-        booleanOf("f64.eq", oldNumber!, expected!, equal!),
-        b.branch(equal!, timed, answered(b, "not-equal"), r, CARRIER),
+        realmCall("js.object.typed-array-buffer", [typedArray], buffer),
+        ...branded(
+          b,
+          buffer,
+          REALM_BRAND.sharedArrayBuffer,
+          atAtomicIndex(b, instr, typedArray, requested, onIndex),
+          (s) => typeErrorAnswer(b, instr, `Atomics.${name} called on a TypedArray over no SharedArrayBuffer`, s),
+        )(r),
       ];
     };
-  const onShared: Arm = (r) => {
-    const buffer = b.fresh();
     return [
-      realmCall("js.object.typed-array-buffer", [typedArray], buffer),
-      ...branded(
-        b,
-        buffer,
-        REALM_BRAND.sharedArrayBuffer,
-        atAtomicIndex(b, instr, typedArray, requested, suspend),
-        (s) => typeErrorAnswer(b, instr, "Atomics.wait called on a TypedArray over no SharedArrayBuffer", s),
-      )(r),
+      ...padded.instrs,
+      ...onIntegerTypedArray(b, instr, name, typedArray, WAITABLE_ELEMENTS, () => onShared)(result),
     ];
   };
-  return [
-    ...padded.instrs,
-    ...onIntegerTypedArray(b, instr, "wait", typedArray, WAITABLE_ELEMENTS, () => onShared)(result),
-  ];
-};
 
-/** §25.4.15: the count's conversion is all a program sees of it, as no agent waits. */
+/** §25.4.15: an absent count is no limit; one below 1 wakes nobody. */
 const notify = onElement(
   "notify",
-  (b, { instr }, [count], result) => {
-    const [number, none] = [b.fresh(), b.fresh()];
+  (b, element, [count], result) => {
+    const { instr } = element;
+    const [limit, woken] = [b.fresh(), b.fresh()];
+    const absent = b.holds(instr, count!, ["undefined"]);
     return [
-      ...b.toNumber(instr, count!, number),
-      numberConst(0, none),
-      b.intrinsic(instr, "js.number.box", [none], result),
+      ...absent.instrs,
+      b.branch(
+        absent.cond,
+        (r) => [numberConst(Infinity, r)],
+        (r) => integerOrInfinity(b, instr, count!, r),
+        limit,
+        F64,
+      ),
+      ...(mayHoldWaiters(b.program) ? notifyWaiters(b, instr, element, limit, woken) : [numberConst(0, woken)]),
+      b.intrinsic(instr, "js.number.box", [woken], result),
     ];
   },
   WAITABLE_ELEMENTS,
 );
+
+/**
+ * (#8846) Atomics.pause (ES2027): a hint, whose iteration count is `undefined` or an integral Number, else the
+ * TypeError. No other agent runs, so there is nothing to wait for.
+ */
+const pause: Algorithm = (b, { instr, args }, result) => {
+  const padded = paddedArguments(b, instr, args, 1);
+  const count = padded.values[0]!;
+  const [absent, isNumber] = [b.holds(instr, count, ["undefined"]), b.holds(instr, count, ["number"])];
+  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
+  const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Atomics.pause called with a count that is no integer", r);
+  const integral: Arm = (r) => {
+    const isInteger = b.fresh();
+    return [...numberTest(b, instr, count, "isInteger")(isInteger), b.branch(isInteger, nothing, invalid, r, CARRIER)];
+  };
+  const present: Arm = (r) => [...isNumber.instrs, b.branch(isNumber.cond, integral, invalid, r, CARRIER)];
+  return [...padded.instrs, ...absent.instrs, b.branch(absent.cond, nothing, present, result, CARRIER)];
+};
 
 /** The functions of the Atomics object, by name. */
 export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
@@ -330,8 +419,10 @@ export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {
   load,
   notify,
   or: readModifyWrite("or", "js.bitor"),
+  pause,
   store,
   sub: readModifyWrite("sub", "f64.sub"),
-  wait,
+  wait: doWait("wait", blocking),
+  waitAsync: doWait("waitAsync", promised),
   xor: readModifyWrite("xor", "js.bitxor"),
 };

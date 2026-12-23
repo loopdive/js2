@@ -1,0 +1,110 @@
+---
+id: 8846
+title: "Prepared: Atomics.waitAsync, its waiters and timeouts, and Atomics.pause (ES2024, ES2027)"
+status: done
+sprint: current
+created: 2026-12-23
+updated: 2026-12-23
+completed: 2026-12-23
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: feature
+area: ir
+language_feature: atomics
+es_edition: ES2024
+goal: ir-full-coverage
+depends_on: [8540, 8071]
+related: [674, 8154, 8365, 8633, 8653]
+assignee: "ttraenkler/atomics-wait"
+---
+
+# #8846 — Atomics.waitAsync on the Prepared path
+
+## Problem
+
+#8540 brought twelve Atomics functions; `waitAsync` (ES2024) and `pause` (ES2027) stayed keys the realm does not model.
+Census on main 6e143a4f4e (2026-12-23, `prepared-census.mts`, real harness, standalone): of the 91 files of
+`waitAsync`, `wait`, `notify` and `pause` that use neither BigInt64Array nor `$262.agent.start`, 48 pass. The first
+stop of the other 43:
+
+| Files | Blocker |
+| --- | --- |
+| 31 `waitAsync`, 5 `pause` | the function is absent |
+| 5 | a growable SharedArrayBuffer or a resizable ArrayBuffer (#8640, #8694) |
+| 1 | `immutable-arraybuffer`, a proposal |
+| 1 (`wait/cannot-suspend-throws.js`) | written for a host whose agent cannot block (`CanBlockIsFalse`); this one can |
+
+"a dynamic value flows into SharedArrayBuffer without a conversion" is the first stop of the `bigint/` files alone:
+without BigInt64Array (#8653, PR 8690) its `BYTES_PER_ELEMENT` has no known type. `atomicsHelper.js` compiles without it.
+
+## What one agent can answer
+
+| Question | Answer |
+| --- | --- |
+| argument checks, "not-equal", a timeout of 0 or less | as specified |
+| `waitAsync` on an equal value | `{ async: true, value }`, whose promise is a waiter of this agent |
+| `notify` | wakes this agent's waiters at the buffer and byte position, in order, up to the count; their number is the answer |
+| a finite timeout of `waitAsync` | "timed-out" once no job is left, by deadline |
+| `waitAsync` without a timeout that nothing notifies | the promise stays pending |
+| `wait` on an equal value without a timeout | the run-time abort, by name: it would never end |
+| `$262.agent.start` | not answered. A Wasm module starts no thread, its GC arrays cannot be shared with one, and the runner's `$262` has no `agent`: the file throws a TypeError at its first use |
+
+### Time without a timer
+
+The standalone path has a job queue, drained once at the end of the initializer (`drainJobs`), and no timer; its clock
+stands still (#8154). `HostEnqueueTimeoutJob` asks only that the job runs after at least the timeout and with no code
+running. So time passes where the agent has nothing to do: when the queue is empty, it moves to the earliest deadline.
+Every order a program can see is one a host with a real clock can show, and a program that ends does not idle for the
+timeout. `Date.now()` shows none of it, as with `Atomics.wait` since #8540.
+
+## Implementation Plan
+
+| Module | Change |
+| --- | --- |
+| `dynamic-agent-waiters.ts` (new, beside `dynamic-promise-jobs.ts`) | the waiter list: add, notify, time out; the drain with timeouts around `drainJobs` |
+| `dynamic-atomics.ts` | `wait` becomes DoWait with a mode, `blocking` or `promised`; `notify` reads its count and wakes; `pause` |
+| `dynamic-number-predicates.ts` | the test of a Number apart from the predicate's call, for `pause` |
+| `atomics-methods.ts` | the two rows; the list of unmodelled keys goes |
+| `source-plain-objects.ts` | a program that spells `waitAsync` holds the Promise family |
+| `js.object.agent-waiters` | one contract, the root of the list: a global of `native-realm-promises.ts`, reserved where used |
+
+The list is made of the records the promise machinery has (argument vectors, `js.object.promise-record-set`), so the
+root is the only new runtime body.
+
+### Acceptance criteria
+
+- Correctness: every file above whose blocker is the absent function passes, or its other blocker is named here. No
+  pass is lost in `built-ins/Atomics`, `built-ins/SharedArrayBuffer` and a sample of 170 ES5 and ES2015 files.
+- Agreement with node: `tests/issue-8846-prepared-atomics-wait-async.test.ts`. One difference is the specification's:
+  NotifyWaiter resolves the promise inside `notify`; node does so in a later task, after the queued jobs.
+- Quality: `wait` and `waitAsync` share one DoWait; notify and timeout share one removal; a program without Atomics
+  compiles to the same bytes, but for the numbers of the realm selectors after Atomics' own, which move by two.
+
+## Result
+
+Census of 2026-12-23, base main 6e143a4f4e against this branch, standalone, real harness, one job. No pass was lost.
+
+| Files | Run | Pass on main | Pass here |
+| --- | --- | --- | --- |
+| `Atomics/waitAsync` | 32 | 0 | 29 |
+| `Atomics/pause` | 5 | 0 | 5 |
+| `Atomics/wait` | 25 | 23 | 23 |
+| `Atomics/notify` | 29 | 25 | 25 |
+| the other `Atomics` files | 154 | 117 | 117 |
+| `SharedArrayBuffer` | 104 | 57 | 57 |
+| random ES5 and ES2015 sample | 170 | 149 | 149 |
+
+The run leaves out the `bigint/` files of the first four rows (77) and the files with `$262.agent.start`. What stays
+open in the first four rows, without those:
+
+| Files | Reason |
+| --- | --- |
+| 5 `retrieve-length-before-index-coercion*` | growable and resizable buffers (#8640, #8694) |
+| `waitAsync/true-for-timeout.js`, `waitAsync/returns-result-object-value-is-promise-resolves-to-timed-out.js` | `$262.agent` for its clock and `setTimeout`, which the runner's `$262` lacks |
+| `wait/cannot-suspend-throws.js` | `CanBlockIsFalse` |
+| `notify/immutable-buffer-returns-0.js` | `immutable-arraybuffer` |
+
+109 files start a second agent (`waitAsync` 50, `wait` 43, `notify` 16; 42 of them under `bigint/`): the 67 others all
+throw on main, at the first use of `$262.agent`; 12 of them, run here again, still do.

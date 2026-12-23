@@ -627,6 +627,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.promise-record-set",
   "js.object.enqueue-job",
   "js.object.take-jobs",
+  "js.object.agent-waiters",
   "js.object.descriptor-fields",
   "js.object.math-random",
 ] as const);
@@ -850,6 +851,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.promise-record-set",
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
+  "native.js.object.agent-waiters",
   "native.js.object.descriptor-fields",
   "native.js.object.math-random",
 ] as const);

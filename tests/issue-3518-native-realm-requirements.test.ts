@@ -534,9 +534,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Atomics.load%",
       "%Atomics.notify%",
       "%Atomics.or%",
+      "%Atomics.pause%",
       "%Atomics.store%",
       "%Atomics.sub%",
       "%Atomics.wait%",
+      "%Atomics.waitAsync%",
       "%Atomics.xor%",
       // (#8570) the weak holders
       "%WeakRef%",

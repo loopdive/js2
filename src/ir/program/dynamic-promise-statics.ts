@@ -166,7 +166,7 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
 };
 
 /** The Number element `index` of a record, unboxed into `result`. */
-function numberOf(b: ObjectStaticBuilders, instr: IrInstr, record: IrValueId, index: number, result: IrValueId) {
+export function numberOf(b: ObjectStaticBuilders, instr: IrInstr, record: IrValueId, index: number, result: IrValueId) {
   const element = argumentOf(b, record, index);
   return [...element.instrs, b.intrinsic(instr, "js.number.unbox", [element.value], result)];
 }

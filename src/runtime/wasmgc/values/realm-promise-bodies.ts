@@ -154,3 +154,12 @@ export function buildEnqueueJob(d: Pick<PromiseOperands, "newVector" | "push">, 
 /** `() -> jobs`: the queued jobs (null for none), leaving the queue empty. */
 export const buildTakeJobs = (queue: number): SourceObjectDefinition =>
   definition([{ op: "global.get", index: queue }, { op: "ref.null.extern" }, { op: "global.set", index: queue }]);
+
+/** (#8846) `(initial) -> head`: the record in the global `waiters`, which the first call sets to its `initial`. */
+export const buildAgentWaiters = (waiters: number): SourceObjectDefinition =>
+  definition([
+    { op: "global.get", index: waiters },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "global.set", index: waiters }] },
+    { op: "global.get", index: waiters },
+  ]);

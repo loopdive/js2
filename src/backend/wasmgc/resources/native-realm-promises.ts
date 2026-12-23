@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#8071) The realm's promises and job queue (§27.2, §9.5): the promise carrier, a subtype of the ordinary object with
- * the private slots of `realm-promise-bodies.ts`, the queue's global, and the contracts' rows of the source objects
- * ({@link PROMISE_ROWS}).
+ * the private slots of `realm-promise-bodies.ts`, the queue's global, (#8846) the global of the agent's waiters, and the
+ * contracts' rows of the source objects ({@link PROMISE_ROWS}).
  */
 import {
+  buildAgentWaiters,
   buildEnqueueJob,
   buildPromiseClaim,
   buildPromiseCreate,
@@ -30,26 +31,46 @@ const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
 const PROMISE_PROTOTYPE_ID = "%Promise.prototype%";
 
-/** The promise carrier over the extensible ordinary `object`, and the job queue's global. */
-export function reserveNativeRealmPromises(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {
+const WAITERS = "js.object.agent-waiters";
+
+/**
+ * The promise carrier over the extensible ordinary `object`, the job queue's global and, where `features` use them, the
+ * agent's waiters'.
+ */
+export function reserveNativeRealmPromises(
+  tx: PhysicalModuleReservations,
+  key: string,
+  object: TypeReservation,
+  features: readonly string[],
+) {
   const carrier = reserveSlotCarrier(tx, key, "$RealmPromise", object, [
     { name: "[[PromiseState]]", type: I32, mutable: true },
     { name: "[[PromiseResult]]", type: EXT, mutable: true },
     { name: "[[PromiseReactions]]", type: EXT, mutable: true },
   ]);
   const queue = tx.reserveGlobal(`${key}:queue`, "__realm_jobs", EXT, true);
+  const waiters = features.includes(WAITERS)
+    ? tx.reserveGlobal(`${key}:waiters`, "__agent_waiters", EXT, true)
+    : undefined;
+  const globals = waiters ? [queue, waiters] : [queue];
   return Object.freeze({
     carrier,
     queue,
-    fill: (): void => tx.fillGlobal(queue, [{ op: "ref.null.extern" }]),
+    waiters,
+    globals,
+    fill: (): void => globals.forEach((global) => tx.fillGlobal(global, [{ op: "ref.null.extern" }])),
   });
 }
 export type NativeRealmPromises = ReturnType<typeof reserveNativeRealmPromises>;
 
 /** What the promise rows read of the source objects' dependencies. */
 export interface PromiseDependencies {
-  /** Where the realm holds promises: their carrier and queue. */
-  readonly promises?: { readonly carrier: TypeReservation; readonly queue: GlobalReservation };
+  /** Where the realm holds promises: their carrier, their queue and the agent's waiters. */
+  readonly promises?: {
+    readonly carrier: TypeReservation;
+    readonly queue: GlobalReservation;
+    readonly waiters?: GlobalReservation;
+  };
   readonly layouts: NativeObjectLayoutReservations;
   readonly kernel: NativeBuiltinFunctionReservations;
 }
@@ -73,7 +94,7 @@ function operands(dependencies: PromiseDependencies, tx: PhysicalModuleReservati
   };
 }
 
-/** The rows of `js.object.create-promise`, `js.object.promise-*`, `js.object.enqueue-job` and `js.object.take-jobs`. */
+/** The rows of the promises' contracts, the job queue's and the agent's waiters'. */
 export const PROMISE_ROWS = {
   "js.object.create-promise": {
     signature: { params: [], results: [EXT] },
@@ -129,6 +150,14 @@ export const PROMISE_ROWS = {
     signature: { params: [], results: [EXT] },
     body: (dependencies: PromiseDependencies, tx: PhysicalModuleReservations) =>
       buildTakeJobs(tx.physicalIndex(promises(dependencies).queue)),
+  },
+  [WAITERS]: {
+    signature: { params: [EXT], results: [EXT] },
+    body: (dependencies: PromiseDependencies, tx: PhysicalModuleReservations) => {
+      const { waiters } = promises(dependencies);
+      if (!waiters) throw new Error("native realm promises: missing the agent's waiters");
+      return buildAgentWaiters(tx.physicalIndex(waiters));
+    },
   },
 } as const;
 
