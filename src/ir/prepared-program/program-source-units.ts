@@ -213,7 +213,7 @@ function lowerUnitOnce(
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },
-    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
