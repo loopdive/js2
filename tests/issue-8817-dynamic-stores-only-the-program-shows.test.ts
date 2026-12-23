@@ -66,8 +66,11 @@ function local() { var floor = Math.floor, t = 0; t = floor(2.5); return t; }
 function chosen(up) { var round = up ? Math.ceil : Math.floor, t = 0; t = round(2.5); return t; }
 function restored() { var round = Math.floor, t = 0; round = Math.ceil; t = round(2.5); return t; }
 function global() { var t = 0; t = globalFloor(2.5); t += globalMath.max(1, 2); return t; }
+function constant() { var math = Math, t = 0; t = math.PI; return t; }
+function ofRealmObject() { var t = 0; t = Object.length; return t; }
 function converts() { var number = Number, math = Math, t = 0; t = number("7"); t += math.PI; return t; }
-out += show(local()) + show(chosen(true)) + show(chosen(false)) + show(restored()) + show(global()) + show(converts());`;
+out += show(local()) + show(chosen(true)) + show(chosen(false)) + show(restored()) + show(global()) + show(converts());
+out += show(constant()) + show(ofRealmObject());`;
 
 const INSTANCES = `${SHOW}
 function Point(x) { this.x = x; }

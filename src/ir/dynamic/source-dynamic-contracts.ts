@@ -70,10 +70,9 @@ import { someReturnedValue } from "../functions/function-returns.js";
 import { boundCodeStrictness, programAbsences, programFacts } from "./source-program-facts.js";
 import {
   sourceDynamicProvenance,
-  type DynamicContracts,
+  sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
-import { sourceFunctionCallee } from "./source-dynamic-answers.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { unsupportedLiteralSuper } from "../objects/literal-super.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
@@ -188,6 +187,10 @@ export const stringTypedOf =
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
 
+/** The declarations `checker` finds of the member `name` names: none where its receiver is untyped. */
+const memberDeclarations = (checker: ts.TypeChecker, name: ts.Node): readonly ts.Declaration[] =>
+  checker.getSymbolAtLocation(name)?.declarations ?? [];
+
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
  * lib's: `programObjects`' `declaresMember`. An untyped receiver resolves no property, a string or a union with one
@@ -196,8 +199,26 @@ export const stringTypedOf =
 export const declaresMemberOf =
   (checker: ts.TypeChecker) =>
   (name: ts.Node): boolean => {
-    const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+    const declarations = memberDeclarations(checker, name);
     return declarations.length > 0 && declarations.every((declaration) => !declaration.getSourceFile().hasNoDefaultLib);
+  };
+
+/** The interfaces that declare the members of an iterator and of %Iterator%. */
+const ITERATOR_INTERFACES: ReadonlySet<string> = new Set(["Iterator", "IteratorObject", "IteratorConstructor"]);
+/**
+ * (#8361) Whether the member `name` names may be one of an iterator's or of %Iterator%'s: not where `checker` finds it
+ * declared by another type (an Array's `concat`, a String's, a property of the program's). Where the value is an
+ * iterator all the same, its call aborts: by name where the program holds the built-in caller, else by a bare
+ * `unreachable`.
+ */
+const mayReadIteratorMember =
+  (checker: ts.TypeChecker) =>
+  (name: ts.Node): boolean => {
+    const declarations = memberDeclarations(checker, name);
+    return (
+      declarations.length === 0 ||
+      declarations.some(({ parent }) => ts.isInterfaceDeclaration(parent) && ITERATOR_INTERFACES.has(parent.name.text))
+    );
   };
 
 /**
@@ -292,30 +313,6 @@ function allDynamicClosure(policy: LanePolicy, expression: ts.FunctionLikeDeclar
       isFunctionLocalDeclaration(expression)) &&
     expression.parameters.every((parameter) => parameter.type === undefined && parameter.questionToken === undefined)
   );
-}
-
-/**
- * The contracts provenance asks. A top-level declaration has one for its result and one for each parameter. Every other
- * function has one for all of its values: (#8369) a class member's are dynamic whatever its defaults or annotations say
- * (`classMemberContract`), (#8049) a closure's under its all-dynamic signature.
- */
-function dynamicContracts(checker: ts.TypeChecker, policy: LanePolicy): DynamicContracts {
-  const contractIsDynamic = (
-    declaration: ts.SignatureDeclaration,
-    ownContract: (declaration: ts.FunctionDeclaration) => IrType | undefined,
-  ): boolean => {
-    if (ts.isFunctionDeclaration(declaration) && !isFunctionLocalDeclaration(declaration))
-      return ownContract(declaration)?.kind === "dynamic";
-    return isClassMemberDeclaration(declaration)
-      ? nativeDynamicLane(policy)
-      : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration);
-  };
-  return {
-    resultIsDynamic: (declaration, carries) =>
-      contractIsDynamic(declaration, (own) => sourceDynamicResult(checker, policy, own, carries)),
-    parameterIsDynamic: (declaration, parameter) =>
-      contractIsDynamic(declaration, (own) => sourceDynamicParameter(checker, policy, own, parameter)),
-  };
 }
 
 /**
@@ -702,6 +699,7 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      mayReadIteratorMember: mayReadIteratorMember(checker),
     },
   });
   const { held: objects, costs } = facts;
@@ -715,16 +713,27 @@ export function programDynamicContracts(
     functionObjects && objects.functions,
     literalCode.isolatedEvalOwners,
   );
+  const closureIsDynamic = (declaration: ts.SignatureDeclaration): boolean =>
+    allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration);
   const provenance = sourceDynamicProvenance(
     input,
     sourceFiles,
     startupSources,
-    globals,
+    { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
     nativeDynamicLane(policy),
     moduleExports,
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
-    dynamicContracts(checker, policy),
+    (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
+    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature, and (#8369) so does a class
+    // member's, whatever its default or annotation says (`classMemberContract`).
+    (declaration, parameter) =>
+      ts.isFunctionDeclaration(declaration)
+        ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
+        : isClassMemberDeclaration(declaration)
+          ? nativeDynamicLane(policy)
+          : closureIsDynamic(declaration),
+    closureIsDynamic,
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only

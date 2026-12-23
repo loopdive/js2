@@ -9,7 +9,7 @@
  *
  * ADVISORY. An overlap is information, not an error: exit 0 whenever the check
  * ran (or could not reach GitHub), exit 2 only for a usage error. Settle an
- * overlap with the other lane on the standing coordination PR #7526. The last
+ * overlap with the other lane on the standing coordination PR. The last
  * line is always the verdict, so it survives a pipe.
  *
  * It replaces the manual lock table plan/method/file-locks.md, which rotted
@@ -20,6 +20,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { COORDINATION_PR } from "./lib/coordination-pr.mjs";
 import {
   findPathOverlaps,
   formatOverlaps,
@@ -113,7 +114,7 @@ export function verdictLine(result) {
       : `pr-file-overlap: OK — no open PR touches these ${n} path(s)`;
   }
   const touched = new Set(result.overlaps.flatMap((o) => o.paths)).size;
-  return `pr-file-overlap: ${result.overlaps.length} open PR(s) touch ${touched} of your ${n} path(s) — settle it with the other lane on #7526${partly}`;
+  return `pr-file-overlap: ${result.overlaps.length} open PR(s) touch ${touched} of your ${n} path(s) — settle it with the other lane on #${COORDINATION_PR}${partly}`;
 }
 
 /** Compute the overlap result. `deps` lets tests inject the fetcher and cache. */
