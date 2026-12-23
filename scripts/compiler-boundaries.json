@@ -149,6 +149,7 @@
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
+        "src/ir/analysis/operand-fates.ts",
         "src/ir/analysis/dominance.ts",
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
@@ -172,6 +173,7 @@
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
+        "src/ir/analysis/operand-fates.ts",
         "src/ir/analysis/dominance.ts",
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
@@ -451,7 +453,7 @@
     {
       "id": "native-runtime",
       "status": "active",
-      "roots": ["src/runtime/wasmgc"],
+      "roots": ["src/runtime/wasmgc", "src/stdlib/date", "src/stdlib/library-function.ts"],
       "required": true,
       "entries": [
         "src/runtime/wasmgc/async/microtask-queue-bodies.ts",
@@ -883,6 +885,7 @@
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
+        "src/ir/analysis/operand-fates.ts",
         "src/ir/analysis/dominance.ts",
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts"
@@ -1972,6 +1975,7 @@
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
         "src/ir/analysis/escape.ts",
+        "src/ir/analysis/operand-fates.ts",
         "src/ir/analysis/dominance.ts",
         "src/ir/analysis/alloc-verification.ts"
       ],
@@ -3622,6 +3626,11 @@
     },
     {
       "path": "src/ir/core/instruction-fields.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/node-questions.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -13116,6 +13125,11 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/analysis/operand-fates.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
       "path": "src/ir/analysis/ownership.ts",
       "state": "clean",
       "layer": "ir-analysis"
@@ -15196,6 +15210,14 @@
       "destination": "ir-passes",
       "owner": "8036",
       "nextBoundary": "Truth projection shares intrinsic validation and operand renaming with the mixed inliner. Isolate those dependencies before activating the pass in ir-passes."
+    },
+    {
+      "path": "src/ir/passes/scalar-records.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "8530",
+      "nextBoundary": "Record replacement shares operand renaming with the mixed inliner. Isolate it before activating the pass in ir-passes."
     },
     {
       "path": "src/ir/passes/simplify-cfg.ts",
@@ -17694,6 +17716,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/sequence-scans.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-html-escape-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -19912,6 +19939,14 @@
       "layer": "ir-analysis"
     },
     {
+      "path": "src/compiler/prepared-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Calls the program passes and both backends; no frontend to split off before compiler-layer activation."
+    },
+    {
       "path": "src/compiler/prepared-pipeline-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -20708,14 +20743,24 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/date-component-body.ts",
+      "path": "src/runtime/wasmgc/values/date-iso-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/date-iso-body.ts",
+      "path": "src/stdlib/date/calendar.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/stdlib/library-function.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-library-rows.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/runtime/wasmgc/values/date-format-body.ts",
@@ -21785,6 +21830,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/call-memory.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/declared-types.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -21810,6 +21860,11 @@
       "layer": "backend-linear"
     },
     {
+      "path": "src/backend/linear/local-facts.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
       "path": "src/backend/linear/module-lowering.ts",
       "state": "clean",
       "layer": "backend-linear"
@@ -21831,6 +21886,11 @@
     },
     {
       "path": "src/backend/linear/record-layout.ts",
+      "state": "clean",
+      "layer": "backend-linear"
+    },
+    {
+      "path": "src/backend/linear/sequence-scans.ts",
       "state": "clean",
       "layer": "backend-linear"
     },

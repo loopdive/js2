@@ -32,6 +32,7 @@ import type { IrFuncRef } from "../ir/core/value-references.js";
 import { NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS } from "../ir/runtime/native-async-callables.js";
 import type { RuntimeProviderDefinition } from "../ir/runtime/contracts/manifest.js";
 import { nativeNumberFormatResourceInput } from "../backend/wasmgc/program/native-number-format.js";
+import { neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 import { declareNativeNumberFormatResources } from "../backend/wasmgc/resources/native-number-format.js";
 import { nativeRyuTableInitializers } from "../backend/wasmgc/resources/native-number-ryu.js";
 import type { NativeStringValueDeclaration } from "../runtime/wasmgc/values/native-resource-declaration-types.js";
@@ -186,13 +187,14 @@ function batchJoins(program: PreparedIrProgram): boolean {
 }
 /**
  * (#7354 Str2 review 2) Each Ryu table global holds its own table. The two globals share one shape, so their slots
- * could pass for each other in the emission's binding-index record; their initializers tell them apart.
+ * could pass for each other in the emission's binding-index record; their initializers tell them apart. A linear
+ * module holds them neutral, so both sides are compared in their GC form.
  */
 function ryuTablesJoin(emission: EmittedPreparedIrProgram, slots: readonly FormatterSlot[]): boolean {
   const slotOf = (role: string) => slots.find((slot) => same(slot.declaration.role, ["number-ryu", role]));
   const initializers = nativeRyuTableInitializers(slotOf("table-type")?.index ?? -1);
   return (["inverse", "powers"] as const).every((role) =>
-    same(emission.module.globals[slotOf(role)?.index ?? -1]?.init, initializers[role]),
+    same(neutralToGc(emission.module.globals[slotOf(role)?.index ?? -1]?.init ?? []), neutralToGc(initializers[role])),
   );
 }
 

@@ -6,7 +6,7 @@
  *
  * - Host async frames keep a JS value across `await` (identity transport,
  *   physically the host's `externref`).
- * - (#7354 D1) Internal synchronous functions on standalone WasmGC take and
+ * - (#7354 D1) Internal synchronous functions on standalone take and
  *   return an explicitly annotated `any`: the dynamic-value legalization lowers
  *   it to the native `externref` carrier. An exported `any` is a host boundary
  *   and keeps its existing contract (the Boolean `any` result, or a refusal).
@@ -201,13 +201,13 @@ export const declaresMemberOf =
 
 /**
  * Whether `declaration`'s contracts are on the native lane, which is for functions no host calls: (#8330) an async
- * one's call answers its promise object. An `export` modifier (also `export default`) leaves the lane, unless (#7833)
- * the export is the declaration's function value or (#8050) the export does not leave the program. A function exported
- * by name (`export { f }`) keeps the native contract, and the presentation's export join refuses it unless its export
- * is its value, since its slots are not the host's.
+ * one's call answers its promise object, which linear memory has no coroutine for. An `export` modifier (also `export
+ * default`) leaves the lane, unless (#7833) the export is the declaration's function value or (#8050) the export does
+ * not leave the program. A function exported by name (`export { f }`) keeps the native contract, and the presentation's
+ * export join refuses it unless its export is its value, since its slots are not the host's.
  */
 function nativeContractLane(policy: LanePolicy, declaration: ts.FunctionDeclaration | undefined): boolean {
-  if (policy.backend !== "wasmgc") return false;
+  if (policy.backend !== "wasmgc" && declaration && isAsyncFunction(declaration)) return false;
   const hostCalled = declaration !== undefined && policy.hostCalled(declaration);
   return policy.target === "standalone" && !hostCalled;
 }
@@ -351,9 +351,9 @@ function staticFunctionValue(
   return !preparedBindingRewritten(checker, name);
 }
 
-/** The lane has the native dynamic carrier (wasmgc standalone). */
+/** The lane has the native dynamic carrier (standalone). */
 export function nativeDynamicLane(policy: SourcePolicy): boolean {
-  return policy.backend === "wasmgc" && policy.target === "standalone";
+  return policy.target === "standalone";
 }
 
 /** (#7354 F1b) Closures are function objects: the native lane, where a function object's `name` is a native string. */

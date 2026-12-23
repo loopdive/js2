@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { LocalDef } from "../../../wasm/model/instructions.js";
 import type { NeutralFunction, NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { equal } from "./sequence-scans.js";
 import { castFlatReads, flattenLocals } from "./string-flat-params.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { flatStringStart, type NativeStringLayout } from "./string-layouts.js";
 
 export type StringEqualityLayout = Pick<
   NativeStringLayout,
@@ -31,10 +32,9 @@ function buildStringEqualityBody(layout: StringEqualityLayout, flattenHandle: nu
     // len = a.len
     { op: "local.get", index: 0 },
     { op: "record.get", type: lenTypeIdx, field: 0 },
-    { op: "local.set", index: 2 }, // len
+    { op: "local.tee", index: 2 }, // len
 
     // if a.len != b.len return 0
-    { op: "local.get", index: 2 },
     { op: "local.get", index: 1 },
     { op: "record.get", type: lenTypeIdx, field: 0 },
     { op: "i32.ne" },
@@ -100,80 +100,14 @@ function buildStringEqualityBody(layout: StringEqualityLayout, flattenHandle: nu
         ] satisfies NeutralInstr[])
       : []),
 
-    // (#4157) Everything above answered without a flat buffer; the loop below
+    // (#4157) Everything above answered without a flat buffer; the scan below
     // is the first consumer of `off`/`data`.
     ...(lazy ? flatten : []),
 
-    // aOff = a.off
-    { op: "local.get", index: 0 },
-    { op: "record.get", type: strTypeIdx, field: 1 },
-    { op: "local.set", index: 6 },
-
-    // bOff = b.off
-    { op: "local.get", index: 1 },
-    { op: "record.get", type: strTypeIdx, field: 1 },
-    { op: "local.set", index: 7 },
-
-    // aData = a.data
-    { op: "local.get", index: 0 },
-    { op: "record.get", type: strTypeIdx, field: 2 },
-    { op: "local.set", index: 4 },
-
-    // bData = b.data
-    { op: "local.get", index: 1 },
-    { op: "record.get", type: strTypeIdx, field: 2 },
-    { op: "local.set", index: 5 },
-
-    // i = 0
-    { op: "i32.const", value: 0 },
-    { op: "local.set", index: 3 },
-
-    // loop: compare element by element
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            // if i >= len, break (strings are equal)
-            { op: "local.get", index: 3 },
-            { op: "local.get", index: 2 },
-            { op: "i32.ge_u" },
-            { op: "br_if", depth: 1 },
-
-            // if aData[aOff + i] != bData[bOff + i], return 0
-            { op: "local.get", index: 4 },
-            { op: "local.get", index: 6 },
-            { op: "local.get", index: 3 },
-            { op: "i32.add" },
-            { op: "sequence.get_unsigned", type: strDataTypeIdx },
-            { op: "local.get", index: 5 },
-            { op: "local.get", index: 7 },
-            { op: "local.get", index: 3 },
-            { op: "i32.add" },
-            { op: "sequence.get_unsigned", type: strDataTypeIdx },
-            { op: "i32.ne" },
-            {
-              op: "if",
-              blockType: { kind: "empty" },
-              then: [{ op: "i32.const", value: 0 }, { op: "return" }],
-            },
-
-            // i++
-            { op: "local.get", index: 3 },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: 3 },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-
-    // return 1 (equal)
-    { op: "i32.const", value: 1 },
+    ...flatStringStart(0, strTypeIdx),
+    ...flatStringStart(1, strTypeIdx),
+    { op: "local.get", index: 2 },
+    equal(strDataTypeIdx, { a: 4, aStart: 6, b: 5, bStart: 7, count: 2, at: 3 }),
   ];
 }
 

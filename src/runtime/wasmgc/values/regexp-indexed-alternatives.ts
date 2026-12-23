@@ -9,7 +9,8 @@
  * authoritative UTF-16 comparison. Prepared can index those same records
  * with a bounded bucket trailer.
  */
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER } from "../../contracts/regexp-bytecode.js";
 import {
   I32,
@@ -74,9 +75,9 @@ export function writeIndexedLiteralAlternatives(
   stringDataTypeIdx: number,
   slots: IndexedAlternativeLocals,
   bucketWords = false,
-): Instr[] {
-  function programCell(index: Instr[], value: Instr[]): Instr[] {
-    return [{ op: "local.get", index: slots.program }, ...index, ...value, { op: "array.set", typeIdx: arrayTypeIdx }];
+): NeutralInstr[] {
+  function programCell(index: NeutralInstr[], value: NeutralInstr[]): NeutralInstr[] {
+    return [{ op: "local.get", index: slots.program }, ...index, ...value, { op: "sequence.set", type: arrayTypeIdx }];
   }
   return [
     { op: "local.get", index: slots.end },
@@ -95,7 +96,7 @@ export function writeIndexedLiteralAlternatives(
     { op: "i32.const", value: INDEXED_ALTERNATIVE_HEADER_WORDS },
     { op: "i32.add" },
     ...(bucketWords ? [...indexedBucketTrailerLength(get(slots.count)), { op: "i32.add" } as const] : []),
-    { op: "array.new_default", typeIdx: arrayTypeIdx },
+    { op: "sequence.new_default", type: arrayTypeIdx },
     { op: "local.set", index: slots.program },
     ...programCell(
       [{ op: "i32.const", value: 0 }],
@@ -132,7 +133,7 @@ export function writeIndexedLiteralAlternatives(
                 { op: "i32.add" },
                 { op: "local.get", index: slots.cursor },
                 { op: "i32.add" },
-                { op: "array.get_u", typeIdx: stringDataTypeIdx },
+                { op: "sequence.get_unsigned", type: stringDataTypeIdx },
               ],
             ),
             { op: "local.get", index: slots.cursor },
@@ -177,7 +178,7 @@ export function writeIndexedLiteralAlternatives(
                 { op: "i32.const", value: INDEXED_ALTERNATIVE_HEADER_WORDS },
                 { op: "local.get", index: slots.cursor },
                 { op: "i32.add" },
-                { op: "array.get", typeIdx: arrayTypeIdx },
+                { op: "sequence.get", type: arrayTypeIdx },
               ],
             },
             { op: "local.set", index: slots.unit },
@@ -261,7 +262,7 @@ export function writeIndexedLiteralAlternatives(
   ];
 }
 
-const arrayLength = (program: number): X => [...get(program), { op: "array.len" }];
+const arrayLength = (program: number): X => [...get(program), { op: "sequence.length" }];
 const hasIndexHeader = (program: number): X => ge(arrayLength(program), c(INDEXED_ALTERNATIVE_HEADER_WORDS));
 const hasIndexMarker = (words: number, program: number): X =>
   eq(indexedProgramWord(words, program, c(0)), c(REGEX_ANCHORED_LITERAL_ALT_HASH_MARKER));
@@ -293,7 +294,7 @@ const BUCKET_BASE = 22,
 const subjectUnit = (stringData: number, index: X): X => [
   ...get(SDATA),
   ...add(get(SOFF), index),
-  { op: "array.get_u", typeIdx: stringData },
+  { op: "sequence.get_unsigned", type: stringData },
 ];
 
 function hashSubject(stringData: number): X {
@@ -345,11 +346,11 @@ function indexedMatch(words: number, emptyCapturesAllowed: boolean): X {
     ...get(CAPS),
     ...c(0),
     ...c(0),
-    { op: "array.set", typeIdx: words },
+    { op: "sequence.set", type: words },
     ...get(CAPS),
     ...c(1),
     ...get(SLEN),
-    { op: "array.set", typeIdx: words },
+    { op: "sequence.set", type: words },
   ];
   return [...(emptyCapturesAllowed ? if_(arrayLength(CAPS), write) : write), ...ret(c(1))];
 }
@@ -408,7 +409,7 @@ export function buildIndexedAnchoredLiteralAltSearch(
   arrayTypeIdx: number,
   stringDataTypeIdx: number,
   prepared = false,
-): { body: Instr[]; locals: LocalDef[] } {
+): { body: NeutralInstr[]; locals: LocalDef[] } {
   const word = (index: X): X => indexedProgramWord(arrayTypeIdx, PROG, index);
   const body = if_(
     hasIndexHeader(PROG),

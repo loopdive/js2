@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Complete internal operations. No predicate invokes or unwraps a proxy.
  * MakeAccessorDescriptor(callable,isSetter) returns only Getter OR Setter plus
@@ -36,9 +37,9 @@ export type ObjectPrototypeAccessorMethod =
   | "__lookupSetter__"
   | "get __proto__"
   | "set __proto__";
-type Definition = { locals: LocalDef[]; body: Instr[] };
-const local = (index: number): Instr => ({ op: "local.get", index });
-const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+type Definition = { locals: LocalDef[]; body: NeutralInstr[] };
+const local = (index: number): PlainInstr => ({ op: "local.get", index });
+const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const extLocal = (name: string): LocalDef => ({ name, type: { kind: "externref" } });
 function requireBindings(d: ObjectPrototypeAccessorBindings): void {
   for (const key of [
@@ -63,7 +64,7 @@ function requireBindings(d: ObjectPrototypeAccessorBindings): void {
     if (!d || !Number.isSafeInteger(d[key]) || d[key] < 0)
       throw new Error("object prototype accessors: unresolved binding " + key);
 }
-function throwIfFalse(d: ObjectPrototypeAccessorBindings): Instr[] {
+function throwIfFalse(d: ObjectPrototypeAccessorBindings): NeutralInstr[] {
   return [
     { op: "i32.eqz" },
     {
@@ -73,7 +74,7 @@ function throwIfFalse(d: ObjectPrototypeAccessorBindings): Instr[] {
     },
   ];
 }
-function undefinedReturn(d: ObjectPrototypeAccessorBindings): Instr[] {
+function undefinedReturn(d: ObjectPrototypeAccessorBindings): NeutralInstr[] {
   return [call(d.undefinedValue), { op: "return" }];
 }
 function defineAccessor(setter: boolean, d: ObjectPrototypeAccessorBindings): Definition {

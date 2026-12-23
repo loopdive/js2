@@ -16,6 +16,7 @@ import { prepareWholeIrProgram } from "../src/ir/prepared-program/program-prepar
 import type { PreparedIrProgram } from "../src/ir/prepared-program/program.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { liveStartupFiles, requireProgram, scalarFiles, sourceInput } from "./helpers/typed-program-fixtures.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 async function execute(
   program: PreparedIrProgram,
@@ -70,7 +71,7 @@ async function execute(
         });
       } else expect(module.startFuncIdx).toBe(startup);
     }
-    const binary = emitBinary(module);
+    const binary = emitBinary(gcModule(module));
     expect(binary.byteLength).toBeGreaterThan(8);
     // Keep the exact bytes supplied to instantiation, not a later re-emission.
     const bytes = Buffer.from(binary).toString("base64");
@@ -84,7 +85,13 @@ async function execute(
     if (typeof callable !== "function") throw new Error(`missing source export ${exportName}`);
     expect(phases).toEqual(["accepted", "emission-started", "emitted"]);
     expect(() => emitAcceptedIrProgram(accepted)).toThrow(/already emitted/);
-    return { bytes, wat: emitWat(module), exports: module.exports, startup, values: [callable(), callable()] };
+    return {
+      bytes,
+      wat: emitWat(gcModule(module)),
+      exports: module.exports,
+      startup,
+      values: [callable(), callable()],
+    };
   } finally {
     unsubscribe();
   }

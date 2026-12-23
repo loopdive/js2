@@ -142,13 +142,8 @@ export function deriveNativePromiseResourcePlan(input: NativePromiseResourceInpu
     );
   const providers: RuntimeProviderDefinition[] = [];
   if (required) {
-    if (
-      input.backend !== "wasmgc" ||
-      input.target !== "standalone" ||
-      input.policy.backend !== "wasmgc" ||
-      input.policy.target !== "standalone"
-    )
-      fail("Promise pack requires selected standalone WasmGC policy");
+    if (input.target !== "standalone" || input.policy.target !== "standalone")
+      fail("Promise pack requires a selected standalone policy");
     const demanded = new Set<string>([
       "promise.resolve",
       "promise.settle.fulfill",

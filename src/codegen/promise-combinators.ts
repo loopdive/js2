@@ -117,6 +117,7 @@ import {
   type PromiseExecutorClosures,
 } from "./async-scheduler.js";
 import { aggregateSettleFuncIdx } from "./promise-species-then.js"; // (#5197 r3)
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 const EXTERNREF: ValType = { kind: "externref" };
 
@@ -803,13 +804,15 @@ export function ensureCombinatorFunctions(ctx: CodegenContext): CombinatorRuntim
     name: "__combinator_all_fulfill",
     typeIdx: wrapperTypeIdx,
     locals: buildAllFulfillLocals(ids),
-    body: buildAllFulfillBody({
-      elemCapsTypeIdx: ids.elemCapsTypeIdx,
-      stateTypeIdx: ids.stateTypeIdx,
-      arrTypeIdx: ids.arrTypeIdx,
-      vecTypeIdx: ids.vecTypeIdx,
-      fulfillFuncIdx: aggregateSettleFuncIdx(ctx, rt.fulfillFuncIdx), // (#5197 r3) Resolve(aggregate)
-    }),
+    body: neutralToGc(
+      buildAllFulfillBody({
+        elemCapsTypeIdx: ids.elemCapsTypeIdx,
+        stateTypeIdx: ids.stateTypeIdx,
+        arrTypeIdx: ids.arrTypeIdx,
+        vecTypeIdx: ids.vecTypeIdx,
+        fulfillFuncIdx: aggregateSettleFuncIdx(ctx, rt.fulfillFuncIdx), // (#5197 r3) Resolve(aggregate)
+      }),
+    ),
     exported: false,
   });
   ctx.funcMap.set("__combinator_all_fulfill", allFulfillFuncIdx);
@@ -818,7 +821,7 @@ export function ensureCombinatorFunctions(ctx: CodegenContext): CombinatorRuntim
     name: "__combinator_race_fulfill",
     typeIdx: wrapperTypeIdx,
     locals: buildSettleWrapperLocals(ids),
-    body: buildRaceFulfillBody(ids, rt.fulfillFuncIdx),
+    body: neutralToGc(buildRaceFulfillBody(ids, rt.fulfillFuncIdx)),
     exported: false,
   });
   ctx.funcMap.set("__combinator_race_fulfill", raceFulfillFuncIdx);
@@ -827,7 +830,7 @@ export function ensureCombinatorFunctions(ctx: CodegenContext): CombinatorRuntim
     name: "__combinator_reject",
     typeIdx: wrapperTypeIdx,
     locals: buildSettleWrapperLocals(ids),
-    body: buildRejectBody(ids, rt.rejectFuncIdx),
+    body: neutralToGc(buildRejectBody(ids, rt.rejectFuncIdx)),
     exported: false,
   });
   ctx.funcMap.set("__combinator_reject", rejectFuncIdx);
@@ -989,7 +992,7 @@ function buildSubscribeBody(ids: CombinatorRuntime, rt: AsyncDriveRuntimeT, reso
     rejectionDispatchFuncIdx: rt.rejectionDispatchFuncIdx,
   };
   if (resolveValueFuncIdx >= 0) {
-    return buildResolvedSubscribeBody({ ...dispatch, resolveValueFuncIdx, bagInit: combinatorBagInit() });
+    return neutralToGc(buildResolvedSubscribeBody({ ...dispatch, resolveValueFuncIdx }));
   }
   const INPUT = 0;
   const P = 5;
@@ -1017,18 +1020,11 @@ function buildSubscribeBody(ids: CombinatorRuntime, rt: AsyncDriveRuntimeT, reso
         { op: "i32.const", value: 0 },
         { op: "struct.new", typeIdx: ids.promiseTypeIdx },
         { op: "local.set", index: P },
-      ] satisfies Instr[],
+      ],
     },
 
-    ...buildSubscribeDispatchBody(dispatch),
+    ...neutralToGc(buildSubscribeDispatchBody(dispatch)),
   ];
-}
-
-/** Project the existing closure-header factory's operand, never a new registry. */
-function combinatorBagInit(): { readonly op: "ref.null.extern" } {
-  const bagInit = closureBagInitInstr();
-  if (bagInit.op !== "ref.null.extern") throw new Error("native combinator requires the closure bag null initializer");
-  return bagInit;
 }
 
 // ── (#3137) __combinator_allsettled_fulfill / _reject ────────────────────────
@@ -2202,7 +2198,6 @@ export function emitStandalonePromiseCombinatorRuntime(
       rejectReactionFuncIdx: reaction.rejectIdx,
       fulfillFuncIdx: aggregateSettleFuncIdx(ctx, rt.fulfillFuncIdx), // (#5197 r3) all/allSettled empty aggregate
       rejectFuncIdx: rt.rejectFuncIdx,
-      bagInit: combinatorBagInit(),
       emptyResult:
         method === "all" || method === "allSettled"
           ? { kind: "fulfill-vector" }
@@ -2215,10 +2210,10 @@ export function emitStandalonePromiseCombinatorRuntime(
     // only ever understood the (#2922) not-iterable rejection pair, so narrow
     // back to exactly that pair here rather than widening its contract.
     opts?.notIterLocal !== undefined && opts.rejectReason !== undefined
-      ? { notIterLocal: opts.notIterLocal, rejectReason: opts.rejectReason }
+      ? { notIterLocal: opts.notIterLocal, rejectReason: gcFragment(opts.rejectReason) }
       : undefined,
   );
-  fctx.body.push(...body);
+  fctx.body.push(...neutralToGc(body));
   return EXTERNREF;
 }
 
