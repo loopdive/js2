@@ -5,8 +5,8 @@
 import type ts from "typescript";
 import { annotateSource } from "../../../src/ir/text/annotate-source.ts";
 import { ts as api } from "../../../src/ts-api.ts";
-import type { Open } from "./known.mts";
-import { isFunction } from "./source-index.mts";
+import type { Open } from "./analysis/known.mts";
+import { isFunction } from "./analysis/source-index.mts";
 import { isShownByFile, type Spot, typeName, type TypeView } from "./spots.mts";
 
 const LEGEND = "//| A type without a note is proven by the compiler alone.\n";
@@ -58,7 +58,9 @@ function remarkOn(spot: Spot): string | undefined {
         ? "any in the source"
         : `any in the source, holds ${typeName(known, kind)}`;
     case "open":
-      return known.open ? describe(known.open, node) : "no value reaches it";
+      return describe(known.open!, node);
+    case "unreached":
+      return "no value ever reaches it";
   }
 }
 

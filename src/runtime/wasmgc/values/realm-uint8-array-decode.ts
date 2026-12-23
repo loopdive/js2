@@ -25,7 +25,7 @@ import {
   shifted,
   whileLoopInstrs,
 } from "./emit-idioms.js";
-import { carrierLocal, carrierOf, slotOf, type Definition } from "./realm-buffer-bodies.js";
+import { carrierLocal, carrierOf, slotOf, viewLength, type Definition } from "./realm-buffer-bodies.js";
 import {
   ALPHABET,
   PAD,
@@ -319,7 +319,7 @@ export function buildUint8ArrayDecodeDefinition(d: Uint8ArrayTextOperands): Defi
     table,
     {
       L,
-      limit: [get(L.view), slotOf(d, "byteLength")],
+      limit: viewLength(d, [get(L.view)]),
       store: (byte) => [
         get(L.view),
         slotOf(d, "data"),

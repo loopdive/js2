@@ -94,13 +94,12 @@ describe("#8569 top-level bindings of an importing module", { timeout: 240_000 }
     ["d -= 1", "a default export"],
     ["[n] = [1]", "a pattern target"],
     ["n = 2", "a plain assignment"],
-  ])("refuses `%s`, a write to an imported binding: %s", async (write) => {
-    const refusal = await modulesRefusal({
+  ])("throws a TypeError at `%s`, a write to an imported binding: %s", async (write) => {
+    await modulesAgreeWithNode({
       "leaf.mjs": `export var n = 1; export var o = { x: 1 }; export const c = { x: 1 }; export function f() {} export default 4;`,
       "entry.mjs": `import d, { n, o, c, f } from "./leaf.mjs"; var out = "no";
         try { ${write}; } catch (e) { out = e.name; }`,
     });
-    expect(refusal).toContain("writes an import binding");
   });
 
   it.each([

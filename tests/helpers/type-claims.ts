@@ -1,0 +1,119 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#8869) Runs a program and compares the value of each expression with the type that the file analysis states for it. What the compiler
+// proves is left out, because it refuses some of the programs.
+import { createRequire } from "node:module";
+import type { Known } from "../../scripts/lib/type-view/analysis/known.mts";
+import { knownTypes } from "../../scripts/lib/type-view/analysis/known-types.mts";
+import { typeName } from "../../scripts/lib/type-view/spots.mts";
+import { analyzeMultiSource } from "../../src/checker/index.ts";
+import { isStoreTarget } from "../../src/shared/binding-writes.ts";
+import { ts } from "../../src/ts-api.ts";
+
+export interface Checked {
+  /** How many expressions with a stated type gave a value. */
+  readonly reached: number;
+  /** One line for each expression whose value has another type. */
+  readonly wrong: string[];
+  /** What the program throws at its top level. */
+  readonly thrown?: unknown;
+}
+
+/** An expression that is computed, and not a name of something. */
+const isValue = (node: ts.Node): node is ts.Expression =>
+  (ts as unknown as { isExpressionNode(node: ts.Node): boolean }).isExpressionNode(node) &&
+  !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+  !ts.isParenthesizedExpression(node) &&
+  !ts.isExpressionWithTypeArguments(node);
+
+/** Whether a call around the expression keeps what it means: `o.m()` would lose `this`, and `x = 1` its target. */
+function canWrap(node: ts.Expression): boolean {
+  const { parent } = node;
+  const isCallee = (ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node;
+  const isInChain = ts.isOptionalChain(parent) && parent.expression === node && !parent.questionDotToken;
+  const isTemplate = ts.isTaggedTemplateExpression(parent);
+  const isName =
+    ts.isShorthandPropertyAssignment(parent) ||
+    ts.isHeritageClause(parent) ||
+    ts.isClassLike(parent) ||
+    (ts.isFunctionLike(parent) && parent.name === node);
+  const isPlace = ts.isDeleteExpression(parent) || ts.isTypeOfExpression(parent) || isStoreTarget(node);
+  const isDirective = ts.isStringLiteral(node) && ts.isExpressionStatement(parent);
+  const isNoValue =
+    node.kind === ts.SyntaxKind.SuperKeyword ||
+    ts.isSpreadElement(node) ||
+    ts.isOmittedExpression(node) ||
+    ts.isPrivateIdentifier(node);
+  return !(isCallee || isInChain || isTemplate || isName || isPlace || isDirective || isNoValue);
+}
+
+function holds({ types }: Known, value: unknown): boolean {
+  const kind = value === null ? "null" : typeof value;
+  return [...types].some((type) => {
+    const name = typeof type === "string" ? type : type.name;
+    if (kind !== "object") return name === kind || (kind === "function" && name === "Function");
+    // An object of the file has the name of its class, which can be any.
+    const isObject = typeof type !== "string" || /[A-Z]|\[\]/.test(name);
+    return isObject && name !== "Function" && Array.isArray(value) === (name === "any[]");
+  });
+}
+
+/** `source` with a call of `check` around each expression. */
+function instrument(source: string, stated: readonly { readonly node: ts.Node }[]): string {
+  const marks = stated.flatMap(({ node }, index) => [
+    { at: node.getStart(), length: node.getWidth(), text: `(__check(${index},(` },
+    { at: node.end, length: -node.getWidth(), text: ")))" },
+  ]);
+  // Where one ends, the next begins; and the longer one is outside.
+  marks.sort((a, b) => a.at - b.at || Math.sign(a.length) - Math.sign(b.length) || b.length - a.length);
+  let [out, from] = ["", 0];
+  for (const { at, text } of marks) {
+    out += source.slice(from, at) + text;
+    from = at;
+  }
+  return out + source.slice(from);
+}
+
+const turnsOfTheEventLoop = (): Promise<void> => new Promise((done) => setTimeout(done, 20));
+
+export async function checkClaims(source: string): Promise<Checked> {
+  const { entryFile, checker } = analyzeMultiSource({ "./source.js": source }, "./source.js", undefined, {
+    allowJs: true,
+  });
+  const types = knownTypes(entryFile, checker);
+  const stated: { node: ts.Expression; known: Known }[] = [];
+  const visit = (node: ts.Node): void => {
+    if (isValue(node) && canWrap(node)) {
+      const known = types.expression(node);
+      if (!known.open) stated.push({ node, known });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(entryFile);
+  const reached = new Set<number>();
+  const wrong = new Set<string>();
+  const check = (index: number, value: unknown): unknown => {
+    const { known, node } = stated[index]!;
+    reached.add(index);
+    if (!holds(known, value)) {
+      const real = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
+      wrong.add(`${node.getText()}: ${typeName(known, "expression") || "never"}, but it is ${real}`);
+    }
+    return value;
+  };
+  // The exports are not needed to run a module.
+  const code = instrument(source, stated).replace(/^export (?:default |\{.*)?/gm, "");
+  const AsyncFunction = (async () => {}).constructor as FunctionConstructor;
+  const names = ["__check", "require", "module", "exports"];
+  const run = ts.isExternalModule(entryFile)
+    ? new AsyncFunction(...names, `"use strict"; ${code}`)
+    : new Function(...names, code);
+  let thrown: unknown;
+  try {
+    await run(check, createRequire(import.meta.url), { exports: {} }, {});
+  } catch (error) {
+    thrown = error;
+  }
+  await turnsOfTheEventLoop();
+  return { reached: reached.size, wrong: [...wrong], thrown };
+}

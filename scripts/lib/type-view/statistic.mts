@@ -10,6 +10,7 @@ const COLUMNS: readonly (readonly [Evidence, string])[] = [
   ["unused", "known, unused"],
   ["partly", "partly known"],
   ["open", "open"],
+  ["unreached", "never reached"],
   ["source any", "any in source"],
 ];
 
@@ -42,7 +43,7 @@ function openReasons(spots: readonly Spot[]): (string | number)[][] {
   const counts = new Map<string, [declared: number, expressions: number]>();
   for (const { kind, evidence, known } of spots) {
     if (evidence !== "open") continue;
-    const reason = known.open?.reason ?? "no value reaches it";
+    const { reason } = known.open!;
     const count = counts.get(reason) ?? [0, 0];
     count[kind === "expression" ? 1 : 0]++;
     counts.set(reason, count);
