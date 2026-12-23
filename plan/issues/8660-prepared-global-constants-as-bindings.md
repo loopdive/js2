@@ -95,3 +95,7 @@ Not covered, each refused by name as before: a pattern leaf (`var [NaN] = [1]`) 
 
 Found on the way, unchanged here: a Script with `function NaN() {}` runs, where GlobalDeclarationInstantiation throws
 (§16.1.7, CanDeclareGlobalFunction).
+
+Corrected with the merge into #8582 (2026-12-23): an import named `undefined`, `NaN` or `Infinity` was taken for the
+global constant, so `import { q as undefined }` made `undefined === 7` false where `q` is 7. The names a file declares
+include its imports now.
