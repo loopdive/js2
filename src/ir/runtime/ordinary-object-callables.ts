@@ -216,9 +216,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.view-tracks-length": declaration("js.object.view-tracks-length", [EXTERNAL], [BOOLEAN]),
   "js.object.view-fixed-length": declaration("js.object.view-fixed-length", [EXTERNAL], [BOOLEAN]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
-  // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
-  // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
-  // the removal of one entry or of all.
+  // index of the live entry whose key is SameValue to one (negative for none), the next live index at or after one (-1
+  // at the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry where the
+  // search for the key answered a negative one), and the removal of one entry or of all.
   "js.object.create-collection": declaration("js.object.create-collection", [I32], [EXTERNAL]),
   "js.object.collection-find": declaration("js.object.collection-find", [EXTERNAL, EXTERNAL], [FLAGS]),
   "js.object.collection-next": declaration("js.object.collection-next", [EXTERNAL, FLAGS], [FLAGS]),

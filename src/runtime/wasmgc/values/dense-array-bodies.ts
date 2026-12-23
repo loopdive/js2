@@ -25,7 +25,7 @@ import {
 } from "./emit-idioms.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { asOrdinaryObject, ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { emptyPrivateElements } from "./ordinary-object-storage-bodies.js";
+import { emptyOptionalFields } from "./ordinary-object-storage-bodies.js";
 
 /** The array's own fields, counted from {@link DenseArrayTypes.firstSlot}. */
 const DENSE_ARRAY_SLOT = Object.freeze({ elements: 0, size: 1, lengthEntry: 2 } as const);
@@ -484,7 +484,7 @@ export function newArray(
     i32Const(0), // tombstones
     i32Const(flags.arrayExotic),
     i32Const(1), // nextSeq
-    ...emptyPrivateElements(d.firstSlot),
+    ...emptyOptionalFields(d.firstSlot),
     get(length),
     f64Const(LARGEST_DENSE_LENGTH),
     { op: "f64.le" },
