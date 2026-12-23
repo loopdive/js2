@@ -690,11 +690,13 @@ export function programDynamicContracts(
     functionObjects && objects.functions,
     literalCode.isolatedEvalOwners,
   );
+  const closureIsDynamic = (declaration: ts.SignatureDeclaration): boolean =>
+    allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration);
   const provenance = sourceDynamicProvenance(
     input,
     sourceFiles,
     startupSources,
-    globals,
+    { ...globals, preparedTypedConversionCall: conversions.preparedTypedConversionCall },
     nativeDynamicLane(policy),
     moduleExports,
     input.entrySource,
@@ -707,7 +709,8 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : isClassMemberDeclaration(declaration)
           ? nativeDynamicLane(policy)
-          : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+          : closureIsDynamic(declaration),
+    closureIsDynamic,
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
