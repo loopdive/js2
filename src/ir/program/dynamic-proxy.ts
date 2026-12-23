@@ -8,10 +8,9 @@
  * (a collection's key) or that it has no internal slot (a built-in method's receiver), which run no trap. The others
  * look up the trap on the handler (GetMethod), call it and check its answer against the target (the invariants of
  * §10.5.1-10.5.10), or, without a trap, run the internal method on the target, (#8158) through a chain of proxies that
- * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). (#8541) [[Get]], [[HasProperty]],
- * [[Set]] and [[Delete]] are one function each in the program (dynamic-object-operations.ts), which the built-ins call
- * too. Unsupported operations abort, including handlers that are proxies, invariant checks against a proxy target, and
- * [[Set]] without a trap (OrdinarySet would define the property on the proxy as its Receiver).
+ * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort,
+ * including handlers that are proxies, invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
+ * would define the property on the proxy as its Receiver).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
