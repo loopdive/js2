@@ -111,8 +111,7 @@ function generatorFrameKind(
         catches: [],
         suspend(term, e, park) {
           term.yielded(e);
-          const completion = term.delegated ? STEP_COMPLETION.delegated : STEP_COMPLETION.yielded;
-          e.body.push(...park, constant(completion), { op: "return" });
+          e.body.push(...park, constant(STEP_COMPLETION[term.mark ?? "yielded"]), { op: "return" });
         },
         resolve(value, e) {
           e.body.push(...enter(COMPLETED));

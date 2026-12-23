@@ -266,6 +266,11 @@ describe("#8427 source programs on both backends", () => {
     ["an indirect eval", 'var r = (0, eval)("2*3"); if (r !== 6) throw 1;'],
     ["an HTML-like comment", "var a = 1; <!-- comment\nif (a !== 1) throw 1;"],
     ["a dead binding it could not compile", 'var dead = function () { return new.target ? import("x") : 0; };'],
+    [
+      "private names of a class (#8385, #8458)",
+      `class A { #x = 1; #m() { return this.#x + 1; } get() { return this.#m(); } static has(o) { return #x in o; } }
+var a = new A(); if (a.get() !== 2) throw 1; if (!A.has(a) || A.has({})) throw 2;`,
+    ],
     ["a dead async binding", "var dead = async function () { for await (var x of y) {} };"],
   ])("runs a Script with %s", async (_name, source) => {
     const options = { ...SCRIPT, skipSemanticDiagnostics: true };
