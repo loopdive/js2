@@ -18,7 +18,7 @@
  * - A read of a default import of `export default <identifier>` whose binding is written: the `*default*` binding
  *   holds the value the statement read (§16.2.3.7), but the read resolves to the identifier's own home, which
  *   follows its later writes (#8163).
- * - A module that awaits and that another module imports.
+ * - A module that awaits and that another module imports; an `await` in a Script, where it is no keyword.
  * - A namespace member call (`ns.f()`) with no direct-call plan.
  * - (#8162) A namespace import read as a value (`Object.keys(ns)`, `ns["f"]`) whose object has no home, or that has an
  *   export with none, or whose exports the reader may read before the exporting module has run, as above.
@@ -38,6 +38,7 @@ interface ImportRefusalInput {
     readonly checker: ts.TypeChecker;
     readonly sourceFiles: readonly ts.SourceFile[];
     readonly entrySource: ts.SourceFile;
+    readonly entrySourceGoal?: "script" | "module";
   };
   readonly identity: Pick<
     IrPlanningIdentityContext,
@@ -98,11 +99,16 @@ function refuseDroppedDefaultExport(input: RefusalContext): void {
   }
 }
 
-/** Refuse a module other than the entry that awaits: its importers run without waiting for it (§16.2.1.6.1.3.5). */
+/**
+ * Refuse a module other than the entry that awaits: its importers run without waiting for it (§16.2.1.6.1.3.5); and an
+ * entry that awaits with the Script goal: a SyntaxError.
+ */
 function refuseAwaitedModule(input: RefusalContext): void {
   for (const [sourceFile, statements] of input.moduleInitStatements) {
-    const awaiting = sourceFile === input.input.entrySource ? undefined : statements.find(suspendsAtAwait);
-    if (awaiting) refuse(input, awaiting, "a module that another module imports awaits");
+    const entry = sourceFile === input.input.entrySource;
+    if (entry && input.input.entrySourceGoal !== "script") continue;
+    const awaiting = statements.find(suspendsAtAwait);
+    if (awaiting) refuse(input, awaiting, entry ? "a Script awaits" : "a module that another module imports awaits");
   }
 }
 

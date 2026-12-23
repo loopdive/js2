@@ -2,7 +2,13 @@
 //
 // #8722 — top-level `await` in the entry module of a Prepared whole program (§16.2.1.6.5 ExecuteModule).
 import { describe, expect, it } from "vitest";
-import { modulesAgreeWithNode, modulesFailAsInNode, modulesRefusal } from "./helpers/prepared-module-agreement.js";
+import {
+  modulesAgreeWithNode,
+  modulesFailAsInNode,
+  modulesPrintAsNode,
+  modulesRefusal,
+} from "./helpers/prepared-module-agreement.js";
+import { refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 describe("#8722 top-level await", { timeout: 240_000 }, () => {
@@ -28,6 +34,20 @@ describe("#8722 top-level await", { timeout: 240_000 }, () => {
         try { await { get then() { throw "g"; } }; } catch (e) { out += e; }
         try { await { then() { throw "c"; } }; } catch (e) { out += e; }`,
     });
+  });
+
+  it("runs each statement after an awaited object literal once", async () => {
+    for (const code of [
+      `await {}; console.log("a");`,
+      `(await { k: 1 }).k; (await { k: 1 }).k; console.log("a");`,
+      `var r; r = await { a: 1 }; let z = 5; console.log("b" + r.a + z); await 0; console.log("c");`,
+      `for (const x of [1, 2]) { await { x }; console.log("x" + x); } console.log("d"); console.log("e");`,
+    ])
+      await modulesPrintAsNode({ "entry.mjs": code });
+  });
+
+  it("refuses a Script that awaits", async () => {
+    expect(await refusal(`await 0; console.log("a");`, runnerOptions())).toContain("a Script awaits");
   });
 
   it("keeps the module's bindings in their homes across an await", async () => {

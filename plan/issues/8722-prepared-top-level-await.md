@@ -30,6 +30,10 @@ imports and exports nothing reads `await /1/` as two divisions, and `await [1]` 
   sets TypeScript's `moduleDetection: force`. No text is changed. The Prepared entry has an option of that name, which
   the CI worker and the census set from the test's `module` flag. A grammar error in such a source refuses the
   program, as in a single file.
+- **Each statement once.** TypeScript 5.9.3 parses a module again from its first `await`. Where its first parse cut the
+  text into other statements (an object literal right after `await`), it appends some of them a second time:
+  `await {}; f();` called `f` twice. `parseUserSource` drops the ones the second parse has covered.
+- **A Script that awaits is refused by name.** There `await` is no keyword, and the text a SyntaxError.
 - **Evaluation.** §16.2.1.6.5 runs a module that awaits as an async function's body. The statements from the first one
   that awaits become the body unit of a coroutine, the one #8333 gives an async function
   (`startGeneratorBody` in `src/ir/async/generator-closures.ts`, split out of `lowerGeneratorClosureStart`). A module's
@@ -55,8 +59,8 @@ imports and exports nothing reads `await /1/` as two divisions, and `await [1]` 
 ## Acceptance
 
 Each program of `tests/issue-8722.test.ts` answers as Node does or refuses by name; no pass lost among the module
-controls and a sample of the generator and async function files. A program without top-level await keeps its bytes, except a module with
-promises, whose initializer runs in a `try`, a program of several modules with promises, whose jobs run once, and a program with
+controls and a sample of the generator and async function files. A program without top-level await keeps its bytes, except a module that
+reads its own namespace object (45 to 49 bytes more in two programs), a module with promises, whose initializer runs in a `try`, a program of several modules with promises, whose jobs run once, and a program with
 promises and an indirect eval, whose text no longer runs the queued jobs: they wait for the end of the script, as in Node.
 
 
@@ -74,14 +78,16 @@ Measured 2026-12-23 with the census of the Prepared path, base main `3d4df07838`
 ## Limits
 
 - A module that throws runs every queued job, also those that a job queues. Node stops partway: of nine chained jobs before a `throw`
-  it runs four. The specification does not say when a host stops.
+  it runs four. The specification does not say when a host stops. A module that throws while a job queues itself again and again
+  never ends; Node ends it, and so did this path before.
 - Modules run in the order of their file names, not of their imports, so which one throws first can differ from Node. It is so on main.
 - Three files that passed for a wrong reason no longer do:
   `syntax/export-dflt-assign-expr-await-expr-{func-expression,new-expr,obj-literal}.js`. Before, an
   `export default await …` that nothing imports was left out without a word: `export default await (print("x"), 1);`
   printed nothing. It is evaluated now, and these three are refused, as every default export that defines a function
   (#8161).
-- Compile time after a top-level `await`: 100 statements take 40 s, against 4.5 s without it (review of `5534df7553`).
+- Compile time after a top-level `await`: 100 statements took 40 s, against 4.5 s without it (review of `5534df7553`);
+  100 pairs of an addition and a call took 2.5 s against 0.7 s at `d3527ab538`.
   The cause is the async frame on main (#8333), which another agent looks at.
 - Of the other 71: 12 skipped by the runner, 12 `for await`, 12 an exported class (#7842), 11 a `for (let …)` that
   shadows a top-level binding (the same without `await`), 8 a module that awaits and is imported, and single gaps

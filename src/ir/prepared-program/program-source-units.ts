@@ -325,7 +325,7 @@ function lowerUnitOnce(
     ...family?.resolver,
     ...dynamicContracts.resolver,
     endsStartup: () => source === startupSourcesOf(lowering).at(-1),
-    // A source that awaits is a module, also without an import or export.
+    // A source that awaits is a module, also without an import or export: a Script that does is refused.
     errorEndsStartup: () =>
       (ts.isExternalModule(source) || suspendsAtAwait(source)) && startupSourcesOf(lowering).includes(source),
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),

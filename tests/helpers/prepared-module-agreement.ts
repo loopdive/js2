@@ -88,11 +88,16 @@ const returns = async (files: Readonly<Record<string, string>>, entry?: string):
  * for the compiler.
  */
 export async function modulesFailAsInNode(files: ModuleFiles, entry: string = ENTRY): Promise<void> {
+  await modulesPrintAsNode(files, entry, false);
+}
+
+/** As {@link modulesFailAsInNode}, of an evaluation that `ends` normally: what runs twice prints twice. */
+export async function modulesPrintAsNode(files: ModuleFiles, entry: string = ENTRY, ends = true): Promise<void> {
   const node = runInNode(files);
-  expect(node.status).not.toBe(0);
+  expect(node.status === 0, node.stderr).toBe(ends);
   const { [ENTRY]: text, ...others } = files;
   const { exports, run } = await instance({ ...others, [entry]: text }, entry);
-  expect(run()).toBe(false);
+  expect(run()).toBe(ends);
   const lines: string[] = [];
   captureNativeStdout(exports, (line: string) => lines.push(line));
   expect(`${lines.join("\n")}\n`).toBe(node.stdout);
