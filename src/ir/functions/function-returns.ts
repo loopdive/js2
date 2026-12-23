@@ -6,11 +6,16 @@ import { isLetOrConstDeclarationList, isVarDeclarationList } from "../../shared/
 
 /** True when some `return <expr>` of `body`, outside nested function-likes and classes, satisfies `predicate`. */
 export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expression) => boolean): boolean {
-  const visit = (node: ts.Node): boolean =>
+  return !everyReturn(body, (value) => value === undefined || !predicate(value));
+}
+
+/** True when every `return` of `body` satisfies `predicate`, which is given `undefined` for one without a value. */
+export function everyReturn(body: ts.Block, predicate: (value: ts.Expression | undefined) => boolean): boolean {
+  const fails = (node: ts.Node): boolean =>
     ts.isReturnStatement(node)
-      ? node.expression !== undefined && predicate(node.expression)
-      : !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, visit) === true;
-  return statementsThroughReturn(body.statements).some(visit);
+      ? !predicate(node.expression)
+      : !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, fails) === true;
+  return !statementsThroughReturn(body.statements).some(fails);
 }
 
 /**
