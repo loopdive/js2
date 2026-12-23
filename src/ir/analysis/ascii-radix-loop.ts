@@ -60,12 +60,32 @@ function increment(expression: ts.Expression): ts.Expression | undefined {
     return node.operand;
 }
 
-function closedAsciiDigitMap(
-  statement: ts.Statement,
-  isCode: (expression: ts.Expression) => boolean,
-  isDigit: (expression: ts.Expression) => boolean,
-  isInfinity: (expression: ts.Expression) => boolean,
-): boolean {
+/** Tells the names of one loop apart by their symbols. */
+function identities(checker: ts.TypeChecker) {
+  const symbolOf = (expression: ts.Expression | undefined) => {
+    const node = id(expression);
+    return node && checker.getSymbolAtLocation(node);
+  };
+  const matches = (expression: ts.Expression | undefined, expected: ts.Expression): boolean => {
+    const symbol = symbolOf(expected);
+    return !!symbol && symbolOf(expression) === symbol;
+  };
+  const isInfinity = (expression: ts.Expression): boolean => {
+    const name = id(expression);
+    return name?.text === "Infinity" && !!symbolOf(name)?.declarations?.some((d) => d.getSourceFile().hasNoDefaultLib);
+  };
+  return { symbolOf, matches, isInfinity };
+}
+type Identities = ReturnType<typeof identities>;
+
+/** Recognizes the values the loop body computes with. */
+interface Terms {
+  readonly isCode: (expression: ts.Expression) => boolean;
+  readonly isDigit: (expression: ts.Expression) => boolean;
+  readonly isInfinity: (expression: ts.Expression) => boolean;
+}
+
+function closedAsciiDigitMap(statement: ts.Statement, { isCode, isDigit, isInfinity }: Terms): boolean {
   let current = statement;
   for (const [base, bias] of [
     [97, 10],
@@ -92,7 +112,7 @@ function closedAsciiDigitMap(
   return !!invalid && isDigit(invalid.left) && isInfinity(invalid.right);
 }
 
-function excludedArm(statement: ts.Statement | undefined, isCode: (expression: ts.Expression) => boolean) {
+function excludedArm(statement: ts.Statement | undefined, { isCode }: Terms) {
   if (!statement || !ts.isIfStatement(statement) || statement.elseStatement) return;
   const cond = binary(statement.expression, K.AmpersandAmpersandToken);
   const gate = id(cond?.left);
@@ -102,17 +122,22 @@ function excludedArm(statement: ts.Statement | undefined, isCode: (expression: t
   if (Number.isInteger(excluded) && excluded >= 0 && excluded <= 127) return { gate, excluded };
 }
 
-/** Recognize an ASCII digit reduction with a single cursor update and no effects on admitted characters. */
-export function planAsciiRadixLoop(loop: ts.ForStatement, checker: ts.TypeChecker): RadixLoop | undefined {
-  const block = loop.parent;
-  if (!ts.isBlock(block) || !ts.isFunctionExpression(block.parent) || hasDynamicScope(block)) return;
-  const { initializer, incrementor, statement } = loop;
+/** `<length> == null ? Infinity : <length>` */
+function boundedLength(bound: ts.Expression, { matches, isInfinity }: Identities): ts.Identifier | undefined {
+  const value = stripParens(bound);
+  if (!ts.isConditionalExpression(value) || !isInfinity(value.whenTrue)) return;
+  const length = id(value.whenFalse);
+  const check = binary(value.condition, K.EqualsEqualsToken);
+  if (length && check && matches(check.left, length) && check.right.kind === K.NullKeyword) return length;
+}
+
+/** `for (var counter = 0, bound = <length or Infinity>; counter < bound; ++counter, ++this.position)` */
+function loopHead({ initializer, condition, incrementor }: ts.ForStatement, names: Identities) {
   if (
     !initializer ||
     !ts.isVariableDeclarationList(initializer) ||
     initializer.declarations.length !== 2 ||
-    (initializer.flags & ts.NodeFlags.BlockScoped) !== 0 ||
-    !ts.isBlock(statement)
+    (initializer.flags & ts.NodeFlags.BlockScoped) !== 0
   )
     return;
   const [counter, bound] = initializer.declarations;
@@ -125,160 +150,185 @@ export function planAsciiRadixLoop(loop: ts.ForStatement, checker: ts.TypeChecke
     !bound.initializer
   )
     return;
-  const symbolOf = (expression: ts.Expression | undefined) => {
-    const node = id(expression);
-    return node && checker.getSymbolAtLocation(node);
-  };
-  const matches = (expression: ts.Expression | undefined, expected: ts.Expression): boolean => {
-    const symbol = symbolOf(expected);
-    return !!symbol && symbolOf(expression) === symbol;
-  };
-  const limitTest = binary(loop.condition, K.LessThanToken);
+  const limit = binary(condition, K.LessThanToken);
   const update = binary(incrementor, K.CommaToken);
-  const counterUpdate = update && increment(update.left);
-  const cursorUpdate = update && increment(update.right);
-  const position = thisMember(cursorUpdate);
+  const position = update && thisMember(increment(update.right));
+  const length = boundedLength(bound.initializer, names);
   if (
-    !limitTest ||
-    !matches(limitTest.left, counter.name) ||
-    !matches(limitTest.right, bound.name) ||
-    !matches(counterUpdate, counter.name) ||
-    !position
+    limit &&
+    names.matches(limit.left, counter.name) &&
+    names.matches(limit.right, bound.name) &&
+    update &&
+    names.matches(increment(update.left), counter.name) &&
+    position &&
+    length
   )
-    return;
+    return { counter: counter.name, bound: bound.name, position, length };
+}
 
-  const [read, ...body] = statement.statements;
-  if ((body.length !== 4 && body.length !== 5) || !read) return;
-  const declarations = variable(read, 2);
-  const code = declarations?.[0];
-  const digit = declarations?.[1];
-  const initialDigit = digit?.initializer && stripParens(digit.initializer);
+/** `var code = this.input.charCodeAt(this.position), digit = void 0;` */
+function characterRead(statement: ts.Statement | undefined) {
+  const [code, digit] = variable(statement, 2) ?? [];
+  const initial = digit?.initializer && stripParens(digit.initializer);
   if (
     !code ||
     !digit ||
     !ts.isIdentifier(code.name) ||
     !ts.isIdentifier(digit.name) ||
-    (initialDigit && (!ts.isVoidExpression(initialDigit) || !numeric(initialDigit.expression, 0)))
+    (initial && (!ts.isVoidExpression(initial) || !numeric(initial.expression, 0)))
   )
     return;
   const fields = charRead(code.initializer);
-  if (!fields || fields.position !== position) return;
-  const isCode = (expression: ts.Expression) => matches(expression, code.name as ts.Identifier);
-  const isDigit = (expression: ts.Expression) => matches(expression, digit.name as ts.Identifier);
-  const isInfinity = (expression: ts.Expression): boolean => {
-    const name = id(expression);
-    return name?.text === "Infinity" && !!symbolOf(name)?.declarations?.some((d) => d.getSourceFile().hasNoDefaultLib);
-  };
-  const boundValue = stripParens(bound.initializer);
-  if (!ts.isConditionalExpression(boundValue) || !isInfinity(boundValue.whenTrue)) return;
-  const limited = id(boundValue.whenFalse);
-  const lengthCheck = binary(boundValue.condition, K.EqualsEqualsToken);
-  if (!limited || !lengthCheck || !matches(lengthCheck.left, limited) || lengthCheck.right.kind !== K.NullKeyword)
-    return;
-  const excluded = body.length === 5 ? excludedArm(body.shift(), isCode) : undefined;
-  if (body.length !== 4 || (statement.statements.length === 6 && !excluded)) return;
-  const [classifier, stop, remember, fold] = body;
-  if (
-    !classifier ||
-    !closedAsciiDigitMap(classifier, isCode, isDigit, isInfinity) ||
-    !stop ||
-    !ts.isIfStatement(stop) ||
-    stop.elseStatement
-  )
-    return;
-  const breakStatement = single(stop.thenStatement);
-  const threshold = binary(stop.expression, K.GreaterThanEqualsToken);
-  const radix = id(threshold?.right);
-  if (
-    !breakStatement ||
-    !ts.isBreakStatement(breakStatement) ||
-    breakStatement.label ||
-    !threshold ||
-    !isDigit(threshold.left) ||
-    !radix
-  )
-    return;
-  const last = assignment(remember);
-  const total = assignment(fold);
-  const sum = binary(total?.right, K.PlusToken);
+  if (fields) return { fields, code: code.name, digit: digit.name };
+}
+
+/** `if (digit >= radix) break;` */
+function radixStop(statement: ts.Statement | undefined, { isDigit }: Terms): ts.Identifier | undefined {
+  if (!statement || !ts.isIfStatement(statement) || statement.elseStatement) return;
+  const exit = single(statement.thenStatement);
+  const threshold = binary(statement.expression, K.GreaterThanEqualsToken);
+  if (exit && ts.isBreakStatement(exit) && !exit.label && threshold && isDigit(threshold.left))
+    return id(threshold.right);
+}
+
+/** `last = code; total = total * radix + digit;` */
+function digitFold(
+  [remember, fold]: readonly ts.Statement[],
+  radix: ts.Identifier,
+  { matches }: Identities,
+  { isCode, isDigit }: Terms,
+) {
+  const write = assignment(remember);
+  const last = id(write?.left);
+  const update = assignment(fold);
+  const total = id(update?.left);
+  const sum = binary(update?.right, K.PlusToken);
   const product = binary(sum?.left, K.AsteriskToken);
-  const totalName = id(total?.left);
-  const lastName = id(last?.left);
   if (
-    !last ||
-    !lastName ||
-    !isCode(last.right) ||
-    !totalName ||
-    !sum ||
-    !isDigit(sum.right) ||
-    !product ||
-    !matches(product.left, totalName) ||
-    !matches(product.right, radix)
+    write &&
+    last &&
+    isCode(write.right) &&
+    total &&
+    sum &&
+    isDigit(sum.right) &&
+    product &&
+    matches(product.left, total) &&
+    matches(product.right, radix)
   )
-    return;
-  const locals = [
-    counter.name,
-    bound.name,
-    code.name,
-    digit.name,
-    radix,
-    limited,
-    totalName,
-    lastName,
-    ...(excluded ? [excluded.gate] : []),
-  ];
-  const identities = locals.map(symbolOf);
-  if (identities.includes(undefined) || new Set(identities).size !== locals.length) return;
+    return { last, total };
+}
+
+/** What follows the character read: an optional excluded character, the digit map, the stop and the fold. */
+function digitSteps(statements: readonly ts.Statement[], names: Identities, terms: Terms) {
+  const excluded = statements.length === 5 ? excludedArm(statements[0], terms) : undefined;
+  if (statements.length !== (excluded ? 5 : 4)) return;
+  const [classifier, stop, ...fold] = statements.slice(-4);
+  if (!classifier || !closedAsciiDigitMap(classifier, terms)) return;
+  const radix = radixStop(stop, terms);
+  const folded = radix && digitFold(fold, radix, names, terms);
+  if (folded) return { ...folded, radix, excluded };
+}
+
+/** Every name is its own binding, and no write of the loop can be seen through the function's arguments. */
+function separateBindings(
+  written: readonly ts.Identifier[],
+  read: readonly ts.Identifier[],
+  { symbolOf }: Identities,
+): boolean {
+  const symbols = [...written, ...read].map(symbolOf);
+  if (symbols.includes(undefined) || new Set(symbols).size !== symbols.length) return false;
   // In sloppy functions, a body var may alias an arguments element via a
   // parameter of the same name. The skipped intermediate writes must not
   // escape through the arguments object or its mapped parameter cells.
-  if (
-    [counter.name, bound.name, code.name, digit.name, totalName, lastName].some((name) =>
-      symbolOf(name)?.declarations?.some(ts.isParameter),
-    )
-  )
-    return;
-  const index = block.statements.indexOf(loop);
-  const previous = block.statements[index - 1];
+  return !written.some((name) => symbolOf(name)?.declarations?.some(ts.isParameter));
+}
+
+/** The statement before the loop declares `last` and sets `total`, with every variable after it, to 0. */
+function startsAtZero(
+  previous: ts.Statement | undefined,
+  total: ts.Identifier,
+  last: ts.Identifier,
+  { matches }: Identities,
+): boolean {
   if (
     !previous ||
     !ts.isVariableStatement(previous) ||
     (previous.declarationList.flags & ts.NodeFlags.BlockScoped) !== 0
   )
+    return false;
+  const { declarations } = previous.declarationList;
+  const declares = (name: ts.Identifier) => (decl: ts.VariableDeclaration) =>
+    ts.isIdentifier(decl.name) && matches(decl.name, name);
+  const initial = declarations.findIndex(declares(total));
+  return (
+    initial >= 0 &&
+    declarations.some(declares(last)) &&
+    declarations.slice(initial).every((decl) => ts.isIdentifier(decl.name) && numeric(decl.initializer, 0))
+  );
+}
+
+/** The gate is a `var` that a statement of `block` declares before the loop. */
+function declaredBefore(gate: ts.Identifier, loop: ts.ForStatement, block: ts.Block, { symbolOf }: Identities) {
+  const declaration = symbolOf(gate)?.valueDeclaration;
+  return (
+    !!declaration &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.getEnd() <= loop.getStart() &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === 0 &&
+    ts.isVariableStatement(declaration.parent.parent) &&
+    declaration.parent.parent.parent === block
+  );
+}
+
+function usedOutside(
+  names: readonly ts.Identifier[],
+  loop: ts.ForStatement,
+  block: ts.Block,
+  { symbolOf }: Identities,
+): boolean {
+  const symbols = new Set(names.map(symbolOf));
+  const uses = (node: ts.Node): boolean =>
+    node !== loop && ((ts.isIdentifier(node) && symbols.has(symbolOf(node))) || ts.forEachChild(node, uses) === true);
+  return uses(block);
+}
+
+/** Recognize an ASCII digit reduction with a single cursor update and no effects on admitted characters. */
+export function planAsciiRadixLoop(loop: ts.ForStatement, checker: ts.TypeChecker): RadixLoop | undefined {
+  const { parent: block, statement } = loop;
+  if (!ts.isBlock(block) || !ts.isFunctionExpression(block.parent) || hasDynamicScope(block) || !ts.isBlock(statement))
     return;
-  const initializers = previous.declarationList.declarations;
-  const initial = initializers.findIndex((decl) => ts.isIdentifier(decl.name) && matches(decl.name, totalName));
+  const names = identities(checker);
+  const head = loopHead(loop, names);
+  const [first, ...body] = statement.statements;
+  const read = characterRead(first);
+  if (!head || !read || read.fields.position !== head.position) return;
+  const { fields, code, digit } = read;
+  const steps = digitSteps(body, names, {
+    isCode: (expression) => names.matches(expression, code),
+    isDigit: (expression) => names.matches(expression, digit),
+    isInfinity: names.isInfinity,
+  });
+  if (!steps) return;
+  const { radix, total, last, excluded } = steps;
+  const loopLocals = [head.counter, head.bound, code, digit];
   if (
-    initial < 0 ||
-    !initializers.some((decl) => ts.isIdentifier(decl.name) && matches(decl.name, lastName)) ||
-    !numeric(initializers[initial]!.initializer, 0) ||
-    initializers.slice(initial + 1).some((decl) => !ts.isIdentifier(decl.name) || !numeric(decl.initializer, 0))
+    !separateBindings(
+      [...loopLocals, total, last],
+      [radix, head.length, ...(excluded ? [excluded.gate] : [])],
+      names,
+    ) ||
+    !startsAtZero(block.statements[block.statements.indexOf(loop) - 1], total, last, names) ||
+    (excluded && !declaredBefore(excluded.gate, loop, block, names)) ||
+    usedOutside(loopLocals, loop, block, names)
   )
     return;
-  if (excluded) {
-    const declaration = symbolOf(excluded.gate)?.valueDeclaration;
-    if (
-      !declaration ||
-      !ts.isVariableDeclaration(declaration) ||
-      declaration.getEnd() > loop.getStart() ||
-      !ts.isVariableDeclarationList(declaration.parent) ||
-      (declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0 ||
-      !ts.isVariableStatement(declaration.parent.parent) ||
-      declaration.parent.parent.parent !== block
-    )
-      return;
-  }
-  const dead = new Set(identities.slice(0, 4));
-  const outsideUse = (node: ts.Node): boolean =>
-    node !== loop &&
-    ((ts.isIdentifier(node) && dead.has(symbolOf(node))) || ts.forEachChild(node, outsideUse) === true);
-  if (outsideUse(block)) return;
   return {
     ...fields,
     radix: radix.text,
-    length: limited.text,
-    total: totalName.text,
-    last: lastName.text,
+    length: head.length.text,
+    total: total.text,
+    last: last.text,
     gate: excluded?.gate.text,
     excluded: excluded?.excluded ?? -1,
   };
