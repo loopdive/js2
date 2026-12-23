@@ -52,6 +52,12 @@ compiles today never comes there, so none can change.
   read a split variable only after its last store. And it takes a `switch` whose
   cases cover the operand's type for complete, so the copy it is asked about has an
   empty `default` in every `switch`.
+- An added variable is declared with its type only if every store proves it by its
+  syntax (`"a"`, `+b`, `typeof c`). Codegen trusts a declared type, but the checker
+  is wrong for `a[5]`, which may be `undefined`. The others are declared `any`.
+- `any` hides the error of another store that takes the value: `x = undefined; z = x`
+  for a number `z`. So two splits must pass the gates: one with every type declared,
+  and the one that is compiled.
 - `src/checker/js-variable-split.ts` edits the parsed tree, not the text, so that
   positions, source maps and `Function.prototype.toString` stay.
 - It reuses `identifierWritesOf` for what a store is, `identifierWriteFact` for
