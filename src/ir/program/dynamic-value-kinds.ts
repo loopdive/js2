@@ -280,7 +280,7 @@ export interface ProgramObjects {
    * (#7557) The names of the built-ins a value may be (`VALUE_BUILTIN_NAMES`) that the source reads as a value: spelled
    * anywhere but as the `m` of a call `x.m(…)`, which answers at its own site (`dynamicPrototypeMethodCall`), or of a
    * definition (`{ m: v }`, `x.m = v`). A function name alone counts only where an indirect read may recover that
-   * method (#8449). (#8142) It also names the wrapper constructors (`String`, `Number`, `Boolean`) the source reads as a value
+   * method (#8449). (#8142) It also names the realm constructors (`VALUE_CONSTRUCTORS`) the source reads as a value
    * (`var S = String`, `[].map(String)`), which are held for the same reason (`dynamic-held-constructors.ts`).
    */
   readonly methodValues: ReadonlySet<string>;

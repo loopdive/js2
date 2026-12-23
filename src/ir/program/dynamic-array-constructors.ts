@@ -7,8 +7,8 @@
  * `Array(…args)` and `new Array(…args)` with the callee the realm's `%Array%` (§23.1.1.1; a call and a construct
  * answer alike, NewTarget being the active function): no argument is an empty array; one number argument is
  * ArrayCreate of it, whose realm body throws the realm's RangeError for a number that is no array length; one argument
- * of any other kind, or several, is an array of them. Any other callee holding the constructor (through a variable)
- * reaches the dispatcher, whose built-in arm is the run-time abort.
+ * of any other kind, or several, is an array of them. A callee holding the constructor (through a variable) constructs
+ * alike (`dynamic-held-constructors.ts`).
  *
  * The values of both are already evaluated (the front end, left to right), and defining them after is the same: a
  * fresh array runs no program code on a define (CreateDataProperty, never [[Set]], so no setter of Array.prototype).

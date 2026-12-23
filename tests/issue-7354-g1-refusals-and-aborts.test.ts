@@ -2,10 +2,10 @@
 //
 // #7354 G1 — what the Error family does not answer on the Prepared path, and why each is sound: a refusal by name or
 // the run-time abort where JavaScript would answer, never a wrong value.
-// - ES2022's second argument (`options.cause`) and V8's own error keys (`stack`, `captureStackTrace`,
-//   `stackTraceLimit`) refuse by name: the realm answers the specification, the engine beside it V8.
+// - V8's own error keys (`stack`, `captureStackTrace`, `stackTraceLimit`) refuse by name: the realm answers the
+//   specification, the engine beside it V8. (ES2022's `options.cause` is answered: #8108.)
 // - A shadowed or written name is no longer the realm's constructor: the existing rules refuse it.
-// - The constructor called through another value (a variable) is the dispatcher's built-in abort.
+// - The constructor called through another value (a variable) is answered: #8654.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
 // - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
@@ -19,11 +19,6 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 
 describe("#7354 G1 — refusals by name", () => {
   it.each([
-    [
-      "a second argument",
-      "var e = new Error('m', {cause: 1});",
-      gapText("Error with a second argument (options.cause)"),
-    ],
     [
       "an error's stack",
       "var e = new Error('m'); var s = e.stack;",
@@ -71,8 +66,6 @@ describe("#7354 G1 — refusals by name", () => {
 
 describe("#7354 G1 — the run-time abort", () => {
   it.each([
-    ["new through a variable", "var E = TypeError; var e = new E('m');"],
-    ["a call through a variable", "var E = RangeError; var e = E('m');"],
     [
       "instanceof whose prototype is %Error%",
       "var F = function(){}; F.prototype = Error; var b = TypeError instanceof F;",

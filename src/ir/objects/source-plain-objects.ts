@@ -50,6 +50,8 @@ import {
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
+  VALUE_CONSTRUCTORS,
+  type RealmConstructor,
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
   isFamilyPrimitive,
@@ -125,13 +127,36 @@ function methodValueSurvey() {
 }
 
 /**
- * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
+ * How a read of a realm constructor obtains an object of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so does
+ * `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
  */
-function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
+function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "object" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
-  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "object" : undefined;
+}
+
+/** (#8142, #8654) The realm constructors the source reads as values, which it may call and construct through them. */
+function constructorValueSurvey() {
+  const held = new Set<RealmConstructor>();
+  return {
+    /**
+     * Notes the read `node` of `ctor`, and answers its use. `Object` has its own condition, and a class heritage is
+     * constructed by `super` (`dynamic-builtin-super.ts`); a wrapper's counts all the same (#8142).
+     */
+    note(ctor: RealmConstructor, node: ts.Identifier, member: string | undefined) {
+      const use = constructorUse(node, member);
+      const isHeritage = ctor.family !== "wrapper" && ts.isExpressionWithTypeArguments(node.parent);
+      if (use === "value" && VALUE_CONSTRUCTORS.includes(ctor) && ctor.family !== "object" && !isHeritage)
+        held.add(ctor);
+      return use;
+    },
+    /** Adds their names to `values`; answers whether `new` through one iterates its argument. */
+    reserve(values: Set<string>): boolean {
+      for (const { name } of held) values.add(name);
+      return [...held].some(({ family }) => family === "collection");
+    },
+  };
 }
 
 /** The family of the realm constructor `callee` names, if it names one. */
@@ -235,6 +260,8 @@ interface ProgramLane {
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+  /** Whether the program runs top-level code. */
+  readonly startup?: boolean;
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -289,7 +316,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember, startup }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -300,6 +327,7 @@ export function programObjects(
   const builtinHeritages = new Set<HeritageConstructor>();
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
+  const constructors = constructorValueSurvey();
   const methods = methodValueSurvey();
   let computedRead = false;
   let globalObject = false;
@@ -427,11 +455,8 @@ export function programObjects(
       realmFamilies.add("regexp");
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
-    if (ctor?.family === "wrapper") {
-      const use = wrapperUse(node as ts.Identifier, read?.member);
-      if (use !== undefined) wrappers.add(ctor.name);
-      if (use === "value") methodValues.add(ctor.name);
-    }
+    const use = ctor && constructors.note(ctor, node as ts.Identifier, read?.member);
+    if (ctor?.family === "wrapper" && use !== undefined) wrappers.add(ctor.name);
     if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
       familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
@@ -497,6 +522,8 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  // (#8654) Only top-level code or a source function brings the dispatcher that a call through a value needs.
+  if (functions || startup) iterates = constructors.reserve(methodValues) || iterates;
   if (mathOwnProperties) realmFamilies.add("math");
   if (realmFamilies.has("typedArray")) realmFamilies.add("buffer").add("array");
   if (realmFamilies.has("proxy")) realmFamilies.add("array"); // [[Call]] and [[Construct]] trap argument lists

@@ -355,7 +355,7 @@ const constructorBit =
  * (#7979) §28.1.2 Reflect.construct(target, argumentsList, newTarget) after its operands: IsConstructor(target), then
  * IsConstructor(newTarget) where one is passed, then `withList`'s CreateListFromArrayLike and [[Construct]] of the
  * target over that list. A bound constructor substitutes its target only for a matching newTarget.
- * Keep the existing refusal for built-in targets.
+ * `builtin` constructs a built-in target.
  */
 export function reflectConstruct(
   b: Builders,
@@ -363,16 +363,18 @@ export function reflectConstruct(
   target: IrValueId,
   newTarget: IrValueId | undefined,
   withList: (then: (list: IrValueId) => Arm) => Arm,
+  builtin: BuiltinConstruct,
   result: IrValueId,
 ): IrInstr[] {
   b.kinds.learn(result, b.objects);
   const typeError = notConstructor(b, instr);
-  const construct = withList((list) =>
-    constructList(b, instr, target, list, newTarget ?? target, "Reflect.construct of a built-in target"),
-  );
+  const construct = withList((list) => constructList(b, instr, target, list, newTarget ?? target, builtin));
   const checked = newTarget === undefined ? construct : whereConstructor(b, instr, newTarget, construct, typeError);
   return whereConstructor(b, instr, target, checked, typeError)(result);
 }
+
+/** Construct(`callee`, `list`) of a callee without a source closure's layout. */
+export type BuiltinConstruct = (callee: IrValueId, list: IrValueId) => Arm;
 
 /** Apply bound arguments only after validating both constructors and reading the argument list. */
 function constructList(
@@ -381,7 +383,7 @@ function constructList(
   target: IrValueId,
   list: IrValueId,
   newTarget: IrValueId,
-  reason: string,
+  builtin: BuiltinConstruct,
   nonConstructor?: Arm,
 ): Arm {
   return (r) => {
@@ -396,7 +398,7 @@ function constructList(
       (callee, object, answer) => callWithList(callee, object)(args)(answer),
       nt,
     );
-    const invoke = whereSourceClosure(b, fn, construct, (s) => b.abort(instr, reason, s));
+    const invoke = whereSourceClosure(b, fn, construct, builtin(fn, args));
     const valid = nonConstructor ? constructorBit(b, fn, invoke, nonConstructor) : invoke;
     return [...(walk?.instrs ?? []), ...valid(r)];
   };
@@ -411,10 +413,8 @@ function boundConstruct(
 ): Arm {
   return (r) => {
     const site = b.fresh();
-    return [
-      ...siteVector(b, args, site),
-      ...constructList(b, instr, callee, site, callee, "new on a bound built-in function", nonConstructor)(r),
-    ];
+    const builtin: BuiltinConstruct = () => (s) => b.abort(instr, "new on a bound built-in function", s);
+    return [...siteVector(b, args, site), ...constructList(b, instr, callee, site, callee, builtin, nonConstructor)(r)];
   };
 }
 

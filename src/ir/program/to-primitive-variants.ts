@@ -62,6 +62,9 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
 
+/** (#8654) Construct of a held realm constructor over an argument list (`dynamic-held-constructors.ts`). */
+export const HELD_CONSTRUCT_HELPER = "__ir_held_construct";
+
 const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
@@ -84,6 +87,7 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedConversion> = new Map([
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", params: VALUE, number: false }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", params: VALUE, number: false }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", params: ["value", "key", "stack"], number: false }],
+  [HELD_CONSTRUCT_HELPER, { name: "__held_construct", params: ["callee", "list"], number: false }],
   ...VARIANTS.map((variant): [string, SharedConversion] => [
     toPrimitiveHelper(variant),
     { name: toPrimitiveName(variant), params: VALUE, number: false },

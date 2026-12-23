@@ -370,6 +370,27 @@ export type HeritageConstructor = RealmConstructor<Exclude<keyof RealmFamilyName
 export const isHeritageConstructor = (ctor: RealmConstructor): ctor is HeritageConstructor =>
   ctor.family !== "function" && ctor.family !== "proxy";
 
+/**
+ * (#8142, #8654) The families whose constructors a value may hold for the realm to call and construct through it
+ * (`dynamic-held-constructors.ts`). TypedArrays, Symbol and BigInt have dispatches of their own; `Function` parses source.
+ */
+const HELD_CONSTRUCTOR_FAMILIES: ReadonlySet<RealmFamily> = new Set<RealmFamily>([
+  "error",
+  "wrapper",
+  "array",
+  "date",
+  "regexp",
+  "object",
+  "collection",
+  "buffer",
+  "proxy",
+  "promise",
+]);
+/** The realm constructors of {@link HELD_CONSTRUCTOR_FAMILIES}, in the order a callee is tested for them. */
+export const VALUE_CONSTRUCTORS: readonly RealmConstructor[] = [...REALM_CONSTRUCTORS.values()].filter(({ family }) =>
+  HELD_CONSTRUCTOR_FAMILIES.has(family),
+);
+
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
 );
@@ -432,7 +453,7 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
 export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 /** (#7932) The buffer family's constructors, and what each DataView accessor does. */
 export { BUFFER_CONSTRUCTORS };
-/** (#8142) The wrapper constructors, which a value may hold (`dynamic-held-constructors.ts`). */
+/** The wrapper constructors, whose prototypes the realm pins. */
 export { NATIVE_WRAPPER_CONSTRUCTORS };
 /** (#7978) The TypedArray constructors the realm holds, and those of later editions it does not. */
 export { TYPED_ARRAY_CONSTRUCTORS, UNHELD_TYPED_ARRAY_CONSTRUCTORS, type TypedArrayConstructor };

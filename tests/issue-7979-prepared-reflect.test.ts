@@ -158,7 +158,7 @@ var r = Reflect.defineProperty(o, "x", { value: 2 });`,
     );
     await abortsAtRunTime(
       `function f() {}
-var r = Reflect.construct(Date, []);`,
+var r = Reflect.construct(Date, [], f);`,
       runnerOptions(),
       "Reflect.construct of a built-in target",
     );

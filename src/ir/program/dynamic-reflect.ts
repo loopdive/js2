@@ -25,7 +25,8 @@ import {
   withProxies,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
-import { reflectConstruct } from "./dynamic-function-operations.js";
+import { reflectConstruct, type BuiltinConstruct } from "./dynamic-function-operations.js";
+import { constructHeldOfList } from "./dynamic-held-constructors.js";
 import { callWithList, withArgumentList } from "./dynamic-function-methods.js";
 import { argumentCount, namedKey, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from "./dynamic-value-chains.js";
@@ -139,18 +140,22 @@ const construct: Algorithm = (b, call, result) => {
   const padded = paddedArguments(b, instr, call.args, REFLECT_METHODS.construct.length);
   const [target, list] = padded.values as [IrValueId, IrValueId];
   const withList = (then: (list: IrValueId) => Arm) => withArgumentList(b, instr, list, false, then);
-  const constructWith =
-    (newTarget: IrValueId | undefined): Arm =>
-    (r) =>
+  const unserved: Arm = (r) => b.abort(instr, "Reflect.construct of a built-in target", r);
+  const constructWith = (newTarget: IrValueId | undefined): Arm => {
+    // A built-in's object takes its prototype from its own constructor, so another newTarget is not served.
+    const builtin: BuiltinConstruct =
+      newTarget === undefined ? constructHeldOfList(b, instr, unserved) : () => unserved;
+    return (r) =>
       b.answeringProxies.splitKinds(
         instr,
         target,
         (kind) => kind === "proxy",
         (s) => proxyInvoke(b, instr, target, [], undefined, { arrayLike: list, newTarget })(s),
-        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, s),
+        () => (s) => reflectConstruct(b.functionOperations, instr, target, newTarget, withList, builtin, s),
         r,
         CARRIER,
       );
+  };
   b.kinds.learn(result, b.functionOperations.objects);
   const dispatch = (newTarget: IrValueId | undefined) =>
     withTypedArrayTarget(b, instr, target, newTarget, withList, constructWith(newTarget));

@@ -46,6 +46,7 @@ import {
   legalizeDynamicValues,
   refuseUnadmittedThrows,
 } from "../program/dynamic-value-legalization.js";
+import { sharesHeldConstruct } from "../program/dynamic-held-constructors.js";
 import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { programObjects } from "../objects/source-plain-objects.js";
@@ -65,6 +66,7 @@ import {
 } from "../realm/builtin-global-binding.js";
 import {
   callsBuiltinsThroughValues,
+  type ProgramObjects,
   iteratesByProtocol,
   type LegalizationProgram,
 } from "../program/dynamic-value-kinds.js";
@@ -650,6 +652,7 @@ export function programDynamicContracts(
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
+      startup: identity.moduleInitUnitIdBySourceFile.size > 0,
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -698,13 +701,9 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
-  // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters
-  // itself for a nested container. Break those cycles with a lifted call even
-  // for a declaration-only entry. Other initializer-free programs still inline.
   const toPrimitiveOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") || objects.realmFamilies.has("json") ? conversionFallback : undefined);
+    (needsLiftedCalls(objects) ? conversionFallback : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
@@ -1223,6 +1222,15 @@ function returnLands(
     primitiveSignature(checker, owner)?.result === "number"
   );
 }
+
+/**
+ * Whether a program needs its shared functions lifted even where the entry has no initializer: Array.toString can call
+ * join, whose length and elements may themselves require ToPrimitive, (#8363) JSON.stringify's serializer re-enters
+ * itself for a nested container, and (#8654) `new` of a held constructor is always such a call. Other initializer-free
+ * programs write the conversions inline.
+ */
+const needsLiftedCalls = (objects: ProgramObjects): boolean =>
+  objects.realmFamilies.has("array") || objects.realmFamilies.has("json") || sharesHeldConstruct(objects);
 
 /** A gap is the refusal of the function it was met in. */
 function ownedGap<T>(fn: IrFunction, owners: RefusalOwners, step: () => T): T {
