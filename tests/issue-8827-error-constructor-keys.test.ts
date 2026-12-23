@@ -179,3 +179,33 @@ Error.stackTraceLimit = 3; delete Error.stackTraceLimit; var out = limit(Error);
     SLOW,
   );
 });
+
+describe("#8827 — a program that lists Error's own keys, whose realm holds V8's (#8804)", () => {
+  const LISTS = `var count = Reflect.ownKeys(Error).length, key = "stackTrace" + "Limit";
+function limit(v) { return v.stackTraceLimit; }`;
+
+  it(
+    "answers the read through a value and every own-key query",
+    () =>
+      agrees(`${LISTS}
+function each(v) { var names = ""; for (var name in v) names += name; return names; }
+var described = Object.getOwnPropertyDescriptor(Error, key);
+var out = [limit(Error), limit(TypeError), limit(class extends Error {}), limit(new Error("x")), limit({}),
+  Object.keys(Error), Object.getOwnPropertyNames(Error).indexOf(key) >= 0, Object.hasOwn(Error, key),
+  Object.hasOwn(TypeError, key), Error.hasOwnProperty("stackTraceLimit"), described.value, described.enumerable,
+  each(Error), each(TypeError), "stackTraceLimit" in TypeError].join();`),
+    SLOW,
+  );
+
+  it(
+    "still aborts for a bound function, constant and computed",
+    async () => {
+      await aborts(`${LISTS} var out = typeof limit(TypeError.bind(null));`, INHERITS);
+      await aborts(
+        `${LISTS} function read(o) { return typeof o[key]; } var out = read(TypeError.bind(null));`,
+        UNPINNED_KEY,
+      );
+    },
+    SLOW,
+  );
+});

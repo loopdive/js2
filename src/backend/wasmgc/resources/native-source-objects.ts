@@ -162,7 +162,7 @@ import {
   buildWrapperCreateDefinition,
   buildWrapperDataDefinition,
 } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
-import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
+import { converting, realmWrapperOperands, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
@@ -277,13 +277,12 @@ const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
   kind + ".prototype." + method + " requires that 'this' be a " + kind;
 /** (#7561) The realm's held wrapper kinds, with their representation (`SLOT`). */
-function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
-  const anyStrTypeIdx = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx;
-  return {
-    ...realmWrapperRepresentation(values, anyStrTypeIdx),
-    kinds: wrappers ? realmWrapperKinds(tx, wrappers) : [],
-  };
-}
+const wrapperKinds = (d: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
+  realmWrapperOperands(
+    tx,
+    d,
+    nativeBuiltinFunctionRequestDependencies(tx, d.kernel.requests).strings.layout.anyStrTypeIdx,
+  );
 /** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
 function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
   const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
@@ -1245,18 +1244,14 @@ const ROWS = {
       const key = literalKey(tx, dependencies);
       const held = wrapperKinds(dependencies, tx);
       const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
-      const method = (kind: string, name: (typeof WRAPPER_METHODS)[number]) => ({
-        value: [
-          {
-            op: "call",
-            funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle,
-          } as Instr,
-        ],
-        throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
-      });
+      const methods = (kind: string) =>
+        WRAPPER_METHODS.map((name) => ({
+          value: [{ op: "call", funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle } as Instr],
+          throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
+        }));
       return buildWrapperDataDefinition({
         ...held,
-        kinds: held.kinds.map((row) => ({ ...row, methods: WRAPPER_METHODS.map((name) => method(row.kind, name)) })),
+        methodKinds: converting(held.kinds).map((row) => ({ ...row, methods: methods(row.kind) })),
         undefinedGlobal: d.undefinedGlobal,
         sameValue: d.sameValue,
       });
@@ -1273,9 +1268,9 @@ const ROWS = {
       const { kernel, unheld = fail("missing the realm's unheld keys") } = dependencies;
       const key = literalKey(tx, dependencies);
       const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
-      const errorKeys = unheld.objects.find(({ object }) => object === "%Error%")?.keys ?? [];
-      return buildSourceObjectUnheldDefinition(operands, errorKeys.map(key), {
+      return buildSourceObjectUnheldDefinition(operands, {
         anyReceiver: unheld.anyReceiver.map(key),
+        boundFunction: unheld.boundFunction.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
           object: heldObject(tx, kernel, object),
           keys: keys.map(key),

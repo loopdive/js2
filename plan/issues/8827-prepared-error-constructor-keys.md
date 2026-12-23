@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 depends_on: []
-related: [7354, 7692, 8133, 8686]
+related: [7354, 7692, 8133, 8686, 8804]
 ---
 
 # #8827 — `e.stackTraceLimit` where `e` is not the Error constructor
@@ -38,23 +38,32 @@ So the realm's answer is node's for every receiver whose chain does not reach `%
 - **Reuses**: `js.object.unheld` (#7692) answers this question already: whether a key the realm left out of a held
   object answers a read before any property the chain holds.
 - `src/ir/program/native-realm-requirements.ts`, `unheldKeysOf`: `V8_ERROR_KEYS` move from "any receiver" to the row of
-  `%Error%`. Only V8's own `stack` of an instance stays on any receiver. Computed keys and `in` gain the precision.
+  `%Error%`, but for those the row holds (#8804). Only V8's own `stack` of an instance stays on any receiver. Computed keys and `in` gain the precision.
 - `src/ir/program/dynamic-member-access.ts`: the constant-key read asks the same contract (`errorStaticRead`) and
   aborts by name where the chain reaches the constructor. A read off an Error constructor's own global stays refused
   at compile time.
 - **Bound functions**: the realm gives a bound function Function.prototype, not its target's [[Prototype]] (#8133, open),
   so its chain hides the constructor (`TypeError.bind(null).stackTraceLimit` is 10 in node). `js.object.unheld`
   counts the constructor's left-out keys past every bound function, so a read or a computed write there is the abort,
-  whatever the target, as on main. #8133 can drop it.
+  whatever the target. That includes a realm that holds V8's keys (#8804), where main read `undefined`, a wrong answer,
+  but did the computed write, which now aborts too. `UnheldKeys.boundFunction` names the keys. #8133 can drop it.
 - **Slimmed**: `primitivePinnedGet` is the one [[Get]] on a primitive's held prototype behind `js.object.unheld`; the
   computed-key read and `errorStaticRead` each had a copy.
 - **Not here**: the values themselves, and a method call of `Error.captureStackTrace`.
 
-## Known wrong answers, as on main
+## With the own keys of #8804
 
-Own-key queries of the Error constructor answer the specification, not V8: `hasOwnProperty.call(Error,
-"stackTraceLimit")`, `Object.hasOwn`, `Object.getOwnPropertyDescriptor`, `Object.keys(Error)` and `for-in` over it do not
-report the keys node reports. This change neither fixes nor widens that.
+Measured 2026-12-23 on this branch with main `4457040f2b` merged, against Node 22.
+
+- **A program that lists Error's own keys** (`Reflect.ownKeys(Error)`, `Object.getOwnPropertyNames(Error)`, or
+  `Reflect.ownKeys` of a value the compiler cannot identify) holds V8's `captureStackTrace` and `stackTraceLimit`. There
+  `Object.keys`, `getOwnPropertyNames`, `hasOwn`, `hasOwnProperty`, `getOwnPropertyDescriptor`, `propertyIsEnumerable`,
+  `in`, `for-in` (over `TypeError` too) and a read through a value all report `stackTraceLimit`, 10, as node does.
+- **Known wrong answers in any other program, as on main.** The realm lacks the keys, and the own-key queries answer the
+  specification: `Object.keys(Error)` and `for-in` over `Error` or `TypeError` list nothing, `hasOwn`, `hasOwnProperty` and
+  `propertyIsEnumerable` say `false`, `getOwnPropertyDescriptor` says `undefined`. A read and `in` abort by name. This
+  change neither fixes nor widens that.
+- `prepareStackTrace` is held by no realm: a read of it that reaches the constructor aborts.
 
 ## Acceptance criteria
 

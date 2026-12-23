@@ -1,4 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  type PrimitiveObjectConstructor,
+  primitiveObjectSelector,
+} from "../../runtime/contracts/primitive-object-constructors.js";
 import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
 import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
@@ -36,6 +40,7 @@ import {
   BIGINT_STATICS,
   SYMBOL_DESCRIPTION_GETTER_ID,
   SYMBOL_ID,
+  SYMBOL_PROTOTYPE_ID,
   GLOBAL_OBJECT_ID,
   MATH_ID,
   MATH_OWN_PROPERTIES_SELECTOR,
@@ -318,9 +323,14 @@ interface PinnedPrototype {
   readonly creates: (use: Use) => boolean;
   readonly always: readonly string[];
 }
-const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTORS.map((name, selector) => ({
+/** Whether a use makes an object of a primitive whose constructor is `name`. */
+const createsObjectOf =
+  (name: PrimitiveObjectConstructor) =>
+  ({ feature, selector }: Use): boolean =>
+    feature === "js.object.create-wrapper" && selector === primitiveObjectSelector(name);
+const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTORS.map((name) => ({
   name,
-  creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
+  creates: createsObjectOf(name),
   always: ["valueOf", "toString"],
 }));
 /** (#7933) The keyed collections' prototypes and (#8570) the weak holders'. */
@@ -441,6 +451,19 @@ const iteratorHelpers = (uses: readonly Use[]): readonly string[] =>
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
 const BIGINT_STATIC_IDS: readonly string[] = BIGINT_STATICS.map((name) => realmMethodId("BigInt", name));
+/**
+ * (#7934) `Symbol`, its prototype and the prototype's native methods and `description` getter, which every Symbol's
+ * member access reads through; (#7732) `BigInt`, its prototype and the prototype's native methods, without the statics.
+ */
+const PRIMITIVE_FAMILY_BASE = {
+  Symbol: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+  BigInt: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
+};
+/** (#8752) What an object made of a Symbol or a BigInt inherits. */
+const primitiveFamilyObjects = (uses: readonly Use[]): readonly string[] =>
+  (["Symbol", "BigInt"] as const).flatMap((name) =>
+    uses.some(createsObjectOf(name)) ? PRIMITIVE_FAMILY_BASE[name] : [],
+  );
 /** (#8071) The Promise family with its anonymous built-ins. */
 const PROMISE_HELD = [
   ...familyIntrinsics(["Promise"]),
@@ -534,7 +557,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: [...familyIntrinsics(NATIVE_WRAPPER_CONSTRUCTORS), GLOBAL_OBJECT_ID],
     contracts: new Set(["js.object.create-wrapper", "js.object.wrapper-data"]),
     base: [],
-    pinned: pinnedMembers(WRAPPER_PROTOTYPES),
+    pinned: (uses, named) => [...pinnedMembers(WRAPPER_PROTOTYPES)(uses, named), ...primitiveFamilyObjects(uses)],
   },
   // (#7352) The Array family: `Array` with its static `isArray` ((#8083) `from` and `of` only where the program reads
   // them); the prototype and its methods as pinned. An array's `length` throws the realm's RangeError (ArraySetLength),
@@ -600,8 +623,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       };
     return { members, contracts: new Set(), base: members };
   }),
-  // (#7732) The BigInt family: `BigInt`, its prototype and the prototype's native methods, which every BigInt's
-  // member access reads through; `BigInt(s)`'s SyntaxError is the Error family's where that is held.
+  // (#7732) The BigInt family; `BigInt(s)`'s SyntaxError is the Error family's where that is held.
   {
     members: familyIntrinsics(["BigInt"]),
     contracts: new Set([
@@ -613,7 +635,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.bigint-compare-number",
       "js.object.is-bigint",
     ]),
-    base: familyIntrinsics(["BigInt"]).filter((id) => !BIGINT_STATIC_IDS.includes(id)),
+    base: PRIMITIVE_FAMILY_BASE.BigInt,
     pinned: (uses) => pinDataMethods(uses)(BIGINT_ID, "static"),
     throws: ["%SyntaxError%"],
   },
@@ -648,10 +670,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       return [...held, ...sized.map(({ name }) => collectionSizeGetterId(name))];
     },
   },
-  // (#7934) The Symbol family: `Symbol`, its prototype and the prototype's native methods and `description` getter,
-  // which every Symbol's member access reads through.
+  // (#7934) The Symbol family.
   {
-    members: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+    members: PRIMITIVE_FAMILY_BASE.Symbol,
     contracts: new Set([
       "js.object.symbol-create",
       "js.object.symbol-for",
@@ -659,7 +680,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.symbol-description",
       "js.object.is-symbol",
     ]),
-    base: [...familyIntrinsics(["Symbol"]), SYMBOL_DESCRIPTION_GETTER_ID],
+    base: PRIMITIVE_FAMILY_BASE.Symbol,
   },
   GENERATOR_FAMILY,
   // (#8114) The array iterators: %ArrayIteratorPrototype% with `next`, on %IteratorPrototype%, which every array
@@ -798,6 +819,7 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
  * (`completeRow`): of a built-in the source names, that row; of any other value (`Reflect.ownKeys(x)`), every held row
  * and those its properties lead to. Adds the values of their properties to `held`. `Object.getOwnPropertyNames(x)` of
  * an unnamed value reaches none: the kernel aborts it on a built-in, as test262's own helpers call it everywhere.
+ * (#8752) %Symbol.prototype% is complete where the program makes Symbol objects: their conversion finds its @@toPrimitive.
  */
 function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly string[] {
   const queries = uses.filter(({ feature }) => feature === "js.object.own-keys" || feature === "js.object.own-names");
@@ -812,10 +834,12 @@ function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly st
       use.receiverIntrinsicSelector === undefined &&
       use.creationOccurrence === undefined,
   );
+  const makesSymbolObjects = uses.some(createsObjectOf("Symbol"));
   const complete: string[] = [];
   // A Set's iteration visits the values added during it.
   for (const id of held) {
-    const row = reachesAny || named.has(id) ? completeRow(id) : undefined;
+    const converts = makesSymbolObjects && id === SYMBOL_PROTOTYPE_ID;
+    const row = reachesAny || converts || named.has(id) ? completeRow(id) : undefined;
     if (row === undefined) continue;
     complete.push(id);
     for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
@@ -887,11 +911,12 @@ export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProp
  * (#7692) The keys the realm left out (`UnheldKeys`, by catalog id), where its program asks for them: a computed key a
  * receiver's chain lacks may name one, which would answer the access in the realm's stead (`js.object.unheld`). A
  * data property is left out where its value is a row the realm does not hold, or (Math held as an identity) is no
- * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489)
- * where the program can reach one and the realm holds both its functions), and (#7354 G1) of the Error constructor
- * `V8_ERROR_KEYS`, writable data properties. An identity-only row is omitted: an own miss in one aborts in the kernel.
- * A key stops an inherited write where OrdinarySet would not create the receiver's own property (§10.1.9.2): an
- * accessor's or a read-only data property's.
+ * function, an accessor unless the kernel seeds it (`familyProperties`: (#7489) where the program can reach one and the
+ * realm holds both its functions), and (#7354 G1) of the Error constructor those of `V8_ERROR_KEYS`, writable data
+ * properties, that its row lacks ((#8804) the complete one has two). An identity-only row is omitted: an own miss in one
+ * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
+ * (§10.1.9.2): an accessor's or a read-only data property's. (#8827) A bound function may inherit every key of
+ * `V8_ERROR_KEYS`, a held one too: the realm gives it Function.prototype, not its target's [[Prototype]] (#8133).
  */
 export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
   if (!description.features.includes("js.object.unheld")) return undefined;
@@ -906,14 +931,21 @@ export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | 
     const blocking = unheld.filter(blocksWrite);
     const keys = [
       ...[...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value),
-      ...(id === ERROR_ID ? V8_ERROR_KEYS : []),
+      ...(id === ERROR_ID
+        ? [...V8_ERROR_KEYS].filter((name) => !properties.some(({ key }) => key.value === name))
+        : []),
     ];
     if (keys.length === 0) return [];
     return [{ object: id, keys, blocking: blocking.length }];
   });
-  // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
-  const ownStack = values.has(ERROR_ID) && !values.has(ERROR_STACK_GETTER_ID);
-  return { anyReceiver: ownStack ? [ERROR_STACK] : [], objects };
+  if (!values.has(ERROR_ID)) return { anyReceiver: [], boundFunction: [], objects };
+  const errorKeys = objects.find(({ object }) => object === ERROR_ID)?.keys ?? [];
+  return {
+    // (#8686) V8 gives every error an own `stack`: a key the realm answers only where it holds Error.prototype's.
+    anyReceiver: values.has(ERROR_STACK_GETTER_ID) ? [] : [ERROR_STACK],
+    boundFunction: [...new Set([...errorKeys, ...V8_ERROR_KEYS])],
+    objects,
+  };
 }
 /**
  * Whether the kernel seeds the accessors of `row` whose functions the realm holds (`familyProperties`): (#7739) a family

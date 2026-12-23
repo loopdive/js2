@@ -228,7 +228,7 @@ it.each([
     await abortsAtRunTime(
       `class R extends RegExp { exec(s) { return null; } }\n${call}`,
       runnerOptions(),
-      `String.prototype.${method} on a RegExp made by a class that extends RegExp`,
+      `String.prototype.${method} on a RegExp whose prototype is not RegExp.prototype`,
     );
   },
   SLOW,

@@ -176,6 +176,7 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "preventExtensions",
   "seal",
   "assign",
+  "setPrototypeOf",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
@@ -255,16 +256,15 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
  * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
- * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's error keys.
+ * delete only one of `object`'s own (§10.1.10.1); (#8523) `own`, an own-property query, the same but V8's `stack`.
  */
 export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2, own: 3 } as const;
-/**
- * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
- * catalog data (keys, catalog ids) or as the instructions pushing each.
- */
+/** (#7692) The string keys a realm left out of the built-ins it holds, as catalog data or as instructions pushing each. */
 export interface UnheldKeys<Key = string, HeldObject = string> {
-  /** V8's own error keys where the realm holds the Error family: the engine's, on any receiver. */
+  /** V8's own `stack` of an error, where the realm lacks it. */
   readonly anyReceiver: readonly Key[];
+  /** (#8827) The Error constructor's keys that a bound function may inherit from its target's [[Prototype]]. */
+  readonly boundFunction: readonly Key[];
   /** By held object, the keys of its row the kernel does not seed: the `blocking` that stop an inherited write first. */
   readonly objects: readonly {
     readonly object: HeldObject;
@@ -1011,8 +1011,11 @@ const originalValueIntrinsics: readonly string[] = [
   "%Object%",
   OBJECT_PROTOTYPE_ID,
   ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
-  // (#8370) `assign` keeps the selector its catalog row had before it was native: one here would move every later one.
-  ...HELD_OBJECT_STATICS.filter((name) => name !== "assign").map((name) => realmMethodId("Object", name)),
+  // (#8370, #8211) These keep the selector their catalog row had before they were native: one here would move every
+  // later one.
+  ...HELD_OBJECT_STATICS.filter((name) => name !== "assign" && name !== "setPrototypeOf").map((name) =>
+    realmMethodId("Object", name),
+  ),
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
