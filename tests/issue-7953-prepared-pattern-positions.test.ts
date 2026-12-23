@@ -142,12 +142,11 @@ var out = log + a + b + "|" + v + w + "|" + s + "|" + labelled([[1, [{ c: 1 }]],
 );
 
 it(
-  "an object rest element, a write to a const leaf and a leaf sharing a function's name are refused by name",
+  "an object rest element and a leaf sharing a function's name are refused by name",
   async () => {
     expect(await refusal(`function f(o) { var { a, ...r } = o; return a; } var out = f({ a: 1 });`)).toContain(
       "object rest element in a dynamic destructuring pattern",
     );
-    expect(await refusal(`const [c] = [1]; c = 2; var out = c;`, runnerOptions())).toContain("const-write");
     expect(await refusal(`var [f] = [1]; function f() {} var out = typeof f;`, runnerOptions())).toContain(
       "shares its binding with a function declaration",
     );

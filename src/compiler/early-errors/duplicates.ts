@@ -6,6 +6,7 @@
 // detectEarlyErrors; the only change is threading an EarlyErrorContext and
 // importing the shared predicate helpers.
 import { ts, forEachChild } from "../../ts-api.js";
+import { annexBBlockFunctions, enclosingVarScope } from "../../shared/annexb-block-functions.js";
 import type { EarlyErrorContext } from "./context.js";
 import {
   collectBindingNames,
@@ -336,6 +337,16 @@ export function checkSwitchLexicalLeak(ctx: EarlyErrorContext, stmts: ts.NodeArr
     const stmt = stmts[i]!;
     if (ts.isSwitchStatement(stmt)) {
       const names = collectSwitchClauseLexicalNames(stmt.caseBlock);
+      // A sloppy Script can have an outer var even though no enclosing
+      // statement explicitly declares it. Only Annex B copies count.
+      if (ctx.scriptGoal && !ctx.moduleGoal && names.size && !isStrictMode(stmt)) {
+        const scope = enclosingVarScope(stmt);
+        if (scope)
+          for (const { scope: range, declaration, writesVar } of annexBBlockFunctions(scope)) {
+            if (range === stmt.caseBlock && writesVar && !declaration.asteriskToken && !hasAsyncModifier(declaration))
+              names.delete(declaration.name.text);
+          }
+      }
       if (names.size > 0) switchPositions.push({ index: i, names });
     }
   }

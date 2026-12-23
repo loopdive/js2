@@ -6,6 +6,7 @@
  * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
+import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
@@ -46,10 +47,11 @@ export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & 
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  intrinsic: "math.pow" | "math.log",
+  name: "pow" | "log" | "atan2",
   result: IrValueId,
 ): IrInstr[] {
-  const operands = intrinsic === "math.pow" ? [args[0], args[1]] : [args[0]];
+  const { arity, intrinsic } = NUMERIC_MATH_METHODS[name];
+  const operands = arity === 2 ? [args[0], args[1]] : [args[0]];
   const numbers = operands.map((value) => {
     const id = b.fresh();
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
@@ -238,6 +240,9 @@ const argumentBranded =
 
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export const isArray = argumentBranded(REALM_BRAND.array);
+
+/** (#8353) §20.5.2.1 Error.isError: whether the call's first argument has an [[ErrorData]]. */
+export const isError = argumentBranded(REALM_BRAND.error);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
 export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);

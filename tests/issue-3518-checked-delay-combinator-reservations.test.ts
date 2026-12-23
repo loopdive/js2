@@ -226,13 +226,11 @@ for (const replay of [false, true])
             },
           ];
           const input: NativeClosureRequirements = {
-            key: "checked:closures",
             startingClosureCounter: 0,
             requests: scalarRequests,
             referenceTypes: [],
           };
           const closurePlan = declareNativeClosureResources({
-            key: input.key,
             startingClosureCounter: 0,
             requests: scalarRequests,
             referenceTypeKeys: [],
