@@ -94,6 +94,7 @@ import { scriptBlockFunctions } from "../functions/annexb-block-function-values.
 import { endsExpectedArguments } from "../functions/parameter-entry-bindings.js";
 import type { CodeStrictness } from "../from-ast.js";
 import {
+  freshWithStoreSources,
   literalDynamicCodeCallees,
   NO_LITERAL_DYNAMIC_CODE,
   type LiteralDynamicCodeSites,
@@ -589,6 +590,7 @@ export function programDynamicContracts(
   const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   // Every verified global eval text executes against the entry's global object. Only the
   // startup Script instantiates its properties; eval's own function activations stay separate.
+  const freshStores = freshWithStoreSources(literalCode.evalCalls);
   const globalEvalSources = new Set(literalCode.evalCalls.values());
   const literalFunctions = new Set(literalCode.functionSites.values());
   const entry = startupSources[0];
@@ -715,9 +717,8 @@ export function programDynamicContracts(
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           withFallbackIsGlobalProperty: (id, outer) => {
             if (
-              !scriptReceiverWrites ||
+              !((scriptReceiverWrites && id.getSourceFile() === entry) || freshStores.has(id.getSourceFile())) ||
               startupSources.length !== 1 ||
-              id.getSourceFile() !== entry ||
               excludedGlobalKey(id.text)
             )
               return false;

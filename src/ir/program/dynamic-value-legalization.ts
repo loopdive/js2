@@ -73,6 +73,7 @@ import {
   dynamicWithBinding,
   dynamicObjectStatic,
   dynamicPropertyKey,
+  dynamicReferenceKey,
   objectStaticOfHelper,
   type ObjectStaticBuilders,
 } from "./dynamic-object-statics.js";
@@ -130,6 +131,7 @@ import {
   DERIVED_RESULT_HELPER,
   KEY_FUNCTION_NAME_HELPER,
   PROPERTY_KEY_HELPER,
+  REFERENCE_KEY_HELPER,
   COPY_SOURCE_HELPER,
   EVALUATED_KEY_HELPER,
   COPY_SOURCE_KEYS_HELPER,
@@ -252,6 +254,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [REALM_DRAIN_JOBS_HELPER, drainJobs],
   [IR_DYN_ASYNC_START, asyncFunctionStart],
   [PROPERTY_KEY_HELPER, dynamicPropertyKey],
+  [REFERENCE_KEY_HELPER, dynamicReferenceKey],
   [COPY_SOURCE_HELPER, dynamicCopySource],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
   [COPY_SOURCE_KEYS_HELPER, dynamicCopySourceKeys],
