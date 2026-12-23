@@ -8,7 +8,7 @@ import {
   type GlobalScriptKeyTable,
 } from "../../../runtime/wasmgc/values/global-script-keys.js";
 import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import type { BuiltinFunctionBodyOperands } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import type { BuiltinFunctionPropertyOperands } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import type { GlobalScriptKeys } from "../../../shared/contracts/provided-global-name.js";
 import type { GlobalReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeBuiltinObject } from "./native-builtin-function-requests.js";
@@ -66,12 +66,16 @@ export function globalScriptKeyTable(
 }
 
 /** The program's function that fills them, which its start calls before the program's first statement. */
-export function reserveGlobalScriptKeysFill(tx: PhysicalModuleReservations, key: string, keys: GlobalScriptKeys) {
-  const name = resourceKey(key, "fill");
+export function reserveGlobalScriptKeysFill(
+  tx: PhysicalModuleReservations,
+  key: string,
+  { source, keys }: { readonly source: string; readonly keys: GlobalScriptKeys },
+) {
+  const name = resourceKey(key, `fill:${source}`);
   const start = tx.reserveFunction(name, name, { params: [], results: [] }, "program");
   return Object.freeze({
     start,
-    fill(kernel: BuiltinFunctionBodyOperands): void {
+    fill(kernel: BuiltinFunctionPropertyOperands): void {
       const { global } = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!;
       tx.fillFunction(start, buildGlobalScriptKeysFill(kernel, global, keys));
     },

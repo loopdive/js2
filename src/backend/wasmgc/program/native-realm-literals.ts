@@ -52,7 +52,7 @@ export function planNativeRealmLiterals(
       "Value is not callable",
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
-      ...Object.values(requirements.description.scriptKeys ?? {}).flat(),
+      ...Object.values(requirements.description.scriptKeys?.keys ?? {}).flat(),
       ...(requirements.description.globalKeys?.hidden ?? []),
       ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.

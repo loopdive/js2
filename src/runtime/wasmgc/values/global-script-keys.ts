@@ -114,36 +114,51 @@ export function createdKeyMiss(
 
 /**
  * `() -> ()`: what the program's start does before its first statement. It defines the keys whose bindings the global
- * object stores, lists the others in the table, and says whether every key of the global object is now known.
+ * object stores, lists the others in the table, and says whether every key of the global object is now known. A key
+ * that a library's Script brought stays as it is, unless this Script declares what was only created.
  */
 export function buildGlobalScriptKeysFill(
-  d: BuiltinFunctionBodyOperands,
+  d: GlobalScriptKeyOperands & Pick<BuiltinFunctionBodyOperands, "initializer" | "undefinedGlobal" | "defineDataBody">,
   globalObject: number,
   { stored, created, declared }: GlobalScriptKeys,
 ): BuiltinFunctionDefinition {
-  const define = (target: number, names: readonly string[], word: number): Instr[] =>
-    names.flatMap((name) => [
-      global(target),
-      ...d.text(name),
-      global(d.undefinedGlobal),
-      { op: "extern.convert_any" },
-      { op: "f64.const", value: word },
-      call(d.defineDataBody),
-      { op: "drop" },
-    ]);
-  const declaredWord = dataPropertyWord({ writable: true, enumerable: true, configurable: false });
-  const table = d.scriptKeys && [
-    ...define(d.scriptKeys.table, declared ?? [], declaredWord),
-    ...define(d.scriptKeys.table, created, dataPropertyWord({ writable: true, configurable: true })),
+  const define = (target: number, name: string, word: number): Instr[] => [
+    global(target),
+    ...d.text(name),
+    global(d.undefinedGlobal),
+    { op: "extern.convert_any" },
+    { op: "f64.const", value: word },
+    call(d.defineDataBody),
+    { op: "drop" },
   ];
-  const enumeration: Instr[] = d.scriptKeys?.enumeration
-    ? [
-        declared ? global(globalObject) : { op: "ref.null.extern" },
-        { op: "global.set", index: d.scriptKeys.enumeration.object },
-      ]
-    : [];
+  const defineAbsent = (target: number, name: string, word: number): Instr[] => [
+    global(target),
+    ...asOrdinaryObject(d.objectTypeIdx),
+    ...d.text(name),
+    call(d.findOrdinary),
+    { op: "ref.is_null" },
+    when(define(target, name, word)),
+  ];
+  const declaredWord = dataPropertyWord({ writable: true, enumerable: true, configurable: false });
+  const createdWord = dataPropertyWord({ writable: true, configurable: true });
+  const { table, enumeration } = d.scriptKeys ?? {};
   return {
     locals: [],
-    body: [call(d.initializer), ...define(globalObject, stored, declaredWord), ...(table ?? []), ...enumeration],
+    body: [
+      call(d.initializer),
+      ...stored.flatMap((name) => defineAbsent(globalObject, name, declaredWord)),
+      ...(table === undefined
+        ? []
+        : [
+            ...(declared ?? []).flatMap((name) => define(table, name, declaredWord)),
+            ...created.flatMap((name) => defineAbsent(table, name, createdWord)),
+          ]),
+      ...(enumeration
+        ? [
+            declared ? global(globalObject) : ({ op: "ref.null.extern" } as const),
+            { op: "global.set", index: enumeration.object } as const,
+          ]
+        : []),
+    ],
   };
 }

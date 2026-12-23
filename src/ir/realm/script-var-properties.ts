@@ -34,6 +34,8 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
+  /** (#8718) The program is a library or on one: another Script reads and writes the same global object. */
+  sharesGlobalObject: boolean,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -57,7 +59,7 @@ export function scriptVarProperties(
     let dynamicScope = false;
     let dynamicCode = false;
     let globalDescriptor = false;
-    let globalEscapes = false;
+    let globalEscapes = sharesGlobalObject;
     const keyOf = (expression: ts.Expression | undefined, testsPresence: boolean) => {
       const key = expression && skipOuterExpressions(expression);
       if (key && ts.isStringLiteralLike(key)) {

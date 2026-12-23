@@ -611,6 +611,7 @@ export function programDynamicContracts(
           scriptReceiverWrites,
           sourceGoal(startupSources[0]!) === "script",
           evalGlobalNames,
+          input.libraryRole !== undefined,
         )
       : undefined;
   const facts = programFacts({

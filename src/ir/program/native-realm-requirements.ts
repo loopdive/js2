@@ -131,8 +131,11 @@ export interface NativeRealmDescription {
   readonly restrictedFunctionAccessors: boolean;
   /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
   readonly completeRows?: readonly string[];
-  /** (#8718) The keys the program's Script gives the global object. Data for the program's start, not for the kernel. */
-  readonly scriptKeys?: GlobalScriptKeys;
+  /**
+   * (#8718) The keys the program's Script gives the global object: data for the program's start, not for the kernel.
+   * `source` tells the start of a library from the one of a program on it.
+   */
+  readonly scriptKeys?: { readonly source: string; readonly keys: GlobalScriptKeys };
   /**
    * (#8718) Where the kernel has to know of the global object's keys beyond those stored on it; `hidden`: the realm's
    * own, where the kernel can enumerate them.
@@ -944,7 +947,12 @@ function globalObjectKeys(
   const declared = whole || enumerates ? known : undefined;
   return {
     ...(whole || stored.length || created.length || declared
-      ? { scriptKeys: { stored, created, ...(declared ? { declared } : {}) } }
+      ? {
+          scriptKeys: {
+            source: program.startup.map(({ sourceId }) => sourceId).join(),
+            keys: { stored, created, ...(declared ? { declared } : {}) },
+          },
+        }
       : {}),
     ...(whole || created.length || enumerates
       ? { globalKeys: whole || enumerates ? { hidden: STANDALONE_GLOBAL_NAMES } : {} }

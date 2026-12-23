@@ -49,10 +49,12 @@ async function outcome(source: string, library?: CompiledLibrary): Promise<"pass
   }
 }
 
-/** A script variable of the library is not a property of the program's global object yet (#8718), so `Math` has it. */
 const LIBRARY = `
   class Bad extends RangeError {}
   Math.max = () => 5;
+  created = 6;
+  var shared = 8;
+  function declared() {}
   Math.L = {
     call: (f, ...args) => f(...args),
     caught(f) { try { return f() } catch (e) { return "caught " + e.message } },
@@ -61,6 +63,7 @@ const LIBRARY = `
     expression: /a+/,
     symbol: Symbol("s"),
     text: "shared",
+    shared: () => shared,
     record: () => ({ a: 1, "b c": [1, 2] }),
   };
 `;
@@ -92,6 +95,22 @@ const WRONG = expecting(CASES.map(([value, expected], i) => [value, i < CASES.le
 
 /** The entries of a section, without their count. */
 const entries = (section: Uint8Array) => section.subarray(readU32(section, 0, "vector").next);
+
+/** (#8718) Scripts over the names that the library's Script and their own give the global object. */
+const GLOBAL_SCRIPTS: readonly string[] = [
+  "if (created !== 6 || shared !== 8) throw 1;",
+  // A declaration keeps the value of an existing property.
+  "var created, shared; if (created !== 6 || shared !== 8) throw 1;",
+  "shared = 9; if (this.shared !== 9 || Math.L.shared() !== 9) throw 1;",
+  "if (typeof missing !== 'undefined' || 'missing' in this) throw 1; missing = 1; if (!delete this.missing || 'missing' in this) throw 1;",
+  "var own = 1; function f() {} if (!('own' in this) || !this.hasOwnProperty('f') || delete this.own) throw 1;",
+  `var own = 1; function f() {} late = 1; var keys = [];
+  for (var key in this) keys.push(key);
+  if (["created", "shared", "declared", "own", "f", "late", "keys", "key"].some((name) => keys.indexOf(name) < 0)) throw 1;
+  if (keys.length !== 8) throw keys;`,
+  `var own = 1; var d = Object.getOwnPropertyDescriptor(this, "own");
+  if (d.value !== 1 || !d.writable || !d.enumerable || d.configurable) throw 1;`,
+];
 
 describe("a program on a stored library", { timeout: 300_000 }, () => {
   let stored: Uint8Array;
@@ -140,16 +159,18 @@ describe("a program on a stored library", { timeout: 300_000 }, () => {
     }
   });
 
+  it("sees the names both scripts give the global object", async () => {
+    for (const script of GLOBAL_SCRIPTS) {
+      expect(await outcome(script, library), script).toBe("passes");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  });
+
   it("refuses what the library's runtime does not have", async () => {
     const parameters = Array.from({ length: 17 }, (_, index) => `p${index}`).join();
     await expect(
       moduleOf(`var held = [function (${parameters}) { return p16 }]; held[0](1);`, library),
     ).rejects.toThrow(/image (lacks|holds another body of) native-source-closures:invocation/);
-    // (#8718) The realm's functions hold the names a script gives the global object.
-    for (const source of ["var x = 1; for (var k in this) k;", "created;"])
-      await expect(moduleOf(source, library), source).rejects.toThrow(
-        /image holds another body of native-realm:builtins/,
-      );
   });
 
   it("refuses a prefix that is no library's, to defer the start, and to print the module", async () => {
