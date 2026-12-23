@@ -17,7 +17,8 @@ export function isGlobalFunctionValueSite(expr: ts.Identifier): boolean {
 /**
  * The global functions the realm must not seed, so that an access of their key aborts by name: a source declares the
  * name at its top level, whose value the property does not hold, or a direct call of it keeps the built-in's own plan
- * although code may write or delete the property.
+ * although code may write or delete the property. A direct call of `eval` checks that at its own site
+ * (`eval/literal-dynamic-code.ts`).
  */
 export function unseededGlobalFunctions(
   checker: ts.TypeChecker,
@@ -26,9 +27,8 @@ export function unseededGlobalFunctions(
 ): readonly string[] {
   const called = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && GLOBAL_FUNCTION_IDS.has(node.text)) {
+    if (ts.isIdentifier(node) && GLOBAL_FUNCTION_IDS.has(node.text) && node.text !== "eval")
       if (!isNonReferenceName(node) && !isGlobalFunctionValueSite(node)) called.add(node.text);
-    }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
