@@ -12,7 +12,7 @@ task_type: bugfix
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [7671, 8376, 8600]
+related: [7671, 8376, 8600, 8867]
 assignee: "ttraenkler/claude-es2015-w16"
 ---
 
@@ -75,3 +75,9 @@ Not part of this fix (named aborts both before and after the change):
 - `String(re)` of a RegExp with a tag, and the class getter inherited through `extends`, abort with "call through a value of a
   built-in the realm cannot call".
 - `String(Object.create(proto))` stays the `ROOTLESS_CHAIN` abort.
+- Known gap: `String(d)` of a Date with a tag of its own aborts with an empty abort detail (`TRAP unreachable`), on
+  base too. It is a refusal, not a wrong answer, but the abort should be named.
+
+Follow-up: the condition list that this fix extends has outgrown inline growth. Extracting it into a named predicate
+next to `holdsRealmObject` waits until the open PRs that edit the list have landed:
+[#8867](./8867-extract-object-tag-predicate.md).

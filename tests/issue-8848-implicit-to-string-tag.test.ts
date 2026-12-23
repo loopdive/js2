@@ -39,7 +39,7 @@ var p = { [Symbol.toStringTag]: "T", [Symbol.toPrimitive](h) { return "prim-" + 
 out += String(s) + (s + "") + \`\${s}\` + "|" + String(v) + (v + "") + \`\${v}\` + "|" + String(p) + (p + "") + \`\${p}\`;`,
     ],
     [
-      "an array, an error, a Date, a function and a null-prototype object with a tag",
+      "an array, an error, a Date, a function and a null-prototype object with a tag (the last three by Object.prototype.toString.call)",
       `var out = "";
 var a = [3]; a[Symbol.toStringTag] = "A";
 var e = new Error("m"); e[Symbol.toStringTag] = "E";

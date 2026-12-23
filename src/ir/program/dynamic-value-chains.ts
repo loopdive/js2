@@ -495,7 +495,6 @@ export function conversionBuilders(
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes ||
               program.objects.argumentsObjects ||
-              // (#8848) An object the program gives an @@toStringTag of its own answers that tag.
               admitted.includes("symbol") ||
               holdsRealmObject(program) ||
               holdsFamily(program, "collection") ||
@@ -505,7 +504,7 @@ export function conversionBuilders(
               holdsFamily(program, "promise")
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`); (#7933, #7932,
               // #8040) a keyed collection's, a buffer's or a Promise's tag is its prototype's, (#8038) and a generator
-              // object's.
+              // object's; (#8848) an object of a program that holds Symbol may carry its own @@toStringTag.
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
                   tagAnswer(builders, program, instr, object, ["object"])(r),
