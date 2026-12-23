@@ -28,6 +28,7 @@ import {
   type KeyedCollection,
   type KeyedCollectionName,
 } from "../../shared/contracts/keyed-collections.js";
+import { WEAK_HOLDERS, type WeakHolderName } from "../../shared/contracts/weak-holders.js";
 import {
   BIGINT_PROTOTYPE_ID,
   BIGINT_PROTOTYPE_METHODS,
@@ -197,6 +198,8 @@ export {
   provesConstructorOwnMiss,
 } from "../../runtime/contracts/native-realm-catalog.js";
 
+const WEAK_HOLDER_NAMES = WEAK_HOLDERS.map(({ name }) => name);
+
 /** (#7350 B3a) The realm's constructor families and their names: (#7354 G1) the Error constructors, the wrappers. */
 interface RealmFamilyNames {
   readonly error: NativeErrorConstructor;
@@ -214,6 +217,7 @@ interface RealmFamilyNames {
   readonly symbol: "Symbol";
   readonly proxy: "Proxy";
   readonly promise: "Promise";
+  readonly weakHolder: WeakHolderName;
 }
 /**
  * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
@@ -325,6 +329,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("symbol", ["Symbol"]),
   ...constructors("proxy", ["Proxy"]),
   ...constructors("promise", ["Promise"]),
+  ...constructors("weakHolder", WEAK_HOLDER_NAMES),
 ]);
 
 /**
@@ -538,12 +543,21 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#7979) Reflect, (#8540) Atomics, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the shared
- * buffers' prototype.
+ * (#8570) a weak holder's, (#7979) Reflect, (#8540) Atomics, (#8039) the Proxy constructor, (#8070)
+ * %TypedArray.prototype%, (#8365) the shared buffers' prototype.
  */
-type GatedFamily = "collection" | "reflect" | "proxy" | "typedArray" | "intl" | "sharedBuffer" | "atomics";
+type GatedFamily =
+  | "collection"
+  | "weakHolder"
+  | "reflect"
+  | "proxy"
+  | "typedArray"
+  | "intl"
+  | "sharedBuffer"
+  | "atomics";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
+  ...WEAK_HOLDER_NAMES.map((name): [string, GatedFamily[]] => [`%${name}.prototype%`, ["weakHolder"]]),
   ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
   [intrinsicId("Atomics"), ["atomics"]],
@@ -614,9 +628,14 @@ export const realmGlobalMayHold = (name: string): boolean =>
 /**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
  * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
- * (#8365) the shared buffers and (#8540) `Atomics` alike.
+ * (#8365) the shared buffers, (#8540) `Atomics` and (#8570) the weak holders alike.
  */
-const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...SHARED_BUFFER_CONSTRUCTORS, "Atomics"]);
+const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([
+  INTL_NAMESPACE,
+  ...SHARED_BUFFER_CONSTRUCTORS,
+  "Atomics",
+  ...WEAK_HOLDER_NAMES,
+]);
 const STANDALONE_GLOBAL_NAMES = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
@@ -725,6 +744,7 @@ const FAMILY_PROTOTYPE_METHODS: readonly (readonly [RealmFamily, readonly string
   ["generator", GENERATOR_METHODS],
   ...[...new Set(Object.values(ITERATOR_OBJECT_FAMILIES))].map((family) => [family, ITERATOR_OBJECT_METHODS] as const),
   ["promise", [...NATIVE_PROMISE_METHODS, ...NATIVE_PROMISE_STATICS]],
+  ["weakHolder", WEAK_HOLDERS.flatMap(({ methods }) => methods.map(([name]) => name))],
   ["symbol", SYMBOL_STATICS],
   ["date", DATE_FIELD_METHODS],
   ["regexp", [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD]],

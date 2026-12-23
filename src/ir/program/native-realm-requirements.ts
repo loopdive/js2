@@ -1,9 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  KEYED_COLLECTIONS,
-  SIZED_COLLECTIONS,
-  collectionSizeGetterId,
-} from "../../shared/contracts/keyed-collections.js";
+import { SIZED_COLLECTIONS, collectionSizeGetterId } from "../../shared/contracts/keyed-collections.js";
+import { COLLECTION_CARRIED } from "../../shared/contracts/weak-holders.js";
 import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { AWAIT_FUNCTIONS, PROMISE_ABSTRACT_FUNCTIONS } from "../../shared/contracts/promise-members.js";
 import { SPECIES_CONSTRUCTORS, speciesGetterId } from "../../shared/contracts/realm-species.js";
@@ -12,6 +9,7 @@ import { globalObjectEnumeration, realmGlobalMayHold, rowsHeldWith } from "./bui
 import { startupScripts } from "./startup.js";
 import type { GlobalObjectEnumeration } from "../../shared/contracts/provided-global-name.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { REALM_MATH_ALGORITHMS } from "../../shared/contracts/math-methods.js";
 import {
   BUFFER_CREATION,
   BUFFER_CONTRACTS,
@@ -48,7 +46,6 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
-  REALM_MATH_ALGORITHMS,
   GENERATOR_FUNCTION_ID,
   GENERATOR_FUNCTION_PROTOTYPE_ID,
   GLOBAL_FUNCTION_IDS,
@@ -326,7 +323,8 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
-const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = KEYED_COLLECTIONS.map(({ name }, selector) => ({
+/** (#7933) The keyed collections' prototypes and (#8570) the weak holders'. */
+const COLLECTION_PROTOTYPES: readonly PinnedPrototype[] = COLLECTION_CARRIED.map((name, selector) => ({
   name,
   creates: (use) => use.feature === "js.object.create-collection" && use.selector === selector,
   always: [],
@@ -557,6 +555,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-date-time",
       "js.object.date-utc",
       "js.object.date-component",
+      "js.object.date-iso-string",
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: pinnedMembers([
@@ -585,7 +584,8 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#8365) The shared buffers, with the buffers, whose carrier and views they use.
   bufferFamily(SHARED_BUFFER_CREATION, SHARED_BUFFER_CONTRACTS, BUFFER_FAMILY.base),
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone, and (#8136) the rows held
-  // with it (%Intl%'s services with their getters).
+  // with it (%Intl%'s services with their getters). (#8402) Math holds every member the realm calls natively, because a
+  // key no use names (`Math[k]`, `Reflect.get(Math, k)`) may read any of them.
   ...REALM_OBJECT_ROWS.map(({ name, id }): HeldFamily => {
     const members = [...new Set([...familyIntrinsics([name]), ...rowsHeldWith(id)])];
     if (name === "Math")
@@ -627,11 +627,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ];
     },
   },
-  // (#7933) The keyed collections, as the wrapper families: each constructor the IR reads, alone; its prototype and
-  // methods as pinned, with the prototype's `size` getter.
+  // (#7933) The keyed collections, (#8570) and the weak holders in their carrier, as the wrapper families: each
+  // constructor the IR reads, alone; its prototype and methods as pinned, with a sized prototype's `size` getter.
   {
     members: [
-      ...familyIntrinsics(KEYED_COLLECTIONS.map(({ name }) => name)),
+      ...familyIntrinsics(COLLECTION_CARRIED),
       ...SIZED_COLLECTIONS.map(({ name }) => collectionSizeGetterId(name)),
     ],
     contracts: new Set(["js.object.create-collection"]),

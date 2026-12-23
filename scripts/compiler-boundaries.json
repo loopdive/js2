@@ -2422,6 +2422,14 @@
       "nextBoundary": "Separate source-level block shadowing and capture proofs from the IR binding scope with the frontend lowering."
     },
     {
+      "path": "src/ir/bindings/for-of-lexical.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8322",
+      "nextBoundary": "Move the TypeScript for-of head scope and capture analysis to frontend binding resolution."
+    },
+    {
       "path": "src/ir/bindings/for-in-lexical.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2974,6 +2982,11 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-json-parse.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-math-random.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -19227,6 +19240,14 @@
       "nextBoundary": "The native generator frames' part of the Prepared provider census (#7874): joins the frames' native-managed providers, resume functions and frame structs to the accepted physical plan; moves with prepared-provider-census.ts at compiler-layer activation."
     },
     {
+      "path": "src/ir/dynamic/source-program-facts.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "8606",
+      "nextBoundary": "Source-and-checker facts about the whole program that a precompiled library and its consumer share (#8606); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/dynamic/source-dynamic-contracts.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -19381,6 +19402,11 @@
     },
     {
       "path": "src/ir/program/dynamic-string-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-raw.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -19803,6 +19829,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/date-iso-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-realm-arrays.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -20065,6 +20096,11 @@
       "path": "src/ir/runtime/number-remainder-callables.ts",
       "state": "clean",
       "layer": "ir-runtime"
+    },
+    {
+      "path": "src/wasm/physical/math-random.ts",
+      "state": "clean",
+      "layer": "wasm-physical"
     },
     {
       "path": "src/wasm/physical/number-remainder.ts",
@@ -20461,6 +20497,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/weak-holders.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-brands.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20477,6 +20518,11 @@
     },
     {
       "path": "src/ir/program/dynamic-collections.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-weak-holders.ts",
       "state": "clean",
       "layer": "ir-program"
     },
