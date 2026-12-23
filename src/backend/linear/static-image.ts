@@ -52,11 +52,12 @@ export class StaticImage {
     ];
   }
 
-  /** The value a global starts with, in the carrier of `type`. */
-  global(initializer: readonly NeutralInstr[], type: ValType): Constant {
-    const constant = { type, value: this.#convert(this.#evaluate(initializer), type) };
+  /** Keep the initializer's type before widening the value to the global's carrier. */
+  global(initializer: readonly NeutralInstr[], type: ValType): Constant & { readonly sourceType: ValType } {
+    const source = this.#evaluate(initializer);
+    const constant = { type, value: this.#convert(source, type) };
     this.#globals.push(constant);
-    return constant;
+    return { ...constant, sourceType: source.type };
   }
 
   #evaluate(initializer: readonly NeutralInstr[]): Constant {

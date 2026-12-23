@@ -10,7 +10,7 @@ import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
 import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import { isNeverNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set } from "./emit.js";
-import { LocalFacts, outcomeOf, type State } from "./local-facts.js";
+import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
 import {
   type CoreKind,
   type FunctionLocals,
@@ -24,6 +24,7 @@ import { canonicalNan, hostNumber } from "./value-code.js";
 export interface LoweredGlobal {
   readonly type: ValType;
   readonly mutable: boolean;
+  readonly known?: Known;
   /** Reads the global; an immutable one is its value. */
   readonly read: Instr;
   readonly index: number;
@@ -236,9 +237,9 @@ class FunctionLowering implements FunctionLocals {
         return true;
       }
       case "global.get": {
-        const { read, type } = this.#module.global(instr.index);
+        const { read, type, known } = this.#module.global(instr.index);
         stack.emit([read]);
-        stack.push(type);
+        stack.push(type, { known });
         return true;
       }
       case "global.set": {

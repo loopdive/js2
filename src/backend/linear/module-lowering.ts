@@ -166,9 +166,13 @@ class ModuleLowering implements FunctionModule, ModuleSink {
   }
   #lowerGlobals(): LoweredGlobal[] {
     return this.#program.globals.map(({ name, type, mutable, init }) => {
-      const value = constant(this.#image.global(init, type));
+      const initial = this.#image.global(init, type);
+      const value = constant(initial);
+      // Fields may change, but an immutable binding still names the same allocation.
+      const known =
+        !mutable && initial.sourceType.kind === "ref" ? { type: initial.sourceType.typeIdx, nonNull: true } : undefined;
       const index = this.addGlobal({ name, type: this.types.carrier(type), mutable, init: [value] });
-      return { type, index, mutable, read: mutable ? { op: "global.get", index } : value };
+      return { type, index, mutable, known, read: mutable ? { op: "global.get", index } : value };
     });
   }
 }
