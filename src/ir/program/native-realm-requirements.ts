@@ -270,6 +270,7 @@ const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "ar
 const CHAIN_FEATURES: ReadonlySet<string> = new Set([
   "js.object.get",
   "js.object.set",
+  "js.object.set-primitive",
   "js.object.has",
   "js.object.unheld",
 ]);
