@@ -148,7 +148,7 @@ function listElementTest(
  * function's elements up to ToLength(Get(argArray, "length")), read in index order; a TypeError for a primitive, but
  * for an `undefined` or `null` argArray where `nullishIsEmpty` (Function.prototype.apply's step 3: no arguments). An
  * object whose own index properties the realm lacks (a String object, `unlessStringObject`) and a list above
- * {@link LIST_LIMIT} are the run-time abort.
+ * {@link LIST_LIMIT} are the run-time abort, as is (#8720) every list where no caller is installed to read its elements.
  */
 export function withArgumentList(
   b: FunctionMethodBuilders,
@@ -157,6 +157,8 @@ export function withArgumentList(
   nullishIsEmpty: boolean,
   then: (list: IrValueId) => Arm,
 ): Arm {
+  if (!b.program.sharedBuiltinCaller)
+    return (r) => b.abort(instr, "an argument list in a program without top-level code", r);
   const listOf = (count: IrValueId, r: IrValueId): IrInstr[] => {
     const list = b.fresh();
     return [closureCall(IR_CLOSURE_ARGUMENT_LIST, [argArray, count], list), ...then(list)(r)];

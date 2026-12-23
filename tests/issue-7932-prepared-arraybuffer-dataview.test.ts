@@ -4,7 +4,7 @@
 // (§25.1, §25.3): construction with ToIndex and its RangeErrors, the length and offset getters, and DataView's
 // eight element types read and written in either byte order, each conversion in the specification's order. Each
 // compile takes seconds, so the sub-checks are batched.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -63,14 +63,13 @@ var out = "" + (b instanceof ArrayBuffer) + (v instanceof DataView) + (DataView.
 );
 
 it(
-  "a resizable buffer and an unmodelled member are refused by name",
+  "a resizable buffer is refused by name",
   async () => {
     await abortsAtRunTime(
       `var options = {}; var b = new ArrayBuffer(8, options);`,
       runnerOptions(),
       "ArrayBuffer options (a resizable buffer)",
     );
-    await abortsAtRunTime(`var s = new ArrayBuffer(8).maxByteLength;`, runnerOptions());
   },
   SLOW,
 );

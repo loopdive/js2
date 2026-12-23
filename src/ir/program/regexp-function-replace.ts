@@ -13,6 +13,13 @@ import { callbackCallWithList, closureCall } from "./dynamic-realm-calls.js";
 import { statementIf } from "./dynamic-value-types.js";
 import type { ReplaceMatch, Replacement } from "./regexp-symbol-replace.js";
 
+/**
+ * Whether the program can hand a replacer its argument list, the dispatcher's: its `replace` calls may pass a function
+ * (`argumentLists`) and (#8720) it has top-level code, which installs the caller that reads the list's elements.
+ */
+export const callsReplacers = ({ objects, sharedBuiltinCaller }: ObjectStaticBuilders["program"]): boolean =>
+  objects.argumentLists === true && sharedBuiltinCaller === true;
+
 /** The replacement the function `replaceValue`, passed to `method`, answers for each match. */
 export const functionReplacement =
   (b: ObjectStaticBuilders, instr: IrInstr, method: string, replaceValue: IrValueId): Replacement =>

@@ -4,7 +4,7 @@
 // descriptor, as Deno's and Node's primordials read them. Members the engine beside the test may lack are left out on
 // both sides (`NEWER`); the catalog check compares the rows themselves.
 import { afterEach, expect, it, vi } from "vitest";
-import { completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
+import { NATIVE_REALM_CATALOG, completeRow } from "../src/runtime/contracts/native-realm-catalog.js";
 import { COMPLETE_ROW_IDS } from "../src/runtime/contracts/realm-unlisted-members.js";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { runInNewContext } from "node:vm";
@@ -41,6 +41,7 @@ const GeneratorPrototype = GeneratorFunction.prototype.prototype;
 const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
   [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {
@@ -138,3 +139,8 @@ var group = d.value; var out = String(group([1], function () { return 1; }).size
     ),
   SLOW,
 );
+
+it("(#8571) no id stands twice in the catalog: a member with an algorithm leaves the unlisted ones", () => {
+  const ids = NATIVE_REALM_CATALOG.intrinsics.map(({ id }) => id);
+  expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+});

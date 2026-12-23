@@ -27,7 +27,8 @@ import {
   irClosureVectorReference,
 } from "../core/closure-invocation-callables.js";
 import { throwRealmError } from "../functions/function-object-lowering.js";
-import { hasSpread, spreadArgumentList } from "../functions/spread-arguments.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
+import { spreadArgumentList } from "../functions/spread-arguments.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { JS_TAG_IDS } from "../js-tag-domain.js";
 import { emitRecord, recordSlot, setRecordSlot } from "../objects/realm-record.js";
@@ -99,8 +100,8 @@ export function derivedThisRead(builder: IrFunctionBuilder, record: IrValueId): 
 export type FrameScope = ReadonlyMap<string, { readonly kind: string; readonly value?: IrValueId }>;
 
 interface DerivedConstructorHost {
-  readonly scope: FrameScope;
   readonly builder: IrFunctionBuilder;
+  readonly scope: FrameScope;
   readonly resolver?: ClassValueResolver;
 }
 
@@ -111,13 +112,13 @@ interface DerivedConstructorHost {
  */
 export function derivedSuperCall(
   expr: ts.CallExpression,
-  { scope, builder, resolver }: DerivedConstructorHost,
+  { builder, scope, resolver }: DerivedConstructorHost,
   lowerArgument: (argument: ts.Expression) => IrValueId,
 ): IrValueId | undefined {
   const frame = FRAME.map(([name]) => scope.get(name)?.value);
   if (frame.includes(undefined)) return undefined;
   const [heritage, object, newTarget, record] = frame as [IrValueId, IrValueId, IrValueId, IrValueId];
-  const args = hasSpread(expr.arguments)
+  const args = hasSpreadArgument(expr)
     ? spreadArgumentList(builder, expr.arguments, lowerArgument)
     : argumentVector(
         builder,

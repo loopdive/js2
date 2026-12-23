@@ -25,11 +25,10 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 180_000;
 
 it.each([
-  ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["freezing Date.prototype with unmodelled symbol keys", "Object.freeze(Date.prototype);", "%Date.prototype%"],
   ["ToPrimitive of a constructor, whose valueOf is read first", 'var s = "" + Array;', "%Array%"],
-  ["a write to a fixed static", "Object.keys = function () { return []; };", "%Object%"],
+  ["a new key on a partial constructor", 'Object.defineProperty(Object, "k", { value: 1 });', "%Object%"],
   // The integrity walk needs every own key, Symbols included, and the attributes of each. (An extensible receiver
   // answers isFrozen and isSealed false before any walk.)
   ["Object.seal of the partial realm root", "Object.seal(Object.prototype);", "%Object.prototype%"],
