@@ -58,6 +58,9 @@ issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 86
 - the complete list of shared operations of issue 8509, once it exists;
 - the value resources (numbers, Booleans, strings, BigInts, dynamic values). `planNativeStringValuePhysical` selects them from
   the program's demands, not from the realm of (d), so the generator states them too;
+- calls of accessors, and with them the method dispatchers: a program without an accessor and without an array whose `length`
+  it writes has none, and its realm then holds `unreachable` in their place. Also the RegExp carrier and extensible object
+  layouts without a literal in the library, and the reviver call of `JSON.parse` (issue 8670, "Not covered");
 - `costs` of the facts record. Of `held`, not `regexpUnbuiltMatchParts` and `namesSymbol`: there a consumer answers for
   itself, so the two leave `held`.
 
