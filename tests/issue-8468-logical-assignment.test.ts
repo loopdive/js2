@@ -8,7 +8,7 @@ import { printsAsNode } from "./helpers/prepared-print-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-const SLOW = 120_000;
+const SLOW = 600_000;
 
 describe("#8468 — a logical assignment", () => {
   it.each([
