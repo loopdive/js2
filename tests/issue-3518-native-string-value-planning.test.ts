@@ -117,7 +117,7 @@ describe("descriptive projection planning", () => {
 });
 
 describe("(#8682) the value resources a program selects", () => {
-  const nothing = { numbers: false, equality: false, calls: false, generatorFrames: false };
+  const nothing = { numbers: false, equality: false, lengths: false, calls: false, generatorFrames: false };
   const callable = (symbol: string) => ({ kind: "callable", target: { binding: { kind: "runtime", symbol } } });
   /** Demands of the one instruction in `view`, in a program with `owner` as its function and `table` as its literals. */
   const demandsOf = (instruction: object, view = "projection", owner: object = {}, table?: object) =>
@@ -136,6 +136,7 @@ describe("(#8682) the value resources a program selects", () => {
   it.each([
     ["nothing", idle, nothing],
     ["string equality", { kind: "string.eq" }, { ...nothing, equality: true }],
+    ["a string's length", { kind: "string.len" }, { ...nothing, lengths: true }],
     ["a reader of numbers", intrinsic("js.number.unbox"), { ...nothing, numbers: true }],
     ["typeof number", intrinsic("js.value.is_number"), { ...nothing, numbers: true }],
     ["the shared box", intrinsic("js.number.box", callable("__box_number")), { ...nothing, numbers: true }],
