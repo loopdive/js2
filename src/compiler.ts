@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withSplitVariables } from "./checker/js-retyped-variables.js";
 import { ts } from "./ts-api.js";
 import { bundleArtifactHash } from "./bundle-manifest.js";
 import { lowerToLinearMemory } from "./backend/linear/module-lowering.js";
@@ -1898,6 +1899,10 @@ function compileSingleSource(
         });
       }
     }
+  }
+
+  if (singleSourceHasHardTypeErrors(ast)) {
+    ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
   }
 
   // In JS mode, check for untyped parameters and add helpful warnings
