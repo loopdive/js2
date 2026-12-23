@@ -430,10 +430,16 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** One measured grow/store callable; not a prefix registry or async frame intent. */
-export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze(["js.vector.elem-set.externref"] as const);
+/** The grow/store callable of each element carrier; not a prefix registry or async frame intent. */
+export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.elem-set.externref",
+  "js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
-export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze(["native.js.vector.elem-set.externref"] as const);
+export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.elem-set.externref",
+  "native.js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
@@ -573,6 +579,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-int",
   "js.object.json-parse",
   "js.object.json-quote",
+  "js.object.create-raw-json",
   "js.object.parse-float",
   "js.object.escape",
   "js.object.unescape",
@@ -805,6 +812,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.parse-int",
   "native.js.object.json-parse",
   "native.js.object.json-quote",
+  "native.js.object.create-raw-json",
   "native.js.object.parse-float",
   "native.js.object.escape",
   "native.js.object.unescape",

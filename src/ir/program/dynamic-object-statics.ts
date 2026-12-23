@@ -19,13 +19,7 @@ import { ordinaryDescriptor, ownPropertyDescriptors } from "./own-key-loop.js";
 import { proxyDescriptor, proxyKeyList } from "./proxy-key-lists.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import type { ObjectTrap } from "../../shared/contracts/proxy.js";
-import {
-  V8_ERROR_KEYS,
-  WRAPPER_OF_PRIMITIVE,
-  isRealmCatalogKey,
-  nativeObjectStatic,
-  objectStaticId,
-} from "./builtin-prototype-keys.js";
+import { V8_ERROR_KEYS, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import {
   TO_OBJECT,
   getNamed,
@@ -34,7 +28,8 @@ import {
   typeErrorThen,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
-import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
+import { objectAssign } from "./dynamic-copy-properties.js";
+import { arrayBrandOfKind, type BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   BOOLEAN,
   CARRIER,
@@ -69,7 +64,6 @@ import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
   article,
-  canMakeWrapper,
   holdsFamily,
   isSymbolKind,
   objectKinds,
@@ -224,54 +218,6 @@ export function dynamicReferenceKey(b: ObjectStaticBuilders, instr: Call): IrIns
       ),
     () => (r) => evaluatedKey(b, instr, key, r),
     result,
-    CARRIER,
-  );
-}
-
-/**
- * `COPY_SOURCE_HELPER(source)`: the object CopyDataProperties (§7.3.26) reads, ToObject(source), or `undefined` where
- * there is nothing to copy: for `undefined` and `null` (step 3), and for a number, a Boolean, a Symbol or a BigInt,
- * whose wrapper owns no property. A string's wrapper owns its indices: the String object where the program can make
- * one (`canMakeWrapper`); elsewhere an empty string copies nothing and any other is the run-time abort.
- */
-export function dynamicCopySource(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const [source, result] = [instr.args[0]!, instr.result!];
-  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "string") return IS_OBJECT[kind] ? [carried(source, r)] : nothing(r);
-    if (canMakeWrapper(b.program.objects, WRAPPER_OF_PRIMITIVE.string)) return toObjectOf(b, source, kind, r)!.instrs;
-    const characters = b.fresh();
-    const indices: Arm = (s) => b.abort(instr, "CopyDataProperties of a string in a program without String objects", s);
-    return [
-      b.intrinsic(instr, "js.value.to_boolean", [source], characters),
-      b.branch(characters, indices, nothing, r, CARRIER),
-    ];
-  };
-  b.kinds.learn(
-    result,
-    b.admitted.filter((kind) => IS_OBJECT[kind] || kind === "undefined"),
-  );
-  return b.kindChain(instr, source, result, arm, b.kinds.kindsOf(source), CARRIER);
-}
-
-/**
- * `COPY_SOURCE_KEYS_HELPER(from)`: the [[OwnPropertyKeys]] of what {@link dynamicCopySource} answered, as a realm
- * array: an object's own keys (the list Reflect.ownKeys answers), none for `undefined`.
- */
-export function dynamicCopySourceKeys(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
-  const from = instr.args[0]!;
-  const object = b.fresh();
-  b.kinds.learn(object, objectKinds(b.kinds.kindsOf(from)));
-  return b.splitKinds(
-    instr,
-    from,
-    (kind) => IS_OBJECT[kind],
-    (r) => [carried(from, object), ...ownKeyList(b, instr, b.program, object, "js.object.own-keys")(r)],
-    () => (r) => {
-      const length = b.fresh();
-      return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
-    },
-    instr.result!,
     CARRIER,
   );
 }
@@ -442,16 +388,17 @@ export const dynamicObjectStatic = (b: ObjectStaticBuilders, instr: Call, name: 
  */
 export function objectStaticTest(
   b: ObjectStaticBuilders,
-  instr: Call,
+  { instr, callee, args, argumentVector }: BuiltinCall,
   name: NativeObjectStatic,
-  callee: IrValueId,
-  args: readonly IrValueId[],
 ): BuiltinMethodTest {
   return identityTest(b, instr, objectStaticId(name), callee, (r) => {
     const padded = paddedArguments(b, instr, args, nativeObjectStatic(name)!.length);
-    return [...padded.instrs, ...objectStatic(b, instr, name, padded.values, r)];
+    return [...padded.instrs, ...objectStatic(b, instr, name, padded.values, r, argumentVector)];
   });
 }
+
+/** Whether `Object.<name>` reads every argument of its call: `assign`'s sources. Any other reads its `length` first. */
+export const readsEveryArgument = (name: NativeObjectStatic): boolean => name === "assign";
 
 /** `args` padded with `undefined` to `length` (the arguments a built-in's call lacks): their definitions and the list. */
 export function paddedArguments(
@@ -485,8 +432,9 @@ const answersProxy = (name: NativeObjectStatic): name is ProxyAnswer =>
   (PROXY_ANSWERS as readonly NativeObjectStatic[]).includes(name);
 
 /**
- * The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). (#8158) A static of
- * {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
+ * The algorithm of `Object.<name>(…args)` into `result`. `args` is as long as the static's `length`; for a static that
+ * {@link readsEveryArgument} it holds every argument, or `argumentVector` does in a call through a value. (#8158) A static
+ * of {@link PROXY_ANSWERS} runs the internal methods, and so the traps, of a proxy.
  */
 export function objectStatic(
   b: ObjectStaticBuilders,
@@ -494,7 +442,9 @@ export function objectStatic(
   name: NativeObjectStatic,
   args: readonly IrValueId[],
   result: IrValueId,
+  argumentVector?: IrValueId,
 ): IrInstr[] {
+  if (name === "assign") return objectAssign(b, { args, argumentVector }, instr, result);
   if (!answersProxy(name)) return ordinaryObjectStatic(b, instr, name, args, result);
   const [first, ...operands] = args as [IrValueId, ...IrValueId[]];
   return withProxies(
@@ -686,7 +636,7 @@ export const describedBy =
 function ordinaryObjectStatic(
   b: ObjectStaticBuilders,
   instr: Call,
-  name: NativeObjectStatic,
+  name: Exclude<NativeObjectStatic, "assign">,
   args: readonly IrValueId[],
   result: IrValueId,
 ): IrInstr[] {

@@ -53,6 +53,12 @@ export const I31_HEAP_TYPE = -20;
 export const EQ_HEAP_TYPE = -19;
 /** The bottom of the GC heap types: its null is of every nullable struct and array type. */
 export const NONE_HEAP_TYPE = -15;
+/** The object or null in the externref `value` as a reference `ref.eq` compares. */
+export const asEq = (value: Instr): Instr[] => [
+  value,
+  { op: "any.convert_extern" },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
+];
 const OBJ_OFF = builtinBrandOffsetOf("Object")!;
 const ARR_OFF = builtinBrandOffsetOf("Array")!;
 const FUN_OFF = builtinBrandOffsetOf("Function")!;
