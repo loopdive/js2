@@ -28,6 +28,10 @@ describe("exact times", () => {
     expect(Instant.from("-271821-04-19T23:00-01:00").epochNanoseconds).toBe(-LIMIT);
   });
 
+  it("refuses a second 60 in an offset", () => {
+    expect(() => Instant.from("2020-01-01T00:00+00:00:60")).toThrow(RangeError);
+  });
+
   // 8 hours go into a day an odd number of times: the quotient's parity depends on the day.
   it.each([
     [4n, 0n],

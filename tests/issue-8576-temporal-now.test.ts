@@ -22,13 +22,17 @@ r.push(Now.instant() instanceof Temporal.Instant, Now.plainDateISO() instanceof 
 // the time zone
 r.push(Now.timeZoneId(), Now.zonedDateTimeISO().timeZoneId, Now.zonedDateTimeISO("+0530").timeZoneId, Now.zonedDateTimeISO("2020-01-01T00:00Z[-08:00]").timeZoneId, Now.zonedDateTimeISO().calendarId, Now.plainDateISO("GMT").calendarId);
 r.push(attempt(() => Now.zonedDateTimeISO(null)), attempt(() => Now.plainDateISO("No/Where")), attempt(() => Now.plainTimeISO({})), attempt(() => Now.plainDateTimeISO("")));
+// the time in a zone; midnight can lie between two times of day
+function hoursTo(one, two) { return (one.until(two, { largestUnit: "hour", smallestUnit: "hour", roundingMode: "floor" }).hours + 24) % 24; }
+r.push(Now.plainDateISO("+23:59").equals(Now.plainDateISO("-23:59")));
+r.push(hoursTo(Now.plainDateTimeISO("UTC"), Now.plainDateTimeISO("+12:00")), hoursTo(Now.plainTimeISO("UTC"), Now.plainTimeISO("+01:00")));
 // the objects
 r.push(typeof Now, Object.keys(Now).length, Object.keys(Temporal).length, Object.getOwnPropertyNames(Now).join(" "), Now.plainDateISO.length, Now.instant.name, Now[Symbol.toStringTag], Temporal[Symbol.toStringTag]);
 var out = r.join();`;
 
 const ANSWER =
   "true,true,true,true,true,true,true,true,UTC,UTC,+05:30,-08:00,iso8601,iso8601,TypeError,RangeError,TypeError," +
-  "RangeError,object,0,0,timeZoneId instant plainDateTimeISO zonedDateTimeISO plainDateISO plainTimeISO,0,instant," +
+  "RangeError,false,12,1,object,0,0,timeZoneId instant plainDateTimeISO zonedDateTimeISO plainDateISO plainTimeISO,0,instant," +
   "Temporal.Now,Temporal";
 
 describe("with the library in front", () => {
