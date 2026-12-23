@@ -64,8 +64,8 @@ timeout. `Date.now()` shows none of it, as with `Atomics.wait` since #8540.
 | Module | Change |
 | --- | --- |
 | `dynamic-agent-waiters.ts` (new, beside `dynamic-promise-jobs.ts`) | the waiter list: add, notify, time out; the drain with timeouts around `drainJobs` |
-| `dynamic-atomics.ts` | `wait` becomes DoWait with a mode, `blocking` or `promised`; `notify` reads its count and wakes; `pause` |
-| `dynamic-number-predicates.ts` | the test of a Number apart from the predicate's call, for `pause` |
+| `dynamic-atomics.ts` | `wait` becomes DoWait with a mode, `blocking` or `promised`; `notify` reads its count and wakes; `pause`, which takes no parameter, is `undefined` |
+| `dynamic-value-types.ts` | `nullCarrier`, for the head and `dynamic-error-constructors.ts` alike |
 | `atomics-methods.ts` | the two rows; the list of unmodelled keys goes |
 | `source-plain-objects.ts` | a program that spells `waitAsync` holds the Promise family |
 | `js.object.agent-waiters` | one contract, the root of the list: a global of `native-realm-promises.ts`, reserved where used |
@@ -77,8 +77,9 @@ root is the only new runtime body.
 
 - Correctness: every file above whose blocker is the absent function passes, or its other blocker is named here. No
   pass is lost in `built-ins/Atomics`, `built-ins/SharedArrayBuffer` and a sample of 170 ES5 and ES2015 files.
-- Agreement with node: `tests/issue-8846-prepared-atomics-wait-async.test.ts`. One difference is the specification's:
-  NotifyWaiter resolves the promise inside `notify`; node does so in a later task, after the queued jobs.
+- Agreement with node: `tests/issue-8846-prepared-atomics-wait-async.test.ts`. Two differences are the
+  specification's: NotifyWaiter resolves the promise inside `notify`, node does so in a later task, after the queued
+  jobs; and `Atomics.pause ( )` ignores its arguments, node 25 throws for a count that is no integral Number.
 - Quality: `wait` and `waitAsync` share one DoWait; notify and timeout share one removal; a program without Atomics
   compiles to the same bytes, but for the numbers of the realm selectors after Atomics' own, which move by two.
 
@@ -120,3 +121,20 @@ throw on main, at the first use of `$262.agent`; 12 of them, run here again, sti
   pass and 29 end at a run-time abort, which that PR names `Atomics.<name> of a BigInt element`. The waiter list needs no change: it keys on byte positions.
 - Growable SharedArrayBuffers, on PR 8694: 43 `SharedArrayBuffer` files and the 3 above.
 - `Reflect.construct(SharedArrayBuffer, …)` with another new.target: 4 files.
+
+## Review
+
+A fresh reader's findings of 2026-12-23 on head 792c083710, and the answers:
+
+| Finding | Answer |
+| --- | --- |
+| `pause` threw for a count that is no integral Number. The specification's `Atomics.pause ( )` (tc39/ecma262 main, `sec-atomics.pause`, read 2026-12-23) has no parameter and returns `undefined` | fixed: `pause` is the undefined intrinsic; two tests replace the old one: `undefined` for 1.5, `"1"`, `{}`, `Infinity` and five more, and agreement with node on the rest. The split of `dynamic-number-predicates.ts`, made for `pause` alone, is taken back: the file is main's |
+| `noWaiter` repeated `noMessage` of `dynamic-error-constructors.ts` | fixed: one `nullCarrier` in `dynamic-value-types.ts`, which both use |
+| `dynamic-promise-statics.ts` exported a second, different `numberOf` | fixed: it is `numberElement` |
+| `notifyWaiters` never used the time that `agentHead` always read | fixed: `readNow` reads it where it is used; the end of a timeout reads it only if a waiter expires |
+
+The null carrier is still written out in twelve other places, left for a clean-up of their own: `regexp-global-match.ts`,
+`dynamic-function-methods.ts`, `dynamic-string-split.ts`, `dynamic-iterator-objects.ts`, `dynamic-async-generator-queue.ts`,
+`dynamic-symbol.ts`, `dynamic-promise-statics.ts` (`tryCall`), `dynamic-realm-calls.ts`, `dynamic-function-operations.ts`,
+`dynamic-raw-json.ts`, `dynamic-value-legalization.ts` and `builtin-method-algorithms.ts`.
+

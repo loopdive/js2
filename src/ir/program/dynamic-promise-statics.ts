@@ -166,7 +166,13 @@ const tryCall: Algorithm = (b, { instr, receiver, args, argumentVector }, result
 };
 
 /** The Number element `index` of a record, unboxed into `result`. */
-export function numberOf(b: ObjectStaticBuilders, instr: IrInstr, record: IrValueId, index: number, result: IrValueId) {
+export function numberElement(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  record: IrValueId,
+  index: number,
+  result: IrValueId,
+) {
   const element = argumentOf(b, record, index);
   return [...element.instrs, b.intrinsic(instr, "js.number.unbox", [element.value], result)];
 }
@@ -181,7 +187,7 @@ function countRemaining(
 ): IrInstr[] {
   const [count, step, boxed, first] = Array.from({ length: 4 }, b.fresh);
   return [
-    ...numberOf(b, instr, remaining, 0, count),
+    ...numberElement(b, instr, remaining, 0, count),
     numberConst(delta, step),
     { kind: "binary", op: "f64.add", lhs: count, rhs: step, result, resultType: F64 },
     b.intrinsic(instr, "js.number.box", [result], boxed),
@@ -392,7 +398,7 @@ function elementFunction({ settled, aggregate }: ElementFunction): Algorithm {
       ...alreadyCalled.instrs,
       realmCall("js.object.promise-claim", [alreadyCalled.value], claimed),
       statementIf(claimed, [
-        ...numberOf(b, instr, record, ELEMENT.index, index),
+        ...numberElement(b, instr, record, ELEMENT.index, index),
         ...values.instrs,
         ...capability.instrs,
         ...remaining.instrs,

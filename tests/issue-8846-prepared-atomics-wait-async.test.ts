@@ -140,12 +140,24 @@ wait("late", view, 0, 10);
     );
   });
 
-  it("pauses for an integral count alone", () =>
+  // §25.4 Atomics.pause ( ) has no parameter; node 25 still throws the TypeError of an earlier draft for a count that is
+  // no integral Number, so those answers are compared with the specification's.
+  it("answers undefined to a pause, whatever its arguments", async () =>
+    expect(
+      await printedWithoutAborts(
+        `
+var poison = { valueOf: function () { throw new RangeError(); } };
+var answers = [1.5, "1", {}, Infinity, NaN, null, true, Symbol(), poison].map(function (count) { return Atomics.pause(count); });
+console.log(answers.every(function (answer) { return answer === undefined; }) + " " + answers.length);
+`,
+        runnerOptions(),
+      ),
+    ).toEqual(["true 9"]));
+
+  it("holds pause as node does", () =>
     agrees(`
-[undefined, 0, -0, 1, -7, 1e300, 1.5, NaN, Infinity, "1", null, true, {}, Symbol()].forEach(function (count, i) {
-  note(i, function () { return Atomics.pause(count); });
-});
 note("absent", function () { return Atomics.pause(); });
+note("integral", function () { return [undefined, 0, -0, 1, -7, 1e300].map(Atomics.pause).join(); });
 note("shape", function () { return Atomics.pause.name + Atomics.pause.length; });
 note("new", function () { return new Atomics.pause(); });
 `));

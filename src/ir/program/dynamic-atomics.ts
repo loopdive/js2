@@ -24,7 +24,6 @@ import {
   passTime,
   type WaitedElement,
 } from "./dynamic-agent-waiters.js";
-import { numberTest } from "./dynamic-number-predicates.js";
 import { integerOrInfinity, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -391,23 +390,8 @@ const notify = onElement(
   WAITABLE_ELEMENTS,
 );
 
-/**
- * (#8846) Atomics.pause (ES2027): a hint, whose iteration count is `undefined` or an integral Number, else the
- * TypeError. No other agent runs, so there is nothing to wait for.
- */
-const pause: Algorithm = (b, { instr, args }, result) => {
-  const padded = paddedArguments(b, instr, args, 1);
-  const count = padded.values[0]!;
-  const [absent, isNumber] = [b.holds(instr, count, ["undefined"]), b.holds(instr, count, ["number"])];
-  const nothing: Arm = (r) => [b.intrinsic(instr, "js.value.undefined", [], r)];
-  const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Atomics.pause called with a count that is no integer", r);
-  const integral: Arm = (r) => {
-    const isInteger = b.fresh();
-    return [...numberTest(b, instr, count, "isInteger")(isInteger), b.branch(isInteger, nothing, invalid, r, CARRIER)];
-  };
-  const present: Arm = (r) => [...isNumber.instrs, b.branch(isNumber.cond, integral, invalid, r, CARRIER)];
-  return [...padded.instrs, ...absent.instrs, b.branch(absent.cond, nothing, present, result, CARRIER)];
-};
+/** (#8846) Atomics.pause (ES2027) takes no parameter: a hint to the CPU, and nothing here waits for another agent. */
+const pause: Algorithm = (b, { instr }, result) => [b.intrinsic(instr, "js.value.undefined", [], result)];
 
 /** The functions of the Atomics object, by name. */
 export const ATOMICS_ALGORITHMS: Readonly<Record<AtomicsMethod, Algorithm>> = {

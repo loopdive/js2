@@ -15,7 +15,7 @@ import { PROMISE_STATE } from "../../shared/contracts/promise-members.js";
 import { INDEX, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { drainJobs, settlePromise } from "./dynamic-promise-jobs.js";
-import { numberOf } from "./dynamic-promise-statics.js";
+import { numberElement } from "./dynamic-promise-statics.js";
 import { argumentOf, dataObject, realmCall, vectorOf } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -26,6 +26,7 @@ import {
   booleanConst,
   booleanOf,
   carried,
+  nullCarrier,
   numberConst,
   statementIf,
   sum,
@@ -56,30 +57,26 @@ const WAITER = Object.freeze({ next: 0, buffer: 1, position: 2, deadline: 3, pro
 export const mayHoldWaiters = (program: LegalizationProgram): boolean =>
   holdsFamily(program, "atomics") && holdsFamily(program, "promise");
 
-const noWaiter = (result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "null", ty: CARRIER },
-  result,
-  resultType: CARRIER,
-});
-
 const setElement = (b: ObjectStaticBuilders, record: IrValueId, index: number, value: IrValueId): IrInstr[] => {
   const position = b.fresh();
   return [numberConst(index, position), realmCall("js.object.promise-record-set", [record, position, value])];
 };
 
-/** The agent's head into `head` and its time into `now`. */
-function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, now: IrValueId): IrInstr[] {
+/** The agent's head into `head`. */
+function agentHead(b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId): IrInstr[] {
   const [none, zero, start, initial] = Array.from({ length: 4 }, b.fresh);
   return [
-    noWaiter(none!),
+    nullCarrier(none!),
     numberConst(0, zero!),
     b.intrinsic(instr, "js.number.box", [zero!], start!),
     ...vectorOf(b, [none!, start!], initial!),
     realmCall("js.object.agent-waiters", [initial!], head),
-    ...numberOf(b, instr, head, HEAD.now, now),
   ];
 }
+
+/** The agent's time, which `head` holds, into `now`. */
+const readNow = (b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, now: IrValueId): IrInstr[] =>
+  numberElement(b, instr, head, HEAD.now, now);
 
 const setNow = (b: ObjectStaticBuilders, instr: IrInstr, head: IrValueId, now: IrValueId): IrInstr[] => {
   const boxed = b.fresh();
@@ -185,12 +182,13 @@ export function addWaiter(
   const [boxedPosition, boxedDeadline] = [b.fresh(), b.fresh()];
   return [
     ...instrs,
-    ...agentHead(b, instr, head!, now!),
+    ...agentHead(b, instr, head!),
+    ...readNow(b, instr, head!, now!),
     sum(now!, timeout, deadline!),
     b.intrinsic(instr, "js.number.box", [position], boxedPosition),
     b.intrinsic(instr, "js.number.box", [deadline!], boxedDeadline),
     realmCall("js.object.create-promise", [], promise),
-    noWaiter(none!),
+    nullCarrier(none!),
     ...vectorOf(b, [none!, buffer, boxedPosition, boxedDeadline, promise], waiter!),
     ...walkWaiters(b, head!, () => ({ instrs: [] }), last!),
     ...setElement(b, last!, WAITER.next, waiter!),
@@ -222,7 +220,12 @@ export const asyncResult = (
 /** Lets the agent's time pass by `timeout`, the finite one of a blocking wait nothing ended. */
 export function passTime(b: ObjectStaticBuilders, instr: IrInstr, timeout: IrValueId): IrInstr[] {
   const [head, now, later] = Array.from({ length: 3 }, b.fresh);
-  return [...agentHead(b, instr, head!, now!), sum(now!, timeout, later!), ...setNow(b, instr, head!, later!)];
+  return [
+    ...agentHead(b, instr, head!),
+    ...readNow(b, instr, head!, now!),
+    sum(now!, timeout, later!),
+    ...setNow(b, instr, head!, later!),
+  ];
 }
 
 /** The number of waiters at `element`, at most `limit`, that `Atomics.notify` wakes (§25.4.15), into `count`. */
@@ -234,19 +237,19 @@ export function notifyWaiters(
   count: IrValueId,
 ): IrInstr[] {
   const { buffer, position, instrs } = placeOf(b, element);
-  const [head, now] = [b.fresh(), b.fresh()];
+  const head = b.fresh();
   const matches = (waiter: IrValueId, result: IrValueId): IrInstr[] => {
     const [at, sameBuffer, samePosition] = Array.from({ length: 3 }, b.fresh);
     const block = argumentOf(b, waiter, WAITER.buffer);
     return [
       ...block.instrs,
       b.intrinsic(instr, "js.value.strict_eq", [block.value, buffer], sameBuffer!),
-      ...numberOf(b, instr, waiter, WAITER.position, at!),
+      ...numberElement(b, instr, waiter, WAITER.position, at!),
       booleanOf("f64.eq", at!, position, samePosition!),
       booleanOf("i32.and", sameBuffer!, samePosition!, result),
     ];
   };
-  return [...instrs, ...agentHead(b, instr, head, now), ...settleWaiters(b, instr, head, matches, limit, "ok", count)];
+  return [...instrs, ...agentHead(b, instr, head), ...settleWaiters(b, instr, head, matches, limit, "ok", count)];
 }
 
 /** The timeout job (§25.4.3.15) of the waiter with the earliest deadline; whether there was one into `expired`. */
@@ -257,7 +260,7 @@ function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValu
     const [own, least, earlier] = Array.from({ length: 3 }, b.fresh);
     return {
       instrs: [
-        ...numberOf(b, instr, waiter, WAITER.deadline, own!),
+        ...numberElement(b, instr, waiter, WAITER.deadline, own!),
         readSlot(earliest, least!),
         booleanOf("f64.lt", own!, least!, earlier!),
         statementIf(earlier!, [writeSlot(earliest, own!)]),
@@ -266,16 +269,17 @@ function expireEarliest(b: ObjectStaticBuilders, instr: IrInstr, expired: IrValu
   };
   const isEarliest = (waiter: IrValueId, result: IrValueId): IrInstr[] => {
     const own = b.fresh();
-    return [...numberOf(b, instr, waiter, WAITER.deadline, own), booleanOf("f64.eq", own, deadline!, result)];
+    return [...numberElement(b, instr, waiter, WAITER.deadline, own), booleanOf("f64.eq", own, deadline!, result)];
   };
   return [
-    ...agentHead(b, instr, head!, now!),
+    ...agentHead(b, instr, head!),
     numberConst(Infinity, infinity!),
     writeSlot(earliest, infinity!),
     ...walkWaiters(b, head!, lower),
     readSlot(earliest, deadline!),
     booleanOf("f64.lt", deadline!, infinity!, expired),
     statementIf(expired, [
+      ...readNow(b, instr, head!, now!),
       booleanOf("f64.lt", deadline!, now!, past!),
       { kind: "select", condition: past!, whenTrue: now!, whenFalse: deadline!, result: later!, resultType: F64 },
       ...setNow(b, instr, head!, later!),

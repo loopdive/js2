@@ -34,7 +34,7 @@ import { objectOperation } from "./dynamic-object-operations.js";
 import { namedKey, operand, realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, holdsObject, type ChainBuilders } from "./dynamic-value-chains.js";
 import { objectKinds } from "./dynamic-value-kinds.js";
-import { numberConst, statementIf } from "./dynamic-value-types.js";
+import { nullCarrier, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
 /** (#8459) SuppressedError's operands before `message`, each its own property of that name. */
@@ -45,14 +45,6 @@ type ErrorBuilders = Pick<ChainBuilders, "fresh" | "text" | "selectorCall">;
 /** A new error of `ctor` with the `message` carrier (null: none) into `result` (`js.object.create-error`). */
 const createError = (b: ErrorBuilders, ctor: RealmConstructor<"error">, message: IrValueId, result: IrValueId) =>
   b.selectorCall("js.object.create-error", [message], ctor.selector, result);
-
-/** The null carrier, `js.object.create-error`'s message where none was given. */
-const noMessage = (result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "null", ty: CARRIER },
-  result,
-  resultType: CARRIER,
-});
 
 /** CreateNonEnumerableDataPropertyOrThrow(`error`, `key`, `value`) (§20.5.8.1, §20.5.7.1.1 step 5). */
 function defineHidden(b: ErrorBuilders, error: IrValueId, key: IrValueId, value: IrValueId): IrInstr[] {
@@ -102,7 +94,7 @@ function installErrorCause(
 export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrValueId): IrInstr[] {
   const absent = b.fresh();
   return [
-    noMessage(absent),
+    nullCarrier(absent),
     ...createError(b, AGGREGATE_ERROR, absent, result),
     ...defineOwn(b, result, "errors", errors),
   ];
@@ -118,7 +110,7 @@ function errorWithMessage(
 ): IrInstr[] {
   const none = (r: IrValueId): IrInstr[] => {
     const absent = b.fresh();
-    return [noMessage(absent), ...createError(b, ctor, absent, r)];
+    return [nullCarrier(absent), ...createError(b, ctor, absent, r)];
   };
   const converted =
     (held: IrValueId) =>

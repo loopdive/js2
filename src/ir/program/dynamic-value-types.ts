@@ -24,6 +24,14 @@ export const numberConst = (value: number, result: IrValueId): IrInstr => ({
   resultType: F64,
 });
 
+/** The null carrier into `result`: no value where a runtime body takes one that may be absent. */
+export const nullCarrier = (result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "null", ty: CARRIER },
+  result,
+  resultType: CARRIER,
+});
+
 /** The native string. */
 export const STRING: IrType = Object.freeze({ kind: "string" });
 
