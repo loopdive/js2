@@ -63,12 +63,14 @@ export function collectDynamicStringLocalWidening(
 
   const visit = (node: ts.Node, parent?: ts.Node): void => {
     if (node !== fn.body && ts.isFunctionLike(node)) return;
+    const assigned = ts.isBinaryExpression(node) ? assignedIdentifier(node) : undefined;
     if (
       ts.isBinaryExpression(node) &&
+      assigned &&
       assignmentOperators.has(node.operatorToken.kind) &&
-      candidates.has(assignedIdentifier(node)?.text ?? "")
+      candidates.has(assigned.text)
     ) {
-      const { text } = assignedIdentifier(node)!;
+      const { text } = assigned;
       if (
         node.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
         !parent ||

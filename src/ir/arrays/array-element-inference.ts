@@ -171,12 +171,9 @@ export function inferEmptyArrayElementTypes(
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       localNames.add(node.name.text);
       connectAliasAssignment(aliases.keyForName(node.name.text), node.initializer, aliases);
-    } else if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      assignedIdentifier(node)
-    ) {
-      connectAliasAssignment(aliases.keyForName(assignedIdentifier(node)!.text), node.right, aliases);
+    } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const assigned = assignedIdentifier(node);
+      if (assigned) connectAliasAssignment(aliases.keyForName(assigned.text), node.right, aliases);
     }
     forEachChild(node, collectAliases);
   };

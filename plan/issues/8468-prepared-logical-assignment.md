@@ -82,3 +82,4 @@ First cause of the 45 that remain:
 - `let c; c ||= () => 1` is refused, as `let c; c = () => 1` is.
 - An object as a key converts twice (`o[k] ??= v`), as for `o[k] += v`; the specification asks for once: #8577.
 - `(p, a = (p ??= 3))` in a parameter list throws out of `compile()`, as `(p, a = (p = 3))` does: #8521.
+- `for ((p) in o)` ends at the named run-time abort "for-in head is not an identifier", as any head that is no plain name.

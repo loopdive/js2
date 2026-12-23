@@ -76,6 +76,12 @@ describe("#8468 — a logical assignment", () => {
        function h() { let s = ""; for (let i = 0; i < 4; i++) (s) += "ab"; (s) = s + "c"; return s + s.length; } print(h());`,
     ],
     [
+      "in parentheses is the target of a for-of head and of a pattern",
+      `function f(p) { for ((p) of [1, "b", 3]); return p; } print(f(0)); function g() { let x = 1; x = 2; for ((x) of [1.5]); return x; } print(g());
+       function h(p) { [(p)] = ["s"]; return p; } print(h(1)); function k(p) { ({ a: (p) } = { a: "t" }); return p; } print(k(1));
+       function m(p) { for ([(p)] of [[1], ["u"]]); return p; } print(m(0)); var s; for ((s) of ["v"]); print(s);`,
+    ],
+    [
       "stores a function in a literal's property, which is called afterwards",
       `var o = { f: null, g: null, h: function () { return 0; } }; o.f ??= function () { return 1; }; o.g ||= () => 2;
        o.h &&= function (x) { return x; }; print(o.f() + o.g()); print(o.h(5)); var p = { f: null }; p.f ||= () => 2; print(p.f());`,
