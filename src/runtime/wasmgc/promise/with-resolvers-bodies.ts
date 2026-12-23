@@ -18,7 +18,9 @@
 // user constructor) is built at the call site by
 // src/codegen/promise/receiver-capability.ts (#7089).
 
-import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import { closureBagInitInstr } from "../values/closure-layouts.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PromiseSettleClosureResources } from "./resolution-bodies.js";
 import { buildPromiseSettleClosureValue } from "./resolution-bodies.js";
 import { PROMISE_STATE_PENDING } from "./settlement-bodies.js";
@@ -34,12 +36,10 @@ export interface PromiseWithResolversResources {
   readonly newPlainObjectFuncIdx: FuncHandle;
   /** `__extern_set(obj, key, value)` — a fresh ordinary object makes it CreateDataProperty. */
   readonly externSetFuncIdx: FuncHandle;
-  /** The `$bag` slot initialiser of a fresh `$Promise`. */
-  readonly promiseBagInit: Instr;
   /** Deno promise-hook INIT dispatch for the new promise (empty outside that graph). */
-  readonly initHook: (promiseInstrs: Instr[]) => Instr[];
+  readonly initHook: (promiseInstrs: NeutralInstr[]) => NeutralInstr[];
   /** Pushes the externref property key. */
-  readonly keyInstrs: (key: "promise" | "resolve" | "reject") => Instr[];
+  readonly keyInstrs: (key: "promise" | "resolve" | "reject") => NeutralInstr[];
 }
 
 const PROMISE = 0;
@@ -55,17 +55,17 @@ export function buildPromiseWithResolversLocals(r: PromiseWithResolversResources
 }
 
 /** A fresh pending `$Promise` into `promise` and its shared resolving-pair latch into `guard`. */
-function pendingPromiseInstrs(r: PromiseWithResolversResources, promise: number, guard: number): Instr[] {
+function pendingPromiseInstrs(r: PromiseWithResolversResources, promise: number, guard: number): NeutralInstr[] {
   return [
     { op: "i32.const", value: 0 },
-    { op: "struct.new", typeIdx: r.closures.guardTypeIdx },
+    { op: "record.new", type: r.closures.guardTypeIdx },
     { op: "local.set", index: guard },
     { op: "i32.const", value: PROMISE_STATE_PENDING },
-    { op: "ref.null.extern" },
-    { op: "ref.null.extern" },
-    r.promiseBagInit,
+    { op: "value.null" },
+    { op: "value.null" },
+    closureBagInitInstr(),
     { op: "i32.const", value: 0 },
-    { op: "struct.new", typeIdx: r.promiseTypeIdx },
+    { op: "record.new", type: r.promiseTypeIdx },
     { op: "local.set", index: promise },
     ...r.initHook([{ op: "local.get", index: promise }]),
   ];
@@ -77,7 +77,7 @@ function settleValueInstrs(
   clFuncIdx: FuncHandle,
   promise: number,
   guard: number,
-): Instr[] {
+): NeutralInstr[] {
   return [
     ...buildPromiseSettleClosureValue(
       r.closures,
@@ -85,13 +85,13 @@ function settleValueInstrs(
       [{ op: "local.get", index: promise }],
       [{ op: "local.get", index: guard }],
     ),
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
   ];
 }
 
 /** Body of `__promise_with_resolvers() -> externref`. */
-export function buildPromiseWithResolversBody(r: PromiseWithResolversResources): Instr[] {
-  const define = (key: "promise" | "resolve" | "reject", value: Instr[]): Instr[] => [
+export function buildPromiseWithResolversBody(r: PromiseWithResolversResources): NeutralInstr[] {
+  const define = (key: "promise" | "resolve" | "reject", value: NeutralInstr[]): NeutralInstr[] => [
     { op: "local.get", index: RESULT },
     ...r.keyInstrs(key),
     ...value,
@@ -101,7 +101,7 @@ export function buildPromiseWithResolversBody(r: PromiseWithResolversResources):
     ...pendingPromiseInstrs(r, PROMISE, GUARD),
     { op: "call", funcIdx: r.newPlainObjectFuncIdx },
     { op: "local.set", index: RESULT },
-    ...define("promise", [{ op: "local.get", index: PROMISE }, { op: "extern.convert_any" }]),
+    ...define("promise", [{ op: "local.get", index: PROMISE }, { op: "value.from_object" }]),
     ...define("resolve", settleValueInstrs(r, r.resolveClFuncIdx, PROMISE, GUARD)),
     ...define("reject", settleValueInstrs(r, r.rejectClFuncIdx, PROMISE, GUARD)),
     { op: "local.get", index: RESULT },
@@ -130,17 +130,17 @@ export function buildPromiseIntrinsicCapabilityLocals(r: PromiseWithResolversRes
 export function buildPromiseIntrinsicCapabilityBody(
   r: PromiseWithResolversResources,
   recordTypeIdx: TypeHandle,
-): Instr[] {
-  const store = (fieldIdx: number, clFuncIdx: FuncHandle): Instr[] => [
+): NeutralInstr[] {
+  const store = (fieldIdx: number, clFuncIdx: FuncHandle): NeutralInstr[] => [
     { op: "local.get", index: CAP_RECORD },
     ...settleValueInstrs(r, clFuncIdx, CAP_PROMISE, CAP_GUARD),
-    { op: "struct.set", typeIdx: recordTypeIdx, fieldIdx },
+    { op: "record.set", type: recordTypeIdx, field: fieldIdx },
   ];
   return [
     ...pendingPromiseInstrs(r, CAP_PROMISE, CAP_GUARD),
     ...store(0, r.resolveClFuncIdx),
     ...store(1, r.rejectClFuncIdx),
     { op: "local.get", index: CAP_PROMISE },
-    { op: "extern.convert_any" },
+    { op: "value.from_object" },
   ];
 }

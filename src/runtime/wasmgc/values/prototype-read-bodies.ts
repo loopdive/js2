@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 export interface PrototypeHasResources {
   readonly objectTypeIdx: number;
   readonly companionIdx: number;
@@ -32,7 +32,7 @@ export type PrototypeReadResponse =
     }
   | { readonly kind: "parent-links"; readonly links: readonly (readonly [number, number])[] }
   | { readonly kind: "undefined"; readonly globalIdx: number | undefined };
-export type PrototypeReadRecipe = Generator<PrototypeReadRequest, Instr[], PrototypeReadResponse>;
+export type PrototypeReadRecipe = Generator<PrototypeReadRequest, NeutralInstr[], PrototypeReadResponse>;
 function* constructorLiteral(): PrototypeReadRecipe {
   const response = yield { kind: "constructor-literal" };
   if (response.kind !== "constructor-literal") throw new Error("prototype read expected constructor literal");
@@ -45,8 +45,8 @@ function* undefinedValue(): PrototypeReadRecipe {
   const response = yield { kind: "undefined" };
   if (response.kind !== "undefined") throw new Error("prototype read expected undefined binding");
   return response.globalIdx === undefined
-    ? [{ op: "ref.null.extern" }]
-    : [{ op: "global.get", index: response.globalIdx }, { op: "extern.convert_any" }];
+    ? [{ op: "value.null" }]
+    : [{ op: "global.get", index: response.globalIdx }, { op: "value.from_object" }];
 }
 function* parentLinks(): Generator<
   PrototypeReadRequest,
@@ -60,22 +60,22 @@ function* parentLinks(): Generator<
 function* constructorGuard(
   deps: PrototypeReadResources,
   keyParam: number,
-): Generator<PrototypeReadRequest, Instr[] | undefined, PrototypeReadResponse> {
+): Generator<PrototypeReadRequest, NeutralInstr[] | undefined, PrototypeReadResponse> {
   const anyStr = deps.anyStr;
   const flattenIdx = deps.flattenIdx;
   const equalsIdx = deps.equalsIdx;
   if (anyStr < 0 || flattenIdx === undefined || equalsIdx === undefined) return undefined;
   return [
     { op: "local.get", index: keyParam },
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: anyStr },
+    { op: "value.to_object" },
+    { op: "object.is", type: anyStr },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "i32" } },
       then: [
         { op: "local.get", index: keyParam },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: anyStr },
+        { op: "value.to_object" },
+        { op: "object.as", type: anyStr },
         { op: "call", funcIdx: flattenIdx },
         ...(yield* constructorLiteral()),
         { op: "call", funcIdx: equalsIdx },
@@ -92,7 +92,7 @@ function buildProbe(
   deps: PrototypeHasResources,
   offset: { local: number } | { constant: number },
   mode: "has" | "get",
-): Instr[] {
+): NeutralInstr[] {
   const cLocal = mode === "has" ? 2 : 3;
   return [
     "local" in offset ? { op: "local.get", index: offset.local } : { op: "i32.const", value: offset.constant },
@@ -100,24 +100,24 @@ function buildProbe(
     { op: "call", funcIdx: deps.companionIdx },
     { op: "local.set", index: cLocal },
     { op: "local.get", index: cLocal },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "i32.eqz" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: cLocal },
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: deps.objectTypeIdx },
+        { op: "value.to_object" },
+        { op: "object.as", type: deps.objectTypeIdx },
         { op: "local.get", index: mode === "has" ? 0 : 1 },
         { op: "call", funcIdx: deps.objFindIdx },
         ...(mode === "has"
           ? ([
-              { op: "ref.is_null" },
+              { op: "object.is_null" },
               { op: "i32.eqz" },
               { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
-            ] satisfies Instr[])
-          : ([{ op: "local.set", index: 4 }] satisfies Instr[])),
+            ] satisfies NeutralInstr[])
+          : ([{ op: "local.set", index: 4 }] satisfies NeutralInstr[])),
       ],
     },
   ];
@@ -126,19 +126,19 @@ function buildParentProbes(
   deps: PrototypeHasResources,
   links: readonly (readonly [number, number])[],
   mode: "has" | "get",
-): Instr[] {
-  const arms: Instr[] = [];
+): NeutralInstr[] {
+  const arms: NeutralInstr[] = [];
   for (const [brand, parentBrand] of [...links].sort((a, b) => a[0] - b[0])) {
     const off = brand - deps.brandBase;
     const parentOff = parentBrand - deps.brandBase;
     if (off < 0 || off >= deps.brandCount || parentOff < 0 || parentOff >= deps.brandCount) continue;
     if (parentOff === deps.objectOffset) continue;
     arms.push(
-      ...(mode === "get" ? ([{ op: "local.get", index: 4 }, { op: "ref.is_null" }] satisfies Instr[]) : []),
+      ...(mode === "get" ? ([{ op: "local.get", index: 4 }, { op: "object.is_null" }] satisfies NeutralInstr[]) : []),
       { op: "local.get", index: mode === "get" ? 2 : 1 },
       { op: "i32.const", value: off },
       { op: "i32.eq" },
-      ...(mode === "get" ? ([{ op: "i32.and" }] satisfies Instr[]) : []),
+      ...(mode === "get" ? ([{ op: "i32.and" }] satisfies NeutralInstr[]) : []),
       { op: "if", blockType: { kind: "empty" }, then: buildProbe(deps, { constant: parentOff }, mode) },
     );
   }
@@ -166,16 +166,16 @@ export function* buildPrototypeGetBody(deps: PrototypeReadResources): PrototypeR
     ...buildParentProbes(deps, yield* parentLinks(), "get"),
     // …then Object.prototype's when nothing was found and firstOff differs.
     { op: "local.get", index: 4 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     { op: "local.get", index: 2 },
     { op: "i32.const", value: deps.objectOffset },
     { op: "i32.ne" },
     { op: "i32.and" },
-    ...(notConstructor === undefined ? [] : [...notConstructor, { op: "i32.and" } satisfies Instr]),
+    ...(notConstructor === undefined ? [] : [...notConstructor, { op: "i32.and" } satisfies NeutralInstr]),
     { op: "if", blockType: { kind: "empty" }, then: buildProbe(deps, { constant: deps.objectOffset }, "get") },
     // No entry anywhere → undefined miss.
     { op: "local.get", index: 4 },
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "empty" },
@@ -184,8 +184,8 @@ export function* buildPrototypeGetBody(deps: PrototypeReadResources): PrototypeR
     // Accessor entry → invoke the getter with the ORIGINAL receiver
     // (§6.2.5.5 step 8 — Receiver is the object the Get started on).
     { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: deps.propEntryTypeIdx, fieldIdx: deps.entryFlagsField },
+    { op: "object.non_null" },
+    { op: "record.get", type: deps.propEntryTypeIdx, field: deps.entryFlagsField },
     { op: "i32.const", value: deps.accessorFlag },
     { op: "i32.and" },
     {
@@ -193,11 +193,11 @@ export function* buildPrototypeGetBody(deps: PrototypeReadResources): PrototypeR
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: 4 },
-        { op: "ref.as_non_null" },
-        { op: "struct.get", typeIdx: deps.propEntryTypeIdx, fieldIdx: deps.entryGetterField },
-        { op: "extern.convert_any" },
+        { op: "object.non_null" },
+        { op: "record.get", type: deps.propEntryTypeIdx, field: deps.entryGetterField },
+        { op: "value.from_object" },
         { op: "local.tee", index: 5 },
-        { op: "ref.is_null" },
+        { op: "object.is_null" },
         {
           op: "if",
           blockType: { kind: "empty" },
@@ -211,8 +211,8 @@ export function* buildPrototypeGetBody(deps: PrototypeReadResources): PrototypeR
     },
     // Data entry → its value.
     { op: "local.get", index: 4 },
-    { op: "ref.as_non_null" },
-    { op: "struct.get", typeIdx: deps.propEntryTypeIdx, fieldIdx: deps.entryValueField },
-    { op: "extern.convert_any" },
+    { op: "object.non_null" },
+    { op: "record.get", type: deps.propEntryTypeIdx, field: deps.entryValueField },
+    { op: "value.from_object" },
   ];
 }

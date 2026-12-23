@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /**
  * Semantic bindings, not provider-ownership evidence. Predicates take externref
@@ -25,7 +26,7 @@ export interface ToObjectBindings {
   readonly typeError: FuncHandle;
   readonly exceptionTag: number;
   /** Compiler-owned operand producing one externref String, evaluated only on error. */
-  readonly errorMessage: readonly Instr[];
+  readonly errorMessage: readonly NeutralInstr[];
 }
 const wrappers = [
   ["isBoolean", "booleanCreate"],
@@ -58,9 +59,9 @@ function capture(input: ToObjectBindings): ToObjectBindings {
   return { ...result, errorMessage: structuredClone(message) } as unknown as ToObjectBindings;
 }
 /** Complete ToObject control flow; physical provider completion is the caller's obligation. */
-export function buildToObjectDefinition(input: ToObjectBindings): { locals: LocalDef[]; body: Instr[] } {
+export function buildToObjectDefinition(input: ToObjectBindings): { locals: LocalDef[]; body: NeutralInstr[] } {
   const d = capture(input);
-  const body: Instr[] = [];
+  const body: NeutralInstr[] = [];
   for (const predicate of [d.isUndefined, d.isNull]) {
     body.push(
       { op: "local.get", index: 0 },

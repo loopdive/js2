@@ -21,7 +21,8 @@ import {
   buildRegExpFlagsBody,
 } from "../../../runtime/wasmgc/values/regexp-accessor-bodies.js";
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { proxyOperand, type ProxyDependencies } from "./native-realm-proxies.js";
 import type { reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
@@ -67,14 +68,14 @@ export function reserveNativeRealmRegExpAccessors(
      * The getter that answers, for a realm RegExp, the field `fieldIdx` of its matcher as `answer` leaves it, and
      * `prototypeAnswer` for %RegExp.prototype%.
      */
-    const accessor = (fieldIdx: number, answer: Instr[], prototypeAnswer: Instr[]) =>
+    const accessor = (fieldIdx: number, answer: NeutralInstr[], prototypeAnswer: NeutralInstr[]) =>
       buildRegExpAccessorBody({
         ...(regexp && {
           regexp: {
             carrierTypeIdx: regexp.carrier.typeIndex,
             read: [
-              { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: regexp.matcherField },
-              { op: "struct.get", typeIdx: regexp.matcher.typeIndex, fieldIdx },
+              { op: "record.get", type: regexp.carrier.typeIndex, field: regexp.matcherField },
+              { op: "record.get", type: regexp.matcher.typeIndex, field: fieldIdx },
               ...answer,
             ],
           },
@@ -85,17 +86,17 @@ export function reserveNativeRealmRegExpAccessors(
         incompatible: builtinFailure(kernel),
       });
     /** A flag getter's answer from the flags word: whether `bit` is set, as a realm boolean. */
-    const flagBit = (bit: number): Instr[] => [
+    const flagBit = (bit: number): NeutralInstr[] => [
       { op: "i32.const", value: bit },
       { op: "i32.and" },
       { op: "i32.const", value: 0 },
       { op: "i32.ne" },
-      { op: "struct.new", typeIdx: d.boxedBoolean.typeIndex },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: d.boxedBoolean.typeIndex },
+      { op: "value.from_object" },
     ];
     const body = (name: RegExpAccessor) => {
       if (name === "source")
-        return accessor(RE_FIELD_SOURCE, [{ op: "extern.convert_any" }], kernel.text(REGEXP_PROTOTYPE_SOURCE));
+        return accessor(RE_FIELD_SOURCE, [{ op: "value.from_object" }], kernel.text(REGEXP_PROTOTYPE_SOURCE));
       if (name === "flags")
         return buildRegExpFlagsBody({
           objectTypeIdx: kernel.objectTypeIdx,

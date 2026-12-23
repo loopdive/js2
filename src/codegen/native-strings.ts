@@ -46,6 +46,7 @@ import {
   getOrRegisterVecType,
   withSuppressedVecUsage,
 } from "./registry/types.js";
+import { gcFragment, neutralToGc } from "../wasm/physical/neutral-to-gc.js";
 
 export {
   nativeStringLiteralHash,
@@ -476,7 +477,7 @@ export function ensureAnyToStringHelper(ctx: CodegenContext): number {
         response = {
           kind: "literal",
           value: request.value,
-          instructions: nativeStringLiteralInstrs(ctx, request.value),
+          instructions: gcFragment(nativeStringLiteralInstrs(ctx, request.value)),
         };
         break;
       case "arguments-brand":
@@ -510,7 +511,7 @@ export function ensureAnyToStringHelper(ctx: CodegenContext): number {
       { name: "recover", type: { kind: "anyref" } },
       { name: "toprim", type: { kind: "anyref" } },
     ],
-    body,
+    body: neutralToGc(body),
     exported: false,
   });
 
@@ -1899,9 +1900,9 @@ export function ensureStandaloneStdoutSink(ctx: CodegenContext): void {
     name: "__stdout_append",
     typeIdx,
     locals: definition.locals,
-    body: definition.body,
+    body: neutralToGc(definition.body),
     exported: false,
-  } as WasmFunction);
+  });
 }
 
 /**
@@ -2047,9 +2048,9 @@ export function emitStdoutSinkExports(ctx: CodegenContext): void {
       name: "__stdout_prepare",
       typeIdx,
       locals: definition.locals,
-      body: definition.body,
+      body: neutralToGc(definition.body),
       exported: true,
-    } as WasmFunction);
+    });
     mod.exports.push({ name: "__stdout_prepare", desc: { kind: "func", index: funcIdx } });
   }
 
@@ -2063,9 +2064,9 @@ export function emitStdoutSinkExports(ctx: CodegenContext): void {
       name: "__stdout_char",
       typeIdx,
       locals: definition.locals,
-      body: definition.body,
+      body: neutralToGc(definition.body),
       exported: true,
-    } as WasmFunction);
+    });
     mod.exports.push({ name: "__stdout_char", desc: { kind: "func", index: funcIdx } });
   }
 }

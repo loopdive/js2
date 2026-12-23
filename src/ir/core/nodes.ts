@@ -15,6 +15,8 @@
 
 import type { IrSourceMapOrigin } from "../../shared/contracts/ir-unit-inventory.js";
 import type { IrAsyncPlan } from "./async-plan.js";
+import { bufferFields, isBufferList, mapFields, operandFields } from "./instruction-fields.js";
+import type { BufferValue, OperandValue } from "./instruction-fields.js";
 // #3954 phase 2 — the ECMAScript-specific instruction kinds. This is the ONE
 // sanctioned core->dialect import; `scripts/check-ir-dialect.mjs` fails the
 // build on any other. Type-only, so the core<->dialect cycle has no runtime edge.
@@ -344,6 +346,8 @@ export type IrBinop =
   | "i32.add"
   | "i32.sub"
   | "i32.mul"
+  // Only by a constant of at least 2, so it never traps.
+  | "i32.div_s"
   // Guarded JS Number remainder fast path. The AST-to-IR lowerer emits this
   // only after proving or checking that both f64 operands are exact signed-i64
   // integers, the divisor is non-zero, and INT64_MIN / -1 is excluded.
@@ -2047,159 +2051,27 @@ export interface IrModule extends IrModuleDeclarations {
 // passes/alloc-discipline.ts, kept in sync only by comments — the failure mode
 // that let `while.loop`/`for.loop` body buffers go unwalked by DCE (#1922), so
 // the most ordinary loop shape silently demoted off the IR path. Consumers now
-// route their structural traversal through `forEachNestedBuffer`; adding a new
-// buffer-bearing instr kind is a single exhaustive-switch edit here that the
-// compiler enforces.
+// route their structural traversal through `forEachNestedBuffer`; what a kind
+// carries is one row of `IR_INSTR_FIELDS`, which the compiler checks for gaps.
 // ---------------------------------------------------------------------------
+
+type FieldsOf<T> = { readonly [name: string]: T };
 
 /**
  * Invoke `fn` once per nested `IrInstr[]` buffer carried directly by `instr`
- * (NOT recursively — see `forEachInstrDeep` for the deep walk). The exhaustive
- * switch is the authoritative list of buffer-bearing kinds; the trailing
- * `never` assignment makes a missing case a compile error, so a new
- * buffer-bearing instr kind cannot be added without extending this one place.
+ * (NOT recursively — see `forEachInstrDeep` for the deep walk).
  *
  * Buffer order is the lowering/evaluation order (cond before body before
  * update; then before else; body/catch/finally) so callers that care about
  * order (def registration) get it for free.
  */
 export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInstr[]) => void): void {
-  switch (instr.kind) {
-    case "if":
-      fn(instr.then);
-      fn(instr.else);
-      return;
-    case "forof.vec":
-    case "forof.iter":
-    case "forof.string":
-      fn(instr.body);
-      return;
-    case "while.loop":
-      fn(instr.cond);
-      fn(instr.body);
-      return;
-    case "for.loop":
-      fn(instr.cond);
-      fn(instr.body);
-      fn(instr.update);
-      return;
-    case "try":
-      fn(instr.body);
-      if (instr.catchClause) fn(instr.catchClause.body);
-      if (instr.finallyBody) fn(instr.finallyBody);
-      return;
-    // #2952 slice 2 — statement-level if. Both arms are plain buffers
-    // (else may be empty — still visited, mirroring `if`'s unconditional
-    // arm visit so pass behavior is uniform).
-    case "if.stmt":
-      fn(instr.then);
-      fn(instr.else);
-      return;
-    // #2952 slice 4 — labeled block (one buffer) / switch (one per clause,
-    // in source = fallthrough order).
-    case "labeled.block":
-      fn(instr.body);
-      return;
-    case "switch":
-      for (const body of instr.bodies) fn(body);
-      return;
-    // All remaining kinds carry no nested IrInstr[] buffer. The `never`
-    // binding turns a newly-added buffer-bearing kind into a compile error
-    // here — the single point that must know about every buffer.
-    case "const":
-    case "call":
-    case "intrinsic":
-    case "global.get":
-    case "global.set":
-    case "binary":
-    case "unary":
-    case "select":
-    case "raw.wasm":
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.undefined":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.construct":
-    case "dyn.string_carrier":
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-    case "dyn.instanceof_fn":
-    case "dyn.instanceof":
-    case "dyn.publish_argc":
-    case "dyn.own_property":
-    case "dyn.to_number":
-    case "dyn.eq":
-    case "dyn.member_get":
-    case "dyn.member_set":
-    case "string.const":
-    case "string.concat":
-    case "string.repeat":
-    case "string.eq":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
-    case "fnctor.new":
-    case "fnctor.get":
-    case "object.new":
-    case "object.get":
-    case "object.set":
-    case "closure.new":
-    case "closure.cap":
-    case "closure.call":
-    case "refcell.new":
-    case "refcell.get":
-    case "refcell.set":
-    case "class.new":
-    case "class.get":
-    case "class.set":
-    case "class.call":
-    case "class.super_init":
-    case "class.super_call":
-    case "class.instanceof":
-    case "class.static_call":
-    case "slot.read":
-    case "slot.write":
-    case "vec.len":
-    case "vec.get":
-    case "vec.set":
-    case "vec.set_length":
-    case "vec.new_fixed":
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-    case "iter.new":
-    case "iter.next":
-    case "iter.done":
-    case "iter.value":
-    case "iter.return":
-    case "gen.push":
-    case "gen.epilogue":
-    case "gen.yieldStar":
-    case "gen.setReturn":
-    case "throw":
-    case "br.label": // #2952 slice 2 — leaf (buffer-terminating branch)
-    case "extern.new":
-    case "extern.call":
-    case "extern.prop":
-    case "extern.propSet":
-    case "extern.regex":
-    case "await":
-    case "gen.start":
-    case "gen.yield":
-    case "async.return":
-    case "async.throw":
-    case "early.return":
-      return;
-    default: {
-      const _exhaustive: never = instr;
-      void _exhaustive;
-      return;
-    }
+  for (const name of bufferFields(instr.kind)) {
+    const field = (instr as unknown as FieldsOf<BufferValue | undefined>)[name];
+    if (field === undefined) continue;
+    if (isBufferList(name, field)) field.forEach((buffer) => fn(buffer));
+    else if ("body" in field) fn(field.body);
+    else fn(field);
   }
 }
 
@@ -2211,9 +2083,17 @@ export function forEachNestedBuffer(instr: IrInstr, fn: (buffer: readonly IrInst
  */
 export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): void {
   visit(instr);
+  // Most instructions hold no buffer, and every pass walks this way.
+  if (bufferFields(instr.kind).length === 0) return;
   forEachNestedBuffer(instr, (buffer) => {
     for (const sub of buffer) forEachInstrDeep(sub, visit);
   });
+}
+
+/** `values` with each one mapped; the same array when no value changed, so callers detect "no change" by `===`. */
+export function mapArray<T>(values: readonly T[], map: (value: T) => T): readonly T[] {
+  const mapped = values.map((value) => map(value));
+  return mapped.every((value, index) => value === values[index]) ? values : mapped;
 }
 
 /**
@@ -2222,373 +2102,40 @@ export function forEachInstrDeep(instr: IrInstr, visit: (i: IrInstr) => void): v
  * (#1925) to fold / DCE *inside* control-flow buffers. Buffers are passed in the
  * same evaluation order `forEachNestedBuffer` yields them.
  *
- * Reference-equality preserving: when `mapBuffer` returns each buffer unchanged
- * (same array reference), the original `instr` is returned as-is, so callers can
- * detect "no change" by `===` and keep their fixpoint contract. A non-buffer
- * instr is always returned unchanged.
+ * As {@link mapArray}, it returns `instr` itself when every buffer comes back unchanged.
  */
 export function mapNestedBuffers(
   instr: IrInstr,
   mapBuffer: (buffer: readonly IrInstr[]) => readonly IrInstr[],
 ): IrInstr {
-  switch (instr.kind) {
-    case "if": {
-      const then_ = mapBuffer(instr.then);
-      const else_ = mapBuffer(instr.else);
-      if (then_ === instr.then && else_ === instr.else) return instr;
-      return { ...instr, then: then_, else: else_ };
-    }
-    case "forof.vec":
-    case "forof.iter":
-    case "forof.string": {
-      const body = mapBuffer(instr.body);
-      if (body === instr.body) return instr;
-      return { ...instr, body };
-    }
-    case "while.loop": {
-      const cond = mapBuffer(instr.cond);
-      const body = mapBuffer(instr.body);
-      if (cond === instr.cond && body === instr.body) return instr;
-      return { ...instr, cond, body };
-    }
-    case "for.loop": {
-      const cond = mapBuffer(instr.cond);
-      const body = mapBuffer(instr.body);
-      const update = mapBuffer(instr.update);
-      if (cond === instr.cond && body === instr.body && update === instr.update) return instr;
-      return { ...instr, cond, body, update };
-    }
-    case "try": {
-      const body = mapBuffer(instr.body);
-      const catchBody = instr.catchClause ? mapBuffer(instr.catchClause.body) : undefined;
-      const finallyBody = instr.finallyBody ? mapBuffer(instr.finallyBody) : undefined;
-      const catchUnchanged = !instr.catchClause || catchBody === instr.catchClause.body;
-      const finallyUnchanged = !instr.finallyBody || finallyBody === instr.finallyBody;
-      if (body === instr.body && catchUnchanged && finallyUnchanged) return instr;
-      return {
-        ...instr,
-        body,
-        catchClause: instr.catchClause && catchBody ? { ...instr.catchClause, body: catchBody } : instr.catchClause,
-        finallyBody: instr.finallyBody && finallyBody ? finallyBody : instr.finallyBody,
-      };
-    }
-    // #2952 slice 2 — statement-level if.
-    case "if.stmt": {
-      const then_ = mapBuffer(instr.then);
-      const else_ = mapBuffer(instr.else);
-      if (then_ === instr.then && else_ === instr.else) return instr;
-      return { ...instr, then: then_, else: else_ };
-    }
-    // #2952 slice 4 — labeled block / switch.
-    case "labeled.block": {
-      const body = mapBuffer(instr.body);
-      if (body === instr.body) return instr;
-      return { ...instr, body };
-    }
-    case "switch": {
-      const bodies = instr.bodies.map((b) => mapBuffer(b));
-      if (bodies.every((b, i) => b === instr.bodies[i])) return instr;
-      return { ...instr, bodies };
-    }
-    // Leaf kinds carry no nested buffer — returned unchanged. (Same exhaustive
-    // set as forEachNestedBuffer; the never-check enforces parity.)
-    case "const":
-    case "call":
-    case "intrinsic":
-    case "global.get":
-    case "global.set":
-    case "binary":
-    case "unary":
-    case "select":
-    case "raw.wasm":
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.undefined":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.construct":
-    case "dyn.string_carrier":
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-    case "dyn.instanceof_fn":
-    case "dyn.instanceof":
-    case "dyn.publish_argc":
-    case "dyn.own_property":
-    case "dyn.to_number":
-    case "dyn.eq":
-    case "dyn.member_get":
-    case "dyn.member_set":
-    case "string.const":
-    case "string.concat":
-    case "string.repeat":
-    case "string.eq":
-    case "string.len":
-    case "string.char_at":
-    case "string.char_code_at":
-    case "fnctor.new":
-    case "fnctor.get":
-    case "object.new":
-    case "object.get":
-    case "object.set":
-    case "closure.new":
-    case "closure.cap":
-    case "closure.call":
-    case "refcell.new":
-    case "refcell.get":
-    case "refcell.set":
-    case "class.new":
-    case "class.get":
-    case "class.set":
-    case "class.call":
-    case "class.super_init":
-    case "class.super_call":
-    case "class.instanceof":
-    case "class.static_call":
-    case "slot.read":
-    case "slot.write":
-    case "vec.len":
-    case "vec.get":
-    case "vec.set":
-    case "vec.set_length":
-    case "vec.new_fixed":
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-    case "iter.new":
-    case "iter.next":
-    case "iter.done":
-    case "iter.value":
-    case "iter.return":
-    case "gen.push":
-    case "gen.epilogue":
-    case "gen.yieldStar":
-    case "gen.setReturn":
-    case "throw":
-    case "br.label": // #2952 slice 2 — leaf
-    case "extern.new":
-    case "extern.call":
-    case "extern.prop":
-    case "extern.propSet":
-    case "extern.regex":
-    case "await":
-    case "gen.start":
-    case "gen.yield":
-    case "async.return":
-    case "async.throw":
-    case "early.return":
-      return instr;
-    default: {
-      const _exhaustive: never = instr;
-      void _exhaustive;
-      return instr;
-    }
-  }
+  return mapFields<BufferValue | undefined>(instr, bufferFields(instr.kind), (field, name) => {
+    if (field === undefined) return field;
+    if (isBufferList(name, field)) return mapArray(field, mapBuffer);
+    if (!("body" in field)) return mapBuffer(field);
+    const body = mapBuffer(field.body);
+    return body === field.body ? field : { ...field, body };
+  });
 }
 
 /**
  * The direct SSA-value operands of `instr` — the values it reads at its own
- * level, NOT including operands buried in nested buffers. This is the canonical
- * single-count mapping used by the verifier and DCE (so e.g. `closure.call`'s
- * callee is counted once; the lowering use-counter's intentional double-count
- * for Wasm-local materialisation stays local to lower.ts).
+ * level, NOT including operands buried in nested buffers (`collectUses` with
+ * `{ deep: true }` surfaces those). Each operand is listed once; the lowering
+ * use-counter's intentional double-count for Wasm-local materialisation stays
+ * local to `lowering/buffer-walks.ts`.
  *
- * For buffer-bearing control-flow instrs, the operands surfaced here are only
- * the ones evaluated at the instr's own level: `if` → cond; `while/for` →
- * condValue; `forof.*` → the iterable/vec/str; `try` → none. Buffer-interior
- * uses are reached via `collectUses(instr, { deep: true })`.
+ * Three kinds list an operand that one of their own buffers defines: an `if`
+ * its `thenValue` and `elseValue`, a `while.loop` and a `for.loop` their
+ * `condValue`.
  */
 export function directUses(instr: IrInstr): readonly IrValueId[] {
-  switch (instr.kind) {
-    case "const":
-    case "global.get":
-    case "raw.wasm":
-    case "string.const":
-    case "slot.read":
-    case "gen.epilogue":
-    case "extern.regex":
-      return [];
-    case "call":
-      return instr.args;
-    case "intrinsic":
-      return instr.args;
-    case "global.set":
-      return [instr.value];
-    case "binary":
-      return [instr.lhs, instr.rhs];
-    case "unary":
-      return [instr.rand];
-    case "select":
-      return [instr.condition, instr.whenTrue, instr.whenFalse];
-    case "if":
-      return [instr.cond, instr.thenValue, instr.elseValue];
-    case "dyn.undefined":
-      return [];
-    case "box":
-    case "unbox":
-    case "tag.test":
-    case "dyn.truthy":
-    case "dyn.typeof":
-    case "dyn.to_string":
-    case "dyn.json_stringify":
-    case "dyn.object_tag":
-    case "dyn.string_carrier":
-    case "dyn.to_number":
-      return [instr.value];
-    case "dyn.construct":
-      return [instr.callee, ...instr.args];
-    case "dyn.arguments_length":
-    case "dyn.current_this":
-    case "dyn.global_object":
-    case "dyn.publish_argc":
-      return [];
-    case "dyn.instanceof_fn":
-      return [instr.value];
-    case "dyn.instanceof":
-      return [instr.value, instr.target];
-    case "dyn.own_property":
-      return [instr.receiver, instr.key];
-    case "dyn.eq":
-    case "string.concat":
-    case "string.eq":
-      return [instr.lhs, instr.rhs];
-    case "string.repeat":
-      return [instr.value, instr.count];
-    case "dyn.member_get":
-      return [instr.recv, instr.key];
-    case "dyn.member_set":
-      return [instr.recv, instr.key, instr.value];
-    case "string.len":
-      return [instr.value];
-    case "string.char_at":
-    case "string.char_code_at":
-      return [instr.value, instr.index];
-    case "fnctor.new":
-      return [
-        ...instr.captureArgs,
-        ...instr.args,
-        ...(instr.constructorIdentity === null ? [] : [instr.constructorIdentity]),
-      ];
-    case "fnctor.get":
-      return [instr.value];
-    case "object.new":
-      return instr.values;
-    case "object.get":
-      return [instr.value];
-    case "object.set":
-      return [instr.value, instr.newValue];
-    case "closure.new":
-      return instr.captures;
-    case "closure.cap":
-      return [instr.self];
-    case "closure.call":
-      return [instr.callee, ...instr.args];
-    case "refcell.new":
-      return [instr.value];
-    case "refcell.get":
-      return [instr.cell];
-    case "refcell.set":
-      return [instr.cell, instr.value];
-    case "class.new":
-      return instr.args;
-    case "class.get":
-      return [instr.value];
-    case "class.set":
-      return [instr.value, instr.newValue];
-    case "class.call":
-      return [instr.receiver, ...instr.args];
-    case "class.super_init":
-      return [...instr.args, instr.self];
-    case "class.super_call":
-      return [instr.receiver, ...instr.args];
-    case "class.instanceof":
-      return [instr.value];
-    case "class.static_call":
-      return instr.args;
-    case "slot.write":
-      return [instr.value];
-    case "vec.len":
-      return [instr.vec];
-    case "vec.get":
-      return [instr.vec, instr.index];
-    case "vec.set":
-      return [instr.vec, instr.index, instr.newValue];
-    case "vec.set_length":
-      return [instr.vec, instr.length];
-    case "vec.new_fixed":
-      return instr.elements;
-    case "forof.vec":
-      return [instr.vec];
-    case "coerce.to_externref":
-    case "coerce.from_externref":
-      return [instr.value];
-    case "iter.new":
-      return [instr.iterable];
-    case "iter.next":
-      return [instr.iter];
-    case "iter.done":
-    case "iter.value":
-      return [instr.resultObj];
-    case "iter.return":
-      return [instr.iter];
-    case "forof.iter":
-      return [instr.iterable];
-    case "gen.push":
-      return [instr.value];
-    case "gen.yieldStar":
-      return [instr.inner];
-    case "gen.setReturn":
-      return [instr.value];
-    case "forof.string":
-      return [instr.str];
-    case "throw":
-      return [instr.value];
-    case "try":
-      return [];
-    // #2952 slice 2 — br.label carries no SSA operands (label is a control
-    // identity, not a value); if.stmt evaluates only its cond at its own
-    // level (arm-interior uses are reached via `collectUses(_, {deep:true})`).
-    case "br.label":
-      return [];
-    case "if.stmt":
-      return [instr.cond];
-    // #2952 slice 4 — labeled.block has no operands of its own; switch
-    // evaluates only its discriminant (clause-interior uses via deep walk).
-    case "labeled.block":
-      return [];
-    case "switch":
-      return [instr.disc];
-    case "extern.new":
-      return instr.args;
-    case "extern.call":
-      return [instr.receiver, ...instr.args];
-    case "extern.prop":
-      return [instr.receiver];
-    case "extern.propSet":
-      return [instr.receiver, instr.value];
-    case "while.loop":
-    case "for.loop":
-      return [instr.condValue];
-    case "await":
-    case "gen.start":
-    case "gen.yield":
-      return [instr.operand];
-    case "async.return":
-      return [instr.value];
-    case "async.throw":
-      return [instr.reason];
-    // (#2856) early.return — the optional return value is a direct use.
-    case "early.return":
-      return instr.value !== null ? [instr.value] : [];
-    default: {
-      const _exhaustive: never = instr;
-      void _exhaustive;
-      return [];
-    }
+  const uses: IrValueId[] = [];
+  for (const name of operandFields(instr.kind)) {
+    const operand = (instr as unknown as FieldsOf<OperandValue>)[name];
+    if (typeof operand === "number") uses.push(operand);
+    else if (operand) for (const use of operand) uses.push(use);
   }
+  return uses;
 }
 
 /** The SSA values a block's terminator consumes. */

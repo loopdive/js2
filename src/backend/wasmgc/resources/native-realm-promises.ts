@@ -58,7 +58,7 @@ export function reserveNativeRealmPromises(
     queue,
     waiters,
     globals,
-    fill: (): void => globals.forEach((global) => tx.fillGlobal(global, [{ op: "ref.null.extern" }])),
+    fill: (): void => globals.forEach((global) => tx.fillGlobal(global, [{ op: "value.null" }])),
   });
 }
 export type NativeRealmPromises = ReturnType<typeof reserveNativeRealmPromises>;

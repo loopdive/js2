@@ -11,7 +11,9 @@ import {
   AllocSiteRegistry,
   IrFunctionBuilder,
   analyzeEscape,
+  irImportFuncRef,
   irVal,
+  irVec,
   type IrObjectShape,
   type IrType,
   type IrValueId,
@@ -86,7 +88,7 @@ describe("#747 — escape analysis", () => {
     const { fn } = buildFn((b) => {
       const one = b.emitConst({ kind: "f64", value: 1 }, F64);
       const o = b.emitObjectNew(OBJ_SHAPE, [one]);
-      b.emitCall({ kind: "func", name: "sink" }, [o], null);
+      b.emitCall(irImportFuncRef("env", "sink"), [o], null);
       return [];
     });
     const obj = fn.blocks[0]!.instrs.find((i) => i.kind === "object.new")!;
@@ -118,7 +120,7 @@ describe("#747 — escape analysis", () => {
         const inner = b.emitObjectNew(OBJ_SHAPE, [one]);
         b.emitObjectSet(outer, "x", inner);
         // also pass inner to an opaque call → opaque outranks stored
-        b.emitCall({ kind: "func", name: "sink" }, [inner], null);
+        b.emitCall(irImportFuncRef("env", "sink"), [inner], null);
         return [outer];
       },
       { resultTypes: [OBJ_TYPE] },
@@ -144,5 +146,77 @@ describe("#747 — escape analysis", () => {
     expect(annot).toBeDefined();
     expect(annot!.classification).toBe("returned");
     expect(annot!.stackAllocatable).toBe(false);
+  });
+
+  // Each row builds one way an object can leave that the analysis of 2026-05 called `local`.
+  const NESTED: IrObjectShape = { fields: [{ name: "o", type: OBJ_TYPE }] };
+  const EXTERNREF: IrType = irVal({ kind: "externref" });
+  const cond = (b: IrFunctionBuilder) => b.emitConst({ kind: "bool", value: true }, irVal({ kind: "i32" }));
+  it.each<[string, (b: IrFunctionBuilder, o: IrValueId) => IrValueId[], string]>([
+    ["a field of a new object", (b, o) => [b.emitObjectNew(NESTED, [o])], "stored"],
+    ["a new vector", (b, o) => [b.emitVecNewFixed([o], OBJ_TYPE, irVec(OBJ_TYPE, false))], "stored"],
+    [
+      "a new variable cell",
+      (b, o) => {
+        b.emitRefCellNew(o, { kind: "externref" });
+        return [];
+      },
+      "stored",
+    ],
+    ["a coerced copy that is returned", (b, o) => [b.emitCoerceToExternref(o)], "opaque"],
+    [
+      "one arm of a selection that is returned",
+      (b, o) => {
+        const zero = b.emitConst({ kind: "f64", value: 0 }, F64);
+        return [b.emitSelect(cond(b), o, b.emitObjectNew(OBJ_SHAPE, [zero]), OBJ_TYPE)];
+      },
+      "opaque",
+    ],
+    [
+      "a slot that is read and returned",
+      (b, o) => {
+        const slot = b.declareSlot("held", { kind: "externref" });
+        b.emitSlotWrite(slot, b.emitCoerceToExternref(o));
+        return [b.emitSlotRead(slot)];
+      },
+      "opaque",
+    ],
+    [
+      "a return inside a statement `if`",
+      (b, o) => {
+        const then = b.collectBodyInstrs(() => b.emitEarlyReturn(o));
+        b.emitIfStmt({ cond: cond(b), then, else: [] });
+        return [];
+      },
+      "returned",
+    ],
+  ])("leaves through %s", (_, leave, expected) => {
+    let object: IrValueId | undefined;
+    const { fn } = buildFn((b) => {
+      object = b.emitObjectNew(OBJ_SHAPE, [b.emitConst({ kind: "f64", value: 1 }, F64)]);
+      return leave(b, object);
+    });
+    expect(analyzeEscape(fn).classOf(object!)).toBe(expected);
+  });
+
+  it("a thrown object may be held by anyone", () => {
+    let object: IrValueId | undefined;
+    const { fn } = buildFn((b) => {
+      object = b.emitObjectNew(OBJ_SHAPE, [b.emitConst({ kind: "f64", value: 1 }, F64)]);
+      b.emitThrow(b.emitCoerceToExternref(object));
+      return [];
+    });
+    expect(analyzeEscape(fn).classOf(object!)).toBe("opaque");
+  });
+
+  it("a copy that is only read stays local", () => {
+    let object: IrValueId | undefined;
+    const { fn } = buildFn((b) => {
+      object = b.emitObjectNew(OBJ_SHAPE, [b.emitConst({ kind: "f64", value: 1 }, F64)]);
+      b.emitCoerceToExternref(object);
+      b.emitObjectGet(object, "x", F64);
+      return [];
+    });
+    expect(analyzeEscape(fn).classOf(object!)).toBe("local");
   });
 });

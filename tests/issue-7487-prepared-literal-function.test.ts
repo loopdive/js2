@@ -362,9 +362,11 @@ describe("#7487 — gaps left by name", () => {
     await agreesWithNode('var o = new (Function("this.a = 1"))();\nvar out = String(o.a) + typeof o;', true, options);
   });
 
-  // Not a named refusal yet: `Function.prototype.toString` does not exist on this path, and a function object made
-  // from a declaration traps at run time on it, as an F1b declaration value does (`function k(){} var g = k;`).
-  it("traps on toString(), as every declaration's function object does", async () => {
-    expect(await runs('var f = Function("return 1");\nf.toString();')).toBe("threw");
-  });
+  // (#8338) §20.2.1.1.1 step 28: the text of a dynamic function is the assembled one, under the name `anonymous`.
+  it.each(['Function("return 1")', 'new Function("a", "b", "return a + b")'])(
+    "keeps the text CreateDynamicFunction assembles for %s",
+    async (site) => {
+      await agreesWithNode(`var f = ${site};\nvar out = f.toString() + String(f);`, true, options);
+    },
+  );
 });

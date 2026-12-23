@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { BUILTIN_REALM_INITIALIZED } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
@@ -11,54 +12,59 @@ import {
 } from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const set = (index: number): Instr => ({ op: "local.set", index });
-const tee = (index: number): Instr => ({ op: "local.tee", index });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
+const get = (index: number): PlainInstr => ({ op: "local.get", index });
+const set = (index: number): PlainInstr => ({ op: "local.set", index });
+const tee = (index: number): PlainInstr => ({ op: "local.tee", index });
+const i32 = (value: number): PlainInstr => ({ op: "i32.const", value });
 const nullable = (typeIdx: number): ValType => ({ kind: "ref_null", typeIdx });
 const empty = { kind: "empty" } as const;
-const miss: Instr = { op: "br_if", depth: 0 };
+const miss: NeutralInstr = { op: "br_if", depth: 0 };
 
 /** The entire group requires ordinary, unmarked storage. */
-function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: number, receiver: number): Instr[] {
+function admitOrdinaryReceiver(d: BuiltinFunctionPrototypeOperands, owner: number, receiver: number): NeutralInstr[] {
   return [
     { op: "global.get", index: d.state },
     i32(BUILTIN_REALM_INITIALIZED),
     { op: "i32.ne" },
     miss,
     get(0),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     tee(receiver),
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "object.is", type: d.objectTypeIdx },
     { op: "i32.eqz" },
     miss,
     get(receiver),
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
+    { op: "object.as", type: d.objectTypeIdx },
     tee(owner),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.flags },
     miss,
     ...(d.stringWrapperType === undefined
       ? []
-      : [get(owner), { op: "ref.test", typeIdx: d.stringWrapperType } as const, miss]),
+      : [get(owner), { op: "object.is", type: d.stringWrapperType } as const, miss]),
   ];
 }
 
-const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: boolean, depth = 0): Instr[] => [
+const ownFlags = (d: BuiltinFunctionPrototypeOperands, entry: number, writable: boolean, depth = 0): NeutralInstr[] => [
   ...maskOwnDataEntryFlags(d.entryTypeIdx, entry, writable),
   i32(writable ? flags.writable : 0),
   { op: "i32.ne" },
   { op: "br_if", depth },
 ];
 
-function admitOrdinaryTable(d: BuiltinFunctionPrototypeOperands, owner: number, map: number, mask: number): Instr[] {
+function admitOrdinaryTable(
+  d: BuiltinFunctionPrototypeOperands,
+  owner: number,
+  map: number,
+  mask: number,
+): NeutralInstr[] {
   return [
     get(owner),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+    { op: "record.get", type: d.objectTypeIdx, field: OBJECT_FIELD.props },
     tee(map),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     get(map),
-    { op: "array.len" },
+    { op: "sequence.length" },
     tee(mask),
     { op: "i32.eqz" },
     miss,
@@ -69,7 +75,7 @@ function admitOrdinaryTable(d: BuiltinFunctionPrototypeOperands, owner: number, 
   ];
 }
 
-const exactEntryKey = (d: BuiltinFunctionPrototypeOperands, entry: number, key: number): Instr[] => [
+const exactEntryKey = (d: BuiltinFunctionPrototypeOperands, entry: number, key: number): NeutralInstr[] => [
   ...buildExactObjectKeyMatch(d.entryTypeIdx, entry, key),
   { op: "i32.eqz" },
   miss,
@@ -79,7 +85,7 @@ const exactEntryKey = (d: BuiltinFunctionPrototypeOperands, entry: number, key: 
 export function buildOrdinaryDataGroup(
   d: BuiltinFunctionPrototypeOperands,
   mode: "copy" | "replace",
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const replacing = mode === "replace";
   const first = replacing ? 5 : 3;
   const owner = first;
@@ -89,34 +95,34 @@ export function buildOrdinaryDataGroup(
   const initial = key + 1;
   const target = initial + 1;
   const previous = target + 1;
-  const entry = (fieldIdx: number): Instr => ({ op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx });
+  const entry = (fieldIdx: number): NeutralInstr => ({ op: "record.get", type: d.entryTypeIdx, field: fieldIdx });
   const value = PROP_ENTRY_FIELD.value;
-  const checkEntry = (keyArgument: number, entryLocal: number, writable: boolean): Instr[] => [
+  const checkEntry = (keyArgument: number, entryLocal: number, writable: boolean): NeutralInstr[] => [
     get(keyArgument),
-    { op: "any.convert_extern" },
+    { op: "value.to_object" },
     tee(key),
-    { op: "ref.test", typeIdx: d.hashedStringType },
+    { op: "object.is", type: d.hashedStringType },
     { op: "i32.eqz" },
     miss,
     get(map),
     get(key),
-    { op: "ref.cast", typeIdx: d.hashedStringType },
-    { op: "struct.get", typeIdx: d.hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
+    { op: "object.as", type: d.hashedStringType },
+    { op: "record.get", type: d.hashedStringType, field: HASHED_STRING_HASH_FIELD },
     get(mask),
     { op: "i32.and" },
-    { op: "array.get", typeIdx: d.mapTypeIdx },
+    { op: "sequence.get", type: d.mapTypeIdx },
     tee(entryLocal),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     miss,
     ...ownFlags(d, entryLocal, writable),
     ...exactEntryKey(d, entryLocal, key),
   ];
-  const store = (destination: number, data: Instr[]): Instr[] => [
+  const store = (destination: number, data: NeutralInstr[]): NeutralInstr[] => [
     get(destination),
     ...data,
-    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: value },
+    { op: "record.set", type: d.entryTypeIdx, field: value },
   ];
-  const external = (index: number): Instr[] => [get(index), { op: "any.convert_extern" }];
+  const external = (index: number): NeutralInstr[] => [get(index), { op: "value.to_object" }];
   return {
     locals: [
       { name: "owner", type: nullable(d.objectTypeIdx) },
@@ -141,16 +147,16 @@ export function buildOrdinaryDataGroup(
           get(initial),
           entry(value),
           tee(previous),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           ...(replacing ? store(initial, external(3)) : []),
           ...store(target, replacing ? external(4) : [get(previous)]),
           get(previous),
-          { op: "extern.convert_any" },
+          { op: "value.from_object" },
           { op: "return" },
         ],
       },
-      { op: "ref.null.extern" },
+      { op: "value.null" },
     ],
   };
 }
@@ -169,7 +175,7 @@ function resolveCopyEntry(
   argument: number,
   entry: number,
   writable: boolean,
-): Instr {
+): NeutralInstr {
   return {
     op: "block",
     blockType: empty,
@@ -179,16 +185,16 @@ function resolveCopyEntry(
         blockType: empty,
         body: [
           get(argument),
-          { op: "any.convert_extern" },
+          { op: "value.to_object" },
           tee(key),
-          { op: "ref.test", typeIdx: d.hashedStringType },
+          { op: "object.is", type: d.hashedStringType },
           { op: "i32.eqz" },
           miss,
           get(map),
           ...buildObjectHintedIndex(d.hashedStringType, key, [get(mask)]),
-          { op: "array.get", typeIdx: d.mapTypeIdx },
+          { op: "sequence.get", type: d.mapTypeIdx },
           tee(entry),
-          { op: "ref.is_null" },
+          { op: "object.is_null" },
           miss,
           // A tombstone may still hold this key after reinsertion elsewhere.
           ...ownFlags(d, entry, writable),
@@ -197,11 +203,11 @@ function resolveCopyEntry(
         ],
       },
       get(owner),
-      { op: "ref.as_non_null" },
+      { op: "object.non_null" },
       get(argument),
       { op: "call", funcIdx: d.findOrdinary },
       tee(entry),
-      { op: "ref.is_null" },
+      { op: "object.is_null" },
       { op: "br_if", depth: 1 },
       ...ownFlags(d, entry, writable, 1),
     ],
@@ -209,7 +215,10 @@ function resolveCopyEntry(
 }
 
 /** Resolve all own data entries before writing, then read each source in assignment order. */
-export function buildOrdinaryFourCopies(d: BuiltinFunctionPrototypeOperands): { locals: LocalDef[]; body: Instr[] } {
+export function buildOrdinaryFourCopies(d: BuiltinFunctionPrototypeOperands): {
+  locals: LocalDef[];
+  body: NeutralInstr[];
+} {
   const owner = 9;
   const key = owner + 1;
   const map = key + 1;
@@ -225,11 +234,11 @@ export function buildOrdinaryFourCopies(d: BuiltinFunctionPrototypeOperands): { 
     resolveCopyEntry(d, table, sourceKey, source, false),
     resolveCopyEntry(d, table, sourceKey + 1, target, true),
   ]);
-  const write: Instr[] = pairs.flatMap(({ source, target }) => [
+  const write: NeutralInstr[] = pairs.flatMap(({ source, target }) => [
     get(target),
     get(source),
-    { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
-    { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.value },
+    { op: "record.get", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
+    { op: "record.set", type: d.entryTypeIdx, field: PROP_ENTRY_FIELD.value },
   ]);
   return {
     locals: [

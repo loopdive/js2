@@ -240,7 +240,7 @@ function completeScalarEvidence(f: Fixture) {
       id: a(1),
       entries: [
         [ALLOC_NAMESPACES.ownership, { state: "escaped", ops: ["escape"] }],
-        [ALLOC_NAMESPACES.escape, { classification: "returned", stackAllocatable: false }],
+        [ALLOC_NAMESPACES.escape, { classification: "stored", stackAllocatable: false }],
       ],
     },
   ]);

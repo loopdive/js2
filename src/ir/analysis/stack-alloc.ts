@@ -18,7 +18,7 @@
 
 import type { AllocSiteRegistry } from "../alloc-registry.js";
 import { ALLOC_NAMESPACES } from "../alloc-registry.js";
-import type { AllocKind, IrFunction } from "../nodes.js";
+import { forEachInstrDeep, type AllocKind, type IrFunction, type IrInstr } from "../nodes.js";
 import { analyzeOwnership, type OwnershipResult } from "./ownership.js";
 
 /** A value-creating instr the analysis proved safe to stack-allocate. */
@@ -49,7 +49,7 @@ export function findStackAllocCandidates(
   const result = precomputed ?? analyzeOwnership(fn, registry);
   const candidates: StackAllocCandidate[] = [];
 
-  const visit = (instr: IrFunction["blocks"][number]["instrs"][number]): void => {
+  const visit = (instr: IrInstr): void => {
     if (instr.result !== null && instr.alloc !== undefined) {
       const kind = (instr as { kind: string }).kind;
       const allocKind = allocKindOfInstr(kind);
@@ -62,11 +62,10 @@ export function findStackAllocCandidates(
         }
       }
     }
-    for (const sub of nestedInstrs(instr)) visit(sub);
   };
 
   for (const block of fn.blocks) {
-    for (const instr of block.instrs) visit(instr);
+    for (const instr of block.instrs) forEachInstrDeep(instr, visit);
   }
   return candidates;
 }
@@ -89,29 +88,4 @@ function allocKindOfInstr(kind: string): AllocKind | null {
     default:
       return null;
   }
-}
-
-function* nestedInstrs(
-  instr: IrFunction["blocks"][number]["instrs"][number],
-): Iterable<IrFunction["blocks"][number]["instrs"][number]> {
-  for (const value of Object.values(instr as unknown as Record<string, unknown>)) {
-    if (Array.isArray(value)) {
-      for (const el of value) if (isInstrLike(el)) yield el as never;
-    } else if (value !== null && typeof value === "object") {
-      for (const inner of Object.values(value as Record<string, unknown>)) {
-        if (Array.isArray(inner)) {
-          for (const el of inner) if (isInstrLike(el)) yield el as never;
-        }
-      }
-    }
-  }
-}
-
-function isInstrLike(v: unknown): boolean {
-  return (
-    v !== null &&
-    typeof v === "object" &&
-    typeof (v as { kind?: unknown }).kind === "string" &&
-    "result" in (v as object)
-  );
 }

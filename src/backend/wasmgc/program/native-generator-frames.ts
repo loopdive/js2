@@ -58,10 +58,7 @@ export function nativeGeneratorFrameDependencies(
     ]),
     typeError: {
       construct: errors.newTypeError,
-      message: [
-        ...nativeStringLiteralInstrs(tx, lane.strings, GENERATOR_RUNNING_MESSAGE),
-        { op: "extern.convert_any" },
-      ],
+      message: [...nativeStringLiteralInstrs(tx, lane.strings, GENERATOR_RUNNING_MESSAGE), { op: "value.from_object" }],
     },
   };
 }
