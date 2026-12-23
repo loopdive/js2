@@ -18,10 +18,10 @@ import {
 import { insertArguments } from "./dynamic-array-push.js";
 import { DOWN, descending, indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, difference, numberConst, statementIf, sum } from "./dynamic-value-types.js";
 
 /** Moves the element of `object` at the index `from` to `to`; a hole moves as the deletion of what `to` held. */
-function moveElement(
+export function moveElement(
   b: ObjectStaticBuilders,
   method: string,
   object: IrValueId,
@@ -64,13 +64,10 @@ export function arrayShift(b: ObjectStaticBuilders, call: BuiltinCall, result: I
               numberConst(0, zero),
               ...getIndex(b, object, zero, first),
               numberConst(1, one),
-              { kind: "binary", op: "f64.sub", lhs: length, rhs: one, result: last, resultType: F64 },
+              difference(length, one, last),
               ...indexLoop(b, "shift index", zero, last, (to) => {
                 const from = b.fresh();
-                return [
-                  { kind: "binary", op: "f64.add", lhs: to, rhs: one, result: from, resultType: F64 },
-                  ...moveElement(b, "shift", object, from, to),
-                ];
+                return [sum(to, one, from), ...moveElement(b, "shift", object, from, to)];
               }),
               ...indexKey(b, last, lastKey),
               ...deleteOrThrow(b, "shift", object, lastKey),
@@ -103,10 +100,7 @@ export const arrayUnshift = insertArguments("unshift", (b, object, length, count
   const elements = descending(b, length);
   const moved = (from: IrValueId): IrInstr[] => {
     const to = b.fresh();
-    return [
-      { kind: "binary", op: "f64.add", lhs: from, rhs: count, result: to, resultType: F64 },
-      ...moveElement(b, "unshift", object, from, to),
-    ];
+    return [sum(from, count, to), ...moveElement(b, "unshift", object, from, to)];
   };
   const instrs: IrInstr[] = [
     numberConst(0, start),
