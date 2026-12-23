@@ -170,7 +170,7 @@ export type FunctionObjectSource =
  * (#7354 O2) Whether a source function has [[Construct]], and which: a function declaration or expression
  * (MakeConstructor in §10.2.9's callers) or (#7840) a class (ClassDefinitionEvaluation, §15.7.14); an arrow, a method,
  * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
- * (`constructValue`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
+ * (`dynamicConstruct`). (#8038) A sync generator declaration's, (#8123) expression's or (#8124) method's kind says it
  * is one: it gets its own `prototype`.
  */
 function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {

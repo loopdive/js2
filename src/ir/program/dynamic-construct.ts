@@ -34,7 +34,7 @@ export const sharedConstruct = (symbol: string): SharedFunction | undefined => {
 };
 
 /** `instr` at its site. `candidate` is the direct entry of the source binding the callee is read from, if any. */
-export function dynamicNew(b: ObjectStaticBuilders, instr: Construct, candidate: string | undefined): IrInstr[] {
+export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, candidate: string | undefined): IrInstr[] {
   const { callee, args } = instr;
   const result = instr.result!;
   const ctor = realmConstructorOf(callee, b.definitions);

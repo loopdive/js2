@@ -46,9 +46,9 @@ Four of the 56 sites name a TypedArray (`new Uint8Array(x)`), with 5,215 instruc
 
 | Module | Change |
 |---|---|
-| `src/ir/program/dynamic-construct.ts` | new: what a `new` is at its site (`dynamicNew`), the general form in its one place, and the shared function's symbol and body |
+| `src/ir/program/dynamic-construct.ts` | new: what a `new` is at its site (`dynamicConstruct`), the general form in its one place, and the shared function's symbol and body |
 | `src/ir/program/dynamic-value-legalization.ts` | its `dyn.construct` arm and the `new` half of `expandInvocation` move there |
-| `src/ir/program/dynamic-function-operations.ts` | `dynamicConstruct` goes; it was `constructValue` plus one line |
+| `src/ir/program/dynamic-function-operations.ts` | its `dynamicConstruct` goes; it was `constructValue` plus one line. The name moves to `dynamic-construct.ts` |
 | `src/ir/objects/shared-functions.ts` | the families become a list, with `sharedConstruct` in it |
 | `src/ir/program/shared-function.ts` | new: the type `SharedFunction` and the call of one (`sharedFunctionCall`, before `sharedConversionCall`), out of `to-primitive-variants.ts`, which three families now use |
 | `LegalizationProgram.sharedToPrimitive` | becomes `sharesFunctions`: it gates every family |

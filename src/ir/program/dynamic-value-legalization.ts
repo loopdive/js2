@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { constructFunction, dynamicNew, isConstructHelper } from "./dynamic-construct.js";
+import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
@@ -507,7 +507,7 @@ export function legalizeDynamicValues(
       case "dyn.publish_argc":
         return argumentsCount(functionOperations, instr);
       case "dyn.construct":
-        return dynamicNew(
+        return dynamicConstruct(
           objectStatics,
           instr,
           guardSourceEntries ? sourceEntryCandidate(definitions.get(instr.callee)) : undefined,
