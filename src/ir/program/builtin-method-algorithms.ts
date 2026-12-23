@@ -14,6 +14,7 @@ import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dyna
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { forEachIterated } from "./dynamic-for-of.js";
 import {
   TO_OBJECT,
   argumentCount,
@@ -119,6 +120,34 @@ export function mathExtrema(
     }),
     readSlot(accumulator, answer),
     box(answer),
+  ];
+}
+
+/**
+ * (#8359) §21.3.2.34 Math.sumPrecise: each value `items` yields must be a Number (no conversion: a TypeError, after
+ * `forEachIterated` closes the iterator), and is added to the call's exact sum (`sum-precise-bodies.ts`), which
+ * answers once the iteration ends. A missing `items` is `undefined`, which has no iterator.
+ */
+export function mathSumPrecise(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const items = operand(b, instr, args[0]);
+  const [state, sum] = [b.fresh(), b.fresh()];
+  const add = (value: IrValueId): IrInstr[] => {
+    const number = b.holds(instr, value, ["number"]);
+    const unboxed = b.fresh();
+    const added: Arm = (r) => [
+      b.intrinsic(instr, "js.number.unbox", [value], unboxed),
+      realmCall("js.object.sum-precise-add", [state, unboxed]),
+      carried(value, r),
+    ];
+    const invalid: Arm = (r) => typeErrorAnswer(b, instr, "Math.sumPrecise takes only Numbers", r);
+    return [...number.instrs, b.branch(number.cond, added, invalid, b.fresh(), CARRIER)];
+  };
+  return [
+    ...items.instrs,
+    realmCall("js.object.sum-precise-new", [], state),
+    ...forEachIterated(b, instr, items.value, "Math.sumPrecise", add),
+    realmCall("js.object.sum-precise-result", [state], sum),
+    b.intrinsic(instr, "js.number.box", [sum], result),
   ];
 }
 

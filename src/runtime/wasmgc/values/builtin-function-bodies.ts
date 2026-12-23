@@ -5,7 +5,6 @@ import {
   BFN_ID_FIELD_IDX,
   CLOSURE_ARITY_FIELD_IDX,
   CLOSURE_BAG_FIELD_IDX,
-  DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
   CLOSURE_FUNC_FIELD_IDX,
 } from "./closure-layouts.js";
 import {
@@ -60,6 +59,8 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;
   readonly objectTypeIdx: number;
+  /** (#8480) The index of the first private slot of the ordinary object's subtypes. */
+  readonly firstSlot: number;
   readonly vectorTypeIdx: number;
   readonly vectorArrayTypeIdx: number;
   readonly realm: number;
@@ -183,7 +184,7 @@ export function isGeneratorFunction(
 export function sourceClosurePrototype(
   d: Pick<
     BuiltinFunctionBodyOperands,
-    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag"
+    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag" | "firstSlot"
   >,
   closure: readonly Instr[],
 ): Instr[] {
@@ -212,16 +213,16 @@ export function sourceClosurePrototype(
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [...derivedConstructorPrototype(d.derivedConstructorBag, bag)],
+      then: [...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, bag)],
       else: implicit,
     },
   ];
 }
-/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds, its heritage. */
-export const derivedConstructorPrototype = (bagType: number, bag: readonly Instr[]): Instr[] => [
+/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds in its field `slot`, its heritage. */
+export const derivedConstructorPrototype = (bagType: number, slot: number, bag: readonly Instr[]): Instr[] => [
   ...bag,
   { op: "ref.cast", typeIdx: bagType },
-  { op: "struct.get", typeIdx: bagType, fieldIdx: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD },
+  { op: "struct.get", typeIdx: bagType, fieldIdx: slot },
 ];
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {

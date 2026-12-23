@@ -234,13 +234,14 @@ var out = String(obj[key]);`,
       runnerOptions(),
       keyPrimitive,
     );
-    await abortsAtRunTime(
+    // (#8441) An array's species is constructed.
+    await agreesWithNode(
       `var a = [1, 2], C = {};
 a.constructor = C;
-C[Symbol.species] = function () { return [9]; };
+C[Symbol.species] = function () { return [9, 9, 9]; };
 var out = a.filter(function () { return true; }).join();`,
+      true,
       runnerOptions(),
-      "an object's @@species, which the realm does not honour",
     );
   },
   SLOW,
