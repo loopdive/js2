@@ -63,6 +63,47 @@ export function truncatedNumber(
 }
 
 /**
+ * (#8512) The relative position of `value` into `result` (e.g. §23.1.3.1 steps 3-5): ToIntegerOrInfinity of it, counted
+ * from `length` where it is negative, with no clamp; 0 for an absent `value`.
+ */
+export function relativePosition(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch" | "toNumber" | "intrinsic">,
+  instr: IrInstr,
+  value: IrValueId | undefined,
+  length: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  if (value === undefined) return [numberConst(0, result)];
+  const whole = b.fresh();
+  return [
+    ...truncatedNumber(b, instr, value, whole),
+    ...bySign(
+      b,
+      whole,
+      (r) => [{ kind: "binary", op: "f64.add", lhs: length, rhs: whole, result: r, resultType: F64 }],
+      (r) => nonNegative(b, whole, r),
+      result,
+    ),
+  ];
+}
+
+/** `negative` where the Number `value` is below 0, else `otherwise` (NaN included), into the Number `result`. */
+function bySign(
+  b: Pick<ObjectStaticBuilders, "fresh" | "branch">,
+  value: IrValueId,
+  negative: (result: IrValueId) => IrInstr[],
+  otherwise: (result: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const [zero, below] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(0, zero),
+    { kind: "binary", op: "f64.lt", lhs: value, rhs: zero, result: below, resultType: BOOLEAN },
+    b.branch(below, negative, otherwise, result, F64),
+  ];
+}
+
+/**
  * The relative index of `value` into `result` (e.g. §23.1.3.28 steps 4-5): ToIntegerOrInfinity of it, counted from
  * `length` where it is negative, clamped to `[0, length]`; 0 for an absent `value`, as for `undefined`.
  * String.prototype's positions take the same step on i32 (`relative` in `string-positions.ts`): a string's length fits
@@ -76,7 +117,7 @@ export function relativeIndex(
   result: IrValueId,
 ): IrInstr[] {
   if (value === undefined) return [numberConst(0, result)];
-  const [whole, zero, negative] = [b.fresh(), b.fresh(), b.fresh()];
+  const whole = b.fresh();
   // At least 0 either way (NaN and -0 included); a whole value past `length` is `length`.
   const within = (moved: (into: IrValueId) => IrInstr) => (r: IrValueId) => {
     const at = b.fresh();
@@ -91,12 +132,7 @@ export function relativeIndex(
     resultType: F64,
   }));
   const fromStart = within((at) => b.intrinsic(instr, "math.min", [whole, length], at));
-  return [
-    ...truncatedNumber(b, instr, value, whole),
-    numberConst(0, zero),
-    { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: negative, resultType: BOOLEAN },
-    b.branch(negative, fromEnd, fromStart, result, F64),
-  ];
+  return [...truncatedNumber(b, instr, value, whole), ...bySign(b, whole, fromEnd, fromStart, result)];
 }
 
 /**

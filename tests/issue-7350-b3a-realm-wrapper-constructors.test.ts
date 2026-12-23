@@ -170,8 +170,8 @@ var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty
   it(
     "still refuses an actual omitted own property",
     async () => {
-      expect(await refusal("var out = String.fromCodePoint;", runnerOptions())).toContain(
-        "String.fromCodePoint is not reachable on this path yet",
+      expect(await refusal("var out = String.raw;", runnerOptions())).toContain(
+        "String.raw is not reachable on this path yet",
       );
     },
     SLOW,
@@ -182,7 +182,7 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
     ["a static's read", "var p = Number.isNaN;", "Number.isNaN is not reachable on this path yet (#7350 B3bc)"],
-    ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
+    ["a static's call", "var p = String.raw({ raw: [] });", "String.raw is not reachable on this path yet"],
     ["a write of a key it lacks", "Number.isNaN = 1;", "Number.isNaN is not reachable on this path yet"],
     // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
     [
@@ -244,16 +244,10 @@ var out = String(present && owns.call(p, "valueOf") && owns.call(described, "val
   // A dynamic query of a key the realm lacks (through a variable) aborts, inside `try` / `catch` and inside an
   // `assert.throws`-shaped function alike: never caught, never `undefined`.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\nvar S = String;\n`;
-  it.each([
-    ["S.prototype", "return S.prototype;"],
-    ["Object.getOwnPropertyDescriptor(S, 'prototype')", 'return Object.getOwnPropertyDescriptor(S, "prototype");'],
-    ["S.prototype = 1", "S.prototype = 1;"],
-    ["Object.defineProperty(S, 'prototype', …)", 'Object.defineProperty(S, "prototype", {value: 1});'],
-    ["({}) instanceof S", "return ({}) instanceof S;"],
-    ["a static of Number through a variable", "var N = Number; return N.isNaN;"],
-  ])(
-    "aborts %s",
-    async (_label, statement) => {
+  it(
+    "aborts a static of Number through a variable",
+    async () => {
+      const statement = "var N = Number; return N.isNaN;";
       await abortsAtRunTime(`${CHECK}var out = check(function () { ${statement} });${CALLS}`, runnerOptions());
       await abortsAtRunTime(
         `${CHECK}var out; try { (function () { ${statement} })(); } catch (e) { out = e; }${CALLS}`,
@@ -263,19 +257,25 @@ var out = String(present && owns.call(p, "valueOf") && owns.call(described, "val
     SLOW,
   );
 
-  // A call through a variable reaches the dispatcher, whose built-in arm is the run-time abort (as G1).
+  // The constructor's `prototype` and its [[Construct]] through a variable answer as the host's. (#8357) Its
+  // `Object.defineProperty(S, "prototype", …)` and a wrapper's call through a variable fail emission.
   it(
-    "aborts a call and a construct through a variable",
-    async () => {
-      await abortsAtRunTime(
-        `var B = Boolean; var out; try { out = B(1); } catch (e) { out = e; }${CALLS}`,
+    "answers the prototype and a construct through a variable",
+    () =>
+      agreesWithNode(
+        `var S = String;
+var d = Object.getOwnPropertyDescriptor(S, "prototype");
+S.prototype = 1;
+var out = [
+  S.prototype === String.prototype,
+  d.value === String.prototype && !d.writable && !d.enumerable && !d.configurable,
+  ({}) instanceof S,
+  typeof new S("a"),
+].join();${CALLS}`,
+        true,
         runnerOptions(),
-      );
-      await abortsAtRunTime(
-        `var S = String; var out; try { out = new S("a"); } catch (e) { out = e; }${CALLS}`,
-        runnerOptions(),
-      );
-    },
+        freshRealmOut,
+      ),
     SLOW,
   );
 });
