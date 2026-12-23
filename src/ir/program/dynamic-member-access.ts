@@ -8,7 +8,7 @@
  *
  * (#7561) Where the program can obtain a wrapper prototype (`ProgramObjects.wrappers`) it can change it, so a
  * primitive of that kind reads through the realm's prototype (§7.3.2 GetV: [[Get]] with the primitive as receiver),
- * and a write meeting a key on it is the run-time abort (§10.1.9.2 step 2.b, a setter's call, is #7350 B3b-2). A
+ * and a write calls a setter on it, or fails (§10.1.9.2 step 2.b). A
  * String object's index keys are virtual: the realm's own-property lookup answers them (#7350 B3c).
  */
 import type { IntrinsicId } from "../core/intrinsics.js";
@@ -568,14 +568,11 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
         return refused(`Cannot assign to read only property 'length' of string`)(r);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
-      // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
-      const [base, found] = [b.fresh(), b.fresh()];
-      const held = (s: IrValueId) =>
-        b.abort(instr, `${access.operation} of ${article(kind)} whose prototype chain holds the key`, s);
+      const [base, called] = [b.fresh(), b.fresh()];
       return [
         ...b.realmIntrinsic(prototype, base),
-        realmCall("js.object.has", [base, instr.key], found),
-        b.branch(found, held, absent, r, b.carrier),
+        realmCall("js.object.set-primitive", [base, instr.key, site.mode.value, instr.recv], called),
+        b.branch(called, (s) => [unread(s)], absent, r, b.carrier),
       ];
     },
   };

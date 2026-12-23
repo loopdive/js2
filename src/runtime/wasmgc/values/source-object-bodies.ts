@@ -281,25 +281,16 @@ type SourceObjectSetOperands = Pick<
   StorageLookupOperands &
   AccessorCallOperands;
 /**
- * (#7354 O3) `js.object.set(object, key, value, receiver)`: OrdinarySet (§10.1.9.2) over the kernel's own-property find
- * and lookup, the walk `get` takes. (#7354 F1b) An own writable data property of the receiver is updated with
- * `{ [[Value]] }` alone, so its attributes stay (a function's non-enumerable `prototype`, a prototype's
- * `constructor`); an inherited writable data property, or none (absent, or a miss at the realm's Object.prototype,
- * which every caller's key refusal makes a true miss), is CreateDataProperty on the receiver. A function's own
- * properties live in its bag, the storage both finds and defines use; (#7354 O1) an ordinary object's is itself. A
- * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
- * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
- * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
- * fixed bag aborts (`beforeEffectiveWrite`). Creating a property on a non-extensible receiver answers false; the check is
- * emitted only where the program can make an object non-extensible (`nonExtensibleObjects`).
+ * A found property of an OrdinarySet whose value is local 2 and whose receiver is local 3: (#7354 O1) an accessor
+ * without a setter answers false, (#7354 O2) one with a setter calls it and answers true; a read-only data property
+ * answers false, and a writable one goes on.
  */
-export function buildSourceObjectSetDefinition(
-  d: SourceObjectSetOperands,
-  /** (#7352) Where the realm holds arrays: its array define, which answers the define on an array receiver. */
-  arrayDefine?: FuncHandle,
-  stringWrapperType?: TypeHandle,
-): SourceObjectDefinition {
-  const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
+function refuseUnlessWritable(
+  d: Pick<SourceObjectSetOperands, "entryTypeIdx"> & AccessorCallOperands,
+  entry: number,
+  setter: number,
+  vector: number,
+): Instr[] {
   const entryFlag = (flag: number): Instr[] => [
     { op: "local.get", index: entry },
     { op: "ref.as_non_null" },
@@ -307,9 +298,7 @@ export function buildSourceObjectSetDefinition(
     { op: "i32.const", value: flag },
     { op: "i32.and" },
   ];
-  // A found property: (#7354 O1) an accessor without a setter answers false, (#7354 O2) one with a setter calls it
-  // and answers true; a read-only data property answers false.
-  const requireWritable: Instr[] = [
+  return [
     ...entryFlag(flags.accessor),
     {
       op: "if",
@@ -332,6 +321,29 @@ export function buildSourceObjectSetDefinition(
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
+}
+
+/**
+ * (#7354 O3) `js.object.set(object, key, value, receiver)`: OrdinarySet (§10.1.9.2) over the kernel's own-property find
+ * and lookup, the walk `get` takes. (#7354 F1b) An own writable data property of the receiver is updated with
+ * `{ [[Value]] }` alone, so its attributes stay (a function's non-enumerable `prototype`, a prototype's
+ * `constructor`); an inherited writable data property, or none (absent, or a miss at the realm's Object.prototype,
+ * which every caller's key refusal makes a true miss), is CreateDataProperty on the receiver. A function's own
+ * properties live in its bag, the storage both finds and defines use; (#7354 O1) an ordinary object's is itself. A
+ * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
+ * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
+ * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
+ * fixed bag aborts (`beforeEffectiveWrite`). Creating a property on a non-extensible receiver answers false; the check is
+ * emitted only where the program can make an object non-extensible (`nonExtensibleObjects`).
+ */
+export function buildSourceObjectSetDefinition(
+  d: SourceObjectSetOperands,
+  /** (#7352) Where the realm holds arrays: its array define, which answers the define on an array receiver. */
+  arrayDefine?: FuncHandle,
+  stringWrapperType?: TypeHandle,
+): SourceObjectDefinition {
+  const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
+  const requireWritable = refuseUnlessWritable(d, entry, setter, vector);
   // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
   // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
   const ordinaryDefine = (word: number): Instr[] => [
@@ -443,6 +455,39 @@ export function buildSourceObjectSetDefinition(
     ],
   };
 }
+
+/**
+ * `js.object.set-primitive(object, key, value, receiver)`: OrdinarySet of a primitive receiver, whose chain starts at
+ * its wrapper prototype `object`. A setter on the chain is called with the primitive; every other property, and none,
+ * answers false, since only an object can get the value (§10.1.9.2 step 2.b).
+ */
+export function buildPrimitiveSetDefinition(d: SourceObjectSetOperands): SourceObjectDefinition {
+  const [status, entry, setter, vector] = [4, 5, 6, 7];
+  return {
+    locals: [
+      { name: "status", type: { kind: "i32" } },
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      { name: "setter", type: { kind: "externref" } },
+      { name: "vector", type: { kind: "externref" } },
+    ],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "local.get", index: 1 },
+      { op: "call", funcIdx: d.lookup },
+      { op: "local.set", index: entry },
+      { op: "local.tee", index: status },
+      { op: "i32.const", value: 1 },
+      { op: "i32.eq" },
+      { op: "if", blockType: { kind: "empty" }, then: refuseUnlessWritable(d, entry, setter, vector) },
+      { op: "local.get", index: status },
+      { op: "i32.const", value: 2 },
+      { op: "i32.gt_u" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+      { op: "i32.const", value: 0 },
+    ],
+  };
+}
+
 /**
  * Read the kernel's HasProperty status. The probe contract allows an incomplete root so its caller can supply a
  * fallback. A resolved property observation requires a definite answer. Both trap on an unavailable receiver.
