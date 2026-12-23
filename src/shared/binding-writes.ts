@@ -537,6 +537,13 @@ export function isStoreTarget(target: ts.Expression): boolean {
   return storingRootOf(target) !== undefined;
 }
 
+/** True when `target` is stored into and its old value is not read: not a compound or logical assignment, nor `++`. */
+export function isStoreOnlyTarget(target: ts.Expression): boolean {
+  const root = storingRootOf(target);
+  if (root === undefined || ts.isPrefixUnaryExpression(root) || ts.isPostfixUnaryExpression(root)) return false;
+  return !ts.isBinaryExpression(root) || root.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+}
+
 /** `target = v`: a plain assignment, not compound, logical or destructuring. */
 export function isPlainAssignmentTarget(target: ts.Expression): boolean {
   const user = outermostParenthesized(target).parent;

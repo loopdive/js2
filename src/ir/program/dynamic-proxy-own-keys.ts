@@ -16,7 +16,8 @@ import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { forEachKey } from "./own-key-loop.js";
 import { ownKeyList, unlessStringObject } from "./own-property-guards.js";
-import { invariant, ordinaryTarget, ownDescriptor, unless } from "./proxy-target-checks.js";
+import { ownDescriptor, unlessDescriptorFlag } from "./dynamic-descriptor-objects.js";
+import { invariant, ordinaryTarget } from "./proxy-target-checks.js";
 
 const TRAP = "ownKeys";
 const PROPERTY_KEYS: readonly CarrierKind[] = ["string", "symbol"];
@@ -90,7 +91,7 @@ function checkAgainstTarget(
     const [present, descriptor, missing] = [b.fresh(), b.fresh(), b.fresh()];
     const required: Arm = (r) => [
       realmCall("js.object.own-descriptor", [target, key], descriptor),
-      ...unless(b, instr, descriptor, "configurable", holds, r),
+      ...unlessDescriptorFlag(b, instr, descriptor, "configurable", holds, r),
     ];
     return [
       realmCall("js.object.has", [seen, key], present),

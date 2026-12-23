@@ -7,6 +7,8 @@ import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource, type MultiTypedAST } from "../src/checker/index.js";
+import { lowerPreparedProgram } from "../src/compiler/prepared-lowering.js";
+import { resolveCompileTargetProfile } from "../src/target-profile.js";
 import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import {
   prepareIrProgramPresentation,
@@ -248,11 +250,12 @@ console.log(JSON.stringify(${JSON.stringify(COUNTED_CALLS)}.map(call => accumula
   }
 }
 
-function physicalSnapshot(module: WasmModule) {
+function physicalSnapshot(module: WasmModule, options: CompileOptions) {
   return {
     module,
     state: structuredClone(module),
-    bytes: emitBinary(gcModule(module)),
+    // The program passes run at the lowering, so the expected bytes are the lowered snapshot's.
+    bytes: emitBinary(lowerPreparedProgram(module, resolveCompileTargetProfile(options), undefined)),
     collections: {
       functions: module.functions,
       types: module.types,
@@ -477,7 +480,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
         let before: ReturnType<typeof physicalSnapshot> | undefined;
         const emit = vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementation((accepted) => {
           const emitted = originalEmit(accepted);
-          before = physicalSnapshot(emitted.module);
+          before = physicalSnapshot(emitted.module, current.options);
           return emitted;
         });
         const events: PreparedIrProgramObservation[] = [];
@@ -601,7 +604,8 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
         unsubscribe();
       }
     });
-    it(`executes non-idempotent deferred ${backend} startup zero, once, and deliberately twice`, () => {
+    // (#8016) A standalone module is closed until start-up ran, and runs it once.
+    it(`executes non-idempotent deferred ${backend} startup zero, once, and never twice`, () => {
       const result = artifacts(input(VISITS, backend, { deferTopLevelInit: true }));
       expect(result.startup.kind).toBe("deferred-export");
       if (result.startup.kind !== "deferred-export") throw new Error("missing deferred startup disposition");
@@ -612,16 +616,13 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
         desc: { kind: "func", index: result.startup.adapterIndex },
       });
       expect(result.artifacts.hasTopLevelStatements).toBe(true);
-      const once = instantiate(result);
-      expect(callable(once.exports, "read")()).toBe(0);
-      callable(once.exports, result.startup.exportName)();
-      expect(callable(once.exports, "read")()).toBe(1);
-      const twice = instantiate(result);
-      expect(callable(twice.exports, "read")()).toBe(0);
-      callable(twice.exports, result.startup.exportName)();
-      expect(callable(twice.exports, "read")()).toBe(1);
-      callable(twice.exports, result.startup.exportName)();
-      expect(callable(twice.exports, "read")()).toBe(2);
+      const { exports } = instantiate(result);
+      const read = callable(exports, "read");
+      expect(read).toThrow("unreachable");
+      callable(exports, result.startup.exportName)();
+      expect(read()).toBe(1);
+      callable(exports, result.startup.exportName)();
+      expect(read()).toBe(1);
     });
     it(`executes automatic ${backend} startup once through native and actual generated-helper wiring`, async () => {
       const result = artifacts(input(VISITS, backend));

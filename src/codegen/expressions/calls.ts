@@ -3,6 +3,7 @@
  * Call expression compilation: direct calls, optional calls, closure calls,
  * property method calls, IIFEs, and conditional callees.
  */
+import { closureResultSlot } from "../strict-eq-stale-type.js";
 import { toUint16Body } from "../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { hoistParameterEvalVars } from "./eval-param-scope-hoist.js"; // (#6774 S7)
 import { referencesOwnNewTarget } from "../../shared/new-target-reads.js"; // (#6774 S4)
@@ -8936,7 +8937,7 @@ function compileExpressionCallee(
     const runtimeSigParams = runtimeSignatureParameters(sig);
     const sigParamCount = runtimeSigParams.length;
     const sigRetType = ctx.checker.getReturnTypeOfSignature(sig);
-    const sigRetWasm = isVoidType(sigRetType) ? null : resolveWasmType(ctx, sigRetType);
+    const sigRetWasm = isVoidType(sigRetType) ? null : closureResultSlot(ctx, sig, resolveWasmType(ctx, sigRetType));
     const sigParamWasmTypes: ValType[] = [];
     for (let i = 0; i < sigParamCount; i++) {
       const paramType = ctx.checker.getTypeOfSymbol(runtimeSigParams[i]!);

@@ -17,6 +17,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import type { LowerLibraryFunction } from "./native-library-rows.js";
 import { sourceFunctionRows } from "./native-source-function-rows.js";
 import { descriptorReaders } from "./native-descriptor-readers.js";
 import { fillMathRandom, reserveMathRandom, type MathRandomReservations } from "./native-math-random.js";
@@ -24,6 +25,7 @@ import {
   bindArgumentDefinition,
   argumentCellAccessDefinition,
 } from "../../../runtime/wasmgc/values/mapped-argument-bodies.js";
+import { bindExportDefinition } from "../../../runtime/wasmgc/values/module-namespace-bodies.js";
 import {
   ASCII_TOKEN_REGION_BITMAP,
   ASCII_TOKEN_REGION_PARAMETERS,
@@ -69,7 +71,7 @@ import {
   buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
-  buildSourceObjectHasDefinition,
+  buildPrimitiveSetDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
   buildSourceObjectUnheldDefinition,
@@ -143,6 +145,7 @@ import {
   readBuiltinRealmGlobal,
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
+  heldPrototype,
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
   nativeBuiltinFunctionSingletonBindings,
@@ -192,8 +195,10 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import { COLLECTION_STORAGE_ROWS, type CollectionStorageDependencies } from "./native-realm-collections.js";
 import { DATE_ROWS } from "./native-realm-dates.js";
 import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./native-realm-generators.js";
+import { DISPOSABLE_STORAGE_ROWS, type DisposableStorageDependencies } from "./native-realm-disposables.js";
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROPERTY_OPERATION_ROWS } from "./native-property-operations.js";
+import { PRIVATE_ELEMENT_ROWS } from "./native-realm-private-elements.js";
 import { PROXY_ROWS, proxyOperand, realmCallableTest, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
@@ -201,7 +206,11 @@ import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
-import { type reserveNativeRealmRegExpMatch, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import {
+  adoptRegExpMatcher,
+  type reserveNativeRealmRegExpMatch,
+  type reserveNativeRealmRegExpResources,
+} from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import { withTypedArrayAccessOf, type NativeRealmBuffers } from "./native-realm-buffers.js";
 import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
@@ -213,6 +222,7 @@ export interface NativeSourceObjectDependencies
     CollectionStorageDependencies,
     GeneratorStorageDependencies,
     IteratorStorageDependencies,
+    DisposableStorageDependencies,
     ProxyDependencies,
     PromiseDependencies {
   readonly intrinsicSelectors: ReadonlySet<number>;
@@ -320,12 +330,13 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: RecordHelpers | undefined,
   own: readonly FuncHandle[],
+  lowerLibrary: LowerLibraryFunction,
 ) => NeutralFunction & Readonly<{ intrinsicValues?: readonly IntrinsicValue[]; ordinaryHits?: number }>;
 /**
  * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
  * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
  * no helper is reserved. (#8297) A helper is reserved once however many rows list it (Date's calendar conversions),
- * and `needs` names the helpers its own body calls (the formatter's civil-from-days): its body gets their functions,
+ * and `needs` names the helpers its own body calls (the formatter's civil date): its body gets their functions,
  * in that order.
  */
 interface OwnHelper {
@@ -336,6 +347,7 @@ interface OwnHelper {
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
     needs: readonly FuncHandle[],
+    lowerLibrary: LowerLibraryFunction,
   ) => NeutralFunction & { readonly ordinaryHits?: number };
   readonly servedAs?: OrdinaryObjectRuntimeFeature;
 }
@@ -589,6 +601,10 @@ const ROWS = {
     binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
     literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
   },
+  "js.object.regexp-adopt-matcher": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ regexp }) => adoptRegExpMatcher(regexp ?? fail("missing RegExp storage")),
+  },
   "js.object.try-regexp-line-terminator-range": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
     literals: ["exec", "slice", "lastIndex", REGEXP_LINE_TERMINATOR_SOURCE],
@@ -603,9 +619,7 @@ const ROWS = {
         !regexp ||
         !stringPrototype ||
         !regexpPrototype ||
-        !ids.has(slice) ||
-        !ids.has(REGEXP_TEST_ID) ||
-        !ids.has(REGEXP_EXEC_ID)
+        [slice, REGEXP_TEST_ID, REGEXP_EXEC_ID].some((id) => !ids.has(id))
       )
         return { locals: [], body: [{ op: "i32.const", value: -1 }] };
       const key = literalKey(tx, deps);
@@ -679,7 +693,9 @@ const ROWS = {
   ...COLLECTION_STORAGE_ROWS,
   ...GENERATOR_STORAGE_ROWS,
   ...ITERATOR_STORAGE_ROWS,
+  ...DISPOSABLE_STORAGE_ROWS,
   ...PROXY_ROWS,
+  ...PRIVATE_ELEMENT_ROWS,
   ...BIGINT_OPERATOR_ROWS,
   ...PROMISE_ROWS,
   "js.object.try-ascii-token-region": {
@@ -928,6 +944,15 @@ const ROWS = {
         nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
       ),
   },
+  "js.object.bind-export": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },
+    body: ({ kernel, layouts, descriptors }) =>
+      bindExportDefinition({
+        entryTypeIdx: layouts.propEntry.typeIndex,
+        findOwn: kernel.functions.findOwn.handle,
+        defineAccessor: descriptors.defineAccessor.handle,
+      }),
+  },
   "js.object.read-parameter": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ layouts }) => argumentCellAccessDefinition(layouts.propEntry.typeIndex, false),
@@ -989,12 +1014,12 @@ const ROWS = {
     literals: WELL_KNOWN_SYMBOL_DESCRIPTIONS,
   },
   ...PROPERTY_OPERATION_ROWS,
+  "js.object.set-primitive": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => buildPrimitiveSetDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
   [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
   [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
-  "js.object.has-resolved": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
-  },
   "js.object.global-binding-object": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => {
@@ -1185,7 +1210,7 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
     body: (dependencies, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const prototype = (kind: string) => d.objects.find(({ id }) => id === `%${kind}.prototype%`)!.global;
+      const prototype = (kind: string) => heldPrototype(d.objects, `%${kind}.prototype%`);
       const held = wrapperKinds(dependencies, tx);
       return buildWrapperCreateDefinition({
         ...held,
@@ -1491,6 +1516,7 @@ export function nativeSourceObjectReservationInventory(
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
+  lowerLibrary: LowerLibraryFunction,
 ): ReadonlyMap<number, readonly NeutralInstr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
@@ -1510,7 +1536,7 @@ export function fillNativeSourceObjectResources(
   if (owner.random) fillMathRandom(tx, owner.random);
   for (const [helper, token] of owner.helpers) {
     const needs = (helper.needs ?? []).map((need) => owner.helpers.get(need)!.handle);
-    const definition = helper.body(owner.dependencies, tx, needs);
+    const definition = helper.body(owner.dependencies, tx, needs, lowerLibrary);
     const { servedAs } = helper;
     tx.fillFunction(token, servedAs ? withTypedArrayAccessOf(owner.dependencies, servedAs, definition) : definition);
   }
@@ -1519,7 +1545,7 @@ export function fillNativeSourceObjectResources(
     const adapter = adapterOf(feature);
     if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
-    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own);
+    const { body, intrinsicValues, ...rest } = adapter.body(owner.dependencies, tx, handles, own, lowerLibrary);
     tx.fillFunction(token, withTypedArrayAccessOf(owner.dependencies, feature, { ...rest, body }));
     for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }

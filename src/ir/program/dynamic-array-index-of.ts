@@ -5,7 +5,6 @@ import { wherePositive, type ElementsOf } from "./dynamic-array-like.js";
 import { getIndex, hasIndex } from "./dynamic-index-operations.js";
 import { ascending, descending, DOWN, indexSearch, UP, type Bounds, type Direction } from "./dynamic-index-loop.js";
 import { nonNegative, relativeIndex, truncatedNumber } from "./dynamic-number-steps.js";
-import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { passedArgument, realmCall } from "./dynamic-realm-calls.js";
 import { boxedBoolean } from "./dynamic-value-chains.js";

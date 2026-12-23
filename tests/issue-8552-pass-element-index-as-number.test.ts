@@ -149,6 +149,26 @@ log("for in", function () { var a = [1, 2, 3], seen = ""; for (var k in a) { see
 );
 
 agrees(
+  "the array methods of a program with a proxy, on an array and on the proxy",
+  `var trace = [];
+var handler = {
+  get: function (t, k, r) { trace.push("get " + typeof k + " " + String(k)); return Reflect.get(t, k, r); },
+  has: function (t, k) { trace.push("has " + typeof k + " " + String(k)); return Reflect.has(t, k); },
+  set: function (t, k, v) { trace.push("set " + typeof k + " " + String(k)); t[k] = v; return true; },
+  deleteProperty: function (t, k) { trace.push("delete " + typeof k + " " + String(k)); return delete t[k]; },
+};
+function run(name, list) {
+  trace = [];
+  var answers = [list.indexOf(3), list.lastIndexOf(1), list.includes(undefined), list.join("-")];
+  answers.push(list.reduce(function (a, b) { return a + b; }), list.pop(), list.shift(), list.reverse().join());
+  answers.push(list.length, 1 in list, 5 in list);
+  print(name + " " + answers.join("|") + " " + trace.join());
+}
+run("array", [1, 2, 3, , 5]);
+run("proxy", new Proxy([1, 2, 3, , 5], handler));`,
+);
+
+agrees(
   "a proxy's traps get the text of the index",
   `${LOG}var handler = {
   get: function (t, k, r) { trace += " get " + typeof k + k; return k === "length" ? t.length : k === "0" ? t[0] : k === "1" ? t[1] : k === "2" ? t[2] : k; },
@@ -247,4 +267,48 @@ log("fixed element pop", function () { var a = [2, 1]; Object.defineProperty(a, 
 log("callback shrinks", function () { var a = [1, 2, 3, 4], t = ""; a.forEach(function (v) { t += v; a.length = 2; }); return t; });
 log("callback grows", function () { var a = [1, 2], t = ""; a.map(function (v) { t += v; a.push(v); return v; }); return t + a.length; });
 log("callback deletes", function () { var a = [1, 2, 3], t = ""; a.forEach(function (v, i) { t += v; delete a[i + 1]; }); return t; });`,
+);
+
+agrees(
+  "an index with another receiver, on a primitive and on a proxy that a constructor or a prototype brings",
+  `${LOG}${SHOW}${KEYS}var other = {};
+log("Reflect.set receiver", function () { return [Reflect.set([1, 2], 1, "w", other), other[1], keys(other)].join(); });
+log("Reflect.set receiver setter", function () { var o = { set 0(v) { trace += "s" + (this === other) + v; } }; return Reflect.set(o, 0, 5, other); });
+log("Reflect.set read only", function () { return Reflect.set(Object.freeze([1]), 0, 2, {}); });
+log("Reflect.set itself", function () { var a = [1]; return [Reflect.set(a, 0, 2, a), Reflect.set(a, 3, 4), a.length, a[0]].join(); });
+log("Reflect.get receiver", function () { var o = { get 0() { return this === other; } }; return Reflect.get(o, 0, other); });
+Object.defineProperty(String.prototype, "1", { configurable: true, set: function (v) { "use strict"; trace += typeof this + v; } });
+Object.defineProperty(Number.prototype, "1", { configurable: true, set: function (v) { "use strict"; trace += typeof this + v; } });
+log("string past its end", function () { var s = "a"; s[1] = 7; return s; });
+log("string own index", function () { var s = "ab"; s[1] = 7; return s; });
+log("strict string own index", function () { "use strict"; var s = "ab"; s[1] = 7; return s; });
+log("number", function () { var n = 5; n[1] = 8; return n; });
+log("strict number without a setter", function () { "use strict"; var n = 5; n[2] = 8; return n; });
+var defined = "";
+function Made() { return new Proxy({}, { defineProperty: function (t, k, d) { defined += typeof k + k + "=" + d.value + d.writable + ";"; return Reflect.defineProperty(t, k, d); } }); }
+log("Array.from into a proxy", function () { var p = Array.from.call(Made, ["x", "y"]); return p[1] + p.length + defined; });
+log("Array.of into a proxy", function () { defined = ""; var p = Array.of.call(Made, "x"); return p[0] + p.length + defined; });
+log("Array.from into a refusing proxy", function () { return Array.from.call(function () { return new Proxy({}, { defineProperty: function () { return false; } }); }, [1]); });
+log("proxy as prototype", function () {
+  var o = Object.create(new Proxy({ 3: "three" }, { get: function (t, k, r) { trace += typeof k + String(k) + (r === o); return t[k]; } }));
+  o[0] = "own";
+  return [o[0], o[3], 3 in o, 0 in o, delete o[0], o[0]].join();
+});`,
+);
+
+agrees(
+  "entries by their index: an array, an array-like, a proxy and no object",
+  `${LOG}${SHOW}${KEYS}function traced(target) {
+  return new Proxy(target, { get: function (t, k) { trace += "g" + typeof k + String(k); return t[k]; } });
+}
+log("fromEntries", function () { var o = Object.fromEntries([["a", 1], { 0: "b", 1: 2 }, traced(["c", 3]), new String("de")]); return [keys(o), o.a, o.b, o.c, o.d].join(); });
+log("fromEntries of no object", function () { return Object.fromEntries([1]); });
+log("Map", function () { var m = new Map([["a", 1], traced(["c", 3])]); return [m.size, m.get("a"), m.get("c")].join(); });
+log("groupBy", function () { var g = Object.groupBy([1, 2, 3, 4], function (n, i) { return i % 2 ? "odd" : "even"; }); return g.even.join() + "|" + g.odd.join(); });
+log("match of an exec", function () {
+  var r = /b/g, left = 2;
+  r.exec = function () { return left-- ? traced(["m" + left]) : null; };
+  return r[Symbol.match]("abab").join();
+});
+log("matchAll", function () { var all = ""; for (var m of "abcb".matchAll(/b/g)) all += m[0] + m.index; return all; });`,
 );

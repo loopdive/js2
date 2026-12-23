@@ -24,6 +24,14 @@ export const numberConst = (value: number, result: IrValueId): IrInstr => ({
   resultType: F64,
 });
 
+/** The `null` carrier into `result`. */
+export const nullConst = (result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "null", ty: CARRIER },
+  result,
+  resultType: CARRIER,
+});
+
 /** The native string. */
 export const STRING: IrType = Object.freeze({ kind: "string" });
 
@@ -49,11 +57,11 @@ export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr
 });
 
 /**
- * (#7732) A Boolean of two f64s (`f64.eq`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`) or (#8109) two i32
+ * (#7732) A Boolean of two f64s (`f64.eq`, `f64.ge`, `f64.le`, `f64.lt`), two Booleans (`i32.and`, `i32.or`) or (#8109) two i32
  * codes (`i32.eq`) into `result`.
  */
 export const booleanOf = (
-  op: "f64.eq" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
+  op: "f64.eq" | "f64.ge" | "f64.le" | "f64.lt" | "i32.and" | "i32.or" | "i32.eq",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,

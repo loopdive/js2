@@ -10,13 +10,13 @@ import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 
-type OperationBuilders = Pick<ChainBuilders, "fresh" | "kinds">;
+type OperationBuilders = Pick<ChainBuilders, "branch" | "fresh" | "kinds">;
 
 /** ToString(`index`) of an integral Number as a property key, into `key`. */
-function indexKey(b: OperationBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
+export function indexKey(b: OperationBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
   const text = b.fresh();
   return [
     { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
@@ -24,28 +24,57 @@ function indexKey(b: OperationBuilders, index: IrValueId, key: IrValueId): IrIns
   ];
 }
 
-/** (#8541) `ordinary`, or `byKey` where `object` may be a proxy: a trap takes the element's key. */
+/**
+ * `ordinary` into `result`, or (#8541) `byKey` for a proxy, whose trap takes the element's key. The object is tested where it
+ * may be one: a key would take the elements of an ordinary array out of their dense storage.
+ */
 function operationAt(
   b: OperationBuilders,
   object: IrValueId,
   index: IrValueId,
-  ordinary: IrInstr,
-  byKey: (key: IrValueId) => IrInstr,
+  ordinary: (result: IrValueId) => IrInstr,
+  byKey: (key: IrValueId, result: IrValueId) => IrInstr,
+  result: IrValueId,
+  resultType: IrType,
 ): IrInstr[] {
-  if (!b.kinds.kindsOf(object).includes("proxy")) return [ordinary];
+  if (!b.kinds.kindsOf(object).includes("proxy")) return [ordinary(result)];
   const key = b.fresh();
-  return [...indexKey(b, index, key), byKey(key)];
+  const isProxy = b.fresh();
+  return [
+    realmCall("js.object.is-proxy", [object], isProxy),
+    b.branch(
+      isProxy,
+      (r) => [...indexKey(b, index, key), byKey(key, r)],
+      (r) => [ordinary(r)],
+      result,
+      resultType,
+    ),
+  ];
 }
 
 /** Get(`object`, `index`) into `value`. */
 export const getIndex = (b: OperationBuilders, object: IrValueId, index: IrValueId, value: IrValueId): IrInstr[] =>
-  operationAt(b, object, index, getBy(object, { index }, object, value), (key) =>
-    objectOperation(b, "get", [object, key, object], value),
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => getBy(object, { index }, object, r),
+    (key, r) => objectOperation(b, "get", [object, key, object], r),
+    value,
+    CARRIER,
   );
 
 /** HasProperty(`object`, `index`) into the Boolean `has`. */
 export const hasIndex = (b: OperationBuilders, object: IrValueId, index: IrValueId, has: IrValueId): IrInstr[] =>
-  operationAt(b, object, index, hasBy(object, { index }, has), (key) => objectOperation(b, "has", [object, key], has));
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => hasBy(object, { index }, r),
+    (key, r) => objectOperation(b, "has", [object, key], r),
+    has,
+    BOOLEAN,
+  );
 
 /** Set(`object`, `index`, `value`) into the Boolean `ok`. */
 export const setIndex = (
@@ -55,14 +84,26 @@ export const setIndex = (
   value: IrValueId,
   ok: IrValueId,
 ): IrInstr[] =>
-  operationAt(b, object, index, setBy(object, { index }, value, ok), (key) =>
-    objectOperation(b, "set", [object, key, value, object], ok),
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => setBy(object, { index }, value, r),
+    (key, r) => objectOperation(b, "set", [object, key, value, object], r),
+    ok,
+    BOOLEAN,
   );
 
 /** The [[Delete]] of `object` at `index` into the Boolean `deleted`. */
 export const deleteIndex = (b: OperationBuilders, object: IrValueId, index: IrValueId, deleted: IrValueId): IrInstr[] =>
-  operationAt(b, object, index, deleteBy(object, { index }, deleted), (key) =>
-    objectOperation(b, "delete", [object, key], deleted),
+  operationAt(
+    b,
+    object,
+    index,
+    (r) => deleteBy(object, { index }, r),
+    (key, r) => objectOperation(b, "delete", [object, key], r),
+    deleted,
+    BOOLEAN,
   );
 
 /** CreateDataPropertyOrThrow(`object`, `index`, `value`), no proxy's: the realm's define throws its TypeError. */

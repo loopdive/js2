@@ -6,70 +6,92 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { POSITION, VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
-import type { ReplaceMatch, Replacement } from "./regexp-symbol-replace.js";
+import type { ReplaceMatch, Replacement, Subject } from "./regexp-symbol-replace.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 import { codeUnitAt, indexOfLiteral, substringText } from "./string-operands.js";
 import { positions, type Positions } from "./string-positions.js";
+
+/** The match a template is read against: a RegExp's, or (#8429) a string search's, which has no captures. */
+export interface SubstitutionMatch extends Subject, Pick<ReplaceMatch, "matched" | "position"> {
+  readonly captures?: Captures;
+}
+
+interface Captures extends Pick<ReplaceMatch, "list" | "count"> {
+  /** The named captures as an object, or `undefined` where `unnamed` holds. */
+  readonly groups: IrValueId;
+  readonly unnamed: IrValueId;
+}
 
 /** The `$` of the template at the i32 `dollar`, read against `match`; the slot `reached` holds the i32 to read on from. */
 interface Reference {
   readonly template: IrValueId;
   readonly dollar: IrValueId;
   readonly reached: number;
-  readonly match: ReplaceMatch;
-  /** The named captures as an object, or `undefined` where `unnamed` holds. */
-  readonly groups: IrValueId;
-  readonly unnamed: IrValueId;
+  readonly match: SubstitutionMatch;
 }
 
 /** The replacement a string `replaceValue` gives: GetSubstitution of the string carrier `template`. */
 export const templateReplacement =
   (b: ObjectStaticBuilders, instr: IrInstr, template: IrValueId): Replacement =>
   (match, text) => {
-    const [unnamed, groups, from, literal, piece, rest, whole, tail, expanded] = Array.from({ length: 9 }, b.fresh);
-    const output = b.slot("substitution result", VALUE);
-    const reached = b.slot("substitution template position", { kind: "i32" });
-    const [start, search, end]: IrInstr[][] = [[], [], []];
-    const zero = positions(b.fresh, start).constant(0);
-    const dollar = indexOfLiteral(b, search, template, "$", from);
-    const p = positions(b.fresh, search);
-    const found = p.below(p.constant(-1), dollar);
-    const length = positions(b.fresh, end).length(whole);
+    const [unnamed, groups] = [b.fresh(), b.fresh()];
     return [
       ...b.anyKind(instr, ["undefined"], match.groups, unnamed),
       // The named captures become an object before any of the template is read (§22.2.6.11 step 15.l.i).
       b.branch(unnamed, (r) => [carried(match.groups, r)], groupsObject(b, instr, match.groups), groups, CARRIER),
-      ...emptyText(b, output),
-      ...start,
-      writeSlot(reached, zero),
-      {
-        kind: "while.loop",
-        cond: [readSlot(reached, from, I32), ...search],
-        condValue: found,
-        body: [
-          ...substringText(b, instr, template, from, dollar, literal),
-          ...appendText(b, instr, output, literal),
-          ...referenceText(b, instr, { template, dollar, reached, match, groups, unnamed })(piece),
-          ...appendText(b, instr, output, piece),
-        ],
-        result: null,
-        resultType: null,
-      },
-      readSlot(reached, rest, I32),
-      b.intrinsic(instr, "js.value.as_string", [template], whole),
-      ...end,
-      ...substringText(b, instr, template, rest, length, tail),
-      ...appendText(b, instr, output, tail),
-      readSlot(output, expanded, CARRIER),
-      b.intrinsic(instr, "js.value.as_string", [expanded], text),
+      ...substitution(b, instr, template, { ...match, captures: { ...match, groups, unnamed } }, text),
     ];
   };
+
+/** GetSubstitution of the string carrier `template` against `match`, the native string `text`. */
+export function substitution(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  template: IrValueId,
+  match: SubstitutionMatch,
+  text: IrValueId,
+): IrInstr[] {
+  const [from, literal, piece, rest, whole, tail, expanded] = Array.from({ length: 7 }, b.fresh);
+  const output = b.slot("substitution result", VALUE);
+  const reached = b.slot("substitution template position", POSITION);
+  const [start, search, end]: IrInstr[][] = [[], [], []];
+  const zero = positions(b.fresh, start).constant(0);
+  const dollar = indexOfLiteral(b, search, template, "$", from);
+  const p = positions(b.fresh, search);
+  const found = p.below(p.constant(-1), dollar);
+  const length = positions(b.fresh, end).length(whole);
+  return [
+    ...emptyText(b, output),
+    ...start,
+    writeSlot(reached, zero),
+    {
+      kind: "while.loop",
+      cond: [readSlot(reached, from, I32), ...search],
+      condValue: found,
+      body: [
+        ...substringText(b, instr, template, from, dollar, literal),
+        ...appendText(b, instr, output, literal),
+        ...referenceText(b, instr, { template, dollar, reached, match })(piece),
+        ...appendText(b, instr, output, piece),
+      ],
+      result: null,
+      resultType: null,
+    },
+    readSlot(reached, rest, I32),
+    b.intrinsic(instr, "js.value.as_string", [template], whole),
+    ...end,
+    ...substringText(b, instr, template, rest, length, tail),
+    ...appendText(b, instr, output, tail),
+    readSlot(output, expanded, CARRIER),
+    b.intrinsic(instr, "js.value.as_string", [expanded], text),
+  ];
+}
 
 const groupsObject =
   (b: ObjectStaticBuilders, instr: IrInstr, groups: IrValueId): Arm =>
@@ -84,19 +106,12 @@ const groupsObject =
  * as text.
  */
 function referenceText(b: ObjectStaticBuilders, instr: IrInstr, at: Reference): Arm {
-  const { template, dollar, match, unnamed } = at;
+  const { template, dollar, match } = at;
+  const { captures } = match;
   const itself = readOn(b, at, 1, (r) => [b.text("$", r)]);
-  const references: readonly (readonly [unit: string, text: Arm])[] = [
+  const references: [unit: string, text: Arm][] = [
     ["$", readOn(b, at, 2, (r) => [b.text("$", r)])],
-    [
-      "&",
-      readOn(
-        b,
-        at,
-        2,
-        listText(b, instr, match, (p) => p.constant(0)),
-      ),
-    ],
+    ["&", readOn(b, at, 2, nativeText(b, instr, match.matched))],
     [
       "`",
       readOn(
@@ -118,8 +133,12 @@ function referenceText(b: ObjectStaticBuilders, instr: IrInstr, at: Reference): 
         ]),
       ),
     ],
-    ["<", (r) => [b.branch(unnamed, itself, namedCapture(b, instr, at, itself), r, STRING)]],
   ];
+  if (captures !== undefined)
+    references.push([
+      "<",
+      (r) => [b.branch(captures.unnamed, itself, namedCapture(b, instr, at, captures, itself), r, STRING)],
+    ]);
   return (result) => {
     const body: IrInstr[] = [];
     const p = positions(b.fresh, body);
@@ -128,7 +147,7 @@ function referenceText(b: ObjectStaticBuilders, instr: IrInstr, at: Reference): 
     const chain = tests.reduceRight<Arm>(
       (otherwise, [same, text]) =>
         (r) => [b.branch(same, text, otherwise, r, STRING)],
-      numberedCapture(b, instr, at, unit, itself),
+      captures === undefined ? itself : numberedCapture(b, instr, at, captures, unit, itself),
     );
     return [...body, ...chain(result)];
   };
@@ -149,7 +168,7 @@ const subjectText =
   (
     b: ObjectStaticBuilders,
     instr: IrInstr,
-    match: ReplaceMatch,
+    match: SubstitutionMatch,
     range: (p: Positions, position: IrValueId, length: IrValueId) => readonly [start: IrValueId, end: IrValueId],
   ): Arm =>
   (result) => {
@@ -159,14 +178,12 @@ const subjectText =
     return [...body, ...substringText(b, instr, match.subject, start, end, result)];
   };
 
-/** The element of « matched, captures… » at the i32 `index` gives, empty where that capture is `undefined`. */
-const listText =
-  (b: ObjectStaticBuilders, instr: IrInstr, match: ReplaceMatch, index: (p: Positions) => IrValueId): Arm =>
+/** The native string `text` as an arm's own value. */
+const nativeText =
+  (b: ObjectStaticBuilders, instr: IrInstr, text: IrValueId): Arm =>
   (result) => {
-    const body: IrInstr[] = [];
-    const p = positions(b.fresh, body);
-    const [at, value] = [p.asNumber(index(p)), b.fresh()];
-    return [...body, ...getIndex(b, match.list, at, value), ...captureText(b, instr, value, result)];
+    const value = b.fresh();
+    return [carried(text, value), b.intrinsic(instr, "js.value.as_string", [value], result)];
   };
 
 /** ToString(`capture`) into `result`, empty for `undefined`. */
@@ -191,11 +208,18 @@ const [ZERO, DIGITS] = ["0".charCodeAt(0), 10];
  * else the one the first names. `itself` where it is no digit or names no capture.
  */
 const numberedCapture =
-  (b: ObjectStaticBuilders, instr: IrInstr, at: Reference, unit: IrValueId, itself: Arm): Arm =>
+  (
+    b: ObjectStaticBuilders,
+    instr: IrInstr,
+    at: Reference,
+    { list, count: captured }: Captures,
+    unit: IrValueId,
+    itself: Arm,
+  ): Arm =>
   (result) => {
     const body: IrInstr[] = [];
     const p = positions(b.fresh, body);
-    const count = p.integer(at.match.count);
+    const count = p.integer(captured);
     const zero = p.constant(ZERO);
     const first = p.sub(unit, zero);
     const second = codeUnitAt(b, body, at.template, p.add(at.dollar, p.constant(2)));
@@ -204,13 +228,22 @@ const numberedCapture =
     const index = p.select(twoDigits, both, first);
     const next = p.add(at.dollar, p.select(twoDigits, p.constant(3), p.constant(2)));
     const named = p.both(p.inRange(unit, ZERO, DIGITS), p.both(p.below(p.constant(0), index), p.below(index, count)));
-    const text: Arm = (r) => [writeSlot(at.reached, next), ...listText(b, instr, at.match, () => index)(r)];
+    const text: Arm = (r) => {
+      const read: IrInstr[] = [];
+      const [number, value] = [positions(b.fresh, read).asNumber(index), b.fresh()];
+      return [
+        writeSlot(at.reached, next),
+        ...read,
+        ...getIndex(b, list, number, value),
+        ...captureText(b, instr, value, r),
+      ];
+    };
     return [...body, b.branch(named, text, itself, result, STRING)];
   };
 
 /** `$<name>` of a match with named captures: Get(groups, name), or `itself` where no `>` closes the name. */
 const namedCapture =
-  (b: ObjectStaticBuilders, instr: IrInstr, at: Reference, itself: Arm): Arm =>
+  (b: ObjectStaticBuilders, instr: IrInstr, at: Reference, { groups }: Captures, itself: Arm): Arm =>
   (result) => {
     const body: IrInstr[] = [];
     const p = positions(b.fresh, body);
@@ -223,7 +256,7 @@ const namedCapture =
       return [
         writeSlot(at.reached, next),
         realmCall("js.object.string-substring", [at.template, start, close], name),
-        realmCall("js.object.get", [at.groups, name, at.groups], value),
+        realmCall("js.object.get", [groups, name, groups], value),
         ...captureText(b, instr, value, r),
       ];
     };

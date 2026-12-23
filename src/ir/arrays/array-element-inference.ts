@@ -2,6 +2,8 @@
 
 import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import { assignedIdentifier, isNonReferenceName, skipOuterExpressions } from "../../shared/binding-writes.js";
+import { isInitializerCode } from "../../shared/class-syntax.js";
+import { isFunctionScopeBoundary } from "../../shared/var-scopes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import type { ValType } from "../types.js";
 import { ANY_VECTOR_METHODS, type VectorMethodCall, vectorMethodCall } from "./vector-methods.js";
@@ -174,7 +176,7 @@ export function inferEmptyArrayElementTypes(
   const arrayCalls: ts.CallExpression[] = [];
   const localNames = new Set<string>();
 
-  const isNested = (node: ts.Node): boolean => node !== fn && isFunctionLikeBoundary(node) && !isInPlace(node);
+  const isNested = (node: ts.Node): boolean => node !== fn && runsApart(node) && !isInPlace(node);
   /** (#8537) The call answers an array: a new one, or its receiver. */
   const answersArray = (node: ts.Node): node is ts.CallExpression => {
     const result = methodOf(node)?.method.result;
@@ -596,17 +598,8 @@ function elementAccessKeepsInt32Layout(node: ts.ElementAccessExpression, isExact
   return true;
 }
 
-function isFunctionLikeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node)
-  );
-}
+/** Code that runs apart from the function around it, whose locals it captures. */
+const runsApart = (node: ts.Node): boolean => isFunctionScopeBoundary(node) || isInitializerCode(node);
 
 /** A use of the name's binding. A destructured name (`var [a] = x`) writes it, so it counts here too. */
 function isValueIdentifier(identifier: ts.Identifier): boolean {

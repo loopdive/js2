@@ -2,6 +2,13 @@
 import { orderedOwnKeys } from "./ordered-own-keys.js";
 import { symbolStorageIsComplete } from "./symbol-realm-bodies.js";
 import { detachMappedArgument } from "./mapped-argument-bodies.js";
+import {
+  moduleBindingDefineLocals,
+  moduleBindingDescriptor,
+  refuseModuleBindingAccessor,
+  relaxModuleBindingDefine,
+  whereModuleBinding,
+} from "./module-namespace-bodies.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
@@ -28,6 +35,8 @@ import { mayHaveUnstoredKey } from "./global-key-bodies.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
+  /** (#8162) Whether the program makes a module namespace object. */
+  readonly moduleBindings?: boolean;
   readonly entryTypeIdx: number;
   readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
@@ -401,9 +410,14 @@ export function buildBuiltinFunctionDefine(
   kind: "data" | "accessor" | "attributes",
 ): BuiltinFunctionDefinition {
   const count = kind === "accessor" ? 5 : kind === "data" ? 4 : 3;
+  const bindings = d.moduleBindings === true && kind !== "attributes";
+  const [value, word, entry, bits, getter, current] = [2, count - 1, count, count + 1, count + 2, count + 3];
+  const local = { value, word, entry, bits, current };
+  const adjustDefine = kind === "accessor" ? refuseModuleBindingAccessor : relaxModuleBindingDefine;
   return {
-    locals: [],
+    locals: bindings ? moduleBindingDefineLocals(d.entryTypeIdx) : [],
     body: [
+      ...(bindings ? adjustDefine(d, local, readModuleBinding(d, 0, entry, getter)) : []),
       ...beforeEffectiveWrite(d, bag(d)),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as NeutralInstr] : []),
       get(0),
@@ -495,21 +509,46 @@ export function buildBuiltinFunctionEntryGet(
     { op: "value.from_object" },
   ];
 }
+/** (#8162) The value of the exported binding whose entry is in `entry`: its getter's answer, or its throw. */
+export function readModuleBinding(
+  d: AccessorCallOperands & Pick<BuiltinFunctionPropertyOperands, "entryTypeIdx">,
+  receiver: number,
+  entry: number,
+  getter: number,
+): NeutralInstr[] {
+  return [
+    ...entryField(d, entry, PROP_ENTRY_FIELD.get),
+    { op: "value.from_object" },
+    set(getter),
+    ...buildAccessorCall(d, getter, receiver),
+  ];
+}
 /** Presence is returned independently from data undefined/null and absent accessor halves. */
 export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
+  const [entry, getter] = [2, 3];
   return {
-    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    locals: [
+      { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      ...(d.moduleBindings ? [{ name: "getter", type: { kind: "externref" } } as const] : []),
+    ],
     body: [
       get(0),
       get(1),
       call(d.findOwn),
-      { op: "local.tee", index: 2 },
+      { op: "local.tee", index: entry },
       { op: "object.is_null" },
       {
         op: "if",
         blockType: empty,
         then: [n(0), n(0), ...builtinUndefined(d), ...builtinUndefined(d), ...builtinUndefined(d), { op: "return" }],
       },
+      ...(d.moduleBindings
+        ? whereModuleBinding(
+            d.entryTypeIdx,
+            entry,
+            moduleBindingDescriptor(readModuleBinding(d, 0, entry, getter), () => builtinUndefined(d)),
+          )
+        : []),
       n(1),
       ...entryField(d, 2, 2),
       ...[1, 4, 5].flatMap((field): NeutralInstr[] => [...entryField(d, 2, field), { op: "value.from_object" }]),
