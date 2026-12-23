@@ -94,7 +94,7 @@ export function proxyConstruct(
           target,
           vector,
           newTarget,
-          "a forwarded proxy with a built-in constructor",
+          () => (s) => b.abort(instr, "a forwarded proxy with a built-in constructor", s),
           { readPrototype: prototypeReader(b, instr) },
         ),
     });

@@ -21,7 +21,14 @@ import {
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { requireBrand, requireReceiverBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, requiresNew, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  ownAllocation,
+  realmCall,
+  requiresNew,
+  typeErrorAnswer,
+  type Allocation,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { holdsObject, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
@@ -85,12 +92,14 @@ function byteBuffer(
   name: ByteBuffer,
   args: readonly IrValueId[],
   result: IrValueId,
+  allocate: Allocation = ownAllocation,
 ) {
   const [byteLength, options] = args;
   const { create: contract, varying } = BYTE_BUFFERS[name];
   const create: Arm = (r) => {
     const length = b.fresh();
-    return [...toIndex(b, instr, byteLength, length), realmCall(contract, [length], r)];
+    const make: Arm = (made) => [realmCall(contract, [length], made)];
+    return [...toIndex(b, instr, byteLength, length), ...allocate(make)(r)];
   };
   const object = options === undefined ? undefined : holdsObject(b, instr, options);
   if (object === undefined || object.known === false) return create(result);
@@ -100,14 +109,25 @@ function byteBuffer(
 
 /**
  * `new DataView(buffer, byteOffset, byteLength)`: the view to the buffer's end from the offset, then narrowed where a
- * length is given, each a RangeError past the buffer.
+ * length is given, each a RangeError past the buffer. (#8593) The checks precede the read of newTarget's `prototype`,
+ * which may detach the buffer, so after it the view is made once more, for its checks.
  */
-function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValueId[], result: IrValueId) {
+function dataView(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  args: readonly IrValueId[],
+  result: IrValueId,
+  allocate?: Allocation,
+) {
   const message = "First argument to DataView constructor must be an ArrayBuffer";
   const [buffer, byteOffset, byteLength] = args;
   if (buffer === undefined) return typeErrorAnswer(b, instr, message, result);
   const create: Arm = (r) => {
     const [offset, view] = [b.fresh(), b.fresh()];
+    const again: Arm = (made) => [
+      realmCall(BUFFER_CREATION.DataView, [buffer, offset], b.fresh()),
+      carried(view, made),
+    ];
     return [
       ...toIndex(b, instr, byteOffset, offset),
       realmCall(BUFFER_CREATION.DataView, [buffer, offset], view),
@@ -115,7 +135,7 @@ function dataView(b: ObjectStaticBuilders, instr: IrInstr, args: readonly IrValu
         const length = b.fresh();
         return [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];
       }),
-      carried(view, r),
+      ...(allocate === undefined ? [carried(view, r)] : allocate(again)(r)),
     ];
   };
   const brands = viewedBufferBrands(b.program);
@@ -142,11 +162,14 @@ export function dynamicBufferConstruction(
   instr: RealmConstruction,
   ctor: RealmConstructor<"buffer" | "sharedBuffer">,
   args: readonly IrValueId[],
+  allocate?: Allocation,
 ): IrInstr[] {
   const result = instr.result!;
   const withoutNew = requiresNew(b, instr, ctor.name, result);
   if (withoutNew) return withoutNew;
-  return ctor.name === "DataView" ? dataView(b, instr, args, result) : byteBuffer(b, instr, ctor.name, args, result);
+  return ctor.name === "DataView"
+    ? dataView(b, instr, args, result, allocate)
+    : byteBuffer(b, instr, ctor.name, args, result, allocate);
 }
 
 /**
