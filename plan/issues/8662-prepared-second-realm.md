@@ -145,6 +145,24 @@ call that can be reached, not from the name. Decided first, before the rest of s
 50 ordinary test262 files with and without the changed runner file. If reachability cannot be told, the design goes back
 to review.
 
+### Before (2026-12-23, main `85432353`)
+
+195 files that name `createRealm` outside `staging` and `intl402`, `TEST262_COMPILER_PATH=ir`, standalone: none passes.
+
+| Edition | Files |
+| --- | --- |
+| ES5 | 1 |
+| ES2015 | 129 |
+| ES2017, ES2018 | 5, 5 |
+| ES2020, ES2021 | 9, 3 |
+| ES2022, ES2023 | 11, 3 |
+| ES2024, ES2025 | 13, 2 |
+| ES2026, ES2027 | 2, 12 |
+
+165 stop at a member of the global object that the realm does not model, 10 ran into the 10 s limit on a busy machine, 5
+throw a value the module has no tag for, 15 stop for other reasons, mostly at compile time (`WeakRef`,
+`SuppressedError`, `SharedArrayBuffer` not in scope).
+
 ### Acceptance criteria
 
 - Two realms: distinct intrinsics, stable on repeated reads, shared Symbols and registry. No alias of the running
