@@ -70,6 +70,7 @@ import {
   STRING_MATCH_METHOD,
   STRING_FROM_CHAR_CODE,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { copiesDataProperties } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
@@ -265,6 +266,15 @@ function readsDescriptor(
 }
 
 /**
+ * (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter; (#8334) an object spread or
+ * an object rest element lists its source's own keys in one.
+ */
+const makesArray = (node: ts.Node): boolean =>
+  ts.isArrayLiteralExpression(node) ||
+  (ts.isParameter(node) && node.dotDotDotToken !== undefined) ||
+  copiesDataProperties(node);
+
+/**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
  * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
@@ -388,8 +398,7 @@ export function programObjects(
       if (read.object.family === "math")
         mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
     }
-    // (#7579) An array literal makes an array, as `Array(…)` does, and (#8383) a rest parameter.
-    if (ts.isArrayLiteralExpression(node) || (ts.isParameter(node) && node.dotDotDotToken)) realmFamilies.add("array");
+    if (makesArray(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
     // (#8333) An async function's body is a coroutine, a generator frame, and its call answers a promise.
     if (generatorObjects && isAsyncFunction(node))

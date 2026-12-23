@@ -916,10 +916,8 @@ function calculate(
     !ownsGenerator(program)
   )
     return undefined;
-  const anchor = program.inventory.sources.find((row) => row.kind === "entry");
-  if (!anchor) fail("missing prepared entry anchor");
   return {
-    key: "native-realm:" + JSON.stringify(anchor.id),
+    key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
