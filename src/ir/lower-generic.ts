@@ -989,6 +989,7 @@ export function lowerIrFunctionBody<S, Slot>(
 
   const { emitReturnExit, resolveBrLabel, emitTry } = createAbruptExitLowering(emitter, ctrlStack, {
     funcName: func.name,
+    properTail: func.properTail,
     resultType: () => lowerIrTypeToValType(func.resultTypes[0]!, resolver, func.name),
     allocScratchLocal,
     emitBufferAsStatements,
@@ -1440,7 +1441,7 @@ export function lowerIrFunctionBody<S, Slot>(
     switch (t.kind) {
       case "return":
         for (const v of t.values) emitValue(v, out);
-        emitter.emitReturn(out);
+        emitter.emitReturn(out, func.properTail);
         return;
       case "br_if": {
         if (t.ifTrue.args.length !== 0 || t.ifFalse.args.length !== 0) {

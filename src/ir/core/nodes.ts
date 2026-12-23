@@ -1991,6 +1991,9 @@ export interface IrFunction extends IrFunctionIdentity {
    * produce the `local.get $__gen_buffer` op.
    */
   readonly generatorBufferSlot?: number;
+
+  /** (#8731) Strict source code with a call in tail position (§15.10.2), which gives up this function's frame. */
+  readonly properTail?: true;
 }
 
 // ---------------------------------------------------------------------------

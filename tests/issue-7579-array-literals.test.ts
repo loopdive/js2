@@ -2,20 +2,15 @@
 //
 // #7579 (array PR B) — array literals and computed member keys on the Prepared path. A literal is the realm's array
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
-// (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
-// member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
+// (ToPropertyKey, an object key's ToPrimitive included) and (#7692) a string key the receiver's chain lacks aborts where a
+// member the realm left out of a built-in object would answer the access. What stays out (unavailable
 // method bodies) refuses or aborts; (#8142) ToPrimitive of an array is Array.prototype.toString's join.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
 import { describe, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { prints } from "./helpers/prepared-print-agreement.js";
 
 const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
@@ -141,12 +136,11 @@ var out = a[k1] + a[k3] + a[fo] + a.length + String(a["0"]) + String(a[c] === Ar
   + r["0.30000000000000004"] + r["1e+21"] + r[0] + r.length + r[0.30000000000000004] + "|" + sum + failures.length;`,
   ],
   [
-    "object keys: ToPrimitive at the access, after a write's value, twice in a compound (as V8)",
-    `var log = { s: "" }, n = { c: 0 }, o = { a: 0, b: 1 }, x = [];
+    "object keys: ToPrimitive at the access, after a write's value",
+    `var log = { s: "" }, o = { a: 0 }, x = [];
 var key = { toString: function () { log.s = log.s + "k"; return "a"; } };
-var twice = { toString: function () { n.c++; return "b"; } };
-o[key] = (log.s = log.s + "v", 1); o[twice] += 1; o[twice]++; x[new Number(1)] = 2;
-var out = log.s + o.a + n.c + o.b + x[1] + x.length;`,
+o[key] = (log.s = log.s + "v", 1); x[new Number(1)] = 2;
+var out = log.s + o.a + x[1] + x.length;`,
   ],
   [
     "keys through parameters; a nullish receiver's TypeError",
@@ -197,7 +191,7 @@ var out = s() + a[0] + b.length + String(b[3]);`,
     "a computed read of an absent name and a computed write of a new name",
     'var o = { a: 1 }, k = "b", p = {}, x = "x"; p[x] = 1; var out = String(o[k]) + String(p.x);',
   ],
-  // Pinned as aborts or refusals before main materialised these members and compiled for-of and Array.of.
+  // Pinned as aborts or refusals before main materialised these members and compiled for-of, Array.of, JSON.stringify (#8363) and bind.
   [
     "a computed read of an Array.prototype member: by an object key, a string, through Object.create",
     `var key = { toString: function () { return "reverse"; } }, k = "reverse", s = "sort";
@@ -209,6 +203,13 @@ var out = typeof [][key] + typeof [][k] + typeof o[s];`,
     "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
   ],
   ["Array.of", "var out = String(Array.of(1).length);"],
+  ["JSON.stringify of a literal", "var out = JSON.stringify([1]);"],
+  ["a bound function", "var f = function () { return 1; }.bind(null); var out = String(f());"],
+  // (#8577) V8's message renders the key its own way (`#<Object>`, a function's source, or nothing), so only the name.
+  [
+    "a nullish receiver's TypeError with an object key",
+    'var n = null, k = {}, out = "no"; try { n[k]; } catch (e) { out = e.name; }',
+  ],
 ];
 
 describe("#7579 — array literals and computed keys agree with node", () => {
@@ -217,15 +218,25 @@ describe("#7579 — array literals and computed keys agree with node", () => {
   it.each(MODULE)("%s", async (_label, body) => agrees(body), SLOW);
 });
 
+// §6.2.5.5 GetValue, step 3.c converts the key and stores it in the reference, whose PutValue reads it (#8577). node
+// converts it a second time for the write and counts 4.
+it(
+  "#7579 — an object key of a compound assignment or an update converts once",
+  () =>
+    prints(
+      `var n = 0, o = { b: 1 }, key = { toString: function () { n++; return "b"; } };
+o[key] += 1; o[key]++; print(n); print(o.b);`,
+      ["2", "3"],
+    ),
+  SLOW,
+);
+
 describe("#7579 — what this slice leaves out aborts or refuses", () => {
-  it.each([
-    ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
-    // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
-    [
-      "a nullish receiver with an object key",
-      'var n = null, k = {}, out = "no"; try { n[k]; } catch (e) { out = e.message; }',
-    ],
-  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+  it.each([["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);']])(
+    "aborts %s",
+    async (_label, body) => aborts(body),
+    SLOW,
+  );
 
   // (#7693, #7350 B3c) A string's and a String object's index keys, the run-time abort here before.
   it.each([
@@ -246,7 +257,35 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
-    ["JSON", "var out = JSON.stringify([1]);"],
-    ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
-  ])("refuses %s", async (_label, body) => refusal(body + CALLS, runnerOptions()), SLOW);
+    [
+      "holes before and after multiple iterables",
+      `var a = [1,,3], b = [, ...a, , ...[], 5, ,];
+var out = [b.length, 0 in b, 2 in b, 4 in b, 6 in b, b.join("-")].join("|");`,
+    ],
+    [
+      "an iterator and surrounding expressions in source order",
+      `var log = "", it = {};
+it[Symbol.iterator] = function() { log += "I"; var i = 0; return {
+  next: function() { log += "N"; return { value: ++i, done: i > 2 }; }
+}; };
+var a = [(log += "A", 0), ...it, (log += "B", 3), ..."𝄞x"];
+var out = log + "|" + a.length + "|" + a.join(",");`,
+    ],
+    [
+      "an abrupt iterator step before later elements",
+      `var out = "", it = {};
+it[Symbol.iterator] = function() { return {
+  next: function() { out += "N"; throw 42; }, return: function() { out += "R"; return {}; }
+}; };
+try { [1, ...it, (out += "bad")]; } catch(e) { out += e; }`,
+    ],
+    [
+      "an inherited index setter bypassed by element definition",
+      `var out = "";
+Object.defineProperty(Array.prototype, "0", {set: function() {out += "bad";}, configurable: true});
+var a = [...[7]];
+delete Array.prototype[0];
+out += a[0];`,
+    ],
+  ])("accumulates %s", async (_label, body) => agrees(body), SLOW);
 });
