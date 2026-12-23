@@ -36,26 +36,22 @@ export interface IrProgramOptimizationResult {
 }
 
 /**
- * The existing hygiene round with explicit transaction-owned controls. (#8794) `settled` holds the functions it no
- * longer changes, which come back at once; one still changing in the last round is not among them.
+ * The existing hygiene round with explicit transaction-owned controls. `finished` collects the functions no pass changes
+ * any more, so a later round returns them at once. One that ran out of iterations is not among them.
  */
 export function runHygienePassesIr(
   fn: IrFunction,
   registry: AllocSiteRegistry | undefined,
   mode: IrGvnMode,
   counters: GvnCounters,
-  settled = new WeakSet<IrFunction>(),
+  finished: Set<IrFunction> = new Set(),
 ): IrFunction {
-  if (settled.has(fn)) return fn;
   let current = fn;
-  for (let iteration = 0; iteration < 10; iteration++) {
+  for (let iteration = 0; iteration < 10 && !finished.has(current); iteration++) {
     const folded = constantFold(current, registry);
     const numbered = mode === "off" ? folded : gvnCore(folded, { poison: mode === "poison" }, counters);
     const next = simplifyCFG(deadCode(numbered, registry));
-    if (next === current) {
-      settled.add(current);
-      return current;
-    }
+    if (next === current) finished.add(current);
     current = next;
   }
   return current;
@@ -69,25 +65,19 @@ export function optimizePreparedIrProgramIr(
   runtimePolicies: readonly PreparedIrProgramProducerInput["policy"][] = [input.policy],
 ): IrProgramOptimizationResult {
   assertPreparedIrProgramPopulation(input);
-  // (#8794) IR is never changed in place, so a function a pass changed is another object, in neither set.
-  const settled = new WeakSet<IrFunction>();
-  const verified = new WeakSet<IrFunction>();
-  const verify = (fn: IrFunction): void => {
+  const validate = (fn: IrFunction): IrFunction => {
     const errors = verifyIrFunction(fn, undefined, undefined, { verifyDominanceNaive: controls.verifyDominanceNaive });
     if (errors.length)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
         `${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`,
       );
-    verified.add(fn);
-  };
-  const validate = (fn: IrFunction): IrFunction => {
-    if (!verified.has(fn)) verify(fn);
     if (controls.verifyIntermediateAllocations) assertFinalAllocProvenance(fn, allocations);
     return fn;
   };
+  const finished = new Set<IrFunction>();
   const hygiene = (fn: IrFunction): IrFunction =>
-    runHygienePassesIr(fn, allocations, controls.gvnMode, counters, settled);
+    runHygienePassesIr(fn, allocations, controls.gvnMode, counters, finished);
   const { backend, target, numberBoundary } = input.policy;
   // All projections share one optimized IR. Typed options require a unique backend/target pair per policy.
   const standalone = runtimePolicies.length === 1 && backend === "wasmgc" && target === "standalone";
@@ -104,7 +94,10 @@ export function optimizePreparedIrProgramIr(
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn) => validate(hygiene(fn))),
+      functions: inlined.functions.map((fn, index) => {
+        const next = hygiene(fn);
+        return next === hygienic[index] ? next : validate(next);
+      }),
     },
     allocations,
   );
