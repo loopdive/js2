@@ -519,7 +519,8 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#8570) a weak holder's, (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the shared buffers' prototype.
+ * (#8570) a weak holder's, (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the
+ * shared buffers' prototype.
  */
 type GatedFamily = "collection" | "weakHolder" | "reflect" | "proxy" | "typedArray" | "intl" | "sharedBuffer";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
