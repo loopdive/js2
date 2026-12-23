@@ -2,15 +2,12 @@
 /**
  * (#8297) The rows of the realm's Date contracts ({@link DATE_ROWS}): a Date object's creation and its time value
  * (`realm-date-bodies.ts`), and the algorithms over a time value, which share the calendar conversions of
- * `date-calendar-bodies.ts`: Date.UTC, the field getters (`date-component-body.ts`), Date.prototype.toString's string
+ * `date-calendar-bodies.ts`: the field getters (`date-component-body.ts`), Date.prototype.toString's string
  * (`date-format-body.ts`), (#8713) toISOString's (`date-iso-body.ts`) and the time value Date.parse reads from a string (`date-parse-body.ts`).
+ * Date.UTC is a library function (`src/stdlib/date/calendar.ts`).
  */
 import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import {
-  buildDateCivilFromDays,
-  buildDateDaysFromCivil,
-  buildDateUTC,
-} from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
+import { buildDateCivilFromDays, buildDateDaysFromCivil } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { buildDateComponent } from "../../../runtime/wasmgc/values/date-component-body.js";
 import { buildDateFormatString, buildDateToString } from "../../../runtime/wasmgc/values/date-format-body.js";
 import { buildDateIsoString } from "../../../runtime/wasmgc/values/date-iso-body.js";
@@ -22,9 +19,11 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { DateContract } from "../../../shared/contracts/date-components.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
+import { DATE_UTC } from "../../../stdlib/date/calendar.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { heldPrototype, nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
+import { libraryRow } from "./native-library-rows.js";
 import { firstSlot } from "./native-slot-carriers.js";
 import type {
   NativeSourceObjectDependencies,
@@ -82,11 +81,7 @@ export const DATE_ROWS: Readonly<Record<DateContract, NativeSourceObjectRow>> = 
     signature: { params: [EXT, F64], results: [F64] },
     body: (dependencies, tx) => writeRealmDateTime(carrier(dependencies, tx), firstSlot(dependencies.layouts.object)),
   },
-  "js.object.date-utc": {
-    signature: { params: [...DATE_UTC_DEFAULTS.map(() => F64), I32], results: [F64] },
-    own: [DAYS_FROM_CIVIL],
-    body: (_dependencies, _tx, _helpers, [daysFromCivil]) => buildDateUTC(daysFromCivil!),
-  },
+  "js.object.date-utc": libraryRow(DATE_UTC),
   "js.object.date-component": {
     signature: { params: [F64, I32], results: [F64] },
     own: [CIVIL_FROM_DAYS],
