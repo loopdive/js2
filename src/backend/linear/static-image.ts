@@ -9,7 +9,6 @@ import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import {
   BLOCK_HEADER,
   JS_FLOAT64_ADDEND,
-  JS_NULL,
   JS_STRING_WIDE,
   JS_TAG,
   jsValue,
@@ -121,14 +120,14 @@ export class StaticImage {
 
   /** Null, or zero for a number. */
   #null(type: ValType): Constant {
-    return { type, value: this.#types.isValue(type) ? JS_NULL : type.kind === "i64" ? 0n : 0 };
+    return { type, value: this.#types.isValue(type) ? this.#types.nullValue : type.kind === "i64" ? 0n : 0 };
   }
 
   #convert({ type: from, value }: Constant, type: ValType): number | bigint {
     if (isNeverNull(type) && !isNeverNull(from))
       throw new Error(`linear backend: a constant that may be null is used as ${JSON.stringify(type)}`);
     if (!this.#types.isValue(type) || this.#types.isValue(from)) return value;
-    if (value === 0) return JS_NULL;
+    if (value === 0) return this.#types.nullValue;
     const tag = this.#types.tag((from as { typeIdx: number }).typeIdx);
     const concrete =
       tag >= JS_TAG.FLOAT64 ? JS_TAG.FLOAT64 + this.#view.getUint32((value as number) - BLOCK_HEADER.size, true) : tag;

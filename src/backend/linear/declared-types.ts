@@ -13,7 +13,7 @@ import type { ArrayTypeDef, FuncTypeDef, StructTypeDef, TypeDef } from "../../wa
 import type { RecordRole } from "../../wasm/model/record-roles.js";
 import { canonicalTypes } from "../../wasm/physical/canonical-types.js";
 import { indexPhysicalTypes } from "../../wasm/physical/type-layout.js";
-import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
+import { JS_NULL, JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import { I32, I64 } from "./emit.js";
 
 type Definition = FuncTypeDef | StructTypeDef | ArrayTypeDef;
@@ -40,6 +40,10 @@ export class DeclaredTypes {
 
   /** Only a closed module with a numeric interface may use private tags. */
   readonly privateTags: boolean;
+  /** Private integers never use zero, so default-initialized memory already contains null. */
+  get nullValue(): bigint {
+    return this.privateTags ? 0n : JS_NULL;
+  }
   constructor(types: readonly TypeDef[], numericBoundary: (signature: (index: number) => FuncTypeDef) => boolean) {
     const flat = indexPhysicalTypes(types).entries.map((entry) => entry.definition);
     this.#definitions = flat.map((d) => (d.kind === "sub" ? d.type : d));

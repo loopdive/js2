@@ -10,7 +10,7 @@ import {
   type ObjectOperation,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
-import { JS_NULL, JS_TAG } from "../../shared/contracts/quickjs-layout.js";
+import { JS_TAG } from "../../shared/contracts/quickjs-layout.js";
 import type { CallMemory } from "./call-memory.js";
 import { type DeclaredTypes, isNeverNull, withoutNull } from "./declared-types.js";
 import { call, get, I32, i32, i64, op, set, tee, trapIf } from "./emit.js";
@@ -77,8 +77,11 @@ export class ObjectLowering {
       const { first, last } = this.#types.range(from.typeIdx);
       operand.behind.push(
         ...(tag >= JS_TAG.FLOAT64 && first !== last
-          ? boxSubtype(this.#locals.scratch("i32"), nullable)
-          : boxAddress(tag, nullable ? { scratch: this.#locals.scratch("i32") } : undefined)),
+          ? boxSubtype(this.#locals.scratch("i32"), nullable, this.#types.nullValue)
+          : boxAddress(
+              tag,
+              nullable ? { scratch: this.#locals.scratch("i32"), nil: this.#types.nullValue } : undefined,
+            )),
       );
     } else if (this.#kind(from) !== this.#kind(type))
       throw new Error(`linear backend: ${JSON.stringify(from)} does not convert to ${JSON.stringify(type)}`);
@@ -219,10 +222,10 @@ export class ObjectLowering {
         break;
       case "integer.box":
         this.popAs(stack, I32);
-        this.#produce(stack, boxInteger(), reference(SMALL_INTEGER));
+        this.#produce(stack, boxInteger(this.#types.privateTags), reference(SMALL_INTEGER));
         break;
       case "integer.unbox":
-        this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...unboxInteger()], I32);
+        this.#produce(stack, [...this.#trapOnNull(stack.pop()), ...unboxInteger(this.#types.privateTags)], I32);
         break;
       case "function.null":
         this.#null({ kind: "funcref" }, stack);
@@ -245,7 +248,7 @@ export class ObjectLowering {
     stack.push(to, { of, known });
   }
   #null(type: ValType, stack: OperandStack): void {
-    this.#produce(stack, [this.#types.isValue(type) ? i64(JS_NULL) : i32(0)], type);
+    this.#produce(stack, [this.#types.isValue(type) ? i64(this.#types.nullValue) : i32(0)], type);
   }
   /** The type an element of the sequence has outside of it. */
   #element(type: number): ValType {
@@ -257,7 +260,7 @@ export class ObjectLowering {
   }
 
   #isNull(type: ValType): Instr[] {
-    return this.#types.isValue(type) ? isNull() : [op("i32.eqz")];
+    return this.#types.isValue(type) ? isNull(this.#types.nullValue) : [op("i32.eqz")];
   }
   /** `[reference] -> [reference]`. */
   #trapOnNull(operand: Operand): Instr[] {

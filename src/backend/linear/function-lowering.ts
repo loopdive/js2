@@ -7,7 +7,6 @@ import type { BlockType, Instr, LocalDef, TryTableCatch, ValType } from "../../w
 import type { FuncTypeDef } from "../../wasm/model/module-records.js";
 import type { NestedInstr, NeutralInstr, PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { numericSignature } from "../../wasm/physical/numeric-signatures.js";
-import { JS_NULL } from "../../shared/contracts/quickjs-layout.js";
 import { isNeverNull } from "./declared-types.js";
 import { call, get, I32, i64, op, set } from "./emit.js";
 import { type Known, LocalFacts, outcomeOf, type State } from "./local-facts.js";
@@ -97,10 +96,13 @@ class FunctionLowering implements FunctionLocals {
     const { signature, locals, exported } = this.#fn;
     const parameters = signature.params.length;
     const body = this.#sequence(this.#fn.body, signature.results);
-    // A variable starts as null, and the null `JSValue` is not zero.
-    const nulls = locals.flatMap(({ type }, index) =>
-      types.isValue(type) ? [i64(JS_NULL), set(parameters + index)] : [],
-    );
+    // Wasm initializes locals to zero. Only the public encoding needs explicit nulls.
+    const nulls =
+      types.nullValue === 0n
+        ? []
+        : locals.flatMap(({ type }, index) =>
+            types.isValue(type) ? [i64(types.nullValue), set(parameters + index)] : [],
+          );
     const numbers = signature.params.flatMap(({ kind }, index) =>
       exported && kind === "f64" ? hostNumber(index) : [],
     );
