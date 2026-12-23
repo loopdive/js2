@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { withSplitVariables } from "./checker/js-retyped-variables.js";
 import { ts } from "./ts-api.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
@@ -1885,6 +1886,10 @@ function compileSingleSource(
         });
       }
     }
+  }
+
+  if (singleSourceHasHardTypeErrors(ast)) {
+    ast = withSplitVariables(ast, (split) => !sourceFailsCompileGates(split.sourceFile, split, options));
   }
 
   // In JS mode, check for untyped parameters and add helpful warnings
