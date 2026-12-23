@@ -38,13 +38,14 @@ its shared operations exist, a consumer writes such an operation in place, as ev
 
 ### Work before the link, one issue and one PR each
 
-Each is useful to ordinary programs or changes no output, and none leaves an export without a user.
+Each is useful to ordinary programs or changes no output, and none leaves an export without a user. State 2026-12-23: a is
+issue 8640 (PR 8595), b issue 8646 (PR 8607), c issue 8652 (PR 8615), d issue 8670 (PR 8627).
 
 | | Work | Why the link needs it |
 |---|---|---|
 | a | A regular expression literal is identified by pattern and flags, not by its number in the program | A consumer's literal 0 would be the image's literal 0: a wrong expression without a word |
 | b | A dispatcher arm tests the wrapper type of a closure, not its capture struct (`native-invocation.ts`, `allocationTypeIdx: row.shape.type.typeIndex`) | An arm in the image can then serve closures of a consumer. Ordinary programs get fewer arms. |
-| c | The cases that `catches` and `observesNewTarget` refuse or abort today | Both facts are always set in an image |
+| c | `new` on a Proxy without a `construct` trap, which aborts where `observesNewTarget` is set. `catches` needs nothing: what it refuses is a named compile error, and test262 files compile with it already. | Both facts are always set in an image |
 | d | What the realm holds becomes one input record of `native-realm-requirements.ts`; today it is derived from the uses in the program's IR (`heldFamilies`, `calculate`). Byte-identical. | An image holds more than its text uses, and a consumer's realm is the image's |
 
 ### The link, this issue
@@ -55,6 +56,8 @@ Each is useful to ordinary programs or changes no output, and none leaves an exp
   compile until someone decides;
 - dispatchers for every arity up to 15, and arms for the reserved wrapper signatures (8374, "Storage and cache");
 - the complete list of shared operations of issue 8509, once it exists;
+- the value resources (numbers, Booleans, strings, BigInts, dynamic values). `planNativeStringValuePhysical` selects them from
+  the program's demands, not from the realm of (d), so the generator states them too;
 - `costs` of the facts record. Of `held`, not `regexpUnbuiltMatchParts` and `namesSymbol`: there a consumer answers for
   itself, so the two leave `held`.
 
