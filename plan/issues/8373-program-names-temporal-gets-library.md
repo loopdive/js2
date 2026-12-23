@@ -66,7 +66,10 @@ joined with each other into one text.
 A program gets it when its own code **names** one of the library's keys:
 
 - an identifier `Temporal` that resolves to no declaration of the program, or to a Script's `var`
-- a member name (`x.Temporal`, `d.toTemporalInstant`), or a string literal that is exactly the key
+- a member name (`x.Temporal`, `d.toTemporalInstant`), as the key of an element access too
+- a string literal that is exactly the name of a global, beside the global object (`"Temporal" in this`,
+  `verify(this, "Temporal")`), by the scan of #8679. A label "Temporal" in data does not count
+- a string literal that is exactly a member key (`"toTemporalInstant"`): no other data spells it
 
 Comments do not count: 39 lines of `language/` say "Temporal Dead Zone". A program with its own `class`, `let` or
 `import` of the name does not get the library by its identifier.
@@ -101,7 +104,7 @@ Library internals are module bindings, so no program can name them. Two gaps to 
 ### 3. One seam for where the library comes from
 
 ```ts
-// src/ir/realm-library/registry.ts: what a library adds. Nothing about its form.
+// src/ir/realm-library/demand.ts: what a library adds. Nothing about its form.
 interface RealmLibrary { readonly name: string; readonly globals: readonly string[]; readonly members: readonly string[] }
 // src/compiler/realm-library-supply.ts: where it comes from.
 type RealmLibrarySupply = { readonly kind: "source"; readonly text: string };   // #8374 adds { kind: "image"; prefix }
@@ -133,8 +136,8 @@ change. The image then becomes the default.
 
 | Module | Content |
 |---|---|
-| `src/ir/realm-library/registry.ts` | the table of libraries |
-| `src/ir/realm-library/demand.ts` | which libraries a program names |
+| `src/ir/realm-library/demand.ts` | what a library adds; which libraries a program names |
+| `src/ir/realm/keys-beside-global-object.ts` | the scan of #8679, shared |
 | `src/ir/realm-library/program-parts.ts` | the parts of a program: its own sources, each library's |
 | `src/compiler/realm-library-supply.ts` | the supply |
 
@@ -160,6 +163,28 @@ other source can read this class", and `Temporal` in `STANDALONE_ABSENT_GLOBAL_N
 4. ES5, and the ES2015 files the change can reach: nothing lost.
 5. Code quality: `kind` of a supply is read in one place. No file name is compared to find the library. No function
    asks over the wrong part: each caller names the part.
+
+## Result of step 2 (2026-12-23, main `9a362e9d`)
+
+The mechanism is built as planned. The library of the runs is #8647's (`b30f37b3b2`), supplied by a local patch of the
+runner that is not in the change.
+
+| Question | Answer |
+|---|---|
+| The 58 test262 files of the prototype's list, official runner, IR path | 55 pass (4 without the library). `ZonedDateTime/prototype/toJSON/basic` ran out of the worker's 1 GB and passes with 2 GB |
+| The two others | `epochMilliseconds/basic` and `toTemporalInstant/this-value-valid-date` stop at a negated BigInt literal |
+| `Temporal/prop-desc` | passes now; it did not in the prototype, on an older main |
+| Median compile time, three at a time | 20.5 s |
+| 140 random test262 files that name no library key | 94 binaries identical to main, 46 the same refusal |
+| `var Temporal`, `typeof <library's name>` | right |
+| The program writes `Math.floor`, `WeakMap.prototype.set`, `Array.prototype.push`, or puts a setter on `Object.prototype` | the library answers unchanged |
+
+**A limit found:** the TypeScript checker has one global scope. A Script that declares a global the library reads
+(`var Math = ...`) would make the library read the program's variable. Such a program is refused by name
+(`redeclaredLibraryGlobal`). With an image the question does not arise.
+
+**Left for step 3** (needs #8647 on main): the registry's row for Temporal, the runner's
+`TEST262_REALM_LIBRARIES=temporal`. A program of several files gets no library yet.
 
 ## Found on the way
 

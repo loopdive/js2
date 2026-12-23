@@ -42,11 +42,8 @@ export const withLibrarySources = (
 });
 
 /** Tell the front end which of `sources` are libraries'. */
-export function markLibrarySources(
-  sources: readonly ts.SourceFile[],
-  supplies: readonly RealmLibrarySupply[] | undefined,
-): void {
-  for (const { library } of supplies ?? []) {
+export function markLibrarySources(sources: readonly ts.SourceFile[], supplies: readonly RealmLibrarySupply[]): void {
+  for (const { library } of supplies) {
     const source = sources.find(({ fileName }) => fileName.endsWith(libraryFileName(library)));
     if (source) markLibrarySource(source, library);
   }
