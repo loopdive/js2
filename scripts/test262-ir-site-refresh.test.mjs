@@ -1,4 +1,4 @@
-// #8155: the per-merge refresh of the site's IR standalone figures.
+// #8155, #8636: the six-hourly refresh of the site's IR standalone figures.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -8,60 +8,54 @@ import {
   decide,
   MEASUREMENT_WORKFLOW,
   PRODUCER_JOB,
+  REFRESH_INTERVAL_MS,
   REFRESH_MAX_PARALLEL,
   refresh,
 } from "./test262-ir-site-refresh.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TIP = "tip";
+const START = "2026-12-22T10:00:00Z";
 const run = (fields) => ({
   id: 1,
-  event: "push",
+  event: "workflow_dispatch",
   status: "completed",
-  head_sha: TIP,
-  updated_at: "2026-12-18T10:00:00Z",
+  head_sha: "older",
+  created_at: START,
+  updated_at: "2026-12-22T11:10:00Z",
+  producer: "success",
   ...fields,
 });
+const deploy = { created_at: "2026-12-22T11:10:05Z", conclusion: null };
+/** The step `sinceStart` milliseconds after START. */
+const step = (sinceStart, runs, deploys = [deploy]) =>
+  decide({ tip: TIP, now: Date.parse(START) + sinceStart, runs, deploys }).action;
 
-test("a dispatched run in flight, or the tip's scheduled one, makes the refresh wait", () => {
-  for (const runs of [
-    [run({ event: "workflow_dispatch", status: "in_progress", head_sha: "older" })],
-    [run({ event: "workflow_dispatch", status: "queued" })],
-    [run({ event: "schedule", status: "in_progress" })],
-  ])
-    assert.equal(decide({ tip: TIP, runs, deploys: [] }).action, "wait");
-  // An older commit's scheduled run, or a push run, does not hold the tip back.
-  const runs = [run({ event: "schedule", status: "in_progress", head_sha: "older" }), run({ status: "in_progress" })];
-  assert.equal(decide({ tip: TIP, runs, deploys: [] }).action, "measure");
+test("a full run in flight makes the refresh wait, however long ago it started", () => {
+  for (const event of ["workflow_dispatch", "schedule"])
+    assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ event, status: "in_progress", producer: undefined })]), "wait");
 });
 
-test("a tip without a full IR measurement attempt is measured", () => {
-  assert.equal(decide({ tip: TIP, runs: [], deploys: [] }).action, "measure");
-  // A push run (edition only), an older commit's measurement and a dispatch without the IR job
-  // (a legacy rerun or bisect) are not attempts.
-  const runs = [
-    run({ producer: "success" }),
-    run({ event: "workflow_dispatch", head_sha: "older", producer: "success" }),
-    run({ event: "workflow_dispatch", producer: "absent" }),
-  ];
-  assert.equal(decide({ tip: TIP, runs, deploys: [] }).action, "measure");
+test("a new tip is measured only once the interval has passed since the last attempt started", () => {
+  assert.equal(step(0, []), "measure");
+  for (const fields of [{}, { event: "schedule" }, { producer: "failure" }]) {
+    assert.equal(step(REFRESH_INTERVAL_MS - 1, [run(fields)]), "none");
+    assert.equal(step(REFRESH_INTERVAL_MS, [run(fields)]), "measure");
+  }
+  // A dispatch without the IR job (a legacy rerun or bisect) is no attempt.
+  assert.equal(step(0, [run({ producer: "absent" })]), "measure");
 });
 
-test("a failed measurement of the tip is not retried, so a real failure cannot loop", () => {
-  const runs = [run({ event: "workflow_dispatch", producer: "failure" })];
-  assert.equal(decide({ tip: TIP, runs, deploys: [] }).action, "none");
+test("a tip that was attempted is not measured again, so a real failure cannot loop", () => {
+  for (const producer of ["success", "failure"])
+    assert.equal(step(2 * REFRESH_INTERVAL_MS, [run({ head_sha: TIP, producer })]), "none");
 });
 
-test("a measured tip is deployed once: only a deploy started after the measurement counts", () => {
-  const runs = [run({ event: "workflow_dispatch", producer: "success", updated_at: "2026-12-18T10:00:00Z" })];
-  const before = { created_at: "2026-12-18T09:59:00Z", conclusion: "success" };
-  const after = { created_at: "2026-12-18T10:00:05Z", conclusion: null };
-  assert.equal(decide({ tip: TIP, runs, deploys: [before] }).action, "deploy");
-  assert.equal(decide({ tip: TIP, runs, deploys: [{ ...after, conclusion: "cancelled" }] }).action, "deploy");
-  assert.equal(decide({ tip: TIP, runs, deploys: [before, after] }).action, "none");
-  // The daily schedule measuring the tip counts the same way.
-  const scheduled = [run({ event: "schedule", producer: "success" })];
-  assert.equal(decide({ tip: TIP, runs: scheduled, deploys: [after] }).action, "none");
+test("a finished measurement is deployed once, also when main moved on meanwhile", () => {
+  const before = { created_at: "2026-12-22T11:09:00Z", conclusion: "success" };
+  assert.equal(step(0, [run()], [before]), "deploy");
+  assert.equal(step(0, [run()], [{ ...deploy, conclusion: "cancelled" }]), "deploy");
+  assert.equal(step(0, [run()], [before, deploy]), "none");
 });
 
 /** A fake `gh` over canned API answers that records the dispatches. */
@@ -74,10 +68,13 @@ function fakeGh({ runs, jobs = {}, deploys = [] }) {
     }
     const path = args[1];
     if (path.endsWith("/commits/main")) return JSON.stringify({ sha: TIP });
-    if (path.includes(`/workflows/${MEASUREMENT_WORKFLOW}/runs`)) return JSON.stringify({ workflow_runs: runs });
+    if (path.includes(`/workflows/${MEASUREMENT_WORKFLOW}/runs`))
+      return JSON.stringify({ workflow_runs: runs.filter((r) => path.includes(`event=${r.event}&`)) });
     if (path.includes("/workflows/deploy-pages.yml/runs")) return JSON.stringify({ workflow_runs: deploys });
     const id = path.match(/runs\/(\d+)\/jobs/)?.[1];
-    if (id) return JSON.stringify({ jobs: jobs[id] ?? [] });
+    // The producer job is on the last page: the matrix alone has over 100 jobs.
+    const shards = Array.from({ length: 100 }, (_, i) => ({ name: `shard ${i}`, conclusion: "success" }));
+    if (id) return JSON.stringify({ jobs: /page=[12]$/.test(path) ? shards : (jobs[id] ?? []) });
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
   return { gh, dispatched };
@@ -104,8 +101,8 @@ test("refresh dispatches an IR-only, unpromoted, throttled full measurement of m
   ]);
 });
 
-test("refresh reads the producer job of the tip's completed runs and deploys after a success", () => {
-  const runs = [{ ...run({ id: 7, event: "workflow_dispatch" }), head_repository: repo }];
+test("refresh reads the producer job of completed runs and deploys after a success", () => {
+  const runs = [{ ...run({ id: 7 }), head_repository: repo }];
   const jobs = { 7: [{ name: PRODUCER_JOB, conclusion: "success" }] };
   const { gh, dispatched } = fakeGh({ runs, jobs });
   assert.equal(refresh({ repository: "loopdive/js2", gh, log: () => {} }).action, "deploy");
