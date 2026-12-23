@@ -67,6 +67,7 @@ Base: the head of #8651 (`23bd998e`). 122 test262 files that name `ownKeys` (wit
 lost. Of the 25 files of `built-ins/Proxy/ownKeys` in the list 23 pass; the other two need a second realm.
 
 Still stopped by name: a trap's answer about a target that is a Proxy, a handler that is a Proxy (the
-`observable-operations` files), and the operations the plan leaves out. A target the realm holds only in part (`Math`,
-`Array.prototype`) and a typed array stop in the realm, as their own key lists do without a proxy.
+`observable-operations` files), and the operations the plan leaves out. A typed array as the target stops in the realm, as
+its own key lists do without a proxy. Since main holds every own key of a built-in for such a list (#8547), `Math` and
+`Array.prototype` answer as targets.
 

@@ -256,7 +256,8 @@ const element =
   };
 
 /**
- * JO step 8 (§15.12.3) for `key`, an own enumerable name of `object`, appended to `text`: the quoted key, `:` and Str of the value, or nothing where the value has no representation.
+ * JO step 8 (§15.12.3) for `key`, an own enumerable name of `object`, appended to `text`: the quoted key, `:` and Str
+ * of the value, or nothing where the value has no representation.
  */
 const property =
   (b: ObjectStaticBuilders, instr: IrInstr, text: Accumulator, object: IrValueId, stack: IrValueId) =>

@@ -252,9 +252,14 @@ export interface ProgramObjects {
    */
   readonly reflectLists?: true;
   /**
-   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`, `Object.getOwnPropertyDescriptors`, called,
-   * read as a value or reached through an escaping `Object`): the read of the realm's ones that answers an accessor's
-   * getter as a value.
+   * (#8547) The source may list every own key of an object: it reads `Reflect.ownKeys`, Reflect as a value, or (#8651)
+   * `Object.getOwnPropertyDescriptors`. Through an escaping `Object` alone, a list the realm may lack a key of aborts.
+   */
+  readonly listsOwnKeys?: true;
+  /**
+   * (#8157) The source may read a property descriptor (`getOwnPropertyDescriptor` of `Object` or `Reflect`,
+   * `Object.getOwnPropertyDescriptors`, called, read as a value or reached through an escaping `Object`): the read of
+   * the realm's ones that answers an accessor's getter as a value.
    */
   readonly readsDescriptors?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
@@ -483,10 +488,13 @@ export function carrierKindOf(
     feature === "js.object.create-error"
   )
     return "object";
-  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself; (#8400) so is a string the
+  // realm answers as a carrier (`escape` / `unescape`).
   if (
     feature === "js.object.get" ||
     feature === "js.object.scan-ascii-word" ||
+    feature === "js.object.escape" ||
+    feature === "js.object.unescape" ||
     feature === "js.object.try-array-index-read" ||
     feature === "js.object.try-element-field-read" ||
     feature === "js.object.try-array-tail-read"

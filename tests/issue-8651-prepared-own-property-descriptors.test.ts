@@ -53,6 +53,15 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     add(all.name + all.length); show(all({ q: 1 }));
     var copy = Object.create({}, all(Object.defineProperty({}, "x", { value: 1 })));
     add(copy.x); add(Object.keys(copy).length);`,
+  // The static alone makes the realm hold every own key (`listsOwnKeys`), as Reflect.ownKeys does.
+  "a strict function, whose restricted keys Function.prototype holds, and built-in prototypes": `
+    function f(a) { "use strict"; }
+    var d = Object.getOwnPropertyDescriptors(f), p = Object.getOwnPropertyDescriptors(Function.prototype);
+    var root = Object.getOwnPropertyDescriptors(Object.prototype), a = Object.getOwnPropertyDescriptors(Array.prototype);
+    add(Object.keys(d).sort().join()); add("caller" in d); add("arguments" in d);
+    add(Object.keys(p).sort().join()); add(typeof p.caller.get); add(typeof p.arguments.set);
+    add(Object.keys(root).sort().join()); add(typeof root.toString.value); add(root.toString.enumerable);
+    add(typeof a.push.value); add(typeof a[Symbol.iterator].value);`,
 };
 
 describe("#8651 Object.getOwnPropertyDescriptors on the Prepared path", () => {
@@ -79,7 +88,7 @@ describe("#8651 Object.getOwnPropertyDescriptors on the Prepared path", () => {
     SLOW,
   );
 
-  it.each(["new Uint8Array(2)", "Array.prototype"])("aborts at %s", async (object) => {
-    await abortsAtRunTime(`Object.getOwnPropertyDescriptors(${object});`, runnerOptions());
+  it("aborts at a typed array", async () => {
+    await abortsAtRunTime(`Object.getOwnPropertyDescriptors(new Uint8Array(2));`, runnerOptions());
   });
 });

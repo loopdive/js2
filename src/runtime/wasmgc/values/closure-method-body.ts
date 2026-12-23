@@ -21,8 +21,6 @@ import {
 } from "./builtin-caller-bodies.js";
 
 export interface NativeClosureMethodEntry extends ClosureInvocationArityEntry {
-  /** Exact selected allocation carrier, including capture or builtin metadata identity. */
-  readonly allocationTypeIdx: number;
   readonly params: readonly ValType[];
   readonly arguments: ClosureArgumentConversion;
   readonly result: ClosureResultConversion;
@@ -46,7 +44,8 @@ export interface ClosureInvocationFailure {
    * (#7354 P1) The closure root, where the realm holds built-in methods as function objects. Every source closure has
    * its dispatch arm, so a closure-root callee that reaches the failure is a built-in, which the dispatcher cannot run:
    * the run-time abort, never the TypeError a value that is not callable gets. (#7354 O2) Likewise where the realm
-   * calls accessor halves: there the arms are the dispatchable source closures, and any other closure aborts.
+   * calls accessor halves: there the arms are the signatures of the dispatchable source closures, and a closure of any
+   * other signature aborts.
    */
   readonly builtinRootTypeIdx?: number;
   /** (#7557) Where module-init installs the realm's built-in caller: a built-in callee is the caller's call. */
@@ -141,18 +140,18 @@ function forgetConstruct(state: ClosureInvocationState): Instr[] {
       ];
 }
 
+/**
+ * (#8646) The function reference in `funcLocal`, null for a callee that is no closure, has the lifted type of the entry's
+ * signature. That type is the whole test: what a closure captures, and in which struct, does not matter to its call.
+ */
 export function buildNativeClosureMethodMatch(
   entry: NativeClosureMethodEntry,
-  anyLocal: number,
   funcLocal: number,
   argumentLocals: readonly number[],
 ): Instr[] {
   return [
-    { op: "local.get", index: anyLocal },
-    { op: "ref.test", typeIdx: entry.allocationTypeIdx },
     { op: "local.get", index: funcLocal },
     { op: "ref.test", typeIdx: entry.funcTypeIdx },
-    { op: "i32.and" },
     ...entry.params.flatMap((type, index): Instr[] =>
       type.kind !== "ref"
         ? []
@@ -215,7 +214,7 @@ export function buildNativeClosureMethodDefinition(
     );
     call.push(...buildClosureResultBody(entry.result));
     dispatch = [
-      ...buildNativeClosureMethodMatch(entry, anyLocal, funcLocal, argumentLocals),
+      ...buildNativeClosureMethodMatch(entry, funcLocal, argumentLocals),
       { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: dispatch },
     ];
   }
