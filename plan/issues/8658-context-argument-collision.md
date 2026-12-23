@@ -1,9 +1,10 @@
 ---
 id: 8658
 title: "Keep `this` an argument when two function families would get the same signature"
-status: in-progress
+status: done
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
+completed: 2026-12-23
 priority: high
 horizon: s
 feasibility: medium
@@ -87,7 +88,7 @@ Run time of a loop in a program with such a pair (median of 11 calls in one proc
 
 **The last row is slower, and not through this change alone.** The argument also lets the compact records (7983) in.
 They cost a small read loop about 20 % on main too, where no pair exists: 47 ms without the invocation context as
-arguments, 56 ms with it, 51 ms (best run 44 ms) with it but without compact records. That needs its own issue.
+arguments, 56 ms with it, 51 ms (best run 44 ms) with it but without compact records. Issue 8672 takes that up.
 
 The two other tests needed no change of the compiler:
 
@@ -96,3 +97,7 @@ The two other tests needed no change of the compiler:
 - `issue-7996`: since 8102 a scan reads its own cells in place and calls `__lookup_known_own` only for a cell it does
   not find. The test counts that. Its two cases of a wrong key assigned a parameter after the reads were fused, which
   the fusion had excluded; they now do it before, so the fusion must see it.
+
+The outcome of 271 test262 files, mostly about functions, classes, `arguments` and `this`, is the same before and after.
+The ordinary pipeline is byte-identical. A review with fresh context compared 6,000 random modules before and after the
+pass, 408 of them with this cure, and found no difference; its findings are in the PR.
