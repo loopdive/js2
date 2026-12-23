@@ -139,15 +139,15 @@ const objectStatics: readonly Method[] = [
   ["values", 1, ["ToObject", "EnumerableOwnProperties", "CreateArrayFromList"]],
 ];
 /**
- * (#7354 O1) The `Object` statics whose call form the Prepared path lowers: the realm's descriptor bodies serve them
- * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
- * row is `unavailable`.
- */
-/**
  * (#8582) The native `Object` statics that keep the selector their catalog row had before they were native: one among
  * the first selectors would move every later one.
  */
 const APPENDED_OBJECT_STATICS = ["fromEntries", "groupBy", "assign"] as const;
+/**
+ * (#7354 O1) The `Object` statics whose call form the Prepared path lowers: the realm's descriptor bodies serve them
+ * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
+ * row is `unavailable`.
+ */
 const NATIVE_OBJECT_STATICS = Object.freeze([
   "create",
   "defineProperties",

@@ -35,6 +35,7 @@ import {
   getNamed,
   operand,
   realmCall,
+  requireCallable,
   requiresNew,
   typeErrorAnswer,
   type RealmConstruction,
@@ -147,18 +148,8 @@ function requireKey(
   return [...held.instrs, b.branch(held.cond, whole, invalid, result, CARRIER)];
 }
 
-/** The operand `callback` evaluated, then `whole` where it is callable (IsCallable, §7.2.3), else a TypeError. */
-function requireCallback(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  callback: ReturnType<typeof operand>,
-  whole: Arm,
-  result: IrValueId,
-): IrInstr[] {
-  const callable = b.holds(instr, callback.value, ["function"]);
-  const invalid: Arm = (r) => typeErrorAnswer(b, instr, "The collection's callback is not a function", r);
-  return [...callback.instrs, ...callable.instrs, b.branch(callable.cond, whole, invalid, result, CARRIER)];
-}
+/** What a collection's method throws for a callback that is none. */
+const NO_CALLBACK = "The collection's callback is not a function";
 
 const has: Algorithm = (b, _collection, operands, result) => {
   const entry = lookup(b, operands);
@@ -235,7 +226,8 @@ const upsert =
       b.branch(entry.present, entryPart(b, receiver, entry.index, "value"), insert, r, CARRIER),
     ];
     const keyed: Arm = (r) => [...entry.instrs, ...requireKey(b, instr, collection, entry.key, found, r)];
-    return computed ? requireCallback(b, instr, second, keyed, result) : [...second.instrs, ...keyed(result)];
+    const whole = computed ? requireCallable(b, instr, second.value, NO_CALLBACK, keyed) : keyed;
+    return [...second.instrs, ...whole(result)];
   };
 
 const clear: Algorithm = (b, _collection, { instr, receiver }, result) => [
@@ -284,7 +276,7 @@ const forEach: Algorithm = (b, collection, { instr, receiver, args }, result) =>
       b.intrinsic(instr, "js.value.undefined", [], r),
     ];
   };
-  return requireCallback(b, instr, callback, visit, result);
+  return [...callback.instrs, ...requireCallable(b, instr, callback.value, NO_CALLBACK, visit)(result)];
 };
 
 /**

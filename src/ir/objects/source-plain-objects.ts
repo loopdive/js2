@@ -166,10 +166,17 @@ const iteratesValue = (node: ts.Node): boolean => {
   );
 };
 
+/** The statics that run GetIterator on their first argument, by the family of their constructor. */
+const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
+  array: ["from"],
+  typedArray: ["from"],
+  object: ["fromEntries", "groupBy"],
+};
+
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
  * `yield*`'s operand, an array pattern's initializer or assigned value, the first argument of a keyed collection's
- * constructor or of an Array's or a TypedArray's `from`, or the receiver of a `[Symbol.iterator]` read.
+ * constructor or of one of {@link ITERATING_STATICS}, or the receiver of a `[Symbol.iterator]` read.
  */
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
@@ -183,9 +190,9 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
       : undefined;
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
-    const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
-    return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
+    if (!ts.isPropertyAccessExpression(callee)) return undefined;
+    const family = constructorFamily(callee.expression);
+    return family && ITERATING_STATICS[family]?.includes(callee.name.text) ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
     ? node.expression
@@ -471,6 +478,8 @@ export function programObjects(
     const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||= ts.isObjectLiteralExpression(node) || mayOwnPrototype(node) || objectStatic !== undefined;
     if (makesRealmArray(objectStatic)) realmFamilies.add("array");
+    // (#8582) The groups have no prototype. With the root held, their conversion walks that chain and throws.
+    if (objectStatic === "groupBy") realmFamilies.add("object");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
     readsDescriptors ||= readsDescriptor(objectStatic, read);

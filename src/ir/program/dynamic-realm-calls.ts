@@ -94,6 +94,15 @@ export function callbackCall(
   return [{ kind: "call", target, args: [self, callee, ...args], result, resultType: CARRIER }];
 }
 
+/** `whole` where `callee` is callable (IsCallable, §7.2.3), else the TypeError `message`. */
+export const requireCallable =
+  (b: ObjectStaticBuilders, instr: IrInstr, callee: IrValueId, message: string, whole: Arm): Arm =>
+  (r) => {
+    const callable = b.holds(instr, callee, ["function"]);
+    const invalid: Arm = (s) => typeErrorAnswer(b, instr, message, s);
+    return [...callable.instrs, b.branch(callable.cond, whole, invalid, r, CARRIER)];
+  };
+
 /** The operand `value` of a built-in's call, or `undefined` where the call passes none. */
 export function operand(b: Pick<ChainBuilders, "fresh" | "intrinsic">, instr: IrInstr, value: IrValueId | undefined) {
   if (value !== undefined) return { value, instrs: [] };

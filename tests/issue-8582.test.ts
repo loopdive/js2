@@ -81,3 +81,27 @@ it("the constructors of Map and WeakMap still add the entries of an iterable", a
     var k = {}; out.push(new WeakMap([[k, 9]]).get(k), new Set(source([1, 1, 2])).size);
   `);
 }, 600_000);
+
+it.each([
+  ["a string", `"s:" + g`],
+  ["a number", `+g`],
+  ["a comparison", `g == "x"`],
+  ["a property key", `({})[g]`],
+  ["a template", "`${g}`"],
+])(
+  "the groups of Object.groupBy have no prototype to convert to %s with",
+  async (_to, conversion) => {
+    const program = `var g = Object.groupBy(["x"], function (k) { return k; }), out;
+    try { out = "" + (${conversion}); } catch (e) { out = e.name; }`;
+    await agreesWithNode(program, true, runnerOptions(), freshRealmOut);
+  },
+  600_000,
+);
+
+it("both read the characters of a string", async () => {
+  await agrees(`
+    var g = Object.groupBy("ab\u{1F600}a", function (c) { return c; }); out.push(Object.keys(g).length, g.a.length);
+    out.push(Object.keys(Object.fromEntries("")).length);
+    failure(function () { Object.fromEntries("ab"); });
+  `);
+}, 600_000);
