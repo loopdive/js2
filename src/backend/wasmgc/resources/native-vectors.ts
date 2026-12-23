@@ -30,6 +30,7 @@ import {
 } from "../../../runtime/wasmgc/values/vector-grow-store.js";
 import {
   type VectorTypeIndices,
+  vectorAppendBody,
   vectorFillBody,
   vectorReverseBody,
   vectorSliceBody,
@@ -293,6 +294,8 @@ function helperBody(callable: VectorCallable, types: VectorTypeIndices, exceptio
       });
     case "elem-set.externref":
       return buildVectorGrowStoreBody({ ...types, exceptionTagIndex, gapFill: { kind: "default" } });
+    case "append.f64":
+      return vectorAppendBody(types);
     case "slice.f64":
       return vectorSliceBody(types);
     case "fill.f64":

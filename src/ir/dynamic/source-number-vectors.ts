@@ -62,6 +62,8 @@ export interface SourceNumberVectors {
   readonly onlyHoldsNumbers: (local: ts.VariableDeclaration) => boolean;
   /** (#8382) `access` reads or stores an element the number vector surely has by then. */
   readonly hasElement: (access: ts.ElementAccessExpression) => boolean;
+  /** (#8666) For how many elements the number vector `literal` allocates should have room, if it is one. */
+  readonly roomOf: (literal: ts.ArrayLiteralExpression) => number | undefined;
   /** (#8537) A method of a number vector answers a Boolean. */
   readonly readsBoolean: (node: ts.Expression) => boolean;
   /** (#8537) `fn` is a callback of a number vector's method and takes the place of its calls. */
@@ -92,6 +94,7 @@ const NO_NUMBER_VECTORS: SourceNumberVectors = {
   isNumber: () => false,
   onlyHoldsNumbers: () => false,
   hasElement: () => false,
+  roomOf: () => undefined,
   readsBoolean: () => false,
   isInPlace: () => false,
 };
@@ -127,7 +130,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     return group;
   };
   const bodyOf = (group: VectorGroup): ts.Node => owners.get(group)!.body!;
-  const { namesElement, findsElement, hasElement, isGapless } = vectorElements({ oracle, groupOf, bodyOf });
+  const { namesElement, findsElement, hasElement, isGapless, roomOf } = vectorElements({ oracle, groupOf, bodyOf });
 
   /** A function's own variable that no read sees before its initializer is stored. */
   const isInitializedLocal = (declaration: ts.VariableDeclaration): declaration is InitializedLocal =>
@@ -311,6 +314,7 @@ export function sourceNumberVectors(program: NumberVectorProgram | undefined): S
     onlyHoldsNumbers: (local) =>
       isInitializedLocal(local) && proveOnce(numberLocals, local, () => onlyHoldsNumbers(local)),
     hasElement: (access) => isVector(access.expression) && hasElement(access),
+    roomOf: (literal) => (isVector(literal) ? roomOf(literal) : undefined),
   };
 }
 

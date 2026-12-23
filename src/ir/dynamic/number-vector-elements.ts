@@ -9,7 +9,7 @@ import { isStoreTarget, skipOuterExpressions } from "../../shared/binding-writes
 import { forEachChild, ts } from "../../ts-api.js";
 import { staticIntegerRange } from "../analysis/static-numeric-range.js";
 import type { EmptyArrayInferenceResult } from "../arrays/array-element-inference.js";
-import { type LocalArray, leastLengthBefore } from "../arrays/array-length-proof.js";
+import { type LocalArray, leastLengthBefore, surePushes } from "../arrays/array-length-proof.js";
 import { type VectorMethodCall, vectorMethodCall } from "../arrays/vector-methods.js";
 import { countedLoopProvesElementRead } from "../control-flow/fixed-literal-loop-proof.js";
 
@@ -32,13 +32,16 @@ export interface VectorElements {
   readonly findsElement: (element: ts.ElementAccessExpression) => boolean;
   /** (#8537) Every element below the length was stored, and with a number itself. */
   readonly isGapless: (vector: ts.Expression) => boolean;
+  /** (#8666) For how many elements the vector should have room when `literal` allocates it. */
+  readonly roomOf: (literal: ts.ArrayLiteralExpression) => number;
 }
 
 /**
- * The largest index a store may have. A store past the end fills the gap before it, which the realm's hash table would
- * not: at most 8 MB, about 2 ms.
+ * For how many elements the program has not stored yet a vector may take memory: at most 8 MB, about 2 ms. A store past
+ * the end fills the gap before it, which the realm's hash table would not, and (#8666) a loop may throw before it has
+ * pushed what the vector has room for.
  */
-const MAX_STORED_INDEX = 2 ** 20;
+const MAX_ELEMENTS_AHEAD = 2 ** 20;
 
 export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): VectorElements {
   const gapless = new Map<VectorGroup, boolean>();
@@ -126,11 +129,17 @@ export function vectorElements({ oracle, groupOf, bodyOf }: VectorGroups): Vecto
     return gapless.get(group)!;
   };
 
+  const roomOf = (literal: ts.ArrayLiteralExpression): number => {
+    const { name } = ts.findAncestor(literal, ts.isVariableDeclaration)!;
+    return Math.min(surePushes({ oracle }, arrayOf(name as ts.Identifier)!), MAX_ELEMENTS_AHEAD);
+  };
+
   return {
     hasElement,
-    namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_STORED_INDEX,
+    namesElement: (element) => countedLoopProvesElementRead(element) || greatestIndex(element) <= MAX_ELEMENTS_AHEAD,
     findsElement: (element) => isGapless(element.expression) && hasElement(element),
     isGapless,
+    roomOf,
   };
 }
 

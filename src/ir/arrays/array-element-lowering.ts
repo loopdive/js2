@@ -505,10 +505,7 @@ export function tryLowerVecPush(
       : host.builder.emitVecLen(recv);
   const lenI32 = host.builder.emitUnary("i32.trunc_sat_f64_s", lenF64, IR_I32);
   if (countedPush) {
-    host.builder.emitVecSet(recv, lenI32, value);
-    const one = host.builder.emitConst({ kind: "i32", value: 1 }, IR_I32);
-    const nextLength = host.builder.emitBinary("i32.add", lenI32, one, IR_I32);
-    host.builder.emitVecSetLength(recv, nextLength);
+    emitPushInRoom(host.builder, recv, lenI32, value);
   } else {
     const symbol =
       recvType.kind === "vec" && !stringCarrier
@@ -519,6 +516,13 @@ export function tryLowerVecPush(
   if (statementPosition) return null;
   const one = host.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
   return host.builder.emitBinary("f64.add", lenF64, one, IR_F64);
+}
+
+/** Stores `value` behind the `length` elements of a vec that surely has room for it. */
+export function emitPushInRoom(builder: IrFunctionBuilder, vec: IrValueId, length: IrValueId, value: IrValueId): void {
+  builder.emitVecSet(vec, length, value);
+  const one = builder.emitConst({ kind: "i32", value: 1 }, IR_I32);
+  builder.emitVecSetLength(vec, builder.emitBinary("i32.add", length, one, IR_I32));
 }
 
 /** (#8369) A vec of `length` default elements, which the loop of a dense fill (`allocatedFill`) then stores. */
