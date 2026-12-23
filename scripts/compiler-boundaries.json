@@ -20585,6 +20585,21 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-own-keys.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-key-lists.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/proxy-target-checks.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-proxy-invocation.ts",
       "state": "clean",
       "layer": "ir-program"
