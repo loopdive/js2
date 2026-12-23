@@ -7481,10 +7481,7 @@ function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrV
   if (cx.resolver?.preparedBooleanCall?.(expr) === true)
     return lowerRealmConversionCall(expr, functionObjectLoweringHost(cx), "Boolean");
   const named = cx.resolver?.preparedStringFunctionCall?.(expr);
-  if (named)
-    return lowerRealmStringFunctionCall(expr, functionObjectLoweringHost(cx), named, (value, operand) =>
-      toStringOfOperand(value, operand, cx),
-    );
+  if (named) return lowerRealmStringFunctionCall(expr, functionObjectLoweringHost(cx), named);
   if (cx.resolver?.preparedIsFiniteCall?.(expr))
     return finiteNumberTest(lowerPreparedNumberCall(expr, cx, NaN), cx.builder);
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
@@ -7506,6 +7503,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
     boxConcrete: (value, type, source) => boxConcreteToDynamic(value, type, source, cx),
+    toStringOf: (value, source) => toStringOfOperand(value, source, cx),
   };
 }
 

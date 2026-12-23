@@ -46,7 +46,7 @@ import type {
   IrModuleBindingResolverOptions,
   IrScriptVarHome,
 } from "../modules/module-bindings.js";
-import { realmConstantRead, realmMathPlan, type RealmGlobals } from "../realm/realm-static-call.js";
+import { answersRealmNumber, realmConstantRead, type RealmGlobals } from "../realm/realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { isInWithBody } from "../../shared/var-declaration-lists.js";
@@ -202,7 +202,7 @@ export function sourceDynamicProvenance(
   // converts its arguments, (#7350 B3a) a constant a realm constructor holds (`Number.MAX_VALUE`), the length of a
   // typed string, and a member read planned to unbox a number.
   const answersNumber = (node: ts.Expression): boolean => {
-    if (ts.isCallExpression(node)) return realmMathPlan(node, foldsBuiltinMember) !== undefined;
+    if (ts.isCallExpression(node)) return answersRealmNumber(node, foldsBuiltinMember);
     if (!ts.isPropertyAccessExpression(node)) return false;
     if (realmConstantRead(node, pristine) !== undefined) return true;
     if (stringMemberReadLowerable(node.name.text) && isTypedString(node.expression)) return true;

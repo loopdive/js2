@@ -8,3 +8,6 @@
 export const REALM_STRING_FUNCTION_NAMES = ["parseInt", "parseFloat", "escape", "unescape"] as const;
 
 export type RealmStringFunctionName = (typeof REALM_STRING_FUNCTION_NAMES)[number];
+
+/** (#8826) Those `Number` holds too, under the same name and as the same function (§21.1.2.12-13). */
+export type NumberStringFunctionName = Extract<RealmStringFunctionName, "parseInt" | "parseFloat">;
