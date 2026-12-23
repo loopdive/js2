@@ -29,8 +29,8 @@ import {
   getRoundingModeOption,
   getTemporalUnitValuedOption,
   getUnitOrOption,
-  validateTemporalRoundingIncrement,
   validateTemporalUnitValue,
+  validateUnitsAndIncrement,
 } from "./options.js";
 import { type RelativeTo, getTemporalRelativeToOption } from "./relative-to.js";
 import type { PlainDateSlots, PlainDateTimeSlots } from "./slots.js";
@@ -50,7 +50,6 @@ import {
   type TimeUnit,
   isCalendarUnit,
   largerOfTwoTemporalUnits,
-  maximumTemporalDurationRoundingIncrement,
   temporalUnitCategory,
 } from "./units.js";
 import {
@@ -158,13 +157,8 @@ export function roundDuration(duration: DurationRecord, roundTo: unknown): Durat
     largestOption === undefined || largestOption === "auto"
       ? largerOfTwoTemporalUnits(existingLargestUnit, smallestUnit)
       : largestOption;
-  if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
-    throw rangeError("smallestUnit must not be larger than largestUnit");
-  }
-  if (temporalUnitCategory(smallestUnit) === "time") {
-    const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
-    validateTemporalRoundingIncrement(increment, maximum, false);
-  } else if (increment > 1 && largestUnit !== smallestUnit) {
+  validateUnitsAndIncrement(largestUnit, smallestUnit, increment);
+  if (increment > 1 && largestUnit !== smallestUnit && temporalUnitCategory(smallestUnit) === "date") {
     throw rangeError("an increment of a date unit needs the same unit as largestUnit");
   }
   if (relativeTo !== undefined) {

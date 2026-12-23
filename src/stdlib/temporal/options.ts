@@ -174,6 +174,21 @@ export function validateTemporalUnitValue(
   return value;
 }
 
+/** The checks that a difference and the rounding of a duration share. Only the caller knows which increment a date unit may have. */
+export function validateUnitsAndIncrement(
+  largestUnit: TemporalUnit,
+  smallestUnit: TemporalUnit,
+  increment: number,
+): void {
+  if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
+    throw rangeError("smallestUnit must not be larger than largestUnit");
+  }
+  if (temporalUnitCategory(smallestUnit) === "time") {
+    const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
+    validateTemporalRoundingIncrement(increment, maximum, false);
+  }
+}
+
 /** GetDifferenceSettings, with the smallest unit of the group as the fallback for smallestUnit. */
 export function getDifferenceSettings(
   operation: "since" | "until",
@@ -188,13 +203,7 @@ export function getDifferenceSettings(
   const requestedLargest = largestOption === "auto" ? undefined : validateTemporalUnitValue(largestOption, unitGroup);
   const smallestUnit = valueOr(validateTemporalUnitValue(smallestOption, unitGroup), smallestUnitOfGroup(unitGroup));
   const largestUnit = valueOr(requestedLargest, largerOfTwoTemporalUnits(smallestLargestDefaultUnit, smallestUnit));
-  if (largerOfTwoTemporalUnits(largestUnit, smallestUnit) !== largestUnit) {
-    throw rangeError("smallestUnit must not be larger than largestUnit");
-  }
-  if (temporalUnitCategory(smallestUnit) === "time") {
-    const maximum = maximumTemporalDurationRoundingIncrement(smallestUnit as TimeUnit);
-    validateTemporalRoundingIncrement(roundingIncrement, maximum, false);
-  }
+  validateUnitsAndIncrement(largestUnit, smallestUnit, roundingIncrement);
   return {
     smallestUnit,
     largestUnit,
