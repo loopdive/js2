@@ -10,6 +10,7 @@ import {
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
   DATE_PROTOTYPE_ID,
+  GENERATOR_FUNCTION_PROTOTYPE_ID,
   GENERATOR_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_PROTOTYPE_ID,
@@ -66,6 +67,7 @@ import {
   type NativeVectorResourcePlan,
 } from "../../../ir/program/native-vector-resources.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
@@ -491,7 +493,7 @@ export function reserveNativeProgramFoundation(
 
 /**
  * The final subtypes of the extensible ordinary carrier with one internal slot after its fields: the ASCII method bag,
- * (#8167) a derived constructor's bag, Date's time value.
+ * (#8167) a derived constructor's bag, (#8685) the link of an object to a function, Date's time value.
  */
 const ORDINARY_SLOT_SUBTYPES = {
   "ascii-method-bag": {
@@ -501,6 +503,10 @@ const ORDINARY_SLOT_SUBTYPES = {
   "derived-constructor-bag": {
     name: "$DerivedConstructorBag",
     slot: { name: "[[Prototype]]", type: { kind: "externref" }, mutable: false },
+  },
+  "function-prototype-link": {
+    name: "$FunctionPrototypeLink",
+    slot: { name: "[[Function]]", type: { kind: "externref" }, mutable: false },
   },
   date: {
     name: "$RealmDate",
@@ -516,6 +522,23 @@ function reserveOrdinarySlotSubtype(
 ): TypeReservation {
   const { name, slot } = ORDINARY_SLOT_SUBTYPES[kind];
   return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
+}
+
+/** The slot subtypes the realm holds, by its catalog rows and the contracts the program uses. */
+function heldSlotSubtypes(
+  rows: ReturnType<typeof heldCatalogRows>,
+  features: readonly OrdinaryObjectRuntimeFeature[],
+): ReadonlySet<keyof typeof ORDINARY_SLOT_SUBTYPES> {
+  const held = {
+    "ascii-method-bag": features.includes("js.object.init-ascii-method"),
+    "derived-constructor-bag": features.includes("js.object.link-constructor-heritage"),
+    // (#8130) %GeneratorFunction.prototype% links to Function.prototype.
+    "function-prototype-link":
+      features.includes("js.object.create-with-function-prototype") ||
+      rows.some(({ id }) => id === GENERATOR_FUNCTION_PROTOTYPE_ID),
+    date: rows.some(({ id }) => id === DATE_PROTOTYPE_ID),
+  };
+  return new Set((Object.keys(held) as (keyof typeof held)[]).filter((kind) => held[kind]));
 }
 
 function reserveKernelResources(
@@ -543,12 +566,10 @@ function reserveKernelResources(
   // Keep ordinary storage extensible only when the realm reserves an object subtype.
   const heldRows = heldCatalogRows(pack.requirements.description);
   const wrapperKinds = heldWrapperKinds(heldRows);
-  const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   const holdsBuffers = heldRows.some(({ id }) => id === ARRAY_BUFFER_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
-  const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
+  const slotSubtypes = heldSlotSubtypes(heldRows, features);
   // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
   const collectionSizes = heldCollectionSizes(intrinsics);
   const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
@@ -567,11 +588,9 @@ function reserveKernelResources(
   const layoutRequirements = {
       key: key + ":objects",
       ...(wrapperKinds.length ||
-      holdsDate ||
+      slotSubtypes.size ||
       holdsBuffers ||
       regexpLiterals ||
-      holdsAsciiMethodBag ||
-      holdsDerivedConstructors ||
       holdsCollections ||
       holdsGenerators ||
       holdsIterators ||
@@ -584,7 +603,9 @@ function reserveKernelResources(
   const wrappers = wrapperKinds.length
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
-  const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
+  const slotSubtype = (kind: keyof typeof ORDINARY_SLOT_SUBTYPES) =>
+    slotSubtypes.has(kind) ? reserveOrdinarySlotSubtype(tx, key, layouts.object, kind) : undefined;
+  const date = slotSubtype("date");
   const buffers = holdsBuffers
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
         typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
@@ -653,12 +674,9 @@ function reserveKernelResources(
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
   const sumPrecise = reserveNativeRealmSumPrecise(tx, key + ":sum-precise", features);
-  const asciiMethodBag = holdsAsciiMethodBag
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "ascii-method-bag")
-    : undefined;
-  const derivedConstructorBag = holdsDerivedConstructors
-    ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
-    : undefined;
+  const asciiMethodBag = slotSubtype("ascii-method-bag");
+  const derivedConstructorBag = slotSubtype("derived-constructor-bag");
+  const functionPrototypeLink = slotSubtype("function-prototype-link");
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -729,6 +747,7 @@ function reserveKernelResources(
     ...(buffers ? { buffer: buffers.carrier } : {}),
     ...(generators ? { generator: generators.carrier } : {}),
     ...(derivedConstructorBag ? { derivedConstructor: derivedConstructorBag } : {}),
+    ...(functionPrototypeLink ? { functionPrototypeLink } : {}),
     ...(iterators ? { iterator: iterators } : {}),
     ...(promises ? { promise: promises.carrier } : {}),
     algorithms: {
@@ -803,6 +822,7 @@ function reserveKernelResources(
     sumPrecise,
     asciiMethodBag,
     derivedConstructorBag,
+    functionPrototypeLink,
     lookup,
     storage,
     sameValue,
@@ -921,6 +941,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.sumPrecise?.types ?? []),
     ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.derivedConstructorBag ? [k.derivedConstructorBag] : []),
+    ...(k.functionPrototypeLink ? [k.functionPrototypeLink] : []),
     ...(buffers?.types ?? []),
   ];
   const globals: GlobalReservation[] = [

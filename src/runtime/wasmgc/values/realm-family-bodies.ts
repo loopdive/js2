@@ -14,10 +14,10 @@ import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
-  clearObjectFlag,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
+import { functionPrototypeLinkTo, type FunctionPrototypeLinkOperands } from "./function-prototype-link.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import type { GlobalObjectEnumeration } from "../../../shared/contracts/provided-global-name.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_GUARDED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
@@ -40,8 +40,7 @@ export interface RealmFamilyProperty {
   /** (#7709) The console's methods. */
   readonly enumerable?: true;
 }
-export interface RealmFamilyOperands {
-  readonly objectTypeIdx: number;
+export interface RealmFamilyOperands extends FunctionPrototypeLinkOperands {
   /** The global holding the realm's Object.prototype. */
   readonly objectPrototype: number;
   readonly createWithPrototype: FuncHandle;
@@ -124,41 +123,31 @@ const accessorWord = (property: Pick<RealmFamilyProperty, "configurable">): numb
   flags.setterSpecified;
 
 /**
- * (#8130) The held objects whose [[Prototype]] is a realm entry (%GeneratorFunction.prototype%'s, Function.prototype):
- * each object's global and its parent entry's singleton. An `$Object`'s link holds only an ordinary object, so theirs
- * stays null and unresolved (no known-null mark), and the kernel's parent step answers the entry.
- */
-export function entryLinkedObjects(
-  d: Pick<RealmFamilyOperands, "objects" | "entries">,
-): readonly { readonly object: number; readonly entry: number }[] {
-  return d.objects.flatMap(({ global, prototype }) => {
-    const parent = d.entries.find(({ id }) => id === prototype);
-    return parent ? [{ object: global, entry: parent.singleton }] : [];
-  });
-}
-
-/**
- * Each object, linked to the realm's Object.prototype or to an object created before it, into its global; (#7561) an
- * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link.
+ * Each object, linked to the realm's Object.prototype, to an object created before it or (#8130) to a realm entry
+ * (%GeneratorFunction.prototype% to Function.prototype), into its global; (#7561) an object with primitive data is a
+ * wrapper.
  */
 export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
-  const entryLinked = new Set(entryLinkedObjects(d).map(({ object }) => object));
   return d.objects.flatMap((object): Instr[] => {
-    const unresolved = entryLinked.has(object.global);
-    const prototype = unresolved
-      ? [{ op: "ref.null", typeIdx: d.objectTypeIdx } as Instr]
-      : intrinsic(d, object.prototype);
+    const prototype = intrinsic(d, object.prototype);
     const created =
       object.primitiveData === undefined
-        ? [...prototype, ...(unresolved ? [] : asObject(d)), { op: "call", funcIdx: d.createWithPrototype } as Instr]
+        ? [...familyLink(d, object.prototype, prototype), { op: "call", funcIdx: d.createWithPrototype } as Instr]
         : d.wrapperAllocation!(object.id, object.primitiveData, prototype);
     return [
       ...created,
       { op: "global.set", index: object.global },
       ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
-      ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
+}
+
+/** The `$Object` that links an object to `prototype`, the realm's entry or object `id`. */
+function familyLink(d: RealmFamilyOperands, id: string, prototype: Instr[]): Instr[] {
+  if (!d.entries.some((entry) => entry.id === id)) return [...prototype, ...asObject(d)];
+  if (d.functionPrototypeLink === undefined)
+    throw new Error("realm family: an object linked to an entry needs the link");
+  return functionPrototypeLinkTo(d, d.functionPrototypeLink, prototype);
 }
 
 type RealmSeedOperands = RealmFamilyOperands & { readonly undefinedGlobal: number };

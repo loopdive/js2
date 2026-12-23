@@ -60,6 +60,12 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.write-parameter": declaration("js.object.write-parameter", [EXTERNAL, EXTERNAL], []),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
   "js.object.create-with-prototype": declaration("js.object.create-with-prototype", [EXTERNAL], [EXTERNAL]),
+  // (#8685) The same for a function object, which an ordinary object links through a carrier of its own.
+  "js.object.create-with-function-prototype": declaration(
+    "js.object.create-with-function-prototype",
+    [EXTERNAL],
+    [EXTERNAL],
+  ),
   "js.object.define-data": declaration("js.object.define-data", [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS], []),
   "js.object.define-accessor": declaration(
     "js.object.define-accessor",

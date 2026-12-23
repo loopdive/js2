@@ -5,6 +5,7 @@
  * string's computed Number key read through the same arms.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   nativeObjectPrototypeMethod,
@@ -16,10 +17,12 @@ import {
   isFamilyPrimitive,
   primitivePrototypeMethod,
   realmStringKeys,
+  UNHELD_ACCESS,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { symbolDescription } from "./dynamic-symbol.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { article, type CarrierKind } from "./dynamic-value-kinds.js";
 
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
@@ -62,6 +65,27 @@ interface PropertyGet {
   readonly base?: IrValueId;
   /** (#7732) The realm object `base` is, which may own a key the realm lacks itself (`BigInt.prototype`'s). */
   readonly prototype?: string;
+}
+
+/**
+ * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
+ * before any property the chain holds (`js.object.unheld`, by the access).
+ */
+export function unlessUnpinned(
+  b: Pick<MemberAccessBuilders, "fresh" | "selectorCall" | "branch">,
+  object: IrValueId,
+  key: IrValueId,
+  mode: keyof typeof UNHELD_ACCESS,
+  then: Arm,
+  unpinned: Arm,
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  const unheld = b.fresh();
+  return [
+    ...b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS[mode], unheld),
+    b.branch(unheld, unpinned, then, result, resultType),
+  ];
 }
 
 /** An own property shadows a root accessor. Only [[Get]] invokes a user-defined getter. */

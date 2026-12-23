@@ -407,6 +407,7 @@
         "src/backend/wasmgc/resources/native-prototype-seeder-bindings.ts",
         "src/backend/wasmgc/resources/native-object-get.ts",
         "src/backend/wasmgc/resources/native-source-objects.ts",
+        "src/backend/wasmgc/resources/native-source-object-creation.ts",
         "src/backend/wasmgc/program/native-primitive-boundary-abi.ts",
         "src/backend/wasmgc/resources/native-primitive-wrapper-layouts.ts",
         "src/backend/wasmgc/resources/native-primitive-wrapper-storage.ts",
@@ -540,6 +541,7 @@
         "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/mapped-argument-bodies.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
+        "src/runtime/wasmgc/values/function-prototype-link.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
@@ -17045,6 +17047,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/function-prototype-link.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/kernel-get-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18492,6 +18499,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-source-object-creation.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-descriptor-readers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -19612,6 +19624,11 @@
     },
     {
       "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/function-prototype-chain.ts",
       "state": "clean",
       "layer": "ir-program"
     },

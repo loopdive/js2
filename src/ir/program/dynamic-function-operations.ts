@@ -20,6 +20,7 @@ import {
 import { unwrapConstructor } from "./dynamic-bound-construction.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { closureCall, realmCall, typeErrorThen, vectorOf } from "./dynamic-realm-calls.js";
+import { createWithPrototype, instanceOfNonCallable } from "./function-prototype-chain.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -264,10 +265,10 @@ export function ordinaryConstruct(
 ): Arm {
   return (r) => {
     const [prototype, object, answer] = [b.fresh(), b.fresh(), b.fresh()];
-    const link = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
-      isOrdinaryObject(kind)
-        ? [realmCall("js.object.create-with-prototype", [prototype], s)]
-        : b.abort(instr, `new with a 'prototype' that is ${article(kind)}, not an ordinary object`, s);
+    const link = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
+      const create = createWithPrototype(b.program.objects, kind, prototype, s);
+      return create ? [create] : b.abort(instr, `new with a 'prototype' that is ${article(kind)}`, s);
+    };
     const isObject = b.holds(instr, answer, b.objects);
     return [
       ...readPrototype(prototype),
@@ -472,7 +473,8 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
           ]),
       ]
     : [];
-  const notCallable = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
+  const thrown = throwing(b, "Right-hand side of 'instanceof' is not callable", unread);
+  const notCallable = instanceOfNonCallable(b, instr, target, thrown);
   const withoutMethod: Arm = (r) => {
     const callable = b.holds(instr, target, ["function"]);
     return [

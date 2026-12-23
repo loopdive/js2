@@ -127,6 +127,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly generator?: TypeReservation;
   /** (#8167) Where the program defines derived classes: the bag that links a constructor to its heritage. */
   readonly derivedConstructor?: TypeReservation;
+  /** (#8685) Where an object may have a function as its [[Prototype]]: the carrier of its link. */
+  readonly functionPrototypeLink?: TypeReservation;
   /** (#8114) Where the realm holds iterator objects: their carrier. */
   readonly iterator?: TypeReservation;
   /** (#8071) Where the realm holds promises: their carrier. */
@@ -250,6 +252,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
           "buffer",
           "generator",
           "derivedConstructor",
+          "functionPrototypeLink",
           "iterator",
           "promise",
           "algorithms",
@@ -319,6 +322,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     ["buffer", d.buffer],
     ["generator", d.generator],
     ["derived constructor bag", d.derivedConstructor],
+    ["function prototype link", d.functionPrototypeLink],
     ["iterator", d.iterator],
     ["promise", d.promise],
   ] as const) {
@@ -334,6 +338,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     d.buffer !== undefined ||
     d.generator !== undefined ||
     d.derivedConstructor !== undefined ||
+    d.functionPrototypeLink !== undefined ||
     d.iterator !== undefined ||
     d.promise !== undefined;
   if (ordinary.kind !== "struct" || (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !subtyped))
@@ -439,6 +444,7 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.buffer) tx.assertTypeReservation(d.buffer);
   if (d.generator) tx.assertTypeReservation(d.generator);
   if (d.derivedConstructor) tx.assertTypeReservation(d.derivedConstructor);
+  if (d.functionPrototypeLink) tx.assertTypeReservation(d.functionPrototypeLink);
   if (d.iterator) tx.assertTypeReservation(d.iterator);
   if (d.promise) tx.assertTypeReservation(d.promise);
   const inventory = dependencies(tx, d),
@@ -818,6 +824,9 @@ function operands(
     ...(calls && { accessorCalls: [calls.get.handle, calls.set.handle] as const }),
     ...(owner.dependencies.derivedConstructor && {
       derivedConstructorBag: tx.physicalIndex(owner.dependencies.derivedConstructor),
+    }),
+    ...(owner.dependencies.functionPrototypeLink && {
+      functionPrototypeLink: tx.physicalIndex(owner.dependencies.functionPrototypeLink),
     }),
     ...(owner.dependencies.generator && {
       generatorFunctionPrototype: tx.physicalIndex(

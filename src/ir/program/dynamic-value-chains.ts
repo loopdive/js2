@@ -27,6 +27,7 @@ import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
+import { unlessUnpinned } from "./dynamic-member-reads.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BIGINT_ABORT, bigintText } from "./dynamic-bigint.js";
 import { SYMBOL_CONVERSION, exoticToPrimitive } from "./dynamic-symbol.js";
@@ -411,6 +412,7 @@ const SYMBOL_KEY_PRIMITIVE = "ToPropertyKey of an object whose primitive is a Sy
 const DATE_TO_PRIMITIVE = "ToPrimitive of a Date: Date.prototype's conversions, which the realm lacks";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
+const LACKED_TO_STRING = "ToPrimitive of an object that inherits Function.prototype.toString";
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
@@ -480,6 +482,14 @@ export function conversionBuilders(
                   tagAnswer(builders, program, instr, object, ["object"])(r),
               }
             : {}),
+      ...(program.objects.functionPrototypes && holdsFamily(program, "object")
+        ? {
+            unlessLacked: (object: IrValueId, key: IrValueId, read: Arm, r: IrValueId) => {
+              const lacked: Arm = (s) => builders.abort(instr, LACKED_TO_STRING, s);
+              return unlessUnpinned(builders, object, key, "read", read, lacked, r, CARRIER);
+            },
+          }
+        : {}),
       ...(holdsFamily(program, "function")
         ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
         : {}),

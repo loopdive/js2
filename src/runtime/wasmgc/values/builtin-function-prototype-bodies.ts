@@ -20,10 +20,11 @@ import {
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
-import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { prototypeOfLink } from "./function-prototype-link.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -47,7 +48,7 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 /**
  * The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown, unless its
  * initial shape is known or (#7372 slice 3) the lookup's `key` is one only a write creates on the global object
- * (`createdKeyMiss`), so the walk continues to the seeded parent. (#8130) An object linked to an entry answers it.
+ * (`createdKeyMiss`), so the walk continues to the seeded parent.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
   const unmodelled = abortIfUnmodelled(
@@ -73,59 +74,7 @@ const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: n
           } satisfies Instr,
         ]
       : unmodelled),
-    ...entryLink(d, cursor, [
-      ...object(d, cursor),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-      { op: "extern.convert_any" },
-    ]),
-  ];
-};
-/**
- * (#8130) Whether the link of the object in `cursor` is still the unresolved null it was created with
- * ({@link entryLinkedObjects}): null without the known-null mark.
- */
-const unresolvedLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-  { op: "ref.is_null" },
-  ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
-  n(flags.nullPrototype),
-  { op: "i32.and" },
-  { op: "i32.eqz" },
-  { op: "i32.and" },
-];
-/** (#8130) The entry an object of {@link entryLinkedObjects} in `cursor` links to while its link is unresolved, else `link`. */
-export const entryLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, link: Instr[]): Instr[] => {
-  const linked = entryLinkedObjects(d);
-  if (linked.length === 0) return link;
-  return [
-    {
-      op: "block",
-      blockType: { kind: "val", type: { kind: "externref" } },
-      body: [
-        ...linked.flatMap(({ object: linkedObject, entry }): Instr[] => [
-          ...object(d, cursor),
-          { op: "global.get", index: linkedObject },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: d.objectTypeIdx },
-          { op: "ref.eq" },
-          {
-            op: "if",
-            blockType: empty,
-            then: [
-              ...unresolvedLink(d, cursor),
-              {
-                op: "if",
-                blockType: empty,
-                then: [{ op: "global.get", index: entry }, { op: "extern.convert_any" }, { op: "br", depth: 2 }],
-              },
-            ],
-          },
-        ]),
-        ...link,
-      ],
-    },
+    ...prototypeOfLink(d, object(d, cursor)),
   ];
 };
 /** (#8138) Whether the object in the global `singleton` is a partial shape the realm seeded whole. */
@@ -229,8 +178,8 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                   },
                 ] satisfies Instr[])),
             // (#8130) A generator function's parent is %GeneratorFunction.prototype%, probed in place ((#8138) its
-            // storage alone where the realm seeded its shape whole); while its own link is unresolved, its parent is
-            // Function.prototype, probed next.
+            // storage alone where the realm seeded its shape whole); while its parent is Function.prototype, that is probed
+            // next.
             ...(d.generatorFunctionPrototype === undefined
               ? []
               : [
@@ -248,7 +197,11 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
                       { op: "ref.is_null" },
                       { op: "i32.eqz" },
                       { op: "if", blockType: empty, then: structuredClone(present) },
-                      ...unresolvedLink(d, cursor),
+                      ...prototypeOfLink(d, object(d, cursor)),
+                      { op: "any.convert_extern" },
+                      { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+                      { op: "global.get", index: sourcePrototype.singleton },
+                      { op: "ref.eq" },
                       { op: "i32.eqz" },
                       { op: "br_if", depth: 3 },
                     ],

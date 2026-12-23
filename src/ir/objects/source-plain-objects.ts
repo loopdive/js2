@@ -192,7 +192,7 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
 }
 
 /** (#8129) Whether the source at `node` iterates a value `stringTyped` types as a string. */
-function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => boolean): boolean {
+function iteratesStringAt(node: ts.Node, stringTyped: ProgramLane["stringTyped"]): boolean {
   // A catch binding has no initializer to inspect. Any nested array pattern may receive a string.
   if (ts.isArrayBindingPattern(node)) {
     let owner: ts.Node = node.parent;
@@ -201,7 +201,7 @@ function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => b
     if (ts.isVariableDeclaration(owner) && ts.isCatchClause(owner.parent)) return true;
   }
   const operand = iteratedOperand(node);
-  return operand !== undefined && stringTyped(operand);
+  return operand !== undefined && stringTyped?.(operand) === true;
 }
 
 /**
@@ -234,7 +234,37 @@ interface ProgramLane {
   readonly codeStrictness?: (node: ts.Node) => boolean;
   readonly generatorObjects?: boolean;
   readonly stringTyped?: (node: ts.Expression) => boolean;
+  readonly functionTyped?: (node: ts.Expression) => boolean;
   readonly declaresMember?: (name: ts.Node) => boolean;
+}
+
+/**
+ * (#8685) The value `node` makes an object's [[Prototype]]: one assigned to a `prototype` (the objects its constructor
+ * makes), or the first argument of the folded `Object.create`.
+ */
+function givenPrototype(node: ts.Node, objectStatic: string | undefined): ts.Expression | undefined {
+  if (objectStatic === "create") return (node as ts.CallExpression).arguments[0];
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
+  const target = skipOuterExpressions(node.left);
+  const isMember = ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target);
+  return isMember && memberKeyOf(target)?.text === "prototype" ? node.right : undefined;
+}
+
+/**
+ * Whether the source gives an object a [[Prototype]] by `Object.create` or a literal's `__proto__`, and (#8685) whether
+ * it gives one a value `functionTyped` types as a function.
+ */
+function prototypeSurvey(functionTyped: ProgramLane["functionTyped"]) {
+  let createsFromPrototype = false;
+  let functionPrototypes = false;
+  return {
+    note(node: ts.Node, objectStatic: string | undefined) {
+      const prototype = givenPrototype(node, objectStatic);
+      functionPrototypes ||= prototype !== undefined && functionTyped?.(prototype) === true;
+      createsFromPrototype ||= functionPrototypes || objectStatic === "create" || setsLiteralPrototype(node);
+    },
+    facts: () => ({ createsFromPrototype, ...(functionPrototypes ? { functionPrototypes: true as const } : {}) }),
+  };
 }
 
 /** (#8139) A `yield*` of a sync generator. */
@@ -279,7 +309,8 @@ const makesArray = (node: ts.Node): boolean =>
  * `lane.codeStrictness`: the program's code strictness. `lane.generatorObjects`: (#8038) a generator object is a realm
  * object (the native lane's frames), so a sync generator holds its own family and the parent of its constructor,
  * %Function%. `lane.stringTyped`: (#8129) whether
- * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.declaresMember`:
+ * the checker types a value as a string (a String object too), which a String iterator iterates. `lane.functionTyped`:
+ * (#8685) whether it types a value as a function. `lane.declaresMember`:
  * (#8588) whether the checker resolves a member name to a property only the program declares.
  */
 export function programObjects(
@@ -289,7 +320,7 @@ export function programObjects(
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
   isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
   readsScriptProperty: (node: ts.Identifier) => boolean = () => false,
-  { codeStrictness, generatorObjects = false, stringTyped = () => false, declaresMember }: ProgramLane = {},
+  { codeStrictness, generatorObjects, stringTyped, functionTyped, declaresMember }: ProgramLane = {},
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -306,7 +337,7 @@ export function programObjects(
   let argumentsObjects = false;
   const familyPrototypes = new Set<FamilyPrimitive>();
   let deletes = false;
-  let createsFromPrototype = false;
+  const prototypes = prototypeSurvey(functionTyped);
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesRegExpStringMethod = false;
   let needsMatchArray = false;
@@ -418,7 +449,7 @@ export function programObjects(
     }
     if (makesArray(node)) realmFamilies.add("array");
     if (generatorObjects && isSyncGeneratorFunction(node)) realmFamilies.add("generator").add("function");
-    delegatesYield ||= generatorObjects && isSyncDelegation(node);
+    delegatesYield ||= generatorObjects === true && isSyncDelegation(node);
     const heritage = ts.isClassLike(node) ? classHeritage(node) : undefined;
     derivedClasses ||= heritage !== undefined && heritage.kind !== ts.SyntaxKind.NullKeyword;
     const builtinHeritage = heritage && ts.isIdentifier(heritage) ? realmRead(heritage)?.ctor : undefined;
@@ -448,7 +479,7 @@ export function programObjects(
       objectStatic !== undefined;
     if (ownKeyListOf("Object", objectStatic) !== undefined) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
-    createsFromPrototype ||= objectStatic === "create" || setsLiteralPrototype(node);
+    prototypes.note(node, objectStatic);
     readsDescriptors ||= readsDescriptor(objectStatic, read);
     functions ||=
       ts.isFunctionExpression(node) ||
@@ -580,7 +611,7 @@ export function programObjects(
     mayHoldStringObjects,
     staticValues: heldStatics,
     deletes,
-    createsFromPrototype,
+    ...prototypes.facts(),
     regexpUnbuiltMatchParts,
   };
 }

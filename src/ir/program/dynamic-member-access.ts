@@ -23,7 +23,6 @@ import {
   OBJECT_PROTOTYPE_ID,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
-  UNHELD_ACCESS,
   V8_ERROR_KEYS,
   isFamilyPrimitive,
   primitivePrototypeName,
@@ -70,12 +69,13 @@ import {
 import {
   heldPrototype,
   isSymbolDescription,
-  objectRead,
   readOwnBeforeAccessor,
+  unlessUnpinned,
   primitiveBase,
   primitiveRead,
   type Abort,
 } from "./dynamic-member-reads.js";
+import { accessObjectArguments, objectChainRead } from "./function-prototype-chain.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 /** The legalization builders a member access is written with. */
@@ -395,7 +395,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(propertyReadError(kind, name), r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
-    object: (r, abort) => objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, r, abort),
+    object: (r, abort) => objectChainRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, r, abort),
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -551,7 +551,8 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot set properties of ${kind} (setting '${name}')`, r),
     unread,
-    object: (r, _abort, throwTypeError) => put("object", r, throwTypeError),
+    object: (r, abort, throwTypeError) =>
+      accessObjectArguments(b, instr, name, r, (s) => put("object", s, throwTypeError), abort),
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
@@ -752,7 +753,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
       const found = b.fresh();
       const absent = (t: IrValueId) => (mode.kind === "read" ? [unread(t)] : access(key, t));
       const readOrWrite = (t: IrValueId) => {
-        if (kind !== "function") return access(key, t);
+        if (kind !== "function" && (deleting || !b.objects.functionPrototypes)) return access(key, t);
         const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
         const ordinary = (u: IrValueId) => access(key, u);
         return [
@@ -764,7 +765,9 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite): Access {
             (u) =>
               deleting
                 ? abort("member delete 'arguments' of a function needs its own arguments object", u)
-                : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType),
+                : kind === "function"
+                  ? accessFunctionArguments(b, recv, "arguments", u, ordinary, abort, resultType)
+                  : accessObjectArguments(b, { recv, key }, "arguments", u, ordinary, abort, resultType),
             ordinary,
             t,
             resultType,
@@ -1031,27 +1034,6 @@ export function keyPathReaches(
       ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
     ],
   };
-}
-
-/**
- * (#7692) `then`, but `unpinned` where a member the realm left out would answer the string `key` on `object`'s chain
- * before any property the chain holds (`js.object.unheld`, by the access).
- */
-export function unlessUnpinned(
-  b: MemberAccessBuilders,
-  object: IrValueId,
-  key: IrValueId,
-  mode: keyof typeof UNHELD_ACCESS,
-  then: Arm,
-  unpinned: Arm,
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  const unheld = b.fresh();
-  return [
-    ...b.selectorCall("js.object.unheld", [object, key], UNHELD_ACCESS[mode], unheld),
-    b.branch(unheld, unpinned, then, result, resultType),
-  ];
 }
 
 /** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */

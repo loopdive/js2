@@ -725,6 +725,13 @@ export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
   [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
 );
 
+/**
+ * (#8685) Whether Function.prototype has the constant `key` and the realm's lacks it (`functionPrototypeHolds`), so an
+ * object below it must not be answered by what its chain holds further on.
+ */
+export const functionPrototypeLacks = (key: string, family: boolean): boolean =>
+  FUNCTION_REACHABLE_KEYS.has(key) && functionPrototypeKeys.has(key) && !functionPrototypeHolds(key, family);
+
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */
 export const FUNCTION_INHERITED_ROOT_KEYS: ReadonlySet<string> = new Set(
   [...OBJECT_FAMILY_ROOT_KEYS].filter((key) => !functionPrototypeKeys.has(key)),

@@ -25,11 +25,10 @@ import {
   type StorageLookupOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { entryLinkedObjects } from "./realm-family-bodies.js";
+import { functionPrototypeLinkTo, prototypeOfLink } from "./function-prototype-link.js";
 import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
-  entryLink,
   type BuiltinFunctionPrototypeOperands,
 } from "./builtin-function-prototype-bodies.js";
 
@@ -74,6 +73,23 @@ export function buildSourceObjectCreateWithPrototypeDefinition(d: SourceObjectCr
       { op: "local.get", index: 0 },
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      { op: "call", funcIdx: d.createWithPrototype },
+    ],
+  };
+}
+
+/**
+ * (#8685) `js.object.create-with-function-prototype(prototype)`: OrdinaryObjectCreate(prototype) for a function object
+ * of this realm.
+ */
+export function buildSourceObjectCreateWithFunctionPrototypeDefinition(
+  d: Pick<SourceObjectCreateOperands, "objectTypeIdx" | "createWithPrototype"> & { readonly mapTypeIdx: TypeHandle },
+  linkTypeIdx: number,
+): SourceObjectDefinition {
+  return {
+    locals: [],
+    body: [
+      ...functionPrototypeLinkTo(d, linkTypeIdx, [{ op: "local.get", index: 0 }]),
       { op: "call", funcIdx: d.createWithPrototype },
     ],
   };
@@ -127,31 +143,23 @@ export function buildSourceObjectSetPrototypeLinkDefinition(d: SourceObjectCreat
 
 /**
  * (#7354 C2) `js.object.inherits(object, prototype) -> i32`: OrdinaryHasInstance's walk (§7.3.21 step 6) over an
- * ordinary object's [[Prototype]] links. Every link of such an object is an explicit ordinary object
- * (`create-default`, `create-with-prototype`) ending at the realm's Object.prototype, whose link is null, so the walk
- * meets no other layout; (#8130) but where the realm holds an object linked to an entry (`entryLinkedObjects`), the
+ * ordinary object's [[Prototype]] links, which end at null. (#8130, #8685) Where an object may link to a function, the
  * chain continues through function objects, whose links are the kernel's [[GetPrototypeOf]].
  */
 export function buildSourceObjectInheritsDefinition(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
   const cursor = 2;
-  const ordinaryLink: Instr[] = [
-    { op: "local.get", index: cursor },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.objectTypeIdx },
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-    { op: "extern.convert_any" },
-  ];
+  const object: Instr[] = [{ op: "local.get", index: cursor }, { op: "any.convert_extern" }];
+  const ordinaryLink = prototypeOfLink(d, [...object, { op: "ref.cast", typeIdx: d.objectTypeIdx }]);
   const link: Instr[] =
-    entryLinkedObjects(d).length === 0
+    d.functionPrototypeLink === undefined
       ? ordinaryLink
       : [
-          { op: "local.get", index: cursor },
-          { op: "any.convert_extern" },
+          ...object,
           { op: "ref.test", typeIdx: d.objectTypeIdx },
           {
             op: "if",
             blockType: { kind: "val", type: { kind: "externref" } },
-            then: entryLink(d, cursor, ordinaryLink),
+            then: ordinaryLink,
             else: [
               { op: "local.get", index: cursor },
               { op: "call", funcIdx: d.getPrototypeOf },

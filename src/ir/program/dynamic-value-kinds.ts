@@ -292,6 +292,11 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /**
+   * (#8685) The source gives an object a function as its [[Prototype]]: it assigns one to a `prototype`, or passes one
+   * to `Object.create`, by the checker's types. Elsewhere such an object is the run-time abort.
+   */
+  readonly functionPrototypes?: true;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }

@@ -37,14 +37,14 @@ import {
   type Conversion,
 } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { heldPrototype } from "./dynamic-member-reads.js";
+import { heldPrototype, unlessUnpinned } from "./dynamic-member-reads.js";
+import { createWithPrototype } from "./function-prototype-chain.js";
 import { ownKeyList, ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import {
   computedMemberAccess,
   constantArgumentOf,
   constantOperandOf,
   accessSymbolKey,
-  unlessUnpinned,
   type MemberAccessBuilders,
   type ProxyArms,
 } from "./dynamic-member-access.js";
@@ -798,8 +798,7 @@ function ordinaryObjectStatic(
       );
     }
     case "create":
-      // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
-      // realm's creation takes: the abort), `null` ends the chain.
+      // The prototype must be an object, which links, or `null`, which ends the chain.
       return b.kindChain(
         instr,
         first,
@@ -807,11 +806,9 @@ function ordinaryObjectStatic(
         (kind, r) => {
           const object = b.fresh();
           const create =
-            MEMBER_ACCESS_ARM[kind] === "object"
-              ? realmCall("js.object.create-with-prototype", [first], object)
-              : kind === "null"
-                ? realmCall("js.object.create-null", [], object)
-                : undefined;
+            kind === "null"
+              ? realmCall("js.object.create-null", [], object)
+              : createWithPrototype(b.program.objects, kind, first, object);
           if (create) return [create, ...defineAll(object, second, r, "none")];
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)

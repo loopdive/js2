@@ -28,6 +28,7 @@ import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried, type Arm } from 
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { unlessFunctionPrototypeLacks } from "./function-prototype-chain.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
@@ -248,10 +249,12 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
     (r) => callbackCall(b, instr, "Object.prototype.toLocaleString", method, receiver, [], r),
     CARRIER,
   );
+  const read: Arm = (r) => [realmCall("js.object.get", [object, key.key, receiver], r)];
+  const lacked: Arm = (r) => b.abort(instr, "Object.prototype.toLocaleString of an object below Function.prototype", r);
   return [
     ...arrayLikeObject(b, instr, receiver, kinds, "Object.prototype.toLocaleString receiver", undefined, object),
     ...key.instrs,
-    realmCall("js.object.get", [object, key.key, receiver], method),
+    ...unlessFunctionPrototypeLacks(b.memberAccess, object, { name: "toString", key: key.key }, read, lacked, method),
     ...invoke(result),
   ];
 }

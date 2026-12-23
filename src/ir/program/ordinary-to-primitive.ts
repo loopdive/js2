@@ -71,6 +71,16 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
    */
   readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
+  /**
+   * (#8685) Where an object's chain may hold a function: `read`, or the run-time abort where Function.prototype's
+   * `key`, which the realm lacks, answers a read of it on `object`.
+   */
+  readonly unlessLacked?: (
+    object: IrValueId,
+    key: IrValueId,
+    read: (result: IrValueId) => IrInstr[],
+    result: IrValueId,
+  ) => IrInstr[];
   /** Where the program holds Dates: whether `object` is one (its brand), into the i32 `result`. */
   readonly isDate?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
@@ -105,6 +115,8 @@ export function ordinaryToPrimitive(
     const named = text(name, key);
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
     // one. A root that holds its `toString` leaves an object's chain none to lack.
+    if (name === "toString" && kind === "object" && b.unlessLacked)
+      return [...named, ...b.unlessLacked(object, key, method, r)];
     if (name !== "toString" || (b.hasOwn && kind === "object")) return [...named, ...method(r)];
     const absent = kind === "object" ? rootToString : b.sourceText;
     const where = (holds: (held: IrValueId) => IrInstr[], otherwise: (s: IrValueId) => IrInstr[]) => {

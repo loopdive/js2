@@ -27,7 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
-import type { TypeOracle } from "../../checker/oracle.js";
+import type { TypeFact, TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
@@ -120,7 +120,7 @@ import {
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import {
   planSourceGoal,
   planTopLevelThis,
@@ -189,6 +189,18 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/** (#8685) Whether a value of the type `fact` may be a function, as far as the type says so (`any` does not). */
+const mayBeFunction = (fact: TypeFact): boolean =>
+  fact.kind === "function" ||
+  (fact.kind === "builtin" && fact.name === "Function") ||
+  (fact.kind === "union" && fact.parts.some(mayBeFunction));
+
+/** (#8685) Whether `checker` types an expression as a function ({@link mayBeFunction}): `programObjects`' `functionTyped`. */
+export const functionTypedOf =
+  (checker: ts.TypeChecker) =>
+  (node: ts.Expression): boolean =>
+    mayBeFunction(checkerOracleOf(checker).typeFactOf(node));
 
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
@@ -649,6 +661,7 @@ export function programDynamicContracts(
       codeStrictness: input.codeStrictness,
       generatorObjects: nativeDynamicLane(policy),
       stringTyped: stringTypedOf(checker),
+      functionTyped: functionTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
     },
   );

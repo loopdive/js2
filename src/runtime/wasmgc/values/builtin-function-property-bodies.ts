@@ -23,7 +23,6 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly mappedArguments?: boolean;
   readonly entryTypeIdx: number;
-  readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
   readonly findOwn: FuncHandle;
   readonly stringVirtualOwn?: FuncHandle;

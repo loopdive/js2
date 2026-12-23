@@ -78,9 +78,6 @@ import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import {
-  buildSourceObjectCreateDefinition,
-  buildSourceObjectCreateWithPrototypeDefinition,
-  buildSourceObjectSetPrototypeLinkDefinition,
   buildSourceObjectGetPrototypeOfDefinition,
   buildSourceObjectInheritsDefinition,
   buildSourceObjectSetDefinition,
@@ -90,7 +87,6 @@ import {
   buildSourceObjectUnheldDefinition,
   buildSourceKeyPathUnresolved,
   sourceObjectCreate,
-  type SourceObjectCreateOperands,
   type SourceObjectDefinition,
 } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
@@ -191,7 +187,11 @@ import { GENERATOR_STORAGE_ROWS, type GeneratorStorageDependencies } from "./nat
 import { ITERATOR_STORAGE_ROWS, type IteratorStorageDependencies } from "./native-realm-iterators.js";
 import { PROXY_ROWS, type ProxyDependencies } from "./native-realm-proxies.js";
 import { PROMISE_ROWS, type PromiseDependencies } from "./native-realm-promises.js";
-import type { NativeObjectStorageReservations } from "./native-object-storage.js";
+import {
+  OBJECT_CREATION_ROWS,
+  createOperands,
+  type ObjectCreationDependencies,
+} from "./native-source-object-creation.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveStringCase, fillStringCase } from "./native-string-case.js";
@@ -206,6 +206,7 @@ import { firstSlot } from "./native-slot-carriers.js";
 
 export interface NativeSourceObjectDependencies
   extends
+    ObjectCreationDependencies,
     CollectionStorageDependencies,
     GeneratorStorageDependencies,
     IteratorStorageDependencies,
@@ -224,7 +225,6 @@ export interface NativeSourceObjectDependencies
   readonly reviverCall?: FunctionReservation;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
-  readonly storage: NativeObjectStorageReservations;
   readonly descriptors: NativeObjectDescriptorReservations;
   readonly kernel: NativeBuiltinFunctionReservations;
   readonly errors: NativeErrorReservations;
@@ -259,13 +259,6 @@ const bigIntCarriers = ({ type, wide, limbs }: NativeBigIntReservations): BigInt
 const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
   .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
   .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
-function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
-  return {
-    objectTypeIdx: layouts.object.typeIndex,
-    objectPrototype: kernel.functions.objectPrototype.handle,
-    createWithPrototype: storage.createWithPrototype.handle,
-  };
-}
 /** The externref of a realm string literal. */
 function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
@@ -996,18 +989,7 @@ const ROWS = {
       });
     },
   },
-  "js.object.create-default": {
-    signature: { params: [], results: [EXTERNREF] },
-    body: (dependencies) => buildSourceObjectCreateDefinition(createOperands(dependencies)),
-  },
-  "js.object.create-with-prototype": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: (dependencies) => buildSourceObjectCreateWithPrototypeDefinition(createOperands(dependencies)),
-  },
-  "js.object.set-prototype-link": {
-    signature: { params: [EXTERNREF, EXTERNREF], results: [] },
-    body: (dependencies) => buildSourceObjectSetPrototypeLinkDefinition(createOperands(dependencies)),
-  },
+  ...OBJECT_CREATION_ROWS,
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
