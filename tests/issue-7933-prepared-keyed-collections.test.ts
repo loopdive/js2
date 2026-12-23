@@ -6,13 +6,7 @@
 // Each compile takes seconds, so the sub-checks are batched into few programs. The members' names stay ordinary
 // property names: `"get" in o` and `delete o.get` on a plain object or a descriptor answer as before.
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  preparedOptions,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -65,10 +59,8 @@ out += "|" + t(function () { Map(); }) + t(function () { Set(); }) + t(function 
 );
 
 it(
-  "an iterable that is no realm array stops at the run-time abort instead of a wrong answer",
-  async () => {
-    expect(await abortsAtRunTime(`var s = new Set("ab");`, runnerOptions())).toBeDefined();
-  },
+  "(#8129) a string is an iterable of its code points",
+  () => agreesWithNode(`var s = new Set("aba"), out = s.size + ":" + s.has("b") + s.has("ab");`, true, runnerOptions()),
   SLOW,
 );
 
@@ -93,12 +85,8 @@ out += "|" + ("get" in o) + ("has" in o) + ("delete" in o) + ("set" in o) + ("ge
 ${MEMBER_NAMED_KEYS}
 out += "|" + m.get("a") + s.has(1) + ("get" in m) + ("set" in m) + ("delete" in m) + ("has" in s) + ("add" in s) + (delete m.get) + m.get("a");`;
     await agreesWithNode(held, false, runnerOptions());
-    // With a collection in the program a miss could hide a member the realm did not populate, so it stays refused.
-    await abortsAtRunTime(
-      `${held}\nout += "get" in d;`,
-      runnerOptions(),
-      "property presence can depend on unpopulated realm properties",
-    );
+    // (#8574) A plain object's miss is certain also where the realm left out a collection's member of that name.
+    await agreesWithNode(`${held}\nout += "get" in d;`, false, runnerOptions());
   },
   SLOW,
 );

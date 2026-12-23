@@ -8,7 +8,7 @@ import { emitWasmInt32Coercion, emitWasmMathClz32, emitWasmMathImul } from "../b
 import { emitWasmMathMinMax } from "../backend/wasm-math-minmax.js";
 import type { IrInstr, IrInstrIntrinsic, IrIntrinsicBackendComposite, IrValueId } from "../nodes.js";
 import { IrInvariantError } from "../outcomes.js";
-import type { Instr } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { IrBodyLoweringContext } from "./body-context.js";
 
 function emitPreparedIntrinsic<S>(
@@ -84,21 +84,21 @@ export function emitIntrinsicInstr<S>(
       }
       switch (operation) {
         case "math.clz32":
-          emitWasmMathClz32(compositeOut as Instr[], ensureJsBitwiseI64Scratch());
+          emitWasmMathClz32(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
           return;
         case "math.imul":
-          emitWasmMathImul(compositeOut as Instr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
+          emitWasmMathImul(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch(), ensureJsBitwiseRhsI32());
           return;
         case "math.max":
         case "math.min":
           emitWasmMathMinMax(
-            compositeOut as Instr[],
+            compositeOut as LoweredInstr[],
             ensureMathMinMaxScratch(),
             operation === "math.max" ? "f64.max" : "f64.min",
           );
           return;
         case "to-uint32":
-          emitWasmInt32Coercion(compositeOut as Instr[], ensureJsBitwiseI64Scratch());
+          emitWasmInt32Coercion(compositeOut as LoweredInstr[], ensureJsBitwiseI64Scratch());
           return;
       }
       const exhaustive: never = operation;

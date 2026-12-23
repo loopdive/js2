@@ -232,16 +232,13 @@ export function sourceDynamicProvenance(
     (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
-    // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
-    // operand, even where the checker types an assignment declaration by its left, and a function or class expression
-    // is never checker `any`.
+    // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
     // the yield in its key back into the same object literal.
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
-    if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
+    if (checker.getTypeAtLocation(node) === any) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
     if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
@@ -337,9 +334,10 @@ function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts
  * realm) or a function value.
  */
 function isRealmValue(node: ts.Expression): boolean {
-  return ts.isArrayLiteralExpression(node) || isFunctionOrClassExpression(node);
-}
-
-function isFunctionOrClassExpression(node: ts.Expression): boolean {
-  return ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isClassExpression(node);
+  return (
+    ts.isArrayLiteralExpression(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isClassExpression(node)
+  );
 }

@@ -4,7 +4,7 @@
 // and the run-time abort of a ToPrimitive that would call a function (slice F2 calls it). Each accepted program runs
 // twice: with node's answer (returns) and with a wrong one (throws).
 import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -91,19 +91,21 @@ describe("#7354 F1 — the function kind", () => {
     ],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), SLOW);
 
-  // (#7354 F1b) A function value is the realm's object now: only the keys its built-in prototypes hold refuse.
-  it("refuses a member read of a Function.prototype key the realm does not hold", async () => {
-    await refusal("function g() {} var k = g.toString;");
-  });
-
+  // (#7354 F1b) A function value is the realm's object now: only the keys its built-in prototypes hold stop, and (#8474)
+  // where the access is reached.
   it.each([
-    // (#7354 H2) The write of the inherited accessor refuses at its own site.
+    [
+      "a member read of a Function.prototype key the realm does not hold",
+      "function g() {} var k = g.toString;",
+      "member read 'toString' of a function needs Function.prototype's properties",
+    ],
+    // (#7354 H2) The write of the inherited accessor stops at its own site.
     [
       "a member write of Object.prototype's accessor on a function",
       "function g() {} g.__proto__ = null;",
-      "dynamic operation member write '__proto__' of a function needs Object.prototype's accessor",
+      "member write '__proto__' of a function needs Object.prototype's accessor",
     ],
-  ])("refuses %s by name", async (_label, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  ])("ends %s at a run-time abort that names it", async (_label, source, reason) => {
+    await abortsAtRunTime(source, runnerOptions(), reason);
   });
 });
