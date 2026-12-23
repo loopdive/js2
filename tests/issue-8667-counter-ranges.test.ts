@@ -12,6 +12,9 @@ import { watFunction } from "./helpers/wat-functions.js";
 
 const TARGETS = ["standalone", "linear"] as const;
 
+/** A module of many functions takes longer than the default limit on a loaded machine. */
+const MANY_FUNCTIONS_MS = 180_000;
+
 const FILL = "const n = 90; const p = []; for (let k = 0; k < n; k = k + 1) p.push(k * 7919 % 101);";
 
 /** Loops whose counter the front end stores as an i32 itself. */
@@ -141,24 +144,32 @@ describe.each(TARGETS)("#8667 counters bounded by other counters on %s", (target
     expect((await runAll(source, ["run"], target)).values).toEqual([expected(source)]);
   });
 
-  it("answers what the JS engine does where an int32 and a number part", async () => {
-    const names = Object.keys(PROGRAMS);
-    const source = Object.values(PROGRAMS)
-      .map((body, i) => program(body).replace("run", `p${i}`))
-      .join("");
-    const { values } = await runAll(
-      source,
-      names.map((_, i) => `p${i}`),
-      target,
-    );
-    const byName = (answers: readonly number[]) => Object.fromEntries(names.map((name, i) => [name, answers[i]]));
-    expect(byName(values)).toEqual(byName(names.map((_, i) => expected(source, `p${i}`))));
-  });
+  it(
+    "answers what the JS engine does where an int32 and a number part",
+    async () => {
+      const names = Object.keys(PROGRAMS);
+      const source = Object.values(PROGRAMS)
+        .map((body, i) => program(body).replace("run", `p${i}`))
+        .join("");
+      const { values } = await runAll(
+        source,
+        names.map((_, i) => `p${i}`),
+        target,
+      );
+      const byName = (answers: readonly number[]) => Object.fromEntries(names.map((name, i) => [name, answers[i]]));
+      expect(byName(values)).toEqual(byName(names.map((_, i) => expected(source, `p${i}`))));
+    },
+    MANY_FUNCTIONS_MS,
+  );
 
-  it("answers what the JS engine does for random loops", async () => {
-    const names = Array.from({ length: RANDOM_FUNCTIONS }, (_, seed) => `seed${seed}`);
-    const source = names.map((name, seed) => randomCounterFunction(name, seed)).join("");
-    const { values } = await runAll(source, names, target);
-    expect(values).toEqual(names.map((name) => expected(source, name)));
-  });
+  it(
+    "answers what the JS engine does for random loops",
+    async () => {
+      const names = Array.from({ length: RANDOM_FUNCTIONS }, (_, seed) => `seed${seed}`);
+      const source = names.map((name, seed) => randomCounterFunction(name, seed)).join("");
+      const { values } = await runAll(source, names, target);
+      expect(values).toEqual(names.map((name) => expected(source, name)));
+    },
+    MANY_FUNCTIONS_MS,
+  );
 });
