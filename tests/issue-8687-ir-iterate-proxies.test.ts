@@ -79,7 +79,8 @@ var iterable = {};
 iterable[Symbol.iterator] = function () {
   return { next: function () { return traced("result", { value: n, done: n++ > 1 }); } };
 };
-for (var v of Iterator.concat(iterable, [5])) print(v);
+var Iterators = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())).constructor;
+for (var v of Iterators.concat(iterable, [5])) print(v);
 `,
       ["result done", "result value", "0", "result done", "result value", "1", "result done", "5"],
     ));
