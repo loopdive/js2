@@ -82,13 +82,24 @@ test("incomplete or ambiguous queue proofs run independently", () => {
     (r) => (r.defaultBranchRef.target.oid = b),
     (r) => (r.mergeQueue.entries.nodes[0].state = "UNMERGEABLE"),
     (r) => (r.mergeQueue.configuration.mergingStrategy = "ALLGREEN"),
-    (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 3),
+    (r) => (r.mergeQueue.configuration.maximumEntriesToBuild = 1),
     (r) => (r.mergeQueue.configuration.checkResponseTimeout = 300),
   ]) {
     const copy = structuredClone(repo);
     patch(copy);
     assert.equal(selectTip(copy, env, [tip]), null);
   }
+});
+test("with three entries building, only the head shares, and it recovers from a red tip", () => {
+  const c = "c".repeat(40);
+  const three = structuredClone(repo);
+  three.mergeQueue.configuration.maximumEntriesToBuild = 3;
+  three.mergeQueue.entries.nodes.push(entry(3, c, b));
+  const last = { ...tip, id: 3, head_branch: "gh-readonly-queue/main/pr-3-" + b, head_sha: c };
+  assert.equal(selectTip(three, env, [tip]), b);
+  for (const GITHUB_SHA of [b, c]) assert.equal(selectTip(three, { ...env, GITHUB_SHA }, [tip, last]), null);
+  assert.equal(shouldResume(three, run, jobs, [tip], 1), false);
+  assert.equal(shouldResume(three, run, jobs, [{ ...tip, status: "completed", conclusion: "failure" }], 1), true);
 });
 test("recover on failed, cancelled or vanished tip, or bounded fallback", () => {
   assert.equal(shouldResume(repo, run, jobs, [tip], 1), false);
