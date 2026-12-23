@@ -6,7 +6,7 @@
 // before and after), its implicit `constructor(...args) { super(...args); }` included, and completes as §10.2.2 says.
 // The derived constructor's [[Prototype]] is its heritage, so its statics, `constructor` lookups and
 // Object.getPrototypeOf agree with node; a function's chain walk for a function and an inherited `@@hasInstance` end
-// at named run-time aborts. A realm built-in heritage other than `Object`, a `super` property, a spread `super`
+// at named run-time aborts. A heritage `super(…)` makes no object of (`Function`), a `super` property, a spread `super`
 // argument and a program that reads `new.target` stay refused at select. Each compile takes seconds, so the sub-checks
 // are batched.
 import { afterEach, expect, it, vi } from "vitest";
@@ -159,7 +159,7 @@ it.each([
 );
 
 it.each([
-  ["a realm built-in heritage", "class A extends Array {}\nnew A();", "extends the realm global `Array`"],
+  ["a dynamic-code heritage", "class A extends Function {}\nnew A();", "extends the realm global `Function`"],
   [
     "a super property",
     "class B { m() {} }\nclass C extends B { m() { return super.m(); } }\nnew C().m();",

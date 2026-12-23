@@ -38,6 +38,7 @@ import {
   OBJECT_STATIC_NAMES,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
+  ERROR_IS_ERROR,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   NATIVE_INTRINSIC_SELECTORS,
@@ -57,6 +58,8 @@ import {
   ITERATOR_PROTOTYPE_ACCESSOR_IDS,
   type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
+  COMPLETE_ROW_VALUES,
+  completeRow,
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
@@ -65,6 +68,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_ID,
+  ERROR_IS_ERROR_ID,
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
@@ -82,7 +86,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
-import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
+import { preparedValueTypes } from "./prepared-value-types.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
@@ -116,6 +121,8 @@ export interface NativeRealmDescription {
    * them: no Prepared program obtains %Function.prototype% itself.
    */
   readonly restrictedFunctionAccessors: boolean;
+  /** (#8547) The held rows the realm holds with every own property (`completeRow`), where a query lists their keys. */
+  readonly completeRows?: readonly string[];
   readonly scriptProperties?: readonly string[];
   /**
    * (#7372 slice 3, #7363) The global object's keys no realm property answers: a key only a sloppy write creates, or
@@ -178,7 +185,7 @@ function numberUses(access: NativeObjectAccessRequirements): NativeRealmDescript
     const rows = (view: "program" | "projection") => {
       const found = calls.get(callKey(owner.unitId, view)) ?? [];
       if (!found.length) return found;
-      const types = nativeAsyncCallableValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
+      const types = preparedValueTypes(view === "program" ? owner.programFunction : owner.projectedFunction);
       for (const { call, declaration } of found) {
         const mismatch = nativeAsyncCallMismatch(call, declaration, types);
         if (mismatch) fail("noncanonical Number callable: " + mismatch);
@@ -460,7 +467,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // The Error family: the realm's own errors (`Error`, `TypeError`) and `Error.prototype.toString` come with any use,
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
-    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID],
+    members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID, ERROR_IS_ERROR_ID],
     contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
@@ -468,7 +475,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     // (its prototype is `heldWith` it); it never makes the family held.
     // (#7771) JSON.parse builds its SyntaxError with the family's own `js.object.create-error`, so it pins the
     // constructor without being a raised error (`RAISING_FEATURES` reserve a creator outside the family).
+    // (#8353) `isError` is a member the program reaches by reading it, or by a key that names it (a descriptor query).
     pinned: (uses) => [
+      ...(uses.some((u) => u.constantKey === ERROR_IS_ERROR) ? [ERROR_IS_ERROR_ID] : []),
       ...raisedErrors(uses).map((name) => `%${name}%`),
       ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
       ...uses.flatMap(({ feature, selector }) => {
@@ -733,6 +742,35 @@ function heldSymbolKeyedValues(uses: readonly Use[], held: ReadonlySet<string>):
     (fromConstructor || read.has(symbol)) && held.has(owner) ? [value] : [],
   );
 }
+/**
+ * (#8547) The rows of `held` that a query of all own keys can reach, each of which the realm then holds complete
+ * (`completeRow`): of a built-in the source names, that row; of any other value (`Reflect.ownKeys(x)`), every held row
+ * and those its properties lead to. Adds the values of their properties to `held`. `Object.getOwnPropertyNames(x)` of
+ * an unnamed value reaches none: the kernel aborts it on a built-in, as test262's own helpers call it everywhere.
+ */
+function reachCompleteRows(uses: readonly Use[], held: Set<string>): readonly string[] {
+  const queries = uses.filter(({ feature }) => feature === "js.object.own-keys" || feature === "js.object.own-names");
+  const named = new Set(
+    queries.flatMap(({ receiverIntrinsicSelector: selector }) =>
+      selector === undefined ? [] : [NATIVE_INTRINSIC_SELECTORS[selector]!],
+    ),
+  );
+  const reachesAny = queries.some(
+    (use) =>
+      use.feature === "js.object.own-keys" &&
+      use.receiverIntrinsicSelector === undefined &&
+      use.creationOccurrence === undefined,
+  );
+  const complete: string[] = [];
+  // A Set's iteration visits the values added during it.
+  for (const id of held) {
+    const row = reachesAny || named.has(id) ? completeRow(id) : undefined;
+    if (row === undefined) continue;
+    complete.push(id);
+    for (const value of row.properties.flatMap(propertyFunctions)) held.add(value);
+  }
+  return complete;
+}
 /** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
 const holdsValue =
   (ids: ReadonlySet<string>) =>
@@ -754,6 +792,7 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
       return { ...ordinary, ...(properties.length === row.properties.length ? {} : { identityOnly }), properties };
     }
+    if (description.completeRows?.includes(row.id)) return row;
     if (row.id === MATH_ID && (!mathOwnProperties || properties.length !== row.properties.length)) {
       const { initialStringKeys, ...identity } = row;
       return {
@@ -770,11 +809,12 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
 }
 const usesSelector = (uses: readonly Use[], selector: number): boolean =>
   uses.some((use) => use.feature === "js.object.intrinsic" && use.selector === selector);
-/** The catalog rows the realm `description` holds, each as far as a realm models it. */
+/** The catalog rows the realm `description` holds, each as far as a realm models it, or (#8547) complete. */
 const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
-  description.catalog.intrinsics.flatMap((row) =>
-    row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],
-  );
+  description.catalog.intrinsics.flatMap((row) => {
+    if (row.heldWith !== undefined && !description.intrinsics.includes(row.heldWith)) return [];
+    return [description.completeRows?.includes(row.id) ? completeRow(row.id)! : modelledRow(row)];
+  });
 /**
  * (#7692) The ids of the catalog rows whose value the realm `description` holds: a held row's, but a callable's of every
  * realm only where the realm holds it (`intrinsics`, the bootstrap pair). The one answer to whether the realm holds a
@@ -875,6 +915,7 @@ function calculate(
     ...heldPrototypeMethods(access.uses),
     ...heldSymbolKeyedValues(access.uses, families),
   ]);
+  const completeRows = reachCompleteRows(access.uses, held);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
     bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
@@ -893,11 +934,11 @@ function calculate(
   const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called" && bindsRealm(plan));
   const script = startupScripts.length === 1 ? startupScripts[0]! : undefined;
   // (#8143) Where a for-in walks it or code may read a key its declarations do not name, a key neither they nor the
-  // realm's globals name is an own miss.
+  // realm's globals name is an own miss, and (#8414) one they name is an own property.
   const globalEnumeration =
     script?.declaredProperties &&
     held.has(GLOBAL_OBJECT_ID) &&
-    (script.readsUndeclaredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
+    (script.readsUnstoredKeys || access.uses.some(({ feature }) => feature === "js.object.for-in-keys"))
       ? globalObjectEnumeration(script.declaredProperties)
       : undefined;
   if (
@@ -909,17 +950,19 @@ function calculate(
     !ownsGenerator(program)
   )
     return undefined;
-  const anchor = program.inventory.sources.find((row) => row.kind === "entry");
-  if (!anchor) fail("missing prepared entry anchor");
   return {
-    key: "native-realm:" + JSON.stringify(anchor.id),
+    key: "native-realm",
     catalog: NATIVE_REALM_CATALOG,
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
     sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],
     objectUses: access.uses,
-    intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
-    restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
+    intrinsics: [...NATIVE_VALUE_INTRINSICS, ...COMPLETE_ROW_VALUES].filter(
+      (id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id),
+    ),
+    ...(completeRows.length ? { completeRows } : {}),
+    restrictedFunctionAccessors:
+      access.uses.some(readsRestrictedFunctionKey) || completeRows.includes(FUNCTION_PROTOTYPE_ID),
     ...(scriptProperties.length ? { scriptProperties } : {}),
     ...(createdProperties.length ? { createdProperties } : {}),
     ...(globalEnumeration ? { globalEnumeration } : {}),

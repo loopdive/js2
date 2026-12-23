@@ -97,6 +97,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
+      // (#8353) Error.isError
+      "%Error.isError%",
       "%EvalError%",
       "%RangeError%",
       "%ReferenceError%",
@@ -105,6 +107,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%URIError%",
       // (#8096) AggregateError, Promise.any's rejection
       "%AggregateError%",
+      // (#8459) SuppressedError
+      "%SuppressedError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
@@ -132,10 +136,25 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.valueOf%",
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
+      // (#8588) the Annex B HTML methods, CreateHTML each
+      "%String.prototype.anchor%",
+      "%String.prototype.big%",
+      "%String.prototype.blink%",
+      "%String.prototype.bold%",
+      "%String.prototype.fixed%",
+      "%String.prototype.fontcolor%",
+      "%String.prototype.fontsize%",
+      "%String.prototype.italics%",
+      "%String.prototype.link%",
+      "%String.prototype.small%",
+      "%String.prototype.strike%",
+      "%String.prototype.sub%",
+      "%String.prototype.sup%",
       // (#8129) String.prototype[@@iterator], which creates a String iterator
       "%String.prototype[@@iterator]%",
       "%Number%",
-      // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
+      // (#7007, #8588) the decimal formats precede thisNumberValue's two in §21.1.3 order
+      "%Number.prototype.toExponential%",
       "%Number.prototype.toFixed%",
       "%Number.prototype.toPrecision%",
       "%Number.prototype.toString%",
@@ -216,6 +235,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.min%",
       "%Math.pow%",
       "%Math.atan2%",
+      // (#8359) Math.sumPrecise
+      "%Math.sumPrecise%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",
@@ -295,6 +316,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Map.prototype.forEach%",
       "%Map.prototype.values%",
       "%Map.prototype.get%",
+      // (#8331) getOrInsert and getOrInsertComputed, of Map and WeakMap
+      "%Map.prototype.getOrInsert%",
+      "%Map.prototype.getOrInsertComputed%",
       "%Map.prototype.set%",
       "%Map.prototype.keys%",
       "%get Map.prototype.size%",
@@ -311,6 +335,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%WeakMap.prototype.delete%",
       "%WeakMap.prototype.has%",
       "%WeakMap.prototype.get%",
+      "%WeakMap.prototype.getOrInsert%",
+      "%WeakMap.prototype.getOrInsertComputed%",
       "%WeakMap.prototype.set%",
       "%WeakSet%",
       "%WeakSet.prototype.delete%",
@@ -678,7 +704,6 @@ describe("authenticated supplemental literals and reservation input", () => {
     const program = prepareGetterProgram("export function run(): number { return 2; }", false, "./foreign.ts");
     const projection = program.runtime[0]!;
     const foreign = deriveNativeVectorResourcePlan({
-      anchor: program.inventory.sources.find((row) => row.kind === "entry")!.id,
       functions: program.ir.functions,
       abiEntries: program.abi.entries,
       policy: projection.prepared.manifest.policy,

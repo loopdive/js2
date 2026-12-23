@@ -132,7 +132,6 @@ function setup(decoded = false, cachedZero = false, settleMinimum?: number) {
     { kind: "signature", id: "delay", params: [], results: [], allocationMode: "host-one-shot" },
   ];
   const closurePlan = declareNativeClosureResources({
-    key: "b3:closures",
     startingClosureCounter: 0,
     requests,
     referenceTypeKeys: [],
@@ -140,7 +139,7 @@ function setup(decoded = false, cachedZero = false, settleMinimum?: number) {
   const order: string[] = [];
   const closures = reserveNativeClosureResourcesPrefix(
     tx,
-    { key: "b3:closures", startingClosureCounter: 0, requests, referenceTypes: [] },
+    { startingClosureCounter: 0, requests, referenceTypes: [] },
     closurePlan,
     requests.length - 1,
   );
@@ -250,7 +249,6 @@ describe("B3 genuine source reservation ownership, not filled runtime", () => {
   it("rejects a minimum beyond canonical zeroarg arity in the real closure producer", () => {
     expect(() =>
       declareNativeClosureResources({
-        key: "invalid-minimum",
         startingClosureCounter: 0,
         referenceTypeKeys: [],
         requests: [
