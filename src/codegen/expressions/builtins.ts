@@ -14,6 +14,7 @@ import {
   emitPackedMmdd,
   emitPackedYear,
 } from "../../runtime/wasmgc/values/date-calendar-bodies.js";
+import { isoDateText, isoTextLocals } from "../../runtime/wasmgc/values/date-iso-body.js";
 import { INVALID_DATE_TIME, storeDateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
@@ -34,6 +35,7 @@ import { emitThrowRangeError, emitThrowTypeError } from "./helpers.js";
 import { isStaticNaN, tryStaticToNumber } from "./misc.js";
 import { sourceOverridesMethodOnReceiver } from "./member-override-scan.js";
 import { objectCoercionPreservesDate } from "../object-ctor-primitive-receiver.js";
+import type { PlainInstr } from "../../wasm/model/neutral-instructions.js";
 import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 // ── Builtins ─────────────────────────────────────────────────────────
@@ -225,10 +227,7 @@ export function ensureDateDaysFromCivilHelper(ctx: CodegenContext): number {
  * `toISOString()` / `toJSON()` result (#2164). The caller is responsible for
  * guarding an Invalid-Date receiver before invoking this helper.
  *
- * The buffer is a fixed 27-element i16 array; the helper writes into it with a
- * moving cursor and returns a `$NativeString(len, off=0, data)` whose `len` is
- * the actual number of code units written (24 for the common 4-digit year, 27
- * for the extended ±6-digit form). Trailing slots past `len` are never read.
+ * The helper decodes the fields; the shared `isoDateText` writes them.
  */
 export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
   const existing = ctx.funcMap.get("__date_iso_string");
@@ -236,40 +235,25 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
 
   const MS_PER_DAY = 86400000n;
   const civilIdx = ensureDateCivilHelper(ctx);
-  const strDataTypeIdx = ctx.nativeStrDataTypeIdx;
-  const strTypeIdx = ctx.nativeStrTypeIdx;
-  const dataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
 
   // func (param $ts i64) (result ref $NativeString)
-  const funcTypeIdx = addFuncType(ctx, [{ kind: "i64" }], [{ kind: "ref", typeIdx: strTypeIdx }]);
+  const funcTypeIdx = addFuncType(ctx, [{ kind: "i64" }], [{ kind: "ref", typeIdx: ctx.nativeStrTypeIdx }]);
   const funcIdx = mintDefinedFunc(ctx);
   ctx.funcMap.set("__date_iso_string", funcIdx);
 
   // Locals (param $ts = 0):
-  //  1 $buf  (ref $strData)   target i16 array
-  //  2 $pos  (i32)            write cursor
-  //  3 $packed (i64)          year*10000 + month*100 + day
-  //  4 $year (i64)
-  //  5 $msOfDay (i64)         [0, 86399999]
-  //  6 $days (i64)            floor(ts / MS_PER_DAY)
-  //  7 $tmp  (i64)            scratch for digit extraction
-  const L_BUF = 1,
-    L_POS = 2,
-    L_PACKED = 3,
-    L_YEAR = 4,
-    L_MSDAY = 5,
-    L_DAYS = 6,
-    L_TMP = 7;
+  //  1 $packed (i64)          year*10000 + month*100 + day
+  //  2 $year (i64)
+  //  3 $msOfDay (i64)         [0, 86399999]
+  //  4 $days (i64)            floor(ts / MS_PER_DAY)
+  //  5 $tmp  (i64)            scratch for the year
+  //  6 on: the text writer's
+  const L_PACKED = 1,
+    L_YEAR = 2,
+    L_MSDAY = 3,
+    L_DAYS = 4,
+    L_TMP = 5;
   const body: Instr[] = [];
-
-  // buf = array.new_default(27)
-  body.push(
-    { op: "i32.const", value: 27 },
-    { op: "array.new_default", typeIdx: strDataTypeIdx },
-    { op: "local.set", index: L_BUF },
-  );
-  // pos = 0
-  body.push({ op: "i32.const", value: 0 }, { op: "local.set", index: L_POS });
 
   // days = floor(ts / MS_PER_DAY)  (floor division, ts may be negative)
   body.push(
@@ -323,237 +307,37 @@ export function ensureDateIsoStringHelper(ctx: CodegenContext): number {
     { op: "local.set", index: L_PACKED },
   );
 
-  /**
-   * Emit `buf[pos] = ch; pos += 1` for a literal ASCII code unit.
-   */
-  const writeChar = (ch: number): void => {
-    body.push(
-      { op: "local.get", index: L_BUF },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: ch },
-      { op: "array.set", typeIdx: strDataTypeIdx },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.set", index: L_POS },
-    );
+  /** `(local / divisor) % modulo` as an i32. */
+  const field = (local: number, divisor: bigint, modulo = 100n): PlainInstr[] => [
+    { op: "local.get", index: local },
+    { op: "i64.const", value: divisor },
+    { op: "i64.div_s" },
+    { op: "i64.const", value: modulo },
+    { op: "i64.rem_s" },
+    { op: "i32.wrap_i64" },
+  ];
+  const fields = {
+    year: [{ op: "local.get", index: L_YEAR }, { op: "i32.wrap_i64" }] satisfies PlainInstr[],
+    month: field(L_PACKED, 100n),
+    date: field(L_PACKED, 1n),
+    hours: field(L_MSDAY, 3600000n),
+    minutes: field(L_MSDAY, 60000n, 60n),
+    seconds: field(L_MSDAY, 1000n, 60n),
+    milliseconds: field(L_MSDAY, 1n, 1000n),
   };
-
-  /**
-   * Write `width` decimal digits of the absolute value held in i64 local
-   * `srcLocal`, right-aligned with leading zeros, starting at `pos`. Uses
-   * `L_TMP` as scratch and advances `pos` by `width`. The value is assumed
-   * non-negative (callers pass abs()).
-   */
-  const writeDigits = (srcLocal: number, width: number): void => {
-    // For each digit position d from most- to least-significant, compute
-    // (value / 10^(width-1-d)) % 10 and store '0' + digit.
-    for (let d = 0; d < width; d++) {
-      const div = 10n ** BigInt(width - 1 - d);
-      body.push({ op: "local.get", index: L_BUF }, { op: "local.get", index: L_POS });
-      // digit = (src / div) % 10
-      body.push({ op: "local.get", index: srcLocal });
-      if (div !== 1n) {
-        body.push({ op: "i64.const", value: div }, { op: "i64.div_s" });
-      }
-      body.push(
-        { op: "i64.const", value: 10n },
-        { op: "i64.rem_s" },
-        { op: "i32.wrap_i64" },
-        { op: "i32.const", value: 0x30 }, // '0'
-        { op: "i32.add" },
-        { op: "array.set", typeIdx: strDataTypeIdx },
-      );
-      // pos += 1
-      body.push(
-        { op: "local.get", index: L_POS },
-        { op: "i32.const", value: 1 },
-        { op: "i32.add" },
-        { op: "local.set", index: L_POS },
-      );
-    }
-  };
-
-  // --- Year field ---
-  // If 0 <= year <= 9999: 4 digits. Else: sign + 6 digits (extended form).
-  body.push(
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.const", value: 0n },
-    { op: "i64.ge_s" },
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.const", value: 9999n },
-    { op: "i64.le_s" },
-    { op: "i32.and" },
-  );
-  // The year width depends on a runtime branch, so the two digit-writing
-  // sequences are precomputed into separate arrays and emitted as the then/else
-  // arms of an `if`.
-  const buf4: Instr[] = [];
-  const buf4Push = (...is: Instr[]) => buf4.push(...is);
-  // 4-digit: writeDigits(year, 4) replicated inline into buf4.
-  for (let d = 0; d < 4; d++) {
-    const div = 10n ** BigInt(3 - d);
-    buf4Push({ op: "local.get", index: L_BUF }, { op: "local.get", index: L_POS }, { op: "local.get", index: L_YEAR });
-    if (div !== 1n) buf4Push({ op: "i64.const", value: div }, { op: "i64.div_s" });
-    buf4Push(
-      { op: "i64.const", value: 10n },
-      { op: "i64.rem_s" },
-      { op: "i32.wrap_i64" },
-      { op: "i32.const", value: 0x30 },
-      { op: "i32.add" },
-      { op: "array.set", typeIdx: strDataTypeIdx },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.set", index: L_POS },
-    );
-  }
-  // extended: sign char + abs(year) into L_TMP, 6 digits
-  const buf6: Instr[] = [];
-  // sign = year < 0 ? '-' : '+'
-  buf6.push(
-    { op: "local.get", index: L_BUF },
-    { op: "local.get", index: L_POS },
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i32" } },
-      then: [{ op: "i32.const", value: 0x2d }], // '-'
-      else: [{ op: "i32.const", value: 0x2b }], // '+'
-    },
-    { op: "array.set", typeIdx: strDataTypeIdx },
-    { op: "local.get", index: L_POS },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.set", index: L_POS },
-  );
-  // tmp = abs(year) = (year < 0) ? -year : year
-  // select(a, b, cond) returns `a` when cond != 0, else `b`. So a = -year
-  // (used when year < 0), b = year (used when year >= 0).
-  buf6.push(
-    { op: "i64.const", value: 0n }, // a: 0 - year ...
-    { op: "local.get", index: L_YEAR },
-    { op: "i64.sub" }, //                  ... = -year
-    { op: "local.get", index: L_YEAR }, // b: year
-    { op: "local.get", index: L_YEAR }, // cond: year < 0
-    { op: "i64.const", value: 0n },
-    { op: "i64.lt_s" },
-    { op: "select" },
-    { op: "local.set", index: L_TMP },
-  );
-  for (let d = 0; d < 6; d++) {
-    const div = 10n ** BigInt(5 - d);
-    buf6.push({ op: "local.get", index: L_BUF }, { op: "local.get", index: L_POS }, { op: "local.get", index: L_TMP });
-    if (div !== 1n) buf6.push({ op: "i64.const", value: div }, { op: "i64.div_s" });
-    buf6.push(
-      { op: "i64.const", value: 10n },
-      { op: "i64.rem_s" },
-      { op: "i32.wrap_i64" },
-      { op: "i32.const", value: 0x30 },
-      { op: "i32.add" },
-      { op: "array.set", typeIdx: strDataTypeIdx },
-      { op: "local.get", index: L_POS },
-      { op: "i32.const", value: 1 },
-      { op: "i32.add" },
-      { op: "local.set", index: L_POS },
-    );
-  }
-  body.push({
-    op: "if",
-    blockType: { kind: "empty" },
-    then: buf4,
-    else: buf6,
-  });
-
-  // month (1-12): packed/100 % 100 -> tmp, 2 digits
-  body.push(
-    { op: "local.get", index: L_PACKED },
-    { op: "i64.const", value: 100n },
-    { op: "i64.div_s" },
-    { op: "i64.const", value: 100n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeChar(0x2d); // '-'
-  writeDigits(L_TMP, 2);
-
-  // day: packed % 100 -> tmp, 2 digits
-  body.push(
-    { op: "local.get", index: L_PACKED },
-    { op: "i64.const", value: 100n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeChar(0x2d); // '-'
-  writeDigits(L_TMP, 2);
-
-  writeChar(0x54); // 'T'
-
-  // hours = msOfDay / 3600000
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 3600000n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 2);
-  writeChar(0x3a); // ':'
-
-  // minutes = (msOfDay / 60000) % 60
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 60000n },
-    { op: "i64.div_s" },
-    { op: "i64.const", value: 60n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 2);
-  writeChar(0x3a); // ':'
-
-  // seconds = (msOfDay / 1000) % 60
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 1000n },
-    { op: "i64.div_s" },
-    { op: "i64.const", value: 60n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 2);
-  writeChar(0x2e); // '.'
-
-  // milliseconds = msOfDay % 1000
-  body.push(
-    { op: "local.get", index: L_MSDAY },
-    { op: "i64.const", value: 1000n },
-    { op: "i64.rem_s" },
-    { op: "local.set", index: L_TMP },
-  );
-  writeDigits(L_TMP, 3);
-  writeChar(0x5a); // 'Z'
-
-  // return struct.new $NativeString(len = pos, off = 0, data = buf)
-  body.push(
-    { op: "local.get", index: L_POS },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: L_BUF },
-    { op: "struct.new", typeIdx: strTypeIdx },
-  );
+  const text = isoTextLocals(ctx, L_TMP + 1);
+  body.push(...neutralToGc(isoDateText(ctx, text.at, (name) => fields[name])));
 
   pushDefinedFunc(ctx, funcIdx, {
     name: "__date_iso_string",
     typeIdx: funcTypeIdx,
     locals: [
-      { name: "$buf", type: dataRef },
-      { name: "$pos", type: { kind: "i32" } },
       { name: "$packed", type: { kind: "i64" } },
       { name: "$year", type: { kind: "i64" } },
       { name: "$msOfDay", type: { kind: "i64" } },
       { name: "$days", type: { kind: "i64" } },
       { name: "$tmp", type: { kind: "i64" } },
+      ...text.locals,
     ],
     body,
     exported: false,

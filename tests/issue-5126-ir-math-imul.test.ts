@@ -153,7 +153,7 @@ describe("#5126 exact ambient Math.imul IR ownership", () => {
     expect(imulWat.match(/i64\.reinterpret_f64/g)).toHaveLength(2);
     expect(imulWat).toContain("i32.mul");
     expect(imulWat).toContain("f64.convert_i32_s");
-    expect(imulWat).not.toContain("i64.trunc_sat_f64_s");
+    expect(imulWat.match(/i64\.const 1086\s+i64\.lt_u/g)).toHaveLength(2); // converts in hardware below 2^63 only
     expect(imulWat).not.toContain("call");
     expect(imulWat).not.toContain("$__toUint32");
     expect(wat).not.toContain("$Math_imul");

@@ -655,6 +655,13 @@ const VERDICTS = {
       "reading #4551 records for the backend's emitToExternref/emitFromExternref.",
     evidence: [{ file: NODES, quote: "extern.convert_any" }],
   },
+  "coerce.from_externref": {
+    verdict: "neutral",
+    why:
+      "The inverse conversion, of a cell or closure reference that a native frame holds as its `externref` view. " +
+      "The view is no value of the language, and the instruction is pure and cannot fail.",
+    evidence: [{ file: NODES, quote: "it is no value of the language, so no carrier kind has to admit it" }],
+  },
 
   // ── core: strings, iterated ──────────────────────────────────────────────
   "forof.string": {

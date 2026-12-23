@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { LocalDef, FuncHandle } from "../../../wasm/model/instructions.js";
+import type { LocalDef, FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import {
   BFN_ID_FIELD_IDX,
   CLOSURE_ARITY_FIELD_IDX,
   CLOSURE_BAG_FIELD_IDX,
-  DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD,
   CLOSURE_FUNC_FIELD_IDX,
 } from "./closure-layouts.js";
 import {
@@ -14,7 +13,12 @@ import {
   BUILTIN_FUNCTION_PROTOTYPE_FIELD,
   BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
 } from "./builtin-function-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  asOrdinaryObject,
+  markObjectFlag,
+  testBrand,
+} from "./ordinary-object-descriptor-common.js";
 import { OBJECT_FIELD } from "./object-layouts.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
@@ -61,12 +65,15 @@ export interface BuiltinFunctionBodyOperands extends Pick<
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;
   readonly objectTypeIdx: number;
+  /** (#8480) The index of the first private slot of the ordinary object's subtypes. */
+  readonly firstSlot: number;
   readonly vectorTypeIdx: number;
   readonly vectorArrayTypeIdx: number;
   readonly realm: number;
   readonly objectPrototype: number;
   readonly state: number;
   readonly undefinedGlobal: number;
+  readonly boxedBooleanTypeIdx: TypeHandle;
   readonly initializer: FuncHandle;
   readonly match: FuncHandle;
   readonly callVector: FuncHandle;
@@ -166,14 +173,8 @@ export function isGeneratorFunction(
   d: Pick<BuiltinFunctionBodyOperands, "rootTypeIdx" | "objectTypeIdx">,
   closure: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  return [
-    ...closure,
-    ...closureBag(d),
-    { op: "object.as", type: d.objectTypeIdx },
-    flagsOf(d),
-    { op: "i32.const", value: REALM_BRAND.generatorFunction },
-    { op: "i32.and" },
-  ];
+  const bagFlags = [...closure, ...closureBag(d), { op: "object.as", type: d.objectTypeIdx } as const, flagsOf(d)];
+  return testBrand(bagFlags, REALM_BRAND.generatorFunction);
 }
 /**
  * (#7354 C) The [[Prototype]] of the source closure `closure` leaves, fixed at its creation: the realm's
@@ -183,7 +184,7 @@ export function isGeneratorFunction(
 export function sourceClosurePrototype(
   d: Pick<
     BuiltinFunctionBodyOperands,
-    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag"
+    "rootTypeIdx" | "objectTypeIdx" | "entries" | "generatorFunctionPrototype" | "derivedConstructorBag" | "firstSlot"
   >,
   closure: readonly NeutralInstr[],
 ): NeutralInstr[] {
@@ -212,17 +213,17 @@ export function sourceClosurePrototype(
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [...derivedConstructorPrototype(d.derivedConstructorBag, bag)],
+      then: [...derivedConstructorPrototype(d.derivedConstructorBag, d.firstSlot, bag)],
       else: implicit,
     },
   ];
 }
-/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds, its heritage. */
-export const derivedConstructorPrototype = (bagType: number, bag: readonly NeutralInstr[]): NeutralInstr[] => [
-  ...bag,
-  { op: "object.as", type: bagType },
-  { op: "record.get", type: bagType, field: DERIVED_CONSTRUCTOR_PROTOTYPE_FIELD },
-];
+/** (#8167) The [[Prototype]] a derived constructor's bag (`bag`, an anyref) holds in its field `slot`, its heritage. */
+export const derivedConstructorPrototype = (
+  bagType: number,
+  slot: number,
+  bag: readonly NeutralInstr[],
+): NeutralInstr[] => [...bag, { op: "object.as", type: bagType }, { op: "record.get", type: bagType, field: slot }];
 /** (#7354 C) `match`'s answer for a source closure: one ordinal after the builtin entries. */
 export function sourceClosureOrdinal(d: { readonly entries: readonly unknown[] }): number {
   return d.entries.length + 1;
@@ -333,23 +334,7 @@ export function markNotConstructor(
   kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
   bag: readonly NeutralInstr[],
 ): NeutralInstr[] {
-  return markBagFlag(kernel, bag, NOT_CONSTRUCTOR);
-}
-
-/** Sets the bit `flag` of the bag that `bag` leaves (read twice, as {@link markNotConstructor}'s). */
-export function markBagFlag(
-  kernel: Pick<BuiltinFunctionBodyOperands, "objectTypeIdx">,
-  bag: readonly NeutralInstr[],
-  flag: number,
-): NeutralInstr[] {
-  return [
-    ...bagObject(kernel, structuredClone(bag)),
-    ...bagObject(kernel, structuredClone(bag)),
-    flagsOf(kernel),
-    { op: "i32.const", value: flag },
-    { op: "i32.or" },
-    { op: "record.set", type: kernel.objectTypeIdx, field: OBJECT_FLAGS_FIELD },
-  ];
+  return markObjectFlag(kernel.objectTypeIdx, bag, NOT_CONSTRUCTOR);
 }
 
 /** (#7354 O2) IsConstructor of the function whose bag `bag` leaves: its not-a-constructor bit is clear. */

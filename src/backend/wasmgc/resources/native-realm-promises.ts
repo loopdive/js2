@@ -14,7 +14,6 @@ import {
   buildPromiseSettle,
   buildPromiseState,
   buildTakeJobs,
-  createPromiseCarrierType,
   type PromiseOperands,
 } from "../../../runtime/wasmgc/values/realm-promise-bodies.js";
 import type {
@@ -24,6 +23,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
+import { reserveSlotCarrier } from "./native-slot-carriers.js";
 
 const EXT = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -32,10 +32,11 @@ const PROMISE_PROTOTYPE_ID = "%Promise.prototype%";
 
 /** The promise carrier over the extensible ordinary `object`, and the job queue's global. */
 export function reserveNativeRealmPromises(tx: PhysicalModuleReservations, key: string, object: TypeReservation) {
-  const shape = object.object;
-  if (shape.kind !== "struct" || shape.final !== false)
-    throw new Error("native realm promises: the ordinary carrier is not extensible");
-  const carrier = tx.reserveType(key, createPromiseCarrierType("$RealmPromise", object.typeIndex, shape.fields));
+  const carrier = reserveSlotCarrier(tx, key, "$RealmPromise", object, [
+    { name: "[[PromiseState]]", type: I32, mutable: true },
+    { name: "[[PromiseResult]]", type: EXT, mutable: true },
+    { name: "[[PromiseReactions]]", type: EXT, mutable: true },
+  ]);
   const queue = tx.reserveGlobal(`${key}:queue`, "__realm_jobs", EXT, true);
   return Object.freeze({
     carrier,
@@ -62,6 +63,7 @@ function operands(dependencies: PromiseDependencies, tx: PhysicalModuleReservati
   const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
   return {
     promiseTypeIdx: tx.physicalIndex(promises(dependencies).carrier),
+    firstSlot: d.firstSlot,
     objectTypeIdx: dependencies.layouts.object.typeIndex,
     mapTypeIdx: dependencies.layouts.propMap.typeIndex,
     vectorTypeIdx: d.vectorTypeIdx,

@@ -8,6 +8,7 @@ import { outermostParenthesized, stripParens } from "../../shared/binding-writes
 import type { IrFunctionBuilder } from "../builder.js";
 import { irIntrinsicFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
+import { isFunctionObjectValue } from "../functions/prepared-lane.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../runtime/contracts/well-known-symbols.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
@@ -37,7 +38,7 @@ export function isIteratorKeyOrTypeof(receiver: ts.Identifier): boolean {
 interface MemberKeyContext {
   readonly builder: IrFunctionBuilder;
   readonly scope: ReadonlyMap<string, ScopeBinding>;
-  readonly resolver?: Pick<IrFromAstResolver, "isolatedSymbolBinding" | "stringIsExternref">;
+  readonly resolver?: Pick<IrFromAstResolver, "isolatedSymbolBinding" | "stringIsExternref" | "createsFunctionObjects">;
 }
 
 /** (#7106 S1c, #7354 O3) A raw externref receiver, which a member read or write boxes onto the dynamic carrier. */
@@ -70,9 +71,17 @@ function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean
   return symbol !== undefined && !cx.scope.has(symbol.text) && cx.resolver?.isolatedSymbolBinding?.(symbol) === true;
 }
 
-/** A closure or raw externref receiver whose key is the proven `Symbol.iterator`: it takes the dynamic member path. */
-export function nativeIteratorReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
-  return (type.kind === "closure" || isRawExternrefReceiver(type, cx)) && preparedIteratorKey(key, cx);
+/**
+ * An element access's receiver that takes the dynamic member path: a dynamic value, a raw externref, (#8344) a
+ * function object, or a closure whose key is the proven `Symbol.iterator`.
+ */
+export function dynamicElementReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
+  return (
+    type.kind === "dynamic" ||
+    isRawExternrefReceiver(type, cx) ||
+    isFunctionObjectValue(type, cx.resolver) ||
+    (type.kind === "closure" && preparedIteratorKey(key, cx))
+  );
 }
 
 /** The proven iterator key reaches the object kernel in its native Symbol representation. */

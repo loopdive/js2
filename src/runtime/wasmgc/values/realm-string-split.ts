@@ -11,6 +11,7 @@ import {
   RE_FIELD_PROG,
 } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs } from "./regexp-shared-instrs.js";
+import { i32Local } from "./emit-idioms.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 interface SplitOperands {
@@ -50,7 +51,6 @@ const SUBJECT = 3,
   START = 11,
   END = 12;
 const I32 = { kind: "i32" } as const;
-const i32Local = (name: string): LocalDef => ({ name, type: I32 });
 
 type Span = (start: number, end: number) => NeutralInstr[];
 type Append = (value: NeutralInstr[]) => NeutralInstr[];

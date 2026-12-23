@@ -132,7 +132,13 @@ describe("#7860 incomplete root-suite shards", () => {
 
   // Every workflow step that runs root test files: [workflow, shard job key, next job key, step name, next step name].
   it.each([
-    ["ci.yml", "issue-tests-shard", "issue-tests-gate", "Run and gate root-suite shard", "Upload shard partial"],
+    [
+      "root-suite.yml",
+      "issue-tests-shard",
+      "issue-tests-gate",
+      "Run and gate root-suite shard",
+      "Upload shard partial",
+    ],
     ["issue-tests.yml", "shard", "gate", "Run root-suite shard", "Upload partial result"],
   ])(
     "%s's shard step takes its timeout from the variable the gate derives its deadline from",

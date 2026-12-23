@@ -25,6 +25,7 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
   holdsFamily,
@@ -40,7 +41,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -140,7 +141,7 @@ export function unheldSymbolKeyOwners(
         ...(holdsFamily(program, "symbol") ? [FAMILY_PRIMITIVES.symbol.prototype] : []),
       ],
     ],
-    ...(["match", "matchAll", "replace", "search", "split"] as const).map((name) => [name, regexp] as const),
+    ...(["match", "matchAll", "replace", "search"] as const).map((name) => [name, regexp] as const),
   ]);
 }
 
@@ -342,7 +343,7 @@ export function symbolMethodAnswer(
           return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
         };
   return (result) =>
-    b.kindChain(
+    b.answeringProxies.kindChain(
       instr,
       receiver,
       result,
@@ -356,26 +357,28 @@ export function symbolMethodAnswer(
 }
 
 /**
- * (#8108) The run-time abort unless Get(`ctor`, @@species) is `ctor` itself: a species constructor's getter answers it
- * where no program redefined the accessor, and the realm constructs no other species. For a realm constructor whose
- * construction the realm answers without reading its @@species (ArraySpeciesCreate, TypedArraySpeciesCreate), in a
- * program that holds Symbols and so can redefine it.
+ * (#8441) Whether a constructor of the program may have a @@species: the program holds Symbols, so it can define one, or
+ * a class has a heritage, which may be a built-in whose getter it inherits, also one that arrives through a variable.
  */
-export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValueId): IrInstr[] {
-  const [key, species, same] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    b.intrinsic(instr, "js.value.strict_eq", [species, ctor], same),
-    statementIf(same, [], b.abort(instr, "a redefined @@species of a realm constructor", b.fresh())),
-  ];
-}
+export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program">): boolean =>
+  b.admitted.includes("symbol") || b.program.objects.derivedClasses === true;
+
+/** Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. */
+export const readSpecies =
+  (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
+  (r) => {
+    const [key, species, none] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      ...wellKnownSymbol(b, "species", key),
+      ...readSymbolProperty(b, instr, ctor, key, ["undefined", "null"], species, none),
+      b.branch(none, absent, present(species), r, CARRIER),
+    ];
+  };
 
 /**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
- * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
- * runs it.
+ * realm does not honour this protocol property of a program's object (it calls no `@@hasInstance` method and constructs
+ * by no `@@species`). The Get is the operation's own first step, so a getter runs where the specification runs it.
  */
 export function unlessSymbolProtocol(
   b: ChainBuilders,

@@ -7,12 +7,13 @@ import {
   lengthOfArrayLike,
   setLength,
   stringMutation,
+  unlessRemovedByRealm,
   wherePositive,
 } from "./dynamic-array-like.js";
 import { getIndex } from "./dynamic-index-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { F64, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "pop";
 
@@ -50,16 +51,11 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
         ),
       ];
     };
-  const [tail, missed] = [b.fresh(), b.fresh()];
-  return [
-    realmCall("js.object.try-array-pop", [call.receiver], tail),
-    { kind: "unary", op: "ref.is_null", rand: tail, result: missed, resultType: BOOLEAN },
-    b.branch(
-      missed,
-      (r) => arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, r),
-      (r) => [carried(tail, r)],
-      result,
-      CARRIER,
-    ),
-  ];
+  return unlessRemovedByRealm(
+    b,
+    call,
+    "js.object.try-array-pop",
+    (r) => arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), pop, r),
+    result,
+  );
 }

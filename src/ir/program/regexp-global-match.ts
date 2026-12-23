@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, realmCall, typeError } from "./dynamic-realm-calls.js";
+import { getNamed, namedKey, realmCall, typeError } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
-import { readSlot, writeSlot } from "./dynamic-index-loop.js";
-import { createIndex, getIndex } from "./dynamic-index-operations.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { INDEX, readSlot } from "./dynamic-index-loop.js";
+import { getIndex } from "./dynamic-index-operations.js";
+import { appendAt, emptyArray, wherePositive } from "./dynamic-array-like.js";
 import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import { positions, stringLength } from "./string-positions.js";
 import { holdsLiteral } from "./string-operands.js";
@@ -15,6 +17,13 @@ export function setLastIndex(b: ObjectStaticBuilders, regexp: IrValueId, key: Ir
     realmCall("js.object.set", [regexp, key, value, regexp], ok),
     statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, "Cannot assign to read only property 'lastIndex'")),
   ];
+}
+
+/** ToString(Get(`regexp`, "flags")) into the string carrier `result`: what @@match and @@replace read their flags from. */
+export function flagsString(b: ObjectStaticBuilders, instr: IrInstr, regexp: IrValueId, result: IrValueId): IrInstr[] {
+  const [flags, text] = [b.fresh(), b.fresh()];
+  const read = getNamed(b, regexp, "flags", flags);
+  return [...read.instrs, read.get, ...b.stringOf(instr, flags, text), carried(text, result)];
 }
 
 /** AdvanceStringIndex over a full Number cursor. Only the UTF-16 read saturates to an i32. */
@@ -67,52 +76,36 @@ function advance(
   ];
 }
 
-/** RegExp.prototype[@@match]'s global loop. Every iteration re-reads exec, including after user callbacks. */
-export function globalMatch(
+/**
+ * The loop of RegExp.prototype[@@match] (§22.2.6.8 step 8) and (#8347) [@@replace] (§22.2.6.11 step 11) over a global
+ * RegExp: lastIndex = 0, then `exec` until it answers `null`, `visit` of each match with `matched` =
+ * ToString(Get(match, "0")), and AdvanceStringIndex of lastIndex past an empty match (`flags`, the string, decides
+ * fullUnicode). Every iteration re-reads exec, including after user callbacks.
+ */
+export function eachGlobalMatch(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
   subject: IrValueId,
   flags: IrValueId,
-  exec: (r: IrValueId) => IrInstr[],
-  result: IrValueId,
+  exec: Arm,
+  visit: (match: IrValueId, matched: IrValueId) => IrInstr[],
 ): IrInstr[] {
   const body: IrInstr[] = [];
   const u = holdsLiteral(b, body, flags, "u"),
     v = holdsLiteral(b, body, flags, "v");
-  const [
-    unicode,
-    zero,
-    boxed,
-    keyText,
-    last,
-    array,
-    one,
-    match,
-    missing,
-    hit,
-    element,
-    text,
-    boxedText,
-    length,
-    empty,
-    index,
-    next,
-    size,
-    any,
-  ] = Array.from({ length: 19 }, b.fresh);
-  const slot = b.slot("global match count", { kind: "f64" });
+  const [unicode, zero, boxed, match, missing, hit, element, matched, length, empty] = Array.from(
+    { length: 10 },
+    b.fresh,
+  );
+  const last = namedKey(b, "lastIndex");
   return [
     ...body,
     { kind: "binary", op: "i32.or", lhs: u, rhs: v, result: unicode, resultType: BOOLEAN },
     numberConst(0, zero),
     b.intrinsic(instr, "js.number.box", [zero], boxed),
-    b.text("lastIndex", keyText),
-    carried(keyText, last),
-    ...setLastIndex(b, regexp, last, boxed),
-    realmCall("js.object.create-array", [zero], array),
-    numberConst(1, one),
-    writeSlot(slot, zero),
+    ...last.instrs,
+    ...setLastIndex(b, regexp, last.key, boxed),
     {
       kind: "while.loop",
       cond: [
@@ -123,27 +116,39 @@ export function globalMatch(
       condValue: hit,
       body: [
         getIndex(match, zero, element),
-        ...b.stringOf(instr, element, text),
-        carried(text, boxedText),
-        readSlot(slot, index),
-        createIndex(array, index, boxedText),
-        stringLength(text, length),
+        ...b.stringOf(instr, element, matched),
+        ...visit(match, matched),
+        stringLength(matched, length),
         { kind: "binary", op: "f64.eq", lhs: length, rhs: zero, result: empty, resultType: BOOLEAN },
         statementIf(empty, advance(b, instr, regexp, subject, unicode)),
-        { kind: "binary", op: "f64.add", lhs: index, rhs: one, result: next, resultType: F64 },
-        writeSlot(slot, next),
       ],
       result: null,
       resultType: null,
     },
-    readSlot(slot, size),
-    { kind: "binary", op: "f64.gt", lhs: size, rhs: zero, result: any, resultType: BOOLEAN },
-    b.branch(
-      any,
-      (r) => [carried(array, r)],
-      (r) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: r, resultType: CARRIER }],
-      result,
-      CARRIER,
-    ),
+  ];
+}
+
+/** RegExp.prototype[@@match]'s global answer: the Array of every matched string ({@link eachGlobalMatch}), or `null` for none. */
+export function globalMatch(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  regexp: IrValueId,
+  subject: IrValueId,
+  flags: IrValueId,
+  exec: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [array, size] = [b.fresh(), b.fresh()];
+  const count = b.slot("global match count", INDEX);
+  const collect = (_: IrValueId, matched: IrValueId): IrInstr[] => {
+    const boxed = b.fresh();
+    return [carried(matched, boxed), ...appendAt(b, count, array, boxed)];
+  };
+  const none: Arm = (r) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: r, resultType: CARRIER }];
+  return [
+    ...emptyArray(b, array, count),
+    ...eachGlobalMatch(b, instr, regexp, subject, flags, exec, collect),
+    readSlot(count, size),
+    ...wherePositive(b, size, (r) => [carried(array, r)], none, result),
   ];
 }

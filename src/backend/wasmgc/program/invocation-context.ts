@@ -4,15 +4,14 @@ import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
-import type { FuncTypeDef, InvocationContextSlots, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
+import type { InvocationContextSlots, WasmFunction } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { guardSourceEntries } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
+import { contextFields, extendSignature, selectedFields } from "./invocation-families.js";
 
-const fields = [0, 1, 2] as const;
-const selected = (mask: number) => fields.filter((f) => (mask & (1 << f)) !== 0);
-
-/** Apply only to the closed scalar-ABI projection produced by internalGcCarriers. */
+/** Apply only to the closed projection produced by internalGcCarriers: of its exports, only those JavaScript alone
+ * reads (`javaScriptExports`) may hold a reference. */
 export function liftInvocationContext<
   M extends PhysicalModuleStorage<NeutralInstr> & { invocationContext?: InvocationContextSlots },
 >(mod: M): M {
@@ -20,49 +19,22 @@ export function liftInvocationContext<
   if (!slots) return mod;
   const plan = planInvocationContext(mod, slots);
   if (!plan || !plan.functionMasks.some(Boolean)) return mod;
-  const { entries, privateMask, local, functionMasks, typeMasks } = plan;
-  const fieldType = (f: number) => mod.globals[slots.globals[f]!]!.type;
-  // Pass the extra vector as a GC reference. An indexed forward reference in an
-  // earlier closure signature would otherwise change its recursive type group.
-  const carrier = (f: number): ValType => (f === 2 ? { kind: "anyref" } : fieldType(f));
-  const extended = (sig: FuncTypeDef, mask: number): FuncTypeDef => ({
-    ...sig,
-    params: [...sig.params, ...selected(mask).map(carrier)],
-  });
+  const { entries, privateMask, local, functionMasks, typeMasks, semanticTypeMasks, carriers } = plan;
   const signature = (idx: number) => {
     const d = entries[idx]!.definition,
       t = d.kind === "sub" ? d.type : d;
     if (t.kind !== "func") throw new Error("expected invocation function signature");
     return t;
   };
-  let next = 0;
-  const definition = (t: TypeDef): TypeDef => {
-    if (t.kind === "rec") return { ...t, types: t.types.map(definition) };
-    const mask = typeMasks[next++]!;
-    if (!mask) return t;
-    if (t.kind === "func") return extended(t, mask);
-    if (t.kind === "sub" && t.type.kind === "func") return { ...t, type: extended(t.type, mask) };
-    throw new Error("non-callable type in an invocation family");
-  };
-  const types = mod.types.map(definition);
-  const after = canonicalTypes(types, new Map(), { id: 0 });
-  // Respect nominal recursive groups, typed closures stored in aggregates, and
-  // tests against original signatures, including those with no address-taken code.
-  const forward = new Map<number, number>(),
-    backward = new Map<number, number>();
-  for (const [i, a] of plan.identities.entries()) {
-    const b = after[i]!;
-    if ((forward.has(a) && forward.get(a) !== b) || (backward.has(b) && backward.get(b) !== a)) return mod;
-    forward.set(a, b);
-    backward.set(b, a);
-  }
+  const types = [...plan.types];
+  let next = entries.length;
   const variants = new Map<string, number>();
   const variant = (t: number, mask: number) => {
     if (typeMasks[t] === mask) return t;
     const key = t + "/" + mask;
     if (!variants.has(key)) {
       variants.set(key, next++);
-      types.push({ ...extended(signature(t), mask), name: undefined });
+      types.push({ ...extendSignature(signature(t), mask, carriers), name: undefined });
     }
     return variants.get(key)!;
   };
@@ -72,18 +44,18 @@ export function liftInvocationContext<
     if (!(mask | own) && !plan.adaptCalls.has(f) && !plan.consumers.has(f))
       return { ...fn, typeIdx: variant(fn.typeIdx, 0) };
     const arity = signature(fn.typeIdx).params.length,
-      params = selected(mask);
+      params = selectedFields(mask);
     const locals: LocalDef[] = [...fn.locals];
     const scratch = (type: ValType) => {
       locals.push({ name: "__context_" + locals.length, type });
       return arity + params.length + locals.length - 1;
     };
-    const register = fields.map((field) => {
+    const register = contextFields.map((field) => {
       const i = params.indexOf(field);
-      return i >= 0 ? arity + i : own & (1 << field) ? scratch(carrier(field)) : -1;
+      return i >= 0 ? arity + i : own & (1 << field) ? scratch(carriers[field]!) : -1;
     });
-    const pass = (required: number, semantic = required): NeutralInstr[] =>
-      selected(required).map((field) => {
+    const pass = (required: number, semantic: number): NeutralInstr[] =>
+      selectedFields(required).map((field) => {
         if (semantic & (1 << field)) return { op: "local.get", index: register[field]! };
         return field === 1 ? { op: "i32.const", value: -1 } : { op: "object.null", type: COMPARABLE_OBJECT };
       });
@@ -113,7 +85,7 @@ export function liftInvocationContext<
               continue;
             }
             out.push({ ...op, op: get ? "local.get" : "local.set", index: register[field]! });
-            const t = fieldType(field);
+            const t = mod.globals[slots!.globals[field]!]!.type;
             if (get && field === 2 && t.kind === "ref_null")
               out.push({ op: "object.as", type: t.typeIdx, nullable: true });
             continue;
@@ -143,7 +115,10 @@ export function liftInvocationContext<
             if (!targets.has(key))
               targets.set(key, scratch(key < 0 ? { kind: "i32" } : { kind: "ref_null", typeIdx: key }));
             const index = targets.get(key)!;
-            out.push({ op: "local.set", index }, ...pass(need), { op: "local.get", index });
+            out.push({ op: "local.set", index }, ...pass(need, semanticTypeMasks[callee]!), {
+              op: "local.get",
+              index,
+            });
             break;
           }
           default:
@@ -181,7 +156,7 @@ export function liftInvocationContext<
       locals: [],
       body: [
         ...sig.params.map((_, index): PlainInstr => ({ op: "local.get", index })),
-        ...selected(mask).map((field): PlainInstr => ({ op: "global.get", index: slots.globals[field] })),
+        ...selectedFields(mask).map((field): PlainInstr => ({ op: "global.get", index: slots.globals[field] })),
         { op: "call", funcIdx: handle },
       ],
     });

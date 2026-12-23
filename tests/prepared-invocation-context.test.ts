@@ -142,10 +142,77 @@ it("keeps an unscoped publication visible to the next sibling call", () => {
   expect(execute(changed)).toEqual(execute(base));
   expect(changed.functions[4]!.body).toEqual(base.functions[4]!.body);
 });
-it("preserves a ref.test whose target would collide with the extended closure signature", () => {
+it("keeps a ref.test false whose target the extended closure signature would equal", () => {
   const base = example();
   base.types.push({ kind: "func", params: [i32, any], results: [i32] });
-  base.functions[1]!.body.unshift({ op: "function.value", function: 0 }, { op: "object.is", type: 4 }, { op: "drop" });
+  // Adds 100 to the argument where the closure of one parameter passes for one of two.
+  base.functions[1]!.body.splice(
+    1,
+    0,
+    { op: "function.value", function: 0 },
+    { op: "object.is", type: 4 },
+    { op: "i32.const", value: 100 },
+    { op: "i32.mul" },
+    { op: "i32.add" },
+  );
+  const changed = liftInvocationContext(base);
+  expect(changed).not.toBe(base);
+  expect(changed.types[4]).toMatchObject({ params: [i32, any, any] });
+  expect(execute(base)).toEqual([4, 27, 4, 4]);
+  expect(execute(changed)).toEqual(execute(base));
+});
+it("passes a default to a closure that got the receiver only to keep its signature distinct", () => {
+  const base = example();
+  base.types.push({ kind: "func", params: [i32, any], results: [i32] });
+  base.functions.push(
+    {
+      name: "wide",
+      typeIdx: 4,
+      exported: false,
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, { op: "local.get", index: 1 }, { op: "object.is_null" }, { op: "i32.add" }],
+    },
+    {
+      name: "callWide",
+      typeIdx: 0,
+      exported: true,
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "object.null", type: COMPARABLE_OBJECT },
+        { op: "function.value", function: 4 },
+        { op: "function.call", type: 4 },
+      ],
+    },
+  );
+  base.declaredFuncRefs.push(4);
+  base.exports.push({ name: "wide", desc: { kind: "func", index: 5 } });
+  const changed = liftInvocationContext(base);
+  const wide = (m: NeutralModule) =>
+    (new WebAssembly.Instance(new WebAssembly.Module(emitGc(m))).exports.wide as (x: number) => number)(6);
+  expect(changed.types[changed.functions[4]!.typeIdx]).toMatchObject({ params: [i32, any, any] });
+  // Its caller does not need the receiver itself.
+  expect(changed.types[changed.functions[5]!.typeIdx]).toMatchObject({ params: [i32] });
+  expect([wide(base), wide(changed)]).toEqual([7, 7]);
+  expect(execute(changed)).toEqual(execute(base));
+});
+it("leaves the module alone where the signature to keep distinct is an exception tag's", () => {
+  const base = example();
+  base.types.push({ kind: "func", params: [i32, any], results: [] });
+  base.types[0] = { kind: "func", params: [i32], results: [] };
+  base.types[1] = { kind: "func", params: [], results: [] };
+  base.functions = [
+    {
+      name: "read",
+      typeIdx: 0,
+      exported: false,
+      locals: [],
+      body: [{ op: "global.get", index: 0 }, { op: "drop" }],
+    },
+  ];
+  base.invocationContext = { globals: [0, 1, 2], adapters: [] };
+  base.exports = [];
+  base.tags[0]!.typeIdx = 4;
   expect(liftInvocationContext(base)).toBe(base);
 });
 

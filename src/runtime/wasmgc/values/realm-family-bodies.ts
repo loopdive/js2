@@ -9,13 +9,15 @@
  * `message` when one was given (§20.5.1.1 step 3), and the [[ErrorData]] bit of the object's flags, which only
  * `Object.prototype.toString` reads (§20.1.3.6 step 9).
  */
-import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import {
   ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
   asOrdinaryObject,
   clearObjectFlag,
+  brandNumber,
+  markBrand,
   markObjectFlag,
   objectFlags,
 } from "./ordinary-object-descriptor-common.js";
@@ -34,6 +36,7 @@ export interface RealmFamilyProperty {
     | { readonly kind: "well-known-symbol"; readonly id: number }
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
+    | { readonly kind: "boolean"; readonly value: boolean }
     | { readonly kind: "intrinsic"; readonly id: string }
     | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
   readonly writable: boolean;
@@ -67,7 +70,7 @@ export interface RealmFamilyOperands {
   readonly objects: readonly {
     readonly id: string;
     readonly global: number;
-    readonly prototype: string;
+    readonly prototype: string | null;
     /** (#7561) A wrapper prototype's primitive data (`NativeRealmIntrinsic.primitiveData`). */
     readonly primitiveData?: string | number | boolean;
     /** (#7352) %Array.prototype%, itself an array. */
@@ -144,33 +147,34 @@ export function entryLinkedObjects(
 
 /**
  * Each object, linked to the realm's Object.prototype or to an object created before it, into its global; (#7561) an
- * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link.
+ * object with primitive data is a wrapper; (#8130) one linked to an entry is created with an unresolved link, (#8547) one
+ * without a prototype with the known-null link.
  */
 export function realmFamilyAllocation(d: RealmFamilyOperands): NeutralInstr[] {
   const entryLinked = new Set(entryLinkedObjects(d).map(({ object }) => object));
   return d.objects.flatMap((object): NeutralInstr[] => {
     const unresolved = entryLinked.has(object.global);
-    const prototype = unresolved
-      ? [{ op: "object.null", type: d.objectTypeIdx } as NeutralInstr]
-      : intrinsic(d, object.prototype);
+    const linked = !unresolved && object.prototype !== null;
+    const prototype = linked
+      ? intrinsic(d, object.prototype)
+      : [{ op: "object.null", type: d.objectTypeIdx } as NeutralInstr];
     const created =
       object.primitiveData === undefined
-        ? [
-            ...prototype,
-            ...(unresolved ? [] : asObject(d)),
-            { op: "call", funcIdx: d.createWithPrototype } as NeutralInstr,
-          ]
+        ? [...prototype, ...(linked ? asObject(d) : []), { op: "call", funcIdx: d.createWithPrototype } as NeutralInstr]
         : d.wrapperAllocation!(object.id, object.primitiveData, prototype);
     return [
       ...created,
       { op: "global.set", index: object.global },
-      ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
+      ...(object.array ? markBrand(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
       ...(unresolved ? clearObjectFlag(d.objectTypeIdx, [global(object.global)], flags.nullPrototype) : []),
     ];
   });
 }
 
-type RealmSeedOperands = RealmFamilyOperands & { readonly undefinedGlobal: number };
+type RealmSeedOperands = RealmFamilyOperands & {
+  readonly undefinedGlobal: number;
+  readonly boxedBooleanTypeIdx: TypeHandle;
+};
 
 /**
  * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
@@ -188,6 +192,12 @@ function value(d: RealmSeedOperands, property: RealmFamilyProperty): NeutralInst
       return [
         { op: "f64.const", value: property.value.value },
         { op: "call", funcIdx: d.boxNumber },
+      ];
+    case "boolean":
+      return [
+        { op: "i32.const", value: Number(property.value.value) },
+        { op: "record.new", type: d.boxedBooleanTypeIdx },
+        { op: "value.from_object" },
       ];
     case "intrinsic":
       return intrinsic(d, property.value.id);
@@ -295,7 +305,7 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
           ],
         },
       ]),
-      ...markObjectFlag(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
+      ...markBrand(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
       { op: "local.get", index: 0 },
       { op: "object.is_null" },
       {
@@ -317,21 +327,25 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
 }
 
 /**
- * `js.object.has-brand(object, brand) -> i32`: whether the realm brand `brand` (`REALM_BRAND`, its flag bit) is set in
- * an ordinary object's flags (the caller tests the kind).
+ * `js.object.has-brand(object, brand) -> i32`: whether an ordinary object (the caller tests the kind) has the realm
+ * brand `brand` (`REALM_BRAND`, or `anyBrand` of several): `testBrand` for a brand known only here.
  */
 export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): {
   locals: LocalDef[];
   body: NeutralInstr[];
 } {
+  const brand: NeutralInstr = { op: "local.get", index: 1 };
+  const flags = objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]);
   return {
     locals: [],
     body: [
-      ...objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]),
-      { op: "local.get", index: 1 },
-      { op: "i32.and" },
-      { op: "i32.const", value: 0 },
-      { op: "i32.ne" },
+      ...brandNumber([brand]),
+      {
+        op: "if",
+        blockType: { kind: "val", type: { kind: "i32" } },
+        then: [...brandNumber(flags), brand, { op: "i32.eq" }],
+        else: [...structuredClone(flags), brand, { op: "i32.and" }, { op: "i32.const", value: 0 }, { op: "i32.ne" }],
+      },
     ],
   };
 }
