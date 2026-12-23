@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#8466) The write to an immutable binding: a `const`, a class's name inside its body, a function expression's own
- * name, (#8660) a constant of the global object.
+ * (#8466) The write to an immutable binding: a `const`, an import, a class's name inside its body, a function
+ * expression's own name, (#8660) a constant of the global object.
  */
 import type { TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
@@ -23,13 +23,14 @@ interface ImmutableReferenceHost {
 /**
  * (#8466) The reference of a write target whose binding is immutable, or `undefined` for a mutable one. Its write is
  * SetMutableBinding (§9.1.1.1.5): a ReferenceError before the initialization, by the binding's read, then a TypeError.
- * A function expression's own name is always initialized, and a sloppy write to it does nothing. (#8660) So is a
- * constant of the global object, whose write is that object's failing [[Set]] (§6.2.5.6 step 3.c).
+ * An import and a function expression's own name are always initialized (whatever the state of the binding an import
+ * names, §9.1.1.5.5), and a sloppy write to the latter does nothing. (#8660) So is a constant of the global object,
+ * whose write is that object's failing [[Set]] (§6.2.5.6 step 3.c), which sloppy code ignores as well.
  */
 export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHost): CarrierReference | undefined {
   const binding = immutableBindingOf(id);
   if (binding === undefined) return undefined;
-  const sloppyIgnores = binding !== "const";
+  const sloppyIgnores = binding === "function name" || binding === "global constant";
   const message =
     binding === "global constant"
       ? `Cannot assign to read only property '${id.text}' of object '#<Object>'`
@@ -37,7 +38,7 @@ export function immutableReference(id: ts.Identifier, host: ImmutableReferenceHo
   return {
     read: () => host.read(id),
     write: () => {
-      if (!sloppyIgnores) host.read(id);
+      if (binding === "const") host.read(id);
       if (!sloppyIgnores || host.functionCodeStrict !== false)
         emitThrowTypeErrorAlways(host.builder, message, host.typeError);
     },

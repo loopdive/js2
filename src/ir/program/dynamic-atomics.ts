@@ -18,7 +18,7 @@ import { getIndex } from "./dynamic-index-operations.js";
 import { branded, requireBrand } from "./dynamic-builtin-methods.js";
 import { integerOrInfinity, truncatedNumber } from "./dynamic-number-steps.js";
 import { paddedArguments, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { rangeError, rangeErrorAnswer, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { boxedBoolean, i32Const, type Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
@@ -37,6 +37,8 @@ const BYTE_ELEMENTS: readonly TypedArrayConstructor[] = ["Int8Array", "Uint8Arra
 const HALF_ELEMENTS: readonly TypedArrayConstructor[] = ["Int16Array", "Uint16Array"];
 const WAITABLE_ELEMENTS: readonly TypedArrayConstructor[] = ["Int32Array"];
 const INTEGER_ELEMENTS = [...BYTE_ELEMENTS, ...HALF_ELEMENTS, ...WAITABLE_ELEMENTS, "Uint32Array"] as const;
+
+const ATOMIC_INDEX_MESSAGE = "Invalid atomic access index";
 
 /** Whether any of `tests` (at least one) holds, into the Boolean `result`. */
 const anyOf = (b: ObjectStaticBuilders, tests: readonly Arm[]): Arm =>
@@ -95,9 +97,26 @@ function atAtomicIndex(
       arrayLength(typedArray, length),
       ...toIndex(b, instr, requested, index),
       booleanOf("f64.lt", index, length, within),
-      b.branch(within, whole(index), (s) => rangeErrorAnswer(b, instr, "Invalid atomic access index", s), r, CARRIER),
+      b.branch(within, whole(index), (s) => rangeErrorAnswer(b, instr, ATOMIC_INDEX_MESSAGE, s), r, CARRIER),
     ];
   };
+}
+
+/**
+ * RevalidateAtomicAccess (§25.4.3.4) after the operands' conversions, which may have detached the buffer or, (#8692)
+ * where one may be resizable, shrunk it below the element, for which the specification has a RangeError and V8 a
+ * TypeError.
+ */
+function revalidate(b: ObjectStaticBuilders, { typedArray, index }: AtomicElement): IrInstr[] {
+  const inBounds = requireInBounds(b, typedArray);
+  if (!b.program.objects.resizableBuffers) return inBounds;
+  const [length, within] = [b.fresh(), b.fresh()];
+  return [
+    ...inBounds,
+    arrayLength(typedArray, length),
+    booleanOf("f64.lt", index, length, within),
+    statementIf(within, [], rangeError({ ...b, carrier: CARRIER }, ATOMIC_INDEX_MESSAGE)),
+  ];
 }
 
 /** The function `name`: `steps` over the element its first two arguments name and the arguments after them. */
@@ -168,7 +187,7 @@ const readModifyWrite = (name: AtomicsMethod, combine?: IrBinop): Algorithm =>
     return [
       ...b.toNumber(element.instr, value!, number!),
       ...toInt32(b, number!, operand!),
-      ...requireInBounds(b, element.typedArray),
+      ...revalidate(b, element),
       ...readElement(b, element, old!, oldNumber!),
       ...(combine === undefined ? [] : [numeric(combine, oldNumber!, operand!, written)]),
       writeElement(element, written),
@@ -197,7 +216,7 @@ const compareExchange = onElement("compareExchange", (b, element, [expected, rep
   return [
     ...b.toNumber(element.instr, expected!, expectedNumber!),
     ...b.toNumber(element.instr, replacement!, replacementNumber!),
-    ...requireInBounds(b, element.typedArray),
+    ...revalidate(b, element),
     ...readElement(b, element, old!, oldNumber!),
     numeric("js.bitxor", oldNumber!, expectedNumber!, difference!),
     ...elementMask(b, element.type, mask!),
@@ -229,7 +248,7 @@ const isLockFree: Algorithm = (b, { instr, args }, result) => {
 
 /** §25.4.9. */
 const load = onElement("load", (b, element, _, result) => [
-  ...requireInBounds(b, element.typedArray),
+  ...revalidate(b, element),
   ...getIndex(b, element.typedArray, element.index, result),
 ]);
 
@@ -238,7 +257,7 @@ const store = onElement("store", (b, element, [value], result) => {
   const integer = b.fresh();
   return [
     ...integerOrInfinity(b, element.instr, value!, integer),
-    ...requireInBounds(b, element.typedArray),
+    ...revalidate(b, element),
     writeElement(element, integer),
     b.intrinsic(element.instr, "js.number.box", [integer], result),
   ];

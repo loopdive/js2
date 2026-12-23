@@ -69,10 +69,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     ],
   ])("%s", async (_, program) => agreesWithNode(program), SLOW);
 
-  it.each([
-    ["Date.prototype", "toPrimitive"],
-    ["RegExp.prototype", "matchAll"],
-  ])(
+  it.each([["Date.prototype", "toPrimitive"]])(
     "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
     async (owner, symbol) =>
       abortsAtRunTime(
@@ -107,6 +104,7 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
       "%MapIteratorPrototype%": iteratorPrototype(new Map()),
       "%Math%": Math,
       "%RegExp.prototype%": RegExp.prototype,
+      "%RegExpStringIteratorPrototype%": iteratorPrototype("".matchAll(/x/g)),
       "%SetIteratorPrototype%": iteratorPrototype(new Set()),
       "%SharedArrayBuffer.prototype%": SharedArrayBuffer.prototype,
       "%StringIteratorPrototype%": iteratorPrototype(""),

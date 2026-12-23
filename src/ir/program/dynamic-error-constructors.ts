@@ -38,6 +38,7 @@ import { objectKinds } from "./dynamic-value-kinds.js";
 import { numberConst, statementIf } from "./dynamic-value-types.js";
 
 const AGGREGATE_ERROR = realmConstructorId("AggregateError") as RealmConstructor<"error">;
+const SUPPRESSED_ERROR = realmConstructorId("SuppressedError") as RealmConstructor<"error">;
 /** (#8459) SuppressedError's operands before `message`, each its own property of that name. */
 const SUPPRESSED_ERROR_KEYS = ["error", "suppressed"] as const;
 
@@ -109,6 +110,29 @@ export function aggregateError(b: ErrorBuilders, errors: IrValueId, result: IrVa
   ];
 }
 
+/** `error`'s own `error` and `suppressed`, in the order of {@link SUPPRESSED_ERROR_KEYS}. */
+const defineSuppression = (b: ErrorBuilders, error: IrValueId, values: readonly IrValueId[]): IrInstr[] =>
+  SUPPRESSED_ERROR_KEYS.flatMap((name, index) => defineOwn(b, error, name, values[index]!));
+
+/**
+ * (#8565) A new SuppressedError of `error`, thrown by a disposal while `suppressed` was pending, into `result`. Its
+ * message is V8's: the specification leaves it open.
+ */
+export function suppressedError(
+  b: ErrorBuilders,
+  error: IrValueId,
+  suppressed: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [text, message] = [b.fresh(), b.fresh()];
+  return [
+    b.text("An error was suppressed during disposal", text),
+    carried(text, message),
+    ...createError(b, SUPPRESSED_ERROR, message, result),
+    ...defineSuppression(b, result, [error, suppressed]),
+  ];
+}
+
 /** A new error of `ctor` with ToString(`message`) as its own `message`, none where it is `undefined`, into `result`. */
 function errorWithMessage(
   b: ObjectStaticBuilders,
@@ -153,10 +177,15 @@ function ownSuppression(
   error: IrValueId,
   operands: readonly IrValueId[],
 ): IrInstr[] {
-  return SUPPRESSED_ERROR_KEYS.flatMap((name, index) => {
-    const { value, instrs } = operand(b, instr, operands[index]);
-    return [...instrs, ...defineOwn(b, error, name, value)];
-  });
+  const own = SUPPRESSED_ERROR_KEYS.map((_, index) => operand(b, instr, operands[index]));
+  return [
+    ...own.flatMap(({ instrs }) => instrs),
+    ...defineSuppression(
+      b,
+      error,
+      own.map(({ value }) => value),
+    ),
+  ];
 }
 
 /**

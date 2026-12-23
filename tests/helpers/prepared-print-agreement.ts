@@ -36,7 +36,7 @@ export async function preparedLines(body: string, backend: Backend = "wasmgc"): 
   return lines;
 }
 
-/** `body` prints `lines` on the Prepared path, where node's answer is not the specification's. */
+/** `body` prints `lines` on the Prepared path: node's, or those of a program node may not parse or answers otherwise. */
 export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
   expect(await preparedLines(body)).toEqual(lines);
 

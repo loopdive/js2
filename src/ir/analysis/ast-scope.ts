@@ -123,7 +123,7 @@ export function collectFunctionOwnLocals(
 registerOwnLocalsCollector(collectFunctionOwnLocals);
 
 function isVarList(list: ts.VariableDeclarationList): boolean {
-  return !(list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const));
+  return !(list.flags & ts.NodeFlags.BlockScoped);
 }
 
 function addBindingNames(name: ts.BindingName, out: Set<string>): void {
@@ -583,14 +583,16 @@ function addLexicalNames(declaration: ts.Node, names: Set<string>): void {
   } else if (ts.isVariableDeclaration(declaration)) addBindingNames(declaration.name, names);
   else if ((ts.isClassDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) && declaration.name)
     names.add(declaration.name.text);
-  else if (ts.isImportDeclaration(declaration) && declaration.importClause) {
-    const { name, namedBindings } = declaration.importClause;
-    if (name) names.add(name.text);
-    if (namedBindings && ts.isNamespaceImport(namedBindings)) names.add(namedBindings.name.text);
-    if (namedBindings && ts.isNamedImports(namedBindings)) {
-      for (const element of namedBindings.elements) names.add(element.name.text);
-    }
-  }
+  else if (ts.isImportDeclaration(declaration)) for (const name of importedNames(declaration)) names.add(name);
+}
+
+/** The local names an import declaration binds. */
+export function importedNames({ importClause }: ts.ImportDeclaration): readonly string[] {
+  const bindings = importClause?.namedBindings;
+  const named = !bindings ? [] : ts.isNamespaceImport(bindings) ? [bindings] : bindings.elements;
+  return [...(importClause?.name ? [importClause.name] : []), ...named].map((bound) =>
+    ts.isIdentifier(bound) ? bound.text : bound.name.text,
+  );
 }
 
 /** Function declarations visible in the var scope, excluding cancelled script block functions. */

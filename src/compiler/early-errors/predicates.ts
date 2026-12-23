@@ -6,6 +6,7 @@
 // pure functions of the AST.
 import { ts, forEachChild } from "../../ts-api.js";
 import { skipTransparentExpressions } from "../../shared/transparent-expressions.js";
+import { isResourceDeclarationList, isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 
 export const STRICT_RESERVED_WORDS = new Set([
   "implements",
@@ -298,8 +299,7 @@ export function hasOptionalChain(node: ts.Expression): boolean {
 }
 
 export function isUsingDeclarationStatement(node: ts.Node): node is ts.VariableStatement {
-  if (!ts.isVariableStatement(node)) return false;
-  return (node.declarationList.flags & ts.NodeFlags.Using) !== 0;
+  return ts.isVariableStatement(node) && isResourceDeclarationList(node.declarationList);
 }
 
 // Each of the three predicates below is a pure function of a node's ancestor
@@ -683,8 +683,7 @@ export function collectSwitchClauseLexicalNames(caseBlock: ts.CaseBlock): Set<st
   for (const clause of caseBlock.clauses) {
     for (const stmt of clause.statements) {
       if (ts.isVariableStatement(stmt)) {
-        const flags = stmt.declarationList.flags;
-        if ((flags & ts.NodeFlags.Let) !== 0 || (flags & ts.NodeFlags.Const) !== 0) {
+        if (!isVarDeclarationList(stmt.declarationList)) {
           for (const decl of stmt.declarationList.declarations) {
             if (ts.isIdentifier(decl.name)) names.add(decl.name.text);
           }
