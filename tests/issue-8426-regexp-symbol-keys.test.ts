@@ -15,7 +15,8 @@ it("reads a Symbol the prototype does not own as a miss and one it owns as its m
   await agrees(`
     var get = function (r, key) { return typeof r[key]; };
     var out = [get(/a/, Symbol.toPrimitive), get(RegExp.prototype, Symbol.iterator), get(/a/, Symbol.split),
-      get(/a/, Symbol("b")), Symbol.toStringTag in /a/, /a/.hasOwnProperty(Symbol.species)].join();
+      get(/a/, Symbol("b")), Symbol.toStringTag in /a/, /a/.hasOwnProperty(Symbol.species),
+      String(/a/[Symbol.toPrimitive])].join();
   `);
 }, 180000);
 
