@@ -36,20 +36,28 @@ kind only chooses the object the lookup starts on. A Symbol starts on `Symbol.pr
 else on `Object.prototype`. `description` is on neither then: `primitiveRead` answers it without a prototype (#7934),
 and the shared lookup skipped that.
 
-How far it reached: every constant read of `description` off a value of three or more possible kinds, in a program that
-holds `Object.prototype` (any `Object` static, for instance) and never names `Symbol.prototype`. The value was
-`undefined` without an abort, so a program just went on with it.
+How far it reached: a constant read of `description` off a value of three or more possible kinds, in a program that
+holds `Object.prototype` and never names `Symbol.prototype`. A program holds `Object.prototype` where it names it, uses
+`Object` as a value, or reads a computed key as above; a static call alone does not. The value was `undefined` without
+an abort, so a program just went on with it.
+
+The review found a second cause of wrong answers: the prototype of `Symbol` and `BigInt` counted as reached only by
+the read `Symbol.prototype`. A program that got it by destructuring, a computed key, `Reflect.get`, a property
+descriptor or a function `f => f.prototype` and changed it still read the unchanged one.
 
 ## Implementation Plan
 
 - `dynamic-member-reads.ts`: `readsWithoutPrototype(b, kind, name)`, what `primitiveRead` answers itself because the
   wrapper prototype is not held.
 - `dynamic-member-access.ts`: the shared lookup is used only where no kind reads that way. The refusal rule beside it
-  wrote the same test out; it uses the predicate too.
+  wrote the same test out; it uses the predicate too, and so does `primitiveRead` itself.
+- `source-plain-objects.ts`: the prototype of `Symbol` and `BigInt` is held where the constructor is read as a value,
+  by the rule the wrapper constructors already have (`wrapperUse`).
 
 ### Acceptance criteria
 
 - The program above agrees with node, also through a function whose argument can be a Symbol, an object or a primitive.
+- A `Symbol.prototype` or `BigInt.prototype` changed without its name in the source is read as changed.
 - No test262 file of `built-ins/Symbol` is lost.
 - Code quality: one predicate, no second copy of the test.
 

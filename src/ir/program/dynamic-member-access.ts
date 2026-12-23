@@ -414,8 +414,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const site = memberSite(instr);
   const kinds = b.kindsOf(instr.recv);
   // Use one Get only when every possible base takes that same operation. The function arguments check remains part
-  // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) what a
-  // primitive answers without its prototype.
+  // of the fallback, as do reads that require a per-kind refusal, (#7693) a string's own keys and (#8659) a Symbol's
+  // `description`. (#7732) A family method answered without its prototype is one of Object.prototype's keys, which the
+  // first test keeps out.
   if (
     !BUILTIN_REACHABLE_KEYS.object.has(name) &&
     kinds.length >= 3 &&
