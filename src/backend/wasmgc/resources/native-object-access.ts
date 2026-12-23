@@ -36,6 +36,7 @@ import {
   requireCompletedNativeSymbolCarrier,
   type NativeSymbolCarrierReservations,
 } from "./native-symbol-carrier.js";
+import type { NativeDenseArrays } from "./native-dense-arrays.js";
 import { declareNativeObjectLookupResources } from "./native-object-access-declarations.js";
 import { executeNativeResourceRecipe, requireNativeDeclaredReservation } from "./native-resource-declarations.js";
 
@@ -46,6 +47,8 @@ export interface NativeObjectLookupDependencies {
   readonly flatten: NativeStringFlattenReservations;
   readonly equality: NativeStringEqualityReservations;
   readonly symbols: NativeSymbolCarrierReservations;
+  /** (#8536) The realm's arrays, whose elements the own-property find must not miss. */
+  readonly arrays?: NativeDenseArrays;
 }
 export interface NativeObjectLookupReservations {
   readonly hash: FunctionReservation;
@@ -190,6 +193,7 @@ export function ordinaryObjectKeyDefinitions(
       objHashIdx: pack.hash.handle,
       tombstoneFlag: ORDINARY_OBJECT_READ_ENCODING.tombstone,
       slotHintStringTypeIdx: d.strings.layout.hashedStrTypeIdx,
+      ...(d.arrays && { arrays: { typeIdx: d.arrays.type.typeIndex, find: d.arrays.find.handle } }),
     }),
   };
 }

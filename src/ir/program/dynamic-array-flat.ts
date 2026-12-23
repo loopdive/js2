@@ -8,14 +8,13 @@ import {
   appendAt,
   arrayLikeElements,
   arrayLikeReceiver,
-  elementAt,
   emptyArray,
   lengthOfArrayLike,
   presentElement,
 } from "./dynamic-array-like.js";
 import { arraySpeciesCreate, isArrayValue } from "./dynamic-array-species.js";
 import { INDEX, VALUE, indexLoop, readSlot, slotLoop, successor, writeSlot } from "./dynamic-index-loop.js";
-import { createIndex } from "./dynamic-index-operations.js";
+import { createIndex, getIndex } from "./dynamic-index-operations.js";
 import { truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import {
@@ -143,13 +142,13 @@ function flattenInto(
       readSlot(level, at),
       difference(at, one, outer),
       writeSlot(level, outer),
-      ...elementAt(b, open, outer, frame),
-      ...elementAt(b, frame, zero, from),
+      ...getIndex(b, open, outer, frame),
+      ...getIndex(b, frame, zero, from),
       numberConst(1, first),
-      ...elementAt(b, frame, first, after),
+      ...getIndex(b, frame, first, after),
       ...b.toNumber(instr, after, afterNumber),
       numberConst(2, second),
-      ...elementAt(b, frame, second, limit),
+      ...getIndex(b, frame, second, limit),
       ...b.toNumber(instr, limit, limitNumber),
       writeSlot(source, from),
       writeSlot(end, limitNumber),

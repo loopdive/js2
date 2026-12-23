@@ -89,7 +89,15 @@ import {
   buildOrdinaryDataGroup,
   buildOrdinaryFourCopies,
 } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import {
+  buildFieldRead,
+  buildFieldTailRead,
+  buildPop,
+  buildPush,
+  buildShift,
+} from "../../../runtime/wasmgc/values/one-step-access-bodies.js";
+import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
+import { denseArrayOperations, type NativeDenseArrays } from "./native-dense-arrays.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { buildNumberShortestExponentialBody } from "../../../runtime/wasmgc/values/number-shortest-exponential-body.js";
 import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
@@ -290,20 +298,19 @@ function heldObject(
     ? readBuiltinRealmGlobal(d, object.global)
     : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
+/** The types of the program's strings. */
+const stringLayout = (tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctionReservations) =>
+  nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
 const wrapperMethodMessage = (kind: string, method: string) =>
   kind + ".prototype." + method + " requires that 'this' be a " + kind;
 /** (#7561) The realm's held wrapper kinds, with their representation (`SLOT`). */
 const wrapperKinds = (d: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
-  realmWrapperOperands(
-    tx,
-    d,
-    nativeBuiltinFunctionRequestDependencies(tx, d.kernel.requests).strings.layout.anyStrTypeIdx,
-  );
+  realmWrapperOperands(tx, d, stringLayout(tx, d.kernel).anyStrTypeIdx);
 /** (#7697, #8400) A string body's string: param 0, which the IR has already converted (ToString). */
 function flatStringBindings({ kernel, flatten }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
-  const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+  const layout = stringLayout(tx, kernel);
   const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
   return {
     nativeStrTypeIdx: layout.nativeStrTypeIdx,
@@ -407,20 +414,15 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayOperation(kind: "read" | "pop" | "shift" | "push" | "index" | "field"): Row {
-  const params = kind === "pop" || kind === "shift" ? [EXTERNREF] : [EXTERNREF, kind === "index" ? F64 : EXTERNREF];
-  const body: Body = ({ kernel, arrays }, tx) => {
-    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "value.null" }] };
-    if (!arrays) return miss;
-    const operands = nativeBuiltinFunctionOperands(tx, kernel);
-    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
-    return buildArrayTail(operands, arrays.indexKey.handle, {
-      kind,
-      arrayPrototype: heldPrototype(operands.objects, "%Array.prototype%"),
-      objectPrototype: operands.objectPrototype,
-      defineData: operands.defineDataBody,
-    });
-  };
+/** An operation on a dense array: a program without arrays has none that it applies to. */
+function arrayOperation(
+  params: readonly ValType[],
+  build: (dense: NativeDenseArrays, operands: () => BuiltinFunctionPrototypeOperands) => SourceObjectDefinition,
+): Row {
+  const body: Body = ({ kernel, arrays }, tx) =>
+    arrays
+      ? build(arrays.dense, () => nativeBuiltinFunctionOperands(tx, kernel))
+      : { locals: [], body: [{ op: "value.null" }] };
   return { signature: { params, results: [EXTERNREF] }, body };
 }
 
@@ -506,11 +508,7 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
 const stringAffixRow = (affix: StringAffix): Row => ({
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
   body: ({ kernel, flatten }, tx) =>
-    buildStringAffixDefinition(
-      nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-      flatten.flatten.handle,
-      affix,
-    ),
+    buildStringAffixDefinition(stringLayout(tx, kernel), flatten.flatten.handle, affix),
 });
 /** Adapt the realm's external carrier to the Unicode mapper's native string reference. */
 const stringCaseRow: Row = {
@@ -522,7 +520,7 @@ const stringCaseRow: Row = {
       { op: "value.to_object" },
       {
         op: "object.as",
-        type: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        type: stringLayout(tx, kernel).anyStrTypeIdx,
       },
       { op: "call", funcIdx: fn! },
       { op: "value.from_object" },
@@ -558,7 +556,7 @@ const uriRow = (build: typeof buildUriEncodeDefinition, component: boolean): Row
 const STRING_INDEX_OF = {
   signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
   body: ({ kernel, flatten }, tx) => {
-    const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+    const layout = stringLayout(tx, kernel);
     return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
   },
 } as const satisfies Pick<OwnHelper, "signature" | "body">;
@@ -666,11 +664,7 @@ const ROWS = {
   "js.object.bigint-from-string": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten, bigints }, tx) =>
-      buildBigIntFromStringDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-        bigIntCarriers(bigints),
-      ),
+      buildBigIntFromStringDefinition(stringLayout(tx, kernel), flatten.flatten.handle, bigIntCarriers(bigints)),
   },
   "js.object.is-bigint": { binds: ({ bigints }) => bigints.isBigInt },
   "js.object.bigint-from-number": {
@@ -683,17 +677,13 @@ const ROWS = {
       {
         name: "bigint-format-narrow",
         signature: { params: [I64, I32], results: [EXTERNREF] },
-        body: ({ kernel }, tx) =>
-          buildI64ToStringRadixDefinition(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+        body: ({ kernel }, tx) => buildI64ToStringRadixDefinition(stringLayout(tx, kernel)),
       },
       {
         name: "bigint-format-wide",
         signature: { params: [ANYREF, I32], results: [EXTERNREF] },
         body: ({ kernel, bigints }, tx) =>
-          buildWideBigIntToStringRadixDefinition(
-            nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-            bigIntCarriers(bigints),
-          ),
+          buildWideBigIntToStringRadixDefinition(stringLayout(tx, kernel), bigIntCarriers(bigints)),
       },
     ],
     body: ({ bigints }, _tx, _helpers, [narrow, wide]) =>
@@ -812,25 +802,20 @@ const ROWS = {
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
-      buildStringCharCodeAtDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-        true,
-      ),
+      buildStringCharCodeAtDefinition(stringLayout(tx, kernel), flatten.flatten.handle, true),
   },
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
     own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
-    body: ({ kernel, flatten, arrays, descriptors }, tx, _records, [indexOf]) => {
-      if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
+    body: ({ kernel, flatten, arrays }, tx, _records, [indexOf]) => {
+      if (!arrays || indexOf === undefined) fail("missing String split operands");
       return buildStringSplitDefinition(
         {
-          strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+          strings: stringLayout(tx, kernel),
           flatten: flatten.flatten.handle,
           createArray: arrays.create.handle,
-          indexKey: arrays.indexKey.handle,
-          defineData: descriptors.defineData.handle,
+          arrays: denseArrayOperations(arrays.dense),
         },
         { indexOf },
       );
@@ -839,14 +824,14 @@ const ROWS = {
   "js.object.string-last-index-of": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel, flatten }, tx) => {
-      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      const layout = stringLayout(tx, kernel);
       return buildStringLastIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
   "js.object.string-substring": {
     signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
-      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      const layout = stringLayout(tx, kernel);
       return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
@@ -854,19 +839,12 @@ const ROWS = {
   "js.object.string-ends-with": stringAffixRow("end"),
   "js.object.string-repeat": {
     signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
-    body: ({ kernel, flatten }, tx) =>
-      buildStringRepeatDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
+    body: ({ kernel, flatten }, tx) => buildStringRepeatDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.string-primitive-index": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) => {
-      const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(
-        tx,
-        kernel.requests,
-      ).strings.layout;
+      const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = stringLayout(tx, kernel);
       const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
       return buildStringPrimitiveIndexDefinition(
         {
@@ -888,10 +866,7 @@ const ROWS = {
   "js.object.string-escape-quote": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
-      buildStringEscapeQuoteDefinition(
-        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten.flatten.handle,
-      ),
+      buildStringEscapeQuoteDefinition(stringLayout(tx, kernel), flatten.flatten.handle),
   },
   "js.object.json-parse": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
@@ -1081,7 +1056,7 @@ const ROWS = {
     literals: [": "],
     body: (dependencies, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
-      const strings = nativeBuiltinFunctionRequestDependencies(tx, dependencies.kernel.requests).strings.layout;
+      const strings = stringLayout(tx, dependencies.kernel);
       return buildErrorToStringDefinition({
         get: dependencies.kernel.functions.get.handle,
         undefinedGlobal: d.undefinedGlobal,
@@ -1131,12 +1106,17 @@ const ROWS = {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildSourceObjectGetPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
   },
-  "js.object.try-array-push-one": arrayOperation("push"),
-  "js.object.try-array-pop": arrayOperation("pop"),
-  "js.object.try-array-shift": arrayOperation("shift"),
-  "js.object.try-array-tail-read": arrayOperation("read"),
-  "js.object.try-array-index-read": arrayOperation("index"),
-  "js.object.try-element-field-read": arrayOperation("field"),
+  "js.object.try-array-push-one": arrayOperation([EXTERNREF, EXTERNREF], (dense) =>
+    buildPush(denseArrayOperations(dense)),
+  ),
+  "js.object.try-array-pop": arrayOperation([EXTERNREF], ({ types }) => buildPop(types)),
+  "js.object.try-array-shift": arrayOperation([EXTERNREF], ({ types }) => buildShift(types)),
+  "js.object.try-array-tail-read": arrayOperation([EXTERNREF, EXTERNREF], ({ types }, operands) =>
+    buildFieldTailRead(operands(), types),
+  ),
+  "js.object.try-element-field-read": arrayOperation([EXTERNREF, EXTERNREF], (_, operands) =>
+    buildFieldRead(operands()),
+  ),
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
@@ -1245,8 +1225,7 @@ const ROWS = {
   },
   "js.object.number-format-exact": {
     signature: { params: [F64, I32, I32], results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildNumberExactDecimalBody(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+    body: ({ kernel }, tx) => buildNumberExactDecimalBody(stringLayout(tx, kernel)),
   },
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
@@ -1298,13 +1277,11 @@ const ROWS = {
   },
   "js.object.string-buffer": {
     signature: { params: [F64], results: [EXTERNREF] },
-    body: ({ kernel }, tx) =>
-      buildStringBuffer(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+    body: ({ kernel }, tx) => buildStringBuffer(stringLayout(tx, kernel)),
   },
   "js.object.string-buffer-put": {
     signature: { params: [EXTERNREF, F64, F64], results: [] },
-    body: ({ kernel }, tx) =>
-      buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+    body: ({ kernel }, tx) => buildStringBufferPut(stringLayout(tx, kernel)),
   },
   // (#8803) toExponential() without fractionDigits: ToString's shortest digits in exponential notation.
   "js.object.number-exponential-shortest": {
@@ -1322,7 +1299,7 @@ const ROWS = {
         ...nativeBuiltinFunctionOperands(tx, kernel),
         ownKeys: kernel.functions.ownKeys.handle,
         ownDescriptor: kernel.functions.ownDescriptor.handle,
-        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+        anyStrTypeIdx: stringLayout(tx, kernel).anyStrTypeIdx,
         ...(kernel.storedOwnKeys && { storedOwnKeys: kernel.storedOwnKeys.handle }),
       }),
   },
