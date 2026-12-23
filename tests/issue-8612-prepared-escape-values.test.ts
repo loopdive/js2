@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// (#8612) `escape` and `unescape` as values and as properties of the global object on the Prepared path. Their direct
-// calls are `tests/issue-8400-prepared-escape.test.ts`.
-import { afterEach, describe, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+// (#8612) `escape` and `unescape` as values on the Prepared path. Their direct calls are
+// `tests/issue-8400-prepared-escape.test.ts`.
+import { runInNewContext } from "node:vm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,13 +29,10 @@ try { new escape("a"); } catch (e) { add(e instanceof TypeError); }
 try { functions[1]({ toString: function () { throw "thrown"; } }); } catch (e) { add(e); }`);
   }, 240_000);
 
-  it("the global object holds them, writable, configurable and not enumerable, like node's", async () => {
-    await agrees(`${ADD}
-var names = ["escape", "unescape"];
-for (var i = 0; i < 2; i++) {
-  var d = Object.getOwnPropertyDescriptor(this, names[i]);
-  add(d.writable); add(d.enumerable); add(d.configurable); add(d.value.name); add(this[names[i]] === d.value);
-}
-add(this.escape === escape); add(this.unescape("%41"));`);
+  // A bare name reads the intrinsic, so a program that changes the global's property must not go on (#8679).
+  it("a write of the global object's property is the named abort, not a wrong answer", async () => {
+    const source = 'var g = globalThis; g.escape = function (x) { return "mine"; }; escape("a b");';
+    const frame = await abortsAtRunTime(source, runnerOptions(), undefined, (body) => runInNewContext(body, {}));
+    expect(frame).toContain("unmodelled:%GlobalObject%");
   }, 240_000);
 });

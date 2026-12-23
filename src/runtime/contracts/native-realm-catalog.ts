@@ -718,8 +718,6 @@ const globalValueProperties = [
   data("undefined", { kind: "undefined" }, false, false),
   reference("Function", "%Function%"),
   reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name)),
-  ...URI_FUNCTION_NAMES.map((name) => reference(name, intrinsicId(name))),
-  ...ANNEX_B_STRING_FUNCTION_NAMES.map((name) => legacyProperty(reference(name, intrinsicId(name)))),
 ];
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
@@ -734,7 +732,10 @@ const globalObjectRow: NativeRealmIntrinsic = {
   legacy: false,
   properties: globalValueProperties,
 };
-/** (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone. */
+/**
+ * (#8572) §19.2.6, (#8612) Annex B §B.2.1: the global object's functions of a string, each held alone. {@link globalValueProperties} omits
+ * them: a bare name reads the intrinsic, so a write of the property has to abort until bare names follow it (#8679).
+ */
 const globalFunctionRows = (names: readonly string[], legacy: boolean): NativeRealmIntrinsic[] =>
   names.map((name) => {
     const id = intrinsicId(name);

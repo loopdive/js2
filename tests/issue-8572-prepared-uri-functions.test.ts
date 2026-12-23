@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#8572) `encodeURI`, `encodeURIComponent`, `decodeURI` and `decodeURIComponent` on the Prepared path: direct calls,
-// the functions as values and properties of the global object, and their URIError. The bodies are the ones the legacy
+// the functions as values, and their URIError. The bodies are the ones the legacy
 // standalone natives share (`tests/issue-2500-uri-encoding.test.ts`).
-import { afterEach, describe, it, vi } from "vitest";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runInNewContext } from "node:vm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -65,17 +66,29 @@ try { new encodeURI("a"); } catch (e) { add(e instanceof TypeError); }
 add(delete encodeURI.length); add(encodeURI.length); add(encodeURI("a b"));`);
   }, 240_000);
 
-  it("the global object holds them, writable, configurable and not enumerable, like node's", async () => {
-    await agrees(
-      `${ADD}
-var names = ["encodeURI", "encodeURIComponent", "decodeURI", "decodeURIComponent"];
-for (var i = 0; i < 4; i++) {
-  var d = Object.getOwnPropertyDescriptor(this, names[i]);
-  add(d.writable); add(d.enumerable); add(d.configurable); add(d.value.name); add(this[names[i]] === d.value);
-}
-add(this.encodeURI === encodeURI); add(this.propertyIsEnumerable("decodeURI")); add(this.decodeURI("%41"));`,
-    );
-  }, 240_000);
+  // A bare name reads the intrinsic, so a program that changes the global's property must not go on (#8679).
+  const mine = 'function (x) { return "mine"; }';
+  it.each([
+    ["a write", `var g = globalThis; g.encodeURIComponent = ${mine}; encodeURIComponent("a b");`],
+    ["a write through `this`", `var root = this; root.encodeURI = ${mine}; encodeURI("a b");`],
+    ["a write in a function", `function patch(o) { o.decodeURI = ${mine}; } patch(globalThis); decodeURI("%41");`],
+    [
+      "a write beside a read as a value",
+      `var f = encodeURI, g = globalThis; g.encodeURI = ${mine}; f("a"); encodeURI("a");`,
+    ],
+    ["a write under a computed key", `var g = globalThis, k = ["encodeURI"][0]; g[k] = ${mine}; encodeURI("a b");`],
+    ["a delete", `var g = globalThis; delete g.decodeURI; typeof decodeURI;`],
+    ["a define", `var g = globalThis; Object.defineProperty(g, "encodeURI", { value: ${mine} }); encodeURI("a b");`],
+    ["a define of a getter", `var g = globalThis; Object.defineProperty(g, "encodeURI", { get: ${mine} }); encodeURI;`],
+  ])(
+    "%s of the global object's property is the named abort, not a wrong answer",
+    async (_route, source) => {
+      const node = (body: string) => runInNewContext(body, {});
+      const frame = await abortsAtRunTime(source, runnerOptions(), undefined, node);
+      expect(frame).toContain("unmodelled:%GlobalObject%");
+    },
+    240_000,
+  );
 
   it("keeps a program's own encodeURI", async () => {
     await agrees(`function own(s) { var encodeURI = function (v) { return "mine:" + v; }; return encodeURI(s); }
