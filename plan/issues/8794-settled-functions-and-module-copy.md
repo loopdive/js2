@@ -85,7 +85,12 @@ No new module, no option, no change of what the self-checks prove: with them on,
 2026-12-23, self-checks off as in production, against part 1:
 
 - 805 of 805 programs give the same line, in one process and again with the second half alone, so no compile leaves a
-  trace in what the compiles share. `tests/issue-8794-no-module-copy.test.ts` pins this with the copy (checks on) and
-  three times without it, also with stamped allocations.
+  trace in what the compiles share.
+- `tests/issue-8794-no-module-copy.test.ts` compares every object two compiles share before and after the finalizers.
+  It fails where a step after the copy writes into one (tried with a mark on the shared empty block type). The first
+  version of the test never reached the finalization; a review found it.
+- The only step that writes in place here is `widenNonDefaultableTypes`: it puts a new value type into the slot of a
+  signature, field, element, local, global or block type whose type is `ref` with a type index. The index is the
+  module's own, so no such slot is part of a constant. Stamped allocations are refused with this finalization.
 - The same source, eight interleaved runs: memory 710 → 658 MB (median peak), −7 %. CPU 12.82 → 12.71 s and wall
   8.56 → 8.40 s (median, on a loaded machine) are within the noise.
