@@ -44,7 +44,6 @@ describe("#8644 Object.getOwnPropertySymbols on the Prepared path", () => {
   }
 
   for (const [name, source] of Object.entries({
-    "a proxy": `Object.getOwnPropertySymbols(new Proxy({}, {}));`,
     "a built-in the realm holds in part": `Object.getOwnPropertySymbols(Array.prototype);`,
     // (#8644) The list was empty: the elements are no stored keys.
     "Reflect.ownKeys of a typed array": `Reflect.ownKeys(new Uint8Array(2));`,

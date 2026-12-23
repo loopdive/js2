@@ -147,7 +147,6 @@ var out = parts.join("|");`,
 it(
   "an operation a proxy does not answer yet, and a trap's check against a proxy target, are the run-time abort by name",
   async () => {
-    await abortsAtRunTime(`var k = Object.keys(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
     await abortsAtRunTime(`var d = Object.freeze(new Proxy({}, {}));`, runnerOptions(), "call of a Proxy");
     await abortsAtRunTime(
       `var e = Object.isExtensible(new Proxy(new Proxy({}, {}), { isExtensible: function () { return true; } }));`,

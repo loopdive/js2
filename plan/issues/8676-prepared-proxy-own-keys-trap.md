@@ -27,13 +27,14 @@ Every own-key list stops at a Proxy ("call of a Proxy"), with or without an `own
 
 Stacked on #8651 (PR 8617).
 
-- `src/shared/contracts/proxy.ts`: `ownKeys` joins `OBJECT_TRAPS`, so the statics and Reflect dispatch it as they do the
-  other traps of the `Object` statics.
+- `src/shared/contracts/proxy.ts`: `ownKeys` joins `OBJECT_TRAPS`, the traps with an `InternalMethod` of their own.
+- `dynamic-object-statics.ts`: more statics than traps answer a proxy now (four of them through `ownKeys`), so they are
+  listed by their own name (`PROXY_ANSWERS`), no longer by the trap's.
 - `src/ir/program/dynamic-proxy-own-keys.ts`, new: the trap's `InternalMethod`, taken into `OBJECT_TRAP_METHODS`.
 - `src/ir/program/proxy-key-lists.ts`, new: what each list makes of the keys, through `ProxyArms` alone, so the statics
   still do not import the proxy module.
 - `src/ir/program/proxy-target-checks.ts`, new: the five checks of a trap's target that both proxy modules use, moved
-  out of `dynamic-proxy.ts` (961 lines), which keeps the two modules out of an import cycle.
+  out of `dynamic-proxy.ts` (961 lines), which keeps the two modules out of a run-time import cycle.
   - The walk, the trap's call and forwarding along a chain of proxies are `internalMethod`'s, unchanged.
   - `called`: CreateListFromArrayLike with elements of String and Symbol only (step 8), no duplicates (step 9), then the
     invariants against the target's own keys (steps 10-23).
@@ -45,8 +46,9 @@ Stacked on #8651 (PR 8617).
   left out.
 - `source-dynamic-contracts.ts`: a function `return [symbol]` as the trap was replaced by an abort body, because the
   checker gives the literal's element the type `string | symbol` of the trap's declaration. An element or property of a
-  returned literal is held as the literal is. The walk from a value to its outermost literal was written twice; one
-  helper now serves both and the new rule.
+  returned literal is held as the literal is, also in parentheses or a conditional's branch. The walk from a value to
+  its outermost literal was written twice; one helper (`enclosingValue`) serves both and the new rule. A destructuring
+  default such as `{ k } = { k }` thereby counts its shorthand property, which it did not before.
 - Not here: `for-in`, `Object.assign`, spread and rest, `freeze`, `seal` and `defineProperties` over a Proxy. They keep
   their stop.
 
@@ -64,4 +66,6 @@ Base: the head of #8651 (`23bd998e`). 122 test262 files that name `ownKeys` (wit
 lost. All 23 files of `built-ins/Proxy/ownKeys` that need no second realm pass.
 
 Still stopped by name: a trap's answer about a target that is a Proxy, a handler that is a Proxy (the
-`observable-operations` files), and the operations the plan leaves out.
+`observable-operations` files), and the operations the plan leaves out. A target the realm holds only in part (`Math`,
+`Array.prototype`) and a typed array stop in the realm, as their own key lists do without a proxy.
+

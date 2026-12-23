@@ -20,7 +20,7 @@ import { invariant, ordinaryTarget, ownDescriptor, unless } from "./proxy-target
 const TRAP = "ownKeys";
 const PROPERTY_KEYS: readonly CarrierKind[] = ["string", "symbol"];
 
-/** Step 7, CreateListFromArrayLike(`answer`, property key), as a realm array; a TypeError for any other element. */
+/** Step 8, CreateListFromArrayLike(`answer`, property key), as a realm array; a TypeError for any other element. */
 function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId): Arm {
   const collect: Arm = (r) => {
     const [length, zero] = [b.fresh(), b.fresh()];
@@ -55,7 +55,7 @@ function answeredKeys(b: ObjectStaticBuilders, instr: IrInstr, answer: IrValueId
 }
 
 /**
- * Steps 8-23 for the keys `answered` and the trap's `target` (no proxy): no key twice; every non-configurable own key
+ * Steps 9-23 for the keys `answered` and the trap's `target` (no proxy): no key twice; every non-configurable own key
  * of the target among them; and where the target is not extensible, its own keys and no others. No program code runs
  * between these reads, so their order is free.
  */

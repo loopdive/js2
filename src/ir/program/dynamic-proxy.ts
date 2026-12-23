@@ -4,10 +4,10 @@
  * (`proxy-realm-bodies.ts`); a value of the proxy kind reaches only the sites that answer it (`answeringProxies` of
  * the chains): the member access ([[Get]], [[Set]], [[Delete]]), `in` and Reflect's `get`, `set`, `has` and
  * `deleteProperty` ([[HasProperty]]), and (#8158) the `Object` statics and Reflect functions of [[GetPrototypeOf]],
- * [[IsExtensible]], [[PreventExtensions]], [[GetOwnProperty]] and (#8676) [[OwnPropertyKeys]]; (#8578) and the sites where only its identity counts
- * (a collection's key) or that it has no internal slot (a built-in method's receiver), which run no trap. The others
+ * [[IsExtensible]], [[PreventExtensions]], [[GetOwnProperty]] and (#8676) [[OwnPropertyKeys]]
+ * (`dynamic-proxy-own-keys.ts`); (#8578) and the sites where only its identity counts (a collection's key) or that it has no internal slot (a built-in method's receiver), which run no trap. The others
  * look up the trap on the handler (GetMethod), call it and check its answer against the target (the invariants of
- * §10.5.1-10.5.10), or, without a trap, run the internal method on the target, (#8158) through a chain of proxies that
+ * §10.5.1-10.5.11), or, without a trap, run the internal method on the target, (#8158) through a chain of proxies that
  * forward. Calls and constructions share this walk (dynamic-proxy-invocation.ts). Unsupported operations abort,
  * including handlers that are proxies, invariant checks against a proxy target, and [[Set]] without a trap (OrdinarySet
  * would define the property on the proxy as its Receiver).
@@ -140,7 +140,7 @@ function slotValue(b: ObjectStaticBuilders, slot: number, kinds: readonly Carrie
 }
 
 /**
- * §10.5.1-10.5.10 steps 1-7 over a chain of proxies: from `proxy`, a proxy whose handler's trap `name`
+ * §10.5.1-10.5.11 steps 1-7 over a chain of proxies: from `proxy`, a proxy whose handler's trap `name`
  * (GetMethod(handler, trap)) is `undefined` or `null` forwards to its target (steps 6-7: the target's own internal
  * method, which may be a proxy's). The walk ends at a proxy whose trap is defined, kept in the slot `found`, or at a
  * target that is no proxy: `reached`.
@@ -197,7 +197,7 @@ function forwardingWalk(
 }
 
 /**
- * A proxy's internal method (§10.5.1-10.5.10) after its {@link forwardingWalk}: `forward` on a target that is no
+ * A proxy's internal method (§10.5.1-10.5.11) after its {@link forwardingWalk}: `forward` on a target that is no
  * proxy, else the TypeError for a trap that is not callable, or Call(trap, handler, «target, …operands») (step 8)
  * checked by `called`.
  */

@@ -1024,12 +1024,14 @@ function passedOn(node: ts.Expression): boolean {
   );
 }
 
-/** The outermost array or object literal that holds `value` as an element or a property, at any depth; else `value`. */
-function enclosingLiteral(value: ts.Expression): ts.Expression {
+/**
+ * The outermost expression whose value `value` is or is part of: out of the array and object literals that hold it as
+ * an element or a property, and of what passes a value on ({@link passedOn}).
+ */
+function enclosingValue(value: ts.Expression): ts.Expression {
   const { parent } = value;
-  if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent))
-    return enclosingLiteral(parent.parent);
-  return ts.isArrayLiteralExpression(parent) ? enclosingLiteral(parent) : value;
+  if (ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) return enclosingValue(parent.parent);
+  return ts.isArrayLiteralExpression(parent) || passedOn(value) ? enclosingValue(parent as ts.Expression) : value;
 }
 
 /**
@@ -1042,7 +1044,7 @@ function enclosingLiteral(value: ts.Expression): ts.Expression {
  * implied tuple type is the checker's, not a contract).
  */
 function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries, policy: LanePolicy): boolean {
-  const argument = enclosingLiteral(value);
+  const argument = enclosingValue(value);
   const call = argument.parent;
   if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(argument)) return false;
   // A destructured parameter is one argument. Its defaults do not constrain the fields of the supplied literal.
@@ -1079,7 +1081,7 @@ function carrierArgument(value: ts.Expression, checker: ts.TypeChecker, carries:
  * the pattern's implied type.
  */
 function destructuredValue(value: ts.Expression): boolean {
-  const node = enclosingLiteral(value);
+  const node = enclosingValue(value);
   const { parent } = node;
   if (ts.isBindingElement(parent)) return parent.initializer === node;
   return (
@@ -1112,7 +1114,7 @@ function landsInCarrier(
     return true;
   if (destructuredValue(value)) return true;
   // (#8676) An element or a property of a returned literal is held as the literal is (a proxy trap's list of keys).
-  const { parent: returning } = enclosingLiteral(value);
+  const { parent: returning } = enclosingValue(value);
   if (ts.isReturnStatement(returning)) {
     const owner = ts.findAncestor(returning, ts.isFunctionLike);
     return owner !== undefined && landingReturns.has(owner);
