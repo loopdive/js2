@@ -171,8 +171,8 @@ export function sourceDynamicProvenance(
     // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
     // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
     // `var` nested in top-level code. Any other variable is a local.
-    if (question === "in-function" && isLocal(declaration)) return locals.carries(declaration);
-    return question === "may-carry" && mayCarry(declaration);
+    if (question === "in-function") return isLocal(declaration) && locals.carries(declaration);
+    return mayCarry(declaration);
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
@@ -207,8 +207,12 @@ export function sourceDynamicProvenance(
     if (!ts.isPropertyAccessExpression(node)) return false;
     if (realmConstantRead(node, pristine) !== undefined) return true;
     if (stringMemberReadLowerable(node.name.text) && isTypedString(node.expression)) return true;
-    return !staysDynamicRead(node);
+    return !readsNoNumber(node);
   };
+  const readsNoNumber = solved((read: ts.PropertyAccessExpression): boolean => {
+    const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
+    return result?.kind !== "val" || result.val.kind !== "f64";
+  });
   const isTypedString = (receiver: ts.Expression): boolean =>
     (checker.getTypeAtLocation(receiver).flags & ts.TypeFlags.StringLike) !== 0 && !walk(receiver, "may-carry");
   const walk = (expression: ts.Expression, question: Question): boolean => {
@@ -274,11 +278,6 @@ export function sourceDynamicProvenance(
     returnsDynamic: (getter) => someReturnedValue(getter.body!, carries),
     needsDynamicCarrier: localNeedsDynamicCarrier,
     realmOwnsLiterals: dynamicCarrier,
-  });
-  // (#8633) No plan makes the member read a number.
-  const staysDynamicRead = solved((read: ts.PropertyAccessExpression): boolean => {
-    const result = objectAccess.preparedOrdinaryPropertyRead(read)?.resultType;
-    return result?.kind !== "val" || result.val.kind !== "f64";
   });
   return {
     bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
