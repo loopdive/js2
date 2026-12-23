@@ -608,7 +608,7 @@ export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
  * (`UNHELD_TYPED_ARRAY_CONSTRUCTORS`) or a host's name (`HOST_ONLY_GLOBAL_NAMES`, `STANDALONE_ABSENT_GLOBAL_NAMES`). Its global object has no such
  * property, whatever the lib declares.
  */
-export const isUnheldGlobalName = (name: string): boolean =>
+const isUnheldGlobalName = (name: string): boolean =>
   UNHELD_TYPED_ARRAY_CONSTRUCTORS.has(name) ||
   HOST_ONLY_GLOBAL_NAMES.has(name) ||
   STANDALONE_ABSENT_GLOBAL_NAMES.has(name);

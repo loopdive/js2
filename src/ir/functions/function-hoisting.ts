@@ -21,7 +21,7 @@ import {
   namesSimpleCatchParameter,
   withBodyReferenceSymbol,
 } from "../../shared/var-declaration-lists.js";
-import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
+import { isAssignedByPatternOrForOfHead, isForInHeadName } from "../bindings/destructuring-pattern-shape.js";
 import {
   argumentsUsePlan,
   collectPatternBindingNames,
@@ -499,15 +499,8 @@ export function collectMutatedLetNames(body: ts.ConciseBody | undefined, prepare
     ) {
       return;
     }
-    if (prepared && ts.isForInStatement(node)) {
-      const head = node.initializer;
-      if (ts.isIdentifier(head)) writes.add(head.text);
-      else if (ts.isVariableDeclarationList(head) && isVarDeclarationList(head)) {
-        const name = head.declarations[0]?.name;
-        if (name && ts.isIdentifier(name)) writes.add(name.text);
-      }
-    }
-    if (prepared && ts.isIdentifier(node) && isAssignedByPatternOrForOfHead(node)) writes.add(node.text);
+    if (prepared && ts.isIdentifier(node) && (isForInHeadName(node) || isAssignedByPatternOrForOfHead(node)))
+      writes.add(node.text);
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
       if (
