@@ -88,16 +88,16 @@ lost; programs without `Array.fromAsync` are byte-identical.
 | this change alone, `e80128c0c5`, 2026-12-22 | 44 | | |
 | before: PR 8703, `fcdff38dff`, 2026-12-23 | 0 | 45 | 14 |
 | this change merged with it, `d9de93b0cc`, 2026-12-23 | 77 | 45 | 14 |
-| **after: with the two fixes of the review of that merge, on `7daa17c690`, 2026-12-23** | **79** | 45 | 14 |
+| after: with the two fixes of the review of that merge, on `7daa17c690`, 2026-12-23 | 79 | 45 | 14 |
+| **after: merged with main `ef5a07fe74`, on `7938b269e`, 2026-12-23** | **84** | 46 | 14 |
 
-What stops the other 16 (where they stop; the causes were not looked into):
+What stops the other 11 (where they stop; the causes were not looked into):
 
 | Files | Stop |
 | ---: | --- |
 | 6 | a nested async function does not find or cannot capture a name of the function around it: `async-iterable-input`, `async-iterable-input-does-not-await-input`, `sync-iterable-with-rejecting-thenable-closes`, `this-constructor`, `this-constructor-operations`, `returns-promise` |
-| 6 | run-time abort on a value kind the program does not hold: `asyncitems-arraybuffer`, `-bigint`, `-symbol`, `-arraylike-length-accessor-throws`, `-arraylike-promise`, `thisarg-primitive-sloppy` |
+| 2 | run-time abort on a value kind the program does not hold: `asyncitems-arraylike-length-accessor-throws`, `asyncitems-arraylike-promise` |
 | 2 | an awaited value flows into a variable of type any: `this-constructor-with-readonly-elements`, `this-non-constructor` |
-| 1 | run-time abort in a property read: `mapfn-result-awaited-once-per-iteration` |
 | 1 | ToPrimitive of an object in a program that names `Symbol`: `asyncitems-uses-intrinsic-iterator-symbols` |
 
 **Neighbouring files:** 372 files (`Array.from` and `Array.of` in full; samples of `Promise`, `for await` and the async

@@ -195,3 +195,5 @@ Request changes for one hole, fixed:
   issue-3518 test files failed. Every async declaration keeps it on linear memory, which has no coroutine.
 - **A typed async function that awaits an untyped one is refused by name**, where the build threw an internal error.
 - An async generator declaration runs since #8401; the test holds both programs of the review with Node's answer.
+- **Three tests of other issues pinned the refusal of an async function** (#7354 U, #7489, #8587). They hold what the
+  program does now: an abort body where its text cannot be lowered, no own `caller`, and an awaited optional chain.
