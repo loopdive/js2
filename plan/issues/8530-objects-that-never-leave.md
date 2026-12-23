@@ -83,7 +83,9 @@ Optimized standalone module, 300,000 passes, Node 22.24, container with 4 cores,
 - A list of 800 object literals, none of which can go: 5.7 s to compile before, 5.6 s after. The first version of the pass
   looked through the rest of the function for each literal and took 9.9 s; the review found it.
 - Acorn: the standalone module is byte-identical, compile time unchanged (46.8 s and 46.5 s of processor time).
-- Random programs, standalone against Node: 3,400 comparisons, no difference. The generator is not in the repository.
+- Random programs, standalone against Node: 3,400 comparisons with the first version and 1,630 with the final one, no
+  difference. The generator is not in the repository.
+- test262 on the Prepared path, 400 files with object literals: 367 pass. The other 33 fail on main 150b81f6 as well.
 - The ways out have rows in `tests/issue-8530-local-records.test.ts` or `tests/ir/escape-analysis.test.ts`.
 
 The corrected analysis itself still has no user that changes the output. Its first will be #8531 or facts about parameters:
