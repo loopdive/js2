@@ -16,6 +16,7 @@ import { monomorphize } from "../passes/monomorphize.js";
 import { narrowCounters } from "../passes/narrow-counters.js";
 import { narrowBitwiseResults } from "../passes/narrow-bitwise-results.js";
 import { runTaggedUnions } from "../passes/tagged-unions.js";
+import { unrollAndJam } from "../passes/unroll-and-jam.js";
 import { batchStringConcat } from "../passes/batch-string-concat.js";
 import { stringConcatManyArityCap } from "../runtime/manifest.js";
 import { verifyIrFunction } from "../verify.js";
@@ -85,8 +86,7 @@ export function optimizePreparedIrProgramIr(
   const hygienic = input.ir.functions.map((fn) => {
     const forwarded = nativeNumbers ? forwardBoxedNumbers(fn) : fn;
     const clean = hygiene(standalone ? projectTruth(forwarded) : forwarded);
-    const narrowed = narrowCounters(clean);
-    return validate(narrowed === clean ? clean : hygiene(narrowed));
+    return validate(hygiene(unrollAndJam(hygiene(narrowCounters(clean)))));
   });
   for (const fn of hygienic) analyzeEncoding(fn, allocations);
   const inlined = { ...input.ir, ...inlineSmall({ ...input.ir, functions: hygienic }, allocations) };
