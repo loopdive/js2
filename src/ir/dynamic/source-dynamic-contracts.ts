@@ -80,6 +80,7 @@ import {
   sourceFunctionCallee,
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
+import { callsMathWithoutLeaf } from "../prepared-program/f64-leaf-callables.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
@@ -797,7 +798,7 @@ export function programDynamicContracts(
         policy,
         roots,
         functions,
-        provenance.carries,
+        provenance,
         sourceFiles,
         globals,
         allocations,
@@ -962,8 +963,8 @@ function receiverBindings(
 
 /**
  * (#7354 D1) The one rule for a dynamic value leaving the dynamic domain. A
- * value that may be dynamic (`carries`: a checker `any`, or since #7354 H a
- * value read from a dynamic home) whose contextual type is not `any` (an
+ * value that may be dynamic (`flows`: a checker `any`, or since #7354 H a
+ * value read from a dynamic home; `carries` answers for the place it lands in) whose contextual type is not `any` (an
  * argument for a typed parameter, the value returned from a typed result, the
  * initializer or assigned value of a typed binding) would cross into that type
  * with no conversion the source wrote. The Prepared path has no checked unbox
@@ -980,6 +981,7 @@ function refuseImplicitDynamicFlows(
   policy: LanePolicy,
   roots: readonly ts.Node[],
   carries: Carries,
+  flows: Carries,
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression | ts.NewExpression) => boolean,
@@ -998,7 +1000,7 @@ function refuseImplicitDynamicFlows(
       realmBuiltinOperand(e, globals) ||
       ts.isSpreadAssignment(parent) ||
       isAssignmentPatternPart(e);
-    if (ts.isExpression(node) && !exempt(node) && carries(node)) {
+    if (ts.isExpression(node) && !exempt(node) && flows(node)) {
       const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
@@ -1144,7 +1146,7 @@ function legalizeSourceDynamicValues(
   policy: LanePolicy,
   declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   functions: readonly IrFunction[],
-  carries: Carries,
+  provenance: Pick<SourceDynamicProvenance, "carries" | "flowsDynamic">,
   sourceFiles: readonly ts.SourceFile[],
   globals: RealmGlobals,
   allocations: AllocSiteRegistry,
@@ -1176,7 +1178,20 @@ function legalizeSourceDynamicValues(
       const owner = owners.declarationOf(fn.unitId);
       if (owner && ts.isFunctionLike(owner) && returnLands(checker, policy, fn, owner)) landingReturns.add(owner);
     }
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, landingReturns);
+    // (#8696) The plan of the module refuses the whole program for a Math method without a body. A declaration that
+    // calls one keeps the rule that refuses only itself.
+    const flows = functions.some(callsMathWithoutLeaf) ? provenance.carries : provenance.flowsDynamic;
+    refuseImplicitDynamicFlows(
+      checker,
+      policy,
+      roots,
+      provenance.carries,
+      flows,
+      owners.aborted,
+      globals,
+      converts,
+      landingReturns,
+    );
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
