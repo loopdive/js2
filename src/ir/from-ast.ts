@@ -493,7 +493,6 @@ import { sharesFunctionBinding } from "./modules/script-function-bindings.js";
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
-  isAwaitUsingDeclarationList,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
   type ScriptVarModel,
@@ -4516,16 +4515,6 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   lowerBindingPattern(pattern, source, isConst, cx);
 }
 
-/** (#8722) Refuse the declaration list or loop head `list` if it is an `await using`: no scope disposes its resources. */
-function refuseAwaitUsing(list: ts.Node, cx: LowerCtx): void {
-  if (
-    ts.isVariableDeclarationList(list) &&
-    isAwaitUsingDeclarationList(list) &&
-    functionObjects.onPreparedDynamicLane(cx.resolver)
-  )
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: 'await using' declaration in ${cx.funcName}`);
-}
-
 /** (#8591) Bind a `using` declaration's name to `value`, once it is a resource of the scope around it (§14.3.1.2). */
 function lowerResourceBinding(d: ts.VariableDeclaration, value: IrValueId, cx: LowerCtx): void {
   disposal.resourceScopeOf(d.parent as ts.VariableDeclarationList, cx).add(value);
@@ -4543,7 +4532,6 @@ function refuseRedeclaration(d: ts.VariableDeclaration, name: string, cx: LowerC
 
 /** Lower one variable declaration: a pattern, a module slot, a closure or a typed local. */
 function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, cx: LowerCtx): void {
-  refuseAwaitUsing(d.parent, cx);
   if (isPatternDeclaration(d)) {
     lowerDeclarationPattern(d, isConst, cx);
     return;
@@ -11039,7 +11027,6 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
   // (#8401) `for await` awaits between the protocol's steps, which only a coroutine's frame can.
   if (stmt.awaitModifier && (cx.funcKind !== "generator" || !functionObjects.onPreparedDynamicLane(cx.resolver)))
     demoteToLegacy("body-shape-rejected", `ir/from-ast: for await (${cx.funcName})`);
-  refuseAwaitUsing(stmt.initializer, cx);
   // 1. Lower the iterable. Pass an externref hint — the actual IR type
   //    is inferred from the lowered value.
   const iterableV = lowerExpr(stmt.expression, cx, irVal({ kind: "externref" }));

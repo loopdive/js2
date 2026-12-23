@@ -79,6 +79,23 @@ note("set shrinks", function () { var b = make(4, 8), v = new Uint8Array(b); v.s
 note("map after a resize", function () { var b = make(3, 8), v = new Uint8Array(b); v.fill(1); return v.map(function (x, i) { if (i === 0) b.resize(1); return x === undefined ? 9 : x + 1; }).join(); });
 `));
 
+  // Node throws a TypeError here, the specification (§25.4.3.4 step 5) a RangeError.
+  it("refuses an Atomics access to an element that a conversion cut off", async () => {
+    const calls = ["store(v, 3, o)", "add(v, 3, o)", "compareExchange(v, 3, 0, o)", "load(v, o)", "store(v, 1, o)"];
+    const program = calls
+      .map(
+        (call) => `note("${call}", function () { var b = make(16, 16), v = new Int32Array(b);
+  var o = { valueOf: function () { b.resize(8); return 3; } }; return Atomics.${call} + "," + v.join(); });`,
+      )
+      .join("\n");
+    const answer = `${calls
+      .slice(0, 4)
+      .map((call) => `${call}!RangeError;`)
+      .join("")}store(v, 1, o)=3,0,3;`;
+    const source = `${PRELUDE}${program}\nif (out !== ${JSON.stringify(answer)}) throw out;`;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  });
+
   it("refuses preventExtensions of a view on a resizable buffer", () =>
     agrees(`
 var views = [new Uint8Array(make(2, 4)), new Uint8Array(make(2, 4), 0, 1), new Uint8Array(make(2, 2)), new Uint8Array(new ArrayBuffer(2)), new DataView(make(2, 4)), make(2, 4), {}];
