@@ -132,4 +132,16 @@ describe("#8162 module namespace objects", { timeout: 240_000 }, () => {
       "f,v",
     );
   });
+
+  it("takes an import named like a constant of the global object for the import (#8660)", async () => {
+    await modulesAgreeWithNode({
+      "a.mjs": `export var q = 7; export default 8;`,
+      "entry.mjs": `import { q as undefined } from "./a.mjs"; import NaN, * as Infinity from "./a.mjs";
+        function f(x) { if (x === undefined) return "eq"; return "ne"; }
+        function message(g) { try { g(); return "none"; } catch (e) { return e.message; } }
+        var out = f(7) + f() + f(1) + (undefined === 7) + (NaN === 8) + Infinity.q;
+        out += message(function () { undefined = 1; }) + message(function () { NaN += 1; });
+        out += message(function () { Infinity = 1; });`,
+    });
+  });
 });
