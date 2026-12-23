@@ -9,6 +9,7 @@
  * inferred by TypeScript from a shape that carries no runtime meaning. The
  * predicates here identify those inferred-type cases.
  */
+import { JS_SOURCE_FILE_RE } from "../shared/js-source-file.js";
 import ts from "typescript";
 
 /**
@@ -79,9 +80,6 @@ export function isBindingPatternFalsePositive(diag: ts.Diagnostic, checker: ts.T
   if (!paramDecl) return false;
   return ts.isArrayBindingPattern(paramDecl.name) || ts.isObjectBindingPattern(paramDecl.name);
 }
-
-/** `.js` / `.mjs` / `.cjs` / `.jsx` — a file with no TypeScript annotations available. */
-const JS_SOURCE_FILE_RE = /\.[cm]?jsx?$/i;
 
 /**
  * TypeScript infers an unannotated JS parameter's type from its default-value

@@ -2,9 +2,9 @@
 id: 8525
 title: "A JavaScript variable that holds several types is a type error (GitHub issue 7077)"
 status: done
-completed: 2026-12-22
+completed: 2026-12-23
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 priority: high
 horizon: s
 feasibility: medium
@@ -13,7 +13,7 @@ task_type: bugfix
 area: checker
 goal: compilable
 related: [7337, 8391, 8524]
-# 2026-12-22: one line, the import of the new module; its call replaces a line.
+# 2026-12-23: the import and the call of the new module; both belong at the type gate.
 loc-budget-allow:
   - src/compiler.ts
 ---
@@ -31,49 +31,51 @@ one.
 
 ## Implementation Plan
 
-A rejected JavaScript file is checked once more, with the types of such variables
-declared. A program that compiles today never comes there, so none can change.
+A rejected JavaScript file is compiled with each such variable split into one
+variable per type: `var x = 1, x$string; x$string = "one";`. A program that
+compiles today never comes there, so none can change.
 
-- `src/compiler.ts` asks `withRetypedVariables` right after the analysis of a
-  single source, with its own type gate as the question "is it rejected?".
-- `src/checker/js-retyped-variables.ts` parses the file anew, finds the variables
-  that hold primitives of several types, and declares the union of what they hold
-  (`number | string`). It repeats while a store adds a type: in `z = y`, `z`
-  holds what `y` turned out to hold.
-- It then looks at every read. Where the checker does not know one certain type,
-  the declaration is withdrawn, and the store is the type error it was. If any
-  type error is left, the first analysis and its errors stand.
+- `src/compiler.ts` asks `withSplitVariables` when its type gate rejects a single
+  source, and takes the answer only if the split file passes all its gates.
+- `src/checker/js-retyped-variables.ts` decides. It declares the union of what a
+  variable holds (`number | string`) in a copy of the file, and repeats while a
+  store adds a type: in `z = y`, `z` holds what `y` turned out to hold. Then it
+  asks the checker for the one type at each read and store. If one is not certain,
+  that variable is not split, and its store is the type error it was.
+- A read then finds the last store: that store had the read's type, so it went to
+  the same variable. Codegen meets ordinary variables only.
 - It does not start where the checker loses track of a store: in another
   function, in a `finally`, inside a destructuring pattern, through the global
   object, in a file with `eval`, `Function` or `with`, or for an exported variable.
+- `src/checker/js-variable-split.ts` edits the parsed tree, not the text, so that
+  positions, source maps and `Function.prototype.toString` stay.
 - It reuses `identifierWritesOf` for what a store is, `identifierWriteFact` for
   what it stores, and `intrinsic-prototype-writes.ts` for the unseen stores.
-  Codegen does not change.
 
-Three earlier versions were given up after review: `any` as the type, a union
-without conditions, and a union declared in every JavaScript program. Each made
-some program worse that compiled before: main is sometimes right because it does
-not know a type (`new Set("ab").size` is `0`, `new Set(x).size` of a retyped `x`
-is `2`).
+Earlier versions gave the one variable a wider type (`any`, then the union, then
+the union in rejected files only) and were given up after review: codegen has
+many readers that take the slot for the type at the read, and each version left
+some of them wrong. With a variable per type there is no such slot.
 
 ### Acceptance criteria
 
 - `var x = 1; x = "one"; console.log(x)` compiles without a flag, and
   `typeof f()` is right for `function f() { let y = 1; y = "one"; return y; }`.
 - A program that compiles without this change compiles to identical bytes.
-- One place decides which variables are retyped; no reader has a special case.
+- An accepted program does what it does on main with an ordinary variable of the
+  type in the place of the retyped one.
+- One place decides which variables are split; no reader has a special case.
 
 ## Not covered
 
-Still a type error:
+Still a type error, with the errors of main:
 
 - A read that may see either type: `if (c) y = "a"; return y;`.
 - A variable that one function declares and another stores, or reads before the
   last store.
-- `x += "a"` for a number `x`, before another read of `x`.
+- `x += "a"` for a number `x`.
 - `let y = 1; y = id("a")`, where the checker knows nothing about the value.
-- A retyped string that is taken apart (`const [c] = x`, `f(...x)`) or names a
-  property (`{ [x]: 1 }`): codegen reads the slot there without its type.
+- `({ x = 1 } = o)` for a retyped `x`.
 - Retyped properties, elements and default parameters, a variable that also holds
   an object, a bigint or a symbol, a JSDoc type, and every TypeScript file.
 
@@ -81,9 +83,9 @@ Unchanged where type errors do not reject a program (`skipSemanticDiagnostics`,
 several files): the variable's own value is right there (#7337), but what flows
 from it keeps the initializer's type. #8524 covers results and `typeof` there.
 
-A program that is accepted now can meet a defect that the plain value has on main
-too: `[3, true]` holds `1` for `true`, `[undefined, 2]` loses its `undefined`,
-`new Set("ab").size` is `0`, `h("one")` for `function h(p = 2)` answers `NaN`, and
-`new Map([["b", 1]]).get("b")` is wrong. One more follows from TypeScript: it
-takes a `switch` over `true` and `false` for exhaustive even where the value is an
-array element that does not exist.
+An accepted program can meet a defect that ordinary variables and values have on
+main: `[3, true]` holds `1` for `true`, `new Set("ab").size` is `0`, `h("one")` for
+`function h(p = 2)` answers `NaN`, `new Map([["b", 1]]).get("b")` is wrong, and for
+`let v = "q"; v = "xy";` so are `f(...v)`, `const { [0]: c } = v` and `o[v] += 2`.
+One more follows from TypeScript: it takes a `switch` over `true` and `false` for
+exhaustive even where the value is an array element that does not exist.

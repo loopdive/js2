@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8525) The edits to a parsed file that `js-retyped-variables.ts` decides on: declare the types a variable holds, and
+ * split it into one variable per type. Both change a file that no program has checked, or that the next one checks anew.
+ */
+import { ts } from "../ts-api.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
+
+/** Not `bigint` and `symbol`: the facts do not tell whether an arithmetic store makes a Number or a BigInt. */
+export const PRIMITIVES = ["number", "string", "boolean", "undefined", "null"] as const;
+export type Primitive = (typeof PRIMITIVES)[number];
+
+/** The declaration of no type. */
+export const WITHDRAWN: ReadonlySet<Primitive> = new Set();
+
+/** Whether `node` is of a file parsed as JavaScript: an injected prelude has a JavaScript file parsed as TypeScript. */
+export function isParsedAsJs(node: ts.Node): boolean {
+  return (node.flags & ts.NodeFlags.JavaScriptFile) !== 0;
+}
+
+/** Move `node`, parsed elsewhere, to the place `at` under `parent`: TypeScript reports an error of it there. */
+function adoptNode<T extends ts.Node>(node: T, at: ts.Node, parent: ts.Node): T {
+  const range = { pos: at.getStart(), end: at.end };
+  const place = (moved: ts.Node): void => {
+    ts.setTextRange(moved, range);
+    (moved as { jsDoc?: ts.JSDoc[] }).jsDoc?.forEach(place);
+    ts.forEachChild(moved, place);
+  };
+  place(node);
+  (node as { parent: ts.Node }).parent = parent;
+  return node;
+}
+
+/** The declaration of `name` with `type`: in a JSDoc comment in a JavaScript file, else in an annotation. */
+function parsedDeclaration(name: string, type: string, isJs: boolean): ts.VariableDeclaration {
+  const text = isJs ? `var /** @type {${type}} */ ${name};` : `var ${name}: ${type};`;
+  return (parsedStatement(text, isJs) as ts.VariableStatement).declarationList.declarations[0]!;
+}
+
+function parsedStatement(text: string, isJs: boolean): ts.Statement {
+  const kind = isJs ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  return ts.createSourceFile("part", text, ts.ScriptTarget.Latest, true, kind).statements[0]!;
+}
+
+/** Declare that `variable` holds `primitives`, in place of an earlier declaration; `WITHDRAWN` leaves it without one. */
+export function declarePrimitives(variable: ts.VariableDeclaration, primitives: ReadonlySet<Primitive>): void {
+  const isJs = isParsedAsJs(variable);
+  const source = primitives === WITHDRAWN ? undefined : parsedDeclaration("x", [...primitives].join(" | "), isJs);
+  const target = variable as { type?: ts.TypeNode; jsDoc?: ts.JSDoc[] };
+  if (!isJs) {
+    target.type = source && adoptNode(source.type!, variable.name, variable);
+    return;
+  }
+  const authored = (target.jsDoc ?? []).filter((comment) => !comment.tags?.some(ts.isJSDocTypeTag));
+  const comments = source ? ts.getJSDocCommentsAndTags(source).filter(ts.isJSDoc) : [];
+  target.jsDoc = [...authored, ...comments.map((comment) => adoptNode(comment, variable.name, variable))];
+}
+
+/** How to split the variables: the new name at the end of a name, and the variables to declare after one. */
+export interface Split {
+  readonly names: ReadonlyMap<number, string>;
+  readonly variables: ReadonlyMap<number, ReadonlyMap<string, Primitive>>;
+}
+
+/** Split the variables of the unchecked `file`. Its text stays, for the source of a function and for positions. */
+export function splitVariables(file: ts.SourceFile, split: Split): void {
+  const isJs = isParsedAsJs(file);
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    if (ts.isIdentifier(node)) {
+      const name = split.names.get(node.end);
+      if (name) (node as { escapedText: ts.__String }).escapedText = ts.escapeLeadingUnderscores(name);
+    } else if (ts.isVariableDeclarationList(node)) {
+      const parts = node.declarations.flatMap((declaration) => {
+        const variables = [...(split.variables.get(declaration.name.end) ?? [])];
+        // A variable of the type `undefined` has a slot that reads back 0.
+        const typeOf = (type: Primitive) => (type === "undefined" ? "any" : type);
+        const added = variables.map(([name, type]) => parsedDeclaration(name, typeOf(type), isJs));
+        return [declaration, ...added.map((part) => adoptNode(part, declaration.name, node))];
+      });
+      replaceNodes(node, "declarations", parts);
+    } else if (ts.isObjectLiteralExpression(node)) {
+      const parts = node.properties.map((property) => {
+        if (!ts.isShorthandPropertyAssignment(property) || !split.names.has(property.name.end)) return property;
+        const key = file.text.slice(property.name.getStart(), property.name.end);
+        const text = `({ ${key}: ${split.names.get(property.name.end)} });`;
+        const { expression } = parsedStatement(text, isJs) as ts.ExpressionStatement;
+        const literal = skipOuterExpressions(expression) as ts.ObjectLiteralExpression;
+        return adoptNode(literal.properties[0]!, property, node);
+      });
+      replaceNodes(node, "properties", parts);
+    }
+  };
+  visit(file);
+}
+
+/** Put `nodes` in the place of the list `key` of `parent`, if they differ. */
+function replaceNodes<K extends string, T extends ts.Node>(
+  parent: ts.Node & { readonly [key in K]: ts.NodeArray<T> },
+  key: K,
+  nodes: readonly T[],
+): void {
+  const old = parent[key];
+  if (nodes.length === old.length && nodes.every((node, index) => node === old[index])) return;
+  const list = ts.setTextRange(ts.factory.createNodeArray(nodes, old.hasTrailingComma), old);
+  (parent as { [key in K]: ts.NodeArray<T> })[key] = list as never;
+}

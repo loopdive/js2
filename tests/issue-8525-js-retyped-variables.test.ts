@@ -53,6 +53,20 @@ const FLOWS: [use: string, expected: string][] = [
   [`function g() { let v = 1; v = "a"; return v; } let z = 2; z = g(); const a = [z]; console.log(a[0]);`, "a"],
   [`async function f() { let v = 1; v = "a"; return v; } f().then((v) => console.log(v));`, "a"],
   [`y += "!"; const a = [y]; console.log(a[0]);`, "one!"],
+  [`const [a] = (y); const [b, c] = y + "z"; let d = y; const [e] = d; console.log(a, b, c, e);`, "o o n o"],
+  [`const o = { [y]: 5, [(y + "1")]: 6, [\`\${y}2\`]: 7 }; console.log(o.one, o.one1, o.one2);`, "5 6 7"],
+  [`console.log(Object(y) == y, y.localeCompare("p"));`, "true -1"],
+  [`y = 4; let s = "v"; s += y; console.log(s);`, "v4"],
+  [
+    `let n = 0, s = ""; for (let i = 0; i < 3; i++) { n = i; s += n; n = "v" + n; s += n; } console.log(s);`,
+    "0v01v12v2",
+  ],
+  [`y = true; console.log(y == 1, y?.toString());`, "true true"],
+  [`function f() { let v = "q"; v = 7; const { length } = "ab"; return { v: v, length }; } console.log(f().v);`, "7"],
+  [`const { length } = y; const o = { y }; console.log(length, o.y);`, "3 one"],
+  [`const y$string = "own"; console.log(y, y$string);`, "one own"],
+  [`{ let y = 2; y = "in"; console.log(y); } console.log(y);`, "in\none"],
+  [`function f() { let v = 1; v = "a"; return v; } console.log(String(f).includes("v$"));`, "false"],
 ];
 
 /** Right where type errors do not reject a program, whose types therefore stay as they were. */
@@ -93,11 +107,16 @@ const STILL_REJECTED: [what: string, source: string, options: { fileName: string
   ["a store in a finally", `let x = 1; for (;;) { try { break; } finally { x = "s"; } } console.log([x][0]);`, JS],
   ["a store in a default", `let x = 1, a; [a = (x = "s")] = [5]; console.log([x][0]);`, JS],
   ["a read in a pattern", `let x = 1, y; [x, y = x] = ["s"]; console.log([y][0]);`, JS],
-  ["a string taken apart", `let x = 1; x = "abc"; const [c] = x; console.log(c);`, JS],
-  ["a string as a key", `let x = 1; x = "s"; const o = { [x]: 5 }; console.log(o.s);`, JS],
   ["a global stored by Object.assign", `var x = 1; x = "s"; Object.assign(globalThis, { x: 5 }); console.log(x);`, JS],
   ["a global stored through this", `var x = 1; x = "s"; this.x = 5; console.log([x][0]);`, JS],
   ["a global stored by indirect eval", `var x = 1; x = "s"; (0, eval)("x = 5"); console.log([x][0]);`, JS],
+  ["a global read through globalThis", `var x = 1; x = "s"; console.log(globalThis.x);`, JS],
+  ["a shorthand target with a default", `let x = 1; ({ x = "d" } = {}); console.log([x][0]);`, JS],
+  [
+    "a TypeScript variable with allowJs",
+    `let x = 1; x = "one"; console.log(x);`,
+    { fileName: "input.ts", allowJs: true },
+  ],
   ["a TypeScript variable", `let x = 1; x = "one"; console.log(x);`, { fileName: "input.ts" }],
 ];
 
@@ -215,6 +234,19 @@ describe("#8525 a JavaScript variable holds values of more than one type", () =>
       },
     );
     expect(errorsOf(result)).toEqual([]);
+  });
+
+  it.each(["mjs", "cjs", "jsx"])("compiles a .%s file without allowJs", async (extension) => {
+    expect(await output(await compile(REPORTED, { fileName: `input.${extension}` }))).toBe("one string");
+  });
+
+  it("keeps the errors of a file that is rejected for a second reason", async () => {
+    const result = await compile(`let x = 1; x = "s"; let x = 2;`, JS);
+    expect(result.errors.map((e) => [e.line, e.column, e.code])).toEqual([
+      [1, 5, 2451],
+      [1, 12, 2322],
+      [1, 25, 2451],
+    ]);
   });
 
   it.each(STILL_REJECTED)("still rejects %s", async (_what, source, options) => {

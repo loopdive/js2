@@ -3,13 +3,23 @@
  * (#8525) JavaScript variables that hold primitives of more than one type: `var x = 1; x = "one";`.
  *
  * The checker takes such a variable's type from its initializer and reports every other store as an error, which
- * rejects the program. The program states no such type. So a rejected file is checked once more, with the union of what
- * each such variable stores declared, where the checker then knows the one type the variable has at each read. A
- * program that is not rejected never comes here, and one that still is keeps its own errors.
+ * rejects the program. The program states no such type. So for a rejected file the types each variable holds are
+ * declared as a union, and the checker is asked which one the variable has at each read and store. Where it always
+ * knows, the variable is split into one per type (`x`, `x$string`): a read finds the last store, because that store
+ * had the read's type. Codegen so meets ordinary variables of one type only.
  */
 import { ts, forEachChild } from "../ts-api.js";
 import type { TypedAST } from "./index.js";
 import { checkerOracleOf, identifierWriteFact, type TypeFact, type TypeOracle } from "./oracle.js";
+import {
+  declarePrimitives,
+  isParsedAsJs,
+  type Primitive,
+  PRIMITIVES,
+  type Split,
+  splitVariables,
+  WITHDRAWN,
+} from "./js-variable-split.js";
 import { traceTs5Checker } from "./ts5-trace.js";
 import { aliasedSymbol } from "../shared/aliased-symbol.js";
 import {
@@ -19,23 +29,21 @@ import {
   identifierWritesOf,
   isLogicalAssignmentTarget,
   isNonReferenceName,
+  skipOuterExpressions,
 } from "../shared/binding-writes.js";
 import {
+  mayReadGlobalBindingWriter,
   sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceRunsDynamicCode,
 } from "../shared/intrinsic-prototype-writes.js";
+import { JS_SOURCE_FILE_RE } from "../shared/js-source-file.js";
 
-/** Not `bigint` and `symbol`: a slot of several types does not keep all they do (`x + 1n`, a description). */
-const PRIMITIVES = ["number", "string", "boolean", "undefined", "null"] as const;
-type Primitive = (typeof PRIMITIVES)[number];
-
-/** What the variables of one file are declared to hold; nothing, once a read has no one type. */
+/** What the variables of one file are declared to hold; nothing, once a name of theirs has no one type. */
 type Declared = Map<ts.VariableDeclaration, ReadonlySet<Primitive>>;
-const WITHDRAWN: ReadonlySet<Primitive> = new Set();
 const MEMBER_WRITES = { memberWritesOnly: true } as const;
 
-/** The primitive types of `fact`: none for a part the checker knows nothing about, `undefined` if it has any other. */
+/** The primitive types of `fact`: none if the checker does not know them all, `undefined` if it has any other. */
 function primitivesOf(fact: TypeFact): Primitive[] | undefined {
   switch (fact.kind) {
     case "any":
@@ -47,6 +55,7 @@ function primitivesOf(fact: TypeFact): Primitive[] | undefined {
     case "union": {
       const parts = fact.parts.map(primitivesOf);
       if (parts.includes(undefined)) return undefined;
+      if (parts.some((part) => part!.length === 0)) return [];
       const known = parts.flatMap((part) => part!);
       if (fact.nullable) known.push("null");
       if (fact.undefinable) known.push("undefined");
@@ -109,11 +118,32 @@ function inferredVariable(
   return hasType && !declared.has(variable) ? undefined : variable;
 }
 
-/** Whether `variable` is a property of the global object, which `file` may store by another way than its name. */
-function isStoredAsProperty(file: ts.SourceFile, variable: ts.VariableDeclaration): boolean {
+/** Whether `file` reads the member `name` of the global object, or one it does not spell. */
+function readsGlobalMember(file: ts.SourceFile, name: string): boolean {
+  const reads = (node: ts.Node): boolean | undefined => {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const object = skipOuterExpressions(node.expression);
+      const isGlobal =
+        object.kind === ts.SyntaxKind.ThisKeyword ||
+        (ts.isIdentifier(object) && mayReadGlobalBindingWriter(object.text));
+      const member = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+      const isSpelled = ts.isIdentifier(member)
+        ? member.parent === node && ts.isPropertyAccessExpression(node)
+        : ts.isStringLiteralLike(member);
+      if (isGlobal && (!isSpelled || (member as ts.Identifier | ts.StringLiteralLike).text === name)) return true;
+    }
+    return forEachChild(node, reads);
+  };
+  return reads(file) === true;
+}
+
+/** Whether `variable` is a property of the global object, which `file` may use by another way than its name. */
+function isUsedAsProperty(file: ts.SourceFile, variable: ts.VariableDeclaration): boolean {
   const isGlobal = runnerOf(variable) === undefined && !(ts.getCombinedNodeFlags(variable) & ts.NodeFlags.BlockScoped);
-  if (!isGlobal || !ts.isIdentifier(variable.name)) return false;
-  return sourceMayWriteGlobalObject(file) || sourceMayWriteBindingUnseen(file, variable.name.text, MEMBER_WRITES);
+  if (!isGlobal) return false;
+  const name = (variable.name as ts.Identifier).text;
+  const isWritten = sourceMayWriteGlobalObject(file) || sourceMayWriteBindingUnseen(file, name, MEMBER_WRITES);
+  return isWritten || readsGlobalMember(file, name);
 }
 
 /** The variables that `file` exports. */
@@ -150,95 +180,83 @@ function retypedVariables(file: ts.SourceFile, checker: ts.TypeChecker, declared
   const exported = exportedVariables(file, checker);
   const retyped: Declared = new Map();
   for (const [variable, primitives] of held) {
-    const isUnseen = exported.has(variable) || isStoredAsProperty(file, variable);
+    const isUnseen = exported.has(variable) || isUsedAsProperty(file, variable);
     const known = declared.get(variable)?.size ?? 1;
     if (primitives && primitives.size > known && !isUnseen) retyped.set(variable, primitives);
   }
   return retyped;
 }
 
-/**
- * Whether codegen reads the variable's slot at `node` without asking for its type: it iterates the value for a pattern
- * or an argument list, or takes it for a property's name.
- */
-function readsSlot(node: ts.Identifier): boolean {
-  const parent = node.parent;
-  if (ts.isComputedPropertyName(parent)) return true;
-  if (ts.isSpreadElement(parent)) return ts.isCallExpression(parent.parent) || ts.isNewExpression(parent.parent);
-  if (ts.isVariableDeclaration(parent)) return ts.isArrayBindingPattern(parent.name);
-  return ts.isBinaryExpression(parent) && parent.right === node && ts.isArrayLiteralExpression(parent.left);
+/** Whether the assignment or update that is `write` reads its target first: `x += 1`, `x++`, `x ??= 1`. */
+function readsTarget(write: IdentifierWrite): boolean {
+  const { target } = write;
+  const isWriteBack = write.kind === "value" && write.expr.pos <= target.pos && target.end <= write.expr.end;
+  return write.kind === "numeric" || isWriteBack || isLogicalAssignmentTarget(target);
 }
 
-/** Whether the checker knows one type for the variable that `node` reads, which `writeBack` (`x += 1`) stores again. */
-function readsOneType(oracle: TypeOracle, node: ts.Identifier, writeBack: IdentifierWrite | undefined): boolean {
-  const read = primitivesOf(oracle.typeFactOf(node));
-  // The checker takes the variable for what it was before a write-back.
-  const stored = writeBack ? storedPrimitives(oracle, writeBack) : read;
-  return read?.length === 1 && stored?.length === 1 && stored[0] === read[0];
+/** The one type the variable has at its name `node`, which `writes` store into; `undefined` if that is not certain. */
+function typeAt(oracle: TypeOracle, node: ts.Identifier, writes: readonly IdentifierWrite[]): Primitive | undefined {
+  // `{ x = 1 } = o` has no place for another name.
+  if (ts.isShorthandPropertyAssignment(node.parent) && node.parent.objectAssignmentInitializer) return undefined;
+  const types = writes.map((write) => storedPrimitives(oracle, write));
+  if (writes.length === 0 || writes.some(readsTarget)) {
+    types.push(runsUntracked(node) ? undefined : primitivesOf(oracle.typeFactOf(node)));
+  }
+  const [first] = types[0] ?? [];
+  return types.every((type) => type?.length && type.every((part) => part === first)) ? first : undefined;
 }
 
-/** The declared variables that `file` reads where the checker does not know the one type they have. */
-function ambiguousVariables(file: ts.SourceFile, checker: ts.TypeChecker, declared: Declared): Declared {
+/** The type at each name of a declared variable of `file`, by the name's end, and the variables it is uncertain for. */
+function typesOfNames(file: ts.SourceFile, checker: ts.TypeChecker, declared: Declared) {
   const oracle = checkerOracleOf(checker);
-  const ambiguous: Declared = new Map();
-  const writeBacks = new Map<ts.Identifier, IdentifierWrite>();
-  const storedOnly = new Set<ts.Identifier>();
+  const types = new Map<number, Primitive>();
+  const uncertain: Declared = new Map();
+  const writes = new Map<ts.Identifier, IdentifierWrite[]>();
+  const addWrite = (write: IdentifierWrite) => writes.set(write.target, [...(writes.get(write.target) ?? []), write]);
   const visit = (node: ts.Node): void => {
-    for (const write of identifierWritesOf(node)) {
-      const writesBack = write.kind === "numeric" || (write.kind === "value" && write.expr === node);
-      if (writesBack) writeBacks.set(write.target, write);
-      else if (!isLogicalAssignmentTarget(write.target)) storedOnly.add(write.target);
+    identifierWritesOf(node).forEach(addWrite);
+    if (ts.isVariableDeclaration(node) && declared.has(node) && !writes.has(node.name as ts.Identifier)) {
+      addWrite({ kind: "value", expr: node.initializer!, target: node.name as ts.Identifier });
     }
-    if (ts.isIdentifier(node) && !isNonReferenceName(node) && !storedOnly.has(node)) {
+    if (ts.isIdentifier(node) && (writes.has(node) || !isNonReferenceName(node))) {
       const variable = inferredVariable(checker, declared, node);
-      const isCertain = (): boolean =>
-        readsOneType(oracle, node, writeBacks.get(node)) && !runsUntracked(node) && !readsSlot(node);
-      if (variable && declared.get(variable)?.size && !isCertain()) ambiguous.set(variable, WITHDRAWN);
+      if (variable && declared.get(variable)?.size) {
+        const type = typeAt(oracle, node, writes.get(node) ?? []);
+        if (type) types.set(node.end, type);
+        else uncertain.set(variable, WITHDRAWN);
+      }
     }
     forEachChild(node, visit);
   };
   visit(file);
-  return ambiguous;
+  return { types, uncertain };
 }
 
-/** Whether `node` is of a file parsed as JavaScript: an injected prelude has a JavaScript file parsed as TypeScript. */
-function isParsedAsJs(node: ts.Node): boolean {
-  return (node.flags & ts.NodeFlags.JavaScriptFile) !== 0;
-}
-
-/** Move `node`, parsed elsewhere, to the name of `variable`: TypeScript reports an error of the type there. */
-function adoptNode<T extends ts.Node>(node: T, variable: ts.VariableDeclaration): T {
-  const range = { pos: variable.name.getStart(), end: variable.name.end };
-  const place = (moved: ts.Node): void => {
-    ts.setTextRange(moved, range);
-    ts.forEachChild(moved, place);
+/** The split of the `declared` variables of `file`: the initializer's type keeps the name. */
+function splitOf(
+  file: ts.SourceFile,
+  checker: ts.TypeChecker,
+  declared: Declared,
+  types: ReadonlyMap<number, Primitive>,
+): Split {
+  const names = new Map<number, string>();
+  const variables = new Map<number, Map<string, Primitive>>();
+  const visit = (node: ts.Node): void => {
+    const type = ts.isIdentifier(node) ? types.get(node.end) : undefined;
+    if (type) {
+      const identifier = node as ts.Identifier;
+      const { end } = inferredVariable(checker, declared, identifier)!.name;
+      if (type !== types.get(end)) {
+        let name = `${identifier.text}$${type}`;
+        while (file.text.includes(name)) name += "$";
+        names.set(node.end, name);
+        variables.set(end, (variables.get(end) ?? new Map<string, Primitive>()).set(name, type));
+      }
+    }
+    forEachChild(node, visit);
   };
-  place(node);
-  (node as { parent: ts.Node }).parent = variable;
-  return node;
-}
-
-/** The type `primitives`, parsed for a JavaScript file as a JSDoc comment and for a TypeScript one as an annotation. */
-function parsedType(primitives: ReadonlySet<Primitive>, isJs: boolean): ts.VariableDeclaration {
-  const type = PRIMITIVES.filter((primitive) => primitives.has(primitive)).join(" | ");
-  const text = isJs ? `var /** @type {${type}} */ x;` : `var x: ${type};`;
-  const kind = isJs ? ts.ScriptKind.JS : ts.ScriptKind.TS;
-  const file = ts.createSourceFile("type", text, ts.ScriptTarget.Latest, true, kind);
-  return (file.statements[0] as ts.VariableStatement).declarationList.declarations[0]!;
-}
-
-/** Declare that `variable` holds `primitives`, in place of an earlier declaration; `WITHDRAWN` leaves it without one. */
-function declarePrimitives(variable: ts.VariableDeclaration, primitives: ReadonlySet<Primitive>): void {
-  const isJs = isParsedAsJs(variable);
-  const source = primitives === WITHDRAWN ? undefined : parsedType(primitives, isJs);
-  const target = variable as { type?: ts.TypeNode; jsDoc?: ts.JSDoc[] };
-  if (!isJs) {
-    target.type = source && adoptNode(source.type!, variable);
-    return;
-  }
-  const authored = (target.jsDoc ?? []).filter((comment) => !comment.tags?.some(ts.isJSDocTypeTag));
-  const declared = source ? ts.getJSDocCommentsAndTags(source).filter(ts.isJSDoc) : [];
-  target.jsDoc = [...authored, ...declared.map((comment) => adoptNode(comment, variable))];
+  visit(file);
+  return { names, variables };
 }
 
 /** The program `program` is, with `file` in the place of its file of that name. */
@@ -258,30 +276,35 @@ function programWith(program: ts.Program, file: ts.SourceFile): ts.Program {
   });
 }
 
-/** `ast`, or, if `isRejected` and it is not once the retyped variables of its JavaScript file are declared, that one. */
-export function withRetypedVariables(ast: TypedAST, isRejected: (ast: TypedAST) => boolean): TypedAST {
+/** The rejected `ast`, or, if `isAccepted`, what it is with the retyped variables of its JavaScript file split. */
+export function withSplitVariables(ast: TypedAST, isAccepted: (ast: TypedAST) => boolean): TypedAST {
   const { fileName, text, languageVersion } = ast.sourceFile;
-  if (!isRejected(ast) || sourceRunsDynamicCode(ast.sourceFile) || hasDynamicScope(ast.sourceFile)) return ast;
+  const isJs = JS_SOURCE_FILE_RE.test(fileName);
+  if (!isJs || sourceRunsDynamicCode(ast.sourceFile) || hasDynamicScope(ast.sourceFile)) return ast;
   const kind = isParsedAsJs(ast.sourceFile) ? undefined : ts.ScriptKind.TS;
-  const file = ts.createSourceFile(fileName, text, languageVersion, true, kind);
+  const parse = () => ts.createSourceFile(fileName, text, languageVersion, true, kind);
+  const split = findSplit(ast.program, parse());
+  if (split.names.size === 0) return ast;
+  const sourceFile = parse();
+  splitVariables(sourceFile, split);
+  const program = programWith(ast.program, sourceFile);
+  const syntacticDiagnostics = program.getSyntacticDiagnostics(sourceFile);
+  const diagnostics = [...syntacticDiagnostics, ...program.getSemanticDiagnostics(sourceFile)];
+  const checker = traceTs5Checker(program.getTypeChecker());
+  const result = { sourceFile, checker, program, diagnostics, syntacticDiagnostics };
+  return isAccepted(result) ? result : ast;
+}
+
+/** How to split the variables of `file` in `original`: those whose type is certain at every name. */
+function findSplit(original: ts.Program, file: ts.SourceFile): Split {
   const declared: Declared = new Map();
   for (;;) {
-    const program = programWith(ast.program, file);
-    const checker = program.getTypeChecker();
+    const checker = programWith(original, file).getTypeChecker();
     const retyped = retypedVariables(file, checker, declared);
-    const changed = retyped.size > 0 ? retyped : ambiguousVariables(file, checker, declared);
-    if (changed.size === 0) {
-      const syntacticDiagnostics = program.getSyntacticDiagnostics(file);
-      const diagnostics = [...syntacticDiagnostics, ...program.getSemanticDiagnostics(file)];
-      const result = {
-        sourceFile: file,
-        checker: traceTs5Checker(checker),
-        program,
-        diagnostics,
-        syntacticDiagnostics,
-      };
-      return isRejected(result) ? ast : result;
-    }
+    const { types, uncertain } = typesOfNames(file, checker, declared);
+    // The types are certain only once every store is known to the declarations.
+    const changed = retyped.size > 0 ? retyped : uncertain;
+    if (changed.size === 0) return splitOf(file, checker, declared, types);
     for (const [variable, primitives] of changed) {
       declared.set(variable, primitives);
       declarePrimitives(variable, primitives);
