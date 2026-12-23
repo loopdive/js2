@@ -13,15 +13,9 @@ import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { receiverKinds, requireBrand } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import {
-  argumentCount,
-  closureCall,
-  realmCall,
-  typeErrorAnswer,
-  type RealmConstruction,
-} from "./dynamic-realm-calls.js";
+import { argumentCount, closureCall, realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, booleanOf, numberConst } from "./dynamic-value-types.js";
 
@@ -79,6 +73,16 @@ export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
   return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
 }
 
+/** (#8441) A new Date of the calendar parts in the arguments of `call`, at least two, into `result`. */
+export function dateOfArguments(
+  b: ObjectStaticBuilders,
+  call: Parameters<typeof dateCalendarTime>[1],
+  result: IrValueId,
+): IrInstr[] {
+  const time = b.fresh();
+  return [...dateCalendarTime(b, call, time), realmCall("js.object.create-date", [time], result)];
+}
+
 /** Construct a Date from evaluated arguments, copying a Date input by its private slot. */
 export function dynamicDateConstruction(
   b: ObjectStaticBuilders,
@@ -92,10 +96,7 @@ export function dynamicDateConstruction(
     const time = b.fresh();
     return [numberConst(FROZEN_CLOCK_TIME, time), realmCall("js.object.create-date", [time], result)];
   }
-  if (args.length > 1) {
-    const time = b.fresh();
-    return [...dateCalendarTime(b, { instr, args }, time), realmCall("js.object.create-date", [time], result)];
-  }
+  if (args.length > 1) return dateOfArguments(b, { instr, args }, result);
   return b.kindChain(
     instr,
     input,
@@ -131,21 +132,15 @@ function thisTimeValue(
   access: (result: IrValueId) => IrInstr[],
   result: IrValueId,
 ): IrInstr[] {
-  const wrongReceiver = (r: IrValueId) => typeErrorAnswer(b, instr, "this is not a Date object", r);
-  return b.kindChain(
+  return requireBrand(
+    b,
     instr,
     receiver,
-    result,
-    (kind, r) => {
-      if (!isOrdinaryObject(kind)) return wrongReceiver(r);
-      const date = b.fresh();
-      return [
-        ...b.selectorCall("js.object.has-brand", [receiver], REALM_BRAND.date, date),
-        b.branch(date, access, wrongReceiver, r, CARRIER),
-      ];
-    },
     receiverKinds(b, receiver, detached),
-    CARRIER,
+    REALM_BRAND.date,
+    "this is not a Date object",
+    access,
+    result,
   );
 }
 
