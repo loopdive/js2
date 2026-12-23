@@ -16,6 +16,7 @@ import {
 } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { codePointAt } from "./dynamic-string-code-point.js";
 import { stringConcat } from "./dynamic-string-concat.js";
 import { createHtml } from "./dynamic-string-html.js";
 import { repeat } from "./dynamic-string-repeat.js";
@@ -77,6 +78,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
+  // §22.1.3.4 (`dynamic-string-code-point.ts`).
+  codePointAt: { algorithm: codePointAt },
   // §22.1.3.25: the callable clamps both positions and orders them.
   substring: { args: ["position", "bound"], native: "js.object.string-substring", answer: "string" },
   // §22.1.3.2: empty where the position is no index.
