@@ -463,11 +463,9 @@ export function deriveNativeObjectAccessRequirements(
 function issueRequirements(demands: NativeStringValueDemands): NativeObjectAccessRequirements {
   const { program } = demands,
     data = calculate(demands);
-  const anchor = program.inventory.sources.find((source) => source.kind === "entry");
-  if (!anchor) fail("missing actual source anchor");
   const snapshot = freezePreparedIrValue(data) as typeof data;
   const pack = Object.freeze({
-    key: `native-object-access:${JSON.stringify(anchor.id)}`,
+    key: "native-object-access",
     demands,
     ...snapshot,
     completionScope: "ordinary-object-read-prerequisite" as const,
