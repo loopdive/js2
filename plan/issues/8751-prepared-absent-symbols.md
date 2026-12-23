@@ -12,7 +12,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 sprint: current
-related: [8350, 8426, 8687, 8758]
+related: [8350, 8426, 8687, 8758, 8762]
 ---
 
 # #8751 — Symbol keys a partly held built-in object lacks
@@ -42,8 +42,21 @@ The catalog knows better. It lists the Symbol keys of every such object whole, o
 - No "the program holds a Symbol" flag: the realm reads `@@toPrimitive` itself where an array's length is set to an object
   (`realm-array-length.ts`). The first version had the flag, and the review found that it broke this read.
 - PR 8503 (#8426) has a hand-written table for two objects, `ABSENT_SYMBOLS`. It is not needed once both are on main.
-- Not here: an array length set to an object without its own `valueOf` is a wrong TypeError, also on main (#8758).
+- Not here: `list.length = value` of an object without its own `valueOf`. On main it is a wrong TypeError for `{}` and
+  the abort for an ArrayBuffer or `Math`; now it is the wrong TypeError for these too, as the read of `@@toPrimitive` no
+  longer stops the program first (#8758).
 - Code quality: no list of absences, one special case and one loop fewer, no second predicate.
+
+### The Symbol keys the catalog rows do not list
+
+What `typeof object[key]` does before and after this change, 2026-12-23:
+
+| Object | Key | Named in | Program |
+|---|---|---|---|
+| `%Date.prototype%` | `@@toPrimitive` | `realm-unlisted-members.ts` | aborts by name; so does `new Date(0) + ""` where the program holds a Symbol |
+| `%RegExp.prototype%` | `@@match`, `@@matchAll`, `@@replace`, `@@search` | the same | aborts by name |
+| `%GlobalObject%` | `@@toStringTag`, the host's | `absent-symbols.ts` | aborts by name |
+| `%IteratorPrototype%` | `@@dispose` (ES2026) | `absent-symbols.ts` | answers `undefined`, as node 22 does; ES2026 has a function there |
 
 ## Acceptance criteria
 

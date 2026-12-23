@@ -22,7 +22,8 @@ write([1, 2], "length", {}); // RangeError: Invalid array length
 ```
 
 On the Prepared path (main 60e79b10b5, 2026-12-23) this is "TypeError: Cannot convert object to primitive value".
-`Number({})` in the same program is right.
+`Number({})` in the same program is right. Since #8751 an ArrayBuffer, a DataView and `Math` end there too; before, they
+aborted.
 
 ArraySetLength converts an object with a ToPrimitive of its own (`convert` in
 `src/runtime/wasmgc/values/realm-array-length.ts`). It reads `valueOf` and `toString` from the object, but nothing makes

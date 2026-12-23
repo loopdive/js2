@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { absentSymbolIds } from "../src/runtime/contracts/absent-symbols.js";
 import { initialObjectStringKeys, NATIVE_REALM_CATALOG } from "../src/runtime/contracts/native-realm-catalog.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../src/runtime/contracts/well-known-symbols.js";
-import { abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 90_000;
 
@@ -63,9 +63,17 @@ for (var i = 0; i < 40; i++) out += buffer[Symbol()] === undefined && !(Symbol.f
     ],
   ])("%s", async (_, program) => agreesWithNode(program), SLOW);
 
-  it.each(["typeof Date.prototype[Symbol.toPrimitive]", "typeof RegExp.prototype[Symbol.match]"])(
-    "a Symbol key the realm leaves out ends at the abort: %s",
-    async (read) => abortsAtRunTime(`var out = "" + ${read};`),
+  it.each([
+    ["Date.prototype", "toPrimitive"],
+    ["RegExp.prototype", "match"],
+  ])(
+    "a Symbol key the realm leaves out ends at the abort: %s[Symbol.%s]",
+    async (owner, symbol) =>
+      abortsAtRunTime(
+        `var out = typeof ${owner}[Symbol.${symbol}];`,
+        runnerOptions(),
+        `a Symbol.${symbol} key reaches an unmodelled builtin object`,
+      ),
     SLOW,
   );
 
