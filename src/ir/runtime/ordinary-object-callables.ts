@@ -381,6 +381,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.string-to-lower": declaration("js.object.string-to-lower", [EXTERNAL], [EXTERNAL]),
   "js.object.string-to-upper": declaration("js.object.string-to-upper", [EXTERNAL], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-start": declaration("js.object.string-trim-start", [EXTERNAL], [EXTERNAL]),
+  "js.object.string-trim-end": declaration("js.object.string-trim-end", [EXTERNAL], [EXTERNAL]),
   // (#8588) CreateHTML's attribute value with every `"` replaced by `&quot;`.
   "js.object.string-escape-quote": declaration("js.object.string-escape-quote", [EXTERNAL], [EXTERNAL]),
   "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),

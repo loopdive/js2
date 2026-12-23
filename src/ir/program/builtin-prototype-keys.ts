@@ -232,7 +232,7 @@ interface RealmFamilyNames {
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console" | "json" | "reflect" | "intl";
+  readonly family: "math" | "console" | "json" | "reflect" | "intl" | "atomics";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -250,6 +250,7 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("JSON", "json"),
   realmObject("Reflect", "reflect"),
   realmObject("Intl", "intl"),
+  realmObject("Atomics", "atomics"),
 ];
 /** The catalog ids of the rows that come with the intrinsic `id` (`heldWith`). */
 export const rowsHeldWith = (id: string): readonly string[] =>
@@ -537,8 +538,8 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
 
 /**
  * The families one of which a program must hold for an intrinsic to be in any chain: a collection's prototype,
- * (#7979) Reflect, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the shared buffers' prototype,
- * (#8571) %ArrayBuffer.prototype%, (#8565) a DisposableStack's prototype.
+ * (#7979) Reflect, (#8540) Atomics, (#8039) the Proxy constructor, (#8070) %TypedArray.prototype%, (#8365) the shared
+ * buffers' prototype, (#8571) %ArrayBuffer.prototype%, (#8565) a DisposableStack's prototype.
  */
 type GatedFamily =
   | "collection"
@@ -548,11 +549,13 @@ type GatedFamily =
   | "intl"
   | "buffer"
   | "sharedBuffer"
+  | "atomics"
   | "disposableStack";
 const GATED_INTRINSICS: ReadonlyMap<string, readonly GatedFamily[]> = new Map([
   ...KEYED_COLLECTIONS.map(({ name }): [string, GatedFamily[]] => [`%${name}.prototype%`, ["collection"]]),
   ...rowsHeldWith(INTL_ID).map((id): [string, GatedFamily[]] => [id, ["intl"]]),
   [intrinsicId("Reflect"), ["reflect"]],
+  [intrinsicId("Atomics"), ["atomics"]],
   [intrinsicId("Proxy"), ["proxy"]],
   [TYPED_ARRAY_PROTOTYPE_ID, ["typedArray"]],
   [ARRAY_BUFFER_PROTOTYPE_ID, ["buffer"]],
@@ -614,9 +617,9 @@ export const realmGlobalMayHold = (name: string): boolean =>
 /**
  * (#8045) The provided and realm globals a standalone realm's global object has. (#8136) `Intl`, a provided global
  * before the realm held it, keeps its provided place, so the literals of a program that does not name it stay put;
- * (#8365) the shared buffers alike.
+ * (#8365) the shared buffers and (#8540) `Atomics` alike.
  */
-const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...SHARED_BUFFER_CONSTRUCTORS]);
+const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...SHARED_BUFFER_CONSTRUCTORS, "Atomics"]);
 const STANDALONE_GLOBAL_NAMES = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
@@ -770,11 +773,11 @@ export const functionPrototypeHolds = (key: string, family: boolean): boolean =>
 const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
 
 /**
- * (#7557) Function.prototype's keys the realm lacks even where the program holds the Function family (`apply`,
- * `toString`, …): an own-property query of it with one of them is unknown, never absent.
+ * (#7557) Function.prototype's keys the realm may lack (`toString`, …; `constructor`, which only a program that holds
+ * the Function family has): an own-property query of it with one of them is unknown, never absent.
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
-  [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
+  [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, false)),
 );
 
 /** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */

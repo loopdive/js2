@@ -41,7 +41,7 @@ import {
   ITERATOR_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -377,25 +377,9 @@ export const readSpecies =
   };
 
 /**
- * (#8108) The run-time abort unless Get(`ctor`, @@species) is `ctor` itself: a species constructor's getter answers it
- * where no program redefined the accessor. For %Array%, whose species ArraySpeciesCreate takes for %Array% itself, in a
- * program that holds Symbols and so can redefine it.
- */
-export function requireOwnSpecies(b: ChainBuilders, instr: IrInstr, ctor: IrValueId): IrInstr[] {
-  const [key, species, same] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...wellKnownSymbol(b, "species", key),
-    realmCall("js.object.get", [ctor, key, ctor], species),
-    b.intrinsic(instr, "js.value.strict_eq", [species, ctor], same),
-    statementIf(same, [], b.abort(instr, "a redefined @@species of a realm constructor", b.fresh())),
-  ];
-}
-
-/**
  * `ordinary`, unless Get(`object`, `@@name`) is neither `undefined` nor `null`: then the run-time abort, since the
- * realm honours no protocol property of a program's object (it calls no `@@toPrimitive` or `@@hasInstance` method and
- * reads no `@@toStringTag`). The Get is the operation's own first step, so a getter runs where the specification
- * runs it.
+ * realm does not honour this protocol property of a program's object (it calls no `@@hasInstance` method and constructs
+ * by no `@@species`). The Get is the operation's own first step, so a getter runs where the specification runs it.
  */
 export function unlessSymbolProtocol(
   b: ChainBuilders,

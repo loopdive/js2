@@ -2,6 +2,7 @@
 import { constructFunction, dynamicConstruct, isConstructHelper } from "./dynamic-construct.js";
 import { proxiesOf } from "./dynamic-proxy.js";
 import { proxyInvoke, proxyBase } from "./dynamic-proxy-invocation.js";
+import { proxyTag } from "./dynamic-proxy-tag.js";
 import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicKeyFunctionName, unheldSymbolKeyOwners } from "./dynamic-symbol.js";
 
@@ -82,6 +83,8 @@ import {
   ARRAY_TO_LOCALE_STRING_HELPER,
   ARRAY_TO_STRING_HELPER,
   JSON_SERIALIZE_HELPER,
+  ARRAY_FROM_HELPER,
+  TYPED_ARRAY_FROM_HELPER,
   SHARED_ADDITION_HELPER,
 } from "./to-primitive-variants.js";
 import {
@@ -106,6 +109,8 @@ import { IR_DYN_STRING_CALL } from "../../shared/contracts/dynamic-string-call-h
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicStringCall } from "./dynamic-wrapper-constructors.js";
 import { dynamicWithObject } from "./dynamic-object-constructors.js";
+import { sharedArrayFrom } from "./dynamic-array-from.js";
+import { sharedTypedArrayFrom } from "./dynamic-typed-array-from.js";
 import { dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
@@ -258,6 +263,8 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [ARRAY_TO_STRING_HELPER, sharedArrayToString],
   [ARRAY_TO_LOCALE_STRING_HELPER, sharedArrayToLocaleString],
   [JSON_SERIALIZE_HELPER, sharedJsonSerialize],
+  [ARRAY_FROM_HELPER, sharedArrayFrom],
+  [TYPED_ARRAY_FROM_HELPER, sharedTypedArrayFrom],
   [DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer],
 ]);
 
@@ -397,7 +404,7 @@ export function legalizeDynamicValues(
       typedArrayWrite: (...args: Parameters<NonNullable<MemberAccessBuilders["typedArrayWrite"]>>) =>
         typedArrayElementWrite(objectStatics, ...args),
     }),
-    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics),
+    ...proxiesOf(program, (): ObjectStaticBuilders => objectStatics, proxyTag),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).

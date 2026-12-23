@@ -3,13 +3,16 @@
  * (#7354 M1, B-tag, G1, #7561) Object.prototype.toString's algorithm, for `Object.prototype.toString.call(v)` (which
  * from-ast intercepts as `dyn.object_tag`) and (#7574) a call of the realm's method (`dynamic-builtin-methods.ts`): a
  * tag per kind `v` may hold (§20.1.3.6). The algorithm alone; which method a call reaches is the method table's
- * (`dynamic-builtin-methods.ts`), which imports this module, so the two stay apart without an import cycle. `undefined` and `null` are named before ToObject (steps 1-2), a primitive
- * answers its wrapper's builtinTag, and an object a wrapper's kind by its primitive data (#7561), "Error" for
- * [[ErrorData]] (G1), else "Object"; its `@@toStringTag` is reachable only by naming `Symbol`: (#7934) where the realm
- * holds `Symbol` an object with one ends at the run-time abort, and any other naming of `Symbol` refuses by name.
+ * (`dynamic-builtin-methods.ts`), which imports this module, so the two stay apart without an import cycle.
+ * `undefined` and `null` are named before ToObject (steps 1-2). Every other value has a builtinTag (steps 5-14): a
+ * primitive its wrapper's, an object a wrapper's kind by its primitive data (#7561), "Error" for [[ErrorData]] (G1),
+ * else "Object". Its `@@toStringTag` overrides that where it is a String (steps 15-17). (#8376) Where the realm holds
+ * `Symbol`, the property is read ({@link readTag}); elsewhere no program can name the key, so the built-in objects have
+ * their initial tags ({@link initialTag}) and no other object has one. Any other naming of `Symbol` refuses by name.
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
+import type { RealmBrand } from "../../shared/contracts/realm-brands.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUFFER_CONSTRUCTORS,
@@ -24,6 +27,7 @@ import {
   ITERATOR_OBJECTS,
   ITERATOR_PROTOTYPE_ID,
   REALM_BRAND,
+  isFamilyPrimitive,
   iteratorPrototypeId,
   type RealmFamily,
   REALM_OBJECT_ROWS,
@@ -32,9 +36,10 @@ import { DISPOSABLE_STACK } from "../../shared/contracts/disposable-stacks.js";
 import { KEYED_COLLECTIONS } from "../../shared/contracts/keyed-collections.js";
 import { INTL_SERVICES, intlServicePath } from "../../shared/contracts/intl-services.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
+import { hasBrand, realmCall, wrapperKindChain } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import {
+  IS_OBJECT,
   OBJECT_TAG,
   holdsFamily,
   holdsIteratorPrototype,
@@ -42,12 +47,13 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { STRING } from "./dynamic-value-types.js";
-import { readSymbolProperty, unlessSymbolProtocol, wellKnownSymbol } from "./dynamic-symbol.js";
+import { CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { primitiveBase } from "./dynamic-member-reads.js";
+import { wellKnownSymbol } from "./dynamic-symbol.js";
 
 /**
  * The builtinTag of each realm brand that has one (§20.1.3.6 steps 5-13); (#7932) a buffer's tag is its prototype's
- * `@@toStringTag` ({@link objectTag}).
+ * `@@toStringTag` ({@link initialTag}).
  */
 const BRAND_TAG = {
   array: "Array",
@@ -86,79 +92,171 @@ export function objectTagOf(
     (kind, r) => {
       if (kind === "object" && namesUnheldSymbol(program.objects))
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
-      if (kind === "object") return objectTag(b, program, instr, value, r);
-      return kind === "function"
-        ? functionTag(b, program, instr, value, r)
-        : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
+      const builtin: Arm = (s) =>
+        kind === "object" ? builtinTag(b, program, instr, value, s) : [b.text(`[object ${OBJECT_TAG[kind]}]`, s)];
+      if (b.admitted.includes("symbol")) return readTag(b, program, instr, { value, kind }, builtin, r);
+      if (kind === "object") return initialTag(b, program, instr, value, builtin, r);
+      return kind === "function" && holdsFamily(program, "generator") ? functionTag(b, instr, value, r) : builtin(r);
     },
     kinds,
   );
 }
 
 /**
- * Steps 15-17 where the program can name the key: Get(`value`, @@toStringTag), read once with `value` as the receiver,
- * is the tag where it is a String; else the `builtin` one is.
+ * (#8376) Steps 15-17 for `value`, of `kind`: Get(ToObject(value), @@toStringTag), once, with `value` as the receiver,
+ * its tag where that is a String, else `builtin`. A primitive reads through the realm object that stands for its
+ * wrapper prototype (`primitiveBase`); where the program can obtain none, its initial tag stands. A Symbol's or a
+ * BigInt's is the prototype's own property, not a builtinTag, so only the prototype itself stands for that.
  */
-const liveTag =
-  (b: ChainBuilders, instr: IrInstr, value: IrValueId, builtin: Arm): Arm =>
-  (r) => {
-    const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-    return [
-      ...wellKnownSymbol(b, "toStringTag", key),
-      ...readSymbolProperty(b, instr, value, key, ["string"], tag, string),
-      b.branch(
-        string,
-        (t) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", t)],
-        builtin,
-        r,
-        STRING,
-      ),
-    ];
-  };
-
-/**
- * A function's tag: (#8350) its live @@toStringTag where the program can name the key; else (#8038, #8130) a generator
- * function's is its [[Prototype]]'s, %GeneratorFunction.prototype%'s, and every other function has none.
- */
-function functionTag(
+function readTag(
   b: ChainBuilders,
   program: LegalizationProgram,
   instr: IrInstr,
-  value: IrValueId,
+  { value, kind }: { readonly value: IrValueId; readonly kind: CarrierKind },
+  builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const plain: Arm = (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)];
-  if (b.admitted.includes("symbol")) return liveTag(b, instr, value, plain)(result);
-  if (!holdsFamily(program, "generator")) return plain(result);
+  const family = isFamilyPrimitive(kind);
+  const bases = { objects: program.objects, root: !family && holdsFamily(program, "object") };
+  const base = primitiveBase(bases, kind);
+  if (kind === "undefined" || kind === "null" || (!IS_OBJECT[kind] && base === undefined)) return builtin(result);
+  const holder = b.fresh();
+  const read: Arm = (r) => [
+    ...(IS_OBJECT[kind] ? [carried(value, holder)] : b.realmIntrinsic(base!, holder)),
+    ...tagOr(
+      b,
+      instr,
+      (key, s) => [realmCall("js.object.get", [holder, key, value], s)],
+      family ? (s) => [b.text(`[object ${OBJECT_TAG.object}]`, s)] : builtin,
+      r,
+    ),
+  ];
+  if (kind !== "object") return read(result);
+  // By identity alone: an heir may have a tag of its own, which the read finds first.
+  const unheld = [...globalObjectTag(b, program, instr), ...iteratorPrototypeTag(b, program, instr)];
+  return byTaggedObject(
+    b,
+    instr,
+    value,
+    unheld.map(({ id, answer }) => ({ id, answer })),
+    read,
+  )(result);
+}
+
+/** Steps 15-17: the text of the tag `get` reads under @@toStringTag where that is a String, else `builtin`. */
+export function tagOr(
+  b: ChainBuilders,
+  instr: IrInstr,
+  get: (key: IrValueId, result: IrValueId) => IrInstr[],
+  builtin: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [key, tag, string, text] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  return [
+    ...wellKnownSymbol(b, "toStringTag", key),
+    ...get(key, tag),
+    ...b.anyKind(instr, ["string"], tag, string),
+    b.branch(
+      string,
+      (r) => [b.intrinsic(instr, "js.value.as_string", [tag], text), ...b.framed("[object ", text, "]", r)],
+      builtin,
+      result,
+      STRING,
+    ),
+  ];
+}
+
+/**
+ * (#8038) A function's tag where the program holds generator functions: (#8130) a generator function's is its
+ * [[Prototype]]'s, %GeneratorFunction.prototype%'s @@toStringTag; every other function has none.
+ */
+function functionTag(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const [prototype, generatorFunctionPrototype, generator] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     realmCall("js.object.get-prototype-of", [value], prototype),
     ...b.realmIntrinsic(GENERATOR_FUNCTION_PROTOTYPE_ID, generatorFunctionPrototype),
     b.intrinsic(instr, "js.value.strict_eq", [prototype, generatorFunctionPrototype], generator),
-    b.branch(generator, (r) => [b.text("[object GeneratorFunction]", r)], plain, result),
+    b.branch(
+      generator,
+      (r) => [b.text("[object GeneratorFunction]", r)],
+      (r) => [b.text(`[object ${OBJECT_TAG.function}]`, r)],
+      result,
+    ),
   ];
 }
 
-/** The families whose prototype's own @@toStringTag is read live where the program can name the key. */
-const LIVE_TAG_FAMILIES = ["buffer", "collection", "typedArray", "disposableStack"] as const;
+/** A realm object with a @@toStringTag of its own, whose tag its heirs have too where it is `inherited`. */
+interface TaggedObject {
+  readonly id: string;
+  readonly inherited?: boolean;
+  readonly answer: Arm;
+}
+
+/** The first of `rows` that `value` is, or inherits from where its tag is inherited, else `otherwise`. */
+const byTaggedObject = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  rows: readonly TaggedObject[],
+  otherwise: Arm,
+): Arm =>
+  rows.reduceRight(
+    (rest, { id, inherited, answer }) =>
+      (r) => {
+        const [object, same] = [b.fresh(), b.fresh()];
+        const heir: Arm = inherited
+          ? (s) => {
+              const inherits = b.fresh();
+              return [realmCall("js.object.inherits", [value, object], inherits), b.branch(inherits, answer, rest, s)];
+            }
+          : rest;
+        return [
+          ...b.realmIntrinsic(id, object),
+          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
+          b.branch(same, answer, heir, r),
+        ];
+      },
+    otherwise,
+  );
+
+/** The global object's tag is the host's: the run-time abort. */
+const globalObjectTag = (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr): TaggedObject[] =>
+  program.objects.globalObject
+    ? [
+        {
+          id: GLOBAL_OBJECT_ID,
+          answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
+        },
+      ]
+    : [];
+
+/** (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag is an accessor the realm does not hold. */
+const iteratorPrototypeTag = (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr): TaggedObject[] =>
+  holdsIteratorPrototype(program)
+    ? [
+        {
+          id: ITERATOR_PROTOTYPE_ID,
+          inherited: true,
+          answer: (r) =>
+            b.abortText(instr, "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter", r),
+        },
+      ]
+    : [];
 
 /**
- * Objects with an own @@toStringTag: a realm plain object's is its name, and a family primitive's prototype's its kind's;
- * the global object's is the host's.
+ * The tag of an object where no program can name @@toStringTag: the initial own one of a built-in object or of the
+ * prototype it inherits from (a realm plain object's is its name, a family primitive's prototype's its kind's, the global
+ * object's the host's), else `builtin`.
  */
-function objectTag(
+function initialTag(
   b: ChainBuilders,
   program: LegalizationProgram,
   instr: IrInstr,
   value: IrValueId,
+  builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const tagged: { id: string; inherited?: boolean; answer: Arm }[] = [];
-  if (program.objects.globalObject)
-    tagged.push({
-      id: GLOBAL_OBJECT_ID,
-      answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
-    });
+  const tagged = globalObjectTag(b, program, instr);
   for (const { id, family, name } of REALM_OBJECT_ROWS)
     if (holdsFamily(program, family))
       tagged.push({
@@ -176,12 +274,11 @@ function objectTag(
       });
   // (#7933) §24.1.3.13 and its siblings, (#7932) §25.1.6.7 and §25.3.4.25, (#8040) §27.2.5.5, (#8136) ECMA-402
   // §10.3.2 and its siblings: a collection, buffer, Promise or Intl service prototype's own @@toStringTag.
-  const symbols = b.admitted.includes("symbol");
   const prototypeTagged = [
-    ...(!symbols && holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
-    ...(!symbols && holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
-    ...(!symbols && holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
-    ...(!symbols && holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
+    ...(holdsFamily(program, "collection") ? KEYED_COLLECTIONS.map(({ name }) => name) : []),
+    ...(holdsFamily(program, "buffer") ? BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "sharedBuffer") ? SHARED_BUFFER_CONSTRUCTORS : []),
+    ...(holdsFamily(program, "disposableStack") ? [DISPOSABLE_STACK] : []),
     ...(holdsFamily(program, "promise") ? ["Promise"] : []),
     ...(holdsFamily(program, "intl") ? INTL_SERVICES.map(({ name }) => intlServicePath(name)) : []),
   ];
@@ -190,56 +287,16 @@ function objectTag(
   for (const [family, id, tag] of ITERATOR_TAGS)
     if (holdsFamily(program, family))
       tagged.push({ id, inherited: true, answer: (r) => [b.text(`[object ${tag}]`, r)] });
-  // (#8121) §27.1.4.14: %IteratorPrototype%'s @@toStringTag is an accessor the realm does not hold; checked after the
-  // rows above, whose own tags shadow it on their heirs.
-  if (holdsIteratorPrototype(program))
-    tagged.push({
-      id: ITERATOR_PROTOTYPE_ID,
-      inherited: true,
-      answer: (r) =>
-        b.abortText(instr, "Object.prototype.toString reaching %IteratorPrototype%'s @@toStringTag getter", r),
-    });
-  /**
-   * `answer`, unless (#7934) the program can name the key and step 15's Get(O, @@toStringTag) finds a tag, which
-   * decides: the run-time abort. A tagged object itself is answered before this; its heir, or any other object, may
-   * have a tag of its own.
-   */
-  const unlessTagged = (answer: Arm): Arm =>
-    b.admitted.includes("symbol")
-      ? (r) => unlessSymbolProtocol(b, instr, value, "toStringTag", answer, r, STRING, (s) => [b.text("", s)])
-      : answer;
-  const ordinary = unlessTagged((r) => ownTag(b, program, instr, value, r));
-  return tagged.reduceRight(
-    (otherwise, { id, inherited, answer }) =>
-      (r) => {
-        const [object, same] = [b.fresh(), b.fresh()];
-        const heir: Arm = inherited
-          ? (s) => {
-              const inherits = b.fresh();
-              return [
-                realmCall("js.object.inherits", [value, object], inherits),
-                b.branch(inherits, unlessTagged(answer), otherwise, s),
-              ];
-            }
-          : otherwise;
-        return [
-          ...b.realmIntrinsic(id, object),
-          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
-          b.branch(same, answer, heir, r),
-        ];
-      },
-    // Such a family's tag is a configurable property, not a brand: read it on the receiver.
-    symbols && LIVE_TAG_FAMILIES.some((family) => holdsFamily(program, family))
-      ? liveTag(b, instr, value, (r) => ownTag(b, program, instr, value, r))
-      : ordinary,
-  )(result);
+  // Last: the rows above have tags that shadow it on their heirs.
+  tagged.push(...iteratorPrototypeTag(b, program, instr));
+  return byTaggedObject(b, instr, value, tagged, builtin)(result);
 }
 
 /**
  * A wrapper's kind by its primitive data (`undefined` for no wrapper), else each realm brand a value of the program may
  * carry in turn, (#7352) "Array" and "Error", else "Object".
  */
-function ownTag(
+function builtinTag(
   b: ChainBuilders,
   program: LegalizationProgram,
   instr: IrInstr,
@@ -250,7 +307,7 @@ function ownTag(
     holdsFamily(program, family),
   );
   if (program.objects.argumentsObjects) brands.push("arguments");
-  const tagged: [brand: number, tag: Arm][] = brands.map((brand) => [
+  const tagged: [brand: RealmBrand, tag: Arm][] = brands.map((brand) => [
     REALM_BRAND[brand],
     (s) => [b.text(`[object ${BRAND_TAG[brand]}]`, s)],
   ]);
@@ -270,10 +327,7 @@ function ownTag(
     (otherwise: Arm, [brand, tag]) =>
       (r: IrValueId): IrInstr[] => {
         const branded = b.fresh();
-        return [
-          ...b.selectorCall("js.object.has-brand", [value], brand, branded),
-          b.branch(branded, tag, otherwise, r),
-        ];
+        return [...hasBrand(b, value, brand, branded), b.branch(branded, tag, otherwise, r)];
       },
     (r: IrValueId): IrInstr[] => [b.text(`[object ${OBJECT_TAG.object}]`, r)],
   );

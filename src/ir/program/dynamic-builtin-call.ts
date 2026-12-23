@@ -20,14 +20,14 @@ import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
-import type { LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { argumentCount, argumentOf, builtinFunctionHelper, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { forEachArgument } from "./dynamic-index-loop.js";
 import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
-/** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
-const BUILTIN_ARGUMENTS = 3;
+/** The most arguments a built-in of `program` reads: `Object.defineProperty`'s three, (#8540) `Atomics.wait`'s four. */
+const builtinArguments = (program: LegalizationProgram): number => (holdsFamily(program, "atomics") ? 4 : 3);
 
 /** The rungs of the built-ins a value of `program` may be. */
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
@@ -52,7 +52,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
 /** The call a caller's operands describe, and the reads that define its arguments. */
 function callerCall(b: FunctionMethodBuilders, instr: Call): { readonly call: CallerCall; readonly reads: IrInstr[] } {
   const [callee, receiver, vector] = instr.args as [IrValueId, IrValueId, IrValueId];
-  const reads = Array.from({ length: BUILTIN_ARGUMENTS }, (_, index) => argumentOf(b, vector, index));
+  const reads = Array.from({ length: builtinArguments(b.program) }, (_, index) => argumentOf(b, vector, index));
   const args = reads.map((read) => read.value);
   const call: CallerCall = {
     instr,

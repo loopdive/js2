@@ -6,10 +6,10 @@
  * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
  * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
 import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
-import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
@@ -20,6 +20,7 @@ import {
   argumentCount,
   callbackCall,
   namedKey,
+  hasBrand,
   operand,
   realmCall,
   typeErrorAnswer,
@@ -48,8 +49,10 @@ export interface BuiltinCall {
   readonly argumentVector?: IrValueId;
   readonly detached: boolean;
 }
+/** A built-in's steps over a call of it, into the call's result. */
+export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
-/** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
+/** (#8119) A built-in's call without a callee: a protocol step's (`dynamic-iterator-protocol.ts`), a shared body's. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
 /** Convert only the required operands in order, after all argument effects. */
@@ -256,9 +259,9 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
-/** Whether a carrier of the given kind has one of the realm's brands `brands` (their flag bits). */
-const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: number): Arm =>
-  isOrdinaryObject(kind) ? (r) => b.selectorCall("js.object.has-brand", [value], brands, r) : constant(false);
+/** Whether a carrier of the given kind has one of the realm's brands `brands`. */
+const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
+  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
 
 /** Whether a carrier of the given kind has the realm's Array brand. */
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
@@ -266,7 +269,7 @@ export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind
 
 /** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
 const argumentBranded =
-  (brands: number) =>
+  (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
@@ -282,4 +285,4 @@ export const isArray = argumentBranded(REALM_BRAND.array);
 export const isError = argumentBranded(REALM_BRAND.error);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
-export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);
+export const isView = argumentBranded(anyBrand(REALM_BRAND.dataView, REALM_BRAND.typedArray));

@@ -141,10 +141,12 @@ export interface MemberAccessBuilders
 /**
  * (#8039) A proxy receiver's member access and its HasProperty (the `in` operator's and Reflect.has's); (#8158) the
  * internal method of an `Object` static's or a Reflect function's trap over its operands (a property key for
- * [[GetOwnProperty]]), into its answer: a carrier, or the Boolean of [[IsExtensible]] and [[PreventExtensions]].
+ * [[GetOwnProperty]]), into its answer: a carrier, or the Boolean of [[IsExtensible]] and [[PreventExtensions]];
+ * (#8376) Object.prototype.toString's answer.
  */
 export interface ProxyArms {
   readonly access: (site: MemberSite, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
+  readonly tag: (instr: IrInstr, proxy: IrValueId, result: IrValueId) => IrInstr[];
   readonly has: (instr: IrInstr, proxy: IrValueId, operand: IrValueId, result: IrValueId) => IrInstr[];
   readonly internal: <T extends ObjectTrap>(
     instr: IrInstr,

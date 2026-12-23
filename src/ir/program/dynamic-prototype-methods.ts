@@ -90,6 +90,7 @@ import {
 import { bigintOf } from "./dynamic-bigint.js";
 import { symbolFor, symbolKeyFor, symbolOf } from "./dynamic-symbol.js";
 import { consoleWrite } from "./dynamic-console.js";
+import { ATOMICS_ALGORITHMS } from "./dynamic-atomics.js";
 import { REFLECT_ALGORITHMS } from "./dynamic-reflect.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
@@ -106,7 +107,7 @@ import {
   namesUnheldSymbol,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayLikeElements } from "./dynamic-array-like.js";
@@ -139,8 +140,8 @@ import {
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
  * member a call `x.name(…)` reads it under (`hasOwnProperty`, `toString`, …); `Function.prototype` is no member's
- * method and has none. `thisless`: it reads no `this`, so a detached call may be it at the call's own site, whose
- * constant arguments (the key a query of the root pins, `unlessUnheldOwnKey`) the caller's vector does not carry.
+ * method and has none. `thisless`: it reads no `this`, so in a program without a built-in caller a detached call may
+ * be it at the call's own site.
  */
 export interface BuiltinRung {
   readonly name?: string;
@@ -157,7 +158,8 @@ export interface BuiltinRung {
 /**
  * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max`,
  * (#8359) `Math.sumPrecise`, (#7771) `JSON.parse` (`JSON.stringify` has a rung of its own), (#7709) the console's output
- * methods and (#7979) the native Reflect functions. A method without one has no rung: a call of it is the run-time abort.
+ * methods, (#7979) the native Reflect functions and (#8540) the Atomics functions. A method without one has no rung: a
+ * call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   ...(["pow", "log", "atan2", "trunc"] as const).map((name): [string, Algorithm] => [
@@ -171,10 +173,9 @@ const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   [realmMethodId("Math", MATH_SUM_PRECISE), mathSumPrecise],
   [realmMethodId("JSON", "parse"), jsonParse],
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
-  ...Object.entries(REFLECT_ALGORITHMS).map(([name, algorithm]): [string, Algorithm] => [
-    realmMethodId("Reflect", name),
-    algorithm,
-  ]),
+  ...Object.entries({ Reflect: REFLECT_ALGORITHMS, Atomics: ATOMICS_ALGORITHMS }).flatMap(([owner, algorithms]) =>
+    Object.entries(algorithms).map(([name, algorithm]): [string, Algorithm] => [realmMethodId(owner, name), algorithm]),
+  ),
 ]);
 
 /**
@@ -525,9 +526,8 @@ export function dynamicPrototypeMethodCall(
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
-  // Generic calls can use the installed builtin caller. Keep local proofs for named property keys.
-  if (name === undefined && b.program.sharedBuiltinCaller && !hasConstantObjectStaticKey(definitions, args))
-    return undefined;
+  // The dispatcher reaches the installed built-in caller, which answers what no name selects.
+  if (name === undefined && b.program.sharedBuiltinCaller) return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>
