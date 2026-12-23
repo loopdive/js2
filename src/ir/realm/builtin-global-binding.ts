@@ -21,6 +21,7 @@ import {
   sourceMayWriteGlobalObject,
   sourceMayWriteUnspelledMember,
 } from "../../shared/intrinsic-prototype-writes.js";
+import { isValuelessGlobalVar, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import {
   isNonReferenceName,
@@ -310,9 +311,7 @@ interface BuiltinGlobalFacts {
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
 
-/** (#7672) The declarations of a program that repeat a global and bind nothing (`valuelessGlobalVars`). */
-export type RepeatedGlobals = ReadonlySet<ts.Node>;
-const NO_REPEATED: RepeatedGlobals = new Set();
+const NO_REPEATED: RepeatedGlobals = new Map();
 
 const programFacts = new WeakMap<readonly ts.SourceFile[], WeakMap<RepeatedGlobals, BuiltinGlobalFacts>>();
 
@@ -333,10 +332,14 @@ function builtinGlobalFacts(
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando", repeated);
   const { bindings, stores, declarations, escaped, writes, createCallees } = bindingFacts(sourceFiles, repeated);
-  // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
-  const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
+  // (#7608) The lib declares no `globalThis` and (#7672) no `undefined`: the checker's own symbol has no declaration,
+  // which `no-user` accepts. An `undefined` without a symbol is in a `with` body, whose object may hold the name.
+  const noUser = makeIrAmbientBindingPredicate(checker, "no-user", repeated);
+  const undeclaredByLib = (identifier: ts.Identifier) =>
+    identifier.text === "globalThis" ||
+    (identifier.text === "undefined" && checker.getSymbolAtLocation(identifier) !== undefined);
   const pristine = (identifier: ts.Identifier) =>
-    !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
+    !bindings.has(identifier.text) && (libOnly(identifier) || (undeclaredByLib(identifier) && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
@@ -519,21 +522,13 @@ export function scriptVarOfRealmGlobal(
   sourceFiles: readonly ts.SourceFile[],
   repeated: RepeatedGlobals,
 ): ts.VariableDeclaration | undefined {
-  let found: ts.VariableDeclaration | undefined;
-  const visit = (node: ts.Node): void => {
-    if (found || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      ts.isVariableDeclarationList(node.parent) &&
-      (node.parent.flags & ts.NodeFlags.BlockScoped) === 0 &&
-      node.initializer === undefined &&
-      !repeated.has(node) &&
-      REALM_GLOBAL_NAMES.has(node.name.text)
-    )
-      found = node;
-    ts.forEachChild(node, visit);
-  };
-  sourceFiles.forEach(visit);
-  return found;
+  const find = (node: ts.Node): ts.VariableDeclaration | undefined =>
+    isValuelessGlobalVar(node) && !repeated.has(node) && REALM_GLOBAL_NAMES.has(node.name.text)
+      ? node
+      : ts.forEachChild(node, find);
+  for (const file of sourceFiles) {
+    const found = find(file);
+    if (found) return found;
+  }
+  return undefined;
 }

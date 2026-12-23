@@ -36,6 +36,11 @@ describe("#7672 — a valueless var of an existing global", () => {
        var out = c + String("Math" in this) + typeof globalThis + (globalThis === this);`,
     ],
     ["strict code", `"use strict"; var Math; var out = "" + Math.abs(-1);`],
+    [
+      "`undefined`, read at the top level and in a function",
+      `var undefined; function f(x) { return x === undefined; }
+       var out = "" + undefined + f() + f(1) + typeof undefined + ("undefined" in this);`,
+    ],
     ["a var inside a function is a local", `function f() { var Math; return typeof Math; } var out = f();`],
     [
       "a member written on the built-in",

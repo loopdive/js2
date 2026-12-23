@@ -10,7 +10,7 @@ import {
   skipOuterExpressions,
 } from "../../shared/binding-writes.js";
 import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
-import { isModuleInitVarList } from "../../shared/var-declaration-lists.js";
+import { isModuleInitVarList, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isAssignedByPatternOrForOfHead } from "../bindings/destructuring-pattern-shape.js";
 import { ts } from "../../ts-api.js";
 import { evalMayDeclareAround, readsGlobalThisObject } from "./builtin-global-binding.js";
@@ -34,7 +34,7 @@ export function scriptVarProperties(
   scriptReceiverWrites: boolean,
   scriptGoal: boolean,
   evalGlobalNames: ReadonlySet<string>,
-  repeatedGlobals: ReadonlySet<ts.VariableDeclaration>,
+  repeatedGlobals: RepeatedGlobals,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
@@ -318,9 +318,9 @@ export function scriptVarProperties(
 /** (#7672) {@link scriptGlobalDeclarationKeys} without the names whose `var`s only repeat a property the realm holds. */
 function createdDeclarationKeys(
   script: ts.SourceFile,
-  repeatedGlobals: ReadonlySet<ts.VariableDeclaration>,
+  repeatedGlobals: RepeatedGlobals,
 ): readonly string[] | undefined {
-  const repeated = new Set([...repeatedGlobals].map((declaration) => (declaration.name as ts.Identifier).text));
+  const repeated = new Set(repeatedGlobals.values());
   return scriptGlobalDeclarationKeys(script)?.filter((name) => !repeated.has(name));
 }
 

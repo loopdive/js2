@@ -19,7 +19,7 @@ import { moduleBindingDeclarations, type IrModuleBindingDeclaration } from "./mo
 import { bindingDeclarationList } from "../bindings/binding-pattern-plan.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import { liveFunctionDeclaration, sharesFunctionBinding } from "./script-function-bindings.js";
-import type { ScriptVarModel } from "../../shared/var-declaration-lists.js";
+import type { RepeatedGlobals, ScriptVarModel } from "../../shared/var-declaration-lists.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 
 import type {
@@ -88,8 +88,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly evalVarProperty?: boolean;
   /** A `var`'s or (#8143) an Annex B block function's var binding is the global object's property. */
   readonly scriptVarProperty?: (declaration: ts.VariableDeclaration | ts.FunctionDeclaration) => boolean;
-  /** (#7672) The `var`s that repeat a global of the realm and bind nothing (`valuelessGlobalVars`). */
-  readonly repeatedGlobals?: ReadonlySet<ts.Node>;
+  readonly repeatedGlobals?: RepeatedGlobals;
   /** (#7372 slice 3) The global object's properties a sloppy write of an undeclared name creates. */
   readonly createdProperties?: readonly string[];
   /** (#8045) The global object's properties the Script's declarations create, in creation order. */

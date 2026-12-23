@@ -42,7 +42,8 @@ nothing when it runs. So the Prepared path gives it no variable, and the name st
 - The set goes to the places that decide what a declaration binds: the pristine rule (`builtin-global-binding.ts`),
   the startup plan, the storage plan and the resolver. No source text is rewritten.
 - Everything else keeps its rule: a second declaration with a value, a loop head, a pattern or a write leaves the
-  refusal by name (`scriptVarOfRealmGlobal`) or the name's own variable in place.
+  refusal by name (`scriptVarOfRealmGlobal`) or the name's own variable in place. Both ask `isValuelessGlobalVar`
+  (`var-declaration-lists.ts`) what a `var X;` of the global scope is.
 - One list of the realm's global names: `realmOwnsGlobal` and `globalObjectEnumeration` read the same set.
 
 Rejected: a variable that starts with the realm's value. Every `Math.abs(x)` would become a call through a variable,
@@ -68,8 +69,9 @@ Quality criterion: one predicate, one place; `from-ast.ts` stays unchanged.
 
 The remaining two are a module's own `var` (undefined on both, as it should be) and `var toString;`, where only the
 probe's fresh `vm` context differs: in node's own realm the answer is `undefined`, as here. No program agrees with node only on main. The four
-aborts write or read the global object under a key the program computes or defines (`Object.defineProperty(this,
-"Math", …)`); the same programs without the `var` abort on main too.
+aborts reach the global object as a value (`Object.defineProperty(this, "Math", …)`) and stop on main without the `var`
+too. The second review found 47 programs that went from the refusal by name to such an abort, for example
+`var Math; print(Math === this.Math);`; 43 of the 45 it compared abort on main without the `var` as well.
 
 test262 holds four files with such a `var`. The three in `language/types` did not compile in the full run of main
 e5731fa4c2 and pass now; the fourth, in `staging`, still passes. On main d92547eaee merged in,
@@ -80,5 +82,5 @@ answered now, where it stopped at an abort.
 
 - `var parseInt; parseInt("7"); parseInt = f;` still reads `undefined` before the assignment (#8729).
 - `var Math; Math = v;` is still refused by name.
-- `var undefined;` is still refused.
+- `var undefined;` works; with a value or a write (`undefined = 5`) it is still refused.
 - A program of several startup scripts keeps the refusal.

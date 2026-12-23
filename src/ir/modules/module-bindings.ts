@@ -44,6 +44,7 @@ import {
   withBodyReferenceSymbol,
   isTopLevelStatementDeclaration,
   type ScriptVarModel,
+  type RepeatedGlobals,
 } from "../../shared/var-declaration-lists.js";
 import {
   IrPlanningIdentityInvariantError,
@@ -497,7 +498,7 @@ export function makeIrRegExpExpressionPredicate(checker: ts.TypeChecker): (expr:
 export function makeIrAmbientBindingPredicate(
   checker: ts.TypeChecker,
   quantifier: "some" | "every" | "every-but-expando" | "no-user" = "some",
-  repeated?: ReadonlySet<ts.Node>,
+  repeated?: RepeatedGlobals,
 ): (node: ts.Identifier) => boolean {
   const isLib = (declaration: ts.Declaration): boolean => declaration.getSourceFile().isDeclarationFile;
   const binds = (d: ts.Declaration) =>
@@ -968,8 +969,7 @@ export interface IrModuleBindingResolverOptions {
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** (#7831) A `let`/`const`'s home where the pipeline allocates its own globals; only `dynamic` is read. */
   readonly lexicalHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
-  /** (#7672) The declarations that repeat a global of the realm and bind nothing (`valuelessGlobalVars`). */
-  readonly repeatedGlobals?: ReadonlySet<ts.Node>;
+  readonly repeatedGlobals?: RepeatedGlobals;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }

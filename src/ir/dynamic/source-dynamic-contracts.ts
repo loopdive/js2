@@ -62,7 +62,6 @@ import {
   pristineBuiltinGlobal,
   mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
-  type RepeatedGlobals,
 } from "../realm/builtin-global-binding.js";
 import {
   callsBuiltinsThroughValues,
@@ -83,7 +82,7 @@ import {
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "../functions/effective-type-annotations.js";
 import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "../objects/ordinary-object-closure-signatures.js";
-import { isTopLevelStatementDeclaration } from "../../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, type RepeatedGlobals } from "../../shared/var-declaration-lists.js";
 import { isNonReferenceName, storesRightOperand, stripParens } from "../../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
@@ -615,8 +614,8 @@ export function programDynamicContracts(
     sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const ownsGlobalObject =
     nativeDynamicLane(policy) && startupSources.length === 1 && (onlyEntryAndGlobalEval || scriptReceiverWrites);
-  const repeatedGlobals: ReadonlySet<ts.VariableDeclaration> =
-    ownsGlobalObject && isScript ? valuelessGlobalVars(entry, sourceFiles) : new Set();
+  const repeatedGlobals: RepeatedGlobals =
+    ownsGlobalObject && isScript ? valuelessGlobalVars(entry, sourceFiles) : new Map();
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles, repeatedGlobals),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles, repeatedGlobals),
@@ -738,8 +737,7 @@ export function programDynamicContracts(
     bindingHomes: { ...provenance.bindingHomes, repeatedGlobals },
     scriptVarProperties: propertyVars,
     repeatedGlobals,
-    declaresGlobalProperty: (node) =>
-      propertyVars?.owns(node) === true || (repeatedGlobals as RepeatedGlobals).has(node),
+    declaresGlobalProperty: (node) => propertyVars?.owns(node) === true || repeatedGlobals.has(node),
     declarationValues,
     blockFunctions,
     codeStrictness,
