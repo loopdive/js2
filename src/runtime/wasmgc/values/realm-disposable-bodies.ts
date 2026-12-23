@@ -7,7 +7,8 @@
  * one added (`null` when empty), whose elements only `dynamic-dispose.ts` reads.
  */
 import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
-import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
+import type { FuncHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { nativeObjectHeader } from "./ordinary-object-storage-bodies.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -31,14 +32,14 @@ export interface DisposableCreateOperands extends DisposableOperands {
   readonly brand: RealmBrand;
 }
 
-const get = (index: number): Instr => ({ op: "local.get", index });
-const i32 = (value: number): Instr => ({ op: "i32.const", value });
+const get = (index: number): NeutralInstr => ({ op: "local.get", index });
+const i32 = (value: number): NeutralInstr => ({ op: "i32.const", value });
 
-/** Param 0 cast to the struct type `typeIdx`. */
-const receiver = (typeIdx: number): Instr[] => [get(0), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx }];
-const read = (d: DisposableOperands, slot: keyof typeof DISPOSABLE_SLOT): Instr[] => [
+/** Param 0 cast to the record type `type`. */
+const receiver = (type: number): NeutralInstr[] => [get(0), { op: "value.to_object" }, { op: "object.as", type }];
+const read = (d: DisposableOperands, slot: keyof typeof DISPOSABLE_SLOT): NeutralInstr[] => [
   ...receiver(d.stackTypeIdx),
-  { op: "struct.get", typeIdx: d.stackTypeIdx, fieldIdx: d.firstSlot + DISPOSABLE_SLOT[slot] },
+  { op: "record.get", type: d.stackTypeIdx, field: d.firstSlot + DISPOSABLE_SLOT[slot] },
 ];
 
 /** `(capability) -> stack`: a new pending stack over `capability`, or, for `null`, over a new one without resources. */
@@ -49,19 +50,15 @@ export const buildDisposableCreate = (d: DisposableCreateOperands): SourceObject
     ...nativeObjectHeader(d, [{ op: "global.get", index: d.prototype }], d.brand),
     i32(0),
     get(0),
-    { op: "ref.is_null" },
+    { op: "object.is_null" },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [
-        { op: "ref.null.extern" },
-        { op: "struct.new", typeIdx: d.capabilityTypeIdx },
-        { op: "extern.convert_any" },
-      ],
+      then: [{ op: "value.null" }, { op: "record.new", type: d.capabilityTypeIdx }, { op: "value.from_object" }],
       else: [get(0)],
     },
-    { op: "struct.new", typeIdx: d.stackTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: d.stackTypeIdx },
+    { op: "value.from_object" },
   ],
 });
 
@@ -77,7 +74,7 @@ export const buildDisposableTake = (d: DisposableOperands): SourceObjectDefiniti
   body: [
     ...receiver(d.stackTypeIdx),
     i32(1),
-    { op: "struct.set", typeIdx: d.stackTypeIdx, fieldIdx: d.firstSlot + DISPOSABLE_SLOT.disposed },
+    { op: "record.set", type: d.stackTypeIdx, field: d.firstSlot + DISPOSABLE_SLOT.disposed },
     ...read(d, "capability"),
   ],
 });
@@ -85,34 +82,30 @@ export const buildDisposableTake = (d: DisposableOperands): SourceObjectDefiniti
 /** `(capability) -> resources`. */
 export const buildCapabilityResources = (d: DisposableOperands): SourceObjectDefinition => ({
   locals: [],
-  body: [...receiver(d.capabilityTypeIdx), { op: "struct.get", typeIdx: d.capabilityTypeIdx, fieldIdx: RESOURCES }],
+  body: [...receiver(d.capabilityTypeIdx), { op: "record.get", type: d.capabilityTypeIdx, field: RESOURCES }],
 });
 
 /** `(capability, resources)`: the capability's resources written. */
 export const buildCapabilityPush = (d: DisposableOperands): SourceObjectDefinition => ({
   locals: [],
-  body: [
-    ...receiver(d.capabilityTypeIdx),
-    get(1),
-    { op: "struct.set", typeIdx: d.capabilityTypeIdx, fieldIdx: RESOURCES },
-  ],
+  body: [...receiver(d.capabilityTypeIdx), get(1), { op: "record.set", type: d.capabilityTypeIdx, field: RESOURCES }],
 });
 
 /** The `disposed` getter `(this) -> boolean`; `incompatible` for a receiver that is no stack. */
 export const buildDisposedGetter = (
   d: DisposableOperands,
   boxedBooleanTypeIdx: number,
-  incompatible: readonly Instr[],
+  incompatible: readonly NeutralInstr[],
 ): SourceObjectDefinition => ({
   locals: [],
   body: [
     get(0),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.stackTypeIdx },
+    { op: "value.to_object" },
+    { op: "object.is", type: d.stackTypeIdx },
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [...incompatible] },
     ...read(d, "disposed"),
-    { op: "struct.new", typeIdx: boxedBooleanTypeIdx },
-    { op: "extern.convert_any" },
+    { op: "record.new", type: boxedBooleanTypeIdx },
+    { op: "value.from_object" },
   ],
 });

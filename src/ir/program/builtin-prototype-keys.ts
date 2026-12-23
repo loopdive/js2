@@ -198,7 +198,8 @@ export const ARRAY_TO_STRING_ID = realmMethodId("Array.prototype", "toString");
  * (#7354 G1) The keys V8 gives the Error constructor that the specification does not: `captureStackTrace`,
  * `stackTraceLimit`, `prepareStackTrace`. Where a value may be an error an access of one refuses by name or (#7692)
  * aborts at run time: the realm answers the specification (absent), the engine the test runs beside answers V8's, and
- * neither answer may pass for the other.
+ * neither answer may pass for the other. (#8804) A realm with the complete %Error% row holds the first two as V8 does,
+ * so there a computed read answers.
  */
 export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
   "captureStackTrace",
@@ -417,7 +418,7 @@ export {
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
-/** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
+/** (#7557, #7560) Function.prototype's methods the realm holds by name, and one's catalog id. */
 export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
 export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string =>
@@ -855,7 +856,7 @@ export const functionPrototypeHolds = (key: string, family: boolean): boolean =>
 const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
 
 /**
- * (#7557) Function.prototype's keys the realm may lack (`toString`, …; `constructor`, which only a program that holds
+ * (#7557) Function.prototype's keys the realm may lack (`caller`, …; `constructor`, which only a program that holds
  * the Function family has): an own-property query of it with one of them is unknown, never absent.
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(

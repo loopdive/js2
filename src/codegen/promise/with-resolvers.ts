@@ -13,7 +13,7 @@
 // non-constructor `.call` receiver takes the IsConstructor TypeError in
 // promise-static-call-typeerror.ts.
 
-import type { Instr } from "../../ir/types.js";
+import type { NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 import {
   buildPromiseIntrinsicCapabilityBody,
   buildPromiseIntrinsicCapabilityLocals,
@@ -23,7 +23,6 @@ import {
 } from "../../runtime/wasmgc/promise/with-resolvers-bodies.js";
 import { ts } from "../../ts-api.js";
 import { DENO_PROMISE_HOOK_INIT, buildDenoPromiseHookCall, ensurePromiseExecutorClosures } from "../async-scheduler.js";
-import { closureBagInitInstr } from "../closures/closure-header-layout.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { resolvesToNamedAmbientGlobal } from "../expressions/non-constructable.js";
 import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
@@ -33,6 +32,7 @@ import { addStringConstantGlobal } from "../registry/imports.js";
 import { addFuncType } from "../registry/types.js";
 import { compileExpression } from "../shared.js";
 import type { InnerResult } from "../shared.js";
+import { gcFragment, neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 
 const FUNC_NAME = "__promise_with_resolvers";
 const INTRINSIC_CAPABILITY = "__promise_intrinsic_capability";
@@ -54,9 +54,9 @@ function withResolversResources(ctx: CodegenContext): PromiseWithResolversResour
     rejectClFuncIdx: closures.rejectClFuncIdx,
     newPlainObjectFuncIdx,
     externSetFuncIdx,
-    promiseBagInit: closureBagInitInstr(),
-    initHook: (promiseInstrs: Instr[]) => buildDenoPromiseHookCall(ctx, DENO_PROMISE_HOOK_INIT, promiseInstrs),
-    keyInstrs: (key: (typeof KEYS)[number]) => stringConstantExternrefInstrs(ctx, key),
+    initHook: (promiseInstrs: NeutralInstr[]) =>
+      gcFragment(buildDenoPromiseHookCall(ctx, DENO_PROMISE_HOOK_INIT, neutralToGc(promiseInstrs))),
+    keyInstrs: (key: (typeof KEYS)[number]) => gcFragment(stringConstantExternrefInstrs(ctx, key)),
   };
 }
 
@@ -74,7 +74,7 @@ export function ensurePromiseIntrinsicCapability(ctx: CodegenContext, recordType
     name: INTRINSIC_CAPABILITY,
     typeIdx: addFuncType(ctx, [{ kind: "ref", typeIdx: recordTypeIdx }], [{ kind: "externref" }]),
     locals: buildPromiseIntrinsicCapabilityLocals(resources),
-    body: buildPromiseIntrinsicCapabilityBody(resources, recordTypeIdx),
+    body: neutralToGc(buildPromiseIntrinsicCapabilityBody(resources, recordTypeIdx)),
     exported: false,
   });
   ctx.funcMap.set(INTRINSIC_CAPABILITY, funcIdx);
@@ -92,7 +92,7 @@ export function ensurePromiseWithResolvers(ctx: CodegenContext): number | undefi
     name: FUNC_NAME,
     typeIdx: addFuncType(ctx, [], [{ kind: "externref" }]),
     locals: buildPromiseWithResolversLocals(resources),
-    body: buildPromiseWithResolversBody(resources),
+    body: neutralToGc(buildPromiseWithResolversBody(resources)),
     exported: false,
   });
   ctx.funcMap.set(FUNC_NAME, funcIdx);

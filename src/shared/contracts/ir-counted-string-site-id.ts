@@ -17,6 +17,7 @@ const SOURCE_KIND_AUTHORITY: Readonly<Record<IrSourceKind, true>> = {
   entry: true,
   source: true,
   library: true,
+  "realm-library": true,
   synthetic: true,
 };
 const SOURCE_KINDS: ReadonlySet<string> = new Set(Object.keys(SOURCE_KIND_AUTHORITY));

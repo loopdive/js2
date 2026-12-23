@@ -374,10 +374,13 @@ describe("#8405 neutral operations answer and trap alike", () => {
 
   it("on a record that has the structure of a string", () => {
     for (const backend of BACKENDS) {
-      const { read } = run(backend, (tx, module) => {
+      const { read } = run(backend, (tx) => {
         const string = tx.reserveType("string", createAnyStringType()).typeIndex;
-        const tagged = tx.reserveType("tagged", { ...createAnyStringType(), name: "Tagged" }).typeIndex;
-        module.neutral = { recordRoles: new Map([[string, "string"]]) };
+        const tagged = tx.reserveType("tagged", {
+          ...createAnyStringType(),
+          name: "Tagged",
+          role: undefined,
+        }).typeIndex;
         const read = tx.reserveFunction("read", "read", { params: [I32], results: [I32] });
         tx.freezeReservations();
         tx.defineExport("export:read", "read", read);

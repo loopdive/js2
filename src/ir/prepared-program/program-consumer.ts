@@ -51,7 +51,8 @@ import {
 import { bindRealmReads, nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
 import { fillOwnedFrame, reservePreparedFrames } from "./program-frames.js";
 import { sameValTypes } from "../../wasm/physical/function-types.js";
-import { fillF64Leaves } from "./program-f64-leaves.js";
+import { fillF64Leaves, reserveF64LeafStorage } from "./program-f64-leaves.js";
+import { lowerLibraryFunction } from "../self-hosted-ir.js";
 import {
   reserveNativeStringValueResources,
   nativeStringValueReservationInventory,
@@ -147,7 +148,7 @@ import {
   type PreparedIrProgram,
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
-import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
+import { createEmptyModule, type ValType, type WasmFunction } from "../types.js";
 import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
@@ -210,7 +211,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
     ...(options.exceptionKindExport === true ? { exceptionKindExport: true } : {}),
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
-    ...(options.backend === "wasmgc" && options.target === "standalone"
+    ...(options.target === "standalone"
       ? { stringConcatEmptyIdentity: options.stringConcatEmptyIdentity ?? true }
       : {}),
     sourceMap: options.sourceMap,
@@ -230,8 +231,7 @@ function prepareNativeNumberFormat(
   options: PreparedIrBackendOptions,
   projection: PreparedIrProgramRuntimeProjection,
 ): AcceptedNativeNumberFormat | undefined {
-  if (options.backend !== "wasmgc" || options.target !== "standalone" || !program.runtimeSupport?.batches.length)
-    return undefined;
+  if (options.target !== "standalone" || !program.runtimeSupport?.batches.length) return undefined;
   const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
   if (typeof integerBeforeScratch !== "boolean")
     programInvariant("invalid-prepared-data", "formatter support requires its resolved integer policy");
@@ -277,15 +277,15 @@ export function acceptPreparedIrProgram(
 ): PreparedIrBackendAcceptance {
   if (
     options.stringConcatEmptyIdentity !== undefined &&
-    (typeof options.stringConcatEmptyIdentity !== "boolean" ||
-      options.backend !== "wasmgc" ||
-      options.target !== "standalone")
+    (typeof options.stringConcatEmptyIdentity !== "boolean" || options.target !== "standalone")
   )
-    programInvariant("invalid-prepared-data", "string output options require standalone WasmGC and a resolved boolean");
+    programInvariant(
+      "invalid-prepared-data",
+      "string output options require the standalone target and a resolved boolean",
+    );
   if (
     options.numberFormat !== undefined &&
-    (options.backend !== "wasmgc" ||
-      options.target !== "standalone" ||
+    (options.target !== "standalone" ||
       options.numberFormat === null ||
       typeof options.numberFormat !== "object" ||
       Object.keys(options.numberFormat).length !== 1 ||
@@ -294,7 +294,7 @@ export function acceptPreparedIrProgram(
   ) {
     programInvariant(
       "invalid-prepared-data",
-      "number formatter options require standalone WasmGC and one resolved boolean",
+      "number formatter options require the standalone target and one resolved boolean",
     );
   }
   if (options.linear !== undefined && options.backend !== "linear") {
@@ -336,8 +336,9 @@ export function acceptPreparedIrProgram(
     }
   }
 
+  // One lowering writes the neutral program of both backends.
   for (const fn of runtime.prepared.functions) {
-    const errors = verifyIrBackendLegality(fn, options.backend);
+    const errors = verifyIrBackendLegality(fn, "wasmgc");
     if (errors.length > 0) {
       return locatedFailure(program, fn.unitId, {
         kind: "unsupported",
@@ -349,12 +350,10 @@ export function acceptPreparedIrProgram(
   }
 
   const sourceClosures =
-    options.backend === "wasmgc" && options.target === "standalone"
-      ? prepareNativeSourceClosureInput(program, runtime)
-      : undefined;
+    options.target === "standalone" ? prepareNativeSourceClosureInput(program, runtime) : undefined;
   const nativeInvocation =
     sourceClosures && planNativeInvocationRequirements(sourceClosures, { utf8Storage: options.utf8Storage === true });
-  const standalone = options.backend === "wasmgc" && options.target === "standalone";
+  const standalone = options.target === "standalone";
   const nativeRealm = standalone ? deriveNativeRealmRequirements(program, runtime, sourceClosures) : undefined;
   const nativeStrings = ownsNativeStrings(options)
     ? prepareNativeProgramStringInput(program, runtime, options, nativeInvocation, nativeRealm)
@@ -841,15 +840,7 @@ function fillPrimaryBody(
     const ownerResolver: IrLowerResolver = nativePack
       ? { ...scopedResolver, ...preparedNativeStringResolver(reservations, nativePack, fn.unitId) }
       : scopedResolver;
-    fillPreparedPrimaryUnit(
-      reservations,
-      fn,
-      reserved,
-      physicalSignature(declared),
-      ownerResolver,
-      backend,
-      sourceClosures,
-    );
+    fillPreparedPrimaryUnit(reservations, fn, reserved, physicalSignature(declared), ownerResolver, sourceClosures);
   } catch (error) {
     emissionFailed(
       `${backend}:${target} accepted body ${declared.unitId} and then failed to lower it: ${
@@ -867,7 +858,7 @@ function fillStartupAdapter(
   reservations: PhysicalModuleReservations,
 ): void {
   if (!startAdapter) return;
-  const body = plan.startup.units.map((unitId): Instr => {
+  const body = plan.startup.units.map((unitId): NeutralInstr => {
     const target = slots.get(unitId);
     if (!target) emissionFailed(`startup unit ${unitId} has no reserved slot`);
     return { op: "call", funcIdx: target.handle };
@@ -884,7 +875,7 @@ function reserveF64Leaves(
   plan: PhysicalSetupPlan,
   context: NativeReconciliationContext,
   supportFunctions: Map<WasmFunction, FunctionReservation>,
-): void {
+): ReturnType<typeof reserveF64LeafStorage> {
   const { reservations, functionsByKey, resourcesByBinding } = context;
   for (const resource of plan.f64Leaves) {
     const token = reservations.reserveFunction(resource.entry.id, resource.symbol, {
@@ -897,6 +888,7 @@ function reserveF64Leaves(
     resourcesByBinding.set(resource.entry.id, token);
     supportFunctions.set(token.object, token);
   }
+  return reserveF64LeafStorage(plan.f64Leaves, reservations);
 }
 
 function bindPhysicalAbi(
@@ -1087,17 +1079,22 @@ function publishPhysicalExports(
 }
 
 /** Fill the reserved globals only after the physical index space is frozen. */
-function fillPhysicalScalarResources(plan: PhysicalSetupPlan, context: NativeReconciliationContext): void {
+function fillPhysicalScalarResources(
+  plan: PhysicalSetupPlan,
+  context: NativeReconciliationContext,
+  leafStorage: ReturnType<typeof reserveF64LeafStorage>,
+): void {
   const { reservations, globalsByKey } = context;
   for (const global of plan.definedGlobals) {
     const reserved = globalsByKey.get(global.referenceKey);
     if (!reserved || reserved.kind !== "global") emissionFailed(`global ${global.name} has no defined reservation`);
     reservations.fillGlobal(reserved, defaultInit(global.type));
   }
-  fillF64Leaves(plan.f64Leaves, reservations, (leaf) => {
+  const reservedLeaf = (leaf: (typeof plan.f64Leaves)[number]): FunctionReservation => {
     const token = context.resourcesByBinding.get(leaf.entry.id);
     return token?.kind === "function" ? token : emissionFailed("f64 leaf reservation vanished before fill");
-  });
+  };
+  fillF64Leaves(plan.f64Leaves, reservations, reservedLeaf, leafStorage);
 }
 
 /**
@@ -1138,8 +1135,7 @@ function materializePhysicalProgram(
 
   // 1. Reserve every physical resource before any body is lowered.
   const module = createEmptyModule();
-  const linear = accepted.options.backend === "linear";
-  const reservations = new PhysicalModuleReservations(module, linear ? "neutral" : "gc");
+  const reservations = new PhysicalModuleReservations(module, "neutral");
   const functionsByKey = new Map<string, CallableReservation>();
   const globalsByKey = new Map<string, GlobalReservation | GlobalImportReservation>();
   const resourcesByBinding = new Map<IrBindingId, ConsumerReservation>();
@@ -1286,7 +1282,7 @@ function materializePhysicalProgram(
     functionsByKey.set(helper.plan.referenceKey, helper.function);
     resourcesByBinding.set(helper.plan.bindingId, helper.function);
   }
-  reserveF64Leaves(plan, reconciliation, supportFunctions);
+  const leafStorage = reserveF64Leaves(plan, reconciliation, supportFunctions);
   const startAdapter =
     plan.startup.units.length > 0
       ? reservations.reserveFunction("physical:startup-adapter", "__module_init", { params: [], results: [] })
@@ -1296,7 +1292,7 @@ function materializePhysicalProgram(
   reservations.freezeReservations();
   if (sourceClosures) bindNativeSourceClosureUnits(reservations, sourceClosures, slots);
   const exnTagIdx = exceptionTag === undefined ? undefined : reservations.physicalIndex(exceptionTag);
-  fillPhysicalScalarResources(plan, reconciliation);
+  fillPhysicalScalarResources(plan, reconciliation, leafStorage);
 
   // 3. A's authoritative ABI over the program's entries, bound to the reserved indices.
   if (!abi) {
@@ -1307,7 +1303,7 @@ function materializePhysicalProgram(
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelpers });
   if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
-  const realmValues = realm && fillNativeRealmResources(reservations, realm);
+  const realmValues = realm && fillNativeRealmResources(reservations, realm, lowerLibraryFunction);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack, realmInventory?.arrayIndexKey);
   for (const helper of vectorHelpers) fillNativeVectorHelper(reservations, helper);
   if (invocationPack) {
@@ -1378,7 +1374,6 @@ function materializePhysicalProgram(
   if (inspection) module.javaScriptExports = inspection.fill();
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
-  if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
   const slotsWithoutInspection = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);

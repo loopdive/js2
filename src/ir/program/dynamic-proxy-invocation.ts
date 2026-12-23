@@ -1,46 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { argumentArray } from "./dynamic-array-like.js";
-import {
-  whereConstructor,
-  whereSourceClosure,
-  ordinaryConstruct,
-  getPrototype,
-} from "./dynamic-function-operations.js";
+import { whereConstructor, constructList, getPrototype } from "./dynamic-function-operations.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { numberConst, BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { VALUE, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { numberConst, CARRIER, carried } from "./dynamic-value-types.js";
 import { byProxy, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { namedKey, callWithList, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { internalMethod, proxyGet } from "./dynamic-proxy.js";
-
-/** What decides `value`'s capabilities: a proxy's innermost target ({@link proxyBase}), any other value itself. */
-export const throughProxies = (b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId) =>
-  b.kinds.kindsOf(value).includes("proxy") ? proxyBase(b, instr, value) : { base: value, instrs: [] };
-
-/** Peel proxy layers without observing handlers. Both internal capabilities are inherited from the ultimate target. */
-export function proxyBase(b: ObjectStaticBuilders, instr: IrInstr, proxy: IrValueId) {
-  const slot = b.slot("proxy base", VALUE);
-  const object = b.fresh(),
-    target = b.fresh(),
-    is = b.fresh(),
-    base = b.fresh();
-  b.kinds.learn(
-    base,
-    b.admitted.filter((kind) => kind !== "proxy"),
-  );
-  const walk: IrInstr = {
-    kind: "while.loop",
-    cond: [readSlot(slot, object, CARRIER), ...b.kindTest(instr, "proxy", object, is, BOOLEAN)],
-    condValue: is,
-    body: [realmCall("js.object.proxy-target", [object], target), writeSlot(slot, target)],
-    result: null,
-    resultType: null,
-  };
-  return { base, instrs: [writeSlot(slot, proxy), walk, readSlot(slot, base, CARRIER)] };
-}
+import { proxyBase } from "./proxy-target-checks.js";
 
 /**
  * §10.5.12 [[Call]] of `proxy` with `self` and the arguments of the caller vector `vector`: the `apply` trap's answer
@@ -67,29 +36,18 @@ export function proxyCall(
   return (r) => [...callable.instrs, b.branch(callable.cond, invoke, notCallable, r, CARRIER)];
 }
 
-/** [[Construct]] of the proxy's `target` with the proxy's `newTarget` (§10.5.13 step 7). */
-function forwardedConstruct(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  target: IrValueId,
-  vector: IrValueId,
-  newTarget: IrValueId,
-): Arm {
-  // The existing invocation record can publish only the actual callee.
-  if (b.program.observesNewTarget) return (r) => b.abort(instr, "new.target in a forwarded proxy constructor", r);
-  const f = b.functionOperations;
-  const throughGet =
-    (proxy: IrValueId): Arm =>
-    (r) => {
-      const name = namedKey(b, "prototype");
-      return [...name.instrs, ...proxyGet(b, instr, proxy, name.key, proxy)(r)];
-    };
-  const readPrototype = byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(f, fn, r), CARRIER);
-  const invoke = (fn: IrValueId, object: IrValueId, answer: IrValueId) => callWithList(fn, object)(vector)(answer);
-  return whereSourceClosure(f, target, ordinaryConstruct(f, instr, target, invoke, newTarget, readPrototype), (r) =>
-    b.abort(instr, "a forwarded proxy with a built-in constructor", r),
-  );
-}
+/** Get(`newTarget`, "prototype") where `newTarget` may be a proxy. */
+const prototypeReader =
+  (b: ObjectStaticBuilders, instr: IrInstr) =>
+  (newTarget: IrValueId): Arm => {
+    const throughGet =
+      (proxy: IrValueId): Arm =>
+      (r) => {
+        const name = namedKey(b, "prototype");
+        return [...name.instrs, ...proxyGet(b, instr, proxy, name.key, proxy)(r)];
+      };
+    return byProxy(b, instr, newTarget, throughGet, (fn) => (r) => getPrototype(b.functionOperations, fn, r), CARRIER);
+  };
 
 /** IsConstructor of `value`, a Proxy or a function: `then` where its innermost target is one (§10.5.14 step 7), no trap run. */
 export const whereBaseConstructs =
@@ -128,7 +86,17 @@ export function proxyConstruct(
           r,
           CARRIER,
         ),
-      forward: (target) => forwardedConstruct(b, instr, target, vector, newTarget),
+      // (§10.5.13 step 7) new.target is passed on, not reset to the target.
+      forward: (target) =>
+        constructList(
+          b.functionOperations,
+          instr,
+          target,
+          vector,
+          newTarget,
+          () => (s) => b.abort(instr, "a forwarded proxy with a built-in constructor", s),
+          { readPrototype: prototypeReader(b, instr) },
+        ),
     });
   };
   const collected = withList(construct);

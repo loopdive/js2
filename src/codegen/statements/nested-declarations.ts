@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Nested declaration lowering, hoisting, default parameters, and `arguments`. */
+import { resultSlotOf } from "../strict-eq-stale-type.js";
 import { ts } from "../../ts-api.js";
 import { widenJsDefaultGuessSlot } from "../js-default-param-type-guess.js";
 import { isVoidType, unwrapPromiseType } from "../../checker/type-mapper.js";
@@ -1521,7 +1522,9 @@ function compileNestedFunctionDeclarationInScope(
     if (!isVoidType(retType)) {
       ensureStructForType(ctx, retType);
       const inferredReturn = widenMixedUndefinedReturn(retType, resolveWasmType(ctx, retType));
-      returnType = functionReturnsPreInitVarValue(ctx, stmt) ? { kind: "externref" } : inferredReturn;
+      returnType = functionReturnsPreInitVarValue(ctx, stmt)
+        ? { kind: "externref" }
+        : resultSlotOf(ctx, stmt, inferredReturn);
     }
   }
   if (asyncDecision !== null) {
@@ -3120,7 +3123,7 @@ export function hoistFunctionDeclarations(
         if (isAsync) rt = unwrapPromiseType(rt, ctx.checker);
         if (!isVoidType(rt)) {
           ensureStructForType(ctx, rt);
-          resultType = widenMixedUndefinedReturn(rt, resolveWasmType(ctx, rt));
+          resultType = resultSlotOf(ctx, stmt, widenMixedUndefinedReturn(rt, resolveWasmType(ctx, rt)));
         }
       }
       const funcTypeIdx = addFuncType(ctx, paramTypes, resultType ? [resultType] : [], `${funcName}_type`);

@@ -163,14 +163,15 @@ export interface ProxyArms {
 /**
  * (#8158) The operands of an `Object` trap's internal method after the proxy: [[GetOwnProperty]]'s property key;
  * (#8166) [[DefineOwnProperty]]'s key and the attributes object of its descriptor, and what a `false` answer of the
- * target's own [[DefineOwnProperty]] is: the TypeError (`Object.defineProperty`) or the answer (Reflect's).
+ * target's own [[DefineOwnProperty]] is: the TypeError (`Object.defineProperty`) or the answer (Reflect's); (#8211) [[SetPrototypeOf]]'s new prototype.
  */
+interface TrapOperands {
+  readonly getOwnPropertyDescriptor: readonly [key: IrValueId];
+  readonly defineProperty: readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure];
+  readonly setPrototypeOf: readonly [prototype: IrValueId];
+}
 export type ObjectTrapOperands = {
-  readonly [T in ObjectTrap]: T extends "getOwnPropertyDescriptor"
-    ? readonly [key: IrValueId]
-    : T extends "defineProperty"
-      ? readonly [key: IrValueId, attributes: IrValueId, failure: DefineFailure]
-      : readonly [];
+  readonly [T in ObjectTrap]: T extends keyof TrapOperands ? TrapOperands[T] : readonly [];
 };
 
 /** (#8166) A [[DefineOwnProperty]]'s `false`: DefinePropertyOrThrow's TypeError, or Reflect.defineProperty's answer. */
@@ -411,7 +412,8 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         (s) => [
           // The named Get needs the root descriptor even when the source reference to Object was folded.
           ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
-          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+          // (#8338) `toString` may be deleted from Function.prototype: the root's own is behind it.
+          ...objectRead(b, { recv: instr.recv, key: instr.key, kind: "function", name }, s, abort),
         ],
         abort,
       ),
@@ -1113,5 +1115,5 @@ export function unlessUnpinned(
 }
 
 /** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */
-const UNPINNED_KEY =
+export const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";

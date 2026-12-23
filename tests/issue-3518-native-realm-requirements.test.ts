@@ -87,6 +87,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.keys%",
       "%Object.preventExtensions%",
       "%Object.seal%",
+      "%Object.setPrototypeOf%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -102,6 +103,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Function.prototype.apply%",
       "%Function.prototype.bind%",
       "%Function.prototype.call%",
+      "%Function.prototype.toString%",
       // (#8589) OrdinaryHasInstance, held where the program reads @@hasInstance
       "%Function.prototype[@@hasInstance]%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
@@ -290,6 +292,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Math.atan%",
       "%Math.round%",
       "%Math.sign%",
+      "%Math.sin%",
+      "%Math.cos%",
+      "%Math.tan%",
       "%Math.exp%",
       "%Math.log%",
       "%Math.pow%",
@@ -315,6 +320,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Reflect.ownKeys%",
       "%Reflect.preventExtensions%",
       "%Reflect.set%",
+      "%Reflect.setPrototypeOf%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
       // (#8502) its two statics

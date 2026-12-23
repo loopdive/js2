@@ -4,7 +4,8 @@
  * BigInt conversions of RawBytesToNumeric and NumericToRawBytes (§25.1.3.14, §25.1.3.16), and the DataView accessors
  * over them. The bytes themselves are `realm-buffer-bodies.ts`'s, as for the Number elements.
  */
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildReadBigIntCarrierBody, type BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
 import { i32Const, i64Const, localGet, localSet } from "./emit-idioms.js";
@@ -23,7 +24,7 @@ const SIZE = 8;
  * The carrier (an externref) of the 64 bits in the i64 local `bits`, for the element type `element` pushes (0 is
  * signed): the narrow one but for an unsigned value of 2^63 or more, whose two limbs are the bits.
  */
-function carrierOfBits(types: BigIntCarrierTypes, bits: number, element: Instr[]): Instr[] {
+function carrierOfBits(types: BigIntCarrierTypes, bits: number, element: NeutralInstr[]): NeutralInstr[] {
   return [
     ...element,
     { op: "i32.eqz" },
@@ -44,9 +45,9 @@ function carrierOfBits(types: BigIntCarrierTypes, bits: number, element: Instr[]
         i64Const(32n),
         { op: "i64.shr_u" },
         { op: "i32.wrap_i64" },
-        { op: "array.new_fixed", typeIdx: types.limbs, length: 2 },
-        { op: "struct.new", typeIdx: types.wide },
-        { op: "extern.convert_any" },
+        { op: "sequence.new_fixed", type: types.limbs, length: 2 },
+        { op: "record.new", type: types.wide },
+        { op: "value.from_object" },
       ],
     },
   ];

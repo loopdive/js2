@@ -4,9 +4,8 @@ import { preparedValidationEnabled } from "../../shared/contracts/prepared-valid
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import {
-  bindsRealm,
+  globalObjectOwner,
   moduleInitPlanFields,
-  startupScripts,
   type IrModuleInitPlan,
   type IrModuleInitBindingIntent,
 } from "./startup.js";
@@ -438,11 +437,9 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
-  const scripts = startupScripts(program.startup);
-  const realmPlans = program.startup.filter(bindsRealm);
+  const globalOwner = globalObjectOwner(program.startup, program.inventory.sources);
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
-    const ownsOnlyRealm = source.kind === "entry" && realmPlans.length === 1 && realmPlans[0] === plan;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
     const original = program.inventory.terminalUnits.filter(
       (unit) => unit.sourceId === source.id && unit.kind === "module-init",
@@ -469,7 +466,7 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          scripts.length !== 1
+          (plan.invocation.kind === "called" ? globalOwner === undefined : plan !== globalOwner)
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);
@@ -484,8 +481,8 @@ function validateCompleteProgram(program: PreparedIrProgram, options?: IrVerific
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
   for (const projection of program.runtime) {
-    if (program.runtimeSupport !== undefined && (projection.backend !== "wasmgc" || projection.target !== "standalone"))
-      invalid("formatter runtime support requires a wasmgc:standalone projection");
+    if (program.runtimeSupport !== undefined && projection.target !== "standalone")
+      invalid("formatter runtime support requires a standalone projection");
     const key = `${projection.backend}:${projection.target}`;
     if (projections.has(key)) invalid(`program duplicates runtime projection ${key}`);
     projections.add(key);

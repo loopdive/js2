@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeStringLayout } from "./string-layouts.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import type { trimStringBounds } from "./string-whitespace.js";
 
@@ -10,7 +10,7 @@ export function buildStringTrimDefinition(
   layout: NativeStringLayout,
   flatten: FuncHandle,
   narrow: typeof trimStringBounds,
-): { locals: LocalDef[]; body: Instr[] } {
+): { locals: LocalDef[]; body: NeutralInstr[] } {
   const flat = layout.nativeStrTypeIdx,
     dataType = layout.nativeStrDataTypeIdx;
   const data = 2,
@@ -26,16 +26,16 @@ export function buildStringTrimDefinition(
       { name: "code", type: { kind: "i32" } },
     ],
     body: [
-      ...neutralToGc(flattenStringParam(layout.anyStrTypeIdx, flatten)),
+      ...flattenStringParam(layout.anyStrTypeIdx, flatten),
       { op: "local.set", index: 1 },
       { op: "local.get", index: 1 },
-      { op: "struct.get", typeIdx: flat, fieldIdx: 2 },
+      { op: "record.get", type: flat, field: 2 },
       { op: "local.set", index: data },
       { op: "local.get", index: 1 },
-      { op: "struct.get", typeIdx: flat, fieldIdx: 1 },
+      { op: "record.get", type: flat, field: 1 },
       { op: "local.tee", index: start },
       { op: "local.get", index: 1 },
-      { op: "struct.get", typeIdx: flat, fieldIdx: 0 },
+      { op: "record.get", type: flat, field: 0 },
       { op: "i32.add" },
       { op: "local.set", index: end },
       ...narrow(dataType, data, start, end, code),
@@ -44,8 +44,8 @@ export function buildStringTrimDefinition(
       { op: "i32.sub" },
       { op: "local.get", index: start },
       { op: "local.get", index: data },
-      { op: "struct.new", typeIdx: flat },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: flat },
+      { op: "value.from_object" },
     ],
   };
 }

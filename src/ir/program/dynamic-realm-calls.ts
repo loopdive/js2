@@ -62,6 +62,34 @@ export function realmCall(
   };
 }
 
+/**
+ * (#8211) The realm's Object.prototype into `result`, as a new object's link: naming the intrinsic would have the realm
+ * hold the root's methods, which a program that does not read them has no answers for.
+ */
+export function objectRoot(b: Pick<RealmErrorBuilders, "fresh">, result: IrValueId): IrInstr[] {
+  const plain = b.fresh();
+  return [realmCall("js.object.create-default", [], plain), realmCall("js.object.get-prototype-of", [plain], result)];
+}
+
+/** `heir` where `value`, an object, inherits the object `prototype` puts into a result, else `other`. */
+export const whereInherits =
+  (
+    b: Pick<ChainBuilders, "fresh" | "branch">,
+    value: IrValueId,
+    prototype: Arm,
+    heir: Arm,
+    other: Arm,
+    resultType?: IrType,
+  ): Arm =>
+  (r) => {
+    const [object, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...prototype(object),
+      realmCall("js.object.inherits", [value, object], inherits),
+      b.branch(inherits, heir, other, r, resultType),
+    ];
+  };
+
 /** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
   symbol: string,
@@ -382,6 +410,13 @@ export const COPY_DATA_PROPERTIES_HELPER = "__ir_copy_data_properties";
 
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
+/**
+ * (#8593) What a [[Construct]] with a newTarget writes around the step that allocates the built-in's object, `make`:
+ * GetPrototypeFromConstructor before it and the link to that prototype after it.
+ */
+export type Allocation = (make: Arm) => Arm;
+/** The allocation of a constructor's own `new`: `make` gives the object the realm's prototype. */
+export const ownAllocation: Allocation = (make) => make;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];

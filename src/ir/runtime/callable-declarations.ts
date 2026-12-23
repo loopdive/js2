@@ -9,6 +9,7 @@ import {
   type RuntimeHostCapabilityValueType,
 } from "./host-capabilities.js";
 import {
+  RUNTIME_BACKENDS,
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
   type RuntimeFeature,
   type RuntimeProviderDefinition,
@@ -101,9 +102,7 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDERS: readonly RuntimeProviderDefiniti
     dependencies: Object.freeze([]),
     hostCapabilities: Object.freeze([]),
     supportedTargets: Object.freeze(["standalone", "wasi"] as const),
-    // The existing native constructor builds a WasmGC Error struct and
-    // converts it to externref. Its name does not establish a linear adapter.
-    supportedBackends: Object.freeze(["wasmgc"] as const),
+    supportedBackends: RUNTIME_BACKENDS,
     implementation: Object.freeze({ kind: "runtime-callable", symbol: "__new_ReferenceError" } as const),
   }),
 ]);

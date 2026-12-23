@@ -103,12 +103,7 @@ var out = String(cyclic && json({ a: [1] }) === '{"a":[1]}');
   );
 }, 360000);
 
-it("aborts at run time for a replacer or space, and for a one-argument call without a JSON text", async () => {
-  await abortsAtRunTime(
-    `var stringify = JSON.stringify; stringify({ a: 1 }, function (k, v) { return v; }, 2);`,
-    runnerOptions(),
-    "JSON.stringify with a replacer or space",
-  );
+it("aborts at run time for a one-argument call without a JSON text", async () => {
   await abortsAtRunTime(
     `JSON.stringify(undefined);`,
     runnerOptions(),

@@ -257,8 +257,11 @@ export interface ProgramObjects {
   readonly derivedClasses?: true;
   /** (#8360) The source names `rawJSON`, so a value may be a raw JSON object. */
   readonly rawJson?: true;
-  /** (#8441) The realm constructors a class names as its heritage, whose object a `super(…)` makes. */
-  readonly builtinHeritages?: ReadonlySet<HeritageConstructor>;
+  /**
+   * The realm constructors whose object may take another constructor's `prototype`: (#8441) those a class names as its
+   * heritage, whose object a `super(…)` makes, and (#8593) those a `Reflect.construct` names as its target.
+   */
+  readonly newTargetConstructors?: ReadonlySet<HeritageConstructor>;
   readonly mathOwnProperties?: boolean;
   /** The constructor escapes and no call bypasses a static property read anywhere in this program. */
   readonly mutableObjectStatics?: boolean;
@@ -310,11 +313,13 @@ export interface ProgramObjects {
   /**
    * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
    * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
-   * tag), calls the folded `Object.create`, or (#8462) holds a literal's `__proto__: value`, whose object's chain may
-   * not end at the root.
+   * tag), calls the folded `Object.create`, (#8462) holds a literal's `__proto__: value`, whose object's chain may
+   * not end at the root, or (#8211) changes one (`setsPrototypeOf`).
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /** (#8211) Object's or Reflect's `setPrototypeOf` may run: an object's [[Prototype]] may not be the one it was made with. */
+  readonly setsPrototypeOf: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
@@ -420,6 +425,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  setsPrototypeOf: false,
   regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
