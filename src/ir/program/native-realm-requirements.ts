@@ -70,6 +70,8 @@ import {
   GENERATOR_OBJECT_IDS,
   DEFAULT_ITERATORS,
   iteratorNextId,
+  ITERATOR_STATIC_IDS,
+  LAZY_ITERATOR_IDS,
   ITERATOR_PROTOTYPE_ID,
   ITERATOR_PROTOTYPE_ITERATOR_ID,
   HAS_INSTANCE_ID,
@@ -100,6 +102,7 @@ import {
   IS_ARRAY_ID,
   ITERATOR_OBJECTS,
   ITERATOR_OBJECT_KINDS,
+  LAZY_ITERATOR_OBJECTS,
   OBJECT_PROTOTYPE_ID,
   REALM_OBJECT_ROWS,
   iteratorPrototypeId,
@@ -267,6 +270,7 @@ const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "ar
 const CHAIN_FEATURES: ReadonlySet<string> = new Set([
   "js.object.get",
   "js.object.set",
+  "js.object.set-primitive",
   "js.object.has",
   "js.object.unheld",
 ]);
@@ -453,11 +457,16 @@ const pinnedMembers =
   };
 /**
  * (#8121) The iterator helpers a key of the program reaches on %IteratorPrototype%, which both iterator families' chains
- * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too.
+ * pass: each held instead of missing; (#8358) and %Iterator%'s statics, which a list of its own names reaches too, and
+ * (#8361) those the built-in caller compares its callee with.
  */
-const iteratorHelpers = (uses: readonly Use[]): readonly string[] => {
+const iteratorHelpers = (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
   const methods = pinDataMethods(uses);
-  return [...methods(ITERATOR_PROTOTYPE_ID, "computed"), ...methods(ITERATOR_ID, "static")];
+  return [
+    ...methods(ITERATOR_PROTOTYPE_ID, "computed"),
+    ...methods(ITERATOR_ID, "static"),
+    ...ITERATOR_STATIC_IDS.filter((id) => named.has(id)),
+  ];
 };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
@@ -720,6 +729,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [...ITERATOR_BASE, ...iteratorObjectIds(kind)],
     pinned: iteratorHelpers,
   })),
+  // (#8361) The iterator helper objects.
+  {
+    members: LAZY_ITERATOR_IDS,
+    contracts: new Set(Object.values(LAZY_ITERATOR_OBJECTS).map(({ create }) => create)),
+    base: [...ITERATOR_BASE, ...LAZY_ITERATOR_IDS],
+    pinned: iteratorHelpers,
+  },
   // The iterator and native getter identity tests read these functions directly, even when the
   // corresponding owner is absent. A symbol property on a held owner also retains its value below.
   {
@@ -732,7 +748,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set<string>(),
     base: [],
   },
-  // (#8039) Proxy: the constructor and `revocable`, with the carrier its proxies are and the TypeErrors of its traps.
+  // (#8039) Proxy: the constructor, `revocable` and (#8254) the revokers' algorithm, with the carrier its proxies are and the TypeErrors of its traps.
   {
     members: familyIntrinsics(["Proxy"]),
     contracts: new Set([
@@ -740,7 +756,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.is-proxy",
       "js.object.proxy-target",
       "js.object.proxy-handler",
+      "js.object.create-linked",
+      "js.object.proxy-link",
       "js.object.proxy-callable",
+      "js.object.proxy-revoke",
     ]),
     base: familyIntrinsics(["Proxy"]),
     throws: ["%TypeError%"],

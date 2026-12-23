@@ -979,26 +979,20 @@ export interface CompileOptions {
    */
   importMemory?: { module: string; min?: number };
   /**
-   * (#2796) Differential-test-harness fidelity flag. In the default JS-host
-   * (WasmGC) target, top-level module code runs via the wasm `start` section —
-   * i.e. DURING `WebAssembly.instantiate`, BEFORE the host can call
-   * `setInstance(instance)`. Top-level code that introspects WasmGC
-   * structs (`for…in` / `Object.keys` over a runtime-shaped object) needs the
-   * `__struct_field_names` / `__sget_*` exports, which only exist once the
-   * instance is constructed — so during the start section they resolve to
-   * nothing and a `for…in` enumerates zero keys. The standalone/WASI path does
-   * NOT hit this: it runs top-level code via an explicitly-called `_start`
-   * export AFTER instantiation, when every export is reachable.
+   * (#2796) Run top-level code from an exported `__module_init` instead of the
+   * Wasm `start` section, so the host calls it after instantiation, once the
+   * instance is wired (`setInstance`; the differential-test harness,
+   * `scripts/diff-test.ts`, needs this for its host lane). Default `false`:
+   * top-level code runs in the `start` section.
    *
-   * When `true`, emit the top-level `__module_init` as an EXPORT and do NOT run
-   * it via the wasm `start` section, so the host can invoke
-   * `instance.exports.__module_init()` AFTER wiring `setInstance` — symmetric
-   * with the standalone `_start` model. The differential-test harness
-   * (`scripts/diff-test.ts`) sets this so the HOST lane runs top-level code with
-   * the same fully-wired runtime the standalone lane uses, rather than tripping
-   * over an exports-timing artifact of the harness. Default `false` →
-   * byte-identical output (top-level runs in the wasm `start` section) for every
-   * other consumer (website, playground, test262, library users).
+   * The host's contract (#8016): call `__module_init` once, then the exports.
+   * A standalone module of the Prepared whole-program path keeps it itself: an
+   * export called before `__module_init` has finished traps; a second
+   * `__module_init` returns without running top-level code again; after one
+   * that threw or trapped, every exported function of the program and every
+   * further `__module_init` trap. Exported variables stay readable, the
+   * runtime's own exports (`__stdout_*`) callable. The Linear backend and the
+   * legacy path do not enforce it: a second call runs top-level code again.
    */
   deferTopLevelInit?: boolean;
   /**

@@ -7,6 +7,7 @@ import {
   buildIsProxyDefinition,
   buildProxyCallableDefinition,
   buildProxyCreateDefinition,
+  buildProxyRevokeDefinition,
   buildProxySlotDefinition,
   createProxyCarrierType,
   type ProxyOperand,
@@ -58,7 +59,15 @@ function carrier({ proxies }: ProxyCarrier, tx: PhysicalModuleReservations): num
   return tx.physicalIndex(proxies);
 }
 
-/** The rows of `js.object.is-proxy` and `js.object.proxy-*`. */
+/** The creation of a proxy, or (`linked`) of an object whose prototype is one: with its private elements, where held. */
+const createBody = (linked: boolean) => (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
+  buildProxyCreateDefinition(
+    carrier(d, tx),
+    linked,
+    d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
+  );
+
+/** The rows of `js.object.is-proxy`, `js.object.proxy-*` and `js.object.create-linked`. */
 export const PROXY_ROWS = {
   "js.object.is-proxy": {
     signature: { params: [EXT], results: [I32] },
@@ -66,11 +75,7 @@ export const PROXY_ROWS = {
   },
   "js.object.proxy-create": {
     signature: { params: [EXT, EXT], results: [EXT] },
-    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) =>
-      buildProxyCreateDefinition(
-        carrier(d, tx),
-        d.layouts.privateElements ? [{ op: "call", funcIdx: d.storage.createNull.handle }] : [],
-      ),
+    body: createBody(false),
   },
   "js.object.proxy-target": {
     signature: { params: [EXT], results: [EXT] },
@@ -79,6 +84,18 @@ export const PROXY_ROWS = {
   "js.object.proxy-handler": {
     signature: { params: [EXT], results: [EXT] },
     body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "handler"),
+  },
+  "js.object.create-linked": {
+    signature: { params: [EXT, EXT, EXT], results: [EXT] },
+    body: createBody(true),
+  },
+  "js.object.proxy-link": {
+    signature: { params: [EXT], results: [EXT] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxySlotDefinition(carrier(d, tx), "link"),
+  },
+  "js.object.proxy-revoke": {
+    signature: { params: [EXT, EXT], results: [] },
+    body: (d: ProxyDependencies, tx: PhysicalModuleReservations) => buildProxyRevokeDefinition(carrier(d, tx)),
   },
   "js.object.proxy-callable": {
     signature: { params: [EXT], results: [I32] },

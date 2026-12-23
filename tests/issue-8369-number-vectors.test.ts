@@ -93,6 +93,10 @@ const VECTORS: Record<string, string> = {
   "arguments of Math functions": `const a = []; a.push(5); a.push(2); const x = a[0], y = a[1]; return Math.max(x, y) * 10 + Math.sqrt(x - 1);`,
   "two arrays of one name in sibling blocks": `const b = []; const c = []; b.push(5); { const x = b; x.length; } { const x = c; x.push(1); x.push(2); } return b[1] * 1 === 1 ? 1 : b.length * 10 + c.length;`,
   "a counter that steps by a fraction": `const a = []; for (let i = 1; i < 5; i++) a.push(i); let s = 0; for (let i = 0; i < 4; i += 0.5) { const y = a[i] * 2; if (y !== y) s++; } return s;`,
+  "a stored value that makes the array larger": `const a = []; for (let i = 0; i < 4; i++) a.push(i); const c = a.length; a[0] = c > 2 ? a.push(5) : 0; return a[0] * 10 + a.length;`,
+  "an added value that makes the array larger": `const a = []; for (let i = 0; i < 4; i++) a.push(i); const c = a.length; a[1] += c > 2 ? a.push(5) : 0; return a[1] * 10 + a.length;`,
+  "stored values that make the array larger, in a loop": `const a = []; for (let i = 0; i < 4; i++) a.push(i); const c = a.length; for (let i = 0; i < 4; i++) a[i] = i % 2 ? a.push(i) : 1 + (i > 1 ? a.push(9) : 3); let s = 0; for (let i = 0; i < a.length; i++) s = s * 11 + a[i]; return s;`,
+  "an element read by an index that makes the array larger": `const a = []; for (let i = 0; i < 4; i++) a.push(i); const c = a.length; return a[c > 2 ? a.push(5) - 1 : 0] * 10 + a.length;`,
 };
 
 /** Programs whose functions return a number of a vector, and elsewhere another value; then what `run` does with it. */
