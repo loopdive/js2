@@ -46,7 +46,7 @@ out += "," + "a b c".replace(/ /g, "|") + "," + "0x_ff".replace(/_/g, "") + "," 
 );
 
 it(
-  "preserves the Prepared protocol refusal if the RegExp prototype was changed before a literal no-match",
+  "honours or refuses a RegExp prototype that was changed before a literal no-match",
   async () => {
     const source = `function clean(s) { return s.replace(/_/g, ""); }
 var out = clean("ab");`;
@@ -56,10 +56,10 @@ var out = clean("ab");`;
       "String.prototype.replace on a RegExp with an own property besides lastIndex",
       freshRealmOut,
     );
-    await abortsAtRunTime(
+    await agreesWithNode(
       source + ' RegExp.prototype[Symbol.replace] = function () { return "changed"; }; out = clean("ab");',
+      true,
       deferred(),
-      "a Symbol.replace key reaches an unmodelled builtin object",
       freshRealmOut,
     );
   },

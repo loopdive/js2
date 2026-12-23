@@ -308,7 +308,8 @@ it("forwards truth through guarded return wrappers and preserves arbitrary repla
     for (const fn of privateReturns) {
       const calls: number[] = [];
       walkInstructionDag(fn.body, (op) => {
-        if (op.op === "call") calls.push(absoluteFuncIndex(mod, op.funcIdx));
+        // (#8731) A call in return position is a tail call.
+        if (op.op === "call" || op.op === "return_call") calls.push(absoluteFuncIndex(mod, op.funcIdx));
       });
       expect(calls).not.toContain(truth);
       expect(

@@ -8,6 +8,7 @@ import {
 import { projectMethodSubtypes } from "../src/backend/wasmgc/program/method-subtypes.js";
 import { canonicalTypes } from "../src/backend/wasmgc/program/canonical-gc-types.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { InvocationContextSlots } from "../src/wasm/model/module-records.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, localTee as tee } from "../src/runtime/wasmgc/values/emit-idioms.js";
@@ -65,13 +66,14 @@ function fixture(alias = false) {
     ],
   });
   mod.exports.push({ name: "probe", desc: { kind: "func", index: 3 } });
+  const invocationContext: InvocationContextSlots = { globals: [0, 0, 0], constructRecord: [], adapters: [] };
   const sites = guardedEntrySites({
     undefinedGlobal: 0,
     dispatchers: [{ handle: 2, arity: 0 }],
     targets: [0, 1].map((handle) => ({ handle, allocation: base(handle), self: 0, arity: 0 })),
   });
   walkInstructionDag(mod.functions[3]!.body, sites.inspect);
-  return guardSourceEntries(mod, sites, [0, 0, 0, 0]);
+  return guardSourceEntries({ ...mod, invocationContext }, sites, [0, 0, 0, 0]);
 }
 
 function verify(binary: Uint8Array) {

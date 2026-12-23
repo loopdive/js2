@@ -61,7 +61,7 @@ export function finalizeInternalGcProgram<M extends ClosedProjection>(
   };
   const training = profiling && {
     ...profiling,
-    fingerprint: (baseline: M) => profiling.fingerprint(project(baseline)),
+    fingerprint: (baseline: M) => profiling.fingerprint(replaceTailFrames(project(baseline))),
   };
   const projected = applyTruthinessProfile(
     mod,

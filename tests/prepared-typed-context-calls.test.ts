@@ -12,6 +12,7 @@ import {
 } from "../src/backend/wasmgc/program/guarded-prototype-methods.js";
 import { preparedCallTargets, registerCallTargetProfile } from "../src/backend/wasmgc/program/call-target-profile.js";
 import { walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import type { InvocationContextSlots } from "../src/wasm/model/module-records.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { createEmptyModule, type Instr } from "../src/ir/types.js";
 import { i32Const as n, localGet as get, localSet as set } from "../src/runtime/wasmgc/values/emit-idioms.js";
@@ -32,6 +33,7 @@ const branch = (then: Instr[], alternate: Instr[]): Instr => ({
   else: alternate,
 });
 const resources = { undefinedGlobal: 0, dispatchers: [{ handle: 0, arity: 1 }], targets: [] };
+const invocationContext: InvocationContextSlots = { globals: [0, 0, 0], constructRecord: [], adapters: [] };
 
 function fixture() {
   const mod = createEmptyModule();
@@ -386,7 +388,7 @@ it("guards profiled direct calls by the live closure tag and keeps argument-obse
   ]);
   const entrySites = guardedEntrySites(linked, profile);
   for (const fn of mod.functions) walkInstructionDag(fn.body, entrySites.inspect);
-  const guarded = guardSourceEntries(mod, entrySites, [0, 0, 0, 1, 0, 0, 7, 7]);
+  const guarded = guardSourceEntries({ ...mod, invocationContext }, entrySites, [0, 0, 0, 1, 0, 0, 7, 7]);
   specializeTypedContextCalls(guarded, linked, 1, [], profile);
   const direct = new Set<number>();
   walkInstructionDag(guarded.functions[2]!.body, (op) => {
@@ -454,7 +456,7 @@ it("loads a shared private tag once and sends an unexpected tag to the common fa
   ];
   const entries = guardedEntrySites(linked, profile);
   for (const fn of mod.functions) walkInstructionDag(fn.body, entries.inspect);
-  const guarded = guardSourceEntries(mod, entries, [0, 0, 0, 1, 0, 0, 1, 1, 0]);
+  const guarded = guardSourceEntries({ ...mod, invocationContext }, entries, [0, 0, 0, 1, 0, 0, 1, 1, 0]);
   specializeTypedContextCalls(guarded, linked, 1, [], profile);
   const tags = new Set<number>();
   walkInstructionDag(guarded.functions[5]!.body, (op) => {
