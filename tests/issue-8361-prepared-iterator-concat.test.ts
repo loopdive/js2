@@ -59,6 +59,16 @@ var c = I.concat(o, o); note(gets); note(all(c)); note(gets); note(thrown(functi
       `${"TypeError ".repeat(9)}2 true true 2,2 2 TypeError 3`,
     ],
     [
+      "opens an iterable whose method is a proxy of a function",
+      `var o = {}; o[Symbol.iterator] = new Proxy(function () { return [this === o, 2][Symbol.iterator](); }, {}); note(all(I.concat(o, [3])));`,
+      "true,2,3",
+    ],
+    [
+      "refuses an iterable whose method is a proxy of a plain object",
+      `note(thrown(function () { I.concat({ [Symbol.iterator]: new Proxy({}, {}) }); }));`,
+      "TypeError",
+    ],
+    [
       "what opening, next, done, value or the close throws ends it and closes nothing more",
       `var closed = function () { log.push("closed"); return {}; };
 [{ [Symbol.iterator]: function () { return 1; } }, { [Symbol.iterator]: function () { throw "open"; } }, from(function () { return 1; }, closed), from(function () { throw "next"; }, closed),

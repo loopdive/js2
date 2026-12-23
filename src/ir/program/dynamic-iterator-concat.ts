@@ -27,7 +27,7 @@ const isIterable = (kind: CarrierKind): boolean => isOrdinaryObject(kind) || kin
 function openMethod(b: ObjectStaticBuilders, instr: IrInstr, item: IrValueId, result: IrValueId): IrInstr[] {
   const notIterable: Arm = (r) => typeErrorAnswer(b, instr, `${CONCAT} item is not iterable`, r);
   const callable = (method: IrValueId): Arm => {
-    const test = b.holds(instr, method, ["function"]);
+    const test = b.callable(instr, method);
     return (r) => [...test.instrs, b.branch(test.cond, (s) => [carried(method, s)], notIterable, r, CARRIER)];
   };
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
