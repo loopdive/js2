@@ -305,6 +305,7 @@ interface BuiltinGlobalFacts {
     lexicalEvalSources?: ReadonlySet<ts.SourceFile>,
   ) => (identifier: ts.Identifier) => UnboundGlobalName | undefined;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly mayReadComputedKey: (name: string) => boolean;
 }
 
 const programFacts = new WeakMap<readonly ts.SourceFile[], BuiltinGlobalFacts>();
@@ -325,7 +326,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
     !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
-  const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
+  const { writtenKeys, ambiguousGlobalReads, unspelledReadKeys } = realmMemberFacts(writes, bindings, createIsBuiltin);
   const mayWriteKey = (name: string, closedSites: ReadonlySet<ts.Node>): boolean =>
     ambiguousGlobalReads ||
     writtenKeys?.has(name) !== false ||
@@ -395,6 +396,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         pristine(identifier)
       );
     },
+    mayReadComputedKey: (name) => unspelledReadKeys?.has(name) !== false,
   };
   programFacts.set(sourceFiles, facts);
   return facts;
@@ -438,6 +440,14 @@ function ancestorScopes(node: ts.Node): ts.Node[] {
   for (let current = node.parent; current; current = current.parent)
     if (ts.isFunctionLike(current) || ts.isSourceFile(current)) scopes.push(current);
   return scopes;
+}
+
+/** (#8496) Whether a read by key (`o[k]`, a pattern's computed key) in the sources whose key is no literal may evaluate it to `name`. */
+export function mayReadComputedKey(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (name: string) => boolean {
+  return builtinGlobalFacts(checker, sourceFiles).mayReadComputedKey;
 }
 
 /** Whether code in the closed program could write this property of the global object through a receiver alias. */

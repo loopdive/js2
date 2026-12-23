@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7628) The values a key expression may evaluate to, as a bounded set. One evaluator for two callers: the realm write
- * scan (`realm-member-writes.ts`), which resolves names and asks whether a computed read may name a key writer, and
- * the Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value.
+ * (#7628) The values a key expression may evaluate to, as a bounded set. One evaluator for three callers: the realm write
+ * scan (`realm-member-writes.ts`), which resolves names and asks whether a computed read may name a key writer, (#8496)
+ * the scan for RegExp operands (`regexp-pattern-operands.ts`), which asks the same of the names it looks for, and the
+ * Prepared accessor key (`class-accessor-safety.ts`), which resolves no name and takes one exact value.
  */
 import { ts } from "../../ts-api.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 
 /** Any Number or BigInt. */
 const SOME_NUMBER = Symbol("some number");
-/** Any string longer than the longest key writer name: concatenation only grows it, so it never names a writer. */
+/** Any string longer than the longest name asked for: concatenation only grows it, so it never becomes one. */
 const LONG_STRING = Symbol("long string");
 export type KeyValue = string | number | typeof SOME_NUMBER | typeof LONG_STRING;
 /** The values, or `undefined` for any value. */
@@ -18,12 +19,13 @@ export type KeyValues = ReadonlySet<KeyValue> | undefined;
 /** A set past this size is any value: it bounds both a name's chain in a fixed point and one `+`'s pairs. */
 const CAP = 64;
 /**
- * `"getOwnPropertyDescriptors".length`, the longest key writer name. The writer names also contain none of the texts
- * `undefined`, `NaN`, `function`, `class` and `[object`: so the domain may leave out the value a `var` holds before its
+ * `"getOwnPropertyDescriptors".length`, the longest name a caller asks for. The names asked for also contain none of
+ * the texts `undefined`, `NaN`, `function`, `class` and `[object`: so the domain may leave out the value a `var` holds before its
  * initializer runs (`undefined`, or the realm's global property of that name), whose text or sum contains one of them,
- * and no operator of the domain removes text.
+ * and no operator of the domain removes text. A caller that asks for a new name has to check both for it: at most this
+ * long, and none of those texts in it.
  */
-const LONGEST_WRITER_NAME = 25;
+const LONGEST_ASKED_NAME = 25;
 
 const ARITHMETIC: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.MinusToken,
@@ -158,14 +160,14 @@ export function exactKey(values: KeyValues): string | undefined {
   return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
 }
 
-/** `values` as a name holds them: a number is `SOME_NUMBER`, a string longer than any writer name `LONG_STRING`. */
+/** `values` as a name holds them: a number is `SOME_NUMBER`, a string longer than any asked name `LONG_STRING`. */
 export function widen(values: KeyValues): KeyValues {
   if (!values) return undefined;
   return new Set(
     [...values].map((value) =>
       typeof value === "number"
         ? SOME_NUMBER
-        : typeof value === "string" && value.length > LONGEST_WRITER_NAME
+        : typeof value === "string" && value.length > LONGEST_ASKED_NAME
           ? LONG_STRING
           : value,
     ),

@@ -50,6 +50,7 @@ import { legalizeDynamicAllocations } from "../program/dynamic-carrier-types.js"
 import { retargetNumberToString } from "../program/number-to-string-target.js";
 import { programObjects } from "../objects/source-plain-objects.js";
 import { readsCatchPayload } from "../bindings/catch-payload.js";
+import { onlyRegExpPatterns } from "../regexp/regexp-pattern-operands.js";
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { isNewTargetObserver } from "../../shared/new-target-reads.js";
 import { realmObjectOf } from "../program/builtin-prototype-keys.js";
@@ -60,6 +61,7 @@ import {
   type UnboundGlobalName,
   foldsBuiltinMember,
   GLOBAL_ALIASES,
+  mayReadComputedKey,
   pristineBuiltinGlobal,
   mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
@@ -118,7 +120,7 @@ import {
   readsAmbientThisGlobal,
 } from "../../shared/body-references-own-this.js";
 import { sourceRunsDynamicCode } from "../../shared/intrinsic-prototype-writes.js";
-import { makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
+import { checkerOracleOf, makeIrAmbientBindingPredicate } from "../modules/module-bindings.js";
 import {
   planSourceGoal,
   planTopLevelThis,
@@ -199,6 +201,14 @@ export const stringTypedOf =
   (checker: ts.TypeChecker) =>
   (node: ts.Expression): boolean =>
     mayBeString(checker.getTypeAtLocation(node));
+
+/** (#8496) `programObjects`' `onlyRegExpPatterns`. */
+const onlyRegExpPatternsOf =
+  (checker: ts.TypeChecker, sourceFiles: readonly ts.SourceFile[], oracle: TypeOracle | undefined) => (): boolean =>
+    onlyRegExpPatterns(sourceFiles, {
+      constInitializerOf: (id) => (oracle ?? checkerOracleOf(checker)).constInitializerOf(id),
+      mayReadComputedKey: mayReadComputedKey(checker, sourceFiles),
+    });
 
 /**
  * (#8588) Whether `checker` resolves the member `name` names to a property only the program declares, none of the
@@ -665,6 +675,7 @@ export function programDynamicContracts(
       stringTyped: stringTypedOf(checker),
       declaresMember: declaresMemberOf(checker),
       moduleNamespaces: declarationValues.some(ts.isSourceFile),
+      onlyRegExpPatterns: onlyRegExpPatternsOf(checker, sourceFiles, input.oracle),
     },
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.

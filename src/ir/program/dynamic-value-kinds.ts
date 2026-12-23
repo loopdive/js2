@@ -307,6 +307,8 @@ export interface ProgramObjects {
   readonly createsFromPrototype: boolean;
   /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
+  /** (#8496) Every pattern the source gives `match` or `search` is a RegExp (`regexp-pattern-operands.ts`). */
+  readonly onlyRegExpPatterns: boolean;
 }
 export type RegExpMatchPart = "indices";
 
@@ -403,6 +405,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   wrappers: new Set<NativeWrapperConstructor>(),
   familyPrototypes: new Set<FamilyPrimitive>(),
   mayHoldStringObjects: false,
+  onlyRegExpPatterns: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
