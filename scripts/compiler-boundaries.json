@@ -2318,6 +2318,14 @@
       "nextBoundary": "The dense-array fill and reduction shapes from-ast lowers without a growing array; pure AST questions that move with from-ast's frontend half."
     },
     {
+      "path": "src/ir/bindings/global-typeof.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "from-ast's half of the constant typeof of a global, by its bare name or as a member of the global object (#8754); moves with identifier-read.ts."
+    },
+    {
       "path": "src/ir/bindings/identifier-read.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -12932,6 +12940,14 @@
       "nextBoundary": "Key the shared operand / write admissibility predicates on an IR operator enum instead of the TS SyntaxKind so the module leaves the frontend wrapper."
     },
     {
+      "path": "src/ir/analysis/condition-position.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7338",
+      "nextBoundary": "TypeScript-AST rule for the positions that ask a value only for its truth, shared by the wrapper constructions and from-ast (#8754); moves with the frontend inventory split."
+    },
+    {
       "path": "src/ir/analysis/carrier-expression.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15263,6 +15279,14 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/realm/valueless-global-vars.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7672",
+      "nextBoundary": "Source predicate of the Script vars that repeat a realm global and bind nothing (#7672); moves with script-var-properties.ts under frontend/ts."
     },
     {
       "path": "src/ir/realm/script-property-reference.ts",
@@ -19028,6 +19052,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/body-readers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/runtime-demands.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -19480,6 +19509,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-legacy-accessors.ts",
       "state": "clean",
       "layer": "ir-program"
     },

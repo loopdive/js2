@@ -57,12 +57,12 @@ import {
   VALUE_BUILTIN_NAMES,
   NATIVE_STRING_METHOD_NAMES,
   OBJECT_OF_PRIMITIVE,
-  isFamilyPrimitive,
   isHeritageConstructor,
   realmConstructorId,
+  VALUE_CONSTRUCTORS,
+  type RealmConstructor,
   realmObjectOf,
   familiesOfMethodValue,
-  type FamilyPrimitive,
   type HeritageConstructor,
   type RealmFamily,
   type RealmObject,
@@ -158,19 +158,23 @@ function methodValueSurvey(sourceFiles: readonly ts.SourceFile[]) {
 }
 
 /**
- * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value. (#8659) Either
+ * How a read of a realm constructor obtains an object of it: (#7561) `new X(…)` and `X.prototype` do at the read
+ * (`site`); (#8142) `X` read as a value (`[].map(String)`) is called or constructed through that value. (#8659) Either
  * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
  */
-function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
+function constructorUse(node: ts.Identifier, member: string | undefined): "value" | "site" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
   const access = node.parent;
-  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "wrapper" : undefined;
+  return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
-/** The family of the realm constructor `callee` names, if it names one. */
-const constructorFamily = (callee: ts.Expression): RealmFamily | undefined =>
-  ts.isIdentifier(callee) ? realmConstructorId(callee.text)?.family : undefined;
+/** The realm constructor `callee` names, if it names one. */
+const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
+  ts.isIdentifier(callee) ? realmConstructorId(callee.text) : undefined;
+
+/** Whether `ctor` runs GetIterator on an argument. */
+const iteratesArgument = (ctor: RealmConstructor | undefined): boolean =>
+  ctor?.family === "collection" || ctor?.family === "typedArray" || ctor?.name === "AggregateError";
 
 /** The constructor whose object `node` may make from an argument: a `new`'s, (#8441) or a class heritage's by `super`. */
 function argumentConstructor(node: ts.Node): ts.Expression | undefined {
@@ -184,10 +188,7 @@ function argumentConstructor(node: ts.Node): ts.Expression | undefined {
  */
 const iteratesValue = (node: ts.Node): boolean => {
   const ctor = argumentConstructor(node);
-  if (ctor !== undefined) {
-    const family = constructorFamily(ctor);
-    return family === "collection" || family === "typedArray";
-  }
+  if (ctor !== undefined) return iteratesArgument(namedConstructor(ctor));
   return (
     ts.isForOfStatement(node) ||
     ts.isSpreadElement(node) ||
@@ -207,7 +208,7 @@ const iteratesValue = (node: ts.Node): boolean => {
 function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return node.expression;
   if (ts.isNewExpression(node))
-    return constructorFamily(node.expression) === "collection" ? node.arguments?.[0] : undefined;
+    return namedConstructor(node.expression)?.family === "collection" ? node.arguments?.[0] : undefined;
   if (ts.isYieldExpression(node)) return node.asteriskToken && node.expression;
   if (ts.isVariableDeclaration(node)) return ts.isArrayBindingPattern(node.name) ? node.initializer : undefined;
   if (ts.isBinaryExpression(node))
@@ -217,7 +218,9 @@ function iteratedOperand(node: ts.Node): ts.Expression | undefined {
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
     const family =
-      ts.isPropertyAccessExpression(callee) && callee.name.text === "from" && constructorFamily(callee.expression);
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "from" &&
+      namedConstructor(callee.expression)?.family;
     return family === "array" || family === "typedArray" ? node.arguments[0] : undefined;
   }
   return ts.isElementAccessExpression(node) && iteratorKeyReceiver(node.argumentExpression) !== undefined
@@ -315,6 +318,8 @@ const DESCRIPTOR_READ = "getOwnPropertyDescriptor";
 /** (#8651) That read for every own key, on `Object` alone. */
 const DESCRIPTORS_READ = "getOwnPropertyDescriptors";
 const isDescriptorRead = (name: string | undefined): boolean => name === DESCRIPTOR_READ || name === DESCRIPTORS_READ;
+/** (#8725) The Object.prototype methods that answer an accessor's getter or setter itself. */
+const LOOKUP_METHODS = ["__lookupGetter__", "__lookupSetter__"];
 
 /** Whether `Object.<name>` makes a realm array of own keys: as its answer, or (#8651) to walk them. */
 const listsOwnProperties = (name: string | undefined): boolean =>
@@ -503,10 +508,13 @@ export function programObjects(
     if (builtinHeritage && isHeritageConstructor(builtinHeritage)) builtinHeritages.add(builtinHeritage);
     if (ts.isRegularExpressionLiteral(node))
       unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
-    if (ctor?.family === "wrapper" || ctor?.family === "symbol" || ctor?.family === "bigint") {
-      const use = wrapperUse(node as ts.Identifier, read?.member);
-      if (use !== undefined) wrappers.add(ctor.name);
-      if (use === "value" && ctor.family === "wrapper") methodValues.add(ctor.name);
+    const use = ctor && constructorUse(node as ts.Identifier, read?.member);
+    if (ctor !== undefined && use !== undefined) {
+      if (ctor.family === "wrapper" || ctor.family === "symbol" || ctor.family === "bigint") wrappers.add(ctor.name);
+      if (use === "value" && VALUE_CONSTRUCTORS.includes(ctor)) {
+        methodValues.add(ctor.name);
+        iterates ||= iteratesArgument(ctor);
+      }
     }
     if (ctor?.family === "object") {
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
@@ -631,7 +639,11 @@ export function programObjects(
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     ...(argumentLists ? { argumentLists: true as const } : {}),
     ...(listsOwnKeys ? { listsOwnKeys: true as const } : {}),
-    ...(readsDescriptors || [...heldStatics].some(isDescriptorRead) ? { readsDescriptors: true as const } : {}),
+    ...(readsDescriptors ||
+    [...heldStatics].some(isDescriptorRead) ||
+    LOOKUP_METHODS.some((m) => prototypeMethodNames.has(m))
+      ? { readsDescriptors: true as const }
+      : {}),
     ...(iteratorKey ? { iteratorKey: true as const } : {}),
     ...(delegatesYield ? { delegatesYield: true as const } : {}),
     ...(derivedClasses ? { derivedClasses: true as const } : {}),

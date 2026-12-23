@@ -9,8 +9,7 @@
  * OrdinaryObjectCreate(%Object.prototype%), the allocation an empty object literal uses; an object or a function is
  * itself; a string, number or Boolean is ToObject's wrapper of it (`js.object.create-wrapper`, whose prototype the
  * realm then holds). The argument is already evaluated (the front end, left to right), so an extra one has run and is
- * ignored. Any other callee holding the constructor (through a variable) reaches the dispatcher, whose built-in arm is
- * the run-time abort.
+ * ignored. A call through a value is the same construction (`dynamic-held-constructors.ts`).
  */
 import {
   type PrimitiveObjectConstructor,

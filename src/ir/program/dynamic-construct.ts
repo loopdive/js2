@@ -10,14 +10,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { taggedArity } from "../core/closure-invocation-callables.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
 import { constructValue, whereSourceClosure, type Construct } from "./dynamic-function-operations.js";
-import { constructHeldThroughValue, holdsConstructors } from "./dynamic-held-constructors.js";
+import { constructHeldThroughValue, constructsByIdentity } from "./dynamic-held-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { realmConstructorOf } from "./dynamic-realm-calls.js";
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { constructTypedArrayThroughValue } from "./dynamic-typed-array.js";
 import { CARRIER, type Arm } from "./dynamic-value-chains.js";
-import { holdsFamily, IS_OBJECT, namesUnheldSymbol } from "./dynamic-value-kinds.js";
+import { holdsFamily, IS_OBJECT, sharesConverting } from "./dynamic-value-kinds.js";
 import { sharedConversionCall, type SharedFunction } from "./to-primitive-variants.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -47,7 +47,7 @@ export function dynamicConstruct(b: ObjectStaticBuilders, instr: Construct, cand
   b.kinds.learn(result, b.functionOperations.objects);
   const ofSource = constructValue(b.functionOperations, instr, callee, args, candidate);
   const beyondSource = constructsBeyondSource(b, callee);
-  const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !holdsConstructors(b.program);
+  const onlyTypedArray = mayBeTypedArray(b, callee) && !mayBeProxy(b, callee) && !constructsByIdentity(b.program);
   if (!callsShared(b, args, onlyTypedArray) || (candidate !== undefined && !beyondSource))
     return generalConstruct(b, instr, ofSource);
   const symbol = CONSTRUCT_HELPER + args.length;
@@ -71,17 +71,15 @@ const mayBeProxy = (b: ObjectStaticBuilders, callee: IrValueId): boolean => b.ki
 /**
  * Whether a site calls the shared function. A TypedArray's construction is long only from an object (`fromObject`), so
  * where it is all a callee of the realm can be (`onlyTypedArray`) and the first argument is known to be no object, the
- * site writes the short one. In a program that names an unheld `Symbol`, converting an object (an element, the key of a
- * proxy's trap) refuses (`toPrimitive`), which has to stay the refusal of the function that constructs.
+ * site writes the short one.
  */
 const callsShared = (b: ObjectStaticBuilders, args: readonly IrValueId[], onlyTypedArray: boolean): boolean =>
-  b.program.sharedToPrimitive === true &&
-  !namesUnheldSymbol(b.program.objects) &&
+  sharesConverting(b.program) &&
   (!onlyTypedArray || (args.length > 0 && b.kinds.kindsOf(args[0]!).some((kind) => IS_OBJECT[kind])));
 
 /** Whether a callee of the general form may be constructed by anything but `constructValue`. */
 const constructsBeyondSource = (b: ObjectStaticBuilders, callee: IrValueId): boolean =>
-  mayBeProxy(b, callee) || mayBeTypedArray(b, callee) || holdsConstructors(b.program);
+  mayBeProxy(b, callee) || mayBeTypedArray(b, callee) || constructsByIdentity(b.program);
 
 /** Every callee `instr` may have, `ofSource` where none of the realm's own constructions applies. */
 function generalConstruct(b: ObjectStaticBuilders, instr: Construct, ofSource: Arm): IrInstr[] {

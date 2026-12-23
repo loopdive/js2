@@ -242,13 +242,21 @@ export function dataObject(
   result: IrValueId,
   create: "js.object.create-default" | "js.object.create-null" = "js.object.create-default",
 ): IrInstr[] {
+  return [realmCall(create, [], result), ...createDataProperties(b, result, properties)];
+}
+
+/** CreateDataProperty(`object`, name, value) for each of `properties` in order. */
+export function createDataProperties(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  properties: readonly (readonly [name: string, value: IrValueId])[],
+): IrInstr[] {
   const word = b.fresh();
   return [
-    realmCall(create, [], result),
     numberConst(FULL_DATA_DESCRIPTOR, word),
     ...properties.flatMap(([name, value]) => {
       const { key, instrs } = namedKey(b, name);
-      return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];
+      return [...instrs, realmCall("js.object.define-data", [object, key, value, word])];
     }),
   ];
 }
