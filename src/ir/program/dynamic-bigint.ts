@@ -11,6 +11,7 @@
  * carrier has no exact producer: both are the run-time abort. `new BigInt(v)` is the TypeError (step 1).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { Call } from "./builtin-method-algorithms.js";
 import { rangeErrorAnswer, realmCall, syntaxErrorAnswer, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -59,6 +60,15 @@ function fromString(b: RealmConstructionBuilders, instr: IrInstr, value: IrValue
     { kind: "unary", op: "ref.is_null", rand: parsed, result: invalid, resultType: BOOLEAN },
     b.branch(invalid, syntaxError, (r) => [carried(parsed, r)], result, CARRIER),
   ];
+}
+
+/**
+ * (#8335) `BIGINT_LITERAL_HELPER`'s expansion (`bigint-literal.ts`). A literal's digits always parse, so the
+ * SyntaxError arm of {@link fromString} has no caller here.
+ */
+export function bigintLiteral(b: ChainBuilders, instr: Call): IrInstr[] {
+  b.kinds.learn(instr.result!, ["bigint"]);
+  return [realmCall("js.object.bigint-from-string", [instr.args[0]!], instr.result!)];
 }
 
 /** NumberToBigInt (§21.2.1.1.1) of the number or Boolean `value` of `kind`. */

@@ -261,7 +261,6 @@ function dependencies(
         key: d.requests.key + ":intrinsic:" + row.intrinsic.id,
         name: row.intrinsic.callable.initialName,
         length: row.intrinsic.callable.length,
-        id: metadata.type.typeIndex,
       },
       "different public metadata identity",
     );

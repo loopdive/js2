@@ -8,7 +8,7 @@
 //   emitAcceptedIrProgram(accepted)            →  EmittedPreparedIrProgram
 //
 // Acceptance decides everything that can be known before emission, in order:
-// A's complete validator; exact backend/target runtime projection selection;
+// A's complete validator (a self-check, #7380); exact backend/target runtime projection selection;
 // in-program body closure of every unit call on the PHYSICAL functions of that
 // projection; the backend's own legality verdict per body; and the complete
 // source-free physical setup plan (imports, globals, slots, exports with their
@@ -36,6 +36,7 @@ import {
   prepareNativeProgramStringInput,
   reserveNativeProgramFoundation,
   reserveNativeRealmKernel,
+  reserveExceptionReader,
   nativeRealmReservationInventory,
   fillNativeRealmResources,
   requireCompletedNativeRuntimeSlots,
@@ -121,8 +122,7 @@ import {
 } from "../../wasm/physical/module-reservations.js";
 import { irGlobalBindingKey, irTypeBindingKey } from "../abi-bindings.js";
 import { verifyIrBackendLegality } from "../backend/legality.js";
-import { LinearEmitter } from "../backend/linear-emitter.js";
-import { WasmGcEmitter } from "../backend/wasmgc-emitter.js";
+import { NeutralEmitter } from "../backend/neutral-emitter.js";
 import { irCallableBindingKey } from "../callable-bindings.js";
 import type { IrBindingId, IrUnitId } from "../identity.js";
 import { lowerIrFunctionBody, wasmValueTypeConverter, type IrLowerResolver } from "../lower.js";
@@ -147,6 +147,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import { createEmptyModule, type Instr, type ValType, type WasmFunction } from "../types.js";
+import type { LoweredInstr, NeutralInstr } from "../../wasm/model/neutral-instructions.js";
 
 // ---------------------------------------------------------------------------
 // Module-private authority
@@ -204,6 +205,7 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
   const base = {
     backend: options.backend,
     target: options.target,
+    ...(options.exceptionKindExport === true ? { exceptionKindExport: true } : {}),
     sharedExceptionTag: options.sharedExceptionTag,
     utf8Storage: options.utf8Storage,
     ...(options.backend === "wasmgc" && options.target === "standalone"
@@ -453,15 +455,15 @@ function emissionFailed(detail: string): never {
 }
 
 /** A defined global's initial value. (#7354 H) The dynamic carrier's null is overwritten before any read. */
-const DEFAULT_INITS: Partial<Record<ValType["kind"], Instr>> = {
+const DEFAULT_INITS: Partial<Record<ValType["kind"], NeutralInstr>> = {
   i32: { op: "i32.const", value: 0 },
   i64: { op: "i64.const", value: 0n },
   f32: { op: "f32.const", value: 0 },
   f64: { op: "f64.const", value: 0 },
-  externref: { op: "ref.null.extern" },
+  externref: { op: "value.null" },
 };
 
-function defaultInit(type: ValType): Instr[] {
+function defaultInit(type: ValType): NeutralInstr[] {
   const init = DEFAULT_INITS[type.kind];
   return init ? [init] : emissionFailed(`no default initializer for global type ${type.kind}`);
 }
@@ -773,13 +775,13 @@ function fillFormatterSupport(
       const instruction = uses[0]!.instruction;
       if (Object.hasOwn(instruction, "storage") || Object.hasOwn(instruction, "materializer") || value.length > 10000)
         emissionFailed("formatter inline literal exceeds its accepted construction contract");
-      return neutralToGc(buildInlineNativeStringLiteral(pack.strings.layout, value));
+      return buildInlineNativeStringLiteral(pack.strings.layout, value);
     },
   };
-  const lowered = lowerIrFunctionBody<Instr[], ValType>(
+  const lowered = lowerIrFunctionBody<LoweredInstr[], ValType>(
     body,
     supportResolver,
-    new WasmGcEmitter(supportResolver),
+    new NeutralEmitter(supportResolver),
     wasmValueTypeConverter("wasmgc", supportResolver, body.name),
   );
   const reserved = pack.functions["radix-body"];
@@ -955,13 +957,22 @@ function bindPhysicalAbi(
 }
 
 /** No observation or reusable capability escapes the physical transaction. */
-function indexSupportFunctions(rows: readonly NativeNumberFormatResourceRow[]): Map<WasmFunction, FunctionReservation> {
+function indexSupportFunctions(
+  rows: readonly NativeNumberFormatResourceRow[],
+  nativeFunctions: Set<WasmFunction>,
+  additional: readonly FunctionReservation[],
+): Map<WasmFunction, FunctionReservation> {
   const functions = new Map<WasmFunction, FunctionReservation>();
   for (const row of rows) {
     if (row.space !== "function") continue;
     const previous = functions.get(row.reservation.object);
     if (previous && previous !== row.reservation) emissionFailed("support function has competing reservation owners");
     functions.set(row.reservation.object, row.reservation);
+  }
+  for (const token of additional) {
+    if (nativeFunctions.has(token.object)) emissionFailed("invocation function has competing native owners");
+    nativeFunctions.add(token.object);
+    functions.set(token.object, token);
   }
   return functions;
 }
@@ -1244,16 +1255,18 @@ function materializePhysicalProgram(
   if (Boolean(invocationPack) !== Boolean(plan.nativeInvocation))
     emissionFailed("native invocation prerequisites were not reserved");
   const invocationFunctions = invocationPack ? nativeInvocationFunctions(reservations, invocationPack) : [];
-  if (realm) reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
+  const kernel =
+    realm && reserveNativeRealmKernel(reservations, realm, exceptionTag, sourceClosures?.types, invocationPack);
   const realmInventory = realm ? nativeRealmReservationInventory(reservations, realm) : undefined;
-  const realmFunctions = realmInventory?.functions ?? [];
-  for (const token of [...invocationFunctions, ...realmFunctions]) {
-    if (nativeFunctions.has(token.object)) emissionFailed("invocation function has competing native owners");
-    nativeFunctions.add(token.object);
-  }
+  const inspection = accepted.options.exceptionKindExport
+    ? reserveExceptionReader(reservations, realm, kernel, exceptionTag)
+    : undefined;
+  const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows], nativeFunctions, [
+    ...invocationFunctions,
+    ...(realmInventory?.functions ?? []),
+    ...(inspection?.functions ?? []),
+  ]);
   reconcileNativeCallBindings(plan, invocationFunctions, realmInventory?.sourceObjects ?? [], reconciliation);
-  const supportFunctions = indexSupportFunctions([...nativeRows, ...formatterRows]);
-  for (const token of [...invocationFunctions, ...realmFunctions]) supportFunctions.set(token.object, token);
   const frames = reservePreparedFrames(plan.asyncFrames, slots, reconciliation, supportFunctions);
   const vectorHelper = reserveNativeVectorHelper(reservations, plan.vectors, vectorTypes, exceptionTag);
   if (vectorHelper) {
@@ -1356,12 +1369,15 @@ function materializePhysicalProgram(
   // 5. Startup adapter and ABI export aliases (by their planned index space).
   fillStartupAdapter(startAdapter, plan, slots, reservations);
   publishPhysicalExports(plan, abi, reconciliation);
+  if (inspection) module.javaScriptExports = inspection.fill();
 
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   if (linear) module.neutral = { recordRoles: stringTypes?.recordRoles ?? new Map() };
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
-  const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
+  const slotsWithoutInspection = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
+  const realmSlots =
+    inspection && slotsWithoutInspection ? inspection.complete(slotsWithoutInspection) : slotsWithoutInspection;
   if (nativePack) requireCompletedNativeStringValues(reservations, nativePack);
   else if (strings) requireCompletedNativeStringLiterals(reservations, strings);
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);

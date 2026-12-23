@@ -417,7 +417,8 @@ const varScopeAnswers = new WeakMap<ts.Node, Map<string, boolean>>();
 /**
  * Whether all of `scope` leaves an int32 in its `var` counter `name`. All declarations of a `var` share one local
  * (#3419), so each must head a loop with its own proof, and no store outside those loops may be anything but an int32
- * constant.
+ * constant. A function declaration of that name stores a function (#8639): on entry to `scope`, or where sloppy code
+ * reaches it in a block (B.3.2). In strict code it stays in its block; the counter loses its proof there too.
  */
 function varScopeKeepsInt32(scope: ts.Node, name: string): boolean {
   const answers = varScopeAnswers.get(scope) ?? new Map<string, boolean>();
@@ -437,6 +438,7 @@ function storesInVarScope(scope: ts.Node, name: string): boolean {
         ts.isForStatement(loop) && loop.initializer === node.parent && counterInLoop(loop, NOTHING_CHECKED) !== null
       );
     }
+    if (!nested && node !== scope && ts.isFunctionDeclaration(node) && node.name?.text === name) return false;
     for (const { target } of identifierWritesOf(node)) {
       if (isHere(target) && (nested || constantStored(node) === undefined) && !isInCounterLoop(node, name))
         return false;

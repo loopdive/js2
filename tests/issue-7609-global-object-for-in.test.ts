@@ -48,6 +48,13 @@ describe("enumerating the standalone Script global object", () => {
     expect(await runPrepared(program + 'if(out==="f0,f1,out,z,k,")throw 1;', runnerOptions())).toBe("threw");
   }, 120_000);
 
+  it("installs an Annex B block function's binding first", async () => {
+    // ECMA-262 GlobalDeclarationInstantiation creates it before functionsToInitialize; node lists it last.
+    const program = 'var out="";if(true){function fresh(){}}function f(){}for(var k in this)out+=k+",";';
+    expect(await runPrepared(program + 'if(out!=="fresh,f,out,k,")throw 1;', runnerOptions())).toBe("returned");
+    expect(await runPrepared(program + 'if(out==="fresh,f,out,k,")throw 1;', runnerOptions())).toBe("threw");
+  }, 120_000);
+
   it("keeps top-level this undefined in an explicit Module goal", async () => {
     const source = 'function f(){} var out="";for(var k in this)out+=k+",";';
     const module = { ...runnerOptions(), scriptGoal: false, inferModuleStrictArguments: true };
@@ -68,7 +75,6 @@ describe("enumerating the standalone Script global object", () => {
     indexOnGlobal: "this[0]=1; for(var k in this) {}",
     declaredIntrinsic: "var parseInt; for(var k in this) {}",
     reconfigure: 'Object.defineProperty(this,"globalThis",{enumerable:true});for(var k in this){}',
-    annexB: "if(true){function fresh(){}} for(var k in this) {}",
   };
   for (const [name, program] of Object.entries(unproved)) {
     it(

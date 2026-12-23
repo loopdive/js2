@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("reads the live root method and preserves own-property and accessor precedence on functions", async () => {
   await agreesWithNode(
@@ -27,7 +27,9 @@ it("provisions the root conversion when typeof Object is folded", async () => {
 }, 120_000);
 
 it("preserves the guard for an unheld Function.prototype constructor", async () => {
-  expect(await refusal("function f() {} if (!(f instanceof f.constructor)) throw 31;", runnerOptions())).toContain(
-    "Function.prototype's properties",
+  await abortsAtRunTime(
+    "function f() {} if (!(f instanceof f.constructor)) throw 31;",
+    runnerOptions(),
+    "member read 'constructor' of a function needs Function.prototype's properties",
   );
 }, 120_000);

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+export { reserveExceptionReader } from "./native-exception-kind.js";
 import {
   DISTINCT_RECORD_INITIALIZER,
   SHARED_RECORD_INITIALIZER,
@@ -7,6 +8,7 @@ import { MIN_PROTOTYPE_SIZE, type NativeReceiverSlots } from "./receiver-layout-
 import type { NativeNumberSlots } from "./number-projection.js";
 import {
   ARRAY_BUFFER_PROTOTYPE_ID,
+  SHARED_ARRAY_BUFFER_PROTOTYPE_ID,
   TYPED_ARRAY_PROTOTYPE_ID,
   UINT8_ARRAY_FUNCTION_IDS,
   DATE_PROTOTYPE_ID,
@@ -55,7 +57,10 @@ import {
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
-import { deriveNativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
+import {
+  deriveNativeValueResourcePlan,
+  type NativeValueResourcePlan,
+} from "../../../ir/program/native-value-resources.js";
 import {
   planNativeInvocationRequirements,
   assertNativeInvocationRequirementsIssued,
@@ -350,7 +355,7 @@ function beginRealm(
     input.plan.literalRequirements.utf8Storage,
   )!.realmRequirements;
   const key = requirements.description.key,
-    raises = raisedErrors(requirements.description.objectUses),
+    raises = raisedErrors(requirements.description.features),
     shared = {
       key: key + ":invocation-substrate",
       // (#7350 B3e, #7699) A RangeError or SyntaxError constructor only where the program raises one.
@@ -418,7 +423,7 @@ function beginRealm(
     ...familyObjects(held, entryOf, requirements.description),
   };
   const uses = (...features: readonly string[]) =>
-    requirements.description.objectUses.some(({ feature }) => features.includes(feature));
+    requirements.description.features.some((feature) => features.includes(feature));
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
     {
@@ -516,45 +521,75 @@ function reserveOrdinarySlotSubtype(
   return reserveSlotCarrier(tx, `${key}:${kind}`, name, object, [slot]);
 }
 
-function reserveKernelResources(
+/** What the realm holds and the features it uses, which decide the resources the kernel reserves. */
+function heldFamilies({ requirements: { description }, strings }: NativeRealmReservations) {
+  const { features } = description,
+    heldRows = heldCatalogRows(description);
+  const holds = (...ids: readonly string[]) => heldRows.some(({ id }) => ids.includes(id));
+  const wrapperKinds = heldWrapperKinds(heldRows);
+  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
+  const collectionSizes = heldCollectionSizes(description.intrinsics);
+  const subtypes = {
+    holdsWrappers: wrapperKinds.length > 0,
+    holdsRegExp: strings.regexp !== undefined,
+    holdsDate: holds(DATE_PROTOTYPE_ID),
+    holdsBuffers: holds(ARRAY_BUFFER_PROTOTYPE_ID),
+    holdsAsciiMethodBag: features.includes("js.object.init-ascii-method"),
+    holdsDerivedConstructors: features.includes("js.object.link-constructor-heritage"),
+    holdsCollections: collectionSizes.length > 0 || usesCollectionStorage(features),
+    holdsGenerators: holds(GENERATOR_PROTOTYPE_ID),
+    holdsIterators: holds(...ITERATOR_PROTOTYPE_IDS),
+    holdsPromises: usesPromises(features),
+  };
+  return {
+    holds,
+    features,
+    wrapperKinds,
+    collectionSizes,
+    ...subtypes,
+    // Keep ordinary storage extensible only when the realm reserves an object subtype.
+    extendsObject: Object.values(subtypes).includes(true),
+    // The descriptor pack delegates array definitions, including length changes, to this resource.
+    holdsArrays: heldRows.some((row) => row.array),
+    holdsProxies: usesProxies(features),
+  };
+}
+type HeldFamilies = ReturnType<typeof heldFamilies>;
+
+/** What the kernel is built on: the value resources with their plan, and the closure population. */
+interface KernelInputs {
+  readonly number: NonNullable<NativeStringValueReservations["number"]>;
+  readonly valuePlan: NativeValueResourcePlan;
+  readonly population: Population;
+}
+
+/** The carriers and equality of the primitive values the object model stores and compares. */
+function reserveKernelValues(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
-  owner: Owner,
-  exception: TagReservation | TagImportReservation,
-  accessorCalls: NativeBuiltinFunctionDependencies["accessorCalls"],
-  reviverCall: FunctionReservation | undefined,
+  { number, valuePlan }: KernelInputs,
 ) {
-  const number = pack.strings.number,
-    valuePlan = owner.input.valueRequirements,
-    population = owner.population;
-  if (!number || !valuePlan || !population) fail("missing actual values or joined closure population");
-  const { key, intrinsics } = pack.requirements.description,
-    strings = pack.strings.strings,
-    flatten = number.flatten;
-  const equality = reserveNativeStringEqualityResources(tx, key + ":equality", flatten, true);
+  const { key } = pack.requirements.description;
+  const equality = reserveNativeStringEqualityResources(tx, key + ":equality", number.flatten, true);
   const booleans =
     number.booleans ??
     reserveNativeBooleanResources(tx, key + ":booleans", number.values, valuePlan, number.dependencies);
   const bigintPlan = declareNativeBigIntResources(key + ":bigints"),
     bigints = reserveNativeBigIntResources(tx, key + ":bigints", bigintPlan);
-  const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
-  // Keep ordinary storage extensible only when the realm reserves an object subtype.
-  const heldRows = heldCatalogRows(pack.requirements.description);
-  const wrapperKinds = heldWrapperKinds(heldRows);
-  const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
-  const holdsBuffers = heldRows.some(({ id }) => id === ARRAY_BUFFER_PROTOTYPE_ID);
-  const regexpLiterals = pack.strings.regexp?.literals;
-  const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
-  const holdsDerivedConstructors = features.includes("js.object.link-constructor-heritage");
-  // (#7933) A realm stores keyed collections where it uses their storage or holds a `size` getter, which reads it.
-  const collectionSizes = heldCollectionSizes(intrinsics);
-  const holdsCollections = collectionSizes.length > 0 || usesCollectionStorage(features);
-  const holdsGenerators = heldRows.some(({ id }) => id === GENERATOR_PROTOTYPE_ID);
-  const holdsIterators = heldRows.some(({ id }) => ITERATOR_PROTOTYPE_IDS.includes(id));
-  const holdsPromises = usesPromises(features);
-  // The descriptor pack delegates array definitions, including length changes, to this resource.
-  const holdsArrays = heldRows.some((row) => row.array);
+  const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", pack.strings.strings);
+  return { equality, booleans, ownsBooleans: !number.booleans, bigintPlan, bigints, symbols };
+}
+type KernelValues = ReturnType<typeof reserveKernelValues>;
+
+/** The index keys and arrays, the ordinary object, and its wrapper, Date and buffer subtypes. */
+function reserveKernelLayouts(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+  { holds, features, wrapperKinds, extendsObject, holdsArrays, holdsWrappers, holdsDate, holdsBuffers }: HeldFamilies,
+  { symbols }: KernelValues,
+) {
+  const { key } = pack.requirements.description,
+    strings = pack.strings.strings;
   // (#7350 B3c) Arrays format their index keys, and so does a for-in over a String object's virtual indices.
   const indexKeys =
     holdsArrays ||
@@ -562,33 +597,34 @@ function reserveKernelResources(
       ? reserveNativeIndexKeys(tx, key, strings.layout.nativeStrTypeIdx)
       : undefined;
   const arrays = holdsArrays && indexKeys ? reserveNativeRealmArrays(tx, key, indexKeys) : undefined;
-  const layoutRequirements = {
-      key: key + ":objects",
-      ...(wrapperKinds.length ||
-      holdsDate ||
-      holdsBuffers ||
-      regexpLiterals ||
-      holdsAsciiMethodBag ||
-      holdsDerivedConstructors ||
-      holdsCollections ||
-      holdsGenerators ||
-      holdsIterators ||
-      holdsPromises
-        ? { extensible: true as const }
-        : {}),
-    },
+  const layoutRequirements = { key: key + ":objects", ...(extendsObject ? { extensible: true as const } : {}) },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
-  const wrappers = wrapperKinds.length
+  const wrappers = holdsWrappers
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "date") : undefined;
   const buffers = holdsBuffers
     ? reserveNativeRealmBuffers(tx, key, layouts.object, {
-        typedArrays: heldRows.some(({ id }) => id === TYPED_ARRAY_PROTOTYPE_ID),
-        uint8ArrayText: heldRows.some(({ id }) => UINT8_ARRAY_FUNCTION_IDS.includes(id)),
+        typedArrays: holds(TYPED_ARRAY_PROTOTYPE_ID),
+        uint8ArrayText: holds(...UINT8_ARRAY_FUNCTION_IDS),
+        sharedBuffers: holds(SHARED_ARRAY_BUFFER_PROTOTYPE_ID),
       })
     : undefined;
+  return { indexKeys, arrays, layoutPlan, layouts, wrappers, date, buffers };
+}
+type KernelLayouts = ReturnType<typeof reserveKernelLayouts>;
+
+/** The RegExp object, its matcher and its pattern compiler, each where the program needs it. */
+function reserveKernelRegExp(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+  { number: { flatten } }: KernelInputs,
+  { features }: HeldFamilies,
+  { layouts }: KernelLayouts,
+) {
+  const { key, intrinsics } = pack.requirements.description,
+    regexpLiterals = pack.strings.regexp?.literals;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
@@ -610,7 +646,7 @@ function reserveKernelResources(
     ? reserveNativeRealmRegExpResources(tx, key + ":regexp", {
         object: layouts.object,
         propMap: layouts.propMap,
-        matcher: regexpLiterals.carrier,
+        literals: regexpLiterals,
         ...(regexpCompiler ? { compiler: regexpCompiler } : {}),
       })
     : undefined;
@@ -631,6 +667,31 @@ function reserveKernelResources(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
+  return { regexp, regexpMatch, regexpCompiler, regexpAccessors };
+}
+
+/**
+ * Collections, generators, iterators, proxies and promises, the functions of Symbol, species and `Math.sumPrecise`, and
+ * the bags of methods and constructors: what stands between the RegExp resources and the lookup in the module's order.
+ */
+function reserveKernelFamilies(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+  {
+    features,
+    collectionSizes,
+    holdsCollections,
+    holdsGenerators,
+    holdsIterators,
+    holdsProxies,
+    holdsPromises,
+    holdsAsciiMethodBag,
+    holdsDerivedConstructors,
+  }: HeldFamilies,
+  { equality, symbols }: KernelValues,
+  { layouts }: KernelLayouts,
+) {
+  const { key, intrinsics } = pack.requirements.description;
   const collections = holdsCollections
     ? reserveNativeRealmCollections(
         tx,
@@ -646,7 +707,7 @@ function reserveKernelResources(
     ? reserveNativeRealmGenerators(tx, key + ":generators", layouts.object)
     : undefined;
   const iterators = holdsIterators ? reserveNativeRealmIterators(tx, key + ":iterators", layouts.object) : undefined;
-  const proxies = usesProxies(features) ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
+  const proxies = holdsProxies ? reserveNativeRealmProxies(tx, key + ":proxies") : undefined;
   const promises = holdsPromises ? reserveNativeRealmPromises(tx, key + ":promises", layouts.object) : undefined;
   const realmSymbols = reserveNativeRealmSymbols(tx, key + ":symbols", features, intrinsics, symbols, equality.equals);
   const species = reserveNativeRealmSpecies(tx, key, intrinsics);
@@ -657,6 +718,32 @@ function reserveKernelResources(
   const derivedConstructorBag = holdsDerivedConstructors
     ? reserveOrdinarySlotSubtype(tx, key, layouts.object, "derived-constructor-bag")
     : undefined;
+  return {
+    collections,
+    generators,
+    iterators,
+    proxies,
+    promises,
+    realmSymbols,
+    species,
+    sumPrecise,
+    asciiMethodBag,
+    derivedConstructorBag,
+  };
+}
+
+/** The operations of the ordinary object: key lookup, storage, SameValue and property descriptors. */
+function reserveKernelObjectModel(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+  { number, valuePlan, population }: KernelInputs,
+  { features }: HeldFamilies,
+  { equality, booleans, bigints, bigintPlan, symbols }: KernelValues,
+  { arrays, layouts, layoutPlan }: KernelLayouts,
+) {
+  const { key } = pack.requirements.description,
+    strings = pack.strings.strings,
+    flatten = number.flatten;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -694,6 +781,7 @@ function reserveKernelResources(
   );
   const descriptorDependencies = {
     access: pack.requirements.access,
+    mappedArguments: features.includes("js.object.bind-argument"),
     storage,
     storageDependencies,
     sameValue,
@@ -710,6 +798,36 @@ function reserveKernelResources(
     descriptorDependencies,
     declareNativeObjectDescriptorResources(key + ":descriptors"),
   );
+  return { lookup, storage, sameValue, sameValueDependencies, descriptors, descriptorDependencies };
+}
+
+/** Reserve the kernel's resources. The order of the steps is the order of the module's functions, types and globals. */
+function reserveKernelResources(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+  owner: Owner,
+  exception: TagReservation | TagImportReservation,
+  accessorCalls: NativeBuiltinFunctionDependencies["accessorCalls"],
+  reviverCall: FunctionReservation | undefined,
+) {
+  const number = pack.strings.number,
+    valuePlan = owner.input.valueRequirements,
+    population = owner.population;
+  if (!number || !valuePlan || !population) fail("missing actual values or joined closure population");
+  const { key } = pack.requirements.description,
+    held = heldFamilies(pack),
+    { features } = held,
+    inputs = { number, valuePlan, population };
+  const values = reserveKernelValues(tx, pack, inputs);
+  const objects = reserveKernelLayouts(tx, pack, held, values);
+  const regexps = reserveKernelRegExp(tx, pack, inputs, held, objects);
+  const families = reserveKernelFamilies(tx, pack, held, values, objects);
+  const model = reserveKernelObjectModel(tx, pack, inputs, held, values, objects);
+  const { layouts, wrappers, arrays, indexKeys, date, buffers } = objects;
+  const { regexp, regexpMatch, regexpAccessors } = regexps;
+  const { collections, generators, iterators, proxies, promises, realmSymbols, species, sumPrecise } = families;
+  const { asciiMethodBag, derivedConstructorBag } = families;
+  const { storage, descriptors, descriptorDependencies } = model;
   const kernelDependencies = {
     requests: pack.requests,
     ...(indexKeys ? { indexKey: indexKeys.indexKey } : {}),
@@ -740,23 +858,19 @@ function reserveKernelResources(
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const unheld = unheldKeysOf(pack.requirements.description);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
-    intrinsicSelectors: new Set(
-      pack.requirements.description.objectUses.flatMap(({ feature, selector }) =>
-        feature === "js.object.intrinsic" && selector !== undefined ? [selector] : [],
-      ),
-    ),
-    symbols,
+    intrinsicSelectors: new Set(pack.requirements.description.intrinsicSelectors),
+    symbols: values.symbols,
     realmSymbols,
     values: number.values,
     layouts,
     storage,
     descriptors,
     kernel,
-    flatten,
+    flatten: number.flatten,
     scanner: number.scanner,
     ...(features.includes("js.object.json-parse") && reviverCall ? { reviverCall } : {}),
     errors: pack.substrate.errors,
-    bigints,
+    bigints: values.bigints,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
@@ -773,44 +887,7 @@ function reserveKernelResources(
     ...(promises ? { promises } : {}),
     ...(sumPrecise ? { sumPrecise } : {}),
   });
-  return {
-    equality,
-    booleans,
-    ownsBooleans: !number.booleans,
-    bigintPlan,
-    bigints,
-    symbols,
-    layoutPlan,
-    layouts,
-    wrappers,
-    arrays,
-    indexKeys,
-    date,
-    buffers,
-    regexp,
-    regexpMatch,
-    regexpCompiler,
-    regexpAccessors,
-    collections,
-    generators,
-    iterators,
-    proxies,
-    promises,
-    realmSymbols,
-    species,
-    sumPrecise,
-    asciiMethodBag,
-    derivedConstructorBag,
-    lookup,
-    storage,
-    sameValue,
-    sameValueDependencies,
-    descriptors,
-    descriptorDependencies,
-    kernel,
-    kernelDependencies,
-    sourceObjects,
-  };
+  return { ...values, ...objects, ...regexps, ...families, ...model, kernel, kernelDependencies, sourceObjects };
 }
 /**
  * Consumer retains genuine source binding/lowering authority; no callback can attest its completion. The kernel
@@ -881,7 +958,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
     ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
     ...(indexKeys?.functions ?? []),
-    ...(k.regexp ? [k.regexp.create, k.regexp.isRegExp] : []),
+    ...(k.regexp ? [k.regexp.wrap, k.regexp.create, k.regexp.isRegExp] : []),
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
     ...(k.regexpCompiler?.functions ?? []),
@@ -965,7 +1042,7 @@ function fillRealmRegExp(
   regexp: NonNullable<NonNullable<Owner["kernel"]>["regexp"]>,
 ): void {
   const prototype = k.kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID);
-  if (!prototype || !pack.strings.regexp) fail("missing RegExp prototype or matcher table");
+  if (!prototype) fail("missing RegExp prototype");
   const kernel = nativeBuiltinFunctionOperands(tx, k.kernel);
   const realmThrow = (name: RaisedErrorName, message: string): Instr[] => {
     const error = pack.substrate.errors.raised[name];
@@ -978,7 +1055,6 @@ function fillRealmRegExp(
     construction: { throwSyntax, undefinedValue: () => builtinUndefined(kernel) },
     prototype: prototype.global,
     initialize: k.kernel.functions.initialize,
-    createMatcher: pack.strings.regexp.literals.matcher,
     lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "extern.convert_any" }],
     boxNumber: pack.strings.number!.values.functions.boxNumber,
     defineData: k.descriptors.defineData,
@@ -1072,7 +1148,7 @@ export function requireCompletedNativeRealmBootstrap(
 // A large prototype populated with computed keys alone deliberately stays generic.
 function hasLayoutOpportunity(realm: NativeRealmRequirements): boolean {
   const keys = new Set<string>();
-  for (const { feature, constantKey } of realm.description.objectUses) {
+  for (const { feature, constantKey } of realm.access.uses) {
     if (feature === "js.object.set" && constantKey !== undefined && keys.add(constantKey).size >= MIN_PROTOTYPE_SIZE)
       return true;
   }
@@ -1093,6 +1169,7 @@ const cursorFeatures = new Set<NativeSourceObjectFeature>([
 
 /** (#7354 O1) The completed slots of the realm's resources, as the presentation's census joins them. */
 export interface EmittedNativeRealmSlots {
+  readonly inspection?: readonly { readonly name: string; readonly index: number }[];
   readonly numericCarriers?: NativeNumberSlots;
   readonly receiverLayout?: NativeReceiverSlots;
   /** Each realm function's slot index and reservation key: the support receipt it must have. */

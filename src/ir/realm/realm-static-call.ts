@@ -279,7 +279,7 @@ export function mayReadDescriptorOperand(value: ts.Expression, globals: RealmGlo
  * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
  * path the computed form stays refused (#7883's scope note).
  */
-function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
+export function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
   const callee = mathCallee(call.expression);
   if (
     callee === undefined ||
@@ -386,6 +386,7 @@ const CARRIER_ARGUMENT_FAMILIES: ReadonlySet<string | undefined> = new Set([
   "symbol",
   "promise",
   "buffer",
+  "sharedBuffer",
   "typedArray",
 ]);
 

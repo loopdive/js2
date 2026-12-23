@@ -11,7 +11,7 @@ import {
 } from "../dynamic/source-dynamic-contracts.js";
 import {
   appendLiftedSourceProvenance,
-  liftSourceToPrimitiveHelpers,
+  liftSourceSharedFunctions,
   lowerSourceUnit,
   type SourceUnitLowering,
 } from "./program-source-units.js";
@@ -55,7 +55,7 @@ import type { IrType } from "../core/types.js";
 import { freezePreparedIrRuntimeValue } from "../program/data.js";
 import { classifyIrFailure } from "../outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "../program/abi.js";
-import { locatedFailure } from "../program/owner.js";
+import { diagnosedFailure } from "../program/owner.js";
 import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "../program/errors.js";
 import type { PreparedIrProgramFailure } from "../program/prepared-contracts.js";
@@ -901,7 +901,7 @@ function sourceDataField<T extends object, K extends keyof T>(object: T, key: K)
   return descriptor.value;
 }
 
-/** Explicit frontend projection; capture all semantic fields jointly with allocations. */
+/** Explicit frontend projection: the semantic fields themselves, not copies, and a snapshot of their allocation sites. */
 export function captureTypedIrProgramInput(
   source: IrProgramSourcePreparation,
   runtimeSupport?: TypedIrProgramInput["runtimeSupport"],
@@ -946,26 +946,16 @@ export function captureTypedIrProgramInput(
       },
     });
   }
-  const captured = allocations.capturePreparationData({
+  const typed: TypedIrProgramInput = {
     inventory,
     ir,
     derivedUnits,
     startup,
     callables,
     globals,
+    allocations: allocations.snapshot(),
     ...(sourceMap === undefined ? {} : { sourceMap }),
     ...(runtimeSupport === undefined ? {} : { runtimeSupport }),
-  });
-  const typed: TypedIrProgramInput = {
-    inventory: captured.data.inventory,
-    ir: captured.data.ir,
-    derivedUnits: captured.data.derivedUnits,
-    startup: captured.data.startup,
-    callables: captured.data.callables,
-    globals: captured.data.globals,
-    allocations: captured.allocations,
-    ...(captured.data.sourceMap === undefined ? {} : { sourceMap: captured.data.sourceMap }),
-    ...(captured.data.runtimeSupport === undefined ? {} : { runtimeSupport: captured.data.runtimeSupport }),
   };
   if (sourceMap !== undefined) assertPreparedSourceMap(typed);
   return typed;
@@ -1363,7 +1353,7 @@ export function prepareIrProgramSources(
   const diagnostic: IrPlanningDiagnosticOwner = { active: undefined };
   try {
     const types = buildIrUnitTypeMap(sourceFiles, input.checker, identity);
-    const moduleExports = createModuleExports(input.checker, sourceFiles);
+    const moduleExports = createModuleExports(input.checker, sourceFiles, input.inventoryOptions?.resolvedDependencies);
     const callGraph = buildIrProgramCallableBindingGraph({
       checker: input.checker,
       sourceFiles,
@@ -1379,7 +1369,7 @@ export function prepareIrProgramSources(
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      conversionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
+      sharedFunctionFallback: entryOwner?.id ?? inventory.terminalUnits[0]?.id,
       identity,
       propertyReadBase: readBase,
       moduleExports,
@@ -1575,12 +1565,12 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
-    const { toPrimitiveOwner } = dynamicContracts;
-    if (toPrimitiveOwner) {
-      diagnostic.active = toPrimitiveOwner;
-      const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+    const { sharedFunctionOwner } = dynamicContracts;
+    if (sharedFunctionOwner) {
+      diagnostic.active = sharedFunctionOwner;
+      const shared = liftSourceSharedFunctions(units, sharedFunctionOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
-      const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
+      const owner = identity.terminalByUnitId.get(sharedFunctionOwner)!;
       appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
     }
     if (nativeDelay)
@@ -1609,12 +1599,6 @@ export function prepareIrProgramSources(
     if (sourceMap !== undefined) assertPreparedSourceMap(prepared);
     return prepared;
   } catch (error) {
-    const failure = classifyIrFailure(error, "build");
-    if (!diagnostic.active)
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        `source preparation failed without an original owner: ${failure.detail}`,
-      );
-    return locatedFailure({ inventory, derivedUnits }, diagnostic.active, failure);
+    return diagnosedFailure({ inventory, derivedUnits }, diagnostic, classifyIrFailure(error, "build"));
   }
 }

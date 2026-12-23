@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { directlyWrittenIdentifier } from "../../shared/binding-writes.js";
 import { hasStartupWork } from "../program/startup.js";
 import { restrictedGlobalLexicalName } from "../../shared/script-lexical-names.js";
 import { ts } from "../../ts-api.js";
@@ -192,13 +193,9 @@ function collectReassignedTopLevelFunctions(
   const reassigned = new Set<ts.FunctionDeclaration>();
   const declarationSet = new Set(declarations);
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isIdentifier(node.left)
-    ) {
-      const symbol = checker.getSymbolAtLocation(node.left);
+    const target = ts.isBinaryExpression(node) ? directlyWrittenIdentifier(node) : undefined;
+    if (target) {
+      const symbol = checker.getSymbolAtLocation(target);
       for (const declaration of symbol?.declarations ?? []) {
         // (#8300) A Script's redeclared name has one binding, its live declaration's.
         if (ts.isFunctionDeclaration(declaration) && declarationSet.has(declaration))
@@ -253,16 +250,15 @@ export function localExportTargets(
   return targets;
 }
 
-/** The specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. */
+/** The value specifiers of a local `export { … }` clause (no module specifier) and their local names; else undefined. */
 export function localExportSpecifiers(
   statement: ts.Statement,
 ): readonly { readonly element: ts.ExportSpecifier; readonly localName: string }[] | undefined {
   if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
   if (!ts.isNamedExports(statement.exportClause)) return [];
-  return statement.exportClause.elements.map((element) => ({
-    element,
-    localName: (element.propertyName ?? element.name).text,
-  }));
+  return statement.exportClause.elements
+    .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
+    .map((element) => ({ element, localName: (element.propertyName ?? element.name).text }));
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */

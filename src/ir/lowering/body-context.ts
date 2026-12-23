@@ -14,7 +14,8 @@ import type { WasmInt32CoercionScratch } from "../backend/wasm-int32-coercion.js
 import type { WasmMathMinMaxScratch } from "../backend/wasm-math-minmax.js";
 import type { IrDynamicScratchLocals } from "../lowering-dynamic-scratch.js";
 import type { AllocSiteId, IrFuncRef, IrFunction, IrInstr, IrType, IrValueId } from "../nodes.js";
-import type { Instr, ValType } from "../types.js";
+import type { ValType } from "../types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type { ControlFrame } from "./abrupt-exits.js";
 
 export interface IrBodyLoweringContext<S> {
@@ -39,7 +40,7 @@ export interface IrBodyLoweringContext<S> {
   /** Wasm local index of a function slot. */
   readonly slotWasmIdx: (slotIndex: number) => number;
   /** Narrow the sink to raw Wasm instructions; throws on a backend whose sink is not `Instr[]`. */
-  readonly requireInstrSink: (out: S) => Instr[];
+  readonly requireInstrSink: (out: S) => LoweredInstr[];
 
   // --- nested regions -------------------------------------------------------
   /** Emit a nested buffer as statements, storing the values that later code reads from a local. */

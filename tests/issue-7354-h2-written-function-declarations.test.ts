@@ -3,8 +3,8 @@
 // #7354 H2 — a script-level function declaration is a writable binding (§9.1.1.4.18). Where an identifier writes it,
 // its home is mutable and every read and call reads the home; elsewhere the home and the direct call stay. Each
 // accepted program agrees with node and a wrong twin throws; a refusal is asserted by its text.
-import { describe, expect, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
+import { describe, it } from "vitest";
+import { abortsAtRunTime, agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 240_000;
 
@@ -126,8 +126,9 @@ describe("#7354 H2 — a written function declaration", () => {
     SLOW,
   );
 
-  // A write form the module-binding write path does not lower refuses at the write.
-  it("refuses a logical assignment of the name at the write", async () => {
-    expect(await refusal("function f(){ return 1; } f ||= 0;")).toContain("unsupported body ExpressionStatement shape");
-  });
+  it(
+    "assigns the home by a logical assignment as node does (#8468)",
+    () => agreesWithNode("function f(){ return 1; } f ||= 0; var out = typeof f; f &&= 2; out += f;"),
+    SLOW,
+  );
 });

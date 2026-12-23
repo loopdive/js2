@@ -34,6 +34,11 @@ describe("#7562 — arguments.length", () => {
       "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
         " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
     ],
+    [
+      "a nested function declaration inside a function with a parameter `arguments`, called as a method",
+      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
+        " var g = p; var out = g(5, 6);",
+    ],
     ["a getter's arguments (#8464)", "var o = { get x() { return arguments.length; } }; var out = String(o.x);"],
     [
       "a `var arguments` without initializer",
@@ -166,11 +171,6 @@ describe("#7562 — arguments.length", () => {
       "function f(a) { for (var arguments in { x: 1 }) {} return arguments; } var g = f; g(1);",
     ],
     // A non-arrow function's own `arguments` hides every outer binding of that name.
-    [
-      "a nested function declaration, called as a method",
-      "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
-        " var g = p; g(5, 6);",
-    ],
     [
       "three levels deep, constructed with `new`",
       "function p(arguments) { var q = function () { var C = function (c) { this.n = arguments.length; };" +

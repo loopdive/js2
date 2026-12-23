@@ -8,7 +8,8 @@ import type {
   LinearStringRuntimeRequest,
 } from "../../ir/analysis/linear-string-runtime.js";
 import type { IrStringConcatMode, IrStringEncoding } from "../../ir/string-runtime.js";
-import type { BlockType, Instr } from "../../ir/types.js";
+import type { BlockType } from "../../ir/types.js";
+import type { LoweredInstr } from "../../wasm/model/neutral-instructions.js";
 import type {
   BackendEmitter,
   BackendI32BitwiseOp,
@@ -397,7 +398,7 @@ export class PorfforEmitter implements BackendEmitter<PorfforSink> {
     return new PorfforSink(this.context);
   }
 
-  pushRaw(_out: PorfforSink, instr: Instr): void {
+  pushRaw(_out: PorfforSink, instr: LoweredInstr): void {
     throw new Error(`porffor backend does not support raw Wasm instruction '${instr.op}'`);
   }
 

@@ -6,9 +6,15 @@
 // (#7687's fixpoint, `source-dynamic-locals.ts`), its unannotated result is dynamic, an i32 consumer of a widened
 // counter reads it through the dynamic path, and the entry's number signature converts with ToNumber.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compile, compileMulti, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
+import { compileMulti, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { abortBodies, agreesWithNode, preparedOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  agreesWithNode,
+  preparedOptions,
+  slotTypes,
+  yieldToRpc,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -26,14 +32,6 @@ function counter() { var src = [1]; var s = 0;
 out += sum([1, 2, 3]) + "," + sum(["a", 1]) + "," + local() + "," + mixed() + "," + each() + ",";
 out += chars() + "," + counter();`;
 
-/** The slot types of the function-level locals `names` in `source` (WAT). */
-async function slots(source: string, names: readonly string[], options: Test262CompileOptions): Promise<string[]> {
-  await yieldToRpc();
-  const result = await compile(source, { ...options, emitWat: true } as Test262CompileOptions);
-  const found = [...(result.wat ?? "").matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)];
-  return found.filter(([, slot]) => names.includes(slot!)).map(([, slot, type]) => `${slot}:${type}`);
-}
-
 describe("#8049 a typed local, result or consumer that receives the dynamic value widens", () => {
   it("accumulates a dispatcher's element, a closure parameter and a method result: no abort, agrees with node", async () => {
     expect(await abortBodies(ACCUMULATORS, script())).toEqual([]);
@@ -45,9 +43,9 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
       function g(s) { var n = 0; n = "abc".length; return n + s; }
       function h() { var o = { x: 1 }; var picked = 0; picked = o.x; return picked; }
       var r = f([1, 2]) + g(1) + h();`;
-    // `d` is never reassigned after its compound, so it stays an SSA value: no slot, and never the carrier. A
-    // data-only object literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64.
-    expect(await slots(source, ["d", "p", "n", "picked"], script())).toEqual(["p:f64", "n:f64", "picked:f64"]);
+    // A data-only object literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64. (#8668)
+    const locals = ["f.d", "f.p", "g.n", "h.picked"];
+    expect(await slotTypes(source, locals, script())).toEqual(locals.map((local) => `${local}:f64`));
   }, 120_000);
 
   it("answers a parameter of an object method that refers to super without throwing past its owner", async () => {

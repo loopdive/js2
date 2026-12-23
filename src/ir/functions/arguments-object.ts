@@ -188,7 +188,7 @@ function requireDynamicIncoming(incoming: readonly IrValueId[], builder: IrFunct
 
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717, #8464) A function
- * expression's, an object method's and an accessor's frame is a declaration's; a class member takes none.
+ * expression's, an object method's and an accessor's frame is a declaration's; only synchronous generators take a class method frame.
  *
  * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
  * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only

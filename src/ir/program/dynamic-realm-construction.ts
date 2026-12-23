@@ -50,6 +50,7 @@ export function dynamicRealmConstruction(
     case "symbol":
       return dynamicSymbolConstruction(b, instr, args);
     case "buffer":
+    case "sharedBuffer":
       return dynamicBufferConstruction(b, instr, ctor, args);
     case "typedArray":
       return dynamicTypedArrayConstruction(b, instr, ctor.name, args);

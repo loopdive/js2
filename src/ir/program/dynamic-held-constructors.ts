@@ -29,6 +29,8 @@ const heldConstructors = (program: LegalizationProgram): readonly RealmConstruct
     .filter((name) => program.objects.methodValues.has(name))
     .map((name) => realmConstructorId(name)!);
 
+export const holdsConstructors = (program: LegalizationProgram): boolean => heldConstructors(program).length > 0;
+
 /** The [[Call]] rungs of the held constructors: each reads no `this`, and retains its [[Construct]]. */
 export const heldConstructorRungs = (program: LegalizationProgram): BuiltinRung[] =>
   [

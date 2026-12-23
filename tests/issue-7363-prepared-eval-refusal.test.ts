@@ -109,7 +109,11 @@ describe("#7363 slice 1 — an eval statement on the Prepared path refuses by na
     ["a block let", '{ let eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
     ["a block const", '{ const eval = 1; eval("1"); }', ordinaryCall("<module-init>")],
     ["a loop head let", 'function f() { for (let eval = 0; eval < 1; eval++) { eval("1"); } }', ordinaryCall("f")],
-    ["a switch let", 'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }', ordinaryCall("f")],
+    [
+      "a switch let",
+      'function f() { switch (1) { case 1: let eval = 1; default: eval("1"); } }',
+      `ir/from-ast: a switch clause reads "eval", an earlier clause's lexical binding, in f`,
+    ],
   ])("does not take %s for the global eval", async (_label, source, gap) => {
     if (gap !== COMPILES) return expect(await gaps(source)).toEqual([gap]);
     const result = await compile(source, options, undefined, "refuse");
