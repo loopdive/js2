@@ -151,7 +151,23 @@ it.each([
   600000,
 );
 
-it("refuses only the function that spreads in a program without top-level code", async () => {
-  const source = "export function run(): number { return Math.max(...[1, 2]); }";
-  await expect(run({ "entry.ts": source })).rejects.toThrow(/^1 abort body\(ies\): run: .*runs no top-level code/);
-}, 600000);
+// (#8337) `new` and `super(…)` collect their arguments as a call does.
+it.each([
+  ["a call", "return Math.max(...[1, 2]);"],
+  [
+    "`new`",
+    `class A { constructor(x: any) {} } const xs: any = [1]; return typeof new A(...(xs as [any])) === "object" ? 1 : 0;`,
+  ],
+  [
+    "`super(…)`",
+    `class A { constructor(x: any) {} } class B extends A { constructor(xs: any) { super(...(xs as [any])); } }
+     return typeof new B([1]) === "object" ? 1 : 0;`,
+  ],
+])(
+  "refuses only the function that spreads in %s in a program without top-level code",
+  async (_name, body) => {
+    const source = `export function run(): number { ${body} }`;
+    await expect(run({ "entry.ts": source })).rejects.toThrow(/^1 abort body\(ies\): .*runs no top-level code/);
+  },
+  600000,
+);
