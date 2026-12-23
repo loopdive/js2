@@ -73,11 +73,7 @@ import { numberFormatRadixSupportDeclarations } from "../program/formatter-suppo
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-policy.js";
 import type { ValType } from "../../wasm/model/instructions.js";
-import {
-  functionBodyAlwaysTerminates,
-  irFunctionBodyReturnsValue,
-  referencesSuper,
-} from "../functions/function-body-shape.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "../functions/function-body-shape.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import {
   sourceDynamicProvenance,
@@ -91,7 +87,7 @@ import { isNonReferenceName, stripParens } from "../../shared/binding-writes.js"
 import { irDynamicDeleteHelperName } from "../../shared/contracts/dynamic-delete-helper.js";
 import { excludedGlobalKey, scriptVarProperties } from "../realm/script-var-properties.js";
 import { preparedBindingRewritten } from "../modules/module-binding-script-var.js";
-import { isClassMemberDeclaration } from "../classes/class-values.js";
+import { isClassMemberDeclaration, isMemberClosure } from "../classes/class-values.js";
 import {
   declarationsReadAsValues,
   exportLeavesProgram,
@@ -113,6 +109,7 @@ import {
   type LiteralDynamicCodeSites,
 } from "../eval/literal-dynamic-code.js";
 import {
+  forEachOwnScopeUse,
   isReceiverBindingFunction,
   ownThisEscapes,
   receiverValueEscapes,
@@ -315,7 +312,7 @@ function sourceDynamicClosureSignature(
   expression: ts.FunctionLikeDeclaration,
 ): IrClosureSignature | undefined {
   if (!allDynamicClosure(policy, expression)) return undefined;
-  if (isObjectLiteralMethod(expression) && referencesSuper(expression))
+  if (isObjectLiteralMethod(expression) && referencesOwnSuper(expression))
     throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
   const defaultParamStart = expression.parameters.findIndex(endsExpectedArguments);
   return {
@@ -353,6 +350,12 @@ function staticFunctionValue(
   return !preparedBindingRewritten(checker, name);
 }
 
+/** Whether `method`'s own code holds a `super`: (#8329) not one of a class inside it, which has its own home. */
+function referencesOwnSuper(method: ts.MethodDeclaration): boolean {
+  const isSuper = (node: ts.Node) => node.kind === ts.SyntaxKind.SuperKeyword;
+  return forEachOwnScopeUse([...method.parameters, method.body!], isSuper, () => true) === true;
+}
+
 /** The lane has the native dynamic carrier (wasmgc standalone). */
 export function nativeDynamicLane(policy: SourcePolicy): boolean {
   return policy.backend === "wasmgc" && policy.target === "standalone";
@@ -377,7 +380,7 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
-  readonly toPrimitiveOwner?: IrUnitId;
+  readonly sharedFunctionOwner?: IrUnitId;
   readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** An implementation is needed only if a retained lowered function actually called it. */
@@ -548,7 +551,7 @@ const readsGlobalNames = (
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
- * (#7777) `conversionFallback` owns recursive conversion helpers when the entry lacks an initializer.
+ * (#7777, #8455) `sharedFunctionFallback` owns the shared functions that a program without an entry initializer needs.
  * (#8093) `moduleExports`: the program's export resolution, which
  * names the binding a namespace import's member reads.
  */
@@ -560,14 +563,14 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
-    conversionFallback,
+    sharedFunctionFallback,
     identity,
     propertyReadBase,
     moduleExports,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
-    readonly conversionFallback?: IrUnitId;
+    readonly sharedFunctionFallback?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
     readonly moduleExports: ModuleExports;
@@ -713,27 +716,29 @@ export function programDynamicContracts(
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
         : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
   );
-  // Array.toString can call join, whose length and elements may themselves
-  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters
-  // itself for a nested container. Break those cycles with a lifted call even
-  // for a declaration-only entry. Other initializer-free programs still inline.
-  const toPrimitiveOwner =
+  // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
+  // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
+  // a lifted call breaks; and the built-in caller, made by every module's initializer, calls shared functions alone.
+  // Other such programs still convert in place.
+  const sharedFunctionOwner =
     (input.entrySource && identity.moduleInitUnitIdBySourceFile.get(input.entrySource)) ??
-    (objects.realmFamilies.has("array") || objects.realmFamilies.has("json") ? conversionFallback : undefined);
+    (builtinCaller || objects.realmFamilies.has("array") || objects.realmFamilies.has("json")
+      ? sharedFunctionFallback
+      : undefined);
   let program: LegalizationProgram | undefined;
   const legalizationProgram = (): LegalizationProgram =>
     (program ??= {
       objects,
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
-      sharedToPrimitive: toPrimitiveOwner !== undefined,
+      sharedToPrimitive: sharedFunctionOwner !== undefined,
       observesNewTarget: receivers.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
   return {
     ...provenance,
-    toPrimitiveOwner,
+    sharedFunctionOwner,
     evalGlobalNames,
     scriptVarProperties: propertyVars,
     declarationValues,
@@ -1121,7 +1126,8 @@ function landsInCarrier(
   if (destructuredValue(value)) return true;
   if (ts.isReturnStatement(parent)) {
     const owner = ts.findAncestor(parent, ts.isFunctionLike);
-    return owner !== undefined && landingReturns.has(owner);
+    // (#8329) A member closure is no unit `landingReturns` could name: its contract's result is the carrier.
+    return owner !== undefined && (landingReturns.has(owner) || isMemberClosure(owner));
   }
   // An arrow's concise body is its returned value.
   if (ts.isArrowFunction(parent)) return landingReturns.has(parent);

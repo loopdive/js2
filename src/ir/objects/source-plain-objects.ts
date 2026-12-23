@@ -65,7 +65,8 @@ import { regExpSurvey } from "./source-regexp-survey.js";
 
 /**
  * How a read of a wrapper constructor obtains a wrapper of it: (#7561) `new X(…)` and `X.prototype` do; (#8142) so
- * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value.
+ * does `X` read as a value (`[].map(String)`), which is also called or constructed through that value. (#8659) Either
+ * use reaches the prototype of BigInt and Symbol, whose wrappers no `new` makes.
  */
 function wrapperUse(node: ts.Identifier, member: string | undefined): "value" | "wrapper" | undefined {
   if (!isInertIntrinsicUse(node) || BUILTIN_RUNG_NAMES.call.some((name) => name === member)) return "value";
@@ -252,7 +253,7 @@ export function programObjects(
       if (use !== undefined) wrappers.add(ctor.name);
       if (use === "value") methodValues.add(ctor.name);
     }
-    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && read?.member === "prototype")
+    if (ctor !== undefined && isFamilyPrimitive(ctor.family) && wrapperUse(node as ts.Identifier, read?.member))
       familyPrototypes.add(ctor.family);
     if (ctor?.family === "object") {
       readsObjectValue ||= !isInertIntrinsicUse(node as ts.Identifier);
