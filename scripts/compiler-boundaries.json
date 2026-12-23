@@ -2780,6 +2780,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/native-value-selection.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/native-generator-frames.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
