@@ -13,7 +13,11 @@
 import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import {
+  IR_DYN_ADD_FN,
+  NUMERIC_OPERATORS,
+  UNARY_NUMERIC_OPERATORS,
+} from "../../shared/contracts/dynamic-operator-helpers.js";
 import { OBJECT_OPERATION_FUNCTIONS } from "./dynamic-object-operations.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { F64 } from "./dynamic-value-types.js";
@@ -77,8 +81,9 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
-/** (#8474) The dynamic `+`'s shared algorithm, which a site calls where an operand is no Number. */
-export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
+/** (#8474) The helper symbol of a dynamic operator's shared algorithm, which a site calls where an operand is no Number. */
+export const sharedOperatorHelper = (helper: string): string => `${helper}_shared`;
+export const SHARED_ADDITION_HELPER = sharedOperatorHelper(IR_DYN_ADD_FN);
 
 /** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
 export const ARRAY_FROM_HELPER = "__ir_array_from";
@@ -101,6 +106,13 @@ export interface SharedFunction {
 
 const VALUE: readonly string[] = ["value"];
 const FROM: readonly string[] = ["constructor", "items", "mapfn", "thisArg"];
+const OPERANDS: readonly string[] = ["left", "right"];
+/** (#8378) The rows of the numeric operators of one arity. */
+const operatorRows = (operators: object, parameters: readonly string[]): [string, SharedFunction][] =>
+  Object.values(operators).map(({ helper }: { readonly helper: string }) => [
+    sharedOperatorHelper(helper),
+    { name: helper.replace("__ir_dyn_", "__numeric_"), parameters },
+  ]);
 const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [NUMBER_FALLBACK_HELPER, { name: "__to_number_slow", parameters: VALUE, result: F64 }],
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
@@ -109,11 +121,13 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],
-  [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: ["left", "right"] }],
+  [SHARED_ADDITION_HELPER, { name: "__dynamic_add", parameters: OPERANDS }],
   ...VARIANTS.map((variant): [string, SharedFunction] => [
     toPrimitiveHelper(variant),
     { name: toPrimitiveName(variant), parameters: VALUE },
   ]),
+  ...operatorRows(NUMERIC_OPERATORS, OPERANDS),
+  ...operatorRows(UNARY_NUMERIC_OPERATORS, VALUE),
   ...OBJECT_OPERATION_FUNCTIONS,
 ]);
 

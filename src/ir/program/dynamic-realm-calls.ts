@@ -362,6 +362,12 @@ export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
 /** (#8335) The front end's helper symbol for a BigInt literal (`bigint-literal.ts`). */
 export const BIGINT_LITERAL_HELPER = "__ir_bigint_literal";
 
+/** (#8378) The front end's helper symbol for `Number(v)` where `v` may be a BigInt (`realm-static-call.ts`). */
+export const NUMBER_OF_NUMERIC_HELPER = "__ir_number_of_numeric";
+
+/** (#8378) The front end's helper symbol for a carrier passed or returned as an f64 (`bigint-operators.ts`). */
+export const NUMBER_REPRESENTATION_HELPER = "__ir_number_representation";
+
 /**
  * (#8159) The front end's helper symbols for a class element's computed key (`class-values.ts`): ToPropertyKey of the
  * key's value, a carrier, and SetFunctionName's name of that property key, a native string.

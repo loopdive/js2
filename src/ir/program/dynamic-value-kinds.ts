@@ -153,18 +153,18 @@ export const objectKinds = (kinds: readonly CarrierKind[]): readonly CarrierKind
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`
  * NaN, `null` 0), or (O2b) an object's ToPrimitive, whose string reads as a number. (F1b) A function's is its
  * ToPrimitive too: an own `valueOf` or `toString` may answer, and without one it is the source text, which reads as NaN.
- * (#7732) A BigInt's is the run-time abort: ToNumber of one throws a TypeError, but `dyn.to_number` also serves the
- * ToNumeric sites (unary `-`, `*`, the relational operators, `==` against a number), where a BigInt computes.
+ * (#8378) A BigInt's is the TypeError (§7.1.4 step 3): the ToNumeric sites, where a BigInt computes, take their own
+ * helpers in a program that holds BigInts (`ir/dynamic/bigint-operators.ts`) and do not read `dyn.to_number`.
  * (#7934) A Symbol's is the TypeError at every such site (§7.1.4 step 2); `==` never converts one
  * (`dynamic-comparisons.ts`).
  */
-export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "abort" | "type-error" | "to-primitive">> = {
+export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "type-error" | "to-primitive">> = {
   number: "unbox",
   boolean: "unbox",
   string: "unbox",
   undefined: "unbox",
   null: "unbox",
-  bigint: "abort",
+  bigint: "type-error",
   symbol: "type-error",
   function: "to-primitive",
   proxy: "to-primitive",

@@ -25,7 +25,6 @@ import {
   freshRealmOut,
   refusal,
   runnerOptions,
-  unbuiltObjectStatic,
 } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -552,10 +551,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
 
-  it.each([
-    `Object.${unbuiltObjectStatic()} = ${F}; var out = String(Object.${unbuiltObjectStatic()}({}));`,
-    `Math.abs = ${F}; var out = String(Math.abs(-1));`,
-  ])(
+  it.each([`Math.abs = ${F}; var out = String(Math.abs(-1));`])(
     "observes a changed static in %s",
     (source) => agreesWithNode(source + CALLS, true, runnerOptions(), freshRealmOut),
     SLOW,

@@ -55,6 +55,7 @@ import {
   type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
+import type { TagId } from "../core/tag-domain.js";
 import type { IrType } from "../core/types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
@@ -133,7 +134,7 @@ import { appendArrayElement, spreadArrayElements, dynamicArrayLiteral } from "./
 import { dynamicRealmConstruction } from "./dynamic-realm-construction.js";
 import { typedArrayElementWrite } from "./dynamic-typed-array.js";
 import { DETACH_ARRAY_BUFFER_ENTRY, hostDetachArrayBuffer } from "./dynamic-buffer.js";
-import { bigintLiteral } from "./dynamic-bigint.js";
+import { bigintLiteral, numberRepresentation } from "./dynamic-bigint.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import { literalPrototypeAlgorithm } from "./dynamic-literal-prototype.js";
 import {
@@ -147,6 +148,7 @@ import { constructSpread } from "./dynamic-reflect.js";
 import {
   ARGUMENT_ARRAY_HELPER,
   BIGINT_LITERAL_HELPER,
+  NUMBER_REPRESENTATION_HELPER,
   CLASS_HERITAGE_HELPER,
   CONSTRUCT_SPREAD_HELPER,
   LITERAL_PROTOTYPE_HELPER,
@@ -197,6 +199,7 @@ import {
   holdsFamily,
   objectKinds,
   type LegalizationProgram,
+  type CarrierKind,
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand, projectedClosure, sourceEntryCandidate } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
@@ -266,6 +269,16 @@ function valueUses(
   return { useCounts, sourceEntries, guardSourceEntries, indexOf };
 }
 
+/**
+ * The kinds a source probe asks by tag: a default's or a nullish test's, and (#8378) `Number.isInteger`'s. The Boolean
+ * and the other tests come from a `typeof` comparison.
+ */
+const PROBED_KINDS: ReadonlyMap<TagId | undefined, CarrierKind> = new Map([
+  [JS_TAG_IDS.Undefined, "undefined"],
+  [JS_TAG_IDS.Null, "null"],
+  [JS_TAG_IDS.NumberF64, "number"],
+]);
+
 /** The front end's helper calls whose algorithm one module writes with the legalization's builders, by symbol. */
 const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: Call) => IrInstr[]> = new Map([
   [PREPARED_WITH_OBJECT, dynamicWithObject],
@@ -298,6 +311,7 @@ const HELPER_ALGORITHMS: ReadonlyMap<string, (b: FunctionMethodBuilders, instr: 
   [COPY_DATA_PROPERTIES_HELPER, dynamicCopyDataProperties],
   [EVALUATED_KEY_HELPER, dynamicEvaluatedKey],
   [BIGINT_LITERAL_HELPER, bigintLiteral],
+  [NUMBER_REPRESENTATION_HELPER, numberRepresentation],
   [KEY_FUNCTION_NAME_HELPER, dynamicKeyFunctionName],
   [LITERAL_PROTOTYPE_HELPER, literalPrototypeAlgorithm],
   [CLASS_HERITAGE_HELPER, classHeritageAlgorithm],
@@ -408,7 +422,7 @@ export function legalizeDynamicValues(
       : undefined;
   };
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
-  const numerics = numericOperatorBuilders(builders, conversions);
+  const numerics = numericOperatorBuilders(builders, conversions, program);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const readBase = propertyReadBaseDemand(program.propertyReadBase);
   const memberAccess = {
@@ -456,6 +470,7 @@ export function legalizeDynamicValues(
     primitivesOf: conversions.primitivesOf,
     toNumber,
     primitiveOf,
+    numberOfNumeric: numerics.numberOfNumeric,
     program,
     definitions,
     slot,
@@ -480,12 +495,9 @@ export function legalizeDynamicValues(
         if (!isDynamic(instr.value)) return [instr];
         if (instr.tagId === JS_TAG_IDS.NumberF64) return [intrinsic(instr, "js.number.unbox", [instr.value])];
         return gap(`unbox of tag ${instr.tagId}`);
-      // Only the `undefined` and `null` probes have a source producer here; the number and Boolean tests come
-      // from a `typeof` comparison (the `string.eq` arm below).
       case "tag.test": {
         if (!isDynamic(instr.value)) return [instr];
-        const kind =
-          instr.tagId === JS_TAG_IDS.Undefined ? "undefined" : instr.tagId === JS_TAG_IDS.Null ? "null" : undefined;
+        const kind = PROBED_KINDS.get(instr.tagId);
         return kind === undefined
           ? gap(`tag.test of tag ${instr.tagId}`)
           : kindTest(instr, kind, instr.value, instr.result!);

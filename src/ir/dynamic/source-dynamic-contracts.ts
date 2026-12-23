@@ -449,6 +449,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
     readonly holdsBigInts?: () => boolean;
+    readonly mayBeBigInt?: (operand: ts.Expression) => boolean;
+    readonly mayAnswerBigInt?: (left: ts.Expression, right: ts.Expression) => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -686,11 +688,18 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
+  const literalCallees = literalDynamicCodeCallees(literalCode);
   const codeStrictness = boundCodeStrictness(
     input.codeStrictness,
     functionObjects && objects.functions,
     literalCode.isolatedEvalOwners,
   );
+  // (#8049) A closure's signature is all dynamic, and (#8369) so is a class member's, whatever its defaults or
+  // annotations say (`classMemberContract`).
+  const closureIsDynamic = (closure: ts.SignatureDeclaration | ts.JSDocSignature): boolean =>
+    isClassMemberDeclaration(closure)
+      ? nativeDynamicLane(policy)
+      : allDynamicClosure(policy, closure as ts.FunctionLikeDeclaration);
   const provenance = sourceDynamicProvenance(
     input,
     sourceFiles,
@@ -701,14 +710,12 @@ export function programDynamicContracts(
     input.entrySource,
     (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
-    // (#8049) A closure's parameter holds the dynamic value under its all-dynamic signature, and (#8369) so does a class
-    // member's, whatever its default or annotation says (`classMemberContract`).
     (declaration, parameter) =>
       ts.isFunctionDeclaration(declaration)
         ? sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic"
-        : isClassMemberDeclaration(declaration)
-          ? nativeDynamicLane(policy)
-          : allDynamicClosure(policy, declaration as ts.FunctionLikeDeclaration),
+        : closureIsDynamic(declaration),
+    closureIsDynamic,
+    objects.realmFamilies.has("bigint"),
   );
   // An entry without an initializer: Array.toString can call join, whose length and elements may themselves
   // require ToPrimitive, and (#8363) JSON.stringify's serializer re-enters itself for a nested container, cycles only
@@ -770,7 +777,7 @@ export function programDynamicContracts(
           unboundGlobalName: unboundProgramGlobal(
             checker,
             sourceFiles,
-            literalDynamicCodeCallees(literalCode),
+            literalCallees,
             literalCode.lexicalBlockEvalSources,
           ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
@@ -788,7 +795,7 @@ export function programDynamicContracts(
           unchangedGlobalMember: unchangedGlobalMember(
             checker,
             sourceFiles,
-            literalDynamicCodeCallees(literalCode),
+            literalCallees,
             (node) => topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal),
           ),
           isolatedSymbolBinding,
@@ -798,6 +805,8 @@ export function programDynamicContracts(
             return objects.realmFamilies.has("globalFunction") ? heldGlobalFunction(name) : undefined;
           },
           holdsBigInts: () => objects.realmFamilies.has("bigint"),
+          mayBeBigInt: provenance.mayBeBigInt,
+          mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,

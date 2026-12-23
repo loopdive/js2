@@ -36,6 +36,7 @@ import { foldMathExtrema, mathExtremaOf, mathExtremaPlan } from "../../shared/co
 import { MATH_RANDOM, mathParameters } from "../../shared/contracts/math-methods.js";
 import type { RealmStringFunctionName } from "../../shared/contracts/realm-string-functions.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { NUMBER_OF_NUMERIC_HELPER } from "../program/dynamic-realm-calls.js";
 import { REALM_STRING_FUNCTIONS } from "../program/realm-string-function-contracts.js";
 import { objectStaticHelper, readsEveryArgument } from "../program/dynamic-object-statics.js";
 import {
@@ -147,13 +148,15 @@ export function constantMemberRead(
  * `isNaN(v)`'s ToNumber, or `Boolean(v)`'s ToBoolean, of the first argument; every extra one is evaluated and dropped,
  * in source order, before the conversion. A number or a Boolean converts inline, any other operand as a carrier
  * through the legalization (the lane binds no `js.number.from-value`). Without an argument: `absent`, by default the
- * wrapper's own (`WRAPPER_CONVERSIONS`; `isNaN()` converts `undefined`, NaN).
+ * wrapper's own (`WRAPPER_CONVERSIONS`; `isNaN()` converts `undefined`, NaN). (#8378) `numeric`: the call is
+ * `Number(v)`, which reads ToNumeric, so a BigInt converts where `isNaN(v)` throws.
  */
 export function lowerRealmConversionCall(
   call: ts.CallExpression,
   host: FunctionObjectLoweringHost,
   wrapper: "Number" | "Boolean",
   absent: number | boolean = WRAPPER_CONVERSIONS[wrapper].absent,
+  numeric = false,
 ): IrValueId {
   const [operand, ...extras] = call.arguments;
   const b = host.builder;
@@ -164,7 +167,7 @@ export function lowerRealmConversionCall(
       : b.emitConst({ kind: "bool", value: absent }, irVal({ kind: "i32", boolean: true }));
   const value = host.lowerExpression(operand);
   extras.forEach((extra) => host.lowerExpression(extra));
-  if (to === "number") return realmToNumber(value, operand, host);
+  if (to === "number") return realmToNumber(value, operand, host, numeric);
   const scalar = asVal(b.typeOf(value));
   if (scalar?.kind === "i32" && scalar.boolean === true) return value;
   const carried = dynamicStoreOperand(value, operand, host, "conversion operand");
@@ -205,15 +208,23 @@ export function lowerRealmStringFunctionCall(
 
 /**
  * ToNumber of `value`, the evaluated `operand`, on the realm's lane: a number as it is, a Boolean inline, any other
- * operand as a carrier through the legalization.
+ * operand as a carrier through the legalization. (#8378) `numeric`: `Number(v)`, whose ToNumeric converts a BigInt too.
  */
-export function realmToNumber(value: IrValueId, operand: ts.Expression, host: FunctionObjectLoweringHost): IrValueId {
+export function realmToNumber(
+  value: IrValueId,
+  operand: ts.Expression,
+  host: FunctionObjectLoweringHost,
+  numeric = false,
+): IrValueId {
   const b = host.builder;
   const scalar = asVal(b.typeOf(value));
   if (scalar?.kind === "f64") return value;
   if (scalar?.kind === "i32" && scalar.boolean === true)
     return b.emitUnary("f64.convert_i32_s", value, irVal({ kind: "f64" }));
-  return b.emitDynToNumber(dynamicStoreOperand(value, operand, host, "conversion operand"));
+  const carrier = dynamicStoreOperand(value, operand, host, "conversion operand");
+  return numeric && host.mayBeBigInt(operand)
+    ? b.emitCall(irRuntimeFuncRef(NUMBER_OF_NUMERIC_HELPER), [carrier], irVal({ kind: "f64" }))!
+    : b.emitDynToNumber(carrier);
 }
 
 /**
