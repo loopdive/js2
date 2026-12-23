@@ -267,3 +267,17 @@ export function resolveSecondsStringPrecision(
   if (smallestUnit === "hour") throw rangeError("smallestUnit must not be hour");
   return toSecondsStringPrecisionRecord(smallestUnit as TimeUnit | undefined, fractionalDigitCount);
 }
+
+/** How a `toString` method rounds the seconds and how many digits it writes. */
+export interface SecondsStringSettings extends SecondsStringPrecision {
+  readonly roundingMode: RoundingMode;
+}
+
+/** The steps that three `toString` methods share. Instant and ZonedDateTime read another option between these. */
+export function getSecondsStringSettings(options: PropertyBag): SecondsStringSettings {
+  const digits = getTemporalFractionalSecondDigitsOption(options);
+  const roundingMode = getRoundingModeOption(options, "trunc");
+  const smallestOption = getTemporalUnitValuedOption(options, "smallestUnit");
+  const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+  return { precision, unit, increment, roundingMode };
+}

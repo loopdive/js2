@@ -10,12 +10,9 @@ import { rangeError, requireSlots, setSlots, typeError } from "./intrinsics.js";
 import { AUTO_PRECISION, timeRecordToString } from "./iso-format.js";
 import {
   getOptionsObject,
-  getRoundingModeOption,
-  getTemporalFractionalSecondDigitsOption,
+  getSecondsStringSettings,
   getTemporalOverflowOption,
-  getTemporalUnitValuedOption,
   getTimeRoundSettings,
-  resolveSecondsStringPrecision,
   validateTemporalRoundingIncrement,
 } from "./options.js";
 import { plainTimeSlots } from "./slots.js";
@@ -140,10 +137,7 @@ export class PlainTime {
   toString(options: unknown = undefined): string {
     const time = requirePlainTime(this);
     const resolved = getOptionsObject(options);
-    const digits = getTemporalFractionalSecondDigitsOption(resolved);
-    const roundingMode = getRoundingModeOption(resolved, "trunc");
-    const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
-    const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+    const { precision, unit, increment, roundingMode } = getSecondsStringSettings(resolved);
     return timeRecordToString(roundTime(time, increment, unit, roundingMode), precision);
   }
 

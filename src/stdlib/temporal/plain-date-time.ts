@@ -54,12 +54,9 @@ import {
   getDateTimeRoundSettings,
   getDifferenceSettings,
   getOptionsObject,
-  getRoundingModeOption,
-  getTemporalFractionalSecondDigitsOption,
+  getSecondsStringSettings,
   getTemporalOverflowOption,
   getTemporalShowCalendarNameOption,
-  getTemporalUnitValuedOption,
-  resolveSecondsStringPrecision,
 } from "./options.js";
 import type { PlainDate } from "./plain-date.js";
 import type { PlainTime } from "./plain-time.js";
@@ -355,10 +352,7 @@ export class PlainDateTime {
     const { isoDate, time, calendar } = requirePlainDateTime(this);
     const resolved = getOptionsObject(options);
     const showCalendar = getTemporalShowCalendarNameOption(resolved);
-    const digits = getTemporalFractionalSecondDigitsOption(resolved);
-    const roundingMode = getRoundingModeOption(resolved, "trunc");
-    const smallestOption = getTemporalUnitValuedOption(resolved, "smallestUnit");
-    const { precision, unit, increment } = resolveSecondsStringPrecision(smallestOption, digits);
+    const { precision, unit, increment, roundingMode } = getSecondsStringSettings(resolved);
     const rounded = requireISODateTimeWithinLimits(roundISODateTime(isoDate, time, increment, unit, roundingMode));
     return temporalDateTimeToString(rounded, calendar, precision, showCalendar);
   }
