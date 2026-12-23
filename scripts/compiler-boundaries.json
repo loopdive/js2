@@ -19023,6 +19023,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/body-readers.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/runtime-demands.ts",
       "state": "clean",
       "layer": "ir-program"
