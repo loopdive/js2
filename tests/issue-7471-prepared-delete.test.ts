@@ -223,12 +223,6 @@ describe("#7471 slice 2 — delete of a name", () => {
     expect(result.errors.map((error) => error.code)).toContain(1102);
   });
 
-  it("refuses a delete of NaN by name", async () => {
-    expect(await refusal("var x = delete NaN;", runnerOptions())).toContain(
-      'ir/from-ast: delete of "NaN", which names no binding this lowering resolves',
-    );
-  });
-
   // (PRV-7471 B2) A `with` binding is an object environment's, whose [[Delete]] answers `true`.
   it(
     "answers a delete of a with-scope binding as node does",

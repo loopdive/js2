@@ -30,6 +30,10 @@ async function preparedLines(body: string): Promise<string[]> {
   return lines;
 }
 
+/** `body` prints `lines` on the Prepared path, where node's answer is not the specification's. */
+export const prints = async (body: string, lines: readonly string[]): Promise<void> =>
+  expect(await preparedLines(body)).toEqual(lines);
+
 /** `body` prints more than one line, and the same lines in node and on the Prepared path. */
 export async function printsAsNode(body: string): Promise<void> {
   const expected = await nodeLines(body);
