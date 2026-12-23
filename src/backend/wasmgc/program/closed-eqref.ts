@@ -98,12 +98,11 @@ export function projectClosedEqref<M extends PhysicalModuleStorage<NeutralInstr>
         op = { ...op, blockType: { kind: "val", type: value(op.blockType.type) } };
       if ((op.op === "object.as" || (op.op === "object.is" && !op.nullable)) && carrier(op.type)) {
         changed = true;
-        if (op.op === "object.is")
-          out.push({ op: "object.is_null", sourcePos: op.sourcePos }, { op: "i32.eqz", sourcePos: op.sourcePos });
-        else if (op.op === "object.as" && !op.nullable) out.push({ op: "object.non_null", sourcePos: op.sourcePos });
+        if (op.op === "object.is") out.push({ op: "object.is_null" }, { op: "i32.eqz" });
+        else if (op.op === "object.as" && !op.nullable) out.push({ op: "object.non_null" });
       } else if (op.op === "object.null" && (op.type ?? ANY_OBJECT) === ANY_OBJECT) {
         changed = true;
-        out.push({ op: "object.null", sourcePos: op.sourcePos, type: COMPARABLE_OBJECT });
+        out.push({ op: "object.null", type: COMPARABLE_OBJECT });
       } else out.push(rewriteChildren(op, child));
     }
     return out;

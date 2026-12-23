@@ -16,7 +16,6 @@ import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "../../../runtime/wasmgc/values/o
 import { maskOwnDataEntryFlags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { buildObjectHintedIndex, buildExactObjectKeyMatch } from "../../../runtime/wasmgc/values/object-key-bodies.js";
 import { rewriteChildren, walkChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
 import { COMPARABLE_OBJECT, SMALL_INTEGER, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { FuncTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
@@ -182,7 +181,7 @@ function fieldTruth(
   done: (depth: number) => NeutralInstr,
 ): NeutralInstr[] {
   // Only the realm's immutable singleton is known false by identity. A
-  // foreign anyref need not belong to eq, so guard the cast before ref.eq.
+  // foreign anyref need not be comparable, so guard the cast before object.same.
   const undefinedHit: NeutralInstr[] =
     undefinedGlobal === undefined
       ? []

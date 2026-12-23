@@ -19,7 +19,7 @@ const chunkSize = 1 << chunkBits;
 const block = (body: NeutralInstr[]): NeutralInstr => ({ op: "block", blockType: empty, body });
 
 /** Every arm returns from the private helper. An invalid index takes the
- * default trap, just as array.get or array.set would. */
+ * default trap, just as sequence.get or sequence.set would. */
 function select(index: NeutralInstr[], arms: NeutralInstr[][]): NeutralInstr[] {
   let dispatch: NeutralInstr[] = [
     ...index,

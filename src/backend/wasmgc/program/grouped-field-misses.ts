@@ -56,7 +56,7 @@ const i32 = { kind: "i32" } as const;
 const val = (type: ValType) => ({ kind: "val" as const, type });
 // Only the registered strict equality consumer reaches this pass. Once
 // the subject is an object, equality with any other eq value is identity.
-// Non-null ref.test excludes both unresolved descriptors and JS null.
+// A non-null object.is excludes both unresolved descriptors and JS null.
 // Nullable casts just refine the Wasm stack and vanish under eqref projection.
 const eqCarrier: NeutralInstr = { op: "object.as", type: COMPARABLE_OBJECT, nullable: true };
 const miss: NeutralInstr = { op: "br_if", depth: 0 };

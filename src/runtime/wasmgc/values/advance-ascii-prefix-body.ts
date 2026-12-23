@@ -72,7 +72,7 @@ const call = (funcIdx: FuncHandle): PlainInstr => ({ op: "call", funcIdx });
 const miss = (depth = 0): PlainInstr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
-type CursorMode =
+export type CursorMode =
   | { kind: "radix"; undefinedGlobal: number }
   | { kind: "methods"; methodBag: number }
   | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly NeutralInstr[] }
@@ -104,7 +104,7 @@ type CursorMode =
 function verifyStringMethod(
   d: CursorOperands,
   property: number,
-  checkDescriptor: (local: number, writable: boolean, depth: number) => NeutralInstr[],
+  checkDescriptor: (local: number, depth: number) => NeutralInstr[],
   key: readonly NeutralInstr[],
   getter: FuncHandle,
   depth = 0,
@@ -117,7 +117,7 @@ function verifyStringMethod(
     ...structuredClone(key),
     call(d.kernel.findOrdinary),
     set(property),
-    ...checkDescriptor(property, false, depth),
+    ...checkDescriptor(property, depth),
     get(property),
     recordGet(entry, PROP_ENTRY_FIELD.value),
     { op: "value.from_object" },
@@ -589,7 +589,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
   ];
   const cursorArgument = (field: AsciiTokenRegionField, existingIndex: number) =>
     mode.kind === "dispatch" ? asciiTokenRegionOperand(field) : existingIndex;
-  const checkDescriptor = (local: number, writable = false, depth = 0): NeutralInstr[] => [
+  const checkDescriptor = (local: number, depth = 0, writable = false): NeutralInstr[] => [
     get(local),
     { op: "object.is_null" },
     miss(depth),
@@ -664,7 +664,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
         set(property),
       ],
     },
-    ...checkDescriptor(property, false, depth),
+    ...checkDescriptor(property, depth),
     get(property),
     recordGet(entry, PROP_ENTRY_FIELD.value),
     tee(raw),
@@ -731,7 +731,7 @@ function cursorOperations(d: CursorOperands, mode: CursorMode, frame: ReturnType
   const checkedEntry = (base: number, key: number, to: number, writable = false, depth = 0): NeutralInstr[] => [
     ...find(base, key),
     set(to),
-    ...checkDescriptor(to, writable, depth),
+    ...checkDescriptor(to, depth, writable),
   ];
   const readData = (base: number, key: number, depth = 0): NeutralInstr[] => [
     ...checkedEntry(base, key, property, false, depth),
@@ -1104,7 +1104,7 @@ export function buildScannerLookaheadDefinition(d: CursorOperands): BuiltinFunct
     offset = 11,
     length = 12;
   const nullable = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
-  const checkDescriptor = (local: number, _writable = false, depth = 0): NeutralInstr[] => [
+  const checkDescriptor = (local: number, depth = 0): NeutralInstr[] => [
     get(local),
     { op: "object.is_null" },
     miss(depth),

@@ -72,7 +72,7 @@ function forward(ops: NeutralInstr[], at: number, fallback: NeutralInstr[]) {
   )
     return;
 
-  // A concrete ref.test succeeds only for a non-null payload. A non-null
+  // A test for a declared type succeeds only for a non-null payload. A non-null
   // mismatch uses the original miss directly. On null, bind once and rejoin
   // the same guard with the bound value in the original method local.
   const exit: NeutralInstr = { op: "br_if", depth: 1 };

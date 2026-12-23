@@ -25,7 +25,7 @@ import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { SMALL_INDEX_KEY_COUNT } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import { HASHED_STRING_HASH_FIELD } from "../../../runtime/wasmgc/values/string-layouts.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
 import {
@@ -197,7 +197,7 @@ export function expandPacked(s: NativeReceiverSlots, p: Packed): WasmFunction<Ne
           ifEmpty([
             ...entry([n(i), { op: "call", funcIdx: key }], [get(0), recordGet(p.type, base + i)], i + 1),
             get(0),
-            objectNull(flags.noneHeap),
+            objectNull(ANY_OBJECT),
             recordSet(p.type, base + i),
           ]),
         ]),
@@ -217,7 +217,7 @@ export function expandPacked(s: NativeReceiverSlots, p: Packed): WasmFunction<Ne
           objectIs(p.dense),
           ifEmpty(
             [get(0), objectAs(p.dense), objectNull(p.vector), recordSet(p.dense, vectorSlot)],
-            [get(0), objectNull(flags.noneHeap), recordSet(p.type, base)],
+            [get(0), objectNull(ANY_OBJECT), recordSet(p.type, base)],
           ),
         ],
       ),
@@ -247,7 +247,7 @@ export function packedAllocation(
       n(0),
       n(flags.arrayExotic),
       n(1),
-      ...slots.map(() => objectNull(flags.noneHeap)),
+      ...slots.map(() => objectNull(ANY_OBJECT)),
       ...extra,
       { op: "record.new", type: typeIdx },
       ret,
@@ -365,7 +365,7 @@ export function stackPop(
         miss,
         ...vec(p, 0),
         get(i),
-        objectNull(flags.noneHeap),
+        objectNull(ANY_OBJECT),
         { op: "sequence.set", type: p.vector },
         ...publishCount(s, 0, [get(i), n(1), { op: "i32.add" }]),
         get(item),

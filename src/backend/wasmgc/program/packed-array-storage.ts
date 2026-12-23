@@ -17,7 +17,7 @@ import {
 import { OBJECT_FIELD as O } from "../../../runtime/wasmgc/values/object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { CACHED_INDEX_KEY_LIMIT, SMALL_INDEX_KEY_COUNT } from "../../../runtime/wasmgc/values/string-index-key-body.js";
-import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { checkArrayPushIndex } from "./array-push-absence.js";
 import type { NativeReceiverSlots } from "./receiver-layout-bodies.js";
@@ -54,7 +54,7 @@ export function spilledVector(p: Packed, local: number): NeutralInstr[] {
 export function packedArrayGuard(s: NativeReceiverSlots, type: number, owner?: number): NeutralInstr[] {
   return [
     get(0),
-    { op: "object.is", type: type },
+    { op: "object.is", type },
     { op: "i32.eqz" },
     miss,
     get(0),
@@ -103,7 +103,7 @@ function firstSpill(p: Packed, { owner, items }: PushLocals): NeutralInstr[] {
       get(owner),
       recordGet(p.type, base + i),
       { op: "sequence.set", type: p.vector },
-      ...(i === 0 ? [] : [get(owner), objectNull(flags.noneHeap), recordSet(p.type, base + i)]),
+      ...(i === 0 ? [] : [get(owner), objectNull(ANY_OBJECT), recordSet(p.type, base + i)]),
     ]),
     get(owner),
     get(items),

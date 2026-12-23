@@ -16,7 +16,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { directCallMatcher } from "../../../wasm/physical/validate-module.js";
@@ -221,7 +221,7 @@ function appendNestedRefill(
   const view = receiverViewType(s),
     entry = s.propEntry;
   const store = (slot: number): NeutralInstr[] => [get(0), n(slot), get(3), { op: "sequence.set", type: view }];
-  const nil: NeutralInstr = { op: "object.null", type: flags.noneHeap };
+  const nil: NeutralInstr = { op: "object.null", type: ANY_OBJECT };
   const body: NeutralInstr[] = [
     get(0),
     globalGet(sentinel + 1),

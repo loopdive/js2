@@ -2,7 +2,7 @@
 
 import { localGet as get, localSet as set, globalGet } from "../../../runtime/wasmgc/values/emit-idioms.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
-import type { NeutralInstr, PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { inspectReceiverSites } from "./receiver-helper-sites.js";
@@ -32,7 +32,7 @@ function bindSlot(typeIdx: number, plan: ModuleFieldStorage, index: number, entr
       { op: "record.set", type: typeIdx, field: fieldIdx },
       { op: "br", depth: plan.length - fieldIdx },
     ];
-  // An out-of-range slot still traps, as array.set did.
+  // An out-of-range slot still traps, as sequence.set did.
   return [
     { op: "block", blockType: empty, body: [{ op: "block", blockType: empty, body: dispatch }, { op: "unreachable" }] },
   ];

@@ -20,7 +20,7 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { rewriteChildren, walkChildren } from "../../../wasm/model/instruction-walk.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
-import { COMPARABLE_OBJECT, type NeutralInstr, type PlainInstr } from "../../../wasm/model/neutral-instructions.js";
+import { ANY_OBJECT, COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type { StructTypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
@@ -509,7 +509,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
   const slot = parent.fields.length;
   const sentinel = mod.globals.length;
   const misses = sentinel + 1;
-  const nil: NeutralInstr = { op: "object.null", type: flags.noneHeap };
+  const nil: NeutralInstr = { op: "object.null", type: ANY_OBJECT };
   const view = receiverViewType(slots);
   const table = (length = size, typeIdx = view): NeutralInstr[] => [
     globalGet(sentinel),
@@ -558,7 +558,7 @@ export function createReceiverLayoutBodies<M extends PhysicalModuleStorage<Neutr
         name: "$MethodReceiver",
         superTypeIdx: object,
         final: true,
-        // promoteReceiver constructs the immutable view with array.new (struct.new
+        // promoteReceiver constructs the immutable view with sequence.new (record.new
         // after field projection). Only the separate miss arm may supply null.
         fields: [...parent.fields, { name: "resolved", type: { kind: "ref", typeIdx: view }, mutable: false }],
       },
