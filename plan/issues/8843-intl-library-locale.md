@@ -147,7 +147,13 @@ Findings of a reviewer with fresh context, 2026-12-23, and the answers.
 4. **The aliases of the extension `t` were typed by hand** from a file that was not pinned, and one was missing: `m0-tekie-alibekit` is
    `m0-tekieali`. `transform.json` and `transform-destination.json` of the same commit of CLDR are now pinned with size, hash and
    source like the others, and the generator reads them. The five other files for `t` have no alias.
+   `npm run generate:intl-data` runs both generators.
 5. **Helpers of both libraries in `temporal/`.** Moved to `src/stdlib/shared/`. No open PR of this morning's list and no commit on main
    after #8755 touches `src/stdlib/temporal`. The joined text of Temporal has the same statements as before. The getter `variants`
    uses `withoutHyphen` and `toSubtag`.
 6. **A `new.target` with a null prototype.** Documented above and at the class, not changed.
+
+Tests on 2026-12-23 with main `97aa160093`: both files of this issue, #6717, #6809 and all of Temporal pass, except the compiled
+program of `tests/issue-8712-temporal-compiled-table.test.ts`. It stops in `__realm_builtin_caller` with `unreachable`, and it does so
+at the same place with the library's text from before the move. The compiler sources of the branch are those of main, so main
+has this failure.
