@@ -9,13 +9,13 @@
  * is the constructor, which adds an iterable's entries through the adder it reads off the new object.
  */
 import {
-  COLLECTION_BRAND,
   COLLECTION_ENTRY,
   KEYED_COLLECTIONS,
   type CollectionMethod,
   type KeyedCollection,
   type SetAlgebraMethod,
 } from "../../shared/contracts/keyed-collections.js";
+import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   collectionIteratorKind,
@@ -279,7 +279,7 @@ export function collectionMethod(
   result: IrValueId,
 ): IrInstr[] {
   const algorithm: Arm = (r) => ALGORITHMS[name](b, collection, call, r);
-  return requireReceiverBrand(b, call, COLLECTION_BRAND[collection.name], collection.name, name, algorithm, result);
+  return requireReceiverBrand(b, call, REALM_BRAND[collection.name], collection.name, name, algorithm, result);
 }
 
 /**

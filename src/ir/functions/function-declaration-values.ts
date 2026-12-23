@@ -568,7 +568,7 @@ function liftTrampoline(
     if (initializer !== undefined && heritage === undefined) initialize(builder.emitDynCurrentThis(true));
     if (!value.unit && !roles.includes("code")) {
       if (heritage === undefined) return [builder.emitDynUndefined()];
-      const instance = defaultDerivedConstruction(builder, heritage);
+      const instance = defaultDerivedConstruction(builder, heritage, newTarget!);
       initialize(instance);
       return [instance];
     }
@@ -585,7 +585,7 @@ function liftTrampoline(
       ];
       return intoCarrier(builder, run([...leading, ...args]), contract.returnType);
     };
-    if (heritage !== undefined) return [derivedConstruction(builder, heritage, call)];
+    if (heritage !== undefined) return [derivedConstruction(builder, heritage, newTarget!, call)];
     return [call(contract.leadingNewTarget ? [newTarget!] : [])];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature, captureTypes);
