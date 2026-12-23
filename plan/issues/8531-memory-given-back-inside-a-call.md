@@ -74,7 +74,7 @@ Most passes of loops in Acorn are in the search for a property (80 % of 760,000)
 One mark in the neutral layer: `ofProgram` on a loop the IR lowering wrote. WasmGC ignores it, so its output is
 byte-identical.
 
-- **A region** is a small block of the heap: the region around it, the address where it starts, the oldest object that got a
+- **A region** has a small block of memory, for a call from the host a fixed one: the region around it, the address where it starts, the oldest object that got a
   reference to something in it.
 - **A loop gets a region** when it has allocated 16 KB, and looks at its memory each time it has allocated 16 KB more. Before
   that it only compares the top of the heap with a local variable.
@@ -110,14 +110,14 @@ byte-identical.
 | Program | Memory after 1 and 10 runs before, MB | after | Time |
 |---|---|---|---|
 | `array/indexOf` | 320, 624 | 16, 16 | 0.87 |
-| `array/find` | 64, 112 | 16, 16 | 0.87 |
-| `array/sort-i32` | 48, 80 | 16, 16 | 0.92 |
-| `array/reduce`, `array/push-pop` | 32, 48 | 16, 32 | 1.02 |
-| `array/slice` | 16, 16 | 16, 16 | 0.86 |
-| `string/split`, `mixed/csv-parse` | 16, 16 | 16, 16 | 0.94, 0.97 |
-| the other benchmarks but one | the same | the same | 0.95 to 1.04 |
-| `mixed/fibonacci` | 0, 0 | 0, 0 | **1.16** |
-| Acorn, parsing itself | 18, 34 | 18, 34 | **1.02 to 1.04** |
+| `array/find` | 64, 112 | 16, 16 | 0.92 |
+| `array/sort-i32` | 48, 80 | 16, 16 | 0.96 |
+| `array/reduce`, `array/push-pop` | 32, 48 | 16, 32 | 1.00 |
+| `array/slice` | 16, 16 | 16, 16 | 0.94 |
+| `string/split`, `mixed/csv-parse` | 16, 16 | 16, 16 | 0.96, 0.95 |
+| the other benchmarks but one | the same | the same | 0.96 to 1.04 |
+| `mixed/fibonacci` | 0, 0 | 0, 0 | **1.14** |
+| Acorn, parsing itself | 18, 34 | 18, 34 | **1.03** |
 
 **Not met: "no benchmark slower".** The loop of `mixed/fibonacci` takes 4 ns per pass, and the comparison adds 0.7 ns. It
 allocates nothing, but it could: `i <= n` calls `valueOf` when `n` is an object. A loop that provably makes only numbers has
@@ -128,6 +128,6 @@ from one that creates something. Acorn pays for the same comparison, in loops ov
 - `tests/issue-8531-memory-of-a-loop-pass.test.ts`: nine ways a box can outlive its pass in six shapes of loops, on both
   backends, and five single cases. With any one of fourteen checks removed, at least one test fails.
 - Random programs (objects, arrays, maps, closures, strings, nested loops with every kind of exit, exceptions), with a look at
-  the memory after every pass instead of every 16 KB: 541 programs with 40 inputs each agree with Node.
+  the memory after every pass instead of every 16 KB: 728 programs with 40 inputs each agree with Node, 187 of them with the final version.
 - An independent review ran another 217 programs in JavaScript and 12,700 neutral ones, some above 2 GiB, and found no memory
   freed too early. It found three checks without a test and numbers counted as objects; both are fixed.

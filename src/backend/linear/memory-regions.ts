@@ -10,7 +10,7 @@
 // Variables of the functions that called this one were filled before the region began, and so were the operands below a
 // loop: a loop takes none, so none is pushed between two of its passes.
 //
-// Regions lie inside each other, and each is a small block of the heap that names the one around it. A branch, a return
+// Regions lie inside each other, and each has a small block of memory that names the one around it. A branch, a return
 // or an exception may leave one without a word. That only delays giving back: whoever ends a region first ends the ones
 // that are still open inside it, and until then writes are compared with a start that is too high, which finds more of
 // them, not fewer.
@@ -23,6 +23,7 @@ import type { DeclaredTypes } from "./declared-types.js";
 import { call, get, I32, i32, loop, op, set, tee, when } from "./emit.js";
 import type { ModuleSink } from "./module-sink.js";
 import { load, store } from "./record-layout.js";
+import { CALL_REGION } from "./static-image.js";
 import { isAddress, unboxAddress } from "./value-code.js";
 
 /** A global or a local variable that can refer to an object. */
@@ -118,21 +119,15 @@ export class MemoryRegions {
     return [...this.#address(global), call(this.#sink.helper("__note_global", [I32], [], [], body))];
   }
 
-  /** `[] -> [region]`: a region begins. */
-  #begin(): Instr {
-    const block = 0;
-    const body = (): Instr[] => [
-      i32(BLOCK_SIZE),
-      call(this.#allocator.allocate),
-      set(block),
-      ...put(block, "parent", [this.#read("innermost")]),
-      ...put(block, "oldest", [i32(NOTHING)]),
-      get(block),
+  /** `[] -> []`: a region begins, in the block the local `region` names. */
+  #begin(region: number): Instr[] {
+    return [
+      ...put(region, "parent", [this.#read("innermost")]),
+      ...put(region, "oldest", [i32(NOTHING)]),
+      get(region),
       this.#write("innermost"),
-      ...this.#startAtTop(block),
-      get(block),
+      ...this.#startAtTop(region),
     ];
-    return call(this.#sink.helper("__region_begin", [], [I32], [I32], body));
   }
   #startAtTop(region: number): Instr[] {
     const { top } = this.#allocator;
@@ -197,8 +192,16 @@ export class MemoryRegions {
   }
   /** `[] -> []`: a pass of the loop begins. `live` are the variables that are read behind this place. */
   pass({ region, mark }: PassLocals, live: readonly Root[]): Instr[] {
-    const body = (): Instr[] => [get(0), when([get(0), get(1), this.#restart(), get(0)], [this.#begin()], I32)];
-    const { top } = this.#allocator;
+    const { top, allocate } = this.#allocator;
+    const [current, newest] = [0, 1];
+    const body = (): Instr[] => [
+      get(current),
+      when(
+        [get(current), get(newest), this.#restart()],
+        [i32(BLOCK_SIZE), call(allocate), set(current), ...this.#begin(current)],
+      ),
+      get(current),
+    ];
     const next = call(this.#sink.helper("__region_pass", [I32, I32], [I32], [], body));
     const isDue = [top, get(mark), op("i32.sub"), i32(BATCH), op("i32.gt_u")];
     return [...isDue, when([get(region), ...this.#newest(live), next, set(region), top, set(mark)])];
@@ -309,19 +312,21 @@ export class MemoryRegions {
     const held = results.map((type, index) => ({ type, read: get(params.length + index) }));
     const region = params.length + results.length;
     const locals = [...results.map((type) => this.#types.carrier(type)), I32];
+    const { top } = this.#allocator;
     return this.#sink.helper(`__entry_${callee.index}`, params, results, locals, () => [
       // An exception may have ended the last call.
       i32(0),
       this.#write("innermost"),
-      this.#begin(),
+      i32(CALL_REGION),
       set(region),
+      ...this.#begin(region),
       ...params.map((_, index) => get(index)),
       call(callee.index),
       ...results.map((_, index) => set(params.length + index)).reverse(),
-      get(region),
-      ...this.#newest(held.filter(({ type }) => this.isReference(type))),
-      this.#restart(),
-      ...this.#leave(region),
+      top,
+      ...word(region, "start"),
+      op("i32.ne"),
+      when([get(region), ...this.#newest(held.filter(({ type }) => this.isReference(type))), this.#restart()]),
       ...held.map(({ read }) => read),
     ]);
   }
