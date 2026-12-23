@@ -21,8 +21,8 @@ name: Auto-park merge_group CI failures
 # helper script rather than reacting to `conclusion` inline.
 #
 # This is ADDITIVE — it does not modify auto-enqueue /
-# merge-group-sweeper. Labelling + commenting do not need to trigger a
-# downstream workflow, so the default GITHUB_TOKEN is sufficient (no App token).
+# merge-group-sweeper. GITHUB_TOKEN labels and comments. It may not remove a
+# queue entry (FORBIDDEN, #8798), so the App token of auto-enqueue does that.
 
 on:
   workflow_run:
@@ -68,8 +68,15 @@ jobs:
           node-version: "24"
       - name: Self-check the parking logic
         run: node scripts/auto-park-merge-group-failure.mjs --self-check
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.ENQUEUE_APP_ID }}
+          private-key: ${{ secrets.ENQUEUE_APP_PRIVATE_KEY }}
       - name: Park the offending PR (only on a genuine job failure)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QUEUE_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: node scripts/auto-park-merge-group-failure.mjs "${{ github.event.workflow_run.id }}"

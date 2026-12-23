@@ -886,10 +886,39 @@ test("IR shards keep the actual dynamic full-corpus harness and completion bound
   // (#7537) The bundles come from the shared runner setup, without providers.
   assert.match(measurement, /test262-runner-setup\n\s+with:\n\s+providers: "false"/);
   const setup = fs.readFileSync(join(workflowRoot, ".github/actions/test262-runner-setup/action.yml"), "utf8");
-  assert.match(setup, /--external:typescript7 --external:typescript7\/\*/);
+  assert.match(setup, /run: bash scripts\/build-test262-bundles\.sh/);
+  const bundles = fs.readFileSync(join(workflowRoot, "scripts/build-test262-bundles.sh"), "utf8");
+  assert.match(bundles, /--external:typescript7 --external:typescript7\/\*/);
   // (#8057) The retired JS-host canary and differential workflows are deleted.
   for (const name of ["test262-canary.yml", "test262-differential.yml"])
     assert.ok(!fs.existsSync(join(workflowRoot, ".github/workflows", name)), name);
+});
+
+test("the edition merge checks out every module its scripts load (#8818)", () => {
+  const merge = workflow.slice(workflow.indexOf("  merge-ir-measurement:"));
+  const sparse = merge.slice(merge.indexOf("sparse-checkout: |"), merge.indexOf("sparse-checkout-cone-mode"));
+  assert.match(
+    sparse,
+    /\/\*\n.*'!\/\*\/'.*\n\s+\/\.github\/actions\/\n\s+\/scripts\/\n\s+\/test262\/\n\s+\/tests\/test262-\*\.ts\n/,
+  );
+  const loaded = new Set();
+  const load = (file) => {
+    if (loaded.has(file)) return;
+    loaded.add(file);
+    const source = fs.readFileSync(join(workflowRoot, file), "utf8");
+    for (const [, specifier] of source.matchAll(/^(?:import|export)[^;]*?from\s+"(\.[^"]+)"/gm))
+      load(join(dirname(file), specifier));
+  };
+  for (const script of [
+    "test262-edition-scope.ts",
+    "test262-post-merge-alarm.mjs",
+    "validate-test262-completeness.mjs",
+  ])
+    load(`scripts/${script}`);
+  assert.deepEqual(
+    [...loaded].filter((file) => !/^scripts\/|^tests\/test262-[^/]*\.ts$/.test(file)),
+    [],
+  );
 });
 
 test("IR merge validates each shard manifest as its own --manifest", () => {
