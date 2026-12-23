@@ -143,6 +143,17 @@ note("built-in", function () { return [] instanceof new Proxy(Array, {}); });
 note("not callable", function () { return a instanceof new Proxy({}, {}); });
 `));
 
+  it("answers Function.prototype[@@hasInstance], as a method and through call", () =>
+    agrees(`
+function A() {}
+var a = new A(), seen = [], own = Function.prototype[Symbol.hasInstance];
+var logs = new Proxy(A, { get: function (t, k) { seen.push(typeof k + (typeof k === "string" ? k : "")); return t[k]; } });
+note("operator", function () { return (a instanceof logs) + "" + ({} instanceof logs) + seen.splice(0).join(); });
+note("method", function () { return logs[Symbol.hasInstance](a) + "" + logs[Symbol.hasInstance]({}) + seen.splice(0).join(); });
+note("call", function () { return own.call(logs, a) + "" + own.call(logs, 1) + seen.splice(0).join(); });
+note("not callable", function () { return own.call(new Proxy({}, {}), a); });
+`));
+
   it("ends at a named abort where the left side of `instanceof` is a proxy", () =>
     abortsAtRunTime(
       "function A() {} new Proxy(new A(), {}) instanceof A;",
