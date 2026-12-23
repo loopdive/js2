@@ -6,6 +6,7 @@
  * answer (`isReferencedAliasDeclaration`) is internal and needs a full check of the file.
  */
 import { ts } from "../../ts-api.js";
+import { isAmbientDeclaration } from "../../shared/ambient-declarations.js";
 import { identifierValueSymbol } from "../../shared/binding-writes.js";
 import { isValueReference } from "../../shared/intrinsic-prototype-writes.js";
 
@@ -64,7 +65,7 @@ function importsUsedAsValues(checker: ts.TypeChecker, source: ts.SourceFile): Re
     if (binding) add(checker.getSymbolAtLocation(binding));
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) || isAmbientDeclaration(node)) return;
+    if (ts.isImportDeclaration(node) || (ts.canHaveModifiers(node) && isAmbientDeclaration(node))) return;
     if (ts.isImportEqualsDeclaration(node)) {
       if (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) add(checker.getSymbolAtLocation(node.name));
       return;
@@ -84,10 +85,6 @@ function namesMember(node: ts.Expression): boolean {
   let name = node;
   while (ts.isPropertyAccessExpression(name.parent) && name.parent.expression === name) name = name.parent;
   return ts.isComputedPropertyName(name.parent);
-}
-
-function isAmbientDeclaration(node: ts.Node): boolean {
-  return ts.canHaveModifiers(node) && !!node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword);
 }
 
 /** What a name keeps its import for. The uses of a `const enum` are replaced by its values. */

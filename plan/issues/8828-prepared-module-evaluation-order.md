@@ -79,6 +79,9 @@ reached from a cycle and an entry on a cycle all differed, 10 of 10.
   one on it, reads through functions, re-exports, namespaces, patterns). On the branch each gives Node's answer, is
   refused by name, or stops at a body the path could not lower before either. On the base, 11 of 19 gave a value
   where Node throws a ReferenceError.
+- A direct call (one in the call planner's `directCalls`) runs a function's body and does not read its value, so
+  `export function d(x) {…} d.version = 5;` stays callable early. The calls that do read it stay refused: a reassigned
+  function, a spread argument, `d?.()`, `d.call()`, a body that uses `this` or its arguments object, a generator.
 - test262, the 218 synchronous positive files of `language/module-code`, `language/import` and `language/export` with more
   than one module, a stand-in runner (harness prepended, fixtures as modules), base and branch: 16 pass on both, no
   file changes its verdict.
