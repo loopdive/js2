@@ -2,14 +2,14 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, `Math.pow`, `Math.trunc`,
- * `Math.min`, `Math.max` and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps
- * (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable`, `isPrototypeOf` and (#8142) `toLocaleString`, `Array.isArray`, (#8402) the
+ * Math members the realm calls natively and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their
+ * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
-import { NUMERIC_MATH_METHODS } from "../../shared/contracts/math-methods.js";
+import { REALM_BRAND, anyBrand, type RealmBrand } from "../../shared/contracts/realm-brands.js";
+import { NUMERIC_MATH_METHODS, mathParameters, type NumericMathMethod } from "../../shared/contracts/math-methods.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
-import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, conversionMethodTests, receiverKinds } from "./dynamic-builtin-methods.js";
 import { arrayLikeObject } from "./dynamic-array-like.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
@@ -20,6 +20,7 @@ import {
   argumentCount,
   callbackCall,
   namedKey,
+  hasBrand,
   operand,
   realmCall,
   typeErrorAnswer,
@@ -51,19 +52,18 @@ export interface BuiltinCall {
 /** A built-in's steps over a call of it, into the call's result. */
 export type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 
-/** (#8119) A built-in's call that a protocol step makes in place (`dynamic-iterator-protocol.ts`): no callee. */
+/** (#8119) A built-in's call without a callee: a protocol step's (`dynamic-iterator-protocol.ts`), a shared body's. */
 export type InPlaceCall = Pick<BuiltinCall, "receiver" | "args" | "detached"> & { readonly instr: IrInstr };
 
-/** Convert only the required operands in order, after all argument effects. */
+/** Convert only the parameters in order, after all argument effects; a missing one is `undefined`, whose ToNumber is NaN. */
 export function mathFixed(
   b: ObjectStaticBuilders,
   { instr, args }: BuiltinCall,
-  name: "pow" | "log" | "atan2" | "trunc",
+  name: NumericMathMethod,
   result: IrValueId,
 ): IrInstr[] {
-  const { arity, intrinsic } = NUMERIC_MATH_METHODS[name];
-  const operands = arity === 2 ? [args[0], args[1]] : [args[0]];
-  const numbers = operands.map((value) => {
+  const plan = NUMERIC_MATH_METHODS[name];
+  const numbers = mathParameters<IrValueId | undefined>(plan, args, () => undefined).map((value) => {
     const id = b.fresh();
     const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
@@ -73,12 +73,18 @@ export function mathFixed(
     ...numbers.flatMap(({ body }) => body),
     b.intrinsic(
       instr,
-      intrinsic,
+      plan.intrinsic,
       numbers.map(({ id }) => id),
       answer,
     ),
     b.intrinsic(instr, "js.number.box", [answer], result),
   ];
+}
+
+/** (#8402) `Math.random`: the realm's generator, after all argument effects; no parameter converts. */
+export function mathRandom(b: ObjectStaticBuilders, { instr }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const answer = b.fresh();
+  return [realmCall("js.object.math-random", [], answer), b.intrinsic(instr, "js.number.box", [answer], result)];
 }
 
 /** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
@@ -258,9 +264,9 @@ export function objectToLocaleString(b: ObjectStaticBuilders, call: BuiltinCall,
   ];
 }
 
-/** Whether a carrier of the given kind has one of the realm's brands `brands` (their flag bits). */
-const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: number): Arm =>
-  isOrdinaryObject(kind) ? (r) => b.selectorCall("js.object.has-brand", [value], brands, r) : constant(false);
+/** Whether a carrier of the given kind has one of the realm's brands `brands`. */
+const brandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind, brands: RealmBrand): Arm =>
+  isOrdinaryObject(kind) ? (r) => hasBrand(b, value, brands, r) : constant(false);
 
 /** Whether a carrier of the given kind has the realm's Array brand. */
 export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
@@ -268,7 +274,7 @@ export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind
 
 /** The boxed Boolean of whether the call's first argument is an object with one of the realm's brands `brands`. */
 const argumentBranded =
-  (brands: number) =>
+  (brands: RealmBrand) =>
   (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] => {
     const argument = call.args[0];
     if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
@@ -284,4 +290,4 @@ export const isArray = argumentBranded(REALM_BRAND.array);
 export const isError = argumentBranded(REALM_BRAND.error);
 
 /** (#8168) §25.1.5.1 ArrayBuffer.isView: whether the call's first argument has a [[ViewedArrayBuffer]]. */
-export const isView = argumentBranded(REALM_BRAND.dataView | REALM_BRAND.typedArray);
+export const isView = argumentBranded(anyBrand(REALM_BRAND.dataView, REALM_BRAND.typedArray));

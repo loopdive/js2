@@ -10,7 +10,7 @@ import type { OperandFamily } from "../analysis/operand-admissibility.js";
 import { irOperandFamily } from "../analysis/ir-operand-family.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
 import type { IrFromAstResolver, ScopeBinding } from "../from-ast.js";
-import { isFunctionObjectValue } from "../functions/function-object-lowering.js";
+import { isFunctionObjectValue } from "../functions/prepared-lane.js";
 import type { CarrierReference } from "../lowering/object-environment.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "../nodes.js";
 import { WELL_KNOWN_SYMBOL_IDS, wellKnownSymbolId } from "../../runtime/contracts/well-known-symbols.js";

@@ -7,6 +7,7 @@
  * TypedArray changes ask first ({@link withTypedArrayAccessOf}). Reserved before the kernel, which admits the subtype,
  * and filled once the kernel they read exists. The bodies are `realm-buffer-bodies.ts`, `realm-typed-array-*.ts` and `realm-uint8-array-*.ts`.
  */
+import type { RealmBrand } from "../../../shared/contracts/realm-brands.js";
 import { irIntrinsicFuncRef } from "../../../ir/core/callable-bindings.js";
 import { asVal, type IrType } from "../../../ir/core/types.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
@@ -123,7 +124,7 @@ const declaration = (feature: OrdinaryObjectRuntimeFeature) =>
   irOrdinaryObjectCallableDeclaration(irIntrinsicFuncRef(feature))!;
 
 /** Each prototype getter: its catalog id, the brand its receiver carries and the slot it answers. */
-const OWNER_BRAND: Readonly<Record<BufferAccessorOwner, number>> = {
+const OWNER_BRAND: Readonly<Record<BufferAccessorOwner, RealmBrand>> = {
   ArrayBuffer: REALM_BRAND.arrayBuffer,
   SharedArrayBuffer: REALM_BRAND.sharedArrayBuffer,
   DataView: REALM_BRAND.dataView,

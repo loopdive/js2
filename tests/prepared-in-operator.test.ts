@@ -113,7 +113,7 @@ it(
   "refuses a miss that could hide an unpopulated built-in even when the answer is discarded",
   () =>
     abortsAtRunTime(
-      'var out = ""; var object = {}; "__defineGetter__" in object;',
+      'var out = ""; var object = {}; "__proto__" in object;',
       runnerOptions(),
       "property presence can depend on unpopulated realm properties",
       freshRealmOut,

@@ -473,6 +473,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.set-date-time",
   "js.object.date-utc",
   "js.object.date-component",
+  "js.object.date-iso-string",
   "js.object.to-index",
   "js.object.create-array-buffer",
   "js.object.create-data-view",
@@ -513,6 +514,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.own-enumerable-names",
   "js.object.own-symbols",
   "js.object.own-keys",
+  "js.object.number-exponential-shortest",
   "js.object.call-getter",
   "js.object.is-extensible",
   "js.object.prevent-extensions",
@@ -545,6 +547,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.string-to-lower",
   "js.object.string-to-upper",
   "js.object.string-trim",
+  "js.object.string-trim-start",
+  "js.object.string-trim-end",
   "js.object.string-escape-quote",
   "js.object.delete",
   "js.object.string-buffer",
@@ -614,6 +618,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -681,6 +686,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.set-date-time",
   "native.js.object.date-utc",
   "native.js.object.date-component",
+  "native.js.object.date-iso-string",
   "native.js.object.to-index",
   "native.js.object.create-array-buffer",
   "native.js.object.create-data-view",
@@ -721,6 +727,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.own-enumerable-names",
   "native.js.object.own-symbols",
   "native.js.object.own-keys",
+  "native.js.object.number-exponential-shortest",
   "native.js.object.call-getter",
   "native.js.object.is-extensible",
   "native.js.object.prevent-extensions",
@@ -753,6 +760,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.string-to-lower",
   "native.js.object.string-to-upper",
   "native.js.object.string-trim",
+  "native.js.object.string-trim-start",
+  "native.js.object.string-trim-end",
   "native.js.object.string-escape-quote",
   "native.js.object.delete",
   "native.js.object.string-buffer",
@@ -822,6 +831,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
