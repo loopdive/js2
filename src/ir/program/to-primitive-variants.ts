@@ -82,6 +82,9 @@ export const JSON_FORMAT_HELPER = "__ir_json_format";
 /** (#8474) The dynamic `+`'s shared algorithm, which a site calls where an operand is no Number. */
 export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
 
+/** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
+export const CONSTRUCT_HELPER = "__ir_construct:";
+
 /** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
 export const ARRAY_FROM_HELPER = "__ir_array_from";
 export const TYPED_ARRAY_FROM_HELPER = "__ir_typed_array_from";

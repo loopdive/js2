@@ -17,7 +17,8 @@ export type CollectionMethod =
   | "getOrInsertComputed"
   | "has"
   | "set"
-  | CollectionIterationKind;
+  | CollectionIterationKind
+  | SetAlgebraMethod;
 /** (#8126) The methods that create an iterator object, each named by its kind (`ITERATION_KINDS`). */
 export type CollectionIterationKind = "entries" | "keys" | "values";
 
@@ -57,7 +58,8 @@ const KEYED: readonly Member[] = [
   ["getOrInsertComputed", 2],
   ["set", 2],
 ];
-const SET_ALGEBRA: readonly Member[] = [
+/** (#8407) The Set methods that take another set (§24.2.4), with their algorithms in `dynamic-set-algebra.ts`. */
+export const SET_ALGEBRA_METHODS = [
   "difference",
   "intersection",
   "isDisjointFrom",
@@ -65,7 +67,9 @@ const SET_ALGEBRA: readonly Member[] = [
   "isSupersetOf",
   "symmetricDifference",
   "union",
-].map((name): Member => [name, 1]);
+] as const;
+export type SetAlgebraMethod = (typeof SET_ALGEBRA_METHODS)[number];
+const SET_ALGEBRA = SET_ALGEBRA_METHODS.map((name): Member => [name, 1]);
 
 /** The collections in selector order: `js.object.create-collection`'s selector is a collection's index here. */
 export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
@@ -93,7 +97,7 @@ export const KEYED_COLLECTIONS: readonly KeyedCollection[] = Object.freeze([
     keyed: false,
     weak: false,
     members: [...LOOKUPS, ...ITERATION, ["add", 1], ...SET_ALGEBRA],
-    native: ["add", "clear", "delete", "entries", "forEach", "has", "values"],
+    native: ["add", "clear", "delete", "entries", "forEach", "has", "values", ...SET_ALGEBRA_METHODS],
     aliases: [["keys", "values"]],
   },
   {
