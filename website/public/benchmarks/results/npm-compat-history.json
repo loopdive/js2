@@ -63494,6 +63494,30 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-12-23T01:06:45.909Z",
+      "sourceRevision": "9279fe2aea25447010f7af531a3aca54b5275c8d",
+      "optimizationLevels": {
+        "standalone": 4
+      },
+      "compilerPath": "prepared-ir",
+      "packages": {
+        "acorn": {
+          "jsHost": {},
+          "standalone": {
+            "static": 246522.95946294474,
+            "dynamic": 0.14938073652337266
+          }
+        },
+        "clsx": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.14092792461801298,
+            "dynamic": 0.17119030269350397
+          }
+        }
+      }
     }
   ]
 }

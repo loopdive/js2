@@ -8,13 +8,7 @@
 // reference; a sloppy write creates only a name the checker resolves to nothing. Node's answers come from a fresh realm,
 // which has no host's globals either.
 import { expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
 const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
@@ -124,6 +118,10 @@ it.each([
   ["a number let", 'let screenX = 1; function f() { screenX = 2; } f(); var out = "" + screenX;'],
   ["an object let", 'let event = { a: 1 }; function f() { event = { a: 2 }; } f(); var out = "" + event.a;'],
   [
+    "a null let from a parameter",
+    'let parent = null; function set(p) { parent = p; } set({ v: 1 }); var out = "" + parent.v;',
+  ],
+  [
     "a let read beside its write",
     'let length = 3; function f() { length = 4; return length + 1; } var out = "" + f() + length;',
   ],
@@ -147,17 +145,5 @@ it(
         runnerOptions(),
       ),
     ).toContain("class Event has a binding the program writes"),
-  SLOW,
-);
-
-it(
-  "aborts at a write of a parameter to a null let whose name the DOM library declares",
-  async () =>
-    void (await abortsAtRunTime(
-      'let parent = null; function set(p) { parent = p; } set({ v: 1 }); var out = "" + parent.v;',
-      runnerOptions(),
-      undefined,
-      freshRealmOut,
-    )),
   SLOW,
 );
