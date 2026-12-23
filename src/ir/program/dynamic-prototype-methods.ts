@@ -137,6 +137,8 @@ export interface BuiltinRung {
   /** (#8142) It has a [[Construct]], which `new` through a value answers (`dynamic-held-constructors.ts`). */
   readonly constructible?: true;
   readonly ids: readonly string[];
+  /** (#8455) The key of its shared function where `ids` varies with the program; else its one id. */
+  readonly key?: string;
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 /**
@@ -198,7 +200,7 @@ function nativeGetterRungs(program: LegalizationProgram): BuiltinRung[] {
       if (family && holdsFamily(program, family)) ids.push(speciesGetterId(name));
     }
   }
-  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, {})];
+  return ids.length === 0 ? [] : [identityRung(ids, nativeGetter, { key: "native-getter" })];
 }
 
 /** (#8083) Array's statics: IsArray reads no `this`, `from` and `of` construct theirs. */
@@ -359,9 +361,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...localeStringRungs(program),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
-        ({ ids, test }): BuiltinRung => ({
+        ({ ids, key, test }): BuiltinRung => ({
           name,
           ids,
+          key,
           test: (b, { instr, callee, receiver, radix, detached }) =>
             test(b, { instr, method: callee, receiver, radix, detached }),
         }),

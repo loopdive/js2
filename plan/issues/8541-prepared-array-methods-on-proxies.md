@@ -38,7 +38,7 @@ One concept: an *object operation* ([[Get]], [[HasProperty]], [[Set]], [[Delete]
 - **`src/ir/program/dynamic-object-operations.ts` (new)** holds the operations' operands, answer types and helper
   symbols, and `objectOperation`, which a site calls. An object known to be no proxy keeps the realm call it has
   today, so a program without proxies compiles to the same bytes (`Array.isArray` alone gets shorter, see Result). Otherwise the site calls the operation's function.
-- **The functions are lifted by the mechanism of #7777** (`src/ir/objects/to-primitive-helpers.ts`), one per operation
+- **The functions are lifted by the mechanism of #7777** (`src/ir/objects/shared-functions.ts`), one per operation
   the program calls. Its table takes parameter names and an answer type instead of the fixed conversion signature.
 - **`dynamic-proxy.ts` supplies their bodies**: the proxy's internal method, which existed, else the realm's body. The
   member access, `in` and `Reflect` call the same functions, so the in-place copies go away.
