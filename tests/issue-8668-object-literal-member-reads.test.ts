@@ -38,17 +38,14 @@ const STORES = [
 const rows = (kind: "var" | "let", place: (store: string, name: string) => string): string[] =>
   STORES.map((store, i) => place(store.replaceAll("KIND", kind).replaceAll("$", `${kind}${i}`), `n${kind}${i}`));
 
-const bothKinds = (place: (store: string, name: string) => string): string =>
-  ['var yes = true, out = "";', ...rows("var", place), ...rows("let", place)].join("\n");
+const program = (lines: readonly string[]): string => ['var yes = true, out = "";', ...lines].join("\n");
+
+const inFunction = (store: string, n: string): string =>
+  `function f${n}() { ${store} return ${n}; }\nout += typeof f${n}() + f${n}() + ",";`;
 
 it(
   "stores a member of a function's literal as node does",
-  async () =>
-    agreesWithNode(
-      bothKinds((store, n) => `function f${n}() { ${store} return ${n}; }\nout += typeof f${n}() + f${n}() + ",";`),
-      true,
-      runnerOptions(),
-    ),
+  async () => agreesWithNode(program([...rows("var", inFunction), ...rows("let", inFunction)]), true, runnerOptions()),
   SLOW,
 );
 
@@ -56,7 +53,8 @@ it(
   "stores a member of a top-level literal as node does",
   async () =>
     agreesWithNode(
-      bothKinds((store, n) => `${store}\nout += typeof ${n} + ${n} + ",";`),
+      // A top-level `let` that is stored the dynamic value is #8508's.
+      program(rows("var", (store, n) => `${store}\nout += typeof ${n} + ${n} + ",";`)),
       true,
       runnerOptions(),
     ),

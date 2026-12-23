@@ -26,17 +26,16 @@ function counter() { var src = [1]; var s = 0;
 out += sum([1, 2, 3]) + "," + sum(["a", 1]) + "," + local() + "," + mixed() + "," + each() + ",";
 out += chars() + "," + counter();`;
 
-/** The slot types of the function-level locals `names` in `source` (WAT), each with its function. */
+/** The slot types of the locals `names` in `source` (WAT), each named with its function: `f.x`. */
 async function slots(source: string, names: readonly string[], options: Test262CompileOptions): Promise<string[]> {
   await yieldToRpc();
   const result = await compile(source, { ...options, emitWat: true } as Test262CompileOptions);
-  return (result.wat ?? "")
-    .split("(func $")
-    .flatMap((fn) =>
-      [...fn.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)]
-        .filter(([, slot]) => names.includes(slot!))
-        .map(([, slot, type]) => `${/^\w+/.exec(fn)}.${slot}:${type}`),
-    );
+  return (result.wat ?? "").split("(func $").flatMap((fn) =>
+    [...fn.matchAll(/\(local \$\$slot_(\w+) (\w+)\)/g)]
+      .map(([, slot, type]) => [`${/^\w+/.exec(fn)}.${slot}`, type] as const)
+      .filter(([name]) => names.includes(name))
+      .map(([name, type]) => `${name}:${type}`),
+  );
 }
 
 describe("#8049 a typed local, result or consumer that receives the dynamic value widens", () => {
@@ -52,7 +51,7 @@ describe("#8049 a typed local, result or consumer that receives the dynamic valu
       var r = f([1, 2]) + g(1) + h();`;
     // A data-only object literal's member is read typed (`preparedOrdinaryPropertyRead`), so `picked` stays f64. (#8668)
     // `f` has no slot: it aborts, because a compound with a dynamic right side has no number for it yet.
-    expect(await slots(source, ["d", "n", "picked"], script())).toEqual(["g.n:f64", "h.picked:f64"]);
+    expect(await slots(source, ["f.d", "f.p", "g.n", "h.picked"], script())).toEqual(["g.n:f64", "h.picked:f64"]);
   }, 120_000);
 
   it("answers a parameter of an object method that refers to super without throwing past its owner", async () => {

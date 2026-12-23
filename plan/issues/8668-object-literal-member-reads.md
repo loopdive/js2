@@ -36,7 +36,8 @@ Measured 2026-12-23 with a bundle of each commit against Node 22.23.5, each row 
 | `if (c) n = o.x`                         | abort        | abort |
 | `n = o.y; o.x = 5`                       | abort        | abort |
 | `n = o.p.x`                              | abort        | abort |
-| `n = o.x` at the top level; `n += o.x`   | right        | right |
+| `n = o.x` of a top-level `var n`         | right        | right |
+| `n += o.x`                               | right        | right |
 
 TypeScript lost more, with `const o = { x: 1 }`: `return o.x` with `: number`, `const p: number = o.x`, `p = o.x`,
 `plus(o.x)` with a `number` parameter, `return o.x + o.y`, `s = s + o.x` in a loop, and `i++` or `` `ab`.length `` returned,
@@ -107,7 +108,8 @@ number, `h` keeps `picked` a number, and `f` still aborts (below).
   return o.v;`) aborts, before #8492 too: the read keeps the function's type, and boxing it has no descriptor proof.
 - `sourceDynamicProvenance` takes ten positional parameters. They become one input object in a change of its own.
 - `d -= arr[0]` with an untyped `arr` aborts: a compound with a dynamic right side has no number for it (#7490).
-- `let n = 0; n = "s" + n` at the top level is refused; #8508 (PR 8547) lifts that.
+- A top-level `let` that is stored the dynamic value (`let n = 0; n = o.x`) is refused, before #8492 too. #8508 (PR 8547)
+  lifts it: merged with this change, all 16 stores of the test file equal Node as top-level `let`s.
 - TypeScript rows that were refused before #8492 as well and still are: `return a[0]` of an array literal, `return o.m()`,
   a `string` or `boolean` result read from a literal, a class field.
 
