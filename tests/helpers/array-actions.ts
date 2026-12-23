@@ -172,6 +172,20 @@ const UNUSUAL: Actions = {
   reflectKeys: `result = Reflect.ownKeys(a);`,
 };
 
+/** What moves the elements of an array that nothing has looked into: `shift` with all that meets what it leaves. */
+const MOVING: Actions = {
+  ownShift: FURTHER.ownShift!,
+  ownUnshift: FURTHER.ownUnshift!,
+  ownSplice: FURTHER.ownSplice!,
+  pushThree: FURTHER.pushThree!,
+  longer: UNUSUAL.longer!,
+  removeLast: UNUSUAL.removeLast!,
+  shiftTwice: `result = [a.shift(), a.shift()];`,
+  shiftMost: `let text = ""; while (a.length > m % 4) text = text + glance(a.shift(), 0); result = text;`,
+  rotate: `if (a.length) a.push(a.shift());`,
+  rotateBack: `if (a.length) a.unshift(a.pop());`,
+};
+
 /** An index on the two prototypes every array has, put there and taken away. */
 const PROTOTYPES: Actions = {
   prototypeWrite: `if (m % 3) Array.prototype[n % 5] = value(m); else Object.prototype[n % 5] = value(m);`,
@@ -299,14 +313,29 @@ const UNUSUAL_CHANGES = [
 /** No plain "push": where the source names a built-in outside of a call, the compiler takes it for a use as a value. */
 const functionName = (action: string): string => `do_${action}`;
 
-/** The programs for the random calls: their source, and the functions a round may call. */
-const program = (actions: Actions, changes: readonly string[]) => ({
-  names: Object.keys(actions).map(functionName),
-  source: `${BY_IN}${helpers(changes)}
-  function leave() {
+/** What a call answers: all there is to know about the arrays. Asking for attributes ends the dense storage. */
+const LOOK_INTO = `
     shown.text = tried(function () { return first; }) + tried(function () { return second; })
       + tried(function () { return third; }) + (first === second) + (second === third) + (first === third)
-      + tried(function () { return state; });
+      + tried(function () { return state; });`;
+/** Only what reads answer, so that the arrays stay dense from call to call. */
+const GLANCE_AT = `
+    shown.text = glance(first, 0) + glance(second, 0) + glance(third, 0) + (first === second) + (second === third)
+      + (first === third) + glance(state.last, 0);`;
+
+/** The programs for the random calls: their source, and the functions a round may call. */
+const program = (actions: Actions, changes: readonly string[], leave = LOOK_INTO) => ({
+  names: Object.keys(actions).map(functionName),
+  source: `${BY_IN}${helpers(changes)}
+  function glance(value, depth) {
+    if (!Array.isArray(value)) return value && typeof value === "object" ? "{" + value.id + "}" : show(value);
+    if (depth > 2) return "[" + value.length + "]";
+    let text = "[" + value.length + "|";
+    for (let i = 0; i <= value.length && i < 60; i++)
+      text = text + (i < 12 && !isIn(value, i) ? "-" : "") + glance(value[i], depth + 1) + ",";
+    return text + "]";
+  }
+  function leave() {${leave}
   }
 ${Object.entries(actions)
   .map(
@@ -322,5 +351,10 @@ ${Object.entries(actions)
 /** The compiler leaves out the checks a program cannot need, so ordinary arrays have a program without the rest. */
 export const RANDOM_PROGRAMS = {
   "ordinary arrays": program(BASIC, ORDINARY_CHANGES),
+  "arrays nothing looks into": program(
+    { ...BASIC, ...MOVING },
+    [...ORDINARY_CHANGES, "a.shift();", "a.push(a.shift());"],
+    GLANCE_AT,
+  ),
   "all arrays": program({ ...BASIC, ...FURTHER, ...UNUSUAL, ...PROTOTYPES }, [...ORDINARY_CHANGES, ...UNUSUAL_CHANGES]),
 };

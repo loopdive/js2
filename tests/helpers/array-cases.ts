@@ -319,6 +319,15 @@ const ORDINARY: Cases = {
   "a queue": `
     const a = []; let text = ""; for (let i = 0; i < 20; i++) { a.push(i, "x" + i); text = text + shifted(a); }
     return [text, a];`,
+  "shift on arrays nothing has looked into": `
+    const queue = [], mixed = [1, undefined, "x", null, 5, 6], short = [1, 2, 3], walked = [1, 2, 3, 4, 5];
+    let text = ""; for (let i = 0; i < 40; i++) { queue.push(i, "x" + i); text = text + queue.shift(); }
+    while (mixed.length) text = text + mixed.shift(); text = text + mixed.shift() + mixed.length;
+    text = text + short.shift() + short[0] + short[1] + short[2] + (2 in short) + short.length; short.length = 3;
+    text = text + short[2] + (2 in short) + short.push(4) + short.shift() + short[2];
+    for (const each of walked) { text = text + each; if (each < 4) walked.shift(); }
+    const seen = []; walked.push(6, 7, 8); walked.forEach(function (each) { seen.push(each); walked.shift(); });
+    return [text, queue, mixed, short, walked, seen];`,
   "a push of nothing and of many": `
     const a = [1]; return [a.push(), a.push(2, "x", null, undefined, [3], NaN, -0), a.push([4], [5]), a];`,
   "a push of what a pop answers": `

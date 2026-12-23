@@ -157,8 +157,8 @@ Acorn parses itself, two series of 40 rounds: WasmGC 46.6 to 41.7 ms and 45.2 to
 
 **Correct**
 
-- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 358 of 358. `ARRAY_SEED=<n>` makes other
-  random programs: the seeds 1, 7, 4711 and 1591719 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
+- `tests/issue-8536-dense-arrays.test.ts` compares both backends with JavaScript, 362 of 362. `ARRAY_SEED=<n>` makes other
+  random programs: the seeds 1, 2, 7, 4711 and 1591719 agree. Seed 4711 found a program that aborted, `delete a[4294967295]` on an array
   without elements. It is fixed and has a test of its own.
 - 20 mistakes were put into the dense runtime, one at a time. The tests notice 16. The other four:
   - The [[Prototype]] of Object.prototype was tested. It is null for good, so that test is gone.
