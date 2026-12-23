@@ -20390,6 +20390,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/realm-brands.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/realm-species.ts",
       "state": "clean",
       "layer": "foundation"
@@ -20543,6 +20548,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-proxy-tag.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-iterators.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -20689,6 +20699,16 @@
       "path": "src/wasm/physical/numeric-signatures.ts",
       "state": "clean",
       "layer": "wasm-physical"
+    },
+    {
+      "path": "src/shared/contracts/atomics-methods.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/ir/program/dynamic-atomics.ts",
+      "state": "clean",
+      "layer": "ir-program"
     }
   ]
 }
