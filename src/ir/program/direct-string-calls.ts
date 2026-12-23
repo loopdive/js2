@@ -20,7 +20,6 @@ import {
 import type { Call } from "./builtin-method-algorithms.js";
 import { nativeStringMethod } from "./builtin-prototype-keys.js";
 import { inCarrierForm } from "./dynamic-carrier-types.js";
-import { dynamicMemberRead } from "./dynamic-member-access.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { methodNameOfCall, uncoerced } from "./dynamic-prototype-methods.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -76,6 +75,8 @@ function answerTests(
 }
 
 export interface DirectStringCalls {
+  /** Whether `value` is the callee of a string method's call, whose read {@link expand} has to meet as it is. */
+  readonly isCallee: (value: IrValueId) => boolean;
   /** The legalization's expansion, but for what a string answers directly. */
   readonly expand: Expand;
   /** `slots`, of which those that hold nothing but numbers need no carrier. */
@@ -90,7 +91,7 @@ export function directStringCalls(
   expand: Expand,
 ): DirectStringCalls {
   const calls = b.program.stringMethodsArePristine ? stringCallsOf(fn, definitions, useCounts) : undefined;
-  if (!calls?.size) return { expand, slotTypes: (slots) => slots };
+  if (!calls?.size) return { isCallee: () => false, expand, slotTypes: (slots) => slots };
   const callees = new Set([...calls.values()].map(({ read }) => read.result!));
   /** Only tests that a call answers itself stay here once the call is met. */
   const tests = answerTests(fn, calls, useCounts);
@@ -120,8 +121,6 @@ export function directStringCalls(
       b.kinds.learn(alias, kinds);
       return [copy, ...arm(alias, r)];
     };
-  const asString = (value: IrValueId, arm: (alias: IrValueId, r: IrValueId) => readonly IrInstr[]) =>
-    narrowed(value, ["string"], arm);
   const asOther = (value: IrValueId, arm: (alias: IrValueId, r: IrValueId) => readonly IrInstr[]) =>
     narrowed(
       value,
@@ -136,7 +135,7 @@ export function directStringCalls(
     receiverIsString.set(callee, known ?? cond);
     const unread: Arm = (r) => [b.unreadAnswer(instr, r, CARRIER)];
     if (known) return unread(callee);
-    const read = asOther(instr.recv, (recv, r) => dynamicMemberRead(b.memberAccess, { ...instr, recv }, r));
+    const read = asOther(instr.recv, (recv, r) => expand({ ...instr, recv, result: r }).map(inCarrierForm));
     return [...instrs, b.branch(cond, unread, read, callee, CARRIER)];
   };
 
@@ -150,7 +149,7 @@ export function directStringCalls(
     if (isString === undefined) return expand(instr);
 
     const form = asTest ? "truth" : "carrier";
-    const onString = asString(read.recv, (receiver, r) =>
+    const onString = narrowed(read.recv, ["string"], (receiver, r) =>
       stringMethod(b, { instr, callee, receiver, args, detached: false }, name, r, form),
     );
     const onOther = asOther(read.recv, (receiver, r) =>
@@ -185,6 +184,7 @@ export function directStringCalls(
   };
 
   return {
+    isCallee: (value) => callees.has(value),
     slotTypes: (slots) =>
       slots.map((slot) => (numberSlots.has(slot.index) ? { ...slot, type: { kind: "f64" } } : slot)),
     expand: (instr) => {

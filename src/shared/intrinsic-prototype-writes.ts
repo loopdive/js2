@@ -611,9 +611,10 @@ function isLegacyWrite(prototype: ts.PropertyAccessExpression): boolean {
 function isPlainMemberRead(prototype: ts.PropertyAccessExpression): boolean {
   const member = memberOn(prototype);
   if (!member) return false;
-  const user = member.parent;
+  const use = outermost(member);
+  const user = use.parent;
   if (ts.isDeleteExpression(user)) return false;
-  if (ts.isCallExpression(user) && user.expression === member) return false;
-  if (ts.isTaggedTemplateExpression(user) && user.tag === member) return false;
+  if (ts.isCallExpression(user) && user.expression === use) return false;
+  if (ts.isTaggedTemplateExpression(user) && user.tag === use) return false;
   return !isStoreTarget(member);
 }

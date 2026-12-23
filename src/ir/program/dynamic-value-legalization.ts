@@ -587,7 +587,7 @@ export function legalizeDynamicValues(
   const parameters = new Set(fn.params.filter((p) => p.type.kind === "dynamic").map((p) => p.value));
   const lowerRun = (run: readonly IrInstr[]): IrInstr[] =>
     program.ownDataGroups
-      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex)
+      ? lowerOwnDataGroups(run, memberAccess, lower, useCounts, parameters, isLoopIndex, strings.isCallee)
       : run.flatMap(lower);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
     legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, lowerRun);

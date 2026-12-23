@@ -7,7 +7,8 @@
  * A prototype is changed through a value that is it. The sources hand one out only by naming it
  * (`sourceMayPatchPrototype`), through a reflective name (`x.constructor`, `x.__proto__`, `Reflect`), through the
  * global object, from code no source holds, or by a computed read whose key evaluates to such a name. The last is
- * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it.
+ * asked of every computed read: its key's values are known and name none, or `isNumber` answers for it. `X.valueOf()`
+ * would hand out the constructor `X` unseen: a program with that call aborts there, since the path lacks it (#7350 B3bc).
  */
 import {
   mayReadGlobalBindingWriter,

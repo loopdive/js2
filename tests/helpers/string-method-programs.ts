@@ -20,6 +20,7 @@ export const HASH = `function h(v) {
 export const DIRECT_CALLS: Bodies = {
   "a string of the source": `var s = "héllo", n = 0, c = 0; for (var i = 0; i < 5; i++) n = n + s.charCodeAt(i); if (n > 600) c = c + 1; return c;`,
   "strings out of a table": `var a = ["abc", "déf", "漢字", ""], n = 0, c = 0; for (var i = 0; i < 8; i++) { var s = a[i % 4]; n = n + s.substring(1).length; if (s.startsWith("d")) c = c + 5; if (!s.endsWith("c")) c = c + 9; } if (n > 9) c = c + 100; return c;`,
+  "strings out of a table, by an index that is stored": `var a = ["abc", "déf", "漢字"], n = 0, c = 0; for (var i = 0; i < 3; i = i + 1) { n = n + a[i].charCodeAt(0) + a[i].charCodeAt(1); if (a[i].startsWith("d")) c = c + 5; } if (n > 9) c = c + 100; return c;`,
   "the parts of a string": `var q = "a,bb,,漢".split(","), n = 0, c = 0; for (var i = 0; i < 4; i++) { n = n + 1; if (q[i].endsWith("漢")) n = n + q[i].charCodeAt(0); else c = c + 1; } if (n > 28450) c = c + 10; return c;`,
   "a string or a number": `var a = ["5", 5], n = 0, c = 0; for (var i = 0; i < 2; i++) { try { n = n + a[i].charCodeAt(0); } catch (e) { c = c + 10; } } if (n > 52) c = c + 1; return c;`,
 };
@@ -29,6 +30,7 @@ export const CHANGED_METHODS: Bodies = {
   "before the calls": `String.prototype.charCodeAt = function () { return "p"; }; var a = ["ab"]; return h(a[0].charCodeAt(0));`,
   "between the calls": `var a = ["ab", "cd"]; var r = ""; for (var i = 0; i < 2; i++) { r = r + a[i].charCodeAt(0); String.prototype.charCodeAt = function () { return "p"; }; } return h(r);`,
   "after the calls": `var a = ["ab"]; var r = ""; r = r + a[0].charCodeAt(0); String.prototype.charCodeAt = function () { return "p"; }; return h(r);`,
+  "by a delete in parentheses": `var a = ["abc", "bcd"]; var f = [function () { return "f"; }]; var r = f[0](); delete (String.prototype.indexOf); for (var i = 0; i < 2; i++) { try { r = r + a[i].indexOf("b"); } catch (e) { r = r + (e instanceof TypeError ? "T" : "?"); } } return h(r);`,
   "in an argument's conversion": `var o = { valueOf: function () { String.prototype.charCodeAt = function () { return "late"; }; return 1; } }; var a = ["abc"]; var r = ""; for (var i = 0; i < 2; i++) r = r + a[0].charCodeAt(o); return h(r);`,
 };
 

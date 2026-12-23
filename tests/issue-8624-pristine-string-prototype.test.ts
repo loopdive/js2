@@ -43,6 +43,10 @@ describe("#8624 String.prototype is the realm's", () => {
     ["constructor", `"".constructor.prototype.charCodeAt = f;`],
     ["__defineGetter__", `String.prototype.__defineGetter__("charCodeAt", f);`],
     ["delete", "delete String.prototype.charCodeAt;"],
+    ["delete in parentheses", "delete (String.prototype.charCodeAt);"],
+    ["__defineGetter__ in parentheses", `(String.prototype.__defineGetter__)("charCodeAt", f);`],
+    ["a method in parentheses that answers its receiver", "(String.prototype.valueOf)().charCodeAt = f;"],
+    ["a store in parentheses", "(String.prototype.charCodeAt) = f;"],
     ["the global object", "globalThis.String.prototype.charCodeAt = f;"],
     ["eval", `eval("String.prototype.charCodeAt = f");`],
     ["an indirect eval", `(0, eval)("String.prototype.charCodeAt = f");`],
@@ -51,6 +55,14 @@ describe("#8624 String.prototype is the realm's", () => {
   ])("not in one with %s", (_, change) => {
     expect(isPristine(`${CALLS} ${change}`)).toBe(false);
   });
+});
+
+it.each([
+  ["delete Array.prototype.push;", false],
+  ["delete (Array.prototype.push);", false],
+  ["(Array.prototype.push);", true],
+])("#8624 Array.prototype is the realm's after %s", (source, wanted) => {
+  expect(prototypesArePristine(["Array", "Object"], [file("[].push(1);"), file(source)], isNumber)).toBe(wanted);
 });
 
 describe("#8624 every member of a name is the realm's", () => {

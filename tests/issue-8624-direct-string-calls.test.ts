@@ -4,7 +4,7 @@
  * answer keeps its type. Each program answers what the JS engine does, on both backends.
  */
 import { describe, expect, it } from "vitest";
-import { expected, runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
+import { build, expected, program, runAll, type VectorProgramTarget } from "./helpers/number-vector-programs.js";
 import {
   ANSWERS,
   ARGUMENTS,
@@ -14,8 +14,8 @@ import {
   OTHER_RECEIVERS,
 } from "./helpers/string-method-programs.js";
 
-/** Compares a method that was looked up with the realm's. */
-const COMPARE = "__js_strict_eq";
+/** Compare a method that was looked up with the realm's: at the call, and where an element's field is read. */
+const COMPARISONS = ["__js_strict_eq", "__same_read_builtin"];
 /** A compile takes seconds, and much longer on a machine that is busy. */
 const SLOW = 180_000;
 
@@ -29,7 +29,7 @@ async function run(bodies: Readonly<Record<string, string>>, target: VectorProgr
   return {
     answers: byTitle(values),
     wanted: byTitle(names.map((name) => expected(source, name))),
-    compares: binary.includes(COMPARE),
+    compares: COMPARISONS.some((name) => binary.includes(name)),
   };
 }
 
@@ -50,6 +50,17 @@ describe.each<VectorProgramTarget>(["standalone", "linear"])("#8624 string metho
       const { answers, wanted, compares } = await run({ [title]: body }, target, HASH);
       expect(answers).toEqual(wanted);
       expect(compares).toBe(true);
+    },
+    SLOW,
+  );
+
+  it(
+    "sees Array.prototype.push deleted in parentheses",
+    async () => {
+      const source = program(
+        `const f = [(x) => x]; f[0](1); delete (Array.prototype.push); try { const a = []; for (let i = 0; i < 3; i++) a.push(i); return a.length; } catch (e) { return 55; }`,
+      );
+      expect(await build(source, target)).toEqual({ value: expected(source), vector: false });
     },
     SLOW,
   );
