@@ -83,6 +83,7 @@ import { isFunctionLocalDeclaration } from "../functions/function-declaration-va
 import { isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { classHeritage } from "../classes/derived-constructors.js";
+import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /** The realm's exec result still lacks the match indices requested by a literal's d flag. */
@@ -198,6 +199,10 @@ const iteratesValue = (node: ts.Node): boolean => {
       ts.isArrayLiteralExpression(node.left))
   );
 };
+
+/** A call or a `new` whose argument list has a spread (`spread-arguments.ts`). */
+const spreadsArguments = (node: ts.Node): boolean =>
+  (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpread(node.arguments ?? []);
 
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
@@ -481,8 +486,8 @@ export function programObjects(
       read?.object?.family === "json" &&
       (read.member === undefined || read.member === "parse") &&
       !ts.isTypeOfExpression(outermostParenthesized(node).parent);
-    // (#8316) Spread uses the iterator protocol and the caller's list reader on a private array.
-    const spreadCall = ts.isCallExpression(node) && node.arguments.some(ts.isSpreadElement);
+    // (#8316, #8337) Spread uses the iterator protocol and the caller's list reader on a private array.
+    const spreadCall = spreadsArguments(node);
     if (spreadCall) realmFamilies.add("array");
     iteratorKey ||= spreadCall;
     argumentLists ||= spreadCall || mayReadReflect(read, takesArgumentList);
