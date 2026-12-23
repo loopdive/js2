@@ -107,8 +107,9 @@ pass; without this change 16 do.
 Left out:
 
 - A constructor handed to a function of the source counts as a value, also where that function only compares it
-  (`assert.throws(TypeError, …)`). The argument's place does not say which, and a walk into the callee costs more structure
-  than the bytes above.
+  (`assert.throws(TypeError, …)`), and brings its construction. The reviewer's figures, in bytes:
+  `function n(C) { return C.name; } n(RegExp)` 33,942 → 95,447; `t(TypeError, f)` that only compares 27,158 → 46,331;
+  `n(Map) + n(Set)` 47,713 → 57,600. Issue #8749 is to remove that.
 - `Date` without `new` (needs Date.prototype.toString), and a constructor reached only as `o.constructor`.
 - `new Set(s)` where only the value is a string is refused at run time ("Set entries over a string"), for the global's own
   `new` as through a value.

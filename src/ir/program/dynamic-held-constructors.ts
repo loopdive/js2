@@ -23,7 +23,7 @@ import { CARRIER } from "./dynamic-value-types.js";
  * The realm constructors a value of `program` may be whose call and `new` the realm answers: those the source reads as
  * values, and every TypedArray's, which an indexed read or an inherited `constructor` reaches unspelled.
  */
-export const heldConstructors = (program: LegalizationProgram): readonly RealmConstructor[] =>
+const heldConstructors = (program: LegalizationProgram): readonly RealmConstructor[] =>
   VALUE_CONSTRUCTORS.filter(({ family, name }) =>
     family === "typedArray" ? holdsFamily(program, family) : program.objects.methodValues.has(name),
   );
