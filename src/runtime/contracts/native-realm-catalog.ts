@@ -165,10 +165,6 @@ export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 export const OBJECT_STATIC_NAMES = Object.freeze(objectStatics.map(([name]) => name));
 /** (#7580) The native `Object` statics whose algorithms a call through a value can execute. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
-/**
- * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
- * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
- */
 const OBJECT_QUERY_METHODS = ["hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable"] as const;
 /** (#8725) §B.2.2.2-5, which define an accessor property and find one on the [[Prototype]] chain. */
 export const OBJECT_ACCESSOR_METHODS = Object.freeze([
@@ -178,6 +174,10 @@ export const OBJECT_ACCESSOR_METHODS = Object.freeze([
   "__lookupSetter__",
 ] as const);
 export type ObjectAccessorMethod = (typeof OBJECT_ACCESSOR_METHODS)[number];
+/**
+ * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
+ * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
+ */
 export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   ...OBJECT_QUERY_METHODS,
   ...OBJECT_ACCESSOR_METHODS,
@@ -279,7 +279,10 @@ export const REALM_BRAND = {
   setIterator: 0x4000000,
   /** (#8129) A String iterator's slots: its string, the index of its next code point, no kind it reads. */
   stringIterator: 0x8000000,
+  /** (#8365) A shared buffer, which no ArrayBuffer method takes. */
+  sharedArrayBuffer: 0x10000000,
 } as const;
+export const NUMBER_PREDICATES = ["isFinite", "isInteger", "isNaN", "isSafeInteger"] as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 /** (#7352, #8083) §23.1.2: Array's statics, each native (IsArray is the realm's brand test); their rows: `arrayStatics`. */
 export const ARRAY_STATICS = ["isArray", "from", "of"] as const;
@@ -479,6 +482,7 @@ const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
  * in, so a prototype listed twice is a compile error (TS1117) instead of a later list silently replacing an earlier.
  */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+  Number: NUMBER_PREDICATES,
   Object: NATIVE_OBJECT_STATICS,
   String: [STRING_FROM_CHAR_CODE],
   "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
@@ -498,6 +502,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
   ...Object.fromEntries(KEYED_COLLECTIONS.map(({ name, native }) => [`${name}.prototype`, native])),
   "ArrayBuffer.prototype": ["slice"],
+  "SharedArrayBuffer.prototype": ["slice"],
   "DataView.prototype": DATA_VIEW_METHODS,
   ArrayBuffer: [ARRAY_BUFFER_IS_VIEW],
   TypedArray: TYPED_ARRAY_STATICS,
@@ -608,7 +613,7 @@ const MATH: PlainObject = {
   methods: Object.entries(MATH_METHOD_LENGTHS).map(
     ([name, length]): Method => [name, length, mathRequires[name] ?? ["ToNumber"]],
   ),
-  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", MATH_SUM_PRECISE],
+  nativeMethods: [...REALM_MATH_ALGORITHMS, "atan2", "trunc", MATH_SUM_PRECISE],
   tagged: true,
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
@@ -1034,7 +1039,7 @@ const WRAPPER_REQUIRES: Readonly<Record<NativeWrapperConstructor, readonly strin
  * (#7350 B3a, B3b-0) §22.1.1-3, §21.1.1-3, §20.3.1-3, in `errorRows`' shape: a wrapper constructor (length 1; its
  * statics, own `prototype` {!w, !e, !c}, and Number's value properties), its prototype object (the primitive data,
  * `constructor` and the methods; [[Prototype]] %Object.prototype%) and one row per static and method. The constructor
- * stays identity-only: a realm models it, Number's eight constants and (#7561) `prototype`, not its statics. (#7561)
+ * stays identity-only: a realm models it, Number's constants and predicates, String.fromCharCode and `prototype`. (#7561)
  * Each row is held on its own (`heldWith` itself), so a realm holds the members its program reaches.
  */
 function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
@@ -1059,6 +1064,7 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     "name",
     ...modelled.map((property) => property.key.value),
     ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    ...(name === "Number" ? NUMBER_PREDICATES : []),
     "prototype",
   ];
   return [
@@ -1639,6 +1645,8 @@ function bufferRows(
     ...members(owner, statics),
   ].map((row): NativeRealmIntrinsic => ({ ...row, heldWith: row.id }));
 }
+/** §25.1.6.6, §25.2.5.6: `slice`, of either buffer that owns its bytes. */
+const BUFFER_SLICE: readonly Method[] = [["slice", 2, ["SpeciesConstructor", "ToNumber"]]];
 const typedArrayStatics: readonly Method[] = TYPED_ARRAY_STATICS.map((name) => [
   name,
   TYPED_ARRAY_STATIC_LENGTHS[name],
@@ -1688,6 +1696,9 @@ const typedArrayRows = (): NativeRealmIntrinsic[] => [
     ].map((row) => ({ ...row, heldWith: row.id }));
   }),
 ];
+/** (#8365) §25.2.3-5: SharedArrayBuffer (its @@species: `withSymbolKeys`) and its prototype. */
+const sharedBufferRows = () =>
+  bufferRows("SharedArrayBuffer", { length: 1, requires: ["ToIndex", "AllocateSharedArrayBuffer"] }, BUFFER_SLICE);
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows = withSymbolKeys([
     {
@@ -1805,7 +1816,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...bufferRows(
       "ArrayBuffer",
       { length: 1, requires: ["ToIndex", "AllocateArrayBuffer"], statics: ARRAY_BUFFER_STATICS },
-      [["slice", 2, ["SpeciesConstructor", "ToNumber"]]],
+      BUFFER_SLICE,
     ),
     ...bufferRows(
       "DataView",
@@ -1816,6 +1827,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...SPECIES_CONSTRUCTORS.map(speciesGetterRow),
     // (#8136) Last, so no earlier row moves.
     ...intlRows(),
+    ...sharedBufferRows(),
     ...UNLISTED_MEMBER_ROWS,
   ]);
   return rows.map((row) => ({
@@ -1893,7 +1905,7 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   "%AggregateError%",
   "%SuppressedError%",
   // (#8108) Appended, so no earlier selector moves.
-  ...SPECIES_CONSTRUCTORS.map(speciesGetterId),
+  ...SPECIES_CONSTRUCTORS.filter((name) => name !== "SharedArrayBuffer").map(speciesGetterId),
   // (#8114) Appended, so no earlier selector moves.
   ARRAY_ITERATOR_PROTOTYPE_ID,
   ARRAY_ITERATOR_NEXT_ID,
@@ -1920,12 +1932,16 @@ export const NATIVE_INTRINSIC_SELECTORS: readonly string[] = Object.freeze([
   realmMethodId("Date", DATE_PARSE_METHOD),
   // (#8168) Appended, so no earlier selector moves.
   realmMethodId("ArrayBuffer", ARRAY_BUFFER_IS_VIEW),
+  ...sharedBufferRows().map(({ id }) => id),
+  speciesGetterId("SharedArrayBuffer"),
   // (#8205) Append the registry methods without moving an existing selector.
   ...SYMBOL_STATICS.map((name) => realmMethodId("Symbol", name)),
   realmMethodId("ArrayBuffer.prototype", "slice"),
   REGEXP_SPLIT_ID,
   // (#8353) Appended, so no earlier selector moves.
   realmMethodId("Error", ERROR_IS_ERROR),
+  // (#8221) Keep every existing selector stable.
+  ...NUMBER_PREDICATES.map((key) => realmMethodId("Number", key)),
 ]);
 export const MUTABLE_OBJECT_SELECTOR = NATIVE_INTRINSIC_SELECTORS.lastIndexOf("%Object%");
 /** Distinct values a realm can hold, in the order of their first selector. */

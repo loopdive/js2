@@ -69,15 +69,17 @@ that take a key the source does not spell): its realm holds every named method, 
 
 `tests/issue-8725-legacy-accessors.test.ts` compares with node. Two older tests used `__defineGetter__` as the example
 of a member the realm lacks; they use `__proto__` now. The write `Number.__defineGetter__("isNaN", …)` in the test of
-#7350 now refuses at the read of `Number.isNaN`, as its siblings do. Three other rows of that file were stale on main;
-they are corrected with the lines of issue #8544 (pull request 8616).
+#7350 now runs, and the call of `Number.isNaN` after it agrees with node.
 
 ## Limits
 
 - `prop-desc.js` of each method (4 files): `verifyProperty` asks for an own property of `Object.prototype` under a key
   that is no constant, which is the named abort for every method of `Object.prototype`.
 - `lookup-proto-get-err.js` and `lookup-proto-proto-err.js` (4 files): `Object.create` of a proxy, issue #8596.
-- `__lookupGetter__` with a key that is no constant aborts by name where the walk reaches `Object.prototype` and the key
-  is not found there, by the same rule.
+- `__lookupGetter__` and `__lookupSetter__` abort by name where the walk reaches `Object.prototype` and does not find
+  the key, by the same rule, when the key is no constant. They also do with a literal key when the method is held or
+  reached by `call` or `apply` (`Object.prototype.__lookupGetter__.call({}, "zz")`), and without an argument.
+- Also named aborts: a String object as the receiver with a key that may be an index; a Symbol receiver; a revoked
+  proxy (node throws a TypeError); a direct call on a primitive; `Object.__defineGetter__("keys", f)` on `Object`.
 - The remaining files outside the folders need private names (4), direct `eval`, a captured top-level binding, members
   of the global object, and one more abort in `staging/sm/extensions/es5ish-defineGetter-defineSetter.js`.
