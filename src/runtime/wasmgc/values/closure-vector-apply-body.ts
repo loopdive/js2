@@ -132,7 +132,7 @@ export function buildNativeClosureVectorApplyDefinition(
     );
     call.push(...buildClosureResultBody(entry.result));
     dispatch = [
-      ...buildNativeClosureMethodMatch(entry, anyLocal, funcLocal, argumentLocals),
+      ...buildNativeClosureMethodMatch(entry, funcLocal, argumentLocals),
       { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: dispatch },
     ];
   }
