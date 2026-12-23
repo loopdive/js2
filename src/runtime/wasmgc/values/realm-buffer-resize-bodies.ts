@@ -20,7 +20,6 @@ import {
   elementSize,
   maxLength,
   rangeErrorAbove,
-  rangeErrorWhere,
   resizable,
   setSlot,
   slotOf,
@@ -80,7 +79,7 @@ export function buildViewByteLengthDefinition(d: CarrierOperands): Definition {
 
 /**
  * `js.object.create-resizable-array-buffer(byteLength, maxByteLength) -> buffer`: AllocateArrayBuffer (§25.1.3.1) of an
- * index under a maximum, the RangeError where the length passes it or it is too long; a fixed length where it is NaN.
+ * index no longer than its maximum, the RangeError where either is too long; a fixed length where the maximum is NaN.
  */
 export function buildResizableBufferCreateDefinition(d: RealmBufferOperands): Definition {
   const [byteLength, maximum] = [0, 1];
@@ -88,8 +87,6 @@ export function buildResizableBufferCreateDefinition(d: RealmBufferOperands): De
   return {
     locals: [],
     body: [
-      // False for a maximum of NaN.
-      ...rangeErrorWhere(d, [get(byteLength), get(maximum), { op: "f64.gt" }], REALM_BUFFER_LITERALS.allocation),
       ...rangeErrorAbove(d, byteLength, [i32(MAX_BYTE_LENGTH)], REALM_BUFFER_LITERALS.allocation),
       ...rangeErrorAbove(d, maximum, [i32(MAX_BYTE_LENGTH)], REALM_BUFFER_LITERALS.allocation),
       get(maximum),

@@ -171,6 +171,8 @@ const mayReplaceWithFunction = (access: ts.PropertyAccessExpression | ts.Element
   return replacement !== undefined && !ts.isStringLiteralLike(replacement);
 };
 
+const takesReplacement = (method: string): boolean => method === "replace" || method === "replaceAll";
+
 /** What the spelling of a method's name alone makes a program hold: `note` adds the families of its answer. */
 function methodNameSurvey(families: Set<RealmFamily>) {
   const ofPrototypes = new Set<string>();
@@ -242,9 +244,14 @@ function constructorUse(node: ts.Identifier, member: string | undefined): "value
   return (ts.isNewExpression(access) && access.expression === node) || member === "prototype" ? "site" : undefined;
 }
 
-/** Whether `node`, whose `member` a read or a write names, needs the constructor itself: `Object.keys = f` changes it. */
-const needsConstructorObject = (node: ts.Identifier, member: string | undefined): boolean =>
-  !isInertIntrinsicUse(node) || (member !== undefined && isStoreTarget(node.parent as ts.Expression));
+/** Whether `node` needs the constructor itself: `Object.keys = f` changes it. */
+const needsConstructorObject = (node: ts.Identifier): boolean => {
+  const access = outermostParenthesized(node).parent;
+  return (
+    !isInertIntrinsicUse(node) ||
+    ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && isStoreTarget(access))
+  );
+};
 
 /** The realm constructor `callee` names, if it names one. */
 const namedConstructor = (callee: ts.Expression): RealmConstructor | undefined =>
@@ -714,7 +721,7 @@ export function programObjects(
       }
     }
     if (ctor?.family === "object") {
-      readsObjectValue ||= needsConstructorObject(node as ts.Identifier, read?.member);
+      readsObjectValue ||= needsConstructorObject(node as ts.Identifier);
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && OBJECT_STATIC_NAMES.includes(read.member)) staticValues.add(read.member);
     }
@@ -749,7 +756,7 @@ export function programObjects(
     if (memberRead !== undefined && memberKey !== undefined) {
       const member = memberKey.text;
       memberNames.add(member);
-      replacesWithFunction ||= (member === "replace" || member === "replaceAll") && mayReplaceWithFunction(memberRead);
+      replacesWithFunction ||= takesReplacement(member) && mayReplaceWithFunction(memberRead);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, lane.declaresMember);
       if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
         realmFamilies.add("object");
@@ -776,7 +783,7 @@ export function programObjects(
       memberNames.add(name);
       methods.noteRenamed(name);
       namesArrayIterationKind ||= isIterationKind(name);
-      replacesWithFunction ||= name === "replace";
+      replacesWithFunction ||= takesReplacement(name);
     }
   }
   // With the root held, a conversion of an object without a prototype walks its chain and throws.

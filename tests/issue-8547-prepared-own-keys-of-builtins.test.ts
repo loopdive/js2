@@ -41,6 +41,7 @@ const GeneratorPrototype = GeneratorFunction.prototype.prototype;
 const [ArrayIteratorPrototype, MapIteratorPrototype, SetIteratorPrototype, StringIteratorPrototype] =
   [[], new Map(), new Set(), ""].map((iterable) => getPrototypeOf(iterable[Symbol.iterator]()));
 const IteratorPrototype = getPrototypeOf(GeneratorPrototype);
+const RegExpStringIteratorPrototype = getPrototypeOf("".matchAll(/x/g));
 ${id.slice(1, -1)};`);
 
 it("the complete rows list the own keys of the engine, and beyond them only newer members", () => {

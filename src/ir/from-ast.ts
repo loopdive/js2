@@ -7628,7 +7628,6 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     mayBeBigInt: (operand) => cx.resolver?.mayBeBigInt?.(operand) === true,
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
-    realmBuiltinCaller: () => cx.resolver?.realmBuiltinCaller?.() === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
@@ -7767,8 +7766,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // shape (`this` shape's `.parent`) drive the emitted `<parent>_init` call.
   if (expr.expression.kind === ts.SyntaxKind.SuperKeyword)
     return (
-      derivedSuperCall(expr, cx, functionObjectLoweringHost(cx), (arg) => lowerDynamicStoreOperand(arg, cx)) ??
-      lowerSuperConstructorCall(expr, cx)
+      derivedSuperCall(expr, cx, (arg) => lowerDynamicStoreOperand(arg, cx)) ?? lowerSuperConstructorCall(expr, cx)
     );
   // #5092 first: `Number(c ? 7 : true)` converts each concrete arm inside the
   // lazy `if`; the source-bound plan (#7106 lever B) sees only what it declined
@@ -9459,26 +9457,28 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   ) {
     return lowerArrayPrototypeBorrowCall(arrayBorrow, cx);
   }
-  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`: the operand must already be the dynamic
-  // carrier (the selector admits no statically primitive operand); (#8376) an unselected unit's is boxed onto it.
+  // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
+  // the classifier runs in the lane's runtime.
   const tagReceiver = objectTagCallReceiver(expr);
   if (
     tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
     cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
   ) {
-    const operand = lowerExpr(expr.arguments[0]!, cx, irDynamic());
-    const raw = cx.unselected ? memberCarrier(operand, expr.arguments[0]!, cx) : operand;
-    const rawType = cx.builder.typeOf(raw);
-    if (rawType.kind === "dynamic") return cx.builder.emitDynObjectTag(raw);
-    demoteToLegacy(
-      "method-call-unsupported",
-      `ir/from-ast: Object.prototype.toString.call of ${describeIrType(rawType)} operand is deferred (${cx.funcName})`,
+    const argument = expr.arguments[0]!;
+    const raw = lowerExpr(argument, cx, irDynamic());
+    return cx.builder.emitDynObjectTag(
+      functionObjects.interceptedOperand(
+        raw,
+        argument,
+        "Object.prototype.toString.call",
+        functionObjectLoweringHost(cx),
+      ),
     );
   }
   // (#7106 S1b) One-argument `JSON.stringify(v)` on the ambient namespace:
-  // the operand is boxed into the dynamic carrier (a primitive) or already is
-  // one, then serialised through the native codec root legacy calls.
+  // serialised without the call's own reads of `JSON` and its method. (#8632) The
+  // Prepared path answers dynamically: a value without a JSON text gives `undefined`.
   if (
     receiverIdentifier?.text === "JSON" &&
     methodName === "stringify" &&
@@ -9487,15 +9487,10 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)
   ) {
     const argument = expr.arguments[0]!;
-    const raw = boxedOperand(lowerExpr(argument, cx, irDynamic()), argument, cx);
-    const rawType = cx.builder.typeOf(raw);
-    if (rawType.kind === "dynamic") return cx.builder.emitDynJsonStringify(raw);
-    // The selector admits only an operand the checker cannot pin to a primitive;
-    // a concrete representation here is a selector/producer disagreement and
-    // withdraws rather than rendering through the boxed codec path.
-    demoteToLegacy(
-      "method-call-unsupported",
-      `ir/from-ast: JSON.stringify of ${describeIrType(rawType)} operand is deferred (${cx.funcName})`,
+    const raw = carrierReceiver(lowerExpr(argument, cx, irDynamic()), cx);
+    return cx.builder.emitDynJsonStringify(
+      functionObjects.interceptedOperand(raw, argument, "JSON.stringify", functionObjectLoweringHost(cx)),
+      functionObjects.createsFunctionObjects(cx.resolver) ? irDynamic() : { kind: "string" },
     );
   }
   const math = lowerAmbientMathCall(expr, cx);

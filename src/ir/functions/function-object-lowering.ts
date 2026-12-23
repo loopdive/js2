@@ -52,7 +52,7 @@ import {
   onPreparedDynamicLane,
   type LaneResolver,
 } from "./prepared-lane.js";
-import { spreadArgumentList, spreadArguments, type SpreadHost } from "./spread-arguments.js";
+import { spreadArgumentList, spreadArguments } from "./spread-arguments.js";
 
 export { createsFunctionObjects, isFunctionObjectValue, onPreparedDynamicLane, type LaneResolver };
 
@@ -76,7 +76,9 @@ export function projectFunctionValueLoweringPlans(source: FunctionValueLoweringP
   };
 }
 
-export interface FunctionObjectLoweringHost extends SpreadHost {
+export interface FunctionObjectLoweringHost {
+  readonly builder: IrFunctionBuilder;
+  readonly funcName: string;
   readonly ownerUnitId: IrUnitId;
   readonly dynamicCarrierIsExternref: () => boolean;
   /**
@@ -406,6 +408,24 @@ export function functionObjectDynamicValue(
 }
 
 /**
+ * The operand of a built-in call from-ast intercepts, on the dynamic carrier. The Prepared path converts any other one as
+ * a call's argument; the ordinary pipeline withdraws the function, as legacy has the typed form.
+ */
+export function interceptedOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  method: string,
+  cx: FunctionObjectLoweringHost,
+): IrValueId {
+  const type = cx.builder.typeOf(value);
+  if (type.kind === "dynamic" || createsFunctionObjects(cx)) return functionObjectDynamicValue(value, source, cx);
+  demoteToLegacy(
+    "method-call-unsupported",
+    `ir/from-ast: ${method} of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
+  );
+}
+
+/**
  * A concrete value for a dynamic parameter, return or argument crosses the same explicit carrier boundary as a
  * concrete equality operand (#2949 S5.P): the canonical tag-aware boxer, and (#7320) a closure boxes as a function
  * value (`functionObjectDynamicValue`). (#7354 O1c) Where closures are function objects, a raw externref (a #7128
@@ -523,7 +543,7 @@ export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObject
       `ir/from-ast: dynamic construct spread argument escaped selection (${cx.funcName})`,
     );
   }
-  const { array } = spreadArguments(cx, args, lower);
+  const { array } = spreadArguments(cx.builder, args, lower);
   return cx.builder.emitCall(irRuntimeFuncRef(CONSTRUCT_SPREAD_HELPER), [callee, array], irDynamic())!;
 }
 
@@ -867,7 +887,7 @@ export function nativeClosureCall(
   // (§13.3.8) GetValue of the callee precedes every argument. Exhaust a spread
   // before evaluating the next expression, even when the callee is not callable.
   if (hasSpreadArgument({ arguments: argumentSources })) {
-    const list = spreadArgumentList(cx, argumentSources, (argument) =>
+    const list = spreadArgumentList(builder, argumentSources, (argument) =>
       functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx),
     );
     return builder.emitCall(

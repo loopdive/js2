@@ -103,14 +103,6 @@ var out = String(cyclic && json({ a: [1] }) === '{"a":[1]}');
   );
 }, 360000);
 
-it("aborts at run time for a one-argument call without a JSON text", async () => {
-  await abortsAtRunTime(
-    `JSON.stringify(undefined);`,
-    runnerOptions(),
-    "JSON.stringify of a value without a JSON representation",
-  );
-}, 360000);
-
 it("aborts at run time by name for a Date, whose built-in toJSON the realm has no body for, at the root and nested", async () => {
   // A program with function values: the dispatcher would otherwise call the realm's bodiless `Date.prototype.toJSON`.
   const closures = "var f = function () { return 1; }; f();\n";

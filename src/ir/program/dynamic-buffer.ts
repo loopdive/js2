@@ -30,6 +30,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { getNamedOf } from "./dynamic-object-operations.js";
 import {
   ownAllocation,
+  rangeError,
   realmCall,
   requiresNew,
   typeErrorAnswer,
@@ -39,7 +40,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { holdsObject, i32Const } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { CARRIER, F64, booleanConst, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, F64, booleanConst, booleanOf, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 /**
  * The buffers that own their bytes: each constructor's brand, the contract that creates its objects, and what
@@ -122,7 +123,7 @@ function byteBuffer(
 /** ToIndex of the once-evaluated `value` into the f64 `result`, NaN where it is absent or `undefined`. */
 function optionalIndex(
   b: ObjectStaticBuilders,
-  instr: RealmConstruction,
+  instr: IrInstr,
   value: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
@@ -140,21 +141,34 @@ function resizableBuffer(
   allocate: Allocation,
   result: IrValueId,
 ): IrInstr[] {
-  const [length, option, maximum] = [b.fresh(), b.fresh(), b.fresh()];
+  const [length, option, maximum, above] = Array.from({ length: 4 }, b.fresh);
   const read = getNamedOf(b, options, MAX_BYTE_LENGTH_KEY, option);
   return [
     ...toIndex(b, instr, byteLength, length),
     ...read.instrs,
     read.get,
     ...optionalIndex(b, instr, option, maximum),
+    // §25.1.3.1 step 3 precedes the read of newTarget's `prototype`. False for a maximum of NaN.
+    booleanOf("f64.lt", maximum, length, above),
+    statementIf(above, rangeError({ ...b, carrier: CARRIER }, "Array buffer allocation failed")),
     ...allocate((made) => [realmCall(RESIZABLE_BUFFER_CONTRACT, [length, maximum], made)])(result),
+  ];
+}
+
+/** `view` narrowed to `length`, the RangeError past its buffer; a length of NaN or none leaves it. */
+function narrowed(b: ObjectStaticBuilders, view: IrValueId, length: IrValueId | undefined): IrInstr[] {
+  if (length === undefined) return [];
+  const given = b.fresh();
+  return [
+    booleanOf("f64.eq", length, length, given),
+    statementIf(given, [realmCall("js.object.data-view-length", [view, length])]),
   ];
 }
 
 /**
  * `new DataView(buffer, byteOffset, byteLength)`: the view to the buffer's end from the offset, then narrowed where a
  * length is given, each a RangeError past the buffer. (#8593) The checks precede the read of newTarget's `prototype`,
- * which may detach the buffer, so after it the view is made once more, for its checks.
+ * which may detach or (#8692) resize the buffer, so after it the view is made once more, for its checks.
  */
 function dataView(
   b: ObjectStaticBuilders,
@@ -167,18 +181,17 @@ function dataView(
   const [buffer, byteOffset, byteLength] = args;
   if (buffer === undefined) return typeErrorAnswer(b, instr, message, result);
   const create: Arm = (r) => {
-    const [offset, view] = [b.fresh(), b.fresh()];
+    const [offset, view, length, checked] = Array.from({ length: 4 }, b.fresh);
     const again: Arm = (made) => [
-      realmCall(BUFFER_CREATION.DataView, [buffer, offset], b.fresh()),
+      realmCall(BUFFER_CREATION.DataView, [buffer, offset], checked),
+      ...narrowed(b, checked, byteLength && length),
       carried(view, made),
     ];
     return [
       ...toIndex(b, instr, byteOffset, offset),
       realmCall(BUFFER_CREATION.DataView, [buffer, offset], view),
-      ...unlessUndefined(b, instr, byteLength, () => {
-        const length = b.fresh();
-        return [...toIndex(b, instr, byteLength, length), realmCall("js.object.data-view-length", [view, length])];
-      }),
+      ...(byteLength === undefined ? [] : optionalIndex(b, instr, byteLength, length)),
+      ...narrowed(b, view, byteLength && length),
       ...(allocate === undefined ? [carried(view, r)] : allocate(again)(r)),
     ];
   };

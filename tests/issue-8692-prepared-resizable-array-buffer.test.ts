@@ -79,6 +79,22 @@ note("set shrinks", function () { var b = make(4, 8), v = new Uint8Array(b); v.s
 note("map after a resize", function () { var b = make(3, 8), v = new Uint8Array(b); v.fill(1); return v.map(function (x, i) { if (i === 0) b.resize(1); return x === undefined ? 9 : x + 1; }).join(); });
 `));
 
+  it("checks the lengths before and after the read of newTarget's prototype", () =>
+    agrees(`
+var log, act = function () {};
+var target = Object.defineProperty(function () {}.bind(), "prototype", { get: function () { log += "p"; act(); return DataView.prototype; } });
+function logged(construct) { log = ""; try { log += construct(); } catch (e) { log += e.name; } return log; }
+note("length above the maximum", function () { return logged(function () { return typeof Reflect.construct(ArrayBuffer, [1, { maxByteLength: 0 }], target); }); });
+note("length below it", function () { return logged(function () { return typeof Reflect.construct(ArrayBuffer, [1, { maxByteLength: 2 }], target); }); });
+[1, 4, 8].forEach(function (n) { [[0, 2], [2, 1], [2, undefined], [0, 4]].forEach(function (rest) {
+  note(n + ":" + rest, function () {
+    var b = make(4, 8);
+    act = function () { b.resize(n); };
+    return logged(function () { return Reflect.construct(DataView, [b, rest[0], rest[1]], target).byteLength; });
+  });
+}); });
+`));
+
   // Node throws a TypeError here, the specification (§25.4.3.4 step 5) a RangeError.
   it("refuses an Atomics access to an element that a conversion cut off", async () => {
     const calls = ["store(v, 3, o)", "add(v, 3, o)", "compareExchange(v, 3, 0, o)", "load(v, o)", "store(v, 1, o)"];

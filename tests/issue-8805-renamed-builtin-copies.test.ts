@@ -41,6 +41,22 @@ it("copies nothing of the helpers' own spelling", () => {
   expect(DENO + COPIES).not.toMatch(/\bfreeze\b|\bforEach\b/);
 });
 
+it(
+  "calls a copied replace and replaceAll with a function",
+  async () =>
+    agrees(`const primordials = {};
+const uncurry = (f) => (t, a, b) => f.call(t, a, b);
+for (const key of Reflect.ownKeys(String.prototype)) {
+  const { value } = Reflect.getOwnPropertyDescriptor(String.prototype, key);
+  if (typeof key === "string" && typeof value === "function")
+    primordials["StringPrototype" + key[0].toUpperCase() + key.slice(1)] = uncurry(value);
+}
+const { StringPrototypeReplace, StringPrototypeReplaceAll } = primordials;
+const place = (m, i) => m + i;
+var out = StringPrototypeReplace("abab", /a/, place) + StringPrototypeReplaceAll("abab", /a/g, place);`),
+  SLOW,
+);
+
 it.each([
   [
     "statics, a namespace and prototype methods, destructured",
