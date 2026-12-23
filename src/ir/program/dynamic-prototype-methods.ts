@@ -121,6 +121,7 @@ import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
+import { arraySplice } from "./dynamic-array-splice.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
 
@@ -244,6 +245,7 @@ const ARRAY_ALGORITHMS = {
   shift: arrayShift,
   unshift: arrayUnshift,
   slice: arraySlice,
+  splice: arraySplice,
   reverse: arrayReverse,
   sort: arraySort(arrayLikeElements),
   keys: arrayIteratorMethod("keys", arrayLikeElements),

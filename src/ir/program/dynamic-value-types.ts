@@ -64,6 +64,14 @@ export const numberOf = (
   result: IrValueId,
 ): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: F64 });
 
+/** The f64 `lhs + rhs` into `result`. */
+export const sum = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr =>
+  numberOf("f64.add", lhs, rhs, result);
+
+/** The f64 `lhs - rhs` into `result`. */
+export const difference = (lhs: IrValueId, rhs: IrValueId, result: IrValueId): IrInstr =>
+  numberOf("f64.sub", lhs, rhs, result);
+
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   kind: "coerce.to_externref",
