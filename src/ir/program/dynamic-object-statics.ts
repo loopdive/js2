@@ -22,6 +22,7 @@ import {
   isRealmCatalogKey,
   nativeObjectStatic,
   objectStaticId,
+  objectPrototypeConversion,
 } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, getNamed, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { arrayBrandOfKind } from "./builtin-method-algorithms.js";
@@ -320,7 +321,8 @@ function ordinaryHasProperty(
   known: string | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const resolved = known === "valueOf" && holdsFamily(b.program, "object");
+  const resolved =
+    known !== undefined && objectPrototypeConversion(known) !== undefined && holdsFamily(b.program, "object");
   const safeMiss = known !== undefined && !isRealmCatalogKey(known, (family) => holdsFamily(b.program, family));
   const [key, found] = [b.fresh(), b.fresh()];
   const query = [

@@ -57,6 +57,7 @@ import {
   realmConstructorId,
   realmObjectOf,
   familiesOfMethodValue,
+  objectPrototypeConversion,
   type FamilyPrimitive,
   type HeritageConstructor,
   type RealmFamily,
@@ -205,22 +206,24 @@ function iteratesStringAt(node: ts.Node, stringTyped: (node: ts.Expression) => b
   return operand !== undefined && stringTyped(operand);
 }
 
-/**
- * (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the member `name` names, written
- * plainly or resolved by the checker to the program's own property (`declaresMember`), is no String or Number method.
- */
-function namesOwnKey(
+/** The member `name` names is written plainly or resolved by the checker to the program's own property (`declaresMember`). */
+function isProgramMember(
   name: ts.MemberName | ts.StringLiteralLike,
   declaresMember: ProgramLane["declaresMember"],
 ): boolean {
   const access = name.parent;
   return (
-    (isStringHtmlMethod(name.text) || name.text === "toExponential") &&
     ((ts.isPropertyAccessExpression(access) && access.name === name) ||
       (ts.isElementAccessExpression(access) && access.argumentExpression === name)) &&
     (isPlainAssignmentTarget(access) || declaresMember?.(name) === true)
   );
 }
+
+/** (#8588) An Annex B HTML method name or `toExponential` is common as a plain key: the program's own is no built-in. */
+const namesOwnKey = (
+  name: ts.MemberName | ts.StringLiteralLike,
+  declaresMember: ProgramLane["declaresMember"],
+): boolean => (isStringHtmlMethod(name.text) || name.text === "toExponential") && isProgramMember(name, declaresMember);
 
 /** The key `access` names: its property name, or its string literal element key. */
 function memberKeyOf(
@@ -249,13 +252,13 @@ function isSyncDelegation(node: ts.Node): boolean {
 const mayOwnPrototype = (node: ts.Node): boolean =>
   ts.isFunctionExpression(node) || isFunctionLocalDeclaration(node) || isClassDefinition(node);
 
-/** The `"valueOf"` literals of a presence test (`"valueOf" in o`) that can ask for no other key. */
-function valueOfPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
+/** The literals of a presence test (`"valueOf" in o`) that can only ask for conversion methods of Object.prototype. */
+function conversionPresenceTest(node: ts.Node): readonly ts.Node[] | undefined {
   if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.InKeyword) return undefined;
   const keys: ts.Node[] = [];
   const known = everyYieldedValue(node.left, (operand) => {
     const key = skipOuterExpressions(operand);
-    if (!ts.isStringLiteralLike(key) || key.text !== "valueOf") return false;
+    if (!ts.isStringLiteralLike(key) || objectPrototypeConversion(key.text) === undefined) return false;
     keys.push(key);
     return true;
   });
@@ -371,7 +374,7 @@ export function programObjects(
   let iteratesString = false;
   let readsString = false;
   let namesFromCharCode = false;
-  let valueOfPresenceKeys: Set<ts.Node> | undefined;
+  let conversionPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   let readsNumberFormat = false;
   const realmFamilies = new Set<RealmFamily>();
@@ -414,10 +417,10 @@ export function programObjects(
     withEnvironment ||= ts.isWithStatement(node);
     iterates ||= iteratesValue(node);
     iteratesString ||= iteratesStringAt(node, stringTyped);
-    const presenceKeys = valueOfPresenceTest(node);
+    const presenceKeys = conversionPresenceTest(node);
     if (presenceKeys !== undefined) {
       realmFamilies.add("object");
-      for (const key of presenceKeys) (valueOfPresenceKeys ??= new Set()).add(key);
+      for (const key of presenceKeys) (conversionPresenceKeys ??= new Set()).add(key);
     }
     readsString ||= ctor?.name === "String";
     parsesJson ||=
@@ -492,6 +495,13 @@ export function programObjects(
       const member = memberKey.text;
       memberNames.add(member);
       readsNumberFormat ||= isNativeNumberDecimalFormatMethod(member) && !namesOwnKey(memberKey, declaresMember);
+      // (#8600) An object without the method reads it from Object.prototype.
+      if (
+        objectPrototypeConversion(member) !== undefined &&
+        !isFoldedTagName(memberKey) &&
+        !isProgramMember(memberKey, declaresMember)
+      )
+        realmFamilies.add("object");
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
       namesArrayIterationKind ||=
         ITERATION_KINDS.some((kind) => kind === member) && !isObjectConstructor(memberRead.expression);
@@ -507,7 +517,7 @@ export function programObjects(
       if (node.text === "split") realmFamilies.add("array"); // (#8500) its answer
       namesRegExpStringMethod ||= node.text === STRING_MATCH_METHOD || node.text === "search";
       needsMatchArray ||= namesRegExpStringMethod || node.text === REGEXP_EXEC_METHOD;
-      if (!valueOfPresenceKeys?.has(node)) methods.note(node);
+      if (!conversionPresenceKeys?.has(node)) methods.note(node);
     }
     ts.forEachChild(node, visit);
   };

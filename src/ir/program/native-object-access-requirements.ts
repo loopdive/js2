@@ -18,6 +18,7 @@ import {
   type NativeStringValueDemands,
   type NativeStringValueOwnerIndex,
 } from "./native-string-value-demands.js";
+import { objectPrototypeConversion } from "./builtin-prototype-keys.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import { preparedValueTypes } from "./prepared-value-types.js";
@@ -221,14 +222,15 @@ function pairOperations(
       );
     }
     if (row.feature === "js.object.has-resolved") {
-      const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
+      const conversion = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>) => {
         const key = nativeValueOriginal(call.args[1]!, definitions, () =>
           fail("cyclic resolved presence key"),
         )?.instruction;
-        return key?.kind === "string.const" && key.value === "valueOf";
+        return key?.kind === "string.const" ? objectPrototypeConversion(key.value) : undefined;
       };
-      if (!hasValueOfKey(original.call, semanticDefs) || !hasValueOfKey(row.call, projectedDefs))
-        fail("resolved HasProperty needs its exact valueOf key");
+      const key =
+        conversion(original.call, semanticDefs) ?? fail("resolved HasProperty needs a conversion method's key");
+      same(key, conversion(row.call, projectedDefs), "resolved HasProperty key changed across projection");
     }
     if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
       same(

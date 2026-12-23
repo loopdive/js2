@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #8600 — a program that reads or tests `toString`, `valueOf` or `toLocaleString` of an object holds Object.prototype's.
+// An object that declares the method itself needs none, and one without Object.prototype on its chain has none.
+import { describe, expect, it } from "vitest";
+import { analyzeMultiSource } from "../src/checker/index.js";
+import { declaresMemberOf } from "../src/ir/dynamic/source-dynamic-contracts.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/realm/builtin-global-binding.js";
+import { programObjects } from "../src/ir/objects/source-plain-objects.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+const SLOW = 300_000;
+
+const holdsObject = (source: string): boolean => {
+  const { checker, sourceFiles } = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
+  const globals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+  };
+  const lane = { declaresMember: declaresMemberOf(checker) };
+  return programObjects(sourceFiles, false, globals, undefined, undefined, undefined, lane).realmFamilies.has("object");
+};
+
+describe("#8600 agrees with node", () => {
+  it.each([
+    ["a presence test", `var o = {}; var out = "" + ("toString" in o) + ("valueOf" in o) + ("toLocaleString" in o);`],
+    ["a presence test without Object.prototype", `var out = "" + ("toString" in Object.create(null));`],
+    ["the type of the method", `var out = typeof ({}).toString;`],
+    ["a call of each method", `var o = { x: 1 }; var out = o.toString() + o.toLocaleString() + (o.valueOf() === o);`],
+    ["a read without Object.prototype", `var out = "" + Object.create(null).toString;`],
+    [
+      "one method for every object, an own one before it",
+      `function read(x) { return x.toString; }
+var a = { x: 1 }; var out = "" + (read(a) === read({})) + a["toString"]();
+a.toString = 5; out += a.toString;`,
+    ],
+  ])("%s", (_name, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
+});
+
+it.each([
+  ["a read", "export const o = { a: 1 }; export const v = o.toString();", true],
+  ["an own method", 'export const o = { toString() { return "z"; } }; export const v = o.toString();', false],
+  ["an own property", "export const o = { toString: 5 }; export const v = o.toString;", false],
+  ["a write", "export const o: any = {}; o.toString = 5;", false],
+])("holds Object.prototype for %s: %s", (_name, source, held) => expect(holdsObject(source)).toBe(held), SLOW);
+
+it(
+  "still ends by name where a deleted own method uncovers Object.prototype's",
+  () =>
+    abortsAtRunTime(
+      'var o = { toString() { return "z"; } }; delete o.toString; var out = o.toString();',
+      runnerOptions(),
+      "member read 'toString' of an object without it: Object.prototype's own, which the realm lacks",
+      freshRealmOut,
+    ),
+  SLOW,
+);
