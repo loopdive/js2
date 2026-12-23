@@ -113,8 +113,10 @@ it.each([
   ["through an array's prototype", `Object.getPrototypeOf([])[Symbol.iterator] = ${SEVENS};`],
   ["through an array's constructor", `[].constructor.prototype[Symbol.iterator] = ${SEVENS};`],
   ["by definition", `Object.defineProperty(Array.prototype, Symbol.iterator, { value: ${SEVENS} });`],
+  ["by a defined getter", `Array.prototype.__defineGetter__(Symbol.iterator, function () { return ${SEVENS}; });`],
   ["in its next", `${NEXT}.next = ${ONCE};`],
   ["in its next by definition", `Object.defineProperty(${NEXT}, "next", { value: ${ONCE} });`],
+  ["in its next by a defined getter", `${NEXT}.__defineGetter__("next", function () { return ${ONCE}; });`],
   ["in its next under a computed name", `${NEXT}["ne" + "xt"] = ${ONCE};`],
 ])(
   "a literal's elements come from an iterator replaced %s",

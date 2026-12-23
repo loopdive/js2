@@ -216,7 +216,7 @@ function lowerUnitOnce(
       const global = lowering.globalByDeclaration.get(statement);
       return global && unitBinding(global);
     },
-    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    ownsScriptVarProperty: dynamicContracts.declaresGlobalProperty,
     readsScriptVarProperty: (node) =>
       dynamicContracts.evalGlobalNames.has(node.text) || dynamicContracts.scriptVarProperties?.resolves(node) === true,
     readsEvalGlobalProperty: (node) => dynamicContracts.evalGlobalNames.has(node.text),
@@ -469,7 +469,7 @@ function prepareSourceBuiltinResolvers(
       input.checker,
       input.sourceFiles,
       roots,
-      pristineBuiltinGlobal(input.checker, input.sourceFiles),
+      pristineBuiltinGlobal(input.checker, input.sourceFiles, provenance.repeatedGlobals),
     ),
     preparedOrdinaryPropertyRead: provenance.preparedOrdinaryPropertyRead,
     preparedRealmLiteral: provenance.preparedRealmLiteral,

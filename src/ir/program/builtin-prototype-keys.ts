@@ -93,6 +93,7 @@ import {
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
   type NativeObjectStatic,
+  type ObjectAccessorMethod,
   type NativeRealmProperty,
   type NativeWrapperConstructor,
   NATIVE_STRING_STATICS,
@@ -326,10 +327,24 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("promise", ["Promise"]),
 ]);
 
+/**
+ * (#8663) The constructors a program calls and constructs through a value, in the order the realm tests them. Not among
+ * them: `Function` (dynamic code), `Proxy`, and `Symbol` and `BigInt`, which have no [[Construct]] and are called as
+ * the built-in functions they are (`heldBuiltinRungs`).
+ */
+export const VALUE_CONSTRUCTORS: readonly RealmConstructor[] = [...REALM_CONSTRUCTORS.values()].filter(
+  ({ family }) => family !== "function" && family !== "proxy" && family !== "symbol" && family !== "bigint",
+);
+
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
-export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
+export {
+  FUNCTION_PROTOTYPE_ID,
+  NATIVE_OBJECT_PROTOTYPE_METHODS,
+  type NativeObjectPrototypeMethod,
+  type ObjectAccessorMethod,
+};
 export {
   ARRAY_ITERATOR_NEXT_ID,
   ARRAY_ITERATOR_PROTOTYPE_ID,
@@ -601,15 +616,17 @@ const PROVIDED_BEFORE_HELD: ReadonlySet<string> = new Set([INTL_NAMESPACE, ...SH
 const STANDALONE_GLOBAL_NAMES = [
   ...new Set([...[...REALM_GLOBAL_NAMES].filter((name) => !PROVIDED_BEFORE_HELD.has(name)), ...PROVIDED_GLOBAL_NAMES]),
 ].filter((name) => !isUnheldGlobalName(name));
+const standaloneGlobalNames: ReadonlySet<string> = new Set(STANDALONE_GLOBAL_NAMES);
+
+/** (#7672) Whether a standalone realm's global object has its own property `name` before any code runs. */
+export const realmOwnsGlobal = (name: string): boolean => standaloneGlobalNames.has(name);
 
 /**
  * (#8045) The enumeration of the global object of a Script declaring `declared`; none where a declaration names one
  * of its globals, whose existing property the declaration binds without making it enumerable.
  */
 export function globalObjectEnumeration(declared: readonly string[]): GlobalObjectEnumeration | undefined {
-  return declared.some((name) => STANDALONE_GLOBAL_NAMES.includes(name))
-    ? undefined
-    : { declared, hidden: STANDALONE_GLOBAL_NAMES };
+  return declared.some(realmOwnsGlobal) ? undefined : { declared, hidden: STANDALONE_GLOBAL_NAMES };
 }
 
 /**
