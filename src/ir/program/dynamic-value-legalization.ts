@@ -87,6 +87,7 @@ import {
   ARRAY_FROM_HELPER,
   TYPED_ARRAY_FROM_HELPER,
   SHARED_ADDITION_HELPER,
+  SHARED_LOOSE_EQUALITY_HELPER,
 } from "./to-primitive-variants.js";
 import {
   IR_DYN_FOR_OF_ARRAY,
@@ -390,7 +391,7 @@ export function legalizeDynamicValues(
       ? box.value
       : undefined;
   };
-  const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
+  const comparisons = comparisonBuilders(builders, conversions, boxedNumber, program);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const readBase = propertyReadBaseDemand(program.propertyReadBase);
   const memberAccess = {
@@ -505,6 +506,7 @@ export function legalizeDynamicValues(
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
+        kinds.learn(instr.result!, ["undefined"]);
         return [intrinsic(instr, "js.value.undefined", [])];
       case "dyn.to_string":
         return stringOf(instr, instr.value, instr.result!);
@@ -546,6 +548,7 @@ export function legalizeDynamicValues(
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
         if (symbol === IR_DYN_ADD_FN) return addition.site(instr);
         if (symbol === SHARED_ADDITION_HELPER) return addition.shared(instr);
+        if (symbol === SHARED_LOOSE_EQUALITY_HELPER) return comparisons.sharedLooseEquality(instr);
         const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
         if (relational !== undefined)
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);

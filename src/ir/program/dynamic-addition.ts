@@ -170,7 +170,8 @@ export function additionBuilder(
     // The abort's program-wide site stays at the first addition.
     if (held.some((of) => of.includes("bigint"))) builders.abortSite(BIGINT_ABORT.sum, true);
     kinds.learn(instr.result!, SUM_KINDS);
-    return numbersOrShared(builders, instr, SHARED_ADDITION_HELPER, (r) => numberSum(instr, instr.args, r));
+    const ofNumbers: Arm = (r) => numberSum(instr, instr.args, r);
+    return numbersOrShared(builders, instr, instr.args, SHARED_ADDITION_HELPER, ofNumbers, instr.result!, CARRIER);
   };
   return { site, shared };
 }

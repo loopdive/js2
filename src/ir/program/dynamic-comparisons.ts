@@ -15,7 +15,11 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../../shared/contracts/dynamic-operator-helpers.js";
 import { I32, booleanConst, type ChainBuilders, type conversionBuilders } from "./dynamic-value-chains.js";
-import { objectKinds, type CarrierKind } from "./dynamic-value-kinds.js";
+import { objectKinds, sharesConverting, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import { booleanOf } from "./dynamic-value-types.js";
+import { numbersOrShared, type OperatorCall } from "./shared-operator-site.js";
+import { SHARED_LOOSE_EQUALITY_HELPER } from "./to-primitive-variants.js";
 
 /** The relational operator the front-end helper `symbol` stands for, if it is one. */
 export const relationalOfHelper = (symbol: string): RelationalOperator | undefined =>
@@ -44,6 +48,7 @@ export function comparisonBuilders(
   builders: ChainBuilders,
   { toNumber, primitivesOf }: ReturnType<typeof conversionBuilders>,
   boxedNumber: (value: IrValueId) => IrValueId | undefined,
+  program: LegalizationProgram,
 ) {
   const { admitted, intrinsic, fresh, holds, branch } = builders;
   /**
@@ -160,23 +165,30 @@ export function comparisonBuilders(
       type,
     );
   };
+  /** Two Numbers compared into `r`: a number box's original value, or the carrier's payload. */
+  const numbersEqual = (instr: IrInstr, operands: Pair, r: IrValueId): IrInstr[] => {
+    const instrs: IrInstr[] = [];
+    const [left, right] = operands.map((carrier) => {
+      const raw = boxedNumber(carrier);
+      if (raw !== undefined) return raw;
+      const unboxed = fresh();
+      instrs.push(intrinsic(instr, "js.number.unbox", [carrier], unboxed));
+      return unboxed;
+    });
+    return [...instrs, numberEqual(left!, right!, r, instr.resultType!)];
+  };
   /** Compare a number box's original value, guarding any operand still on the carrier. */
   const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
-    const [left, right] = operands.map(boxedNumber);
-    if (left === undefined && right === undefined) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
-    const type = instr.resultType!;
-    if (left !== undefined && right !== undefined) return [numberEqual(left, right, result, type)];
-    const number = left ?? right!;
-    const carrier = left === undefined ? operands[0] : operands[1];
+    const carriers = operands.filter((operand) => boxedNumber(operand) === undefined);
+    if (carriers.length === 2) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
+    const equal = (r: IrValueId) => numbersEqual(instr, operands, r);
+    if (carriers.length === 0) return equal(result);
     return choose(
-      holds(instr, carrier, NUMBER),
-      (r) => {
-        const unboxed = fresh();
-        return [intrinsic(instr, "js.number.unbox", [carrier], unboxed), numberEqual(number, unboxed, r, type)];
-      },
+      holds(instr, carriers[0]!, NUMBER),
+      equal,
       (r) => [booleanConst(false, r)],
       result,
-      type,
+      instr.resultType!,
     );
   };
 
@@ -190,7 +202,7 @@ export function comparisonBuilders(
    * (steps 6-7, 12-13) reaches ToNumber's run-time abort. (#7934) A Symbol equals only itself (steps 1, 14): no
    * conversion of it or of the other side runs once the object side is a primitive.
    */
-  const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+  const generalLooseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
     const answer = (value: boolean) => (r: IrValueId) => [booleanConst(value, r)];
     const bothNullish = (r: IrValueId): IrInstr[] =>
@@ -238,5 +250,42 @@ export function comparisonBuilders(
       type,
     );
   };
-  return { relational, strictEquality, looseEquality };
+  /** The shared function's `==`: two ordinary objects, which only the identity tells apart, before the algorithm. */
+  const sharedLooseEquality = (instr: OperatorCall): IrInstr[] => {
+    const operands = pair(instr.args);
+    const [left, right, both] = [fresh(), fresh(), fresh()];
+    return [
+      realmCall("js.object.is-ordinary-carrier", [operands[0]], left),
+      realmCall("js.object.is-ordinary-carrier", [operands[1]], right),
+      booleanOf("i32.and", left, right, both),
+      branch(
+        both,
+        (r) => [intrinsic(instr, "js.value.strict_eq", operands, r)],
+        (r) => generalLooseEquality(instr, operands, r),
+        instr.result!,
+        instr.resultType!,
+      ),
+    ];
+  };
+  /**
+   * (#8835) `l == r` at a site. One that may convert an object leaves everything but two Numbers to the shared function;
+   * a comparison with `undefined` or `null` converts nothing and is short.
+   */
+  const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+    const held = operands.map((operand) => builders.kinds.kindsOf(operand));
+    const converts =
+      held.some((of) => objectKinds(of).length > 0) && !held.some((of) => of.every((kind) => NULLISH.includes(kind)));
+    if (!sharesConverting(program) || !converts) return generalLooseEquality(instr, operands, result);
+    const ofNumbers = (r: IrValueId) => numbersEqual(instr, operands, r);
+    return numbersOrShared(
+      builders,
+      instr,
+      operands,
+      SHARED_LOOSE_EQUALITY_HELPER,
+      ofNumbers,
+      result,
+      instr.resultType!,
+    );
+  };
+  return { relational, strictEquality, looseEquality, sharedLooseEquality };
 }
