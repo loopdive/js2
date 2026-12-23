@@ -28,6 +28,7 @@ import {
   type TypedArrayContract,
 } from "../../../runtime/contracts/realm-buffer-family.js";
 import { builtinTypeError, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import type { BuiltinFunctionPrototypeOperands } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   buildBufferSliceLength,
   buildBufferSliceCopy,
@@ -39,6 +40,7 @@ import {
   buildDataViewLengthDefinition,
   buildDataViewSetDefinition,
   buildToIndexDefinition,
+  type Definition,
   type RealmBufferOperands,
 } from "../../../runtime/wasmgc/values/realm-buffer-bodies.js";
 import {
@@ -69,7 +71,8 @@ import {
   buildUint8ArrayDecodedLengthDefinition,
 } from "../../../runtime/wasmgc/values/realm-uint8-array-decode.js";
 import { buildUint8ArrayEncodeDefinition } from "../../../runtime/wasmgc/values/realm-uint8-array-encode.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -161,6 +164,7 @@ const TYPED_ARRAY_ACCESS: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, 
   "js.object.set-integrity": "object-unmodelled",
   "js.object.test-integrity": "object-unmodelled",
   "js.object.create-with-prototype": "object-unmodelled",
+  "js.object.set-prototype-link": "prototype-unmodelled",
   "js.object.delete": "delete",
 };
 
@@ -295,7 +299,7 @@ export function fillNativeRealmBuffers(
     throwTypeError: (message) => builtinTypeError(d, d.text(message)),
     throwRangeError: realmErrorThrow("RangeError")(d, kernel),
   };
-  const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: Instr[] }) =>
+  const fill = (handle: FunctionReservation | undefined, definition: { locals: LocalDef[]; body: NeutralInstr[] }) =>
     tx.fillFunction(handle!, definition);
   for (const name of [...BUFFER_CONTRACTS, ...SHARED_BUFFER_CONTRACTS])
     if (buffers.contracts[name]) fill(buffers.contracts[name], BUFFER_BODIES[name](operands));
@@ -350,16 +354,15 @@ export function fillNativeRealmBuffers(
 export function withTypedArrayAccessOf(
   { buffers, values }: { readonly buffers?: NativeRealmBuffers; readonly values: NativeValueReservations },
   feature: OrdinaryObjectRuntimeFeature,
-  definition: { locals: LocalDef[]; body: Instr[] },
-): { locals: LocalDef[]; body: Instr[] } {
+  definition: Definition & { readonly ordinaryHits?: number },
+): Definition {
   const access = TYPED_ARRAY_ACCESS[feature];
   const typed = buffers?.typedArrays;
   if (!typed || !access) return definition;
   return withTypedArrayAccess(
     {
-      bufferTypeIdx: buffers.carrier.typeIndex,
+      ...elementKeyOf(buffers).elementKey!,
       firstSlot: buffers.firstSlot,
-      key: buffers.contracts["js.object.typed-array-key"]!.handle,
       elementGet: typed.elementGet.handle,
       elementSet: buffers.contracts["js.object.typed-array-set"]!.handle,
       isNumber: values.functions.isNumber.handle,
@@ -371,4 +374,11 @@ export function withTypedArrayAccessOf(
     declaration(feature).params.length,
     definition,
   );
+}
+
+/** (#8782) How the fast read tells an element key, where the realm holds the TypedArrays. */
+export function elementKeyOf(buffers?: NativeRealmBuffers): Pick<BuiltinFunctionPrototypeOperands, "elementKey"> {
+  if (!buffers?.typedArrays) return {};
+  const key = buffers.contracts["js.object.typed-array-key"]!.handle;
+  return { elementKey: { bufferTypeIdx: buffers.carrier.typeIndex, key } };
 }

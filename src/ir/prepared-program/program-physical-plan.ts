@@ -42,7 +42,7 @@ import { ProgramAbiMap, type ProgramAbiPlanEntry } from "../program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "../program-runtime-abi.js";
 import { preparedIrDataMismatch } from "../program/data.js";
-import { runsAtStartup } from "../program/startup.js";
+import { moduleEnforcesStartup, runsAtStartup } from "../program/startup.js";
 import {
   assertNativeStringValuePlanIssued,
   nativePublishedExportNames,
@@ -177,6 +177,8 @@ export interface PhysicalImportedGlobal extends PhysicalDefinedGlobal {
 export interface PhysicalExport {
   readonly externalName: string;
   readonly targetBindingId: IrBindingId;
+  /** (#8016) Where the alias chain ends: the consumer reserves an export's entry before the ABI map exists. */
+  readonly canonicalBindingId: IrBindingId;
   /** Index space of the canonical target, decided at planning. */
   readonly space: "function" | "global";
 }
@@ -185,6 +187,8 @@ export interface PhysicalStartup {
   /** Executable startup bodies in semantic module-evaluation order. */
   readonly units: readonly IrUnitId[];
   readonly adapter: "none" | "wasm-start" | "deferred-export";
+  /** (#8016) Start-up runs once and a failed one closes the module: `moduleEnforcesStartup`. */
+  readonly guarded: boolean;
 }
 
 export interface PhysicalExceptionTag {
@@ -341,7 +345,6 @@ function validateNativeNumberFormatInput(
 ): void {
   const { requirements } = input;
   if (
-    options.backend !== "wasmgc" ||
     options.target !== "standalone" ||
     requirements.program !== program ||
     requirements.projection !== projection ||
@@ -362,7 +365,7 @@ function validateNativeNumberFormatInput(
   if (expected.functions.length !== 1) nativeInvalid("formatter preparation must retain exactly one support body");
   const body = expected.functions[0]!;
   if (body.asyncPlan || body.asyncRuntime) nativeInvalid("formatter support unexpectedly acquired async state");
-  const errors = verifyIrBackendLegality(body, options.backend);
+  const errors = verifyIrBackendLegality(body, "wasmgc");
   if (errors.length)
     nativeInvalid(`formatter support cannot be lowered: ${errors.map((error) => error.message).join("; ")}`);
 }
@@ -1027,6 +1030,7 @@ function appendAsyncPhysicalResources(
       ...frame.callbacks.map((row) => ({
         externalName: row.externalName,
         targetBindingId: row.targetBindingId,
+        canonicalBindingId: row.targetBindingId,
         space: "function" as const,
       })),
     );
@@ -1075,7 +1079,7 @@ function planSourceClosureSetup(
   expected?: NativeSourceClosureRequirements,
 ): NativeSourceClosureRequirements | undefined {
   const sourceClosures =
-    options.backend === "wasmgc" && options.target === "standalone"
+    options.target === "standalone"
       ? (expected ?? planNativeSourceClosureRequirements(program, projection))
       : undefined;
   if (sourceClosures) {
@@ -1116,11 +1120,13 @@ function planPhysicalStartup(
   // 4. Startup: executable units in semantic order, one adapter.
   const startupUnits: IrUnitId[] = [];
   let adapter: PhysicalStartup["adapter"] = "none";
+  let guarded = false;
   for (const plan of program.startup) {
     if (!runsAtStartup(plan) || plan.unitId === null) continue;
     if (!bodies.has(plan.unitId))
       gaps.add(`startup source ${plan.sourceId} has no physical initializer body`, plan.unitId);
     startupUnits.push(plan.unitId);
+    guarded ||= moduleEnforcesStartup(plan.invocation);
     const kind = plan.invocation.kind;
     if (kind === "wasm-start" || kind === "deferred-export") {
       if (adapter !== "none" && adapter !== kind) {
@@ -1135,7 +1141,7 @@ function planPhysicalStartup(
     gaps.add("deferred startup export __module_init collides with a program export of the same name");
   }
 
-  return { units: startupUnits, adapter };
+  return { units: startupUnits, adapter, guarded };
 }
 
 /** Exact materialization guard after canonical native bindings have been authenticated. */
@@ -1166,13 +1172,12 @@ function missingIntrinsicMaterialization(
 }
 
 /**
- * (#8381) What a program with strings in linear memory cannot have yet: the lowering has no arm for a second string
- * storage or an exception, and an import would have to exchange strings with a host.
+ * (#8381) What a program with objects in linear memory cannot have: the lowering has no second string storage, and an
+ * import would have to exchange objects with a host.
  */
-function addLinearStringGaps(options: PreparedIrBackendOptions, imports: number, exceptionTag: boolean, gaps: Gaps) {
+function addLinearObjectGaps(options: PreparedIrBackendOptions, imports: number, gaps: Gaps) {
   if (options.utf8Storage) gaps.add("linear memory strings have no UTF-8 storage");
-  if (imports > 0) gaps.add(`linear memory strings with ${imports} import(s) are not materializable`);
-  if (exceptionTag) gaps.add("linear memory strings with an exception tag are not materializable");
+  if (imports > 0) gaps.add(`linear memory objects with ${imports} import(s) are not materializable`);
 }
 
 /**
@@ -1277,6 +1282,7 @@ export function planPhysicalSetup(
         exports.push({
           externalName: contract.externalName,
           targetBindingId: contract.targetId,
+          canonicalBindingId: target.plan.id,
           space: target.plan.slotSpace,
         });
       } else {
@@ -1310,9 +1316,8 @@ export function planPhysicalSetup(
         });
         continue;
       }
-      if (vectors.helper?.bindingId === plan.id && vectors.helper.referenceKey === irCallableBindingKey(binding)) {
-        continue;
-      }
+      const vectorKey = irCallableBindingKey(binding);
+      if (vectors.helpers.some((helper) => helper.bindingId === plan.id && helper.referenceKey === vectorKey)) continue;
       gaps.add(`${binding.kind} callable ${contract.ref.name} needs runtime function materialization`);
       continue;
     }
@@ -1360,7 +1365,7 @@ export function planPhysicalSetup(
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
-    ...(vectors.helper ? [vectors.helper.referenceKey] : []),
+    ...vectors.helpers.map((helper) => helper.referenceKey),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
     ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
@@ -1413,19 +1418,13 @@ export function planPhysicalSetup(
     shared: options.sharedExceptionTag,
   };
 
-  // 5. Linear physical needs beyond scalar and string bodies.
-  if (options.backend === "linear") {
-    const sites = program.allocations.entries.filter(
-      (row) => row.state === "live" && row.site.kind !== "string",
-    ).length;
-    if (sites > 0) gaps.add(`linear memory plan for ${sites} allocation site(s) is not materializable`);
-    if (nativeStrings)
-      addLinearStringGaps(options, importedFunctions.length + importedGlobals.length, exceptionTag.required, gaps);
-  }
+  // 5. Linear physical needs beyond scalar bodies.
+  if (options.backend === "linear" && nativeStrings)
+    addLinearObjectGaps(options, importedFunctions.length + importedGlobals.length, gaps);
 
   // Preserve the existing first refusal while making missing inventory evidence
   // part of ordinary acceptance. Runtime configuration is not yet forwarded.
-  if (options.backend === "wasmgc" && options.target === "standalone") {
+  if (options.target === "standalone") {
     const inventory = planNativePromiseInventoryPreflight(program, options, projection, native, undefined);
     if (inventory.kind === "unavailable")
       for (const row of inventory.obligations)

@@ -380,13 +380,20 @@ function isChainedAssignmentLink(node: ts.BinaryExpression): boolean {
   );
 }
 
-/** `x++` whose result value is discarded (statement / for-incrementor). */
-function isDiscardedIncDecPosition(node: ts.Node): boolean {
+/** The value of `node` (`x++`, `x = v`) is discarded: a statement or a for-incrementor. */
+export function isDiscardedValue(node: ts.Node): boolean {
   const p = node.parent;
   if (!p) return false;
   if (ts.isExpressionStatement(p)) return true;
   if (ts.isForStatement(p) && p.incrementor === node) return true;
   return false;
+}
+
+/** Only the truth of the value is used: it is the test of an `if`, a loop or a conditional expression. */
+export function isCondition(value: ts.Expression): boolean {
+  const user = value.parent;
+  if (ts.isForStatement(user) || ts.isConditionalExpression(user)) return user.condition === value;
+  return ts.isIfStatement(user) || ts.isWhileStatement(user) || ts.isDoStatement(user);
 }
 
 /**
@@ -454,7 +461,7 @@ function writeShapesAreLowerable(
       // has emitted for promoted locals since #1120. from-ast only lowers these
       // in result-discarding position (`lowerIncrementDecrement` returns void),
       // so require the same shape here.
-      if (!isDiscardedIncDecPosition(node)) ok = false;
+      if (!isDiscardedValue(node)) ok = false;
     } else if (ts.isIdentifier(node) && node.text === name && isAssignedByPatternOrForOfHead(node)) {
       // (#8113) A pattern element or a for-of step stores a dynamic value, never an exact i32.
       ok = false;

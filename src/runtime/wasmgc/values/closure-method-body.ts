@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { orProxyTest } from "./proxy-realm-bodies.js";
+import type { FuncHandle, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { COMPARABLE_OBJECT, type NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { buildStandardTryTable } from "../../../wasm/physical/exception-control.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 import {
@@ -50,31 +52,38 @@ export interface ClosureInvocationFailure {
   readonly builtins?: { readonly rootTypeIdx: number; readonly abort: FuncHandle };
   /** (#7557) Where module-init installs the realm's built-in caller: a built-in callee is the caller's call. */
   readonly builtinCaller?: BuiltinCallerArm;
+  /** (#8602) The realm's proxy carrier, where it holds proxies: a proxy callee too is the caller's call. */
+  readonly proxyTypeIdx?: number;
 }
 
 /**
  * The dispatch's last arm, for the callee in the externref local `callee`: a built-in (a closure-root callee) is the
- * run-time abort, or (#7557) at a `site`, the installed built-in caller's call; any other value is the TypeError.
+ * run-time abort, or (#7557) at a `site`, the installed built-in caller's call, as (#8602) a proxy is; any other value
+ * is the TypeError.
  */
 export function buildClosureInvocationFailure(
   failure: ClosureInvocationFailure,
   callee: number,
   site?: BuiltinCallSite,
-): Instr[] {
-  const typeError: Instr[] = [
+): NeutralInstr[] {
+  const typeError: NeutralInstr[] = [
     ...(failure.message.kind === "global"
-      ? ([{ op: "global.get", index: failure.message.index }, { op: "extern.convert_any" }] satisfies Instr[])
-      : ([{ op: "call", funcIdx: failure.message.handle }] satisfies Instr[])),
+      ? ([{ op: "global.get", index: failure.message.index }, { op: "value.from_object" }] satisfies NeutralInstr[])
+      : ([{ op: "call", funcIdx: failure.message.handle }] satisfies NeutralInstr[])),
     { op: "call", funcIdx: failure.newTypeError },
     { op: "throw", tagIdx: failure.exceptionTag },
   ];
   if (failure.builtins === undefined) return typeError;
   const root = buildClosureRootTest(callee, failure.builtins.rootTypeIdx);
-  const abort: Instr[] = [{ op: "call", funcIdx: failure.builtins.abort }, { op: "unreachable" }];
+  const abort: NeutralInstr[] = [{ op: "call", funcIdx: failure.builtins.abort }, { op: "unreachable" }];
   if (!failure.builtinCaller || !site)
     return [...root, { op: "if", blockType: { kind: "empty" }, then: abort }, ...typeError];
   const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, abort);
-  return [...root, { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError }];
+  return [
+    ...root,
+    ...orProxyTest(callee, failure.proxyTypeIdx),
+    { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError },
+  ];
 }
 
 /**
@@ -91,9 +100,9 @@ export function buildClosureInvocationBoundary(
     readonly previousExtras: number;
     readonly result: number;
   },
-  body: readonly Instr[],
-): Instr[] {
-  const restore = (): Instr[] => [
+  body: readonly NeutralInstr[],
+): NeutralInstr[] {
+  const restore = (): NeutralInstr[] => [
     { op: "local.get", index: slots.previousThis },
     { op: "global.set", index: state.currentThis },
     { op: "local.get", index: slots.previousArgc },
@@ -130,13 +139,13 @@ export function buildClosureInvocationBoundary(
  * unwinds through this catch: clear the record, so a later [[Call]] of the same callee cannot read it as its
  * new.target. Only the catch path clears it; a normal return has already been taken.
  */
-function forgetConstruct(state: ClosureInvocationState): Instr[] {
+function forgetConstruct(state: ClosureInvocationState): NeutralInstr[] {
   return state.construct === undefined
     ? []
     : [
-        { op: "ref.null.eq" },
+        { op: "object.null", type: COMPARABLE_OBJECT },
         { op: "global.set", index: state.construct.target },
-        { op: "ref.null.eq" },
+        { op: "object.null", type: COMPARABLE_OBJECT },
         { op: "global.set", index: state.construct.callee },
       ];
 }
@@ -149,17 +158,17 @@ export function buildNativeClosureMethodMatch(
   entry: NativeClosureMethodEntry,
   funcLocal: number,
   argumentLocals: readonly number[],
-): Instr[] {
+): NeutralInstr[] {
   return [
     { op: "local.get", index: funcLocal },
-    { op: "ref.test", typeIdx: entry.funcTypeIdx },
-    ...entry.params.flatMap((type, index): Instr[] =>
+    { op: "object.is", type: entry.funcTypeIdx },
+    ...entry.params.flatMap((type, index): NeutralInstr[] =>
       type.kind !== "ref"
         ? []
         : [
             { op: "local.get", index: argumentLocals[index]! },
-            { op: "any.convert_extern" },
-            { op: "ref.test", typeIdx: type.typeIdx },
+            { op: "value.to_object" },
+            { op: "object.is", type: type.typeIdx },
             { op: "i32.and" },
           ],
     ),
@@ -173,7 +182,7 @@ export function buildNativeClosureMethodDefinition(
   entries: readonly NativeClosureMethodEntry[],
   state: ClosureInvocationState,
   failure: ClosureInvocationFailure,
-): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+): { readonly locals: LocalDef[]; readonly body: NeutralInstr[] } {
   const anyLocal = arity + 2,
     funcLocal = anyLocal + 1;
   const slots = {
@@ -190,7 +199,7 @@ export function buildNativeClosureMethodDefinition(
       receiver: [{ op: "local.get", index: 0 }],
       vector: buildArgumentVector(
         failure.builtinCaller.vector,
-        Array.from({ length: arity }, (_, index): Instr[] => [{ op: "local.get", index: index + 2 }]),
+        Array.from({ length: arity }, (_, index): NeutralInstr[] => [{ op: "local.get", index: index + 2 }]),
       ),
       undefinedGlobal: state.undefinedGlobal,
     },
@@ -231,18 +240,18 @@ export function buildNativeClosureMethodDefinition(
     ],
     body: buildClosureInvocationBoundary(state, failure.exceptionTag, slots, [
       ...(state.receiverPolicy === "exact"
-        ? [{ op: "local.get", index: 0 } as Instr]
+        ? [{ op: "local.get", index: 0 } as NeutralInstr]
         : buildInstallableClosureReceiver(0, state.anyValueTypeIdx)),
       { op: "global.set", index: state.currentThis },
       { op: "global.get", index: state.undefinedGlobal },
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "local.set", index: omittedLocal },
       // A direct method entry owns its actual count. An outer call's marker
       // cannot describe this call; the boundary restores it afterward.
       { op: "i32.const", value: arity },
       { op: "global.set", index: state.argc },
       { op: "local.get", index: 1 },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.set", index: anyLocal },
       ...buildClosureFuncrefExtraction(layout, entries, anyLocal, funcLocal),
       ...dispatch,

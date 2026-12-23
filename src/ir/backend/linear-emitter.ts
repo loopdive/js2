@@ -466,7 +466,7 @@ export class LinearEmitter implements BackendEmitter {
   }
 
   emitLoop(blockType: BlockType, body: LoweredInstr[], out: LoweredInstr[]): void {
-    out.push({ op: "loop", blockType, body });
+    out.push({ op: "loop", blockType, body, ofProgram: true });
   }
 
   // Direct call — `{op:"call",funcIdx}` is core Wasm, identical on both backends

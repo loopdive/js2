@@ -63,6 +63,9 @@ export type RuntimeFeature =
 
 export type HostCapabilityId = RuntimeHostCapabilityId;
 
+/** (#8427) A native provider serves both: its body is neutral, and the backend is chosen below it. */
+export const RUNTIME_BACKENDS = Object.freeze<readonly RuntimeBackend[]>(["linear", "wasmgc"]);
+
 export const RUNTIME_BACKEND_REQUIREMENTS = Object.freeze([
   "async.native.drive",
   "async.native.number-boundary",
@@ -99,7 +102,6 @@ export const PURE_MATH_RUNTIME_PROVIDER_IDS = Object.freeze([
   "selfhost.math.log1p",
   "selfhost.math.log2",
   "selfhost.math.pow",
-  "selfhost.math.reduce-trig",
   "selfhost.math.round",
   "selfhost.math.sign",
   "selfhost.math.sin",
@@ -430,10 +432,16 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type NativeAsyncCallableRuntimeProviderId = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
-/** One measured grow/store callable; not a prefix registry or async frame intent. */
-export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze(["js.vector.elem-set.externref"] as const);
+/** The grow/store callable of each element carrier; not a prefix registry or async frame intent. */
+export const VECTOR_CALLABLE_RUNTIME_FEATURES = Object.freeze([
+  "js.vector.elem-set.externref",
+  "js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeFeature = (typeof VECTOR_CALLABLE_RUNTIME_FEATURES)[number];
-export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze(["native.js.vector.elem-set.externref"] as const);
+export const VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS = Object.freeze([
+  "native.js.vector.elem-set.externref",
+  "native.js.vector.elem-set.f64",
+] as const);
 export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PROVIDER_IDS)[number];
 
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
@@ -473,6 +481,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.set-date-time",
   "js.object.date-utc",
   "js.object.date-component",
+  "js.object.date-to-string",
+  "js.object.date-parse",
   "js.object.date-iso-string",
   "js.object.to-index",
   "js.object.create-array-buffer",
@@ -573,6 +583,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-int",
   "js.object.json-parse",
   "js.object.json-quote",
+  "js.object.create-raw-json",
   "js.object.parse-float",
   "js.object.escape",
   "js.object.unescape",
@@ -606,10 +617,14 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.generator-resume",
   "js.object.generator-done",
   "js.object.generator-delegated",
+  "js.object.generator-awaited",
+  "js.object.create-async-generator",
+  "js.object.async-generator-record",
   "js.object.create-array-iterator",
   "js.object.create-map-iterator",
   "js.object.create-set-iterator",
   "js.object.create-string-iterator",
+  "js.object.create-iterator-helper",
   "js.object.iterator-object",
   "js.object.iterator-index",
   "js.object.iterator-kind",
@@ -618,6 +633,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.proxy-create",
   "js.object.proxy-target",
   "js.object.proxy-handler",
+  "js.object.proxy-callable",
+  "js.object.proxy-revoke",
   "js.object.create-promise",
   "js.object.promise-state",
   "js.object.promise-result",
@@ -628,6 +645,12 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.enqueue-job",
   "js.object.take-jobs",
   "js.object.descriptor-fields",
+  "js.object.private-elements-find",
+  "js.object.private-elements-add",
+  "js.object.private-field-find",
+  "js.object.private-field-add",
+  "js.object.private-field-read",
+  "js.object.private-field-write",
   "js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -696,6 +719,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.set-date-time",
   "native.js.object.date-utc",
   "native.js.object.date-component",
+  "native.js.object.date-to-string",
+  "native.js.object.date-parse",
   "native.js.object.date-iso-string",
   "native.js.object.to-index",
   "native.js.object.create-array-buffer",
@@ -796,6 +821,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.parse-int",
   "native.js.object.json-parse",
   "native.js.object.json-quote",
+  "native.js.object.create-raw-json",
   "native.js.object.parse-float",
   "native.js.object.escape",
   "native.js.object.unescape",
@@ -829,10 +855,14 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.generator-resume",
   "native.js.object.generator-done",
   "native.js.object.generator-delegated",
+  "native.js.object.generator-awaited",
+  "native.js.object.create-async-generator",
+  "native.js.object.async-generator-record",
   "native.js.object.create-array-iterator",
   "native.js.object.create-map-iterator",
   "native.js.object.create-set-iterator",
   "native.js.object.create-string-iterator",
+  "native.js.object.create-iterator-helper",
   "native.js.object.iterator-object",
   "native.js.object.iterator-index",
   "native.js.object.iterator-kind",
@@ -841,6 +871,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.proxy-create",
   "native.js.object.proxy-target",
   "native.js.object.proxy-handler",
+  "native.js.object.proxy-callable",
+  "native.js.object.proxy-revoke",
   "native.js.object.create-promise",
   "native.js.object.promise-state",
   "native.js.object.promise-result",
@@ -851,6 +883,12 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.enqueue-job",
   "native.js.object.take-jobs",
   "native.js.object.descriptor-fields",
+  "native.js.object.private-elements-find",
+  "native.js.object.private-elements-add",
+  "native.js.object.private-field-find",
+  "native.js.object.private-field-add",
+  "native.js.object.private-field-read",
+  "native.js.object.private-field-write",
   "native.js.object.math-random",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

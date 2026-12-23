@@ -16,14 +16,13 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentString, holdsLiteral } from "./string-operands.js";
-import { getNamed, realmCall, typeErrorAnswer, unlessUndefined } from "./dynamic-realm-calls.js";
+import { getNamed, realmCall, typeErrorAnswer, unlessUndefined, whereInherits } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { holdsFamily, holdsRegExpExec, objectKinds } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { type Arm, I32, booleanConst, holdsObject } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import { unlessProxy } from "./proxy-target-checks.js";
-import { proxyInvoke, whereCallableProxy } from "./dynamic-proxy-invocation.js";
 import { regexpSearchResult } from "./regexp-search-result.js";
 import { flagsString, globalMatch } from "./regexp-global-match.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
@@ -99,7 +98,7 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
 export type Unsupported = (detail: string) => Arm;
 
 /** The case of {@link unlessSubclassMade} in a method that aborts for it. */
-export const SUBCLASS_MADE = "on a RegExp made by a class that extends RegExp";
+export const OTHER_PROTOTYPE = "on a RegExp whose prototype is not RegExp.prototype";
 
 /** The run-time aborts of the built-in `method` called at `instr`. */
 export const methodAbort =
@@ -141,25 +140,27 @@ export const ownProtocol = (
 ): IrInstr[] => byProtocol(b, regexp, unsupported("on a RegExp with an own property besides lastIndex"), then, result);
 
 /**
- * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else `subclassMade`: a class that extends
- * RegExp makes one that inherits the class's `exec`, `constructor` and flags, which {@link byProtocol} does not see.
+ * (#8441) `then` for a realm RegExp whose [[Prototype]] is %RegExp.prototype%, else `otherPrototype`: one that a class
+ * that extends RegExp made, or (#8211) `setPrototypeOf` gave another prototype, inherits an `exec`, `constructor` and
+ * flags that {@link byProtocol} does not see.
  */
 export function unlessSubclassMade(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,
-  subclassMade: Arm,
+  otherPrototype: Arm,
   then: Arm,
 ): Arm {
-  const heritages = [...(b.program.objects.builtinHeritages ?? [])];
-  if (!heritages.some(({ family }) => family === "regexp")) return then;
+  const { newTargetConstructors, setsPrototypeOf } = b.program.objects;
+  const subclassed = [...(newTargetConstructors ?? [])].some(({ family }) => family === "regexp");
+  if (!subclassed && !setsPrototypeOf) return then;
   return (r) => {
     const prototype = b.fresh();
     const own = identityTest(b, instr, REGEXP_PROTOTYPE_ID, prototype, then);
     return [
       realmCall("js.object.get-prototype-of", [regexp], prototype),
       ...own.instrs,
-      b.branch(own.cond, own.answer, subclassMade, r, CARRIER),
+      b.branch(own.cond, own.answer, otherPrototype, r, CARRIER),
     ];
   };
 }
@@ -227,20 +228,8 @@ export function unlessRegExpHeir(
   protocol: string,
   plain: Arm,
 ): Arm {
-  return (r) => {
-    const [prototype, inherits] = [b.fresh(), b.fresh()];
-    return [
-      ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
-      realmCall("js.object.inherits", [value, prototype], inherits),
-      b.branch(
-        inherits,
-        unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`),
-        plain,
-        r,
-        CARRIER,
-      ),
-    ];
-  };
+  const heir = unsupported(`with an object that inherits RegExp.prototype's @@${protocol}`);
+  return whereInherits(b, value, (r) => b.realmIntrinsic(REGEXP_PROTOTYPE_ID, r), heir, plain, CARRIER);
 }
 
 /**
@@ -256,14 +245,8 @@ function execDispatch(
   builtin: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [name, key, exec, callable, different, override] = [
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-  ];
+  const [name, key, exec, different, override] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const callable = b.callable(instr, exec);
   const native = identityTest(b, instr, REGEXP_EXEC_ID, exec, builtin);
   const call: Arm = (r) => [
     {
@@ -274,34 +257,15 @@ function execDispatch(
       resultType: CARRIER,
     },
   ];
-  const unproxied: Arm = (r) => [
-    ...native.instrs,
-    ...b.anyKind(instr, ["function"], exec, callable),
-    { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
-    { kind: "binary", op: "i32.and", lhs: callable, rhs: different, result: override, resultType: BOOLEAN },
-    b.branch(override, programExec(b, instr, call, answer), native.answer, r, CARRIER),
-  ];
-  const proxied: Arm = (r) =>
-    whereCallableProxy(
-      b,
-      instr,
-      exec,
-      programExec(b, instr, proxyInvoke(b, instr, exec, [subject], regexp), answer),
-      builtin,
-    )(r);
   return [
     b.text("exec", name),
     carried(name, key),
     realmCall("js.object.get", [regexp, key, regexp], exec),
-    ...b.answeringProxies.splitKinds(
-      instr,
-      exec,
-      (kind) => kind === "proxy",
-      proxied,
-      () => unproxied,
-      result,
-      CARRIER,
-    ),
+    ...native.instrs,
+    ...callable.instrs,
+    { kind: "unary", op: "i32.eqz", rand: native.cond, result: different, resultType: BOOLEAN },
+    { kind: "binary", op: "i32.and", lhs: callable.cond, rhs: different, result: override, resultType: BOOLEAN },
+    b.branch(override, programExec(b, instr, call, answer), native.answer, result, CARRIER),
   ];
 }
 

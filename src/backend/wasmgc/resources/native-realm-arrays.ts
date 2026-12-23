@@ -11,7 +11,8 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, TypeHandle } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import { OBJECT_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { realmErrorThrow } from "./native-realm-error-throw.js";
 import { OWN_KEY_LISTS, type OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
@@ -23,7 +24,11 @@ import {
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { PartialOwnKeyReceiver } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
-import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
+import {
+  heldPrototype,
+  nativeBuiltinFunctionOperands,
+  type NativeBuiltinFunctionReservations,
+} from "./native-builtin-functions.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import {
@@ -103,14 +108,6 @@ export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly F
   arrays.define,
 ];
 
-export function nativeArrayPrototypeGlobal(
-  objects: ReturnType<typeof nativeBuiltinFunctionOperands>["objects"],
-): number {
-  const prototype = objects.find(({ id }) => id === "%Array.prototype%");
-  if (!prototype) throw new Error("native realm arrays: the realm holds no %Array.prototype%");
-  return prototype.global;
-}
-
 export function fillNativeRealmArrays(
   tx: PhysicalModuleReservations,
   arrays: NativeRealmArrays,
@@ -119,6 +116,7 @@ export function fillNativeRealmArrays(
     readonly values: NativeValueReservations;
     /** The descriptor pack's accessor ValidateAndApplyPropertyDescriptor. */
     readonly defineAccessorBody: FunctionReservation;
+    readonly isCallable: FuncHandle;
   },
 ): void {
   const { kernel, values } = dependencies;
@@ -126,11 +124,12 @@ export function fillNativeRealmArrays(
   const operands: RealmArrayOperands = {
     kernel: d,
     read: kernel.functions.get.handle,
+    isCallable: dependencies.isCallable,
     objectTypeIdx: d.objectTypeIdx,
     entryTypeIdx: d.entryTypeIdx,
     mapTypeIdx: d.mapTypeIdx,
     boxedBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-    readPrototype: readBuiltinRealmGlobal(d, nativeArrayPrototypeGlobal(d.objects)),
+    readPrototype: readBuiltinRealmGlobal(d, heldPrototype(d.objects, "%Array.prototype%")),
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
@@ -189,11 +188,11 @@ export function nativePartialOwnKeyReceivers(
     return row.abort.handle;
   };
   return [
-    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as Instr[] },
-    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as Instr[] })),
+    { id: OBJECT_PROTOTYPE_ID, receiver: [{ op: "global.get", index: d.objectPrototype }] as NeutralInstr[] },
+    ...d.objects.map(({ id, global }) => ({ id, receiver: [{ op: "global.get", index: global }] as NeutralInstr[] })),
     ...d.entries.map(({ id, singleton }) => ({
       id,
-      receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+      receiver: [{ op: "global.get", index: singleton }, { op: "value.from_object" }] as NeutralInstr[],
     })),
   ]
     .filter(({ id }) => ids.includes(id))

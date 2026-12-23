@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { ValType } from "../../../wasm/model/instructions.js";
+import { type NeutralInstr, SMALL_INTEGER } from "../../../wasm/model/neutral-instructions.js";
 import {
   literalString as litStr,
   readArgumentsBrand,
@@ -11,13 +12,13 @@ export function createAnyToStringObjectArms(bindings: AnyToStringBindings) {
   const { anyStrTypeIdx, numToStrIdx, errToStrIdx, errStructTypeIdx, dateToStrIdx, dateStructTypeIdx } = bindings;
   const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
   const L_TOPRIM = 3;
-  function* numberArm(loadNumeric: Instr[]): AnyToStringSteps<Instr[]> {
+  function* numberArm(loadNumeric: NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     return numToStrIdx !== undefined
       ? [
           ...loadNumeric,
           { op: "call", funcIdx: numToStrIdx },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: anyStrTypeIdx },
+          { op: "value.to_object" },
+          { op: "object.as", type: anyStrTypeIdx },
         ]
       : yield* litStr("[object Object]");
   }
@@ -53,48 +54,48 @@ export function createAnyToStringObjectArms(bindings: AnyToStringBindings) {
   const classToPrimIdx = bindings.classToPrimIdx;
   const boxNumTerminalIdx = bindings.boxNumTerminalIdx;
   const boxBoolTerminalIdx = bindings.boxBoolTerminalIdx;
-  function* objectTag(loadRef: readonly Instr[]): AnyToStringSteps<Instr[]> {
+  function* objectTag(loadRef: readonly NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     if (classToPrimIdx === undefined) return yield* litStr("[object Object]");
-    const boxArms: Instr[] =
+    const boxArms: NeutralInstr[] =
       boxNumTerminalIdx >= 0 && boxBoolTerminalIdx >= 0
         ? [
             { op: "local.get", index: L_TOPRIM },
-            { op: "ref.test", typeIdx: boxNumTerminalIdx },
+            { op: "object.is", type: boxNumTerminalIdx },
             { op: "local.get", index: L_TOPRIM },
-            { op: "ref.test", typeIdx: -20 }, // abstract i31 (#3673 small int)
+            { op: "object.is", type: SMALL_INTEGER }, // abstract i31 (#3673 small int)
             { op: "i32.or" },
             {
               op: "if",
               blockType: { kind: "val", type: strRef },
               then: yield* numberArm([
                 { op: "local.get", index: L_TOPRIM },
-                { op: "ref.test", typeIdx: -20 },
+                { op: "object.is", type: SMALL_INTEGER },
                 {
                   op: "if",
                   blockType: { kind: "val", type: { kind: "f64" } },
                   then: [
                     { op: "local.get", index: L_TOPRIM },
-                    { op: "ref.cast", typeIdx: -20 },
-                    { op: "i31.get_s" },
+                    { op: "object.as", type: SMALL_INTEGER },
+                    { op: "integer.unbox" },
                     { op: "f64.convert_i32_s" },
                   ],
                   else: [
                     { op: "local.get", index: L_TOPRIM },
-                    { op: "ref.cast", typeIdx: boxNumTerminalIdx },
-                    { op: "struct.get", typeIdx: boxNumTerminalIdx, fieldIdx: 0 },
+                    { op: "object.as", type: boxNumTerminalIdx },
+                    { op: "record.get", type: boxNumTerminalIdx, field: 0 },
                   ],
                 },
               ]),
               else: [
                 { op: "local.get", index: L_TOPRIM },
-                { op: "ref.test", typeIdx: boxBoolTerminalIdx },
+                { op: "object.is", type: boxBoolTerminalIdx },
                 {
                   op: "if",
                   blockType: { kind: "val", type: strRef },
                   then: [
                     { op: "local.get", index: L_TOPRIM },
-                    { op: "ref.cast", typeIdx: boxBoolTerminalIdx },
-                    { op: "struct.get", typeIdx: boxBoolTerminalIdx, fieldIdx: 0 },
+                    { op: "object.as", type: boxBoolTerminalIdx },
+                    { op: "record.get", type: boxBoolTerminalIdx, field: 0 },
                     {
                       op: "if",
                       blockType: { kind: "val", type: strRef },
@@ -110,18 +111,18 @@ export function createAnyToStringObjectArms(bindings: AnyToStringBindings) {
         : yield* litStr("[object Object]");
     return [
       ...loadRef.map((instruction) => ({ ...instruction })),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "i32.const", value: 1 }, // string hint (§7.1.17 → ToPrimitive(_, string))
       { op: "call", funcIdx: classToPrimIdx },
-      { op: "any.convert_extern" },
+      { op: "value.to_object" },
       { op: "local.tee", index: L_TOPRIM },
-      { op: "ref.test", typeIdx: anyStrTypeIdx },
+      { op: "object.is", type: anyStrTypeIdx },
       {
         op: "if",
         blockType: { kind: "val", type: strRef },
         then: [
           { op: "local.get", index: L_TOPRIM },
-          { op: "ref.cast", typeIdx: anyStrTypeIdx },
+          { op: "object.as", type: anyStrTypeIdx },
         ],
         else: boxArms,
       },
@@ -135,11 +136,11 @@ export function createAnyToStringObjectArms(bindings: AnyToStringBindings) {
   // objects per use) because the ref is loaded twice (test + call) — aliasing
   // one instr array into two tree positions double-shifts funcIdx fields when
   // post-codegen passes walk the tree (the #1448 corruption class).
-  function* objectOrErrorTagInner(loadRef: readonly Instr[]): AnyToStringSteps<Instr[]> {
+  function* objectOrErrorTagInner(loadRef: readonly NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     return errToStrIdx !== undefined && errStructTypeIdx >= 0
       ? [
           ...loadRef.map((instruction) => ({ ...instruction })),
-          { op: "ref.test", typeIdx: errStructTypeIdx },
+          { op: "object.is", type: errStructTypeIdx },
           {
             op: "if",
             blockType: { kind: "val", type: strRef },
@@ -157,11 +158,11 @@ export function createAnyToStringObjectArms(bindings: AnyToStringBindings) {
   // renderings, and the spelling one reaches for when checking is the correct
   // one. `__date_any_to_string` calls that same formatter, so the two cannot
   // drift.
-  function* objectOrErrorTagBase(loadRef: readonly Instr[]): AnyToStringSteps<Instr[]> {
+  function* objectOrErrorTagBase(loadRef: readonly NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     return dateToStrIdx !== undefined && dateStructTypeIdx >= 0
       ? [
           ...loadRef.map((instruction) => ({ ...instruction })),
-          { op: "ref.test", typeIdx: dateStructTypeIdx },
+          { op: "object.is", type: dateStructTypeIdx },
           {
             op: "if",
             blockType: { kind: "val", type: strRef },
@@ -179,12 +180,12 @@ export function createAnyToStringObjectArms(bindings: AnyToStringBindings) {
   // class tag. `loadRef` is a factory because the value is consumed once by
   // the brand query and again by the fallback arm.
   const argumentsVecTypeIdx = bindings.argumentsVecTypeIdx;
-  function* objectOrErrorTag(loadRef: readonly Instr[]): AnyToStringSteps<Instr[]> {
+  function* objectOrErrorTag(loadRef: readonly NeutralInstr[]): AnyToStringSteps<NeutralInstr[]> {
     const brandIdx = yield* readArgumentsBrand();
     if (brandIdx === undefined || argumentsVecTypeIdx < 0) return yield* objectOrErrorTagBase(loadRef);
     return [
       ...loadRef.map((instruction) => ({ ...instruction })),
-      { op: "extern.convert_any" },
+      { op: "value.from_object" },
       { op: "call", funcIdx: brandIdx },
       {
         op: "if",

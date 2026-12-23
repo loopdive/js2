@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, LocalDef } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 
 /** Captured at the legacy lookup site, before later reservations can change it. */
 export type AccessorDispatchBinding =
@@ -8,7 +9,7 @@ export type AccessorDispatchBinding =
       readonly kind: "resolved";
       readonly target: FuncHandle;
       /** An explicit undefined entry retains the disabled-singleton fallback. */
-      readonly undefinedArguments: ReadonlyMap<number, readonly Instr[] | undefined>;
+      readonly undefinedArguments: ReadonlyMap<number, readonly NeutralInstr[] | undefined>;
     }
   | { readonly kind: "legacy-missing" };
 
@@ -30,12 +31,12 @@ export function buildAccessorCallBody(
   callableLocal: number,
   argumentLocals: readonly number[],
   bindings: AccessorCallBindings,
-): { body: Instr[]; locals: LocalDef[] } {
+): { body: NeutralInstr[]; locals: LocalDef[] } {
   const declaredLocal = actualArity + 2;
-  const callAtArity = (dispatchArity: number, binding: AccessorDispatchBinding | undefined): Instr[] => {
+  const callAtArity = (dispatchArity: number, binding: AccessorDispatchBinding | undefined): NeutralInstr[] => {
     if (!binding) throw new Error("accessor call body: missing prepared dispatch binding");
-    if (binding.kind === "legacy-missing") return [{ op: "ref.null.extern" }];
-    const call: Instr[] = [
+    if (binding.kind === "legacy-missing") return [{ op: "value.null" }];
+    const call: NeutralInstr[] = [
       { op: "local.get", index: receiverLocal },
       { op: "local.get", index: callableLocal },
     ];
@@ -45,9 +46,7 @@ export function buildAccessorCallBody(
       else {
         if (!binding.undefinedArguments.has(arg))
           throw new Error("accessor call body: missing prepared undefined argument");
-        call.push(
-          ...(binding.undefinedArguments.get(arg)?.map((instr) => ({ ...instr })) ?? [{ op: "ref.null.extern" }]),
-        );
+        call.push(...(binding.undefinedArguments.get(arg)?.map((instr) => ({ ...instr })) ?? [{ op: "value.null" }]));
       }
     }
     call.push({ op: "call", funcIdx: binding.target });

@@ -25,13 +25,13 @@ import {
   type RealmConstruction,
   type RealmConstructionBuilders,
 } from "./dynamic-realm-calls.js";
+import { thisFamilyValue } from "./dynamic-object-constructors.js";
 import { objectOperation } from "./dynamic-object-operations.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import {
   MEMBER_ACCESS_ARM,
   holdsFamily,
-  holdsIteratorPrototype,
   isSymbolKind,
   readsSymbolKey,
   type CarrierKind,
@@ -42,11 +42,10 @@ import {
   COLLECTION_ITERATOR_KINDS,
   FAMILY_PRIMITIVES,
   FUNCTION_PROTOTYPE_ID,
-  ITERATOR_PROTOTYPE_ID,
   SPELLED_SYMBOL_KEYED_VALUES,
   REGEXP_PROTOTYPE_ID,
 } from "./builtin-prototype-keys.js";
-import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, STRING, carried, nullConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -184,8 +183,6 @@ export function unheldSymbolKeyOwners(
   const string =
     program.objects.wrappers.has("String") && !holdsFamily(program, "stringIterator") ? ["%String.prototype%"] : [];
   const regexp = holdsFamily(program, "regexp") ? [REGEXP_PROTOTYPE_ID] : [];
-  // (#8121) %IteratorPrototype%'s @@toStringTag accessor.
-  const iteratorTag = holdsIteratorPrototype(program) ? [ITERATOR_PROTOTYPE_ID] : [];
   // (#8083) Map.prototype's and Set.prototype's @@iterator, (#8126) held with their iterators.
   const iterableCollections =
     holdsFamily(program, "collection") && !holdsFamily(program, "collectionIterator")
@@ -196,7 +193,6 @@ export function unheldSymbolKeyOwners(
   );
   return new Map<WellKnownSymbolName, readonly string[]>([
     ["iterator", [...string, ...iterableCollections]],
-    ["toStringTag", iteratorTag],
     ...unread,
     [
       "toPrimitive",
@@ -228,10 +224,7 @@ export function symbolOf(
     {
       absent: (r) => {
         const none = b.fresh();
-        return [
-          { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-          create(none, r),
-        ];
+        return [nullConst(none), create(none, r)];
       },
       present: (value) => (r) => {
         const [text, held] = [b.fresh(), b.fresh()];
@@ -389,35 +382,23 @@ export function symbolDescription(
 }
 
 /**
- * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue (a Symbol is itself,
- * any other value the TypeError: no Symbol object exists on this path), then the value or its descriptive string.
+ * Symbol.prototype's `valueOf` / `toString` called on `receiver` (of `kinds`): thisSymbolValue, then the value or its
+ * descriptive string.
  */
 export function symbolMethodAnswer(
-  b: ChainBuilders,
+  b: ObjectStaticBuilders,
   instr: IrInstr,
   name: "toString" | "valueOf",
   receiver: IrValueId,
   kinds: readonly CarrierKind[],
 ): Arm {
-  const answer: Arm =
-    name === "valueOf"
-      ? (r) => [carried(receiver, r)]
-      : (r) => {
-          const text = b.fresh();
-          return [...symbolDescriptiveString(b, instr, receiver, text), carried(text, r)];
-        };
-  return (result) =>
-    b.answeringProxies.kindChain(
-      instr,
-      receiver,
-      result,
-      (kind, r) =>
-        kind === "symbol"
-          ? answer(r)
-          : typeErrorAnswer(b, instr, `Symbol.prototype.${name} requires that 'this' be a Symbol`, r),
-      kinds,
-      CARRIER,
-    );
+  const [symbol, text] = [b.fresh(), b.fresh()];
+  return (r) => [
+    ...thisFamilyValue(b, instr, "symbol", name, receiver, kinds, symbol),
+    ...(name === "valueOf"
+      ? [carried(symbol, r)]
+      : [...symbolDescriptiveString(b, instr, symbol, text), carried(text, r)]),
+  ];
 }
 
 /**
@@ -429,7 +410,7 @@ export const readsSpecies = (b: Pick<ObjectStaticBuilders, "admitted" | "program
 
 /**
  * Get(`ctor`, @@species): `absent` where it is `undefined` or `null`, else `present` of it. (#8541) A Proxy as the
- * species is the run-time abort: IsConstructor of the callers' constructions takes none.
+ * species is the run-time abort, unless `b` answers proxies: IsConstructor of the other callers' constructions takes none.
  */
 export const readSpecies =
   (b: ChainBuilders, instr: IrInstr, ctor: IrValueId, absent: Arm, present: (species: IrValueId) => Arm): Arm =>
@@ -463,7 +444,7 @@ export function exoticToPrimitive(
 ): IrInstr[] {
   const [method, absent] = [b.fresh(), b.fresh()];
   const convert: Arm = (r) => {
-    const callable = b.fresh();
+    const callable = b.callable(instr, method);
     const invoke: Arm = (dest) => {
       const text = b.fresh(),
         arg = b.fresh(),
@@ -484,8 +465,8 @@ export function exoticToPrimitive(
       ];
     };
     return [
-      b.intrinsic(instr, "js.value.is_function", [method], callable),
-      b.branch(callable, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
+      ...callable.instrs,
+      b.branch(callable.cond, invoke, (v) => typeErrorAnswer(b, instr, "@@toPrimitive is not callable", v), r, CARRIER),
     ];
   };
   return [

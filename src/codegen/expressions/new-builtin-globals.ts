@@ -66,6 +66,8 @@ import { emitSymbolOperandCoercionThrow } from "../tonumber-symbol-throw.js"; //
 import { isStringTypedArg, resolvesToAmbientGlobal } from "./new-super.js";
 import { tryEmitStandaloneDateCtorValueArg } from "../date-ctor-value-arg.js"; // (#5156) §21.4.2.2 step 4
 import { emitStandaloneBooleanConstructorValue } from "./standalone-primitive-tail.js";
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
+import { DATE_FORMAT_TO_STRING } from "../../runtime/wasmgc/values/date-format-body.js";
 
 /** Sentinel: the `new` target is not one of the built-in global constructors. */
 export const NEW_GLOBAL_FALLTHROUGH = Symbol("new-builtin-global-fallthrough");
@@ -1350,7 +1352,7 @@ export function tryCompileBuiltinGlobalNew(
         }
       }
       const msLocal = allocTempLocal(fctx, { kind: "f64" });
-      fctx.body.push(...dateTimeClip(msLocal));
+      fctx.body.push(...neutralToGc(dateTimeClip(msLocal)));
       releaseTempLocal(fctx, msLocal);
       fctx.body.push({ op: "struct.new", typeIdx: dateTypeIdx });
       return { kind: "ref", typeIdx: dateTypeIdx };
@@ -2027,9 +2029,6 @@ export function tryCompileCollectionCtorCallWithoutNew(
   return { kind: "externref" };
 }
 
-/** `__date_format_string` mode selector for §21.4.4.41 `toString`. */
-const DATE_FORMAT_MODE_TO_STRING = 2;
-
 /**
  * (#4640 D7) `Date()` / `Date(1970, 1)` / `Date(anything)` called WITHOUT `new`.
  *
@@ -2095,7 +2094,7 @@ export function tryCompileDateCallWithoutNew(
   } else {
     emitStandaloneDateTimestamp(ctx, fctx);
   }
-  fctx.body.push({ op: "i32.const", value: DATE_FORMAT_MODE_TO_STRING });
+  fctx.body.push({ op: "i32.const", value: DATE_FORMAT_TO_STRING });
   fctx.body.push({ op: "call", funcIdx: fmtIdx });
   return { kind: "ref", typeIdx: ctx.nativeStrTypeIdx };
 }

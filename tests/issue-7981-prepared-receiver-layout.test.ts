@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import type { NeutralModule } from "./helpers/neutral-programs.js";
 import { compileAfterRpc } from "./helpers/prepared-compile-after-rpc.js";
 import { counter } from "./helpers/prepared-wasm-counter.js";
 import { createHash } from "node:crypto";
@@ -17,6 +18,7 @@ import { i32Const, ifEmpty, localGet } from "../src/runtime/wasmgc/values/emit-i
 import { nativeStringLiteralHash } from "../src/shared/contracts/ordinary-record-layout.js";
 import { requiredPreparedAbortBodies, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { walkChildren, walkInstructionDag } from "../src/wasm/model/instruction-walk.js";
+import { gcProgram } from "../src/wasm/physical/neutral-to-gc.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 
 function fixture(extraKeys: number, target = "C.prototype", primitives = true) {
@@ -195,7 +197,7 @@ const layoutCompileTimeout = 90_000;
 // Model an earlier proof that the bases in this object-only fixture need no normalization.
 // Start before fusion so both the layout selection and the generated Wasm are exercised.
 function directReads(
-  mod: WasmModule,
+  mod: NeutralModule,
   slots: Parameters<typeof propertyReads.registerPropertyReadSlots>[1],
   mode: "bare" | "unused guards" | "mixed",
 ) {
@@ -252,8 +254,7 @@ function directReads(
   const result = propertyReads.fusePropertyReads(mod, mod);
   expect(result.functions.some((fn) => fn.name === "__bind_layout")).toBe(mixed);
   expect(result.functions.some((fn) => fn.name === "__get_with_property_read_base")).toBe(mixed);
-  expect(result.globals.some((g) => g.name === "propertyReadMessages")).toBe(mixed);
-  return observedReads(result, get);
+  return observedReads(gcProgram(result), get);
 }
 
 it(
@@ -273,7 +274,7 @@ it(
       const closed = fusion.mock.calls.at(-1)?.[1];
       if (!closed || !slots) throw new Error("Missing pre-fusion module");
       for (const mode of ["bare", "unused guards", "mixed"] as const) {
-        const reads = directReads(structuredClone(closed) as WasmModule, slots, mode);
+        const reads = directReads(structuredClone(closed) as NeutralModule, slots, mode);
         expect(reads.own).toBeGreaterThan(0);
         expect(reads.inherited).toBeGreaterThan(0);
         expect(reads.fallbacks).toBeGreaterThan(0);

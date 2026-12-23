@@ -7,9 +7,6 @@
 // `var f = function …` read later in module-init is that closure, so a call through it is its direct call.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
-import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
-import { programDynamicContracts } from "../src/ir/dynamic/source-dynamic-contracts.js";
-import { createIrSourceId } from "../src/ir/identity.js";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -19,6 +16,8 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { printsAsNode } from "./helpers/prepared-print-agreement.js";
+import { dynamicContractsOf } from "./helpers/program-dynamic-contracts.js";
 
 const options = (target: "standalone" = "standalone"): Test262CompileOptions =>
   ({
@@ -123,38 +122,11 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     SLOW,
   );
 
-  // What the slice leaves to its neighbours, each pinned by its name so the slice that admits it updates this list.
-  it.each([
-    // (#7354 F2) A call from another function, before the declaration, or with another arity is the dispatcher's
-    // (tests/issue-7354-f2-calls-through-values).
-    // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
-    // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
-    // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
-    // (#8300) A top-level `var` sharing its name with a function declaration stores into the function's home:
-    // tests/issue-8300-script-function-bindings.test.ts.
-    // Literals without the all-dynamic contract keep the annotated-closure rule.
-    [
-      "an async function",
-      "var f = async function (a) { return a; }; f();",
-      "module-level closure binding 'f' not in module-init Slice 2 scope",
-    ],
-    // (#7743) An arrow function in a var is a function value now: an agreement test below.
-    // (#7354 F1) A closure returned as a dynamic result is a function value
-    // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
-    // `var` written after the closure is created is the function's one cell now
-    // (tests/issue-7354-l0c-captured-writes.test.ts).
-    // (#7909) A nested closure reading a written parameter shares the body entry's cell: an agreement test below.
-    // (#7354 L0c) A nested closure writing a parameter shares the carrier's cell now
-    // (tests/issue-7354-l0c-captured-writes.test.ts).
-    // (#7717) `arguments` aliasing a written parameter: an agreement test below.
-    // (#7691) A closure assigned to a parameter is stored as its function value (tests/issue-7691.test.ts).
-    // (#7354 L0c) A closure reading a local declared after it now reads the hoisted `var` (an agreement test below).
-    // (#7354 F1) `+=` on a parameter, `+`, `String(f)` and `typeof` of a function value:
-    // tests/issue-7354-f1-*.test.ts.
-    // (#7354 H2) A declaration read as a value and written has a mutable home: tests/issue-7354-h2-*.test.ts.
-  ])("refuses %s by name", async (_, program, message) => {
-    expect(await refusal(program)).toContain(message);
-  });
+  // (#8333) An async function expression stored in a var is called through its function value.
+  it("calls an async function stored in a var", () =>
+    printsAsNode(
+      `var f = async function (a) { return a; }; f(3).then(function (v) { print(v); }); print(f(1) instanceof Promise);`,
+    ));
 
   // (#7743) An untyped arrow function stored in a var is called through its function value.
   it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
@@ -229,13 +201,7 @@ describe("#7354 Fa — the closure contracts", () => {
     };
     const program = ts.createProgram(names, { noLib: true, allowJs: true }, host);
     const files = names.map((name) => program.getSourceFile(name)!);
-    const contracts = programDynamicContracts(
-      { checker: program.getTypeChecker(), policy },
-      files,
-      new AllocSiteRegistry(),
-      files,
-      { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: names[0]! }) },
-    );
+    const contracts = dynamicContractsOf(program.getTypeChecker(), policy, files);
     const declarations: ts.VariableDeclaration[] = [];
     const visit = (node: ts.Node): void => {
       if (ts.isVariableDeclaration(node) && node.initializer && ts.isFunctionExpression(node.initializer))
@@ -265,8 +231,7 @@ describe("#7354 Fa — the closure contracts", () => {
   });
 
   it.each([
-    ["an async generator", "var f = async function* () {};"],
-    ["an async function", "var f = async function () {};"],
+    ["an annotated function expression", "var f = function (a: number) {};"],
     // (#7354 O2) Inside an exported function (a typed program) the checker types a descriptor literal's closures,
     // nested ones included (`ownedByDescriptorLiteral`).
     [
@@ -285,6 +250,7 @@ describe("#7354 Fa — the closure contracts", () => {
     // (#8383) The entry makes a rest parameter's Array, and the function's `length` stops at it.
     ["a rest parameter", "var f = function (...a) {};", { defaultParamStart: 0 }],
     ["(#8123) a sync generator expression", "var f = function* (a) {};", {}],
+    ["(#8333) an async function", "var f = async function (a) {};", {}],
   ])("gives %s the all-dynamic signature", (_, source, defaults) => {
     const { resolver, f } = contractsOf([source]);
     expect(resolver.dynamicClosureSignature!(f.initializer as ts.FunctionExpression)).toEqual({
@@ -313,7 +279,7 @@ describe("#7354 Fa — the closure contracts", () => {
       ["var f = function (a) { return a; }; function w(o) { ({ f = 3 } = o); }"],
     ],
     ["in a program of two scripts", ["var f = function (a) { return a; };", "var k = 1;"]],
-    ["initialized with a literal without the contract", ["var f = async function (a) { return a; };"]],
+    ["initialized with a literal without the contract", ["var f = function (a: number) { return a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
     // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.

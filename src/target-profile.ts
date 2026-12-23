@@ -52,9 +52,12 @@ export function requestedCompileTarget(options: { readonly target?: CompileTarge
   return options?.target ?? DEFAULT_COMPILE_TARGET;
 }
 
-/** The Prepared IR backend target of an output target: gc and linear both present as `host`. */
+/**
+ * The Prepared IR backend target of an output target. It says who provides the runtime: `standalone` is the program's
+ * own, which linear memory has too (#8427), and gc presents as `host`.
+ */
 export function preparedBackendTarget(target: CompileTarget): "standalone" | "wasi" | "host" {
-  return target === "standalone" ? "standalone" : target === "wasi" ? "wasi" : "host";
+  return target === "gc" ? "host" : target === "wasi" ? "wasi" : "standalone";
 }
 
 /**

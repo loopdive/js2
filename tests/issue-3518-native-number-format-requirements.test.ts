@@ -42,6 +42,7 @@ import {
 } from "../src/ir/program/native-number-format-requirements.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
+import { gcModule } from "./helpers/gc-module.js";
 
 const policy = {
   backend: "wasmgc",
@@ -576,7 +577,7 @@ describe("complete prepared formatter demand joins", () => {
     if (original.kind !== "accepted") throw new Error(original.detail);
     expect(Object.hasOwn(original.options, "numberFormat")).toBe(false);
     const originalModule = emitAcceptedIrProgram(original).module;
-    const originalBytes = emitBinary(originalModule);
+    const originalBytes = emitBinary(gcModule(originalModule));
     for (const integerBeforeScratch of [false, true]) {
       const numberFormat = { integerBeforeScratch };
       const accepted = acceptPreparedIrProgram(program, { ...options, numberFormat });
@@ -587,7 +588,7 @@ describe("complete prepared formatter demand joins", () => {
       expect(Object.isFrozen(accepted.options.numberFormat)).toBe(true);
       expect(acceptedPhysicalSetupPlan(accepted).nativeNumberFormat).toBeUndefined();
       const emitted = emitAcceptedIrProgram(accepted);
-      expect(emitBinary(emitted.module)).toEqual(originalBytes);
+      expect(emitBinary(gcModule(emitted.module))).toEqual(originalBytes);
       expect(emitted.module).toEqual(originalModule);
       Reflect.set(numberFormat, "unexpected", true);
       expect(() => acceptPreparedIrProgram(program, { ...options, numberFormat })).toThrow(/one resolved boolean/);

@@ -86,6 +86,7 @@ import { BUILTIN_INSTANCE_CARRIER_STRUCT_NAMES } from "./builtin-instance-key-pr
 import { addFuncType } from "./registry/types.js";
 import { bagOwnDataHitInstrs } from "./fnctor-fast-get.js"; // (#6973 stage 2)
 import { commitAnonExpandoBagRoots } from "./object-model/anon-expando-bag-slot.js"; // (#7020)
+import { gcFragment } from "../wasm/physical/neutral-to-gc.js";
 
 /** WasmGC `eq` abstract heap type (used for `ref.cast`/`ref.null` to eqref). */
 const EQ_HEAP_TYPE = -19;
@@ -183,7 +184,7 @@ export function captureClosureReadBinding(
   explicitReceiverLocal?: number,
 ): ClosureReadBinding {
   const closurePropGetIdx = ctx.funcMap.get(CLOSURE_PROP_GET);
-  if (closurePropGetIdx === undefined) return { kind: "legacy-missing", undefinedValue: [...getMiss()] };
+  if (closurePropGetIdx === undefined) return { kind: "legacy-missing", undefinedValue: gcFragment([...getMiss()]) };
   const isClosureIdx = ctx.funcMap.get(IS_CLOSURE_PROP_CARRIER);
   const receiverAwareConsult =
     explicitReceiverLocal === undefined || isClosureIdx === undefined
