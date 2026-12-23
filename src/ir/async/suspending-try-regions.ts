@@ -25,15 +25,8 @@ import {
 } from "../nodes.js";
 import type { GraphHandler, GraphState } from "./suspending-state-graph.js";
 import { RESUME_MODE } from "../../shared/contracts/frame-auxiliaries.js";
-import {
-  I32,
-  Join,
-  refuse,
-  StateGraphCore,
-  writtenSlots,
-  type SlotValues,
-  type Target,
-} from "./suspending-state-joins.js";
+import { I32, Join, refuse, StateGraphCore, type SlotValues, type Target } from "./suspending-state-joins.js";
+import { writtenSlots } from "./suspending-write-order.js";
 
 /** The type of a thrown value, a `return(v)`'s value and a completion record's value. */
 const EXTERNREF = irVal({ kind: "externref" });
