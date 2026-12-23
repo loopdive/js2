@@ -2,7 +2,7 @@
 //
 // #7839 — on the Prepared path a for-of over a dynamic value runs as %ArrayIteratorPrototype%.next does for an
 // object whose iterator is the default array one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per
-// element), throws GetIterator's TypeError for `undefined`, `null` and (#8083) an object without @@iterator, and ends
+// element), throws GetIterator's TypeError for numbers, `undefined`, `null` and (#8083) an object without @@iterator, and ends
 // at the named run-time abort for anything else. (#8109) A program that may hold other iterators runs the protocol.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
@@ -102,15 +102,20 @@ it(
   SLOW,
 );
 
-it.each([
-  ["a string", 'j("ab");', "for-of over a string"],
-  // node throws GetIterator's TypeError for a number; the realm does not read its wrapper's chain for `@@iterator`, so
-  // it aborts rather than throw. The catch keeps node's run returning.
-  ["a number", "try { j(5); } catch (e) {}", "for-of over a number"],
-])(
-  "ends %s at the named abort",
-  async (_, body, reason) => {
-    await abortsAtRunTime(`${J}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason);
+it(
+  "throws GetIterator's TypeError for a number",
+  async () => {
+    await agreesWithNode(
+      `${J}\nvar out = "no throw"; try { j(5); } catch (e) { out = e instanceof TypeError ? "TypeError" : "other"; }`,
+    );
+  },
+  SLOW,
+);
+
+it(
+  "ends a string at the named abort",
+  async () => {
+    await abortsAtRunTime(`${J}\nj("ab");`, { ...preparedOptions(), ...runnerOptions() }, "for-of over a string");
   },
   SLOW,
 );
