@@ -34,14 +34,14 @@ pipeline already had, and answers a wrong time without a word. Before, it stoppe
 
 `rfcFields` in `src/runtime/wasmgc/values/date-parse-body.ts` skipped any letters after the time and ignored everything
 behind them. It read exactly four digits of a year, so §21.4.3.2 (`Date.parse(d.toString())` gives back `d`) did not hold
-from the year 10000 on.
+for the years with five and six digits.
 
 ## Implementation Plan
 
-- Only `date-parse-body.ts` changes. The letters behind the time are read as a word: `AM` or `PM`, then a zone that
-  RFC 2822 §4.3 names. A sign and digits still win over the word (`GMT+0100`).
-- A year has four to six digits, an hour one or two.
-- Behind that only a comment in parentheses may stand. Any other text is no date: NaN, which the specification leaves to
+- Only `date-parse-body.ts` changes, and `date-time-clip.ts` exports its limit. The letters behind the time are
+  read as a word: `AM` or `PM`, then a zone that RFC 2822 §4.3 names. A sign and digits still win over the word (`GMT+0100`).
+- A year has four to six digits, an hour one or two, and no digit follows them.
+- Behind that only comments in parentheses may stand. Any other text is no date: NaN, which the specification leaves to
   the implementation, instead of a wrong time.
 - Quality: month names, AM / PM and zones share one reader (`readWord`) and one table lookup (`byWord`). The month's own
   copy of both goes. Day, year and hour share `digits`.
@@ -49,7 +49,16 @@ from the year 10000 on.
 ## Result
 
 - The four programs answer as Node does.
-- 82 strings against Node 25: 63 agree. 16 are an Invalid Date here although Node reads them. Three are read here although
-  Node does not: `11:02:03PM` without a space, `Jan 1 2000 PM`, and, as before, `Jan 1 2000 -0100`.
+- A date string that names a time no Date has is NaN (§21.4.1.31 TimeClip); before, `Date.parse("Jan 1 999999")` was a
+  number. Tabs and line ends count as spaces. Digits that run on are no date instead of a split by guess.
+- 82 strings against Node 25: 64 agree. 16 are an Invalid Date here although Node reads them. Two are read here although
+  Node does not: `11:02:03PM` without a space and, as before, a zone behind a date without a time (`Jan 1 2000 -0100`).
+- 2,136 strings from random parts of the grammar: none that Node reads gets another number here.
 - **Limits:** still no date here, and so an Invalid Date: `January 1 2000`, `Jan 1, 2000`, `1 Jan 2000`, `12/25/1995`, a time
-  or a zone behind a comment, nested comments, fractions of a second in this form.
+  or a zone behind a comment, nested comments, fractions of a second in this form, and other characters or digits behind
+  the date (`Jan 1 2000.`, `10:00 UTC 5`). A year with leading zeros counts as written: `00099` is the year 99, in Node 1999.
+- Size of `new Date(str).getTime()`: 43,071 to 44,357 bytes, optimized 9,217 to 10,732. `new Date(0).getTime()` alone: unchanged.
+- Two rounds of adversarial review with fresh context, both "not met". First: no range check, tabs, digits run together, the AM
+  and PM arms written twice. Second: `Jan 1 2000 PM` was noon, two comments, the range limit written twice, one function
+  for all stages. All are fixed (one function per stage now); the year with leading zeros stays, as the four-digit form has
+  it so that `toString` can be read back.
