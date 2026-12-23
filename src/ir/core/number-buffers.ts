@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#8886) Number buffers: memory for a fixed count of numbers that a program allocates once, when it starts, and only
+ * ever reads and stores by index. The buffer is no value: an instruction names it, and the backend lays it out at
+ * compile time.
+ */
+
+/** What an element is, named like the JavaScript array with such elements. */
+export type NumberBufferElement = "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32" | "float32" | "float64";
+
+export interface IrNumberBuffer {
+  /** One per program: its declaration's place. */
+  readonly id: string;
+  readonly name: string;
+  readonly element: NumberBufferElement;
+  readonly length: number;
+  /** What the elements start with, as the element type holds it; zeros where absent. */
+  readonly contents?: readonly number[];
+}
+
+export interface BufferElementLayout {
+  /** How the element lies in memory. */
+  readonly storage: "i8" | "i16" | "i32" | "f32" | "f64";
+  /** What `buffer.get` answers and `buffer.set` takes: an integer is an i32, a `uint32` the one with its bits. */
+  readonly value: "i32" | "f64";
+  /** The bits above a narrow signed element, which the read leaves zero. */
+  readonly signBits?: number;
+}
+
+export const BUFFER_LAYOUTS: Readonly<Record<NumberBufferElement, BufferElementLayout>> = {
+  int8: { storage: "i8", value: "i32", signBits: 24 },
+  uint8: { storage: "i8", value: "i32" },
+  int16: { storage: "i16", value: "i32", signBits: 16 },
+  uint16: { storage: "i16", value: "i32" },
+  int32: { storage: "i32", value: "i32" },
+  uint32: { storage: "i32", value: "i32" },
+  float32: { storage: "f32", value: "f64" },
+  float64: { storage: "f64", value: "f64" },
+};
+
+export function holdsIntegers({ element }: IrNumberBuffer): boolean {
+  return BUFFER_LAYOUTS[element].value === "i32";
+}

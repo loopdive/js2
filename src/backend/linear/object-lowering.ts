@@ -7,6 +7,7 @@ import type { Instr, ValType } from "../../wasm/model/instructions.js";
 import {
   ANY_OBJECT,
   COMPARABLE_OBJECT,
+  type ElementAccess,
   type ObjectOperation,
   SMALL_INTEGER,
 } from "../../wasm/model/neutral-instructions.js";
@@ -145,13 +146,11 @@ export class ObjectLowering {
         this.#fixedSequence(instr.type, instr.length, stack);
         break;
       case "sequence.get":
-        this.#readElement(instr.type, stack, instr.inBounds);
-        break;
       case "sequence.get_unsigned":
-        this.#readElement(instr.type, stack);
+        this.#readElement(instr, stack);
         break;
       case "sequence.set":
-        this.#writeElement(instr.type, stack, instr.inBounds);
+        this.#writeElement(instr, stack);
         break;
       case "sequence.length": {
         const { typeIdx } = stack.peek().type as { typeIdx: number };
@@ -378,19 +377,19 @@ export class ObjectLowering {
   }
 
   /** `[address, index] -> [address the element's offset counts from]`, for an index that is `inBounds` or tested here. */
-  #elementBase(type: number, inBounds: boolean): Instr[] {
+  #elementBase(type: number, inBounds?: true): Instr[] {
     const { elementSize } = this.#module.layouts.sequence(type);
     return [...(inBounds ? [] : this.#testIndex(type)), i32(elementSize), op("i32.mul"), op("i32.add")];
   }
 
-  #readElement(type: number, stack: OperandStack, inBounds = false): void {
+  #readElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
     this.popAs(stack, I32);
     this.#unboxBelow(stack);
     const read = [...this.#elementBase(type, inBounds), ...load(this.#module.layouts.sequence(type).elements)];
     this.#produce(stack, read, this.#element(type));
   }
 
-  #writeElement(type: number, stack: OperandStack, inBounds = false): void {
+  #writeElement({ type, inBounds }: ElementAccess, stack: OperandStack): void {
     const element = this.#element(type);
     for (const operand of [element, I32]) this.popAs(stack, operand);
     this.#unboxBelow(stack);

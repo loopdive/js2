@@ -59,6 +59,7 @@ import { defaultTagDomain } from "./producer.js";
 import type { TagDomain, TagId } from "./tag-domain.js";
 import type { IrStringConcatMode, IrStringEncoding } from "./string-runtime.js";
 import { INTRINSIC_DEFINITIONS, type IntrinsicId } from "./intrinsics.js";
+import { BUFFER_LAYOUTS, type IrNumberBuffer } from "./core/number-buffers.js";
 import { readsCallFrame } from "./core/closure-invocation-callables.js";
 import { IrInvariantError } from "./outcomes.js";
 
@@ -1802,6 +1803,19 @@ export class IrFunctionBuilder {
       result: null,
       resultType: null,
     });
+  }
+
+  /** Read an element the number buffer has. */
+  emitBufferGet(buffer: IrNumberBuffer, index: IrValueId): IrValueId {
+    const resultType = irVal({ kind: BUFFER_LAYOUTS[buffer.element].value });
+    const result = this.freshValue(resultType);
+    this.pushInstr({ kind: "buffer.get", buffer, index, result, resultType });
+    return result;
+  }
+
+  /** Store into an element the number buffer has. */
+  emitBufferSet(buffer: IrNumberBuffer, index: IrValueId, newValue: IrValueId): void {
+    this.pushInstr({ kind: "buffer.set", buffer, index, newValue, result: null, resultType: null });
   }
 
   /** Update the logical i32 length of an already-allocated vector. */

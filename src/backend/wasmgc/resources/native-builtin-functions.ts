@@ -328,7 +328,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     if (
       shape.kind !== "struct" ||
       shape.superTypeIdx !== objects.typeIndex ||
-      shape.fields.length !== slot + COLLECTION_SLOT.size + 1
+      shape.fields.length !== slot + Object.keys(COLLECTION_SLOT).length
     )
       fail("a keyed collection is not an ordinary carrier with its private entry slots");
   }
