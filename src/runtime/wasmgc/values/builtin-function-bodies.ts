@@ -40,6 +40,8 @@ export interface BuiltinFunctionEntryOperands {
   readonly behavior: "function-prototype" | "throw-type-error" | "object-prototype-method" | "native";
   /** (#7739) A `native` member's algorithm `(this) -> value` that its family's resource supplies (a getter). */
   readonly supplied?: FuncHandle;
+  /** (#8686) A `native` accessor half that the program runs: the dispatcher of its arguments. */
+  readonly dispatched?: { readonly half: "get" | "set"; readonly method: FuncHandle };
   /** `object-prototype`, `function-prototype`, or (#7354 G1) an earlier entry's id. */
   readonly prototype: string;
   /** (#7979) The catalog's IsConstructor: a function that is not gets its bag's not-a-constructor bit. */
@@ -536,21 +538,35 @@ export function buildBuiltinFunctionLiftedDefinition(
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
  * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
- * (#7739) its family supplies the algorithm, which takes the receiver alone.
+ * (#7739) its family supplies the algorithm, which takes the receiver alone, or (#8686) it is an accessor half the
+ * program's dispatcher runs.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
+  entry: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied" | "dispatched" | "singleton">,
 ): BuiltinFunctionDefinition {
-  const body: Instr[] =
-    supplied !== undefined
-      ? [get(0), call(supplied)]
-      : behavior === "function-prototype"
-        ? builtinUndefined(d)
-        : behavior === "throw-type-error"
-          ? builtinFailure(d, 2)
-          : [{ op: "unreachable" }];
-  return { locals: [], body };
+  return { locals: [], body: builtinAlgorithm(d, entry) };
+}
+function builtinAlgorithm(
+  d: BuiltinFunctionBodyOperands,
+  {
+    behavior,
+    supplied,
+    dispatched,
+    singleton,
+  }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied" | "dispatched" | "singleton">,
+): Instr[] {
+  if (supplied !== undefined) return [get(0), call(supplied)];
+  if (dispatched !== undefined)
+    return [
+      get(0),
+      global(singleton),
+      { op: "extern.convert_any" },
+      ...(dispatched.half === "set" ? buildBuiltinFunctionArgument(d, 1, 0) : []),
+      call(dispatched.method),
+    ];
+  if (behavior === "function-prototype") return builtinUndefined(d);
+  return behavior === "throw-type-error" ? builtinFailure(d, 2) : [{ op: "unreachable" }];
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {
   return {

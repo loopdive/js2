@@ -11,7 +11,14 @@
 // write to the realm's error, a read of a key only a built-in prototype holds) is the run-time abort.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nativeObjectPrototypeMethod, OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  gapText,
+  refusal,
+  runnerOptions,
+  throwsAsNode,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -20,14 +27,6 @@ const refused = (operation: string, receiver: string, missing: string) =>
   gapText(`${operation} of ${receiver} needs ${missing}`);
 
 describe("#7354 M1 — the TypeError the legalization raises", () => {
-  // (#7354 G1) V8 gives an error an own `stack`; the realm answers the specification (none), so the read refuses by
-  // name and its function is the run-time abort rather than answer either.
-  it(
-    "ends M2: an error's stack at the run-time abort",
-    () => abortsAtRunTime("function f(v){ try { return v.a; } catch (e) { return e.stack; } } f(null);"),
-    180_000,
-  );
-
   // (#7354 G1) These ended at the abort (C2) while the caught error was its own kind: it is an ordinary object now.
   it.each([
     [
@@ -37,6 +36,11 @@ describe("#7354 M1 — the TypeError the legalization raises", () => {
     [
       "M2: an error's toString",
       "function f(v){ try { return v.a; } catch (e) { return e.toString === Error.prototype.toString; } } var out = String(f(null));",
+    ],
+    [
+      // (#8686) Its text differs from V8's: no frames.
+      "M2: the type of an error's stack",
+      "function f(v){ try { return v.a; } catch (e) { return typeof e.stack; } } var out = f(null);",
     ],
     [
       "M2: a write to a caught error",
@@ -176,17 +180,16 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    // (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); a static the catalog does
-    // not mark native stays refused: (#7574) `Object` is a value, whose identity row lacks the static.
-    [
-      "G45: an Object static that is not native",
-      "var o = {}; Object.assign(o, {});",
-      gapText("Object.assign is not reachable on this path yet (#7350 B3bc)"),
-    ],
   ])("refuses %s", async (_label, source, reason) => {
     expect(await refusal(source)).toContain(reason);
   });
 });
+
+it(
+  "ends G45: an Object static that is not native at the run-time abort",
+  () => abortsAtRunTime("var o = {}; Object.assign(o, {});"),
+  180_000,
+);
 
 it(
   "answers G45: in through ordinary property lookup",

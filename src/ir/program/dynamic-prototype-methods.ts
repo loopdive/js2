@@ -95,6 +95,7 @@ import { proxyInvoke } from "./dynamic-proxy-invocation.js";
 import { operand, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import {
+  answersErrorStack,
   holdsFamily,
   holdsIteratorPrototype,
   holdsRegExpExec,
@@ -122,6 +123,8 @@ import { arrayReverse } from "./dynamic-array-reverse.js";
 import { arrayShift, arrayUnshift } from "./dynamic-array-shift.js";
 import { arraySort } from "./dynamic-array-sort.js";
 import { heldConstructorRungs } from "./dynamic-held-constructors.js";
+import { errorStackGetter, errorStackSetter } from "./dynamic-error-stack.js";
+import { ERROR_STACK_GETTER_ID, ERROR_STACK_SETTER_ID } from "../../runtime/contracts/realm-error-family.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -279,7 +282,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "error")
-      ? [identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true })]
+      ? [
+          identityRung(ERROR_IS_ERROR_ID, isError, { name: BUILTIN_RUNG_NAMES.errorIsError, thisless: true }),
+          ...(answersErrorStack(program)
+            ? [
+                identityRung(ERROR_STACK_GETTER_ID, errorStackGetter, {}),
+                identityRung(ERROR_STACK_SETTER_ID, errorStackSetter, {}),
+              ]
+            : []),
+        ]
       : []),
     ...(holdsFamily(program, "buffer")
       ? [

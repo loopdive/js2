@@ -91,6 +91,7 @@ import {
   listsEveryOwnKey,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { PROGRAM_ACCESSOR_HALVES } from "../../../runtime/contracts/realm-error-family.js";
 import { TYPED_ARRAY_PROTOTYPE_ID } from "../../../runtime/contracts/realm-buffer-family.js";
 import { WELL_KNOWN_SYMBOL_IDS as symbolIds } from "../../../runtime/contracts/well-known-symbols.js";
 import { realmMethodId } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -683,6 +684,12 @@ function operands(
     const row = pack.unmodelled?.rows.find((candidate) => candidate.id === id);
     return row && { unmodelledAbort: row.abort.handle };
   };
+  const dispatchedBy = (id: string) => {
+    const half = PROGRAM_ACCESSOR_HALVES[id];
+    if (half === undefined) return {};
+    if (!calls) return fail("an accessor function the program runs without its dispatchers");
+    return { dispatched: { half, method: calls[half].handle } };
+  };
   const lookup = dd.storageDependencies.lookupDependencies,
     values = dd.sameValueDependencies.values;
   // Builtins declare their metadata types separately, but most are one type at run time: name each by the first
@@ -744,6 +751,7 @@ function operands(
       lifted: entry.lifted.handle,
       algorithm: entry.algorithm.handle,
       ...(algorithms?.[entry.id] && { supplied: algorithms[entry.id]!.handle }),
+      ...dispatchedBy(entry.id),
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),

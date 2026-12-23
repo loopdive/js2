@@ -1,10 +1,11 @@
 ---
 id: 8686
 title: "Prepared IR path: Error.prototype.stack, the accessor pair of the error-stack-accessor proposal"
-status: in-progress
+status: done
 assignee: ttraenkler/session-m
 created: 2026-12-23
 updated: 2026-12-23
+completed: 2026-12-23
 priority: medium
 horizon: m
 feasibility: medium
@@ -35,14 +36,16 @@ The pair is two rows of the realm's catalog and two rungs, as `Error.isError` (#
 
 - **Catalog** (`native-realm-catalog.ts`): `Error.prototype` gets the accessor `stack`, non-enumerable and configurable,
   with the rows `%get Error.prototype.stack%` and `%set Error.prototype.stack%`.
-- **Held only where the program names `stack`** (`native-realm-requirements.ts`, the constant-key rule `Error.isError` uses).
-  Every other program keeps its bytes. A program that lists the own keys of `Error.prototype` without naming `stack` does not
-  see the key.
+- **Held only where the program names `stack` and holds the Error family** (`answersErrorStack`, `dynamic-value-kinds.ts`):
+  the realm holds the pair where the built-in caller has its rungs, by one rule. A program that lists the own keys of
+  `Error.prototype` without naming `stack` does not see the key, nor does a query by a key built at run time; a read or a
+  write by such a key ends at the named abort.
 - **Getter** (new `src/ir/program/dynamic-error-stack.ts`): a TypeError for a non-object, `undefined` for an object
   without [[ErrorData]] (the test `Error.isError` uses; a proxy of an error is none), else the text.
 - **Text**: the header line, `Name: message`, without frames, since the realm records none. It is what the realm's
   `Error.prototype.toString` algorithm answers at the read, so an error stores nothing at construction. The proposal leaves
-  the text to the implementation. If a test shows that the read may not run user code, the text becomes the empty string.
+  the text to the implementation. The text follows later changes of `name` and `message`. It has no frames. Both differ
+  from V8.
 - **Setter**: a TypeError for a non-object `this`, then for a value that is no string, then
   SetterThatIgnoresPrototypeProperties(`this`, `Error.prototype`, `"stack"`, v). One algorithm with the home
   object and key as parameters, because the accessors of `%IteratorPrototype%` (#8358) have the same setter and no body.
@@ -55,3 +58,40 @@ The pair is two rows of the realm's catalog and two rungs, as `Error.isError` (#
   is named with its reason (createRealm, BigInt, a proxy step the realm lacks).
 - No test262 file that passes today stops passing; programs that do not name `stack` are byte-identical.
 - Code quality: no second [[ErrorData]] test and no second setter algorithm; the refusal's special case for `stack` is gone.
+
+## Result
+
+Census with `scripts/ir-census/prepared-census.mts --harness real`, 2026-12-23, base `fed4293349`, head this change:
+
+| Files | Base passes | Head passes | Lost |
+|---|---|---|---|
+| the 36 files that use `stack` on errors | 0 | 16 | 0 |
+| those and the ES2026 files outside Temporal, 345 together | 163 | 179 | 0 |
+| 182 other test262 files that contain the word `stack` | 14 | 14 | 0 |
+
+The 20 `stack` files left:
+
+- 14 construct each native error through a value (`new Ctor("msg")` over an array of constructors), which the realm's
+  built-in caller aborts.
+- `getter-cross-realm`, `setter-cross-realm`: `$262.createRealm`.
+- `getter-foreign-new-target`: `Reflect.construct` of a built-in; `getter-subclass`: `super()` of a built-in constructor
+  that no class names as its heritage.
+- `setter-receiver-is-proxy`: `'get' in passedDesc` on a descriptor object, where `Object.prototype` is not fully held.
+- `setter-non-string-value`: a BigInt operand.
+
+What the plan did not say:
+
+- **The catalog's row of `Error.prototype` leaves the property out**, and a realm that holds the pair adds it
+  (`withErrorStack`, `src/runtime/contracts/realm-error-stack.ts`). As a key of the row it counted in every program: `"stack" in {}` and the own keys of
+  `Error.prototype` then aborted.
+- **The realm's own [[Get]] and [[Set]] reach the pair through the program's dispatcher.** An accessor function's kernel
+  entry was an `unreachable` for each algorithm that only the program can run. The entries in `PROGRAM_ACCESSOR_HALVES`
+  now call the dispatcher with their own function object, so `e.stack` and `get.call(e)` run the same rung. The accessors
+  of `%IteratorPrototype%` need one line each there.
+- **What was simplified.** `refersWithin` answers for an accessor as for a data property, so `unheldKeysOf` no longer
+  repeats that test. `accessorFunction` builds the row of an accessor's function at the eleven places that each wrote it
+  out; every earlier catalog row is unchanged.
+- **Bytes.** Of the 805 proving programs 804 are identical. The other (`function k() { return /a/; } k();`) is 832 bytes
+  smaller: it no longer stores the names of RegExp accessors whose functions its realm does not hold. Programs with other
+  RegExp literals shrink likewise.
+- **An error whose `message` is a Symbol**: `e.stack` ends at the abort that `String(e)` ends at. That gap is older.
