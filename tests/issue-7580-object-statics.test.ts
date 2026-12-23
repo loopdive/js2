@@ -346,12 +346,16 @@ var out = run();`,
       "written through the root's constructor, then called",
       'var C = ({}).constructor; C.defineProperty = function () { return "c"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
     ],
-    // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
-    [
-      "a static written with a literal key on the global",
-      'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
-    ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  it(
+    "calls the replacement of a static written with a literal key on the global",
+    () =>
+      agrees(
+        'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
+      ),
+    SLOW,
+  );
 
   // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag. (#8631) The text has
   // the NativeFunction form, in which node writes the name.
