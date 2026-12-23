@@ -91,9 +91,11 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
   as read as a value (`reserveGlobalNames`), so the legalization needs no arm of its own.
 - **The one fact handed to the realm**: a second selector of the global object (`GLOBAL_NAMES_SELECTOR`), as `Math` and
   `Object` have. `native-realm-requirements.ts` derives from it, never from the source: the families
-  (`HELD_GLOBALS`), the stored properties (`GLOBAL_NAME_PROPERTIES`) and the names whose miss aborts.
-- **Misses** (on #8718's table since 2026-12-23): `GlobalObjectKeys` gets `unmodelled`, the names of a later edition or a
-  host. They are entries of the one table, with a state of their own, so the miss proof has no new case.
+  (`HELD_GLOBALS`) and the stored properties (`GLOBAL_NAME_PROPERTIES`).
+- **Misses** (on #8718's table since 2026-12-23): `GlobalObjectKeys` gets `holdsNames`. The miss proof is main's: a name the
+  realm lacks (`window`, `process`, `Temporal`) is `undefined`, as a bare read of it is.
+- **A program's own slot** (`globalThis["__app__"]`, `globalThis[Symbol.for("x")]`, also through a module-level `const`) is
+  no read of a built-in (`spellsOwnGlobalKey`), so the program holds nothing more than on main.
 - **Writes**: the front end reads a bare `Map` as the realm's without asking the global object. `beforeEffectiveWrite`,
   the one step before every define, [[Set]] and delete, asks `globalKeyState` for the key and aborts where the table says
   that the object holds a built-in under it. No name is in a body.
@@ -103,8 +105,8 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
 
 ### Acceptance
 
-- Correctness: each name the realm models answers by identity; a global it lacks aborts; `undefined` only for a name
-  that is none; no write makes the bare name and the property differ; a Script that declares a global's name, or whose
+- Correctness: each name the realm models answers by identity; a global it has without a value aborts; any other
+  name is `undefined`; no write makes the bare name and the property differ; a Script that declares a global's name, or whose
   declarations are not all known, keeps aborting.
 - Quality: no arm in the legalization, no second list of names, no new case in the miss proof; `whereObjectIs` is
   shared with the abort that spelled the same test.
@@ -121,7 +123,7 @@ is not done: a composed name (`"Ma" + "p"`) would abort though the realm models 
 ### On #8718's table (2026-12-23)
 
 #8718 made the global object's names data and removed the lists this change had extended. What is here is written again on
-its table: two states (`UNMODELLED`, `HELD`), one field, one condition before a write. Against the first version:
+its table: one state (`HELD`), one field, one condition before a write. Against the first version:
 
 - The written names are entries of the table, no longer comparisons written out in the bodies of define, set and delete.
 - `in` and `Object.hasOwn` answer for a held name.
@@ -133,22 +135,20 @@ local tag `split-survey-248a` for a PR of its own.
 
 ### Still open
 
-- A program that writes a host's or a later edition's name through the global object (`this.setTimeout = f`) aborts at
-  the write beside a computed read.
-- Abort by name: `Float16Array`, `Iterator`, `Temporal`, the function globals (`parseInt`, `isNaN`, `eval`, …; `decodeURI`
-  and its siblings unless the program reads one as a value), the hosts' names (`setTimeout`, `process`, …), and `console` unless the source names a member it models.
-- Other host names (`URL`, `Buffer`, `fetch`) miss, as `typeof URL` answers "undefined": a standalone realm has none.
+- Abort by name: `Iterator`, the function globals (`parseInt`, `isNaN`, `eval`, …; `decodeURI` and its siblings unless the
+  program reads one as a value), and `console` unless the source names a member it models.
+- A key only run time knows (`globalThis[i]`, a parameter) costs every built-in, also where it never names one: about 60 kB
+  become 450 kB, 1 s of compile time becomes 5 s (2026-12-23, unoptimised).
 - `globalThis.Map` and `globalThis["Map"]` in a program without a computed read, `this[name]`, and an alias
   (`g[name]`) in one still abort.
-- `globalThis?.[name]` aborts, as every optional computed read does.
 - `new C()` of some built-ins reached through a value (`Map`, `Date`, `Array`, `SharedArrayBuffer`), and `JSON.stringify` called through
   one: the same abort as for `[Map][0]`.
 - A program without module-init code that reads a built-in as a value is refused ("physical setup cannot be
   materialized"), on the base too: only module-init installs the realm's built-in caller.
 - A read that is also a write (`globalThis[k] += 2`) is not detected as a computed read, so it aborts unless the program
   has another one.
-- Beside a computed read these still abort: `name in globalThis` of a name the realm lacks, `Object.keys` and `Object.getOwnPropertyNames` of the
-  global object, `const {[k]: v} = globalThis`, and a Script's own functions and loop or destructured `var`s by name.
+- Beside a computed read these still abort: `Object.keys` and `Object.getOwnPropertyNames` of the
+  global object, and a Script's own functions and loop or destructured `var`s by name.
 - A built-in reached this way has the gaps it has through any alias (`const C = Symbol`), on main too: a replaced
   `Symbol.prototype.toString`, `valueOf` or `description` and a new member of it are not seen by a later member access on
   a Symbol, and a replaced `Array.prototype[Symbol.iterator]` is not seen by array destructuring. Such a program aborted
@@ -158,3 +158,8 @@ local tag `split-survey-248a` for a PR of its own.
 
 A fresh-context review (2026-12-22, about 200 programs against main `7220feebbe` and node) found no program that is right
 on main and wrong, refused or aborting here. Its findings are the additions to "Measurements" and "Still open".
+
+A second one (2026-12-23, about 110 programs, after the move to #8718's table) found programs that main runs and this change
+aborted (`globalThis[k]` of `window`, `process` or `Temporal`, read or written), and programs with a slot of their own on
+the global object that grew from 66 to 457 kB. Both are fixed: the state for such names is gone, and `spellsOwnGlobalKey`
+leaves the slots out. It found no wrong answer.

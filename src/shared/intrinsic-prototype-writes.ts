@@ -43,8 +43,15 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 import { isUnshadowedGlobalConstant } from "./ambient-intrinsics.js";
-import { isBindingSiteName, isStoreTarget, isTypePosition, skipOuterExpressions } from "./binding-writes.js";
+import {
+  bindingIsUniqueAndNeverWritten,
+  isBindingSiteName,
+  isStoreTarget,
+  isTypePosition,
+  skipOuterExpressions,
+} from "./binding-writes.js";
 import { isDirectEvalCall } from "./body-references-own-this.js";
+import { isProvidedGlobalName } from "./contracts/provided-global-name.js";
 
 export type PatchableIntrinsic = "Array" | "Boolean" | "Function" | "Number" | "Object" | "RegExp" | "String";
 
@@ -395,6 +402,32 @@ function isOperandUse(user: ts.Node): boolean {
   );
 }
 
+/** (#8551) The initializer of the module-level `const` `key` names, where the file binds the name only there. */
+function constInitializer(key: ts.Identifier): ts.Expression | undefined {
+  for (const statement of key.getSourceFile().statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    const declaration = statement.declarationList.declarations.find(
+      ({ name }) => ts.isIdentifier(name) && name.text === key.text,
+    );
+    if (declaration) return bindingIsUniqueAndNeverWritten(key, declaration) ? declaration.initializer : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * (#8551) `key` spells a name no provided global has, or a Symbol, directly or through a `const`: a program's own slot
+ * on the global object. A key this misjudges (a replaced `Symbol`) gives no wrong answer: the read of a global aborts.
+ */
+function spellsOwnGlobalKey(key: ts.Expression): boolean {
+  const named = skipOuterExpressions(key);
+  const value = (ts.isIdentifier(named) && constInitializer(named)) || named;
+  const k = skipOuterExpressions(value);
+  if (ts.isStringLiteralLike(k)) return !isProvidedGlobalName(k.text);
+  const symbol = ts.isCallExpression(k) ? k.expression : k;
+  const owner = ts.isPropertyAccessExpression(symbol) ? symbol.expression : symbol;
+  return isConstantKey(k) || (owner !== k && ts.isIdentifier(owner) && owner.text === "Symbol");
+}
+
 /**
  * (#8551) `node` is the `globalThis` of a read by a key the source does not spell (`globalThis[name]`), which may answer
  * any global: every built-in escapes there without being named. A compound assignment's target is no such read: it aborts.
@@ -407,6 +440,7 @@ function isComputedGlobalRead(node: ts.Node): node is ts.Identifier {
     ts.isElementAccessExpression(access) &&
     access.expression === use &&
     !isConstantKey(access.argumentExpression) &&
+    !spellsOwnGlobalKey(access.argumentExpression) &&
     !isOwnWriteTarget(access)
   );
 }

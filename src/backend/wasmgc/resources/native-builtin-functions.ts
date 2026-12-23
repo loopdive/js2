@@ -730,7 +730,7 @@ function operands(
         object: tx.physicalIndex(pack.objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!.global),
         keys: tx.physicalIndex(pack.globalKeys.table),
         keyState: pack.globalKeys.state.handle,
-        holdsNames: pack.requests.requirements.globalKeys!.unmodelled !== undefined,
+        holdsNames: pack.requests.requirements.globalKeys!.holdsNames === true,
       },
     }),
     state: tx.physicalIndex(pack.globals.state),
@@ -891,7 +891,7 @@ function fillGlobalKeys(
   const { properties } = objects.find(({ id }) => id === GLOBAL_OBJECT_ID)!;
   const stored = new Set(properties.map(({ key }) => key));
   const realm = globalKeys!.realm?.filter((name) => !stored.has(name));
-  const held = globalKeys!.unmodelled
+  const held = globalKeys!.holdsNames
     ? properties.flatMap(({ key, writable }) => (writable && typeof key === "string" ? [key] : []))
     : [];
   tx.fillGlobal(table, globalKeyTable(layout, { ...globalKeys!, realm }, held, d.text));

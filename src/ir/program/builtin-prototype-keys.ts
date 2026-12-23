@@ -14,7 +14,6 @@ import { INTL_ID, INTL_NAMESPACE } from "../../shared/contracts/intl-services.js
 import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import {
   HOST_ONLY_GLOBAL_NAMES,
-  LATER_EDITION_GLOBAL_NAMES,
   PROVIDED_GLOBAL_NAMES,
   STANDALONE_ABSENT_GLOBAL_NAMES,
   isProvidedGlobalName,
@@ -674,12 +673,6 @@ export const HELD_GLOBALS: readonly (RealmConstructor | RealmObject)[] = [
   ...REALM_CONSTRUCTORS.values(),
   ...REALM_OBJECT_ROWS.filter(({ modelled }) => modelled === undefined),
 ];
-
-/** (#8551) The global names of a later edition or a host that the realm lacks. */
-export const UNMODELLED_GLOBAL_NAMES: readonly string[] = [
-  ...PROVIDED_GLOBAL_NAMES,
-  ...LATER_EDITION_GLOBAL_NAMES,
-].filter((name) => !realmOwnsGlobal(name));
 
 /**
  * (#8551) The global object's properties holding the built-ins a realm serves, by name (§19.1, §19.3, §19.4), but those

@@ -286,7 +286,7 @@ function validGlobalKeys(object: NativeBuiltinObject | undefined, keys: GlobalOb
   const stored = keys.declared.flatMap(({ name, state }) => (state === "stored" ? [name] : []));
   return (
     object.identityOnly === true &&
-    [...keys.declared.map(({ name }) => name), ...(keys.realm ?? []), ...(keys.unmodelled ?? [])].every(
+    [...keys.declared.map(({ name }) => name), ...(keys.realm ?? [])].every(
       (name) => typeof name === "string" && name.length > 0,
     ) &&
     new Set(stored).size === stored.length &&

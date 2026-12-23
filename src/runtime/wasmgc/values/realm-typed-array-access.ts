@@ -6,10 +6,10 @@
  *
  * [[Get]], [[Set]], [[HasProperty]], [[GetOwnProperty]]'s presence and [[Delete]] are answered from the elements. A
  * [[Set]] of a value that is no Number, or (#8653) not of the TypedArray's [[ContentType]], refuses by name: its
- * conversion may call the program, which the kernel does not (the IR converts first, `typedArrayElementWrite`). What the realm does not model of a TypedArray refuses by name
- * instead of answering as an ordinary object would: its own descriptors and definitions of element keys, its own-key
- * lists, its integrity levels, and a TypedArray as another object's [[Prototype]] (whose [[Get]] would read elements
- * the ordinary walk cannot see).
+ * conversion may call the program, which the kernel does not (the IR converts first, `typedArrayElementWrite`). What the
+ * realm does not model of a TypedArray refuses by name instead of answering as an ordinary object would: its own
+ * descriptors and definitions of element keys, its own-key lists, its integrity levels, and a TypedArray as another
+ * object's [[Prototype]] (whose [[Get]] would read elements the ordinary walk cannot see).
  */
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { REALM_BRAND } from "../../contracts/native-realm-catalog.js";

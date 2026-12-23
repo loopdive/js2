@@ -22,10 +22,8 @@ const ENUMERABLE = 2;
 const STORED = 4;
 /** Nothing is known of the key: no other flag is set. */
 const UNDETERMINED = 8;
-/** (#8551) A name of a later edition or a host, which the realm lacks: no other flag is set. */
-const UNMODELLED = 16;
 /** (#8551) The storage holds a built-in the bare name reads without asking it. */
-const HELD = 32;
+const HELD = 16;
 const STATE: Readonly<Record<DeclaredGlobalKey["state"], number>> = {
   stored: PRESENT | ENUMERABLE | STORED,
   declared: PRESENT | ENUMERABLE,
@@ -45,7 +43,7 @@ export interface GlobalObjectOperands {
   readonly keys: number;
   /** {@link buildGlobalKeyStateDefinition}. */
   readonly keyState: FuncHandle;
-  /** (#8551) Whether its storage holds the built-ins by name (`GlobalObjectKeys.unmodelled`). */
+  /** (#8551) Whether its storage holds the built-ins by name (`GlobalObjectKeys.holdsNames`). */
   readonly holdsNames: boolean;
 }
 type TableOperands = ArgumentVectorTypes & { readonly globalObject?: GlobalObjectOperands };
@@ -63,7 +61,7 @@ const has = (state: Instr[], flag: number): Instr[] => [...state, n(flag), { op:
  */
 export function globalKeyTable(
   layout: ArgumentVectorLayout,
-  { declared, realm, unmodelled = [] }: GlobalObjectKeys,
+  { declared, realm }: GlobalObjectKeys,
   held: readonly string[],
   text: (name: string) => Instr[],
 ): Instr[] {
@@ -74,7 +72,6 @@ export function globalKeyTable(
   const entries = [
     ...declared.map(({ name, state }) => entry(text(name), STATE[state])),
     ...held.map((name) => entry(text(name), PRESENT | HELD)),
-    ...unmodelled.map((name) => entry(text(name), UNMODELLED)),
     ...(realm?.map((name) => entry(text(name), PRESENT)) ?? [entry([{ op: "ref.null.extern" }], UNDETERMINED)]),
   ];
   const parts = Array.from({ length: Math.ceil(entries.length / KEYS_PER_PART) }, (_, index) =>

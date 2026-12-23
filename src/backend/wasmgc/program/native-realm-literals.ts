@@ -56,7 +56,6 @@ export function planNativeRealmLiterals(
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
       ...(requirements.description.globalKeys?.declared.map(({ name }) => name) ?? []),
       ...(requirements.description.globalKeys?.realm ?? []),
-      ...(requirements.description.globalKeys?.unmodelled ?? []),
       ...nativeSourceObjectLiterals(requirements.description.features),
       // (#7692) The keys the realm left out, where the program asks whether a key names one.
       ...(unheld ? [...unheld.anyReceiver, ...unheld.objects.flatMap(({ keys }) => keys)] : []),

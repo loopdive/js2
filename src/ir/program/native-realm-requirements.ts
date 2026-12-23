@@ -17,7 +17,6 @@ import {
   realmGlobalMayHold,
   rowsHeldWith,
   STANDALONE_GLOBAL_NAMES,
-  UNMODELLED_GLOBAL_NAMES,
 } from "./builtin-prototype-keys.js";
 import type { IrModuleInitPlan } from "./startup.js";
 import type { GlobalObjectKeys } from "../../shared/contracts/provided-global-name.js";
@@ -886,7 +885,7 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
   const mutableObject = description.intrinsicSelectors.includes(MUTABLE_OBJECT_SELECTOR);
   return heldRows(description).map((row) => {
     const properties = row.properties.filter(holdsValue(values));
-    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys?.unmodelled)
+    if (row.id === GLOBAL_OBJECT_ID && description.globalKeys?.holdsNames)
       return { ...row, properties: [...properties, ...GLOBAL_NAME_PROPERTIES.filter(holdsValue(values))] };
     if (row.id === "%Object%" && mutableObject) {
       const { fixed: _fixed, identityOnly, ...ordinary } = row;
@@ -1000,8 +999,7 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
  * (#8718) The global object's own keys, where the realm holds the object, which it does for a stored one and for a key
  * the storage may lack. Then a key neither the declarations nor the realm's globals name is an own miss, and (#8414)
  * one they name is an own property; elsewhere only the stored keys matter. (#8653) The BigInt arrays' names are the
- * realm's where it holds them: a program that names neither carries no text of theirs. (#8551) A name of the binding
- * keys, which only a write of the program gives the object, is an own miss before it, so none of the unmodelled ones.
+ * realm's where it holds them: a program that names neither carries no text of theirs.
  */
 function globalObjectKeys(
   startup: readonly IrModuleInitPlan[],
@@ -1025,7 +1023,7 @@ function globalObjectKeys(
   return {
     declared,
     realm: STANDALONE_GLOBAL_NAMES.filter((name) => !unnamed.includes(name)),
-    ...(readsNames && { unmodelled: UNMODELLED_GLOBAL_NAMES.filter((name) => !bindingKeys.includes(name)) }),
+    ...(readsNames && { holdsNames: true as const }),
   };
 }
 function calculate(
