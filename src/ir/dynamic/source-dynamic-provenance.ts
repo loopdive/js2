@@ -212,10 +212,7 @@ export function sourceDynamicProvenance(
   };
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
-    // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
-    // operand, even where the checker types an assignment declaration by its left, and a function or class expression
-    // is never checker `any`.
+    // An `=` or `,` evaluates to its right operand, even where the checker types an assignment declaration by its left.
     if (yieldsRight(node)) return walk(node.right, question);
     // Object literals and yield both reach the may-carry default. Asking TypeScript
     // for a computed generator method's contextual type can recurse through
@@ -223,9 +220,7 @@ export function sourceDynamicProvenance(
     if (question === "may-carry" && (ts.isObjectLiteralExpression(node) || ts.isYieldExpression(node))) return true;
     // (#8349) A value the checker types with a BigInt member is the carrier: a BigInt has no other representation,
     // whichever operator or binding answers it.
-    if (!isFunctionOrClassExpression(node)) {
-      if (checker.getTypeAtLocation(node) === any || isBigIntOperand(node)) return true;
-    }
+    if (checker.getTypeAtLocation(node) === any || isBigIntOperand(node)) return true;
     // (#8587) Whatever the checker types it: a chain is lowered over dynamic values.
     if (ts.isOptionalChain(node)) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
@@ -306,9 +301,10 @@ function isMember(node: ts.Expression): node is ts.PropertyAccessExpression | ts
  * (`preparedOrdinaryPropertyRead`), and any other's is a member of a value that does not carry in its function.
  */
 function isRealmValue(node: ts.Expression): boolean {
-  return ts.isArrayLiteralExpression(node) || isFunctionOrClassExpression(node);
-}
-
-function isFunctionOrClassExpression(node: ts.Expression): boolean {
-  return ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isClassExpression(node);
+  return (
+    ts.isArrayLiteralExpression(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isClassExpression(node)
+  );
 }

@@ -95,7 +95,6 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.global-binding-object": declaration("js.object.global-binding-object", [EXTERNAL], [EXTERNAL]),
-  "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
   "js.object.create-type-error": declaration("js.object.create-type-error", [EXTERNAL], [EXTERNAL]),
@@ -176,6 +175,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   "js.object.uint8-array-decode": declaration("js.object.uint8-array-decode", [EXTERNAL, I32, I32, EXTERNAL], [FLAGS]),
   "js.object.uint8-array-encode": declaration("js.object.uint8-array-encode", [EXTERNAL, I32, BOOLEAN], [EXTERNAL]),
+  // (#8365) A zero-filled SharedArrayBuffer of a checked byte length, as `create-array-buffer`'s.
+  "js.object.create-shared-array-buffer": declaration("js.object.create-shared-array-buffer", [FLAGS], [EXTERNAL]),
   // (#7933) A keyed collection (`KEYED_COLLECTIONS[selector]`) and its entries, in insertion order by index: the
   // index of the live entry whose key is SameValue to one (-1 for none), the next live index at or after one (-1 at
   // the end), an entry's key or value (`COLLECTION_ENTRY`), a store into the entry `index` (a new entry for -1), and
