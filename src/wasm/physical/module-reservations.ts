@@ -350,7 +350,12 @@ export class PhysicalModuleReservations {
   ): Extract<PhysicalReservation, { kind: K }> | undefined {
     this.#key(key);
     const token = this.#check(() => this.#held?.claim(key, kind, descriptor, owner));
-    return token as Extract<PhysicalReservation, { kind: K }> | undefined;
+    if (!token) return undefined;
+    // Equal but for names. The program's checks compare the ones it gave.
+    Object.assign(token.object, descriptor);
+    this.#records.set(token, this.#recordText(token));
+    if (token.kind === "type") this.#recordType(token.object);
+    return token as Extract<PhysicalReservation, { kind: K }>;
   }
 
   get state(): PhysicalModuleState {
@@ -541,18 +546,19 @@ export class PhysicalModuleReservations {
     );
     const type = this.#module.types[recordIndex]!;
     this.#cache.set(key, index);
+    this.#expected.types.push(type);
     this.#recordType(type);
     return index;
   }
 
   #recordType(definition: TypeDef): void {
-    this.#expected.types.push(definition);
     this.#typeRecords.set(definition, { text: this.#snapshot(definition), members: this.#typeMembers(definition) });
   }
 
   #appendType(definition: TypeDef): void {
     if (this.#typeRecords.has(definition)) this.#fail("same type object reserved twice");
     this.#module.types.push(definition);
+    this.#expected.types.push(definition);
     this.#recordType(definition);
   }
 
@@ -931,12 +937,6 @@ export class PhysicalModuleReservations {
     return filled || this.#held?.has(token) === true;
   }
 
-  /** Whether a library holds the content of `token`, whose record is then empty here. */
-  holds(token: FunctionReservation | GlobalReservation): boolean {
-    this.#owned(token);
-    return this.#held?.has(token) === true;
-  }
-
   /** The finished module as the beginning of others. */
   prefix(): PhysicalModulePrefix {
     if (this.#state !== "sealed") this.#fail(`prefix requested in ${this.#state}`);
@@ -987,7 +987,7 @@ export class PhysicalModuleReservations {
   fillFunction(token: FunctionReservation, definition: PhysicalFunctionDefinition): void {
     this.#requireFunctionFill(token);
     const { locals, body } = this.#check(() => ({ locals: definition.locals, body: this.#stored(definition.body) }));
-    if (this.#check(() => this.#held?.drops(token, { locals, body }))) return;
+    this.#check(() => this.#held?.assertContent(token, { locals, body }));
     this.#validateFunctionDefinition(token.object.name, { locals, body });
     token.object.locals = locals;
     token.object.body = body;
@@ -1005,11 +1005,11 @@ export class PhysicalModuleReservations {
    */
   fillOwnedFunction(token: FunctionReservation, definition: { locals: LocalDef[]; body: Instr[] }): void {
     this.#requireFunctionFill(token);
-    if (this.#check(() => this.#held?.drops(token, definition))) return;
     try {
       const data = copyOwnedFunctionDefinition(definition);
       // Capture may invoke proxy traps: do not carry reservation authority across it.
       this.#requireFunctionFill(token);
+      this.#held?.assertContent(token, data);
       this.#validateFunctionDefinition(token.object.name, data);
       this.#requireFunctionFill(token);
       publishOwnedFunctionDefinition(token.object, data.locals, data.body);
@@ -1033,7 +1033,7 @@ export class PhysicalModuleReservations {
     if (this.#filledGlobals.has(token)) this.#fail(`duplicate global fill ${token.key}`);
     if (written.length === 0) this.#fail(`global initializer is empty ${token.key}`);
     const initializer = this.#check(() => this.#stored(written));
-    if (this.#check(() => this.#held?.drops(token, initializer))) return;
+    this.#check(() => this.#held?.assertContent(token, initializer));
     this.#check(() => this.#assertBody(token.object.name, initializer));
     token.object.init = initializer;
     this.#filledGlobals.set(token, { init: initializer, text: this.#snapshot(initializer) });

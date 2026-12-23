@@ -2,7 +2,7 @@
 //
 // (#8710) A compiled library as the beginning of another module: its resources without their bodies, and the book a
 // ledger keeps about them. A program on top of it reserves and fills the same resources as ever. What the library
-// holds is compared and not built again.
+// holds is compared, and its own module carries it.
 
 import { fnv1a64 } from "../../shared/contracts/text-digest.js";
 import type { FuncHandle, Instr, LocalDef, ValType } from "../model/instructions.js";
@@ -34,7 +34,7 @@ export interface PhysicalModulePrefix {
 const UNSUPPORTED = ["imports", "tables", "elements", "exports", "stringPool", "memories", "dataSegments"] as const;
 
 /** The digest of what a fill stores. Names of locals do not count: some hold a number of the program. */
-export function contentDigest(content: Instr[] | { locals: readonly LocalDef[]; body: Instr[] }): string {
+function contentDigest(content: Instr[] | { locals: readonly LocalDef[]; body: Instr[] }): string {
   return fnv1a64(
     Array.isArray(content)
       ? dataText(content)
@@ -79,11 +79,10 @@ export function prefixOf(
   };
 }
 
-/** The resources a module took over from a library. Each can be reserved and filled once, as if it were new. */
+/** The resources a module took over from a library. A program reserves and fills them as if they were new. */
 export class HeldResources {
   readonly #byKey = new Map<PhysicalResourceKey, PhysicalReservation>();
   readonly #digests = new Map<PhysicalReservation, string | undefined>();
-  readonly #filled = new Set<PhysicalReservation>();
 
   add(token: PhysicalReservation, digest: string | undefined): void {
     this.#byKey.set(token.key, token);
@@ -119,14 +118,10 @@ export class HeldResources {
     throw new Error(`image lacks ${key}`);
   }
 
-  /** Whether the library has the content already, so that a fill of `token` is only compared. */
-  drops(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): boolean {
-    if (!this.has(token)) return false;
-    if (this.#filled.has(token)) throw new Error(`duplicate ${token.kind} fill ${token.key}`);
-    this.#filled.add(token);
-    if (contentDigest(content) !== this.#digests.get(token))
+  /** The content of a held resource has to be the library's, whose module is the one that carries it. */
+  assertContent(token: PhysicalReservation, content: Parameters<typeof contentDigest>[0]): void {
+    if (this.has(token) && contentDigest(content) !== this.#digests.get(token))
       throw new Error(`image holds another body of ${token.key}`);
-    return true;
   }
 }
 

@@ -63,12 +63,10 @@ describe("a module on top of a library", () => {
     expect(tx.physicalIndex(own)).toBe(2);
     fillShared(tx, shared, 1, "renamed");
     tx.fillFunction(own, { locals: [], body: [{ op: "call", funcIdx: shared.one.handle }] });
-    expect(tx.holds(shared.one)).toBe(true);
-    expect(tx.holds(own)).toBe(false);
     tx.assertCompletedReservation(shared.one);
     const census = tx.seal();
-    expect(module.functions.map((fn) => fn.name)).toEqual(["one", "unit", "main"]);
-    expect(module.functions.map((fn) => fn.body.length)).toEqual([0, 0, 1]);
+    expect(module.functions.map((fn) => fn.name)).toEqual(["one2", "unit", "main"]);
+    expect(module.functions.map((fn) => fn.body.length)).toEqual([1, 0, 1]);
     expect(module.declaredFuncRefs).toEqual([shared.one.handle]);
     expect(census.functions).toBe(3);
   });
