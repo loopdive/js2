@@ -1659,14 +1659,14 @@ export class IrFunctionBuilder {
   }
 
   /**
-   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. (#8139) With `delegation`, the
-   * yield of a `yield*`, which writes how it was resumed to the delegation's slots instead.
+   * (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends, or (#8139) with `delegation`,
+   * that of a `yield*`, is written to its slots.
    */
-  emitGenYield(operand: IrValueId, delegation?: IrInstrGenYield["delegation"]): IrValueId {
+  emitGenYield(operand: IrValueId, how: Pick<IrInstrGenYield, "delegation" | "mark"> = {}): IrValueId {
     return this.emitGenSuspend((result, resultType) => ({
       kind: "gen.yield",
       operand,
-      ...(delegation ? { delegation } : {}),
+      ...how,
       result,
       resultType,
     }));

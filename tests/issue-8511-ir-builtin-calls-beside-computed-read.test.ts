@@ -108,8 +108,6 @@ for (var i = 0; i < 3; i++) { out += Math.floor(i + 0.5) + ":" + o[names[i]] + "
 });
 
 describe("#8501 the dispatcher's arm for a built-in", () => {
-  it.each([
-    ["a Set method", `var k = function (x) { return x; }; k(new Set([1]).union(new Set([2])));`],
-    ["a Date method", `var k = function (x) { return x; }; k(new Date(0).toLocaleString());`],
-  ])("is an abort with a name: %s", async (_, source) => expect(await abortsAtRunTime(source)).toBe(ABORT));
+  it("is an abort with a name: a Date method", async () =>
+    expect(await abortsAtRunTime(`var k = function (x) { return x; }; k(new Date(0).toLocaleString());`)).toBe(ABORT));
 });

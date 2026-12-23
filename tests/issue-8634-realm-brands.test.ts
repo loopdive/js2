@@ -73,9 +73,9 @@ describe("#8634 the table of realm brands", () => {
 import { nativeObjectHeader } from "./runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { markBrand, testBrand } from "./runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 export const fine: RealmBrand[] = [B.Map, anyBrand(B.dataView, B.typedArray)];
-nativeObjectHeader(0, 0, [], B.Map);
+nativeObjectHeader({ objectTypeIdx: 0, mapTypeIdx: 0, firstSlot: 0 }, [], B.Map);
 anyBrand(B.Map, B.Set);
-nativeObjectHeader(0, 0, [], B.Map | B.Set);
+nativeObjectHeader({ objectTypeIdx: 0, mapTypeIdx: 0, firstSlot: 0 }, [], B.Map | B.Set);
 markBrand(0, [], B.Map | B.Set);
 testBrand([], B.Map | B.Set);
 testBrand([], 0x20000000);
