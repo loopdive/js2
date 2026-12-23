@@ -84,6 +84,7 @@ import {
   DESCRIPTOR_READ,
   DESCRIPTORS_READ,
   isInertIntrinsicUse,
+  isObjectConstructor,
   sourceLetsIntrinsicEscape,
 } from "../../shared/intrinsic-prototype-writes.js";
 import {
@@ -96,12 +97,12 @@ import {
 import { readsCatchPayload } from "../bindings/catch-payload.js";
 import { copiesDataProperties, isAssignmentPatternPart } from "../bindings/destructuring-pattern-shape.js";
 import { ownKeyListOf } from "../runtime/contracts/manifest.js";
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { isFunctionLocalDeclaration } from "../functions/function-declaration-values.js";
 import { classHeritage, isClassDefinition } from "../../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "../functions/this-binding.js";
 import { REGEXP_STRING_METHODS } from "../regexp/regexp-pattern-operands.js";
 import { exactKey, keyValues } from "./key-values.js";
-import { hasSpread } from "../functions/spread-arguments.js";
 import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 import { renamedBuiltinNames } from "./renamed-builtin-names.js";
 
@@ -148,7 +149,7 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
   const site = access.parent;
   return (
-    (ts.isCallExpression(site) && site.expression === access) ||
+    (ts.isCallExpression(site) && site.expression === access && !hasSpreadArgument(site)) ||
     (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 };
@@ -277,16 +278,16 @@ const iteratesValue = (node: ts.Node): boolean => {
   );
 };
 
+/** A call or a `new` whose argument list has a spread (`spread-arguments.ts`). */
+const spreadsArguments = (node: ts.Node): boolean =>
+  (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpreadArgument(node);
+
 /** The statics that run GetIterator on their first argument, by the family of their constructor. */
 const ITERATING_STATICS: Partial<Record<RealmFamily, readonly string[]>> = {
   array: ["from"],
   typedArray: ["from"],
   object: ["fromEntries", "groupBy"],
 };
-
-/** A call or a `new` whose argument list has a spread (`spread-arguments.ts`). */
-const spreadsArguments = (node: ts.Node): boolean =>
-  (ts.isCallExpression(node) || ts.isNewExpression(node)) && hasSpread(node.arguments ?? []);
 
 /**
  * (#8129) The value the source at `node` runs GetIterator on, where it spells one: a for-of's, a spread's or a
@@ -594,9 +595,6 @@ export function programObjects(
     if (folded && ctor?.family === "object" && member !== "prototype") foldsObjectStatic = true;
     return folded ? undefined : { ctor, object, member };
   };
-  // `receiver` is the unchanged global `Object`: a member read off it is a static of the constructor.
-  const isObjectConstructor = (receiver: ts.Expression): boolean =>
-    ts.isIdentifier(receiver) && receiver.text === "Object" && globals.isPristineGlobal(receiver);
   const isFoldedTagName = foldedTagNameTest(globals);
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
@@ -705,7 +703,8 @@ export function programObjects(
       if (!isFoldedTagName(memberKey) && readsConversion(memberRead, memberKey, lane.mayReadRoot))
         realmFamilies.add("object");
       // (#8114) Object.keys, Object.values and Object.entries create no array iterator.
-      namesArrayIterationKind ||= isIterationKind(member) && !isObjectConstructor(memberRead.expression);
+      namesArrayIterationKind ||=
+        isIterationKind(member) && !isObjectConstructor(memberRead.expression, globals.isPristineGlobal);
     }
     if (
       (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&

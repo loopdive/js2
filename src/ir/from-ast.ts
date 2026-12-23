@@ -620,6 +620,7 @@ import {
 } from "./bindings/identifier-read.js";
 import { numericCaseTestValue } from "./control-flow/switch-case-tests.js";
 import { switchDiscriminant } from "./control-flow/switch-dispatch.js";
+import { countedArguments, hasSpreadArgument } from "./functions/counted-arguments.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./functions/direct-call-arity.js";
 import {
   bindEntryThis,
@@ -7600,6 +7601,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
     mayBeBigInt: (operand) => cx.resolver?.mayBeBigInt?.(operand) === true,
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
     foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
+    realmBuiltinCaller: () => cx.resolver?.realmBuiltinCaller?.() === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
@@ -7643,7 +7645,7 @@ function readsDynamicModuleCallee(
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   return (
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
-    (!cx.directCalls?.has(call) || (lane && call.arguments.some(ts.isSpreadElement))) &&
+    !cx.directCalls?.has(call) &&
     (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
   );
 }
@@ -7738,7 +7740,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // shape (`this` shape's `.parent`) drive the emitted `<parent>_init` call.
   if (expr.expression.kind === ts.SyntaxKind.SuperKeyword)
     return (
-      derivedSuperCall(expr, cx, (argument) => lowerDynamicStoreOperand(argument, cx)) ??
+      derivedSuperCall(expr, cx, functionObjectLoweringHost(cx), (arg) => lowerDynamicStoreOperand(arg, cx)) ??
       lowerSuperConstructorCall(expr, cx)
     );
   // #5092 first: `Number(c ? 7 : true)` converts each concrete arm inside the
@@ -7797,11 +7799,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const staticValue =
     binding?.kind === "moduleGlobal" && binding.functionValue?.in === cx.builder && binding.functionValue;
-  if (
-    staticValue &&
-    expr.arguments.length === staticValue.signature.params.length &&
-    !(lane && expr.arguments.some(ts.isSpreadElement))
-  )
+  if (staticValue && countedArguments(expr.arguments)?.length === staticValue.signature.params.length)
     return lowerClosureCall(staticValue.value, staticValue.signature, expr.arguments, cx, statementPosition);
   if (binding?.kind === "nestedFunc") return lowerNestedFuncCall(binding, expr.arguments, cx);
   // (#7106 S1g, propertyHelper; #7272) propertyHelper's certified aliases:
@@ -7877,7 +7875,7 @@ function lowerDirectCall(
   // time to one IR arg per literal element. The pre-expansion arity
   // check below counts spread elements as their literal element count.
   const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx.funcName);
-  const arity = directCallArityPlan(expr, direct, expandedArgExprs.length, cx);
+  const arity = directCallArityPlan(direct, expandedArgExprs.length, cx);
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
       "call-arity-unsupported",
@@ -9169,11 +9167,11 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
 
 /**
  * (#7883) `Math.<m>(…)` or `Math["<m>"](…)` off the ambient `Math`: its intrinsic, or the realm's on the Prepared lane.
- * `undefined` for another callee, or for a `pow` the realm declines (the exponentiation arm takes it).
+ * `undefined` for another callee, a spread argument (#8532: a call through the value), or a `pow` the realm declines.
  */
 function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
   const callee = mathCallee(expr.expression);
-  if (callee === undefined) return undefined;
+  if (callee === undefined || hasSpreadArgument(expr)) return undefined;
   if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
     return undefined;
   const unlisted = `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`;

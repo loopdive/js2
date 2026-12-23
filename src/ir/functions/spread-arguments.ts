@@ -11,32 +11,41 @@ import { IR_CLOSURE_ARGUMENT_LIST } from "../core/closure-invocation-callables.j
 import { iterateDynamic } from "../dynamic/dynamic-iteration.js";
 import { iterationArray } from "../dynamic/iteration-array.js";
 import { irVal, type IrValueId } from "../nodes.js";
+import { IrUnsupportedError } from "../outcomes.js";
 
 /** The dynamic value of an argument, or of the expression a spread argument iterates. */
 type LowerArgument = (expression: ts.Expression) => IrValueId;
 
-export const hasSpread = (args: readonly ts.Expression[]): boolean => args.some(ts.isSpreadElement);
+export interface SpreadHost {
+  readonly builder: IrFunctionBuilder;
+  readonly funcName: string;
+  /** (#7557) Module-init installs the realm's built-in caller. */
+  readonly realmBuiltinCaller: () => boolean;
+}
 
 /** The arguments as an Array and, read after it, their count. */
-export function spreadArguments(builder: IrFunctionBuilder, args: readonly ts.Expression[], lower: LowerArgument) {
-  const { array, append, consume, length } = iterationArray(builder);
+export function spreadArguments(host: SpreadHost, args: readonly ts.Expression[], lower: LowerArgument) {
+  // The argument list reads its elements through the realm's caller.
+  if (!host.realmBuiltinCaller())
+    throw new IrUnsupportedError(
+      "call-resolution-unsupported",
+      "build",
+      `ir/from-ast: a spread argument in a program that runs no top-level code (${host.funcName})`,
+    );
+  const { array, append, consume, length } = iterationArray(host.builder);
   for (const arg of args) {
-    if (ts.isSpreadElement(arg)) iterateDynamic(builder, lower(arg.expression), consume);
+    if (ts.isSpreadElement(arg)) iterateDynamic(host.builder, lower(arg.expression), consume);
     else append(lower(arg));
   }
   return { array, length };
 }
 
 /** The arguments as the argument list a closure is applied to. */
-export function spreadArgumentList(
-  builder: IrFunctionBuilder,
-  args: readonly ts.Expression[],
-  lower: LowerArgument,
-): IrValueId {
-  const { array, length } = spreadArguments(builder, args, lower);
-  return builder.emitCall(
+export function spreadArgumentList(host: SpreadHost, args: readonly ts.Expression[], lower: LowerArgument): IrValueId {
+  const { array, length } = spreadArguments(host, args, lower);
+  return host.builder.emitCall(
     irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_LIST),
-    [builder.emitCoerceToExternref(array), length()],
+    [host.builder.emitCoerceToExternref(array), length()],
     irVal({ kind: "externref" }),
   )!;
 }

@@ -12,10 +12,11 @@
  * The analysis is fail-closed: an expression kind or a binding kind it does not model may be the dynamic value,
  * so its answer is never less dynamic than the IR's, only more (a typed value the carrier boxes). (#7687) The one
  * exception is what widens a function-level local (`source-dynamic-locals.ts`): that is answered from the local's
- * function alone (`in-function`), where a value only the program answers is not the dynamic value, because a local
- * widened on a guess is boxed where from-ast lowers its stores typed, while one left typed only lets from-ast refuse
- * a mismatched store by name. (#8378) In a program that holds BigInts a top-level binding answers from the program there
- * too: an operator over it answers the carrier, which only a widened local stores.
+ * function and (#8532) the results of the functions it calls (`in-function`). There a value only the rest of the
+ * program answers is not the dynamic value, because a local widened on a guess is boxed where from-ast lowers its
+ * stores typed, while one left typed only lets from-ast refuse a mismatched store by name. (#8378) In a program that
+ * holds BigInts a top-level binding answers from the program there too: an operator over it answers the carrier, which
+ * only a widened local stores.
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
  * returned, (#8633) the plan of a member read on what the object's literal stores), so they are answered together
@@ -33,6 +34,7 @@ import { ts } from "../../ts-api.js";
 import { realmConstructorId } from "../program/builtin-prototype-keys.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../../shared/binding-writes.js";
 import { isHoistedVar } from "../functions/function-hoisting.js";
+import { hasCountedArguments, hasSpreadArgument } from "../functions/counted-arguments.js";
 import { someReturnedValue } from "../functions/function-returns.js";
 import { isAmbientThis } from "../functions/this-binding.js";
 import { callReadsBinding, preparedOtherWrites, scriptVarWrites } from "../modules/module-binding-script-var.js";
@@ -64,7 +66,7 @@ import { syntacticAnnotation } from "../functions/effective-type-annotations.js"
 type Carries = (expression: ts.Expression) => boolean;
 /**
  * What a walk asks of a value: whether it may be the dynamic value. `"may-carry"` answers from the whole program,
- * fail-closed. `"in-function"` answers from the value's function alone: the checker types it `any`; it reads a
+ * fail-closed. `"in-function"` answers from the value's function: the checker types it `any`; it reads a
  * dynamic parameter ((#8049) a closure's too) or a local the locals' fixpoint widens; it is a member of such a value or
  * of the ambient `this`; or (#8049) it is the realm's value (`isRealmValue`) or a method call's result on a receiver
  * the checker's type does not describe (`dispatcherResult`), or (#8378) the result of a function of the program whose
@@ -244,11 +246,13 @@ function provenanceWith(
   // (#8049) What the dispatcher answers, as far as a function shows: a member of a receiver that may be the dynamic
   // value, and the result of any call but a typed receiver's or callee's, which a built-in method answers through the
   // dispatcher whatever the checker types it (`s.substring(…)` on an inferred string), (#8378) as a function value does
-  // that no source declares (`g.bind(…)`).
+  // that no source declares (`g.bind(…)`). (#8532) So is the result of a call with a spread argument that is no direct
+  // call.
   const dispatcherResult = (node: ts.Expression): boolean => {
     if (ts.isCallExpression(node)) {
       const callee = skipOuterExpressions(node.expression);
-      return !typedReceiver(isMember(callee) ? skipOuterExpressions(callee.expression) : callee);
+      const typed = typedReceiver(isMember(callee) ? skipOuterExpressions(callee.expression) : callee);
+      return hasSpreadArgument(node) || !typed;
     }
     return isMember(node) && (isAmbientThis(node.expression) || walk(node.expression, "in-function"));
   };
@@ -409,8 +413,9 @@ function provenanceWith(
 
 /**
  * The source function declaration with a body that `call` calls directly, if any: not one whose call reads its
- * binding (`callReadsBinding`), nor (L0c) a declaration inside a function, whose binding is the carrier's cell. (#8378) An
- * imported name's declaration is found with `imported` only: the flow of its arguments does not follow it.
+ * binding (`callReadsBinding`), nor (L0c) a declaration inside a function, whose binding is the carrier's cell, nor
+ * (#8532) one whose arguments are counted at run time. (#8378) An imported name's declaration is found with `imported`
+ * only: the flow of its arguments does not follow it.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -423,6 +428,7 @@ export function sourceFunctionCallee(
   return callee !== undefined &&
     isTopLevelFunction(callee) &&
     callee.body !== undefined &&
+    hasCountedArguments(call) &&
     !callReadsBinding(checker, callee)
     ? callee
     : undefined;

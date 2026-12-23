@@ -35,7 +35,8 @@ export interface SourceDynamicLocals {
 
 /**
  * The locals of a program. `initialCarries` answers an initializer, `storeCarries` and `storeRetypes` a store. `solved`
- * is the program's fixpoint: a store may ask the plan of a member read, which rests on what the object's literal stores.
+ * is the program's fixpoint: a store may ask what a function answers, which rests on that function's locals, or the plan
+ * of a member read, which rests on what the object's literal stores.
  */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,

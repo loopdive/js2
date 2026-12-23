@@ -13,6 +13,7 @@
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697, #8400) and those of `parseInt` /
  * `parseFloat` / `escape` / `unescape`, (#8572) the URI functions.
  */
+import { hasSpreadArgument } from "../functions/counted-arguments.js";
 import { outermostParenthesized } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "../callable-bindings.js";
@@ -51,6 +52,7 @@ import {
 /**
  * The catalog entry named by an Object static call whose receiver meets the supplied binding check.
  * Call lowering requires the writable member to fold. A property demand may include calls through a mutable member.
+ * (#8532) A spread argument makes it a call through the member's value, whose arguments are counted at run time.
  */
 export function nativeObjectStaticCall(
   call: ts.CallExpression,
@@ -59,6 +61,7 @@ export function nativeObjectStaticCall(
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
+  if (hasSpreadArgument(call)) return undefined;
   return acceptsReceiver(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
 }
 
@@ -270,7 +273,7 @@ export function mayReadDescriptorOperand(value: ts.Expression, globals: RealmGlo
     depth++;
   }
   const call = argument.parent;
-  if (!ts.isCallExpression(call) || call.arguments.some(ts.isSpreadElement)) return false;
+  if (!ts.isCallExpression(call)) return false;
   const name = nativeObjectStaticCall(call, globals.isPristineGlobal)?.name;
   return !!name && DESCRIPTOR_DEPTH[name]?.[call.arguments.indexOf(argument)] === depth;
 }
@@ -491,9 +494,7 @@ export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionO
   const native = nativeObjectStaticCall(call, host.foldsBuiltinMember);
   if (!native) return null;
   const { name, length } = native;
-  const refused = call.arguments.some(ts.isSpreadElement)
-    ? `Object.${name} with a spread argument`
-    : identityOnlyTargetRefusal(call, name, host);
+  const refused = identityOnlyTargetRefusal(call, name, host);
   if (refused !== undefined)
     throw new IrUnsupportedError("call-resolution-unsupported", "build", `ir/from-ast: ${refused} (${host.funcName})`);
   const values = call.arguments.map((argument) =>

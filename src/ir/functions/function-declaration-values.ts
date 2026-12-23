@@ -37,6 +37,7 @@ import type { IrBindingId, IrSourceId, IrUnitId } from "../identity.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "../nodes.js";
 import { IrUnsupportedError } from "../outcomes.js";
+import { hasCountedArguments } from "./counted-arguments.js";
 import { emitFunctionObjectInit, type FunctionObjectName } from "./function-object-lowering.js";
 import { isGeneratorDeclaration } from "../async/generator-selection.js";
 import { materializesStableArguments } from "../analysis/ast-scope.js";
@@ -141,9 +142,10 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 /**
  * Top-level function declarations read as values at startup. In a Module graph, a declaration takes part
  * when its module `initializesBeforeItsReaders`. A sole Script also includes Annex B block-function writes. A function's
- * call is no value read: it stays the declaration's direct call; (#7844) a class's call is one, since a class has no
- * direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
- * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
+ * call is no value read: it stays the declaration's direct call; (#8532) one whose arguments are counted at run time
+ * takes the value where the declaration can have a home. (#7844) A class's call is a read, since a class has no direct
+ * call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object, its `prototype` included.
+ * (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
  * (`declarationValues`), not by its export's join. (#7737) A Script's declaration that reads its own receiver and is
@@ -160,12 +162,16 @@ export function declarationsReadAsValues(
   startupSources: readonly ts.SourceFile[],
   sourceFiles: readonly ts.SourceFile[],
   moduleExports: ModuleExports,
-  supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
+  canHaveHome: (declaration: ts.FunctionDeclaration) => boolean,
   exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ValueDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
   if (multiple && !modules) return [];
+  const supportsModuleHome = (declaration: ts.FunctionDeclaration): boolean =>
+    canHaveHome(declaration) &&
+    !declaration.asteriskToken &&
+    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0;
   // (#8151) An entry that builds its arguments object reads its function object, the object's `callee`. Its home is
   // optional: a declaration that could have none (`declarationValues` would refuse it) keeps its body's refusal.
   const buildsArgumentsWithHome = (declaration: ts.FunctionDeclaration): boolean =>
@@ -177,6 +183,7 @@ export function declarationsReadAsValues(
   const read = new Set<ts.Declaration>();
   const called = new Set<ts.Declaration>();
   const calledByName = new Set<ts.Declaration>();
+  const calledWithSpread = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
   const visit = (node: ts.Node, startup: boolean): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
@@ -197,7 +204,10 @@ export function declarationsReadAsValues(
         const callee = isCallee(node) && withSymbol === undefined && !(fn && callReadsBinding(checker, fn));
         if (declaration && ts.isSourceFile(declaration) && !moduleExports.readsNamespaceObject(node)) return;
         if (declaration && callee) calledByName.add(declaration);
-        if (declaration && startup) (callee ? called : read).add(declaration);
+        if (declaration && startup) {
+          (callee ? called : read).add(declaration);
+          if (callee && !hasCountedArguments(node.parent as ts.CallExpression)) calledWithSpread.add(declaration);
+        }
       }
     }
     // (#8093) `ns.x` of a namespace import reads (or, as a callee, calls) the binding its export resolves to.
@@ -228,12 +238,15 @@ export function declarationsReadAsValues(
         (ts.isFunctionDeclaration(statement) &&
           liveFunctionDeclaration(statement) === statement &&
           (!multiple || supportsModuleHome(statement)) &&
-          ((statement.name !== undefined &&
-            (read.has(statement) ||
-              declarationsStoreInto(statement.name) ||
-              isGeneratorDeclaration(statement) ||
-              buildsArgumentsWithHome(statement) ||
-              (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
+          (read.has(statement) ||
+            (statement.name !== undefined &&
+              (declarationsStoreInto(statement.name) ||
+                isGeneratorDeclaration(statement) ||
+                buildsArgumentsWithHome(statement) ||
+                (calledWithSpread.has(statement) &&
+                  canHaveHome(statement) &&
+                  !hasSecondDeclaration(checker, statement)) ||
+                (!modules && calledByName.has(statement) && readsAmbientThisGlobal(statement)))) ||
             (exported.has(statement) && exportedAsValue(statement)))),
     ),
     ...(read.has(source) ? [source] : []),

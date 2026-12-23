@@ -30,6 +30,7 @@
 import type { TypeOracle } from "../../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "../planning-identity.js";
 import type { ModuleExports } from "../modules/module-export-resolution.js";
+import { countedArguments } from "../functions/counted-arguments.js";
 import { primitiveRealmMethodCall } from "../functions/function-object-lowering.js";
 import { ts } from "../../ts-api.js";
 import type { IrClosureSignature, IrType } from "../core/types.js";
@@ -465,7 +466,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly closureCodeStrictness?: CodeStrictness;
     /**
      * (#7557) Where closures are function objects and a call through a value may reach a built-in
-     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller. Without one there is none.
      */
     readonly realmBuiltinCaller?: () => boolean;
     /** (#8071) The program holds the Promise family: module-init ends with the drain of the realm's job queue. */
@@ -606,8 +607,6 @@ export function programDynamicContracts(
           moduleExports,
           (fn) =>
             identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
-            !fn.asteriskToken &&
-            !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
             fn.parameters.every(
               (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
             ),
@@ -809,7 +808,8 @@ export function programDynamicContracts(
           mayAnswerBigInt: provenance.mayAnswerBigInt,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () => builtinCaller,
+          realmBuiltinCaller: () =>
+            builtinCaller && startupSources.some((file) => identity.moduleInitUnitIdBySourceFile.has(file)),
           realmJobs: () => builtinCaller && objects.realmFamilies.has("promise"),
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -1070,7 +1070,8 @@ function landsInCarrier(
   if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
-  const parameter = callee.parameters[parent.arguments.indexOf(value)];
+  // Behind a literal spread the argument's place is not the parameter's.
+  const parameter = callee.parameters[countedArguments(parent.arguments)?.indexOf(value) ?? -1];
   return parameter !== undefined && sourceDynamicParameter(checker, policy, callee, parameter)?.kind === "dynamic";
 }
 
