@@ -21337,6 +21337,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-set-prototype.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-generators.ts",
       "state": "clean",
       "layer": "ir-program"
