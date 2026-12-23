@@ -12,23 +12,23 @@ import {
   buildPromiseThenableLookup,
   type PromiseThenableInventory,
 } from "../src/runtime/wasmgc/promise/thenable-bodies.js";
+import { neutralToGc } from "../src/wasm/physical/neutral-to-gc.js";
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 describe("Promise resolution bodies", () => {
   it("builds the thenable lookup with independent result pairs and its read order", () => {
-    const actual = plain(
-      buildPromiseThenableLookup({
-        finalized: true,
-        peelFuncIdx: 41,
-        methodTypeIdxs: [8],
-        accessors: [{ typeIdx: 9, getGlobal: 55 }],
-        callAccessorGetIdx: 42,
-        fields: [{ typeIdx: 9, fieldIdx: 2 }],
-        closureWrapperTypeIdxs: [11],
-        openObject: { typeIdx: 13, externGetFuncIdx: 43, thenStringInstrs: [{ op: "global.get", index: 60 }] },
-      }),
-    );
+    const { locals, body } = buildPromiseThenableLookup({
+      finalized: true,
+      peelFuncIdx: 41,
+      methodTypeIdxs: [8],
+      accessors: [{ typeIdx: 9, getGlobal: 55 }],
+      callAccessorGetIdx: 42,
+      fields: [{ typeIdx: 9, fieldIdx: 2 }],
+      closureWrapperTypeIdxs: [11],
+      openObject: { typeIdx: 13, externGetFuncIdx: 43, thenStringInstrs: [{ op: "global.get", index: 60 }] },
+    });
+    const actual = plain({ locals, body: neutralToGc(body) });
     const failure = [{ op: "i32.const", value: 0 }, { op: "ref.null.extern" }, { op: "return" }];
     const callable = [{ op: "i32.const", value: 1 }, { op: "local.get", index: 4 }, { op: "return" }];
     const afterRead = [

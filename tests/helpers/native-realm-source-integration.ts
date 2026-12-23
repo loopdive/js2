@@ -250,7 +250,7 @@ export function fillRealmFixture(f: RealmFixture) {
   };
   for (const [id, slot] of f.slots) {
     const fn = f.projection.prepared.functions.find((row) => row.unitId === id)!;
-    fillPreparedPrimaryUnit(tx, fn, slot, f.signatures.get(id)!, resolver, "wasmgc", f.source);
+    fillPreparedPrimaryUnit(tx, fn, slot, f.signatures.get(id)!, resolver, f.source);
   }
   if (f.source) requireCompletedNativeSourceClosures(tx, f.source);
   if (f.invocation) requireCompletedNativeInvocation(tx, f.invocation);

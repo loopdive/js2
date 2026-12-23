@@ -3,6 +3,7 @@
  * Call expression compilation: direct calls, optional calls, closure calls,
  * property method calls, IIFEs, and conditional callees.
  */
+import { closureResultSlot } from "../strict-eq-stale-type.js";
 import { toUint16Body } from "../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { hoistParameterEvalVars } from "./eval-param-scope-hoist.js"; // (#6774 S7)
 import { referencesOwnNewTarget } from "../../shared/new-target-reads.js"; // (#6774 S4)
@@ -570,6 +571,7 @@ import { BUILTIN_CLASS_NAMES } from "./builtin-class-names.js";
 import { objectOwnPredicateCallKeepsFold } from "../object-proto-has-own-property.js";
 import { maybeEmitLayoutHint } from "../fnctor-layout-emit.js"; // (#3927) per-type layouts
 import { matchClosureInfoBySignature, tsSignatureHasRest } from "./closure-sig-match.js"; // (#4394) exact-first closure pick
+import { neutralToGc } from "../../wasm/physical/neutral-to-gc.js";
 export { BUILTIN_CLASS_NAMES };
 
 /**
@@ -5458,7 +5460,7 @@ export function compileFromCharCodeFamily(
           buf.push({ op: "i32.trunc_sat_f64_s" });
         } else if (argType && argType.kind !== "i32") {
           const u16Tmp = allocLocal(fctx, `__fcc_u16_${fctx.locals.length}`, { kind: "f64" });
-          buf.push(...toUint16Body(u16Tmp));
+          buf.push(...neutralToGc(toUint16Body(u16Tmp)));
         }
       } else {
         if (argType && argType.kind === "i32") buf.push({ op: "f64.convert_i32_s" });
@@ -8935,7 +8937,7 @@ function compileExpressionCallee(
     const runtimeSigParams = runtimeSignatureParameters(sig);
     const sigParamCount = runtimeSigParams.length;
     const sigRetType = ctx.checker.getReturnTypeOfSignature(sig);
-    const sigRetWasm = isVoidType(sigRetType) ? null : resolveWasmType(ctx, sigRetType);
+    const sigRetWasm = isVoidType(sigRetType) ? null : closureResultSlot(ctx, sig, resolveWasmType(ctx, sigRetType));
     const sigParamWasmTypes: ValType[] = [];
     for (let i = 0; i < sigParamCount; i++) {
       const paramType = ctx.checker.getTypeOfSymbol(runtimeSigParams[i]!);

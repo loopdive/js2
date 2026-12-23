@@ -10,7 +10,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import type { IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
 import { emitThrowTypeErrorAlways, type TypeErrorMaker } from "../realm/throw-type-error.js";
-import type { CarrierReference } from "./object-environment.js";
+import type { CarrierReference } from "./reference-forms.js";
 
 /** What an immutable binding's reference lowers through; `read` is the ordinary read, as a dynamic value. */
 interface ImmutableReferenceHost {

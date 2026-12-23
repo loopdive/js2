@@ -285,7 +285,7 @@ changed beyond that:
 
 Two tests outside this branch pinned the old contract and now state the new one:
 `tests/issue-3525-prepared-pipeline-presentation.test.ts` (a deferred WasmGC start-up ran twice, and `read()` answered
-before it; the Linear rows keep that) and `tests/issue-7354-x-dynamic-throw.test.ts` (an export read a dependency's
+before it; since main runs the Linear rows as standalone, they are guarded alike) and `tests/issue-7354-x-dynamic-throw.test.ts` (an export read a dependency's
 uninitialized `const` before start-up; the read now happens during start-up, through an import cycle).
 
 | Check | Result |

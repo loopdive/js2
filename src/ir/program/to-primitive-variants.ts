@@ -77,8 +77,13 @@ export const ARRAY_TO_LOCALE_STRING_HELPER = "__ir_array_to_locale_string";
  * (`dynamic-json-stringify.ts`): a nested array or object re-enters it.
  */
 export const JSON_SERIALIZE_HELPER = "__ir_json_serialize";
+/** (#8628) {@link JSON_SERIALIZE_HELPER} with the holder, and the replacer and gap of the call. */
+export const JSON_FORMAT_HELPER = "__ir_json_format";
 /** (#8474) The dynamic `+`'s shared algorithm, which a site calls where an operand is no Number. */
 export const SHARED_ADDITION_HELPER = `${IR_DYN_ADD_FN}_shared`;
+
+/** The helper symbol of the shared function that constructs with so many arguments: the callee, then the arguments. */
+export const CONSTRUCT_HELPER = "__ir_construct:";
 
 /** (#8575) `Array.from` and `%TypedArray%.from` of a constructor, the source, the mapper and its `this`. */
 export const ARRAY_FROM_HELPER = "__ir_array_from";
@@ -106,6 +111,10 @@ const SHARED_CONVERSIONS: ReadonlyMap<string, SharedFunction> = new Map([
   [ARRAY_TO_LOCALE_STRING_HELPER, { name: "__array_to_locale_string", parameters: VALUE }],
   [ARRAY_TO_STRING_HELPER, { name: "__array_to_string", parameters: VALUE }],
   [JSON_SERIALIZE_HELPER, { name: "__json_serialize", parameters: ["value", "key", "stack"] }],
+  [
+    JSON_FORMAT_HELPER,
+    { name: "__json_format", parameters: ["value", "key", "stack", "holder", "replacer", "names", "gap", "indent"] },
+  ],
   [ARRAY_FROM_HELPER, { name: "__array_from", parameters: FROM }],
   [TYPED_ARRAY_FROM_HELPER, { name: "__typed_array_from", parameters: FROM }],
   [SUPER_BUILTIN_HELPER, { name: "__super_builtin", parameters: ["parent", "prototype", "args"] }],

@@ -4,8 +4,8 @@
  * Annex B's `escape` / `unescape` (`escape-bodies.ts`) and the URI functions (`uri-bodies.ts`). Param 0 is the
  * string as `externref`, already ToString-converted by the caller.
  */
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { neutralToGc } from "../../../wasm/physical/neutral-to-gc.js";
+import type { LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { NeutralInstr } from "../../../wasm/model/neutral-instructions.js";
 import {
   counterLoopInstrs,
   equals,
@@ -24,12 +24,12 @@ export interface StringScanBindings {
   readonly nativeStrTypeIdx: number;
   readonly nativeStrDataTypeIdx: number;
   /** Instructions that read param 0 (a primitive string carried as `externref`) and leave a flat native string. */
-  readonly flatString: () => readonly Instr[];
+  readonly flatString: () => readonly NeutralInstr[];
 }
 
 export interface StringScanDefinition {
   readonly locals: LocalDef[];
-  readonly body: Instr[];
+  readonly body: NeutralInstr[];
 }
 
 /** A set of code units, as ranges and single ones. */
@@ -44,8 +44,8 @@ export const ALPHANUMERIC: CodeUnitSet = [
 export const PERCENT = 0x25;
 
 /** The code unit in local `c` is in `set`, as an i32. */
-export function inCodeUnitSet(c: number, set: CodeUnitSet): Instr[] {
-  const test = (member: CodeUnitSet[number]): Instr[] =>
+export function inCodeUnitSet(c: number, set: CodeUnitSet): NeutralInstr[] {
+  const test = (member: CodeUnitSet[number]): NeutralInstr[] =>
     typeof member === "number" ? equals(c, member) : inRangeInstrs([localGet(c)], member[0], member[1]);
   return set.flatMap((member, index) => (index === 0 ? test(member) : [...test(member), { op: "i32.or" }]));
 }
@@ -71,46 +71,46 @@ export function stringScan<E extends string>(
     ...extra,
   });
   /** `data[i + offset]`, pushed. */
-  const unitAt = (offset: number): Instr[] => [
+  const unitAt = (offset: number): NeutralInstr[] => [
     localGet(at.data),
     localGet(at.i),
-    ...(offset === 0 ? [] : [i32Const(offset), { op: "i32.add" } as Instr]),
-    { op: "array.get_u", typeIdx: nativeStrDataTypeIdx },
+    ...(offset === 0 ? [] : [i32Const(offset), { op: "i32.add" } as NeutralInstr]),
+    { op: "sequence.get_unsigned", type: nativeStrDataTypeIdx },
   ];
   return {
     at,
     locals,
     unitAt,
     /** `flat = flatten(param 0)`, its bounds, `out = new data[flat.len <capacity>]`, `n = 0`. */
-    prelude: (capacity: readonly Instr[]): Instr[] => [
+    prelude: (capacity: readonly NeutralInstr[]): NeutralInstr[] => [
       ...flatString(),
       localSet(at.flat),
       ...nativeStringBoundsInstrs(nativeStrTypeIdx, at.flat, at.data, at.i, at.end),
-      ...neutralToGc(flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN)),
+      ...flatStringField(at.flat, nativeStrTypeIdx, NATIVE_STR_FIELD_LEN),
       ...capacity,
-      { op: "array.new_default", typeIdx: nativeStrDataTypeIdx },
+      { op: "sequence.new_default", type: nativeStrDataTypeIdx },
       localSet(at.out),
       i32Const(0),
       localSet(at.n),
     ],
     /** `for (; i < end; i++) { c = data[i]; step }`. */
-    loop: (step: readonly Instr[]): Instr[] =>
+    loop: (step: readonly NeutralInstr[]): NeutralInstr[] =>
       counterLoopInstrs({ i: at.i, bound: [localGet(at.end)], body: [...unitAt(0), localSet(at.c), ...step] }),
     /** `out[n++] = unit`. */
-    put: (unit: readonly Instr[]): Instr[] => [
+    put: (unit: readonly NeutralInstr[]): NeutralInstr[] => [
       localGet(at.out),
       localGet(at.n),
       ...unit,
-      { op: "array.set", typeIdx: nativeStrDataTypeIdx },
+      { op: "sequence.set", type: nativeStrDataTypeIdx },
       ...increment(at.n),
     ],
     /** The answer: `$NativeString(len = n, off = 0, data = out)` as `externref`. */
-    answer: (): Instr[] => [
+    answer: (): NeutralInstr[] => [
       localGet(at.n),
       i32Const(0),
       localGet(at.out),
-      { op: "struct.new", typeIdx: nativeStrTypeIdx },
-      { op: "extern.convert_any" },
+      { op: "record.new", type: nativeStrTypeIdx },
+      { op: "value.from_object" },
     ],
   };
 }

@@ -5,14 +5,11 @@
  */
 import { F64, type LibraryFunction } from "../../../stdlib/library-function.js";
 import type { FuncHandle } from "../../../wasm/model/instructions.js";
-import type { PhysicalFunctionDefinition } from "../../../wasm/physical/module-reservations.js";
+import type { NeutralFunction } from "../../../wasm/model/neutral-instructions.js";
 import type { NativeSourceObjectOwnHelper, NativeSourceObjectRow } from "./native-source-objects.js";
 
 /** Compiles a library function; `calleeHandle` answers a callee by name. The frontend's, so the realm's owner passes it. */
-export type LowerLibraryFunction = (
-  fn: LibraryFunction,
-  calleeHandle: (name: string) => FuncHandle,
-) => PhysicalFunctionDefinition;
+export type LowerLibraryFunction = (fn: LibraryFunction, calleeHandle: (name: string) => FuncHandle) => NeutralFunction;
 
 const signature = ({ params }: LibraryFunction) => ({ params, results: [F64] });
 
@@ -25,12 +22,22 @@ const calleesOf =
     return handle;
   };
 
-const libraryHelper = (fn: LibraryFunction): NativeSourceObjectOwnHelper => ({
-  name: fn.name,
-  signature: signature(fn),
-  needs: fn.callees.map(libraryHelper),
-  body: (_dependencies, _tx, needs, lower) => lower(fn, calleesOf(fn, needs)),
-});
+const helpers = new Map<LibraryFunction, NativeSourceObjectOwnHelper>();
+
+/** The one helper of a library function: a realm reserves a helper once, however many rows and helpers call it. */
+export function libraryHelper(fn: LibraryFunction): NativeSourceObjectOwnHelper {
+  let helper = helpers.get(fn);
+  if (!helper) {
+    helper = {
+      name: fn.name,
+      signature: signature(fn),
+      needs: fn.callees.map(libraryHelper),
+      body: (_dependencies, _tx, needs, lower) => lower(fn, calleesOf(fn, needs)),
+    };
+    helpers.set(fn, helper);
+  }
+  return helper;
+}
 
 export const libraryRow = (fn: LibraryFunction): NativeSourceObjectRow => ({
   signature: signature(fn),

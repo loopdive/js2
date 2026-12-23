@@ -7,6 +7,8 @@ import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource, type MultiTypedAST } from "../src/checker/index.js";
+import { lowerPreparedProgram } from "../src/compiler/prepared-lowering.js";
+import { resolveCompileTargetProfile } from "../src/target-profile.js";
 import { compileMultiSource, runPreparedIrPipelinePresentation } from "../src/compiler.js";
 import {
   prepareIrProgramPresentation,
@@ -33,10 +35,12 @@ import {
 import type { WasmModule } from "../src/ir/types.js";
 import type { CompileOptions } from "../src/index.js";
 import { buildCompiledAdapterImports, instantiateWasm } from "../src/runtime.js";
+import { gcModule } from "./helpers/gc-module.js";
+
 function backendOptions(backend: Backend): PreparedIrBackendOptions {
   return {
     backend,
-    target: "host",
+    target: "standalone",
     sharedExceptionTag: false,
     utf8Storage: false,
     sourceMap: false,
@@ -142,7 +146,7 @@ function request(current: Input, backend: Backend): IrProgramPresentationRequest
       sourceFiles: ast.sourceFiles,
       entrySource: ast.entryFile,
       checker: ast.checker,
-      policy: { backend, target: "host" },
+      policy: { backend, target: "standalone" },
       deferTopLevelInit: current.options.deferTopLevelInit === true,
     },
     backendOptions: { ...backendOptions(backend), moduleName: current.options.moduleName! },
@@ -246,11 +250,12 @@ console.log(JSON.stringify(${JSON.stringify(COUNTED_CALLS)}.map(call => accumula
   }
 }
 
-function physicalSnapshot(module: WasmModule) {
+function physicalSnapshot(module: WasmModule, options: CompileOptions) {
   return {
     module,
     state: structuredClone(module),
-    bytes: emitBinary(module),
+    // The program passes run at the lowering, so the expected bytes are the lowered snapshot's.
+    bytes: emitBinary(lowerPreparedProgram(module, resolveCompileTargetProfile(options), undefined)),
     collections: {
       functions: module.functions,
       types: module.types,
@@ -308,9 +313,9 @@ function verifyJoins(result: ArtifactResult, current: Input, backend: Backend, u
   const { program, emission } = result;
   expect(program.sealed).toBe(true);
   expect(Object.isFrozen(program)).toBe(true);
-  const projection = program.runtime.find((row) => row.backend === backend && row.target === "host");
+  const projection = program.runtime.find((row) => row.backend === backend && row.target === "standalone");
   expect(projection).toBeDefined();
-  if (!projection) throw new Error("missing real host projection");
+  if (!projection) throw new Error("missing real projection");
   expect(emission.emittedUnitIds).toEqual(projection.prepared.functions.map((fn) => fn.unitId));
   expect(emission.emittedUnitIds).toHaveLength(units);
   expect(units).toBeGreaterThan(0);
@@ -467,53 +472,49 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
   });
   for (const backend of BACKENDS) {
     for (const fixture of FIXTURES) {
-      // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-      (backend === "wasmgc" ? it.fails : it)(
-        `executes ${fixture.name} through real ${backend}/host preparation, emission and finalization`,
-        () => {
-          const current = input(fixture.files, backend);
-          const prepare = vi.spyOn(preparation, "prepareWholeIrProgram");
-          const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
-          const originalEmit = consumer.emitAcceptedIrProgram;
-          let before: ReturnType<typeof physicalSnapshot> | undefined;
-          const emit = vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementation((accepted) => {
-            const emitted = originalEmit(accepted);
-            before = physicalSnapshot(emitted.module);
-            return emitted;
-          });
-          const events: PreparedIrProgramObservation[] = [];
-          const unsubscribe = subscribePreparedIrProgram((event) => events.push(event));
-          const poisons = poisonGenerators();
-          try {
-            const result = artifacts(current);
-            const instance = instantiate(result);
-            for (const call of fixture.calls)
-              expect(callable(instance.exports, call.name)(...call.args)).toBe(call.value);
-            verifyJoins(result, current, backend, fixture.units);
-            expect(before).toBeDefined();
-            if (!before) throw new Error("missing actual pre-finalizer emission snapshot");
-            verifyPhysicalSnapshot(before, result);
-            expect(prepare).toHaveBeenCalledOnce();
-            expect(accept).toHaveBeenCalledOnce();
-            expect(emit).toHaveBeenCalledOnce();
-            expect(events.map((event) => event.phase)).toEqual(["prepared", "accepted", "emission-started", "emitted"]);
-            for (const event of events) {
-              expect(event.program).toBe(result.program);
-              expect(event.programId).toBe(events[0]!.programId);
-              expect(event.backend).toBe(backend);
-              expect(event.target).toBe("host");
-            }
-            const acceptance = accept.mock.results[0]!.value;
-            expect(consumer.isAuthenticAcceptedIrProgram(acceptance)).toBe(true);
-            expect(acceptance.program).toBe(result.program);
-            expect(emit.mock.results[0]!.value).toBe(result.emission);
-            for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
-          } finally {
-            unsubscribe();
+      it(`executes ${fixture.name} through real ${backend}/standalone preparation, emission and finalization`, () => {
+        const current = input(fixture.files, backend);
+        const prepare = vi.spyOn(preparation, "prepareWholeIrProgram");
+        const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
+        const originalEmit = consumer.emitAcceptedIrProgram;
+        let before: ReturnType<typeof physicalSnapshot> | undefined;
+        const emit = vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementation((accepted) => {
+          const emitted = originalEmit(accepted);
+          before = physicalSnapshot(emitted.module, current.options);
+          return emitted;
+        });
+        const events: PreparedIrProgramObservation[] = [];
+        const unsubscribe = subscribePreparedIrProgram((event) => events.push(event));
+        const poisons = poisonGenerators();
+        try {
+          const result = artifacts(current);
+          const instance = instantiate(result);
+          for (const call of fixture.calls)
+            expect(callable(instance.exports, call.name)(...call.args)).toBe(call.value);
+          verifyJoins(result, current, backend, fixture.units);
+          expect(before).toBeDefined();
+          if (!before) throw new Error("missing actual pre-finalizer emission snapshot");
+          verifyPhysicalSnapshot(before, result);
+          expect(prepare).toHaveBeenCalledOnce();
+          expect(accept).toHaveBeenCalledOnce();
+          expect(emit).toHaveBeenCalledOnce();
+          expect(events.map((event) => event.phase)).toEqual(["prepared", "accepted", "emission-started", "emitted"]);
+          for (const event of events) {
+            expect(event.program).toBe(result.program);
+            expect(event.programId).toBe(events[0]!.programId);
+            expect(event.backend).toBe(backend);
+            expect(event.target).toBe("standalone");
           }
-        },
-      );
-      it(`matches genuine legacy ${fixture.name} values and presentation on ${backend}/host`, async () => {
+          const acceptance = accept.mock.results[0]!.value;
+          expect(consumer.isAuthenticAcceptedIrProgram(acceptance)).toBe(true);
+          expect(acceptance.program).toBe(result.program);
+          expect(emit.mock.results[0]!.value).toBe(result.emission);
+          for (const poison of poisons) expect(poison).not.toHaveBeenCalled();
+        } finally {
+          unsubscribe();
+        }
+      });
+      it(`matches genuine legacy ${fixture.name} values and presentation on ${backend}/standalone`, async () => {
         const current = input(fixture.files, backend);
         const legacy = await directLegacy(fixture.files, backend, current.options);
         expect(legacy.success, JSON.stringify(legacy.errors)).toBe(true);
@@ -576,40 +577,35 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
       ).toBe(true);
       expect(poisons[backend === "linear" ? 3 : 1]).toHaveBeenCalledOnce();
     });
-    // (#8116) Passed on the gc target, fails on standalone (wasmgc rows): expected to fail until the gap is closed.
-    (backend === "wasmgc" ? it.fails : it)(
-      `snapshots ${backend} output and backend options before actual preparation observers run`,
-      () => {
-        const current = input(SCALAR, backend);
-        const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
-        const unsubscribe = subscribePreparedIrProgram((event) => {
-          if (event.phase !== "prepared") return;
-          current.options.target = "wasi";
-          current.options.moduleName = "mutated-after-preparation";
-          current.options.sourceMap = true;
-          current.options.emitWat = false;
+    it(`snapshots ${backend} output and backend options before actual preparation observers run`, () => {
+      const current = input(SCALAR, backend);
+      const accept = vi.spyOn(consumer, "acceptPreparedIrProgram");
+      const unsubscribe = subscribePreparedIrProgram((event) => {
+        if (event.phase !== "prepared") return;
+        current.options.target = "wasi";
+        current.options.moduleName = "mutated-after-preparation";
+        current.options.sourceMap = true;
+        current.options.emitWat = false;
+      });
+      try {
+        const result = artifacts(current);
+        expect(current.options.target).toBe("wasi");
+        expect(result.artifacts.targetProfile?.target).toBe(backend === "linear" ? "linear" : "standalone");
+        expect(result.artifacts.sourceMap).toBeUndefined();
+        expect(result.artifacts.wat.length).toBeGreaterThan(0);
+        expect(accept.mock.calls[0]![1]).toMatchObject({
+          backend,
+          target: "standalone",
+          moduleName: "prepared-presentation-control",
+          sourceMap: false,
         });
-        try {
-          const result = artifacts(current);
-          expect(current.options.target).toBe("wasi");
-          expect(result.artifacts.targetProfile?.target).toBe(backend === "linear" ? "linear" : "standalone");
-          expect(result.artifacts.sourceMap).toBeUndefined();
-          expect(result.artifacts.wat.length).toBeGreaterThan(0);
-          expect(accept.mock.calls[0]![1]).toMatchObject({
-            backend,
-            target: "host",
-            moduleName: "prepared-presentation-control",
-            sourceMap: false,
-          });
-          expect(callable(instantiate(result).exports, "calculate")(11)).toBe(35);
-        } finally {
-          unsubscribe();
-        }
-      },
-    );
-    // (#8016) A standalone module is closed until start-up ran, and runs it once; the linear backend runs as host.
-    const guarded = backend === "wasmgc";
-    it(`executes non-idempotent deferred ${backend} startup zero, once, and ${guarded ? "never" : "deliberately"} twice`, () => {
+        expect(callable(instantiate(result).exports, "calculate")(11)).toBe(35);
+      } finally {
+        unsubscribe();
+      }
+    });
+    // (#8016) A standalone module is closed until start-up ran, and runs it once.
+    it(`executes non-idempotent deferred ${backend} startup zero, once, and never twice`, () => {
       const result = artifacts(input(VISITS, backend, { deferTopLevelInit: true }));
       expect(result.startup.kind).toBe("deferred-export");
       if (result.startup.kind !== "deferred-export") throw new Error("missing deferred startup disposition");
@@ -622,12 +618,11 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
       expect(result.artifacts.hasTopLevelStatements).toBe(true);
       const { exports } = instantiate(result);
       const read = callable(exports, "read");
-      if (guarded) expect(read).toThrow("unreachable");
-      else expect(read()).toBe(0);
+      expect(read).toThrow("unreachable");
       callable(exports, result.startup.exportName)();
       expect(read()).toBe(1);
       callable(exports, result.startup.exportName)();
-      expect(read()).toBe(guarded ? 1 : 2);
+      expect(read()).toBe(1);
     });
     it(`executes automatic ${backend} startup once through native and actual generated-helper wiring`, async () => {
       const result = artifacts(input(VISITS, backend));
@@ -670,7 +665,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     const current = input(COUNTED_LOOP, "wasmgc");
     const prepared = preparation.prepareWholeIrProgram({
       ...request(current, "wasmgc").preparation,
-      runtimePolicies: BACKENDS.map((backend) => ({ backend, target: "host" as const })),
+      runtimePolicies: BACKENDS.map((backend) => ({ backend, target: "standalone" as const })),
     });
     expect(prepared.kind, prepared.kind === "prepared" ? undefined : JSON.stringify(prepared)).toBe("prepared");
     if (prepared.kind !== "prepared") throw new Error(prepared.detail);
@@ -684,7 +679,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
       const oraclePath = join(dir, "oracle.json");
       writeFileSync(encodedPath, encodePreparedIrProgram(prepared.program));
       const oracle = {
-        targets: BACKENDS.map((backend) => ({ backend, target: "host" })),
+        targets: BACKENDS.map((backend) => ({ backend, target: "standalone" })),
         calls: COUNTED_CALLS.map((call) => ({ export: call.name, args: call.args, expected: call.value })),
       };
       writeFileSync(oraclePath, JSON.stringify(oracle));
@@ -735,7 +730,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
       expect(healthy.report.loadedModuleCount).toBeGreaterThan(0);
       expect(healthy.report.frontendModules).toEqual([]);
       expect(healthy.report.typescriptModules).toEqual([]);
-      expect(Object.keys(healthy.report.targets)).toEqual(["wasmgc:host", "linear:host"]);
+      expect(Object.keys(healthy.report.targets)).toEqual(["wasmgc:standalone", "linear:standalone"]);
       for (const target of Object.values(healthy.report.targets)) {
         expect(target.kind).toBe("ran");
         expect(target.emittedUnits).toBe(1);
@@ -782,17 +777,20 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     }
   });
 
-  it("uses one authentic A packet with both host projections in a separate real C witness", () => {
+  it("uses one authentic A packet with both projections in a separate real C witness", () => {
     const current = input(TWO_SOURCE, "wasmgc");
     const base = request(current, "wasmgc").preparation;
     const prepared = preparation.prepareWholeIrProgram({
       ...base,
-      runtimePolicies: BACKENDS.map((backend) => ({ backend, target: "host" as const })),
+      runtimePolicies: BACKENDS.map((backend) => ({ backend, target: "standalone" as const })),
     });
     expect(prepared.kind, prepared.kind === "prepared" ? undefined : JSON.stringify(prepared)).toBe("prepared");
     if (prepared.kind !== "prepared") throw new Error(prepared.detail);
     const program: PreparedIrProgram = prepared.program;
-    expect(program.runtime.map((row) => `${row.backend}:${row.target}`)).toEqual(["wasmgc:host", "linear:host"]);
+    expect(program.runtime.map((row) => `${row.backend}:${row.target}`)).toEqual([
+      "wasmgc:standalone",
+      "linear:standalone",
+    ]);
     const originalIr = program.ir;
     const originalAbi = program.abi;
     for (const backend of BACKENDS) {
@@ -805,7 +803,9 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
       expect(accepted.program.abi).toBe(originalAbi);
       const emitted = consumer.emitAcceptedIrProgram(accepted);
       expect(emitted.emittedUnitIds).toEqual(accepted.runtime.prepared.functions.map((fn) => fn.unitId));
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(emitBinary(emitted.module))));
+      const instance = new WebAssembly.Instance(
+        new WebAssembly.Module(new Uint8Array(emitBinary(gcModule(emitted.module)))),
+      );
       expect(callable(instance.exports, "main")()).toBe(42);
       expect(() => consumer.emitAcceptedIrProgram(accepted)).toThrow(/already emitted/);
     }
@@ -962,8 +962,7 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     },
   );
 
-  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
-  it.fails("preserves a real located acceptance refusal from the consumer", () => {
+  it("preserves a real located acceptance refusal from the consumer", () => {
     const current = input(SCALAR, "wasmgc");
     const candidate = request(current, "wasmgc");
     const prepared = preparation.prepareWholeIrProgram(candidate.preparation);
@@ -984,28 +983,24 @@ describe("#3525 internal genuine prepared-pipeline presentation", () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
-  // (#8116) Passed on the gc target, fails on standalone: expected to fail until the gap is closed.
-  it.fails.each(["preparation", "acceptance", "emission"] as const)(
-    "propagates the original thrown %s error",
-    (phase) => {
-      const candidate = request(input(SCALAR, "wasmgc"), "wasmgc");
-      const error = new Error(`original presentation ${phase} failure`);
-      const fail = () => {
-        throw error;
-      };
-      if (phase === "preparation") vi.spyOn(preparation, "prepareWholeIrProgram").mockImplementationOnce(fail);
-      else if (phase === "acceptance") vi.spyOn(consumer, "acceptPreparedIrProgram").mockImplementationOnce(fail);
-      else vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementationOnce(fail);
-      let caught = false;
-      try {
-        prepareIrProgramPresentation(candidate);
-      } catch (actual) {
-        caught = true;
-        expect(actual).toBe(error);
-      }
-      expect(caught).toBe(true);
-    },
-  );
+  it.each(["preparation", "acceptance", "emission"] as const)("propagates the original thrown %s error", (phase) => {
+    const candidate = request(input(SCALAR, "wasmgc"), "wasmgc");
+    const error = new Error(`original presentation ${phase} failure`);
+    const fail = () => {
+      throw error;
+    };
+    if (phase === "preparation") vi.spyOn(preparation, "prepareWholeIrProgram").mockImplementationOnce(fail);
+    else if (phase === "acceptance") vi.spyOn(consumer, "acceptPreparedIrProgram").mockImplementationOnce(fail);
+    else vi.spyOn(consumer, "emitAcceptedIrProgram").mockImplementationOnce(fail);
+    let caught = false;
+    try {
+      prepareIrProgramPresentation(candidate);
+    } catch (actual) {
+      caught = true;
+      expect(actual).toBe(error);
+    }
+    expect(caught).toBe(true);
+  });
   it("retains actual engine rejection, diagnostic identity and nonempty failed output bytes", () => {
     const current = input(SCALAR, "wasmgc");
     const original = binaryEmitter.emitBinary;
