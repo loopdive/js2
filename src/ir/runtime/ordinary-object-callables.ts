@@ -277,6 +277,8 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
+  // (#8803) ToString's text of a finite number, rewritten as toExponential() writes it.
+  "js.object.number-exponential-shortest": declaration("js.object.number-exponential-shortest", [EXTERNAL], [EXTERNAL]),
   "js.object.scan-ascii-word": declaration(
     "js.object.scan-ascii-word",
     [
