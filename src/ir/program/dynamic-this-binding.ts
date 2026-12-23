@@ -41,12 +41,7 @@ export function sloppyThis(
     instr,
     receiver,
     result,
-    (kind, r) => {
-      if (kind === "null" || kind === "undefined") return b.realmIntrinsic(GLOBAL_OBJECT_ID, r);
-      return (
-        toObjectOf(b, receiver, kind, r)?.instrs ?? b.abort(instr, "a sloppy-mode this primitive has no wrapper", r)
-      );
-    },
+    (kind, r) => toObjectOf(b, receiver, kind, r)?.instrs ?? b.realmIntrinsic(GLOBAL_OBJECT_ID, r),
     b.kinds.kindsOf(receiver),
     CARRIER,
   );
